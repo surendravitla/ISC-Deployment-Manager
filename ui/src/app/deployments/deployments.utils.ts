@@ -8,7 +8,7 @@ const TYPE_LABELS: Record<string, string> = {
   NOTIFICATION_TEMPLATE: 'Notification template', PASSWORD_POLICY: 'Password policy',
   TRIGGER_SUBSCRIPTION: 'Event trigger subscription', ORG_CONFIG: 'Organization settings', BRANDING_CONFIG: 'Branding',
   ACCESS_REQUEST_CONFIG: 'Access request settings', PASSWORD_INSTRUCTION: 'Password instructions',
-  SERVICE_DESK_INTEGRATION: 'Service desk integration', CONNECTOR_FILE: 'Connector file', CUSTOM_CONNECTOR: 'Custom connector',
+  SERVICE_DESK_INTEGRATION: 'Service desk integration', CONNECTOR_FILE: 'Connector file', CUSTOM_CONNECTOR: 'Custom connector', BRANDING_LOGO: 'Branding logo',
   SOURCE_SCHEDULE: 'Source schedule', SOURCE_ATTR_SYNC: 'Attribute sync', SOURCE_NCD: 'Native change detection',
   MACHINE_CLASSIFICATION: 'Machine classification', DELETE: 'Delete',
 };
@@ -48,7 +48,7 @@ export function scopeRows(plan: Plan, maxFieldsPerObject = 6): ScopeRow[] {
       continue;
     }
     const { type, name } = splitKey(key);
-    if (key.startsWith('CONNECTOR_FILE::') || key.startsWith('CUSTOM_CONNECTOR::')) {
+    if (key.startsWith('CONNECTOR_FILE::') || key.startsWith('BRANDING_LOGO::') || key.startsWith('CUSTOM_CONNECTOR::')) {
       rows.push({ objectName: name, objectType: type, change: 'Upload', field: 'file', now: '', after: 'uploaded if new or changed' });
       continue;
     }

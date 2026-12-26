@@ -8,6 +8,7 @@
  */
 import { Extras, validateExtras } from './extras';
 import { createHash } from 'node:crypto';
+import { evidenceFolderProblem } from './evidence';
 import { madeFrom } from './run';
 import { writeAtomic } from './shared';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -363,6 +364,8 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
   const e = s.evidence ?? {};
   const evidence: EvidenceSettings = {};
   if (String(e.folder ?? '').trim()) evidence.folder = String(e.folder).trim();
+  const wrongFolder = evidence.folder ? evidenceFolderProblem(evidence.folder) : null;
+  if (wrongFolder) problems.push(wrongFolder);
   if (e.azure_blob) evidence.azure_blob = true;
   if (String(e.s3?.bucket ?? '').trim()) {
     evidence.s3 = { bucket: String(e.s3.bucket).trim() };

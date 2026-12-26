@@ -63,6 +63,7 @@ So a pull request approved earlier is stopped too. Rolling back works either way
   access to the people you would trust with the target tenant. Where your GitHub plan has environments for private
   repositories, keep the target's secrets in the `production` environment and limit it to the main branch; the plan
   then needs its own, read-only API client.
+- **Connector files, finished connectors and logos** can be kept under `config/` too; the README of the app says where.
 - **Only what the pull request changed is deployed,** not the whole folder. Deleting a file doesn't delete the object.
 - If the tenant changed after the plan, or the merge isn't what was planned, nothing is deployed. Push to the branch, or
   open a new pull request, to plan again.

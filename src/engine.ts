@@ -10,17 +10,17 @@
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
-import { secretNames } from './sourceroute';
+import { secretNames, uploadedFiles } from './sourceroute';
 import { readText } from './text';
 import { readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withPseudoItems } from './coverage';
+import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
 import { type DeployFrom, featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
-import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras } from './gitexport';
+import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
 import { compare } from './drift';
@@ -1043,7 +1043,8 @@ async function fromGit(o: EngineOptions, ref: string): Promise<ExportDoc> {
   if (!featureOn(x, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
   const access = repoAccess();
   if (!access) throw new EngineError('No Git repository is set. An admin adds its address and access token under Settings, Connections.', 409);
-  return readRepository(access, ref || x.git.read_branch, x.git.subfolder, join(dataDirOf(o), 'git-work'), secretNames(dataDirOf(o)));
+  return readRepository(access, ref || x.git.read_branch, x.git.subfolder, join(dataDirOf(o), 'git-work'), secretNames(dataDirOf(o)),
+    (folder, doc) => withRepoFiles(folder, dataDirOf(o), doc));
 }
 
 const short = (g: GitOrigin) => `${g.repository.replace(/^https:\/\//, '')} at ${g.commit.slice(0, 8)}`;
@@ -1067,6 +1068,8 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     const git = originOf(raw);
     // Placeholders become the target's values, as a plan would fill them, so they don't count as differences.
     const sandbox = git ? fillPlaceholders(raw, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [stages(o)[0].name, dst.tenantName]).bundle : raw;
+    // A source's files and a branding's logos go with it; a finished connector is chosen by itself.
+    sandbox.objects = sandbox.objects.filter((it) => !['CONNECTOR_FILE', 'BRANDING_LOGO'].includes(String(it.self?.type)));
     step(`Reading ${dst.tenantName}`);
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
@@ -1079,7 +1082,8 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
       const shared = Math.max(many.get(key)!, inTarget.get(key) ?? 0);
       const [type, ...rest] = key.split('::');
       const changed = res.changed[key];
-      const st: ScanObject['status'] = res.onlyLeft.includes(key) ? 'new' : changed ? 'changed' : 'same';
+      const sent = type === 'CUSTOM_CONNECTOR' && uploadedFiles(dataDirOf(o), dst.tenantName, `connector ${rest.join('::')}`).connector === sandbox.objects.find((it) => keyOf(it) === key)!.self!.id;
+      const st: ScanObject['status'] = sent ? 'same' : res.onlyLeft.includes(key) ? 'new' : changed ? 'changed' : 'same';
       return { key, type, name: rest.join('::'), status: st, changedFields: changed?.length ?? 0, ...(shared > 1 ? { shared } : {}) };
     }).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
     const targetOnly = res.onlyRight.map((key) => {
@@ -1322,8 +1326,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
         const r = withDependencies(files, target, wanted, inc);
         included = r.added;
         if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
-        bundle = select(files, r.keys);
-      } else bundle = select(files, wanted);
+        bundle = select(files, withFilesOf(files, r.keys));
+      } else bundle = select(files, withFilesOf(files, wanted));
     } else if (inc) {
       step(`Reading ${src!.tenantName} and ${dst.tenantName} to find what the chosen objects need`);
       const sandbox = await exportConfig(src!, DEFAULT_TYPES, `iscdm bundle ${id}`);
@@ -1345,7 +1349,12 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       sourceNames = namesByType(sandbox, types);
       bundle = select(sandbox, keys);
     }
-    if (!prevBundle) bundle = withPseudoItems(bundle, attachments, cleanDeletes(req.deletes));
+    if (!prevBundle) {
+      // Files in the repository win over a file of the same name attached on the screen.
+      const repo = bundle.objects.filter((it) => (it.object as any)?.repo === true && PSEUDO_TYPES.has(String(it.self?.type))).map((it) => it.object as unknown as Attachment);
+      const same = (a: Attachment, b: Attachment) => a.kind === b.kind && (a.connector ?? a.source) === (b.connector ?? b.source) && (a.kind === 'custom-connector' || a.name === b.name);
+      bundle = withPseudoItems(bundle, [...repo, ...attachments.filter((a) => !repo.some((x) => same(a, x)))], cleanDeletes(req.deletes));
+    }
     if (!prevBundle && req.replaceSecrets) bundle = { ...bundle, replaceSecrets: true };
     keepAttachmentsWithRun(run, dataDirOf(o), bundle);
     step(`Planning against ${dst.tenantName}`);
@@ -2232,7 +2241,7 @@ function cleanAttachments(v: unknown): Attachment[] {
 /** The files attached to a run's plan (connector files and custom connector versions). */
 function attachmentsOfRun(run: Run): Attachment[] {
   const b = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : run.has('bundle.json') ? run.load<ExportDoc>('bundle.json') : null;
-  return cleanAttachments((b?.objects ?? []).filter((it) => ['CONNECTOR_FILE', 'CUSTOM_CONNECTOR'].includes(String(it.self?.type))).map((it) => it.object));
+  return cleanAttachments((b?.objects ?? []).filter((it) => (it.object as any)?.repo !== true && ['CONNECTOR_FILE', 'CUSTOM_CONNECTOR'].includes(String(it.self?.type))).map((it) => it.object));
 }
 
 function cleanDeletes(v: unknown): string[] {
@@ -2290,7 +2299,7 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   const keys = Array.isArray(body?.keys) ? body.keys.map(String) : [];
   // Everything is read, also for a few objects: the files name the ids they hold, which can point at any of them.
   const doc = await exportConfig(c, undefined, 'iscdm git export');
-  const items = keys.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects;
+  const items = exportable(keys.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects, g.never_export);
   const extras = await exportExtras(c, doc.objects, items, dataDirOf(o));
   const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
   const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder, extras);

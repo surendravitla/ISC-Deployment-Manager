@@ -7,6 +7,7 @@
  *   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
  *   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
  *             [--replace-secrets]                                         a bundle from those files, for plan
+ *   build     --folder config --tenant "Production" --out built           the files as that tenant would get them, no tenant contacted
  *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
  *             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
@@ -27,7 +28,7 @@
  * Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
  * Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.
  */
-import { configureExtras, untypedDeletes } from './coverage';
+import { configureExtras, keepAttachmentsWithRun, neverDeployFilter, untypedDeletes, withFilesOf, withRepoFiles } from './coverage';
 import { readText } from './text';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,8 +36,9 @@ import { dirname, join } from 'node:path';
 import { featureOffText } from './extras';
 import { pipelineMayDeploy } from './oneway';
 import { OwnerChoice, peopleNamed } from './owners';
-import { exportExtras, saveExport, stageExport } from './gitexport';
-import { fromFile, originOf, readFolder } from './gitfiles';
+import { exportExtras, exportable, saveExport, stageExport } from './gitexport';
+import { FILE_FOLDERS, GitItem, fillPlaceholders, fromFile, originOf, readFolder } from './gitfiles';
+import { applyTenantValues } from './tenantvalues';
 import { secretNames } from './sourceroute';
 import { IscClient, IscError } from './client';
 import { compare, hasDrift, toMarkdown } from './drift';
@@ -67,6 +69,7 @@ Deployment lifecycle (one folder per change under runs/):
   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
             [--replace-secrets]                                         a bundle from those files, for plan
+  build     --folder config --tenant "Production" --out built           the files as that tenant would get them, no tenant contacted
   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
@@ -127,6 +130,8 @@ function actor(a: Args, k: string): string {
   if (!who) throw new IscError(`Say who is acting: --${k}, or set ISCDM_ACTOR.`);
   return who;
 }
+
+const fileFolder = (name: string): string => name.replace(/[\\/:*?"<>|]+/g, '_').trim();
 
 const readJson = (p: string): any => JSON.parse(readText(p));
 
@@ -199,7 +204,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         // Writes a tenant's objects as the files Export to Git makes, into a folder of a repository.
         const client = IscClient.fromEnv(str(a, 'prefix', 'ISC_SRC'));
         const doc = await exportConfig(client, str(a, 'types') ? str(a, 'types').split(',') : undefined);
-        const items = str(a, 'select') ? select(doc, lines(str(a, 'select'))).objects : doc.objects;
+        const items = exportable(str(a, 'select') ? select(doc, lines(str(a, 'select'))).objects : doc.objects, policy.extras.git.never_export);
         const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
         const out = need(a, 'out');
         mkdirSync(out, { recursive: true });
@@ -214,25 +219,69 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       }
       case 'bundle': {
         // The other way: a bundle from the files of one commit, for plan.
-        const doc = readFolder(need(a, 'folder'), secretNames(process.env.ISCDM_DATA_DIR || null));
+        const folder = need(a, 'folder');
+        // Connector files and logos travel beside the bundle until plan keeps them with the deployment.
+        const doc = withRepoFiles(folder, dirname(need(a, 'out')), readFolder(folder, secretNames(process.env.ISCDM_DATA_DIR || null)));
         let keys = str(a, 'select') ? lines(str(a, 'select')) : [];
         if (str(a, 'changed')) {
           // Paths of changed files, one per line, as "git diff --name-only" prints them.
           const root = `${need(a, 'folder').replace(/^\.\//, '').replace(/\/+$/, '')}/`;
           for (const f of lines(str(a, 'changed'))) {
-            if (!f.startsWith(root) || !f.endsWith('.json')) continue;
-            if (existsSync(f)) keys.push(keyOf(fromFile(readText(f), f)));
+            if (!f.startsWith(root)) continue;
+            const [dir, owner] = f.slice(root.length).split('/');
+            if (Object.values(FILE_FOLDERS).includes(dir as never)) {
+              const type = dir === FILE_FOLDERS.connector ? 'CUSTOM_CONNECTOR' : dir === FILE_FOLDERS.logo ? 'BRANDING_LOGO' : 'CONNECTOR_FILE';
+              const mine = doc.objects.filter((o) => o.self?.type === type && [f.split('/').pop(), undefined].includes(type === 'CUSTOM_CONNECTOR' ? undefined : String((o.object as any).name))
+                && fileFolder(String((o.object as any).connector ?? (o.object as any).source)) === owner);
+              if (!existsSync(f)) log(`NOTE: ${f} was deleted. A file already uploaded to the target stays there.`);
+              for (const o of mine) {
+                keys.push(keyOf(o));
+                const of = `${type === 'BRANDING_LOGO' ? 'BRANDING_CONFIG' : 'SOURCE'}::${(o.object as any).source}`;
+                if (type !== 'CUSTOM_CONNECTOR' && doc.objects.some((x) => keyOf(x) === of)) keys.push(of);
+              }
+              continue;
+            }
+            // A rule's code is in a file of its own: the rule it belongs to is what changed.
+            if (f.endsWith('.bsh')) {
+              const at = f.replace(/\.bsh$/, '.json');
+              if (existsSync(at)) keys.push(keyOf(fromFile(readText(at), at, undefined, () => '')));
+              continue;
+            }
+            if (!f.endsWith('.json')) continue;
+            if (existsSync(f)) keys.push(keyOf(fromFile(readText(f), f, undefined, () => '')));
             else log(`NOTE: ${f} was deleted. Deployments from Git don't delete objects in the target.`);
           }
           if (!keys.length) throw new IscError('No object file was changed, so there is nothing to deploy.');
         }
         const commit = need(a, 'commit');
         const git = { repository: str(a, 'repository') || 'local folder', ref: str(a, 'ref') || commit, commit, folder: need(a, 'folder') };
-        const chosen = keys.length ? select(doc, [...new Set(keys)]) : doc;
+        const chosen = keys.length ? select(doc, withFilesOf(doc, keys)) : doc;
         if (a['replace-secrets'] && !policy.extras.features.secret_replace) throw new IscError(featureOffText('secret_replace'));
         write(need(a, 'out'), { ...chosen, git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}) });
         log(`${chosen.objects.length} object${chosen.objects.length === 1 ? '' : 's'} from ${git.commit.slice(0, 12)} -> ${need(a, 'out')}`);
         return 0;
+      }
+      case 'build': {
+        // What a deploy from these files would hold for one tenant, written as files. No tenant is contacted.
+        const names = need(a, 'tenant').split(',').map((x) => x.trim()).filter(Boolean);
+        const doc = readFolder(need(a, 'folder'), secretNames(process.env.ISCDM_DATA_DIR || null));
+        const nd = neverDeployFilter(str(a, 'select') ? select(doc, lines(str(a, 'select'))) : doc, policy.extras, names);
+        const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
+        const filled = fillPlaceholders(nd.bundle, values, names);
+        const done = applyTenantValues(filled.bundle, values, names);
+        const missing = [...filled.missing, ...done.missing];
+        const out = need(a, 'out');
+        for (const it of done.bundle.objects as GitItem[]) {
+          const [type, ...rest] = keyOf(it).split('::');
+          write(join(out, type.toLowerCase().replace(/_/g, '-'), `${fileFolder(rest.join('::'))}.json`), {
+            type, name: rest.join('::'), object: it.object, ...(it.api ? { api: it.api } : {}),
+            ...(it.secretVars && Object.keys(it.secretVars).length ? { secretsFrom: it.secretVars } : {}),
+          });
+        }
+        nd.left.forEach((k) => log(`Left out: ${k} is never deployed to ${names[0]}`));
+        missing.forEach((m) => log(`MISSING: ${m}`));
+        log(`${done.bundle.objects.length} objects for ${names[0]} -> ${out} (${filled.applied.length + done.applied.length} values filled in)`);
+        return missing.length ? 1 : 0;
       }
       case 'plan': {
         const run = new Run(need(a, 'run'));
@@ -267,6 +316,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           }
         }
         await pipelineMayDeploy(target);
+        if (str(a, 'bundle')) keepAttachmentsWithRun(run, dirname(str(a, 'bundle')), bundle);
         const p = await planRun(run, bundle, target, {
           owners,
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),

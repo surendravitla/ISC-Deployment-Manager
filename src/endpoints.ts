@@ -85,12 +85,12 @@ export async function listNamed<T = any>(client: IscClient, what: string, name: 
 export const JSON_PATCH = { 'Content-Type': 'application/json-patch+json' };
 
 /** A multipart body with one file (and optional text fields), for uploads. */
-export function multipart(fileField: string, fileName: string, bytes: Buffer, fields: Record<string, string> = {}): { data: Buffer; headers: Record<string, string> } {
+export function multipart(fileField: string, fileName: string, bytes: Buffer, fields: Record<string, string> = {}, type = 'application/octet-stream'): { data: Buffer; headers: Record<string, string> } {
   const boundary = `iscdm${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
   const parts: Buffer[] = [];
   for (const [k, v] of Object.entries(fields)) parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
   if (fileField) {
-    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${fileField}"; filename="${fileName.replace(/"/g, '')}"\r\nContent-Type: application/octet-stream\r\n\r\n`));
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${fileField}"; filename="${fileName.replace(/"/g, '')}"\r\nContent-Type: ${type}\r\n\r\n`));
     parts.push(bytes, Buffer.from('\r\n'));
   }
   parts.push(Buffer.from(`--${boundary}--\r\n`));

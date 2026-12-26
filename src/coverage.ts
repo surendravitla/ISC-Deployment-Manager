@@ -4,18 +4,18 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
-import { GitItem, originOf, secretEnvOf } from './gitfiles';
+import { GitItem, originOf, repoFiles, secretEnvOf } from './gitfiles';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
-import { callNamed, listNamed, multipart } from './endpoints';
+import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras } from './extratypes';
 import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
-import { applyTenantValues } from './tenantvalues';
+import { applyTenantValues, valueFor } from './tenantvalues';
 import { observationsOf } from './gate';
 import { featureOff } from './platform';
 import { Policy } from './policy';
@@ -32,7 +32,7 @@ import { WorkflowPlan, formRefs, parameters, planWorkflow, secretRefs, writeWork
 /** Types that can hold a secret: never through Configuration Hub until it is checked for secrets. */
 export const SECRET_TYPES = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
 /** Pseudo-objects carried in the deployment so the approval covers them (their checksums, the planned deletes). */
-export const PSEUDO_TYPES = new Set(['CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'DELETE']);
+export const PSEUDO_TYPES = new Set(['CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'BRANDING_LOGO', 'DELETE']);
 
 // ------------------------------------------------------------------------------------- feature switches
 
@@ -56,8 +56,10 @@ async function readWithSources(client: IscClient, types: string[], sources: Map<
 
 // ------------------------------------------------------------------------------------- attachments
 
-export interface Attachment { kind: 'connector-file' | 'custom-connector'; source?: string; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean }
+/** For a logo, `source` is the branding and `tenant` is who it is for ("default": every tenant without its own). `repo`: it came from Git. */
+export interface Attachment { kind: 'connector-file' | 'custom-connector' | 'logo'; source?: string; tenant?: string; repo?: boolean; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean }
 
+const LOGO = 'logo';
 const attachDir = (dataDir: string) => join(dataDir, 'attachments');
 
 /** Keeps an uploaded file by its checksum, so a plan can refer to it. Returns its name, size and checksum. */
@@ -70,10 +72,49 @@ export function saveAttachment(dataDir: string, name: string, bytes: Buffer): { 
   return { name, bytes: bytes.length, sha256: sum };
 }
 
-function attachmentBytes(dataDir: string, a: { name: string; sha256: string }): Buffer {
-  const f = join(attachDir(dataDir), a.sha256, a.name);
-  if (!existsSync(f)) throw new IscError(`The attached file ${a.name} is no longer kept by the app. Attach it again and plan again.`);
-  return readFileSync(f);
+/** An attached file, from the deployment's own copy or the app's store, and only when it is still the approved one. */
+function attachmentBytes(run: Run, dataDir: string, a: { name: string; sha256: string }): Buffer {
+  const f = [join(run.dir, 'files', a.sha256, a.name), join(attachDir(dataDir), a.sha256, a.name)].find((x) => existsSync(x));
+  if (!f) throw new IscError(`The attached file ${a.name} is no longer kept by the app. Attach it again and plan again.`);
+  const bytes = readFileSync(f);
+  if (sha256(bytes) !== a.sha256) throw new IscError(`${a.name} has changed since it was approved. Plan again.`);
+  return bytes;
+}
+
+const sameName = (folder: string, name: string) => folder === name || folder === name.replace(/[\\/:*?"<>|]+/g, '_').trim();
+
+/** The connector files, finished connectors and logos kept in the same Git folder, added to its objects. */
+export function withRepoFiles(folder: string, dataDir: string, doc: ExportDoc): ExportDoc {
+  const nameOf = (type: string, owner: string) => String(doc.objects.find((o) => o.self?.type === type && sameName(owner, String(o.self.name)))?.self?.name ?? owner);
+  const att = repoFiles(folder).map((f): Attachment => {
+    const kept = saveAttachment(dataDir, f.name, readFileSync(f.path));
+    if (f.kind === 'custom-connector') return { kind: f.kind, connector: f.owner, repo: true, ...kept };
+    if (f.kind === 'logo') return { kind: f.kind, source: nameOf('BRANDING_CONFIG', f.owner), tenant: f.name.replace(/\.png$/i, ''), repo: true, ...kept };
+    return { kind: f.kind, source: nameOf('SOURCE', f.owner), repo: true, ...kept };
+  });
+  return att.length ? withPseudoItems(doc, att, []) : doc;
+}
+
+/** The chosen objects, and with them the files that belong to them: a source's connector files, a branding's logos. */
+export function withFilesOf(doc: ExportDoc, keys: string[]): string[] {
+  const chosen = new Set(keys.map((k) => k.toLowerCase()));
+  const files = doc.objects.filter((o) => (o.self?.type === 'CONNECTOR_FILE' && chosen.has(`source::${String((o.object as any).source).toLowerCase()}`))
+    || (o.self?.type === 'BRANDING_LOGO' && chosen.has(`branding_config::${String((o.object as any).source).toLowerCase()}`))).map(keyOf);
+  return [...new Set([...keys, ...files])];
+}
+
+/** Of a branding's logos, the one for this tenant: its own, or the default one. */
+export function logosFor(bundle: ExportDoc, names: string[]): ExportDoc {
+  const logos = bundle.objects.filter((o) => o.self?.type === 'BRANDING_LOGO');
+  if (!logos.length) return bundle;
+  const lower = names.map((n) => n.toLowerCase());
+  const rank = (o: SpItem) => { const t = String((o.object as any).tenant ?? 'default').toLowerCase(); return lower.includes(t) ? lower.indexOf(t) : t === 'default' ? 99 : -1; };
+  const best = new Set<SpItem>();
+  for (const b of new Set(logos.map((o) => String((o.object as any).source)))) {
+    const mine = logos.filter((o) => String((o.object as any).source) === b && rank(o) >= 0).sort((p, q) => rank(p) - rank(q))[0];
+    if (mine) best.add(mine);
+  }
+  return { ...bundle, objects: bundle.objects.filter((o) => o.self?.type !== 'BRANDING_LOGO' || best.has(o)) };
 }
 
 /** Adds attachments and planned deletes to the deployment as items, so the approval (its hash) covers them. */
@@ -81,6 +122,7 @@ export function withPseudoItems(bundle: ExportDoc, att: Attachment[], deletes: s
   const objects = bundle.objects.filter((o) => !PSEUDO_TYPES.has(String(o.self?.type)));
   for (const a of att) {
     if (a.kind === 'connector-file') objects.push({ version: 1, self: { type: 'CONNECTOR_FILE', name: `${a.source} / ${a.name}`, id: a.sha256 }, object: { ...a } });
+    else if (a.kind === 'logo') objects.push({ version: 1, self: { type: 'BRANDING_LOGO', name: `${a.source} / ${a.name}`, id: a.sha256 }, object: { ...a } });
     else objects.push({ version: 1, self: { type: 'CUSTOM_CONNECTOR', name: a.connector ?? a.name, id: a.sha256 }, object: { ...a } });
   }
   for (const d of deletes) objects.push({ version: 1, self: { type: 'DELETE', name: d, id: d }, object: { key: d } });
@@ -184,6 +226,9 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   let targetConnectors: CustomConnector[] | null | undefined;
   const att = items.filter((o) => o.self?.type === 'CONNECTOR_FILE').map((o) => o.object as unknown as Attachment);
 
+  // Workflow secrets an admin entered in the target beforehand: their references, given under Values per tenant.
+  const givenRefs = featureOn(x, 'tenant_values') ? x.tenant_values.map((v) => valueFor(v, i.names) ?? '').filter((v) => /^\$\.secrets\.[A-Za-z0-9-]+$/.test(v)) : [];
+  for (const a of att) if (!items.some((o) => o.self?.type === 'SOURCE' && o.self.name === a.source)) blockers.push(`CONNECTOR_FILE::${a.source} / ${a.name}: its source isn't in this deployment. Add SOURCE::${a.source} to it.`);
   for (const it of items) {
     const key = keyOf(it);
     const type = key.split('::')[0];
@@ -195,6 +240,13 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (plainTrigger) cov.routes[key] = 'import';
     else if (feat && EXTRA_TYPES[type] || type === 'ORG_CONFIG') { if (useFeature(feat!, key)) cov.routes[key] = 'object'; }
     if (type === 'CONNECTOR_FILE') useFeature('connector_files', key);
+    if (type === 'BRANDING_LOGO' && useFeature('branding', key)) {
+      const b = String((it.object as any).source);
+      if (!current.has(`branding_config::${b.toLowerCase()}`) && !items.some((o) => keyOf(o).toLowerCase() === `branding_config::${b.toLowerCase()}`)) blockers.push(`${key}: ${i.target.tenantName} has no branding named "${b}", and this deployment doesn't add it.`);
+      if (uploadedFiles(i.dataDir, i.target.tenantName, `branding ${b}`)[LOGO] !== String(it.object?.sha256)) {
+        cautions.push({ id: `logo:${key}`, key, text: `${key}: the logo of ${b} in ${i.target.tenantName} is replaced. The old picture isn't kept, so a rollback can't put it back.` });
+      }
+    }
     if (type === 'CUSTOM_CONNECTOR') {
       const name = String(it.self?.name);
       if (useFeature('custom_connectors', key)) {
@@ -272,7 +324,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     for (const it of wfItems) {
       const key = keyOf(it);
       const cur = current.get(key.toLowerCase())?.object ?? null;
-      const wp = planWorkflow(key, it.object, cur, new Set(tp.byName.keys()), sp.byId);
+      const wp = planWorkflow(key, it.object, cur, new Set(tp.byName.keys()), sp.byId, givenRefs);
       cov.workflows.push(wp);
       const needsNew = wp.switchOff || wp.enterAfter.length || wp.kept.length;
       if (needsNew) useFeature('workflow_route', key);
@@ -549,7 +601,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true }) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
       dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say,
-      fileBytes: (n) => attachmentBytes(c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
+      fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
     });
     sourceIds.set(plan.name, out.id);
@@ -608,18 +660,33 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     if (c.rollback || !plan || !f || !f.upload) return { action: 'unchanged', id: String(w.item.self?.id) };
     const id = await sourceId(plan.name);
     if (!id) throw new IscError(`${keyOf(w.item)}: source ${plan.name} isn't in ${c.target.tenantName}.`);
-    await uploadConnectorFile(c.target, id, plan, f, attachmentBytes(c.dataDir, { name: f.name, sha256: f.sha256 }), w.say);
+    await uploadConnectorFile(c.target, id, plan, f, attachmentBytes(c.run, c.dataDir, { name: f.name, sha256: f.sha256 }), w.say);
     recordUploaded(c.dataDir, c.target.tenantName, plan.name, [f]);
     uploadedNow.add(`${plan.name}/${f.name}`);
     return { action: 'created', id: String(w.item.self?.id) };
+  };
+
+  handlers.BRANDING_LOGO = async (w) => {
+    const a = w.item.object as unknown as Attachment;
+    const b = String(a.source);
+    if (c.rollback || uploadedFiles(c.dataDir, c.target.tenantName, `branding ${b}`)[LOGO] === a.sha256) return { action: 'unchanged', id: String(w.item.self?.id) };
+    const bytes = attachmentBytes(c.run, c.dataDir, a);
+    if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new IscError(`${a.name} isn't a PNG picture.`);
+    const now = (await getNamed<any>(c.target, `Read branding ${b}`, 'branding', { name: b }));
+    const keep = Object.fromEntries(Object.entries(now ?? {}).filter(([k, v]) => typeof v === 'string' && v !== '' && !/logo|url/i.test(k) && !['id', 'name'].includes(k)) as [string, string][]);
+    w.say?.(`Uploading the logo of ${b}`);
+    const body = multipart('fileStandard', a.name, bytes, { ...keep, name: b }, 'image/png');
+    await callNamed(c.target, `Upload the logo of ${b}`, 'PUT', 'branding', { name: b }, { data: body.data, headers: body.headers });
+    recordUploaded(c.dataDir, c.target.tenantName, `branding ${b}`, [{ name: LOGO, sha256: a.sha256 }]);
+    c.audit('logo-uploaded', { branding: b, file: a.name, sha256: a.sha256 });
+    return { action: 'updated', id: String(w.item.self?.id), fields: ['logo'] };
   };
 
   handlers.CUSTOM_CONNECTOR = async (w) => {
     if (c.rollback) return { action: 'unchanged', id: String(w.item.self?.id) };
     const a = w.item.object as unknown as Attachment;
     const name = String(a.connector);
-    const bytes = attachmentBytes(c.dataDir, a);
-    if (sha256(bytes) !== a.sha256) throw new IscError(`${a.name} has changed since it was approved. Plan again.`);
+    const bytes = attachmentBytes(c.run, c.dataDir, a);
     // Found again by name at deploy time: created if it isn't there, then the .zip is sent as SailPoint's CLI sends it.
     let conn = findConnector((await customConnectors(c.target)) ?? [], name);
     let created = false;
@@ -634,6 +701,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     }
     w.say?.(`Uploading ${a.name} to connector ${name}`);
     await callNamed(c.target, `Upload connector ${name}`, 'POST', 'custom_connector_version', { id: String(conn.id) }, { data: bytes, headers: { 'Content-Type': 'application/zip' } });
+    recordUploaded(c.dataDir, c.target.tenantName, `connector ${name}`, [{ name: 'connector', sha256: a.sha256 }]);
     c.audit('connector-uploaded', { connector: name, file: a.name, sha256: a.sha256 });
     return { action: created ? 'created' : 'updated', id: String(conn.id) };
   };

@@ -101,7 +101,7 @@ The rest of this page is the full reference.
 | App screens | `ui/` | Deployments, Approvals, New deployment, plan review, Settings and Export to Git (Angular) |
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 303 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 309 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -726,6 +726,19 @@ each value: a placeholder such as `HR_HOST`, the types and path it applies to (`
 and a plan whose target has no value for a placeholder it uses is marked Needs fixing. Export to Git writes
 `%%HR_HOST%%` instead of the sandbox's value, and refuses to save a file that still holds one.
 
+| What differs | How to set it | In a file |
+|---|---|---|
+| A text | Its sandbox value and one per tenant. A path is optional | `%%HR_HOST%%` |
+| Part of a longer text, such as the host in an address | Tick "Also inside longer text" | `https://%%HR_HOST%%/api` |
+| A number, or true or false | Give the path. It stays a number, or true or false | `%%HR_PORT:number%%`, `%%HR_TLS:boolean%%` |
+| A list or a group of fields | Give the path and the whole value as JSON, `["OU=Staff"]` | `%%HR_BASES:json%%` |
+| Something the sandbox changes often | Give the path and tick "Replace whatever the sandbox has there" | `%%NAME%%`, or with its kind |
+| One object only | Under Types write the object: `SOURCE::HR` | the same |
+| A workflow secret entered in the target beforehand | Its reference there, `$.secrets.<id>`, as the target's value. The workflow can then stay on | `%%NAME%%` |
+
+A value of the wrong kind, such as a word where a number belongs, blocks the plan. Passwords and keys are never values:
+see "Secrets for a deployment from Git".
+
 **Owners in the target** (with "Choose owners in the target" switched on). When a sandbox owner isn't in the
 target, the plan's caution has a "Choose owner in <target>" button. It searches the target's people by name or
 email (reading only) and also offers the person the app signs in as, as a stand-in owner that the plan and report
@@ -751,6 +764,8 @@ needs no folder and no push. With a folder set, each file is marked new, changed
 
 The files hold all a deploy needs later: names for the ids inside an object, and for a source also the copy SailPoint's
 API returns, which has fields an export leaves out. Change `object` in a file; leave `api`, `id` and `references` alone.
+A connector rule's code is in a `.bsh` file beside its `.json`, so a review shows its changes line by line. Objects listed
+under Settings, Git, "Never export" are left out.
 With no folder set, the export goes to the repository under Settings, Connections, with its access token: a new branch
 is pushed, never the default one, and the page links to where you open the pull request.
 
@@ -770,6 +785,16 @@ and evidence.
   on the deployment's page, in its report and in its evidence.
 - **The sandbox isn't read at all.** References are found in the target by name.
 - **Values per tenant:** a `%%NAME%%` placeholder becomes the target's value. One without a value blocks the plan.
+- **Files that aren't objects** can be kept in the same folder and go with the object they belong to. They are uploaded
+  when new or changed, are part of what is approved, and need their feature switched on (Connector files, Custom SaaS
+  connectors, Branding):
+
+  | Path in the folder | What it is |
+  |---|---|
+  | `connector-files/<source>/<file>` | Files a source needs, such as a JDBC driver |
+  | `custom-connectors/<connector>/<file>.zip` | A finished custom connector, one .zip. Chosen by itself on New deployment |
+  | `branding-logos/<branding>/<tenant or stage>.png` | The logo for one tenant; `default.png` is for the others |
+
 - **A file that was deleted deletes nothing.** Choose a delete under "Only in" the target, as before.
 - The address must be https without a redirect. The token is kept encrypted with the other connections and is never put
   on a command line, in a message or in a plan. Symbolic links, hooks and files over 20 MB are refused.
@@ -779,6 +804,10 @@ pipeline. With the last one this app plans and deploys nothing, and can still ro
 first two the app keeps a marker in each target tenant (a transform that nothing uses, never compared or deployed), and a
 pipeline that finds it plans and deploys nothing. A plan made
 before the setting changed can't be deployed against it.
+
+**Look at the result first.** `iscdm build --folder config --tenant "Production" --out built` writes the files as that tenant
+would get them, with its values filled in, and contacts no tenant. It lists values that are missing and then ends with
+code 1. Secrets stay names.
 
 A pipeline can do the same by pull request, with no server: see [ci/github/README.md](ci/github/README.md).
 
@@ -837,7 +866,8 @@ and the plan page warns if a record changed after the last copy.
 "evidence": { "folder": "\\\\fileserver\\iam-evidence", "azure_blob": true, "s3": { "bucket": "acme-audit", "prefix": "isc", "region": "us-east-1" } }
 ```
 
-`folder` can be a network share or a synced SharePoint/OneDrive folder. Azure Blob uses a container SAS URL
+`folder` is a full path on the computer that runs the app: a network share, or a SharePoint or OneDrive folder
+synced to that computer. A web link is refused. Azure Blob uses a container SAS URL
 in `EVIDENCE_AZURE_SAS_URL` (write and create permission). S3 uses `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`); give the key write-only access to that prefix, and turn on
 S3 Object Lock or Azure immutable storage if the evidence must be unchangeable.
@@ -1184,7 +1214,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (303 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (309 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

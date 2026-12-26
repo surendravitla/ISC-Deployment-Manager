@@ -36,7 +36,7 @@ export interface ExportPreview { id: string; files: ExportFile[]; findings: Find
 
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'unnamed';
 
-function scan(obj: unknown, file: string, values: TenantValue[], type?: string): Finding[] {
+function scan(obj: unknown, file: string, values: TenantValue[], key?: string): Finding[] {
   const out: Finding[] = [];
   const walk = (v: unknown, p: (string | number)[]) => {
     if (typeof v === 'string') {
@@ -46,8 +46,14 @@ function scan(obj: unknown, file: string, values: TenantValue[], type?: string):
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, [...p, k]);
   };
   walk(obj, []);
-  for (const l of leftoverValues(obj, values, type)) out.push({ file, path: l.path, kind: 'sandbox value', text: `Still holds the sandbox value of ${l.name} (inside longer text or outside its path).` });
+  for (const l of leftoverValues(obj, values, key)) out.push({ file, path: l.path, kind: 'sandbox value', text: `Still holds the sandbox value of ${l.name} (inside longer text or outside its path). Tick "Also inside longer text" for it, or correct its path.` });
   return out;
+}
+
+/** The objects an export may write: all but those Settings keeps out of Git. */
+export function exportable(items: SpItem[], never: string[]): SpItem[] {
+  const skip = new Set(never.map((k) => k.toLowerCase()));
+  return items.filter((it) => !skip.has(keyOf(it).toLowerCase()));
 }
 
 /** Blanks secret-looking values, so nothing that looks like a secret ever reaches a file. */
@@ -127,11 +133,19 @@ export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot:
     let rel = `${dir}/${base}.json`;
     for (let n = 2; used.has(rel.toLowerCase()); n++) rel = `${dir}/${base}-${String(it.self?.id ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || n}${n > 2 ? `-${n}` : ''}.json`;
     used.add(rel.toLowerCase());
-    findings.push(...scan(object, rel, values, type), ...(api ? scan(api, rel, values, type) : []));
-    const clean = blankSecrets(object);
+    findings.push(...scan(object, rel, values, key), ...(api ? scan(api, rel, values, key) : []));
+    const clean = blankSecrets(object) as any;
     mkdirSync(join(staged, rel, '..'), { recursive: true });
+    // A connector rule's code goes in a file of its own, so a change to it can be read line by line in a review.
+    const script = type === 'CONNECTOR_RULE' ? clean?.sourceCode?.script : undefined;
+    const codeFile = typeof script === 'string' && script ? rel.replace(/\.json$/, '.bsh') : null;
+    if (codeFile) {
+      delete clean.sourceCode.script;
+      writeFileSync(join(staged, codeFile), script);
+      files.push({ path: codeFile, key, replaced: [], since: sinceLast(repoFolder, codeFile, script) });
+    }
     const text = JSON.stringify(canon({
-      type, name: it.self?.name, ...(it.self?.id ? { id: it.self.id } : {}), object: clean, ...(api ? { api: blankSecrets(api) } : {}), ...(references.length ? { references } : {}),
+      type, name: it.self?.name, ...(it.self?.id ? { id: it.self.id } : {}), object: clean, ...(codeFile ? { code: codeFile.split('/').pop() } : {}), ...(api ? { api: blankSecrets(api) } : {}), ...(references.length ? { references } : {}),
       ...(it.jwsHeader ? { jwsHeader: it.jwsHeader } : {}), ...(it.jwsSignature ? { jwsSignature: it.jwsSignature } : {}),
     }), null, 2) + '\n';
     writeFileSync(join(staged, rel), text);

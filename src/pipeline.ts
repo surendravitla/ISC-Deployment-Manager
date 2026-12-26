@@ -15,7 +15,7 @@ import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectC
 import { basename, dirname } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
-import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
+import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
@@ -239,6 +239,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   run.save('bundle-source.json', sourceBundle);
   const tenantNames = [o.stage ?? '', target.tenantName].filter(Boolean);
   const nd = o.policy ? neverDeployFilter(sourceBundle, o.policy.extras, tenantNames) : { bundle: sourceBundle, left: [] as string[] };
+  nd.bundle = logosFor(nd.bundle, tenantNames);
   const origin = originOf(sourceBundle);
   const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames)
     : { bundle: nd.bundle, applied: [], missing: [] as string[] };
@@ -407,7 +408,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,
     checks, checksChosen: o.checksChosen, checksChosenBy: o.author, checksRefused: o.checksRefused ?? [],
     stage, previousRun: o.previous?.runId, sourceBundleHash,
-    substitutions: sub.applied, ownerChoices: ow.used, requested: sourceBundle.objects.map(keyOf).filter((k) => !/^(DELETE|CONNECTOR_FILE|CUSTOM_CONNECTOR)::/.test(k)), autoTestIdentities: autoPicked, requestedTestIdentities: o.canaryIds, risk, includedDependencies: o.includedDependencies ?? [],
+    substitutions: sub.applied, ownerChoices: ow.used, requested: sourceBundle.objects.map(keyOf).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k)), autoTestIdentities: autoPicked, requestedTestIdentities: o.canaryIds, risk, includedDependencies: o.includedDependencies ?? [],
     approvalRequirements: o.policy ? [
       ...approvalRequirements(o.policy, keys, risk, analysis, stage),
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval

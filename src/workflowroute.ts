@@ -57,16 +57,18 @@ export interface WorkflowPlan {
   newSecretWhileOn: boolean;
   /** Parameter names it uses that the target doesn't have (Needs fixing). */
   missingParameters: string[];
+  /** Secret references of the target's own that Values per tenant gave. */
+  given?: string[];
   interactive: boolean;
   hasHttpAction: boolean;
 }
 
-export function planWorkflow(key: string, sandbox: any, target: any | null, targetParams: Set<string>, sandboxParams: Map<string, string>): WorkflowPlan {
+export function planWorkflow(key: string, sandbox: any, target: any | null, targetParams: Set<string>, sandboxParams: Map<string, string>, given: string[] = []): WorkflowPlan {
   const name = String(sandbox?.name ?? key.split('::')[1]);
   const sRefs = secretRefs(sandbox?.definition);
   const tRefs = target ? secretRefs(target.definition) : new Map<string, string>();
   const kept = [...sRefs.keys()].filter((k) => tRefs.has(k));
-  const enterAfter = [...sRefs.keys()].filter((k) => !tRefs.has(k));
+  const enterAfter = [...sRefs.keys()].filter((k) => !tRefs.has(k) && !given.includes(sRefs.get(k)!));
   const enabledInTarget = !!target?.enabled;
   const enabledInSandbox = !!sandbox?.enabled;
   const missingParameters = paramRefs(sandbox?.definition).map((id) => sandboxParams.get(id) ?? id).filter((n) => !targetParams.has(n));
@@ -77,19 +79,21 @@ export function planWorkflow(key: string, sandbox: any, target: any | null, targ
     kept, enterAfter,
     newSecretWhileOn: enterAfter.length > 0 && enabledInTarget,
     missingParameters,
+    ...(given.length ? { given } : {}),
     interactive: sandbox?.trigger?.attributes?.id === 'idn:interactive-process-launched',
     hasHttpAction: JSON.stringify(sandbox?.definition ?? {}).includes('sp:http'),
   };
 }
 
 /** The sandbox's definition with the target's own secret references, and the unmatched secret fields left out. */
-export function withTargetSecrets(definition: any, target: any | null): any {
+export function withTargetSecrets(definition: any, target: any | null, given: string[] = []): any {
   const def = structuredClone(definition ?? {});
   const tRefs = target ? secretRefs(target.definition) : new Map<string, string>();
   for (const [step, body] of Object.entries(def.steps ?? {})) {
     const walk = (parent: any, k: string | number, p: string) => {
       const v = parent[k];
       if (typeof v === 'string' && SECRET_REF.test(v)) {
+        if (given.includes(v)) return;
         const mine = tRefs.get(`${step} > ${p}`);
         if (mine) parent[k] = mine; else if (Array.isArray(parent)) parent[k as number] = ''; else delete parent[k];
       } else if (Array.isArray(v)) v.forEach((_, i) => walk(v, i, `${p}[${i}]`));
@@ -168,7 +172,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
   const wantOn = plan.enabledInSandbox && !plan.staysOff && !(plan.create && plan.enterAfter.length);
   if (!targetId) {
     const b: any = Object.fromEntries(fields.filter((f) => body[f] !== undefined).map((f) => [f, body[f]]));
-    b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), null);
+    b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), null, plan.given);
     b.enabled = false;
     const made = (await callNamed<any>(client, `Create workflow ${plan.name}`, 'POST', 'workflows', {}, { data: b })).data;
     const id = String(made.id);
@@ -210,7 +214,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
   const b: any = Object.fromEntries(fields.map((f) => [f, body[f] ?? current[f]]));
   // The trigger may name the sandbox workflow itself: point it at the target's own workflow.
   if (body.id && b.trigger) b.trigger = withOwnId(b.trigger, String(body.id), targetId);
-  b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), current);
+  b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), current, plan.given);
   b.enabled = false;
   const wasOn = !!current.enabled;
   if (wasOn) {

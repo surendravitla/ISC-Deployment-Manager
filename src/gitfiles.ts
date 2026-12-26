@@ -21,13 +21,14 @@ import { AppliedSubstitution } from './governance';
 import { TenantValue } from './extras';
 import { Path, VOLATILE, declaredSecretNames, deleteAt, getAt, looksSecret, pathText, secretPaths, setAt } from './secrets';
 import { ExportDoc, SpItem, isRunState, keyOf } from './spconfig';
-import { rewrite, valueFor } from './tenantvalues';
+import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
 
 export const SECRET_PREFIX = 'ISCDM_SECRET_';
 const MASK = '********';
 const TOKEN = /^\$\{secret:([A-Z][A-Z0-9_]{0,99})\}$/;
 const ANY_TOKEN = /\$\{secret:/;
-const PLACEHOLDER = /^%%([A-Z][A-Z0-9_]*)%%$/;
+const PLACEHOLDER = /^%%([A-Z][A-Z0-9_]*)(?::(number|boolean|json))?%%$/;
+const INSIDE = /%%([A-Z][A-Z0-9_]*)%%/g;
 const ID_TEXT = /[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 export interface Reference { id: string; type: string; name: string }
@@ -150,7 +151,7 @@ function readTokens(obj: any, names: Set<string>, where: string, vars: Record<st
 const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x));
 
 /** One file back into an object. `where` names the file in messages. */
-export function fromFile(text: string, where: string, extraNames: Set<string> = new Set()): GitItem {
+export function fromFile(text: string, where: string, extraNames: Set<string> = new Set(), code?: (name: string) => string): GitItem {
   let f: any;
   try { f = JSON.parse(text); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
   if (!f || typeof f !== 'object' || !/^[A-Z][A-Z_]{1,60}$/.test(String(f.type ?? '')) || typeof f.name !== 'string' || !f.name.trim() || !f.object || typeof f.object !== 'object' || Array.isArray(f.object)) {
@@ -162,6 +163,10 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
     .filter((r: any) => typeof r?.id === 'string' && r.id && typeof r?.type === 'string' && typeof r?.name === 'string')
     .map((r: any) => ({ id: r.id, type: r.type, name: r.name }));
   const object = structuredClone(f.object);
+  if (f.code !== undefined) {
+    if (f.type !== 'CONNECTOR_RULE' || !code) throw new IscError(`${where}: "code" is only for a connector rule, whose code is in a file beside it.`);
+    object.sourceCode = { ...(object.sourceCode ?? {}), script: code(String(f.code)) };
+  }
   let api = f.api && typeof f.api === 'object' ? structuredClone(f.api) : undefined;
   const vars: Record<string, string> = {};
   if (!TAKES_SECRETS.has(f.type) && ANY_TOKEN.test(JSON.stringify([object, api]))) throw new IscError(`${where} holds a secret token. Only sources, service desk integrations and event trigger subscriptions can be given a secret by a deploy; for a workflow, enter it in SailPoint.`);
@@ -197,6 +202,40 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
   };
 }
 
+/** A connector rule's code, from the file beside it. */
+export function readCode(folder: string, name: string, where: string): string {
+  if (!/^[^/\\\0]+\.bsh$/.test(name)) throw new IscError(`${where}: "code" must name a .bsh file in the same folder.`);
+  const at = join(folder, name);
+  if (!existsSync(at) || !lstatSync(at).isFile() || lstatSync(at).size > MAX_BYTES) throw new IscError(`${where}: its code file ${name} is missing or isn't an ordinary file.`);
+  return readFileSync(at, 'utf8');
+}
+
+/** Folders that hold a source's connector files and finished custom connectors, not objects. */
+export const FILE_FOLDERS = { source: 'connector-files', connector: 'custom-connectors', logo: 'branding-logos' } as const;
+
+export interface RepoFile { kind: 'connector-file' | 'custom-connector' | 'logo'; owner: string; name: string; path: string }
+
+/** The connector files in the folder: connector-files/<source>/<file> and custom-connectors/<connector>/<file>.zip, branding-logos/<branding>/<tenant or default>.png. */
+export function repoFiles(folder: string): RepoFile[] {
+  const out: RepoFile[] = [];
+  for (const [kind, dir] of [['connector-file', FILE_FOLDERS.source], ['custom-connector', FILE_FOLDERS.connector], ['logo', FILE_FOLDERS.logo]] as const) {
+    const root = join(folder, dir);
+    if (!existsSync(root) || !lstatSync(root).isDirectory()) continue;
+    for (const owner of readdirSync(root).sort()) {
+      if (owner.startsWith('.') || !lstatSync(join(root, owner)).isDirectory()) continue;
+      const names = readdirSync(join(root, owner)).filter((n) => !n.startsWith('.')).sort();
+      if (kind === 'custom-connector' && names.length > 1) throw new IscError(`${dir}/${owner} holds more than one file. Keep the finished .zip only.`);
+      if (kind === 'logo' && names.some((n) => !/\.png$/i.test(n))) throw new IscError(`${dir}/${owner} may hold .png files only, named after the tenant they are for, or default.png.`);
+      for (const name of names) {
+        const st = lstatSync(join(root, owner, name));
+        if (!st.isFile() || st.size > 200 * 1024 * 1024) throw new IscError(`${dir}/${owner}/${name} isn't an ordinary file, or is over 200 MB.`);
+        out.push({ kind, owner, name, path: join(root, owner, name) });
+      }
+    }
+  }
+  return out;
+}
+
 const MAX_FILES = 20_000;
 const MAX_BYTES = 20 * 1024 * 1024;
 
@@ -206,7 +245,7 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
   const objects: GitItem[] = [];
   const from = new Map<string, string>();
   for (const dir of readdirSync(folder).sort()) {
-    if (dir.startsWith('.') || !lstatSync(join(folder, dir)).isDirectory()) continue;
+    if (dir.startsWith('.') || Object.values(FILE_FOLDERS).includes(dir as never) || !lstatSync(join(folder, dir)).isDirectory()) continue;
     for (const name of readdirSync(join(folder, dir)).sort()) {
       if (!name.toLowerCase().endsWith('.json')) continue;
       const rel = `${dir}/${name}`;
@@ -214,7 +253,7 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
       if (!st.isFile()) throw new IscError(`${rel} isn't an ordinary file.`);
       if (st.size > MAX_BYTES) throw new IscError(`${rel} is larger than 20 MB.`);
       if (objects.length >= MAX_FILES) throw new IscError(`The folder holds more than ${MAX_FILES} files.`);
-      const it = fromFile(readFileSync(join(folder, dir, name), 'utf8'), rel, extraNames);
+      const it = fromFile(readFileSync(join(folder, dir, name), 'utf8'), rel, extraNames, (code) => readCode(join(folder, dir), code, rel));
       const other = from.get(keyOf(it).toLowerCase());
       if (other) throw new IscError(`${rel} and ${other} hold the same object, ${keyOf(it)}. Keep one of them.`);
       from.set(keyOf(it).toLowerCase(), rel);
@@ -233,17 +272,33 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
   const missing = new Set<string>();
   const objects = bundle.objects.map((it) => {
     const key = keyOf(it);
-    const fill = (s: string, p: Path): string | undefined => {
-      const name = PLACEHOLDER.exec(s)?.[1];
-      if (!name) return undefined;
+    const where = target[target.length - 1];
+    const lookUp = (name: string, p: Path): string | undefined => {
       const v = values.find((x) => x.name === name);
       const to = v ? valueFor(v, target) : undefined;
-      if (to === undefined) {
-        missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${target[target.length - 1]}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v ? '' : ', and switch on "Values per tenant" under Features'}.`);
-        return undefined;
-      }
-      applied.push({ key, path: pathText(p), from: s, to, value: name });
+      if (to === undefined) missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${where}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v ? '' : ', and switch on "Values per tenant" under Features'}.`);
       return to;
+    };
+    const fill = (s: string, p: Path): unknown => {
+      const m = PLACEHOLDER.exec(s);
+      if (m) {
+        const to = lookUp(m[1], p);
+        if (to === undefined) return undefined;
+        const kind = (m[2] ?? 'text') as 'text' | 'number' | 'boolean' | 'json';
+        const typed = typedValue(kind, to);
+        if (typed === undefined) { missing.add(wrongKind(m[1], key, p, kind, where)); return undefined; }
+        applied.push({ key, path: pathText(p), from: s, to, value: m[1] });
+        return typed;
+      }
+      let changed = false;
+      const out = s.replace(INSIDE, (all, name: string) => {
+        const to = lookUp(name, p);
+        if (to === undefined) return all;
+        changed = true;
+        applied.push({ key, path: pathText(p), from: all, to, value: name });
+        return to;
+      });
+      return changed ? out : undefined;
     };
     const g = it as GitItem;
     const object = rewrite(it.object, fill) as Record<string, any>;

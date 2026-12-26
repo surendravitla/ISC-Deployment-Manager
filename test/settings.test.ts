@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { EngineError, getSettings, saveSettings, startDeploy, startPlan, decide, getDeployment } from '../src/engine';
+import { evidenceFolderProblem } from '../src/evidence';
 import { waitForJob } from '../src/jobs';
 import { loadPolicy, resolveChecks } from '../src/policy';
 import { clearGroupCache } from '../src/roles';
@@ -462,4 +463,10 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.equal(((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update, null, 'no repository named: no check');
   (await import('node:fs')).unlinkSync(rulesCopy);
   useReleaseLookup(async () => null);
+});
+
+test('the evidence folder is a full path on this computer, never a web link', () => {
+  assert.match(evidenceFolderProblem('https://acme.sharepoint.example/sites/iam/Evidence')!, /web address/);
+  assert.match(evidenceFolderProblem('evidence')!, /full path/);
+  assert.equal(evidenceFolderProblem('/mnt/evidence'), null);
 });

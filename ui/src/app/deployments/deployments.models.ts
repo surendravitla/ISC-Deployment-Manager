@@ -258,13 +258,13 @@ export interface GitPreview {
 }
 export interface GitResult { saved: number; branch?: string; commit?: string; pushed: boolean; pullRequest?: { how: 'compare page' | 'gitlab' | 'gh'; url?: string } }
 
-export interface TenantValue { name: string; types: string[]; path: string; values: Record<string, string> }
+export interface TenantValue { name: string; types: string[]; path: string; inside?: boolean; any?: boolean; values: Record<string, string> }
 export interface Extras {
   features: Record<string, boolean>;
   tenant_values: TenantValue[];
   never_deploy: { key: string; tenants: string[] }[];
   secret_env: { key: string; field: string; tenant: string; env: string }[];
-  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline' };
+  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline'; never_export: string[] };
   network_address: string;
   owner_match: 'name' | 'alias';
   connector_file_approval: boolean;

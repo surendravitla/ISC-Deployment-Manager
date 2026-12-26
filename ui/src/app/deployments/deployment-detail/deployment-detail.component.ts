@@ -224,7 +224,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   /** Planned adds, or planned deletes; attached files are counted in neither. */
   countAdds(adds: string[], what: 'add' | 'delete'): number {
-    return adds.filter((k) => (what === 'delete' ? k.startsWith('DELETE::') : !/^(DELETE|CONNECTOR_FILE|CUSTOM_CONNECTOR)::/.test(k))).length;
+    return adds.filter((k) => (what === 'delete' ? k.startsWith('DELETE::') : !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k))).length;
   }
 
   routeLabel(r: string | undefined): string {
@@ -391,7 +391,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (!d) return;
     const kept = this.ownerFeature() ? (d.plan.ownerChoices ?? []).filter((c) => !owners.some((n) => n.from === c.from)) : [];
     this.actionError.set(null);
-    const keys = (onlyKeys ?? [...new Set([...(d.plan.requested ?? []), ...d.plan.adds, ...Object.keys(d.plan.modifies)])]).filter((k) => !/^(DELETE|CONNECTOR_FILE|CUSTOM_CONNECTOR)::/.test(k));
+    const keys = (onlyKeys ?? [...new Set([...(d.plan.requested ?? []), ...d.plan.adds, ...Object.keys(d.plan.modifies)])]).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k));
     const deletes = d.plan.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length));
     try {
       this.working.set(true);

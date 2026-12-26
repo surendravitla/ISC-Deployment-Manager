@@ -1,11 +1,14 @@
 /** Deploying from Git: files that hold everything a deploy needs, one commit read safely, secrets by variable name only. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, getScan, gitPreview, gitSave, startDeploy, startNextStage, startPlan, startRollback, startScan } from '../src/engine';
-import { fromFile, readFolder, tokenize, withoutVolatile } from '../src/gitfiles';
+import { applyTenantValues, toPlaceholders } from '../src/tenantvalues';
+import { validateExtras } from '../src/extras';
+import { planWorkflow, withTargetSecrets } from '../src/workflowroute';
+import { fillPlaceholders, fromFile, readFolder, tokenize, withoutVolatile } from '../src/gitfiles';
 import { checkFolder, checkRef, checkUrl, gitEnv, readRepository } from '../src/gitsource';
 import { IscClient } from '../src/client';
 import { getSettings, saveSettings } from '../src/engine';
@@ -339,4 +342,140 @@ test('the pipeline follows the setting in the app, for a new plan and for one ap
     await choose('sandbox');
     assert.equal(await cli('rollback', '--run', 'runs/A1', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
   } finally { delete process.env.ISCDM_POLICY; }
+});
+
+const val = (name: string, more: object) => ({ name, types: [], path: '', values: {}, ...more }) as any;
+const one = (type: string, name: string, object: object) => ({ version: 1, objects: [{ version: 1, self: { type, name, id: '1' }, object }] }) as any;
+
+test('values per tenant: inside text, numbers, true or false, lists, one object only, and whatever the sandbox has', () => {
+  const values = [
+    val('HOST', { inside: true, values: { Sandbox: 'hr-sb.acme.example', Production: 'hr.acme.example' } }),
+    val('PORT', { path: '$..port', values: { Sandbox: '389', Production: '636' } }),
+    val('TLS', { path: '$..tls', values: { Sandbox: 'false', Production: 'true' } }),
+    val('BASES', { path: '$..bases', values: { Sandbox: '["OU=Test"]', Production: '["OU=Staff","OU=Partners"]' } }),
+    val('ONLY_HR', { types: ['SOURCE::HR'], values: { Sandbox: 'note-sb', Production: 'note' } }),
+    val('BATCH', { path: '$..batch', any: true, values: { Production: '500' } }),
+  ];
+  const object = { url: 'https://hr-sb.acme.example/api?h=hr-sb.acme.example', port: 389, tls: false, bases: ['OU=Test'], note: 'note-sb', batch: 7, other: 389 };
+  const want = { url: 'https://hr.acme.example/api?h=hr.acme.example', port: 636, tls: true, bases: ['OU=Staff', 'OU=Partners'], note: 'note', batch: 500, other: 389 };
+  const direct = applyTenantValues(one('SOURCE', 'HR', object), values, ['Production']);
+  assert.deepEqual(direct.missing, []);
+  assert.deepEqual(direct.bundle.objects[0].object, want);
+  assert.equal((applyTenantValues(one('SOURCE', 'Payroll', object), values, ['Production']).bundle.objects[0].object as any).note, 'note-sb');
+
+  // The same through files: placeholders out, values in.
+  const held = toPlaceholders(one('SOURCE', 'HR', object).objects[0], values).object as any;
+  assert.deepEqual(held, { url: 'https://%%HOST%%/api?h=%%HOST%%', port: '%%PORT:number%%', tls: '%%TLS:boolean%%', bases: '%%BASES:json%%', note: '%%ONLY_HR%%', batch: '%%BATCH:number%%', other: 389 });
+  const back = fillPlaceholders(one('SOURCE', 'HR', held), values, ['Production']);
+  assert.deepEqual(back.missing, []);
+  assert.deepEqual(back.bundle.objects[0].object, want);
+  // Filled files change nothing more when the values are applied after them, as a plan does.
+  assert.deepEqual(applyTenantValues(back.bundle, values, ['Production']).bundle.objects[0].object, want);
+
+  // A value of the wrong kind blocks; it is never written as text.
+  const bad = [val('PORT', { path: '$..port', values: { Sandbox: '389', Production: 'ldaps' } })];
+  assert.match(applyTenantValues(one('SOURCE', 'HR', object), bad, ['Production']).missing[0], /stands for a number/);
+  assert.match(fillPlaceholders(one('SOURCE', 'HR', held), bad, ['Production']).missing.join(' '), /stands for a number/);
+  // Text with percent signs that isn't a placeholder stays as it is, and values with $ are taken literally.
+  const odd = [val('A', { inside: true, values: { Sandbox: 'abcd', Production: '$& $1' } })];
+  assert.deepEqual(fillPlaceholders(one('ROLE', 'R', { d: '100%% sure %%A%%' }), odd, ['Production']).bundle.objects[0].object, { d: '100%% sure $& $1' });
+  assert.match(validateExtras({ tenant_values: [{ name: 'X', any: true, values: { Production: '1' } }] }).problems.join(' '), /give the path/);
+  assert.match(validateExtras({ tenant_values: [{ name: 'X', inside: true, values: { Sandbox: 'ab' } }] }).problems.join(' '), /too short/);
+});
+
+test('workflow secrets entered beforehand can be given per tenant', () => {
+  const wf = { name: 'W', enabled: true, definition: { steps: { Call: { attributes: { token: '$.secrets.prod-1', other: '$.secrets.sandbox-2' } } } } };
+  const p = planWorkflow('WORKFLOW::W', wf, null, new Set(), new Map(), ['$.secrets.prod-1']);
+  assert.deepEqual(p.enterAfter, ['Call > attributes.other']);
+  assert.deepEqual(withTargetSecrets(wf.definition, null, p.given).steps.Call.attributes, { token: '$.secrets.prod-1' });
+});
+
+const png = (s: string) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(s)]);
+const put = (path: string, data: string | Buffer) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, data); };
+
+test('files kept in Git go with their objects: connector files, finished connectors, a logo per tenant, rule code', async () => {
+  const saved = process.cwd();
+  process.env.ISCDM_POLICY = 'policy.json';
+  process.env.ISCDM_SECRETS_KEY = Buffer.alloc(32, 7).toString('base64');
+  const on = { ...features, connector_files: true, custom_connectors: true, branding: true };
+  const pol = JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: on, connector_file_approval: false, git: { never_export: ['WORKFLOW::Acme Flow'] } } });
+  env.sbx.add(item('BRANDING_CONFIG', 'Acme', { name: 'Acme', productName: 'Acme Access' }));
+  env.sbx.add(item('CONNECTOR_RULE', 'Acme Rule', { type: 'BuildMap', sourceCode: { version: '1.0', script: 'import java.util.*;\nreturn "a";\n' } }));
+  process.env.ISCDM_SECRET_ACME_LEDGER_PASSWORD = 'pw';
+  try {
+    writeFileSync('policy.json', pol);
+    assert.equal(await cli('files', '--out', 'config'), 0);
+    assert.ok(!existsSync('config/workflow/Acme Flow.json'), 'never exported');
+    assert.equal(readFileSync('config/connector-rule/Acme Rule.bsh', 'utf8'), 'import java.util.*;\nreturn "a";\n');
+    assert.ok(!readFileSync('config/connector-rule/Acme Rule.json', 'utf8').includes('java.util'));
+    put('config/connector-files/Acme Ledger/driver.jar', 'jar bytes');
+    put('config/custom-connectors/acme-hr/acme-hr.zip', 'zip bytes');
+    put('config/branding-logos/Acme/default.png', png('default'));
+    put('config/branding-logos/Acme/acme.png', png('own'));
+    writeFileSync('changed.txt', ['connector-files/Acme Ledger/driver.jar', 'custom-connectors/acme-hr/acme-hr.zip', 'branding-logos/Acme/acme.png', 'connector-rule/Acme Rule.bsh'].map((x) => `config/${x}`).join('\n'));
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+    const b = JSON.parse(readFileSync('b.json', 'utf8'));
+    assert.deepEqual(b.objects.map((x: any) => `${x.self.type}::${x.self.name}`).sort(), ['BRANDING_CONFIG::Acme', 'BRANDING_LOGO::Acme / acme.png', 'BRANDING_LOGO::Acme / default.png', 'CONNECTOR_FILE::Acme Ledger / driver.jar', 'CONNECTOR_RULE::Acme Rule', 'CUSTOM_CONNECTOR::acme-hr', 'SOURCE::Acme Ledger']);
+    assert.equal(b.objects.find((x: any) => x.self.type === 'CONNECTOR_RULE').object.sourceCode.script, 'import java.util.*;\nreturn "a";\n');
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F1', '--ticket', 'F1', '--author', 'test-author'), 0);
+    // Another machine: only the deployment's folder is there.
+    mkdirSync('other'); cpSync('runs', 'other/runs', { recursive: true }); process.chdir('other');
+    writeFileSync('policy.json', pol);
+    assert.equal(await cli('approve', '--run', 'runs/F1', '--approver', 'test-approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/F1', '--actor', 'test-deployer'), 0);
+    const wrote = env.prd.writes.map((w: any) => w.key);
+    assert.ok(wrote.some((k: string) => k.startsWith('CONNECTOR_FILE::') && k.endsWith('driver.jar')), wrote.join('|'));
+    const logo = env.prd.writes.filter((w: any) => w.key === 'BRANDING_CONFIG::Acme').pop() as any;
+    assert.ok(JSON.stringify(logo.body).includes('own'), 'its own logo, not the default one');
+    assert.equal(logo.body.productName, 'Acme Access');
+    assert.ok(existsSync('runs/F1/files'));
+    // A file changed after the approval is refused.
+    process.chdir('..');
+    writeFileSync('changed.txt', 'config/connector-files/Acme Ledger/driver.jar');
+    put('config/connector-files/Acme Ledger/driver.jar', 'jar bytes 2');
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1235', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F2', '--ticket', 'F2', '--author', 'test-author'), 0);
+    assert.equal(await cli('approve', '--run', 'runs/F2', '--approver', 'test-approver'), 0);
+    const sum = readdirSync('runs/F2/files')[0];
+    writeFileSync(`runs/F2/files/${sum}/driver.jar`, 'something else');
+    const before = env.prd.writes.filter((w: any) => w.key.startsWith('CONNECTOR_FILE::')).length;
+    await cli('apply', '--run', 'runs/F2', '--actor', 'test-deployer').catch(() => 1);
+    assert.equal(env.prd.writes.filter((w: any) => w.key.startsWith('CONNECTOR_FILE::')).length, before, 'the changed file is not sent');
+  } finally { process.chdir(saved); delete process.env.ISCDM_POLICY; delete process.env.ISCDM_SECRETS_KEY; }
+});
+
+test('build writes one tenant\'s files without contacting a tenant, and says what is missing', async () => {
+  process.env.ISCDM_POLICY = 'policy.json';
+  const values = (v: object) => writeFileSync('policy.json', JSON.stringify({ extras: { features, never_deploy: [{ key: 'WORKFLOW::Acme Flow', tenants: ['Production'] }], tenant_values: [{ name: 'HR_HOST', path: '$..host', values: { Sandbox: 'hr-sb.acme.example', ...v } }] } }));
+  try {
+    values({ Production: 'hr.acme.example' });
+    assert.equal(await cli('files', '--out', 'config'), 0);
+    await env.sbx.stop(); await env.prd.stop();
+    assert.equal(await cli('build', '--folder', 'config', '--tenant', 'Production', '--out', 'built'), 0);
+    const src = JSON.parse(readFileSync('built/source/Acme Ledger.json', 'utf8'));
+    assert.equal(src.object.connectorAttributes.host, 'hr.acme.example');
+    assert.deepEqual(src.secretsFrom, { 'connectorAttributes.password': 'ACME_LEDGER_PASSWORD' });
+    assert.ok(!existsSync('built/workflow/Acme Flow.json'));
+    values({});
+    assert.equal(await cli('build', '--folder', 'config', '--tenant', 'Production', '--out', 'built'), 1);
+  } finally { delete process.env.ISCDM_POLICY; }
+});
+
+test('files in Git reach a deployment planned in the app, and a finished connector can be chosen by itself', async () => {
+  policy({ extras: { features: { ...features, connector_files: true, custom_connectors: true }, connector_file_approval: false, git: { push: true, branch: 'export/one', pull_request: false } } });
+  await exported();
+  const work = join(env.dir, 'more');
+  g(env.dir, 'clone', '--quiet', bare, work);
+  put(join(work, 'config/connector-files/Acme Ledger/driver.jar'), 'jar bytes');
+  put(join(work, 'config/custom-connectors/acme-hr/acme-hr.zip'), 'zip bytes');
+  g(work, 'add', '.'); g(work, 'commit', '-m', 'files'); g(work, 'push', 'origin', 'HEAD:main');
+  await ok(startScan(o(), author, { git: true }));
+  const s = getScan(o(), true)!;
+  assert.equal(s.objects.find((x) => x.key === 'CUSTOM_CONNECTOR::acme-hr')!.status, 'new');
+  assert.ok(!s.objects.some((x) => x.type === 'CONNECTOR_FILE'));
+  const id = await plan('GITF', ['SOURCE::Acme Ledger', 'CUSTOM_CONNECTOR::acme-hr']);
+  const d = await getDeployment(o(), id, approver);
+  assert.deepEqual(d.plan.blockers, []);
+  assert.deepEqual(d.plan.coverage!.files.map((f) => [f.source, f.files.map((x) => x.name)]), [['Acme Ledger', ['driver.jar']]]);
+  assert.deepEqual(d.plan.coverage!.connectors.map((c) => c.name), ['acme-hr']);
 });

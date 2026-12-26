@@ -82,7 +82,7 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   return doc;
 }
 
-const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE']);
+const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO']);
 
 /** Per-source details: read with the sources, never asked of SP-Config. */
 const SOURCE_DETAIL_TYPES = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'CUSTOM_CONNECTOR']);

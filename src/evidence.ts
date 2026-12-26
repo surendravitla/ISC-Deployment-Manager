@@ -12,7 +12,7 @@ import { zip } from './zip';
 import { createHash, createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { blankCredentials, isSealedName } from './sealed';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { Policy } from './policy';
 import { Run, now } from './run';
 
@@ -110,7 +110,17 @@ export function evidenceConfigured(policy: Policy): string[] {
 
 // ------------------------------------------------------------------------------- destinations
 
+/** Why a folder can't take evidence, or null. A web address would otherwise become a folder of that name on the server. */
+export function evidenceFolderProblem(folder: string): string | null {
+  const f = folder.trim();
+  if (/^[a-z][a-z0-9+.-]+:\/?\/?/i.test(f) && !/^[a-z]:[\\/]/i.test(f)) return 'Evidence folder: a web address, such as a SharePoint or OneDrive link, can\'t be used here. Give a folder on the computer that runs the app: a network share, or a SharePoint or OneDrive folder that is synced to it.';
+  if (!isAbsolute(f)) return `Evidence folder: give the full path as the computer that runs the app sees it, for example ${process.platform === 'win32' ? '\\\\server\\share\\evidence' : '/mnt/evidence. A Windows share has to be mounted there first'}.`;
+  return null;
+}
+
 function toFolder(run: Run, folder: string, names: string[]): DestinationResult {
+  const wrong = evidenceFolderProblem(folder);
+  if (wrong) return { destination: 'folder', ok: false, error: wrong };
   const dest = join(folder, run.id);
   try {
     mkdirSync(dest, { recursive: true });

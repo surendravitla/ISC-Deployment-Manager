@@ -28,7 +28,7 @@ export const OBJECT_ROUTE_TYPES = new Set(OBJECT_ROUTE_ORDER);
  * API; forms before the workflows whose triggers name them; lifecycle states last, after the access they grant.
  */
 export const DEPLOY_ORDER: { phase: 'before' | 'import1' | 'sources' | 'import2' | 'after'; types: string[] }[] = [
-  { phase: 'before', types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'PASSWORD_INSTRUCTION', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', 'CUSTOM_CONNECTOR'] },
+  { phase: 'before', types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'BRANDING_LOGO', 'PASSWORD_INSTRUCTION', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', 'CUSTOM_CONNECTOR'] },
   { phase: 'import1', types: ['RULE', 'CONNECTOR_RULE', 'TRANSFORM', 'SOURCE'] },
   { phase: 'sources', types: ['SOURCE', 'CONNECTOR_FILE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'SOURCE_SCHEDULE', 'SERVICE_DESK_INTEGRATION'] },
   { phase: 'import2', types: ['IDENTITY_OBJECT_CONFIG', 'IDENTITY_PROFILE'] },

@@ -33,10 +33,26 @@
           @for (g of groups; track g.label) { <optgroup [label]="g.label">@for (s of g.sections; track s.id) { <option [value]="s.id">{{ s.label }}{{ changedIn().has(s.id) ? ' (unsaved)' : '' }}</option> }</optgroup> }
         </select></label>
       <nav class="toc panel" aria-label="Settings sections">
-        @for (g of groups; track g.label) {
-          <div class="eyebrow quiet">{{ g.label }}</div>
-          @for (s of g.sections; track s.id) {
-            <button type="button" [class.on]="current() === s.id" [attr.aria-current]="current() === s.id ? 'true' : null" (click)="jump(s.id)">{{ s.label }}@if (changedIn().has(s.id)) { <span class="unsaved">Unsaved</span> }</button>
+        <label class="find"><span class="sr">Find a setting</span>
+          <input type="search" placeholder="Find a setting" autocomplete="off" [ngModel]="query()" (ngModelChange)="find($event)" (keydown.escape)="find('')"></label>
+        @if (query().trim()) {
+          <p class="sr" role="status">{{ found().length }} found</p>
+          @for (f of found(); track $index) {
+            <button type="button" class="result" (click)="openFound(f)"><span>{{ f.label }}</span><span class="sub">{{ f.where }}</span></button>
+          } @empty { <p class="none quiet">No setting has that in its name.</p> }
+        } @else {
+          @for (g of groups; track g.label) {
+            <button type="button" class="grp" [attr.aria-expanded]="openGroup() === g.label" [attr.aria-controls]="'toc-' + g.id" (click)="toggleGroup(g.label)">
+              <app-icon name="down" [size]="18" /><span>{{ g.label }}</span>
+              @if (openGroup() !== g.label) {
+                @if (unsavedInGroup(g)) { <span class="unsaved">Unsaved</span> } @else if (holdsCurrent(g)) { <span class="here">Shown</span> }
+              }
+            </button>
+            <div class="subs" [id]="'toc-' + g.id" [hidden]="openGroup() !== g.label">
+              @for (s of g.sections; track s.id) {
+                <button type="button" class="sec" [class.on]="current() === s.id" [attr.aria-current]="current() === s.id ? 'true' : null" (click)="jump(s.id)">{{ s.label }}@if (changedIn().has(s.id)) { <span class="unsaved">Unsaved</span> }</button>
+              }
+            </div>
           }
         }
       </nav>
@@ -449,26 +465,34 @@
           <p class="panel-note">Values that differ between tenants, such as hosts, URLs, email addresses and group names. Each gets a placeholder name and a value for every tenant. Deploys fill in the target's value, and Git exports keep the placeholder, so one copy works everywhere. Needs "Values per tenant" under Features.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="Values per tenant">
             <table class="table w860 edit">
-              <thead><tr><th scope="col">Placeholder</th><th scope="col">Types</th><th scope="col">Path</th>
+              <thead><tr><th scope="col">Placeholder</th><th scope="col">Types or objects</th><th scope="col">Where in it</th>
                 @for (t of tenantColumns(); track t) { <th scope="col">{{ t }}</th> }
                 <th scope="col"><span class="sr">Change</span></th></tr></thead>
               <tbody>
                 @for (v of d.extras.tenant_values; track $index; let i = $index) {
                   @if (editingValue() === i) {
-                    <tr class="editing">
-                      <td><input type="text" class="mono" aria-label="Placeholder" placeholder="e.g. HR_HOST" [ngModel]="v.name" (ngModelChange)="v.name = $event.toUpperCase(); touched()"></td>
-                      <td><input type="text" aria-label="Types" placeholder="e.g. SOURCE (empty: all)" [ngModel]="v.types.join(', ')" (ngModelChange)="v.types = textList($event); touched()"></td>
-                      <td><input type="text" aria-label="Path" placeholder="e.g. $.connectorAttributes.host" [ngModel]="v.path" (ngModelChange)="v.path = $event; touched()"></td>
-                      @for (t of tenantColumns(); track t) {
-                        <td><input type="text" [attr.aria-label]="v.name + ' in ' + t" placeholder="Not set" [ngModel]="v.values[t]" (ngModelChange)="v.values[t] = $event; touched()"></td>
-                      }
-                      <td class="row-actions"><button class="btn btn-icon" type="button" aria-label="Done" (click)="editingValue.set(null)"><app-icon name="check" /></button></td>
-                    </tr>
+                    <tr class="editing"><td [attr.colspan]="tenantColumns().length + 4">
+                      <div class="value-form">
+                        <label class="field"><span>Placeholder</span><input type="text" class="mono" placeholder="HR_HOST" [ngModel]="v.name" (ngModelChange)="v.name = $event.toUpperCase(); touched()"></label>
+                        <label class="field"><span>Types or objects <span class="quiet">(empty: all)</span></span><input type="text" placeholder="SOURCE, or SOURCE::HR for one" [ngModel]="v.types.join(', ')" (ngModelChange)="v.types = textList($event); touched()"></label>
+                        <label class="field"><span>Where in it <span class="quiet">(empty: anywhere)</span></span><input type="text" class="mono" placeholder="$..host" [ngModel]="v.path" (ngModelChange)="v.path = $event; touched()"></label>
+                      </div>
+                      <div class="value-form checks">
+                        <label class="check"><input type="checkbox" [disabled]="!!v.any" [ngModel]="!!v.inside" (ngModelChange)="v.inside = $event; touched()"> Also inside longer text</label>
+                        <label class="check"><input type="checkbox" [disabled]="!v.path" [ngModel]="!!v.any" (ngModelChange)="v.any = $event; touched()"> Replace whatever the sandbox has there <span class="quiet">(needs "Where in it")</span></label>
+                      </div>
+                      <div class="value-form">
+                        @for (t of tenantColumns(); track t) {
+                          <label class="field"><span>{{ t }}</span><input type="text" placeholder="Not set" [disabled]="t === 'Sandbox' && !!v.any" [ngModel]="v.values[t]" (ngModelChange)="v.values[t] = $event; touched()"></label>
+                        }
+                      </div>
+                      <button class="btn" type="button" (click)="editingValue.set(null)"><app-icon name="check" />Done</button>
+                    </td></tr>
                   } @else {
                     <tr>
                       <th scope="row"><code>{{ v.name }}</code></th>
                       <td class="break">{{ v.types.join(', ') || 'All' }}</td>
-                      <td class="break"><code>{{ v.path || 'whole value' }}</code></td>
+                      <td class="break"><code>{{ v.path || 'whole value' }}</code>@if (v.inside) { <span class="sub">also inside longer text</span> }@if (v.any) { <span class="sub">whatever the sandbox has there</span> }</td>
                       @for (t of tenantColumns(); track t) {
                         <td class="break">@if (v.values[t]) { {{ v.values[t] }} } @else { <span class="badge warn">Not set</span> }</td>
                       }
@@ -485,6 +509,16 @@
             </table>
           </div>
           <p class="panel-note">A plan whose target has no value for a placeholder it uses is marked Needs fixing. Never put passwords or secrets here.</p>
+          <details class="help"><summary>How values work, with examples</summary>
+            <dl class="facts wide">
+              <div><dt>A text</dt><dd>HR_HOST, path <code>$..host</code>. Sandbox <code>hr-test.acme.example</code>, Production <code>hr.acme.example</code>. In Git files it reads <code>%%HR_HOST%%</code>.</dd></div>
+              <div><dt>Part of a longer text</dt><dd>Tick "Also inside longer text", and <code>https://hr-test.acme.example/api</code> becomes <code>https://%%HR_HOST%%/api</code>.</dd></div>
+              <div><dt>A number, true or false</dt><dd>Needs a path, such as <code>$.connectorAttributes.port</code>. It stays a number. In files: <code>%%HR_PORT:number%%</code>.</dd></div>
+              <div><dt>A list or a group of fields</dt><dd>Needs a path. Type the whole value as JSON, for example <code>["OU=Staff","OU=Partners"]</code>. In files: <code>%%SEARCH_BASES:json%%</code>.</dd></div>
+              <div><dt>Something the sandbox changes often</dt><dd>Tick "Whatever the sandbox has there" with a path. Each tenant always gets its own value, and the sandbox's is not needed.</dd></div>
+              <div><dt>One object only</dt><dd>Under "Types or objects" write <code>SOURCE::HR</code> in place of <code>SOURCE</code>.</dd></div>
+              <div><dt>A password or key</dt><dd>Not here. Files hold <code>{{ '$' }}{{ '{' }}secret:NAME{{ '}' }}</code>, and the deploy reads it from the server or the pipeline. See Secrets.</dd></div>
+            </dl></details>
 
           <div class="card">
             <div class="card-head"><strong>Never deploy to a tenant</strong>
@@ -592,6 +626,8 @@
               <input id="git-folder" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.folder" (ngModelChange)="d.extras.git.folder = $event; touched()"></div>
             <div class="row"><span class="row-label">Push to the repository<span class="sub">Pushes to the repository under Connections, or to the folder's own remote. The address is shown on the export screen for you to confirm. Never to the default branch.</span></span>
               <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.push" (ngModelChange)="d.extras.git.push = $event; touched()"> Push after exporting</label></div>
+            <div class="row"><label for="git-never">Never export<span class="sub">Objects an export always leaves out, as TYPE::name, separated by commas.</span></label>
+              <input id="git-never" type="text" placeholder="e.g. WORKFLOW::Sandbox Data Reset" [disabled]="!canEdit()" [ngModel]="listText(d.extras.git.never_export)" (ngModelChange)="d.extras.git.never_export = textList($event); touched()"></div>
             @if (d.extras.git.push) {
               <div class="row"><label for="git-branch">New branch<span class="sub">{{ '{' }}date{{ '}' }} and {{ '{' }}ticket{{ '}' }} are filled in.</span></label>
                 <input id="git-branch" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.branch" (ngModelChange)="d.extras.git.branch = $event; touched()"></div>
@@ -657,8 +693,8 @@
           <p class="panel-note">Each deployment's plan, approvals, deploy and verification are kept in the app. You can also copy them somewhere your auditors can reach. Passwords and keys stay in the server's settings, never here.</p>
           <div class="rows">
             <div class="row">
-              <label for="e-folder">Folder<span class="sub">A network share or a synced SharePoint/OneDrive folder.</span></label>
-              <input id="e-folder" type="text" [(ngModel)]="d.evidence.folder" (ngModelChange)="touched()">
+              <label for="e-folder">Folder<span class="sub">A folder on the computer that runs the app: a network share, or a SharePoint or OneDrive folder synced to that computer. A web link can't be used. Without one, download the evidence from each deployment as a .zip.</span></label>
+              <input id="e-folder" type="text" placeholder="e.g. /mnt/evidence" [(ngModel)]="d.evidence.folder" (ngModelChange)="touched()">
             </div>
             <div class="row">
               <span class="row-label">Azure Blob Storage<span class="sub">Uses the container address set on the server (EVIDENCE_AZURE_SAS_URL).</span></span>

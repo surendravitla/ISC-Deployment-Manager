@@ -14,8 +14,8 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Only the fields of a source that changed are sent, never its passwords, and the app checks afterwards that no password was lost.', tried: false },
   { id: 'source_details', label: 'Source schedules, attribute sync and native change detection', detail: 'Compared and deployed through their own calls.', tried: false },
   { id: 'machine_classification', label: 'Machine identity classification', detail: "A source's machine classification settings, only where the tenant has machine identity.", tried: false },
-  { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand, uploaded when new or changed.', tried: false },
-  { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand and uploaded as a new version.', tried: false },
+  { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand or kept in Git, uploaded when new or changed.', tried: false },
+  { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand or kept in Git, uploaded as a new version.', tried: false },
   { id: 'workflow_route', label: 'Workflows: switch off, keep secrets, restore', detail: "A workflow that is on is switched off while it is updated, then on again. The secrets it uses in the target stay as they are.", tried: false },
   { id: 'workflow_launchers', label: 'Interactive workflow launchers', detail: 'A new interactive workflow gets its launcher, switched off.', tried: false },
   { id: 'workflow_parameters', label: 'Workflow parameters by name', detail: 'Parameter storage references are found by name in the target.', tried: false },
@@ -24,7 +24,7 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'org_settings', label: 'Session, lockout, password and public identity settings', detail: 'Tenant-wide settings, field by field.', tried: false },
   { id: 'org_network', label: 'Network allow list', detail: 'Refused unless the address in Settings stays allowed. Always high risk.', tried: false },
   { id: 'org_sign_in', label: 'Sign-in provider (single sign-on)', detail: 'Needs a typed acknowledgement. Always high risk.', tried: false },
-  { id: 'branding', label: 'Branding', detail: 'Colours, names and texts; logos stay as they are in the target.', tried: false },
+  { id: 'branding', label: 'Branding', detail: 'Colours, names and texts. A logo is uploaded when one is kept in Git for the tenant; otherwise it stays as it is.', tried: false },
   { id: 'access_request_settings', label: 'Access request settings', detail: 'Tenant-wide access request settings.', tried: false },
   { id: 'password_instructions', label: 'Password instructions', detail: 'Custom texts on the password pages.', tried: false },
   { id: 'notification_templates', label: 'Notification templates (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
@@ -44,9 +44,13 @@ export const FEATURES: FeatureInfo[] = [
 export interface TenantValue {
   /** Placeholder name, letters, digits and underscores (written as %%NAME%% in Git exports). */
   name: string;
-  /** Where it applies: object types (empty = all) and an optional path such as $.connectorAttributes.host. */
+  /** Where it applies: object types or single objects as TYPE::name (empty = all) and an optional path such as $.connectorAttributes.host. */
   types: string[];
   path: string;
+  /** Also replace it inside longer text, such as the host in an address. */
+  inside?: boolean;
+  /** Replace whatever stands at the path, so the sandbox's value needn't be known. */
+  any?: boolean;
   /** Value per tenant or stage name ("Sandbox" for the sandbox). */
   values: Record<string, string>;
 }
@@ -69,6 +73,8 @@ export interface GitSettings {
   subfolder: string;
   /** Where deployments may come from, so one tenant isn't changed from two places. */
   deploy_from: DeployFrom;
+  /** Objects (TYPE::name) an export to Git always leaves out. */
+  never_export: string[];
 }
 
 export interface Extras {
@@ -91,7 +97,7 @@ export const DEFAULT_EXTRAS: Extras = {
   tenant_values: [],
   never_deploy: [],
   secret_env: [],
-  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either' },
+  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either', never_export: [] },
   network_address: '',
   owner_match: 'name',
   connector_file_approval: true,
@@ -119,7 +125,9 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     if (path && !/^\$(\.\.?[A-Za-z0-9_-]+|\[\*\]|\[\d+\])+$/.test(path)) problems.push(`Value ${name}: "${path}" isn't a path the app understands (for example $.connectorAttributes.host or $..host).`);
     const values: Record<string, string> = {};
     for (const [t, x] of Object.entries((v?.values ?? {}) as Record<string, unknown>)) if (String(x ?? '') !== '') values[String(t)] = String(x);
-    tenant_values.push({ name, types: strList(v?.types).map((t) => t.toUpperCase()), path, values });
+    if (v?.inside === true && (values.Sandbox ?? '').length <= 3 && values.Sandbox) problems.push(`Value ${name}: "${values.Sandbox}" is too short to be replaced inside longer text; it would be found almost anywhere.`);
+    tenant_values.push({ name, types: strList(v?.types).map((t) => (t.includes('::') ? `${t.split('::')[0].toUpperCase()}::${t.split('::').slice(1).join('::')}` : t.toUpperCase())), path, values, ...(v?.inside === true ? { inside: true } : {}), ...(v?.any === true ? { any: true } : {}) });
+    if (v?.any === true && !path) problems.push(`Value ${name}: to replace whatever the sandbox has, give the path it stands at.`);
   }
 
   const never_deploy = (Array.isArray(r.never_deploy) ? r.never_deploy : [])
@@ -144,7 +152,9 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     read_branch: String(g.read_branch ?? 'main').trim() || 'main',
     subfolder: String(g.subfolder ?? 'config').trim().replace(/^\/+|\/+$/g, ''),
     deploy_from: DEPLOY_FROM.includes(g.deploy_from) ? g.deploy_from : 'either',
+    never_export: strList(g.never_export),
   };
+  for (const k of git.never_export) if (!/^[A-Z_]+::.+/.test(k)) problems.push(`Never export: "${k}" should be TYPE::name, for example WORKFLOW::Sandbox Data Reset.`);
   if (git.deploy_from === 'git' && features.git_deploy !== true) problems.push('Git: to deploy only from Git, switch on "Deploy from Git" under Features first.');
   try { checkRef(git.read_branch); checkFolder(git.subfolder); } catch (e) { problems.push(`Git: ${(e as Error).message}`); }
   if (/^(main|master|trunk|develop)$/i.test(git.branch)) problems.push('Git: the export branch must be a new branch, not the default one.');

@@ -11,18 +11,18 @@ import { when } from '../deployments.utils';
 /** One environment's values, as rows the screen can edit (saved as { name: { substitutions } }). */
 interface EnvRows { name: string; substitutions: Substitution[]; }
 
-export const SETTINGS_GROUPS: { label: string; sections: { id: string; label: string }[] }[] = [
-  { label: 'Setup', sections: [
+export const SETTINGS_GROUPS: { id: string; label: string; sections: { id: string; label: string }[] }[] = [
+  { id: 'setup', label: 'Setup', sections: [
     { id: 'storage', label: 'Where deployments are kept' }, { id: 'connections', label: 'Connections' },
     { id: 'stages', label: 'Deployment path' }, { id: 'features', label: 'Features' }] },
-  { label: 'Rules', sections: [
+  { id: 'rules', label: 'Rules', sections: [
     { id: 'checks', label: 'Checks' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
     { id: 'rules', label: 'Risky-change approvals' }, { id: 'when', label: 'Deploy windows' }] },
-  { label: 'Per tenant', sections: [
+  { id: 'tenant', label: 'Per tenant', sections: [
     { id: 'env', label: 'Values per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
-  { label: 'Connected tools', sections: [
+  { id: 'tools', label: 'Connected tools', sections: [
     { id: 'git', label: 'Git' }, { id: 'notify', label: 'Notifications' }, { id: 'tickets', label: 'Change tickets' }, { id: 'evidence', label: 'Evidence' }] },
-  { label: 'Upkeep', sections: [
+  { id: 'upkeep', label: 'Upkeep', sections: [
     { id: 'schedules', label: 'Drift and daily summary' }, { id: 'limits', label: 'Limits and links' }, { id: 'platform', label: 'SailPoint platform' }] },
 ];
 export const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((g) => g.sections);
@@ -154,6 +154,52 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly savedNote = signal<string | null>(null);
   /** The one section shown. The others stay in the page, hidden, so nothing typed in them is lost. */
   readonly current = signal<string>(SETTINGS_SECTIONS[0].id);
+  /** The one group of the menu that is open; null when the person closed it. */
+  readonly openGroup = signal<string | null>(SETTINGS_GROUPS[0].label);
+  readonly query = signal('');
+  readonly found = signal<{ id: string; label: string; where: string; el: HTMLElement | null }[]>([]);
+
+  toggleGroup(label: string): void { this.openGroup.update((o) => (o === label ? null : label)); }
+  holdsCurrent(g: (typeof SETTINGS_GROUPS)[number]): boolean { return g.sections.some((s) => s.id === this.current()); }
+  unsavedInGroup(g: (typeof SETTINGS_GROUPS)[number]): boolean { return g.sections.some((s) => this.changedIn().has(s.id)); }
+
+  private show(id: string): void {
+    this.current.set(id);
+    this.openGroup.set(SETTINGS_GROUPS.find((g) => g.sections.some((s) => s.id === id))?.label ?? null);
+  }
+
+  /** Looks for a setting by what the page calls it. Every section is in the page, hidden or not. */
+  find(text: string): void {
+    this.query.set(text);
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) { this.found.set([]); return; }
+    const has = (t: string) => words.every((w) => t.toLowerCase().includes(w));
+    const out: { id: string; label: string; where: string; el: HTMLElement | null }[] = [];
+    for (const g of SETTINGS_GROUPS) for (const s of g.sections) {
+      if (has(s.label)) out.push({ id: s.id, label: s.label, where: g.label, el: null });
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>(`#s-${s.id} h3, #s-${s.id} .row > label, #s-${s.id} .row-label, #s-${s.id} .card-head strong, #s-${s.id} .field > span`))) {
+        const copy = el.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('.sub, .badge, input, select').forEach((x) => x.remove());
+        const label = (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (label && label.length < 90 && has(label) && !out.some((x) => x.id === s.id && x.label === label)) out.push({ id: s.id, label, where: s.label, el });
+      }
+    }
+    this.found.set(out.slice(0, 12));
+  }
+
+  openFound(f: { id: string; el: HTMLElement | null }): void {
+    this.find('');
+    this.jump(f.id);
+    if (!f.el) return;
+    setTimeout(() => {
+      f.el!.scrollIntoView({ block: 'center' });
+      const target = f.el!.closest('.row, .card, .field')?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])');
+      target?.focus({ preventScroll: true });
+      f.el!.classList.add('flash');
+      setTimeout(() => f.el!.classList.remove('flash'), 2000);
+    }, 30);
+  }
+
   private fragments: { unsubscribe(): void } | null = null;
   /** Bumped on every edit so `dirty` recomputes (the draft is edited in place by the form). */
   private readonly edits = signal(0);
@@ -204,7 +250,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     window.addEventListener('beforeunload', this.beforeUnload);
     // The section is part of the address, so a link can open one and Back goes to the one before.
-    this.fragments = this.route.fragment.subscribe((f) => { if (f && SETTINGS_SECTIONS.some((x) => x.id === f)) this.current.set(f); });
+    this.fragments = this.route.fragment.subscribe((f) => { if (f && SETTINGS_SECTIONS.some((x) => x.id === f)) this.show(f); });
     void this.load();
     void this.loadOwners();
   }
@@ -478,7 +524,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   /** Ready-made approval rules an admin can add with one click. */
   readonly suggestedRules: { label: string; rule: ApprovalRule }[] = [
     { label: 'Connector files and custom connectors', rule: { name: 'Connector files review', when: { types: ['CONNECTOR_FILE', 'CUSTOM_CONNECTOR'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
-    { label: 'Tenant settings', rule: { name: 'Tenant settings review', when: { types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_POLICY', 'PASSWORD_INSTRUCTION'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
+    { label: 'Tenant settings', rule: { name: 'Tenant settings review', when: { types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'BRANDING_LOGO', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_POLICY', 'PASSWORD_INSTRUCTION'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
   ];
   hasRule(name: string): boolean { return !!this.draft()?.approval_rules.some((r) => r.name === name); }
   addSuggestedRule(rule: ApprovalRule): void {
@@ -526,7 +572,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
 
   /** Shows one section and moves keyboard focus to its heading. */
   jump(id: string): void {
-    this.current.set(id);
+    this.show(id);
     void this.router.navigate([], { fragment: id, relativeTo: this.route });
     setTimeout(() => {
       window.scrollTo({ top: 0 });

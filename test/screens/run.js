@@ -392,11 +392,33 @@ async function main() {
     // ------------------------------------------------------------------ settings, one section at a time
     await admin.click('.links a:has-text("Settings")');
     await settle(admin);
-    const names = await admin.locator('.toc button').allInnerTexts();
-    check('settings has 19 sections in five groups', names.length === 19 && await admin.locator('.toc .eyebrow').count() === 5, names.join('|'));
+    const names = (await admin.locator('.toc .sec').allTextContents()).map((t) => t.trim());
+    check('settings has 19 sections in five groups', names.length === 19 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
+    check('one group of the menu is open at first', await admin.locator('.toc .grp[aria-expanded="true"]').count() === 1 && await admin.locator('.toc .sec:visible').count() === 4);
+    await admin.locator('.toc .grp', { hasText: 'Setup' }).click();
+    await admin.waitForTimeout(150);
+    check('a group closes when its name is pressed again', await admin.locator('.toc .sec:visible').count() === 0);
+    await look(admin, 'Settings, menu closed', 'settings-menu-closed');
+    // Opens the group a section is in, then the section, as a person would.
+    const go = async (name) => {
+      const group = await admin.locator('.toc .subs', { has: admin.locator('.sec', { hasText: new RegExp(`^${name}( ?Unsaved)?$`) }) }).getAttribute('id');
+      const head = admin.locator(`.toc .grp[aria-controls="${group}"]`);
+      if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+      await admin.locator(`#${group} .sec`, { hasText: new RegExp(`^${name}( ?Unsaved)?$`) }).click();
+    };
+    await admin.fill('.toc .find input', 'region');
+    await admin.fill('.toc .find input', 'azure blob');
+    check('a setting is found by its name', await admin.locator('.toc .result').count() >= 1, await admin.locator('.toc').innerText());
+    await look(admin, 'Settings, find', 'settings-find');
+    await admin.locator('.toc .result', { hasText: 'Azure Blob Storage' }).first().click();
+    await admin.waitForTimeout(120);
+    check('choosing it opens its section and its group', await admin.locator('.shown section.panel:visible h2').innerText() === 'Evidence' && await admin.locator('.toc .grp[aria-expanded="true"]').innerText() === 'Connected tools' && await admin.inputValue('.toc .find input') === '');
+    await admin.fill('.toc .find input', 'zzzz');
+    check('nothing found is said', await admin.locator('.toc .none').isVisible());
+    await admin.fill('.toc .find input', '');
     const visible = () => admin.locator('.shown section.panel:visible').count();
     for (const name of names) {
-      await admin.locator('.toc button', { hasText: new RegExp(`^${name}$`) }).click();
+      await go(name);
       await admin.waitForTimeout(80);
       const heading = await admin.locator('.shown section.panel:visible h2').allInnerTexts();
       check(`settings, ${name}: shown alone`, heading.length === 1 && heading[0] === name, heading.join('|'));
@@ -417,7 +439,11 @@ async function main() {
       }
       if (name === 'Features') check('a feature that is off is marked in red, one that is on in green', await admin.locator('#s-features .badge.bad:has-text("Off")').count() > 0 && await admin.locator('#s-features .check:has(input:checked) .badge.bad').count() === 0);
       if (name === 'Values per tenant' || name === 'Git') check(`settings, ${name}: says so when its feature is off, and only then`, await admin.locator('.shown .callout.bad.off').count() === (name === 'Git' ? 0 : 1));
-      if (name === 'Values per tenant') { await admin.click('#s-env button:has-text("Value")'); }
+      if (name === 'Values per tenant') {
+        await admin.click('#s-env button:has-text("Value")');
+        await admin.click('#s-env .help summary');
+        check('replacing whatever is there needs a place first', await admin.locator('.value-form .check input').nth(1).isDisabled());
+      }
       if (name === 'Risky-change approvals') await admin.click('button:has-text("Add rule")');
       if (name === 'Deploy windows') { await admin.click('button:has-text("Change window")'); await admin.click('button:has-text("Freeze")'); }
       if (name === 'Drift and daily summary') await admin.fill('#s-at', '08:00');
@@ -425,17 +451,17 @@ async function main() {
       await look(admin, `Settings, ${name}`, name === 'People and approvals' ? 'settings' : name === 'Connections' ? 'settings-connections' : `settings-${names.indexOf(name)}`);
     }
     await admin.click('.savebar button:has-text("Discard")');
-    await admin.locator('.toc button', { hasText: 'Checks' }).click();
+    await go('Checks');
     await admin.fill('#c-wait', '90');
-    await admin.locator('.toc button', { hasText: 'Limits and links' }).click();
+    await go('Limits and links');
     await admin.fill('#l-max', '321');
     check('unsaved changes are counted', await admin.locator('.savebar .badge').innerText() === '2 unsaved changes', await admin.locator('.savebar').innerText());
-    await admin.locator('.toc button', { hasText: 'Checks' }).click();
+    await go('Checks');
     check('what was typed is still there after switching sections', await admin.inputValue('#c-wait') === '90');
     const asked = new Promise((r) => admin.once('dialog', async (d) => { await d.dismiss(); r(true); }));
     await admin.locator('.links a', { hasText: 'Deployments' }).click();
     check('leaving with unsaved changes asks first, and stays', await Promise.race([asked, admin.waitForTimeout(3000).then(() => false)]) && admin.url().includes('deployment-settings'));
-    await admin.locator('.toc button', { hasText: 'Evidence' }).click();
+    await go('Evidence');
     await admin.click('.band button:has-text("Save settings")');
     await admin.waitForSelector('text=Saved:');
     await admin.reload();

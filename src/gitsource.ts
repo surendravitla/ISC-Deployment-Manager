@@ -82,7 +82,7 @@ export function checkFolder(folder: string): string {
 }
 
 /** The object files of one commit, as a bundle that names its repository and commit. */
-export async function readRepository(a: RepoAccess, ref: string, folder: string, workRoot: string, extraNames?: Set<string>): Promise<ExportDoc> {
+export async function readRepository(a: RepoAccess, ref: string, folder: string, workRoot: string, extraNames?: Set<string>, more?: (folder: string, doc: ExportDoc) => ExportDoc): Promise<ExportDoc> {
   const access = { ...a, url: checkUrl(a.url) };
   const wanted = checkRef(ref);
   const sub = checkFolder(folder);
@@ -96,7 +96,8 @@ export async function readRepository(a: RepoAccess, ref: string, folder: string,
     const at = resolve(dir, sub);
     if (at !== dir && !at.startsWith(dir + sep)) throw new IscError('That folder is outside the repository.');
     if (!existsSync(at)) throw new IscError(`The folder "${sub}" isn't in the repository at ${wanted}.`);
-    const doc = readFolder(at, extraNames);
+    const read = readFolder(at, extraNames);
+    const doc = more ? more(at, read) : read;
     const git: GitOrigin = { repository: access.url, ref: wanted, commit, folder: sub };
     return { ...doc, git } as unknown as ExportDoc;
   } finally {

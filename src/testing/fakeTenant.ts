@@ -11,7 +11,7 @@ import { compile } from './searchQuery';
 import { FakeExtraState, handleExtras, importMerge, newExtraState, stripped } from './fakeExtras';
 
 /** This app's own entries and per-source details, which SP-Config refuses in an export. */
-const NOT_EXPORTABLE = new Set(['DELETE', 'CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
+const NOT_EXPORTABLE = new Set(['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
 
 let counter = 1000;
 export const newId = (): string => `id${counter++}`;

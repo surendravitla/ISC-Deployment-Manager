@@ -37,6 +37,15 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Deploy from Git.** A deployment can take its objects from one commit of a repository instead of the sandbox, on the
   server or in a pipeline that plans on a pull request, takes its review as the approval and deploys on merge. Switched
   off until tried on a tenant.
+- **Values per tenant do more.** A value can stand inside longer text, be a number, true or false or a whole list, be meant
+  for one object only, or replace whatever the sandbox has at a place. A workflow secret already entered in the target can
+  be given as a value too. The Settings page shows an example of each.
+- **More kept in Git.** Connector files, finished custom connectors and a logo per tenant deploy from the repository, a
+  connector rule's code has a file of its own, and chosen objects can be kept out of every export. `iscdm build` writes
+  what one tenant would get, without contacting it.
+- **Settings menu.** Its groups open and close, one at a time, and "Find a setting" looks through all sections by name.
+- **Fixed: a web link as evidence folder** was accepted, and the copy went to a folder of that name on the server while the
+  app reported success. It is refused now, with what to use instead.
 - **Deployments from one place only.** Settings, Git can limit deployments to the sandbox, to Git or to the pipeline.
   A pipeline follows the same setting: the app leaves a marker for it in the target tenant.
 - **Fixed: the header on one row** at every zoom level, also with a long name.
