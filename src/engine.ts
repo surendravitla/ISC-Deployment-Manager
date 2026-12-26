@@ -1222,6 +1222,11 @@ function newRunId(o: EngineOptions, ticket: string): string {
   for (let i = 2; ; i++) if (take(`${base}-${i}`)) return `${base}-${i}`;
 }
 
+/** Where Settings let deployments come from, for a pipeline that asks; null when the settings can't be read. */
+export function deployFrom(o: EngineOptions): DeployFrom | null {
+  try { return policyOf(o).extras.git.deploy_from; } catch { return null; }
+}
+
 /** Why Settings doesn't allow a deployment from this place, or null. */
 function sourceRefused(policy: Policy, git: boolean): string | null {
   switch (policy.extras.git.deploy_from) {

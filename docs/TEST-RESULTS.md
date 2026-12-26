@@ -182,6 +182,8 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N30 | GitHub: review, merge, deploy, verify | Pass | 5 objects (group, source, identity profile, role, lifecycle state) created in 63 seconds from the files alone; compared afterwards, all as in the sandbox. Both GitHub accounts belong to one person, so this shows that the approval step works, not that a second person looked |
 | N31 | GitHub: roll back | Pass, after one fix | All 5 deleted, none left. Fixed: the workflow wasn't allowed to look up the pull request |
 | N32 | Sources written through their own API (partial updates) | Pass | New delimited file source, created and rolled back |
+| N33 | Change 30 roles, then at once a group, role, source, identity profile and lifecycle state (N22 again) | Pass | SailPoint refused the profile while identity tasks were in progress; the deploy said so, waited and finished verified after 192 seconds |
+| N34 | A held deployment after the first is deployed | Pass | Has to be planned again; the new plan says nothing is left to deploy |
 
 | Run against simulated tenants | Result |
 |---|---|

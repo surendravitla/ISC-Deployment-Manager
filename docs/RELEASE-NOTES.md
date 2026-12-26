@@ -38,6 +38,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   server or in a pipeline that plans on a pull request, takes its review as the approval and deploys on merge. Switched
   off until tried on a tenant.
 - **Deployments from one place only.** Settings, Git can limit deployments to the sandbox, to Git or to the pipeline.
+  A pipeline that knows the app's address follows the same setting.
 - **Fixed: a new identity profile together with its new source,** with "Sources: partial updates" on, was reported by the
   import check as pointing to nothing.
 - **Fixed: pipelines with separate machines for plan and deploy** couldn't open the plan's sealed files. The templates now
@@ -76,7 +77,7 @@ Changed:
 - `JWT_SECRET` and `SESSION_SECRET` are no longer used.
 
 This version's own web server and screens have been run on two real tenants; see [TEST-RESULTS.md](TEST-RESULTS.md).
-Not yet tried on a tenant: planning a held deployment again after the first is deployed. The Windows zip has not been used with a tenant from a person's own computer. See
+Not yet tried on a tenant: Git as the source inside the app, and secrets from variables. The Windows zip has not been used with a tenant from a person's own computer. See
 [SUPPORTED.md](../SUPPORTED.md) and the list under version 1.1.0 below.
 
 ## Version 1.1.0

@@ -45,9 +45,15 @@ can't be the approver.
 
 ## One way in
 
-The pipeline and the app don't know of each other's plans. Both refuse to deploy when the tenant changed after the plan,
-but to keep a tenant changed from one place only, set "Deployments may come from" in the app (Settings, Git) to
-**The Git pipeline only**. If you deploy from the app instead, disable `isc-deploy` under Actions.
+The pipeline and the app don't know of each other's plans. Both refuse to deploy when the tenant changed after the plan.
+To let only one of them deploy, set the variable `ISCDM_APP_URL` (Variables tab) to the app's https address, and choose in
+the app under Settings, Git, "Deployments may come from":
+
+- **The Git pipeline only:** the app plans and deploys nothing.
+- **The sandbox only** or **Git only, planned in this app:** the pipeline plans and deploys nothing.
+
+The pipeline asks the app before each plan and again before each deploy, so a pull request approved earlier is stopped
+too. If the app doesn't answer, nothing is deployed. Rolling back works either way.
 
 ## What to know
 

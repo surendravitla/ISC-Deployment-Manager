@@ -2,11 +2,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, getScan, gitPreview, gitSave, startDeploy, startNextStage, startPlan, startRollback, startScan } from '../src/engine';
 import { fromFile, readFolder, tokenize, withoutVolatile } from '../src/gitfiles';
 import { checkFolder, checkRef, checkUrl, gitEnv, readRepository } from '../src/gitsource';
+import { deployFrom } from '../src/engine';
+import { askApp } from '../src/oneway';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
 import { item } from '../src/testing/fakeTenant';
@@ -299,5 +303,43 @@ test('a pipeline: plan, deploy and rollback on different machines, with the same
     process.chdir(saved.cwd);
     delete process.env.ISCDM_POLICY;
     if (saved.key === undefined) delete process.env.ISCDM_SECRETS_KEY; else process.env.ISCDM_SECRETS_KEY = saved.key;
+  }
+});
+
+test('the pipeline follows the setting in the app, for a new plan and for one approved earlier', async () => {
+  let answer: () => { status: number; body: unknown } = () => ({ status: 200, body: { deployFrom: deployFrom(o()) } });
+  const app = createServer((_req, res) => { const a = answer(); res.writeHead(a.status, { 'content-type': 'application/json' }); res.end(JSON.stringify(a.body)); });
+  await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
+  const only = (deploy_from: string) => policy({ extras: { features, git: { push: true, branch: 'export/x', pull_request: false, deploy_from } } });
+  writeFileSync('pipeline.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features } }));
+  process.env.ISCDM_POLICY = 'pipeline.json';
+  process.env.ISCDM_APP_URL = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  try {
+    assert.equal(await cli('files', '--out', 'config'), 0);
+    writeFileSync('s.txt', 'TRANSFORM::New Transform\n');
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--select', 's.txt', '--out', 'b.json'), 0);
+    const make = (run: string) => cli('plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'test-author');
+    only('pipeline');
+    assert.equal(await make('A1'), 0);
+    assert.equal(await cli('approve', '--run', 'runs/A1', '--approver', 'test-approver'), 0);
+    for (const way of ['sandbox', 'git']) {
+      only(way);
+      await assert.rejects(askApp(), /made in the app only/);
+      assert.equal(await make('A2'), 1);
+      assert.equal(await cli('apply', '--run', 'runs/A1', '--actor', 'test-deployer'), 1);
+    }
+    writeFileSync(o().policyPath, '{ not json');
+    await assert.rejects(askApp(), /didn't say where deployments may come from/);
+    answer = () => ({ status: 503, body: {} });
+    await assert.rejects(askApp(), /couldn't be asked/);
+    await assert.rejects(askApp('http://app.acme.example'), /must start with https/);
+    assert.ok(!('TRANSFORM::New Transform' in env.prd.objects), 'nothing was written');
+    answer = () => ({ status: 200, body: { deployFrom: 'either' } });
+    assert.equal(await cli('apply', '--run', 'runs/A1', '--actor', 'test-deployer'), 0);
+    answer = () => ({ status: 200, body: { deployFrom: 'sandbox' } });
+    assert.equal(await cli('rollback', '--run', 'runs/A1', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  } finally {
+    delete process.env.ISCDM_APP_URL; delete process.env.ISCDM_POLICY;
+    await new Promise((r) => app.close(r));
   }
 });

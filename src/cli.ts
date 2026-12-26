@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { featureOffText } from './extras';
+import { askApp } from './oneway';
 import { OwnerChoice, peopleNamed } from './owners';
 import { exportExtras, saveExport, stageExport } from './gitexport';
 import { fromFile, originOf, readFolder } from './gitfiles';
@@ -265,6 +266,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
             owners.push({ from, to: found[0].name, id: found[0].id });
           }
         }
+        await askApp();
         const p = await planRun(run, bundle, target, {
           owners,
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
@@ -292,6 +294,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       }
       case 'apply': {
         const run = new Run(need(a, 'run'));
+        await askApp();
         const { deploy: rec } = await deployRun(run, targetOf(a, policy, run), policy, actor(a, 'actor'),
           { draftId: str(a, 'draft-id') || undefined, verify: false, source: run.load<Plan>('plan.json').git ? null : optionalClient('ISC_SRC') });
         if (rec.method === 'auto') {

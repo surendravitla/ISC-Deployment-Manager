@@ -409,6 +409,7 @@ test('files: only the screens\' own, with security headers; errors carry no stac
   assert.equal((await s.call('GET', '/anything')).headers.location, '/');
   assert.equal((await s.call('POST', '/', { body: {} })).status, 405);
   assert.equal((await s.call('GET', '/api/config')).json.ok, true);
+  assert.deepEqual(Object.keys((await s.call('GET', '/api/config')).json).sort(), ['deployFrom', 'name', 'ok', 'version'], 'no more than this without a sign-in');
   await s.signIn();
   const bad = await s.call('GET', '/api/deployments/%E0%A4%A');
   assert.ok(bad.status >= 400 && !/at \w+.*\.js/.test(bad.text));

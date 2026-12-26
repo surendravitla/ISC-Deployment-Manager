@@ -13,6 +13,7 @@ export * from './settings';
 export * from './connections';
 export * from './shared';
 export { handleRequest } from './requests';
+export { deployFrom } from './engine';
 export * from './desktop';
 export * from './spconfig';
 export * from './integrations';
