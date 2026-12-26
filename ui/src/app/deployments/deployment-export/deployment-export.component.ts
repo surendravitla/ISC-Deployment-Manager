@@ -1,24 +1,26 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterModule } from '@angular/router';
-import { Capabilities, GitPreview, GitResult, ScanResult } from '../deployments.models';
+import { FrameService } from '../../frame.service';
+import { IconComponent } from '../../ui/icon.component';
+import { splitKey, saveBase64 } from '../deployments.utils';
+import { GitPreview, GitResult, ScanResult } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 
 /** Saves a tenant's configuration as files, with values per tenant as placeholders, and optionally pushes them. */
 @Component({
   selector: 'app-deployment-export',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
   templateUrl: './deployment-export.component.html',
   styleUrl: './deployment-export.component.scss',
 })
 export class DeploymentExportComponent implements OnInit {
   private readonly api = inject(DeploymentsApiService);
 
-  readonly caps = signal<Capabilities | null>(null);
+  private readonly frame = inject(FrameService);
+  readonly caps = this.frame.caps;
+  readonly splitKey = splitKey;
   readonly scan = signal<ScanResult | null>(null);
   readonly side = signal<'source' | 'target'>('source');
   readonly which = signal<'changed' | 'all'>('changed');
@@ -35,9 +37,30 @@ export class DeploymentExportComponent implements OnInit {
   readonly blocking = computed(() => (this.preview()?.findings ?? []).filter((f) => f.kind === 'sandbox value'));
   readonly blanked = computed(() => (this.preview()?.findings ?? []).filter((f) => f.kind === 'secret'));
 
+  readonly since = computed(() => {
+    const f = this.preview()?.files ?? [];
+    const n = (x: string) => f.filter((y) => y.since === x).length;
+    return f.some((x) => x.since) ? { new: n('new'), changed: n('changed'), same: n('same') } : null;
+  });
+
+  async download(): Promise<void> {
+    const p = this.preview();
+    if (!p) return;
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      const z = await this.api.gitZip(p.id);
+      saveBase64(z.name, z.base64);
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'The files could not be downloaded.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   async ngOnInit(): Promise<void> {
     try {
-      this.caps.set(await this.api.capabilities());
+      await this.frame.load();
       this.scan.set(await this.api.scan());
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load.');

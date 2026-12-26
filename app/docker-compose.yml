@@ -1,5 +1,5 @@
 # ISC Deployment Manager. Only the sign-in client is needed here: put TENANT_URL, CLIENT_ID and
-# CLIENT_SECRET in app/.env (never commit it; without them the app shows sample deployments only), then
+# CLIENT_SECRET in app/.env (never commit it; without them nobody can sign in), then
 #   docker compose -f app/docker-compose.yml up -d --build
 # Everything else (SailPoint API clients, email, Teams, Slack, ServiceNow, Jira, evidence storage) is set up
 # by an admin on the app's Settings page. Values below are optional and only used when the screen has none.

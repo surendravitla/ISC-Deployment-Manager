@@ -10,8 +10,8 @@ SailPoint's TypeScript SDK (`sailpoint-api-client`, MIT), `axios` (MIT) and `nod
 
 ## In the screens
 
-The screens are built with Angular and Angular Material (MIT) and RxJS (Apache-2.0), and use the Material Icons
-font by Google (Apache-2.0) through the `material-icons` package. The packages are listed in `sbom-ui.cdx.json`,
+The screens are built with Angular (MIT) and RxJS (Apache-2.0). They include two typefaces, Inter and JetBrains Mono,
+both under the SIL Open Font License 1.1, through the `@fontsource-variable` packages. The packages are listed in `sbom-ui.cdx.json`,
 and the licence texts of everything built into the screens are in `3rdpartylicenses.txt` beside them
 (`/app/public/3rdpartylicenses.txt` in the container image).
 

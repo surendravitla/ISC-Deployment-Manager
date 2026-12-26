@@ -53,6 +53,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/safety', (o, v) => E.safetyResults(o, v)),
   route('POST', '/deployments/safety-check', (o, v, _p, b) => E.safetyCheck(o, v, text(b.source)), 202),
   route('POST', '/deployments/git/preview', (o, v, _p, b) => E.gitPreview(o, v, { keys: strings(b.keys), side: text(b.side) === 'target' ? 'target' : 'source' })),
+  route('GET', '/deployments/git/:id/zip', (o, v, p) => E.gitZip(o, v, p.id)),
   route('POST', '/deployments/git/save', (o, v, _p, b) => E.gitSave(o, v, { id: text(b.id), confirmRemote: text(b.confirmRemote), branch: text(b.branch) })),
   route('POST', '/deployments/platform', (o, v, _p, b) => E.changePlatform(o, v, {
     tenant: text(b.tenant), action: text(b.action) as 'mark-fixed' | 'restore-limit' | 'dismiss',
@@ -65,11 +66,11 @@ const ROUTES: Route[] = [
   })),
   route('DELETE', '/deployments/templates/:templateId', (o, v, p) => E.deleteTemplate(o, v, p.templateId)),
   route('GET', '/deployments/jobs/:jobId', (o, _v, p) => E.jobStatus(o, p.jobId)),
-  route('POST', '/deployments/demo', (o, v, _p, b) => E.setDemo(o, v, b.on === true)),
   route('GET', '/deployments/support-bundle', (o, v) => E.supportBundle(o, v)),
   route('GET', '/deployments/:id/support-bundle', (o, v, p) => E.supportBundle(o, v, p.id)),
   route('GET', '/deployments/:id/evidence-zip', (o, v, p) => E.evidenceZipNow(o, p.id, v)),
   route('GET', '/deployments/:id', (o, v, p) => E.getDeployment(o, p.id, v)),
+  route('GET', '/deployments/:id/progress', (o, _v, p) => E.deployProgress(o, p.id)),
   route('GET', '/deployments/:id/report', (o, _v, p) => E.reportHtml(o, p.id)),
   route('POST', '/deployments/:id/decision', (o, v, p, b) => E.decide(o, p.id, v, text(b.decision), text(b.comment), obj(b.deleteNames) as Record<string, string>)),
   route('POST', '/deployments/:id/deploy', (o, v, p, b) => E.startDeploy(o, p.id, v, obj(b) as any), 202),
@@ -99,7 +100,7 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
     try {
       await E.mustOpen(o, viewer);
       // With a settings lock in the target tenant, nothing but reading and an admin's save happens on other settings.
-      if (m !== 'GET' && clean !== '/deployments/settings' && clean !== '/deployments/demo') await E.mustMatchLock(o);
+      if (m !== 'GET' && clean !== '/deployments/settings') await E.mustMatchLock(o);
       return { status: r.status ?? 200, body: await r.handle(o, viewer, params, obj(body) ?? {}) };
     } catch (err) {
       const code = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : 500;

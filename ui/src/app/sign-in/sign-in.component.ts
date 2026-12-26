@@ -1,9 +1,8 @@
-import { Component, OnInit, computed, inject } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { ActivatedRoute, Router, RouterModule } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { SessionService } from '../session.service';
+import { IconComponent } from '../ui/icon.component';
 
 const PROBLEMS: Record<string, string> = {
   expired: 'That sign-in took too long, or was started in another browser. Sign in again.',
@@ -12,10 +11,10 @@ const PROBLEMS: Record<string, string> = {
   'no-answer': 'The tenant did not answer. Try again in a moment.',
 };
 
-/** Signing in, or, before a tenant is set up, the way to the sample deployments. */
+/** Signing in with SailPoint, or how to set that up on a new server. */
 @Component({
   selector: 'app-sign-in',
-  imports: [RouterModule, MatButtonModule, MatIconModule],
+  imports: [IconComponent],
   templateUrl: './sign-in.component.html',
   styleUrl: './sign-in.component.scss',
 })
@@ -24,6 +23,7 @@ export class SignInComponent implements OnInit {
   private readonly query = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
   readonly session = inject(SessionService);
   readonly me = this.session.me;
+  readonly reachable = signal<boolean | null>(null);
   readonly to = computed(() => this.query().get('to') ?? '');
   readonly problem = computed(() => {
     const p = this.query().get('problem');
@@ -36,5 +36,6 @@ export class SignInComponent implements OnInit {
   ngOnInit(): void {
     // Already signed in (a second tab, or the Back button).
     if (this.me().signedIn) void this.router.navigateByUrl(/^\/[a-z]/.test(this.to()) ? this.to() : '/deployments', { replaceUrl: true });
+    else if (this.me().signInReady) void this.session.tenantAnswers().then((r) => this.reachable.set(r));
   }
 }

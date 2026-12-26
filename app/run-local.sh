@@ -3,8 +3,7 @@
 #   ./app/run-local.sh            then open http://localhost:3000
 #   ./app/run-local.sh --rebuild  after changing or updating the code
 # The first run builds the app (a few minutes). Needs Node.js 22 or later. The first start asks for the sign-in
-# client; press Return to look around with sample deployments first. Every other setting is made on the app's
-# Settings page. Deployments and settings are kept in app/data.
+# client. Every other setting is made on the app's Settings page. Deployments and settings are kept in app/data.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/app"; DATA="$APP/data"
@@ -20,24 +19,19 @@ if [ -z "${TENANT_URL:-}" ] || [ -z "${CLIENT_ID:-}" ] || [ -z "${CLIENT_SECRET:
   echo "First start: the app needs the SailPoint OAuth client people sign in with."
   echo "Create it in SailPoint: Admin > Global > Security Settings > API Management > New,"
   echo "grant types Authorization Code and Refresh Token, redirect URL http://localhost:$PORT/api/oauth/callback"
-  echo "To look around with sample deployments first, press Return."
   echo
   while :; do
     read -r -p "SailPoint tenant address for signing in (e.g. https://acme.identitynow.com): " TENANT_URL
-    case "$TENANT_URL" in ''|https://*) break;; *) echo "  It must start with https://";; esac
+    case "$TENANT_URL" in https://*) break;; *) echo "  It must start with https://";; esac
   done
-  if [ -n "$TENANT_URL" ]; then
-    while [ -z "${CLIENT_ID:-}" ]; do read -r -p "Sign-in client ID: " CLIENT_ID; done
-    while [ -z "${CLIENT_SECRET:-}" ]; do read -r -s -p "Sign-in client secret (hidden as you type): " CLIENT_SECRET; echo; done
-    umask 077
-    { [ -f "$APP/.env" ] && grep -Ev '^[[:space:]]*(TENANT_URL|CLIENT_ID|CLIENT_SECRET)=' "$APP/.env" || echo "# Sign-in client for ISC Deployment Manager. Everything else is set up on the app's Settings page."
-      printf 'TENANT_URL=%s\nCLIENT_ID=%s\nCLIENT_SECRET=%s\n' "$TENANT_URL" "$CLIENT_ID" "$CLIENT_SECRET"; } > "$APP/.env.new"
-    mv "$APP/.env.new" "$APP/.env"; chmod 600 "$APP/.env"
-    export TENANT_URL CLIENT_ID CLIENT_SECRET
-    echo "Saved to app/.env."
-  else
-    unset TENANT_URL CLIENT_ID CLIENT_SECRET
-  fi
+  while [ -z "${CLIENT_ID:-}" ]; do read -r -p "Sign-in client ID: " CLIENT_ID; done
+  while [ -z "${CLIENT_SECRET:-}" ]; do read -r -s -p "Sign-in client secret (hidden as you type): " CLIENT_SECRET; echo; done
+  umask 077
+  { [ -f "$APP/.env" ] && grep -Ev '^[[:space:]]*(TENANT_URL|CLIENT_ID|CLIENT_SECRET)=' "$APP/.env" || echo "# Sign-in client for ISC Deployment Manager. Everything else is set up on the app's Settings page."
+    printf 'TENANT_URL=%s\nCLIENT_ID=%s\nCLIENT_SECRET=%s\n' "$TENANT_URL" "$CLIENT_ID" "$CLIENT_SECRET"; } > "$APP/.env.new"
+  mv "$APP/.env.new" "$APP/.env"; chmod 600 "$APP/.env"
+  export TENANT_URL CLIENT_ID CLIENT_SECRET
+  echo "Saved to app/.env."
 fi
 
 if [ $REBUILD = 1 ] || [ ! -f "$ROOT/dist/server/main.js" ]; then

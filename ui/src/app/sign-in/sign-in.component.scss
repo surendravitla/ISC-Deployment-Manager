@@ -1,15 +1,33 @@
-.page { display: flex; justify-content: center; padding: 8vh 20px 48px; }
-.card {
-  width: 100%; max-width: 480px; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 14px;
-  background: var(--pa-surface); color: var(--pa-ink); border: 1px solid var(--pa-line); border-radius: 16px;
+.split { min-height: 100vh; display: flex; flex-wrap: wrap; }
+.about { flex: 1 1 440px; box-sizing: border-box; padding: 48px 44px; background: #14233c; color: #fff; display: flex; flex-direction: column; justify-content: space-between; gap: 40px; }
+.brand { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 800; }
+.mid { display: flex; flex-direction: column; gap: 28px; }
+.about .eyebrow, .foot { color: #b8c9dd; }
+h1 { margin: 10px 0 0; font-size: clamp(30px, 5vw, 44px); line-height: 1.1; font-weight: 800; letter-spacing: -.03em; }
+.path { display: flex; align-items: center; gap: 8px; color: #7b93b8; }
+.stop { flex: 1 1 0; min-width: 0; border: 1px solid #3a5078; border-top-width: 4px; border-radius: 6px; padding: 12px; background: #1a2d4c; color: #fff; font-size: 13px; font-weight: 700; }
+.stop.sandbox { border-top-color: #5bd08a; } .stop.test { border-top-color: #ffc95c; } .stop.production { border-top-color: #e5554a; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+li strong { display: block; font-size: 15px; color: #fff; }
+.about li { display: flex; gap: 14px; color: #b8c9dd; }
+.tile { width: 40px; height: 40px; flex: none; border: 1px solid #3a5078; border-radius: 6px; background: #1a2d4c; color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.foot { font-size: 13px; border-top: 1px solid #24375a; padding-top: 16px; }
+.side { flex: 999 1 480px; min-width: 0; box-sizing: border-box; padding: 56px 32px; display: flex; align-items: center; justify-content: center; }
+.center { width: 100%; max-width: 440px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.head { padding: 28px 32px 8px; }
+.head .eyebrow { color: var(--blue); }
+.head p { margin: 8px 0 0; color: var(--quiet); }
+h2 { margin: 8px 0 0; font-size: 28px; line-height: 34px; font-weight: 800; letter-spacing: -.02em; }
+.tenant-line { margin: 16px 32px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--shade); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.tenant-line .mono { overflow-wrap: anywhere; }
+.problem { margin: 16px 32px 0; padding: 12px 14px; border-radius: 4px; background: var(--bad-soft); color: var(--bad-text); display: flex; gap: 10px; }
+.ways { padding: 20px 32px 28px; display: grid; gap: 12px; }
+.ways .btn { white-space: normal; text-align: center; padding-block: 8px; }
+.note { padding: 16px 32px; background: var(--shade); border-top: 1px solid var(--line); font-size: 13px; color: var(--quiet); display: flex; gap: 10px; }
+ol { margin: 8px 0 0; padding: 0 32px 28px 52px; display: grid; gap: 10px; }
+.under { margin: 16px 0 0; font-size: 13px; color: var(--quiet); text-align: center; }
+@media (max-width: 640px) {
+  .path { gap: 4px; } .stop { padding: 10px 8px; font-size: 12px; } .about { padding: 28px 16px; gap: 24px; flex: 1 1 100%; min-width: 0; } .about ul, .foot { display: none; }
+  .side { flex: 1 1 100%; padding: 24px 16px 40px; } .head { padding: 24px 20px 8px; } .tenant-line, .problem { margin-inline: 20px; } .ways { padding: 20px; } .note { padding: 16px 20px; }
 }
-h1 { margin: 0; font-size: 26px; font-weight: 700; }
-h2 { margin: 10px 0 0; font-size: 17px; font-weight: 600; }
-p { margin: 0; }
-.wide { width: 100%; min-height: 46px; }
-.small { color: var(--pa-muted); font-size: 13px; }
-.problem { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--pa-bad-soft); color: var(--pa-bad-soft-text); }
-.problem mat-icon { flex: none; }
-ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--pa-code); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
-@media (max-width: 600px) { .card { padding: 22px; } }

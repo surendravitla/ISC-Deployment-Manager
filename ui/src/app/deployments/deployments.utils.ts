@@ -77,16 +77,31 @@ export function impactRows(plan: Plan): ImpactRow[] {
   return rows;
 }
 
-export function when(iso?: string): string {
+/** "Today, 8:12 AM", "Yesterday, 4:31 PM" or "Dec 23, 11:05 AM", in this person's own clock. */
+export function when(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  return sameDay
-    ? `Today ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - day) / 86_400_000);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (days === 0) return `Today, ${time}`;
+  if (days === 1) return `Yesterday, ${time}`;
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })}, ${time}`;
 }
+
+/** "2 roles, 1 transform" for a list of object keys. */
+export function typeCounts(keys: string[]): { type: string; label: string; count: number }[] {
+  const n = new Map<string, number>();
+  for (const k of keys) n.set(k.split('::')[0], (n.get(k.split('::')[0]) ?? 0) + 1);
+  return [...n].map(([type, count]) => ({ type, count, label: plural(typeLabel(type).toLowerCase(), count) })).sort((a, b) => b.count - a.count);
+}
+export function plural(word: string, n: number): string {
+  if (n === 1) return word;
+  return /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(s|ch|sh)$/.test(word) ? word : `${word}s`;
+}
+export const typeWords = (keys: string[]): string => typeCounts(keys).map((t) => `${t.count} ${t.label}`).join(', ');
 
 export const EVENT_LABELS: Record<string, string> = {
   planned: 'Planned', approve: 'Approved', reject: 'Rejected', uploaded: 'Uploaded to Config Hub',

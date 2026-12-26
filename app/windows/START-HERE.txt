@@ -1,11 +1,11 @@
 ISC Deployment Manager @VERSION@, signed edition for Windows
 
-The Windows download to start with. It runs on computers that refuse programs without a known publisher's
+For one person on one computer; a team uses the server edition. It runs on computers that refuse programs without a known publisher's
 signature, and nothing is installed. It is the team server, started on this computer and used in your browser.
 
 Start
-  Double-click ISC-Deployment-Manager.cmd. Your browser opens http://localhost:3000 with sample deployments
-  to look around in. Keep the black window open while you use the app. Closing it stops the app.
+  Double-click ISC-Deployment-Manager.cmd. Your browser opens http://localhost:3000. The first time, that page says
+  how to connect your tenant. Keep the black window open while you use the app. Closing it stops the app.
 
 Connect your tenant
   1. In the tenant people sign in to, an admin creates an OAuth client:

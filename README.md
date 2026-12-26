@@ -12,24 +12,22 @@
 
 Nothing in these steps changes a tenant.
 
-1. **Get it.** From the Releases page take the newest release (while the page shows only pre-releases, the
-   newest of those). On a Windows computer: `ISC-Deployment-Manager-windows-signed.zip`
-   ([On one Windows computer](#on-one-windows-computer-the-signed-edition)). For a team: the published
-   container image ([Install the app: team server](#install-the-app-team-server-docker)).
+1. **Get it.** For a team, run the published container image on a server
+   ([Install the app: team server](#install-the-app-team-server-docker)). For one person on a Windows computer,
+   take `ISC-Deployment-Manager-windows-signed.zip` from the newest release (while the page shows only
+   pre-releases, the newest of those): [the signed edition](#on-one-windows-computer-the-signed-edition).
    Check the download first ([Check a download](#check-a-download)).
-2. **Look around with sample deployments.** Start it without filling anything in and choose **Look around with
-   sample deployments**. You get four from made-up tenants: one waiting for approval, one approved, one deployed
-   and one rolled back. Open each and read the plan and the change report. Nothing there can be changed.
-3. **Sign in to a tenant.** Create the sign-in client ([Set up](#set-up)), put its three values in the settings
-   file and start the app again. The sample deployments are gone, and the app opens on its sign-in page.
-   Signing in changes nothing in the tenant.
-4. **Connect your tenants, read-only.** Settings › Connections: add the sandbox and the target, each with a
+2. **Sign in to a tenant.** Create the sign-in client ([Set up](#set-up)), put its three values in the settings
+   file and start the app. Until then its first page says what is missing. Open it and choose **Sign in to
+   SailPoint with SSO**, or the button below it for accounts with a user name and password. Signing in changes
+   nothing in the tenant.
+3. **Connect your tenants, read-only.** Settings › Connections: add the sandbox and the target, each with a
    connection that may only read ([Least privilege](#least-privilege)). Press **Test** on each. Under
-   Settings › Deploy switch on **Read-only mode**.
-5. **Compare.** New deployment reads both tenants and lists what is new or changed.
-6. **Plan one small thing.** Tick one transform, give it a ticket and a title, **Create plan**. The plan shows
+   Settings › Deploying switch on **Read-only mode**.
+4. **Compare.** New deployment reads both tenants and lists what is new or changed.
+5. **Plan one small thing.** Tick one transform, give it a ticket and a title, **Make the plan**. The plan shows
    every field that would change, who would be affected, and what the sign-ins can and can't see.
-7. **When you are ready to deploy,** give the target connection the rights to change what you deploy, switch
+6. **When you are ready to deploy,** give the target connection the rights to change what you deploy, switch
    Read-only mode off, and choose a preset under Settings › Features.
 
 The Getting started panel on the Deployments page follows the same steps and ticks them off.
@@ -86,7 +84,7 @@ Configuration Hub draft and respects Configuration Hub approvals.
 
 ## Guide
 
-1. Pick how to run it: [on a server with Docker](#install-the-app-team-server-docker), [on one Windows computer](#on-one-windows-computer-the-signed-edition) or [from the source](#from-the-source-no-docker).
+1. Pick how to run it: [on a server with Docker](#install-the-app-team-server-docker) for a team, [on one Windows computer](#on-one-windows-computer-the-signed-edition), or [from the source](#from-the-source-no-docker).
 2. Sign in as a SailPoint tenant admin and complete **Settings** (connections, people, checks).
 3. Create a deployment, review its plan, have someone else approve it, deploy, and keep the change report.
 4. Try the features under **Settings › Features** on a test tenant first: [TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md).
@@ -102,7 +100,7 @@ The rest of this page is the full reference.
 | App screens | `ui/` | Deployments, New deployment, plan review, Settings and Export to Git (Angular) |
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 276 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 285 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -110,63 +108,16 @@ Nobody edits code or settings files. The only thing needed before the app starts
 
 **Before you start:** in the tenant people sign in to, create an OAuth client (**Admin › Global › Security Settings › API Management › New**). Use grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all` (a person never gets more than their own user level allows), and redirect URL `http://localhost:3000/api/oauth/callback`, or your server's address. Keep its client ID and secret to hand. Later, on the Settings page, you'll also need an API client in the sandbox (read-only, `sp:config:read`) and one in the target; "Access needed" below lists their rights.
 
-### From the source (no Docker)
-
-Needs Node.js 22 or later.
-
-1. On Windows, double-click **Start-Deployment-Manager.cmd** in the product folder; on macOS or Linux run
-   `./app/run-local.sh`. The first start builds the app (a few minutes). It then asks for three things:
-   - the tenant address (press Enter here to look around with sample deployments first)
-   - the sign-in client ID
-   - the client secret, hidden as you type
-
-   It saves them to `app\.env`, readable by your account only. Later starts take seconds.
-2. Your browser opens http://localhost:3000. Click **Sign in with SailPoint** and sign in as a **SailPoint tenant admin**. Tenant admins are always admins of the app.
-3. Open **Settings**. Under **Connections**, enter the sandbox and target API clients and press **Test connection** on each. Then add email, Teams, Slack, ServiceNow, Jira or evidence storage if you use them.
-4. Work down the rest of Settings: who may author, approve and deploy, which checks run, deploy windows, the deployment path, notifications, and change tickets. Press **Save settings**.
-
-The **Deployments** page shows what is still missing until setup is complete.
-
-- To stop the app: **Stop-Deployment-Manager.cmd**, or Ctrl+C.
-- After unzipping a new version over the old one (your `app\.env` and `app\data` stay): **Stop-Deployment-Manager.cmd**, **Update-Deployment-Manager.cmd**, then **Start-Deployment-Manager.cmd**. On macOS or Linux: `./app/run-local.sh --rebuild`.
-
 ## Which setup to use
 
 | Setup | For | What enforces the rules |
 |---|---|---|
 | **Team server** (the main product) | Two or more people, approvals that must hold | The server. It alone holds the connection that can change the target tenant; people sign in with their own SailPoint identity and need no write rights of their own. Settings, approvals and the record live on the server, where users can't edit them |
 | **On one Windows computer, signed edition** | One person, or trying the product | The same server, started on that computer by a signed `node.exe` and used in the browser. Only that computer can reach it. Roles and approvals there guide an honest user: someone who can edit the app's files on their own computer can go around them |
-| **Read-only mode** (either setup) | A first look, and security reviews | Nothing can be changed. With Settings › Deploy › Read-only mode on, the app plans, shows impact and checks drift, and deploy and roll back are off for everyone, so connections with read rights are enough. Plans leave out source connection tests and SailPoint's import preview, which need rights to change the target |
+| **Read-only mode** (either setup) | A first look, and security reviews | Nothing can be changed. With Settings › Deploying › Read-only mode on, the app plans, shows impact and checks drift, and deploy and roll back are off for everyone, so connections with read rights are enough. Plans leave out source connection tests and SailPoint's import preview, which need rights to change the target |
 
 A team that needs approvals nobody can go around runs the team server (the next section) and gives deploy rights
 in SailPoint to the server's connection only.
-
-## On one Windows computer: the signed edition
-
-`ISC-Deployment-Manager-windows-signed.zip` is the download for Windows. It holds `node.exe` exactly as
-the Node.js project publishes it, signed by the OpenJS Foundation, with the app as readable files beside it.
-Windows starts a signed program from a known publisher, so there is no "Windows protected your PC" screen, and
-nothing is installed. This project signs nothing in the zip and does not change `node.exe` by a single byte.
-Every release starts the zip once on a Windows machine at GitHub, checks the signature there and opens the
-sample deployments. It has not yet been used against a real tenant from a person's own computer.
-
-Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. Your browser opens `http://localhost:3000`
-with the sample deployments. Keep the black window open while you use the app; closing it stops the app. To
-connect your tenant:
-
-1. In the tenant you sign in to, an admin creates an OAuth client (**Admin › Global › Security Settings ›
-   API Management › New**): grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all`,
-   redirect URL `http://localhost:3000/api/oauth/callback`.
-2. Open `settings.env` in the unzipped folder with Notepad (the first start created it), fill in `TENANT_URL`,
-   `CLIENT_ID` and `CLIENT_SECRET`, and save.
-3. Close the black window and double-click **ISC-Deployment-Manager.cmd** again.
-
-`START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›
-Properties › Digital Signatures shows the signature. Deployments and settings are kept in
-`%LOCALAPPDATA%\isc-deployment-manager-server`, apart from the unzipped folder, so a newer zip finds them again.
-To use another folder, set
-`ISCDM_DATA` in `settings.env`. To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
-programs from an approved list will refuse this too.
 
 ## Install the app: team server (Docker)
 
@@ -205,19 +156,23 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
      caddy caddy reverse-proxy --from <your host> --to 127.0.0.1:3000
    ```
 
-5. Open `https://<your host>`, sign in as a SailPoint tenant admin, and continue from step 4 of the quick start.
+5. Open `https://<your host>`, sign in as a SailPoint tenant admin, and continue from step 3 of the quick start.
 
 Building from this repository instead: copy `app/.env.example` to `app/.env`, fill it in, and run
 `docker compose -f app/docker-compose.yml up -d --build`.
 
-Without `TENANT_URL`, `CLIENT_ID` and `CLIENT_SECRET` the server shows the sample deployments to anyone who can
-reach it, and nothing else: no connection is read and nothing can be changed.
+Without `TENANT_URL`, `CLIENT_ID` and `CLIENT_SECRET` nobody can sign in: the server shows one page that says how to
+set them up, and answers every other request with a refusal.
 
-The sign-in page has two buttons. **Sign in with SailPoint** uses the tenant's usual sign-in, including
-single sign-on. **Sign in with a user name and password** opens the tenant's own user name and password page,
-for accounts that aren't set up for single sign-on. The app never sees a password. A sign-in lasts at most 24
-hours, ends after 8 hours without use, and is renewed with SailPoint while it lasts, so a closed account or
-changed rights are noticed.
+The sign-in page has two buttons. **Sign in to SailPoint with SSO** uses the tenant's usual sign-in. **Sign in to
+SailPoint with user name and password** opens the tenant's own user name and password page, for accounts that
+company single sign-on does not know. Both are SailPoint's pages: the app never sees a password. A link to a
+deployment opens that deployment after signing in.
+
+Sign-ins are kept in the server's memory only, never on disk. A sign-in lasts at most 24 hours, ends after 8 hours
+without use, and is renewed with SailPoint while it lasts, so a closed account or changed rights are noticed.
+Restarting the server signs everyone out; they return to the page they were on after signing in again. A deploy that
+was running when the server stopped is shown as paused, and **Resume** carries on after the last object written.
 
 To upgrade, pull the new version and start the container again with the same `-v iscdm-data:/data`; settings,
 deployments and saved connections are kept, and people sign in again after the restart. This includes upgrading
@@ -225,6 +180,53 @@ from version 1.1: the settings file and the sign-in client stay as they are (`JW
 are no longer used and can be removed from it). Deployments, settings, the encrypted connections and their key all
 live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
 secrets have to be entered again.
+
+## On one Windows computer: the signed edition
+
+`ISC-Deployment-Manager-windows-signed.zip` is the download for Windows. It holds `node.exe` exactly as
+the Node.js project publishes it, signed by the OpenJS Foundation, with the app as readable files beside it.
+Windows starts a signed program from a known publisher, so there is no "Windows protected your PC" screen, and
+nothing is installed. This project signs nothing in the zip and does not change `node.exe` by a single byte.
+Every release starts the zip once on a Windows machine at GitHub, checks the signature there and opens the
+app. **It has not yet been used with a real tenant from a person's own Windows computer.**
+
+Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. Your browser opens `http://localhost:3000`
+which says how to connect your tenant. Keep the black window open while you use the app; closing it stops the app. To
+connect it:
+
+1. In the tenant you sign in to, an admin creates an OAuth client (**Admin › Global › Security Settings ›
+   API Management › New**): grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all`,
+   redirect URL `http://localhost:3000/api/oauth/callback`.
+2. Open `settings.env` in the unzipped folder with Notepad (the first start created it), fill in `TENANT_URL`,
+   `CLIENT_ID` and `CLIENT_SECRET`, and save.
+3. Close the black window and double-click **ISC-Deployment-Manager.cmd** again.
+
+`START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›
+Properties › Digital Signatures shows the signature. Deployments and settings are kept in
+`%LOCALAPPDATA%\isc-deployment-manager-server`, apart from the unzipped folder, so a newer zip finds them again.
+To use another folder, set
+`ISCDM_DATA` in `settings.env`. To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
+programs from an approved list will refuse this too.
+
+## From the source (no Docker)
+
+Needs Node.js 22 or later.
+
+1. On Windows, double-click **Start-Deployment-Manager.cmd** in the product folder; on macOS or Linux run
+   `./app/run-local.sh`. The first start builds the app (a few minutes). It then asks for three things:
+   - the tenant address
+   - the sign-in client ID
+   - the client secret, hidden as you type
+
+   It saves them to `app\.env`, readable by your account only. Later starts take seconds.
+2. Your browser opens http://localhost:3000. Click **Sign in to SailPoint with SSO** and sign in as a **SailPoint tenant admin**. Tenant admins are always admins of the app.
+3. Open **Settings**. Under **Connections**, enter the sandbox and target API clients and press **Test connection** on each. Then add email, Teams, Slack, ServiceNow, Jira or evidence storage if you use them.
+4. Work down the rest of Settings: who may author, approve and deploy, which checks run, deploy windows, the deployment path, notifications, and change tickets. Press **Save settings**.
+
+The **Deployments** page shows what is still missing until setup is complete.
+
+- To stop the app: **Stop-Deployment-Manager.cmd**, or Ctrl+C.
+- After unzipping a new version over the old one (your `app\.env` and `app\data` stay): **Stop-Deployment-Manager.cmd**, **Update-Deployment-Manager.cmd**, then **Start-Deployment-Manager.cmd**. On macOS or Linux: `./app/run-local.sh --rebuild`.
 
 ## Coming from the desktop app of version 1.1
 
@@ -600,7 +602,9 @@ them); on the command line, `rollback --delete-added`. Automatic rollbacks delet
 
 ## Settings screen
 
-Admins change the settings in the app: **Settings**. The screen covers:
+Admins change the settings in the app: **Settings**. It has 19 sections in five groups, one shown at a time. What you
+change in one is kept while you look at the others, sections with unsaved changes are marked, and **Save settings** is
+there from every section. The screen covers:
 
 - the checks every deployment runs, and which ones authors may not change
 - how changes are applied, respecting Configuration Hub approvals, and recording each deploy in Configuration Hub (an upload, a backup or both)
@@ -621,7 +625,7 @@ The encryption key comes from `ISCDM_SECRETS_KEY` (32 random bytes, base64; gene
 
 Only what the app needs before anyone can sign in stays in `app/.env`: the sign-in client and the data and policy paths.
 
-Everyone signed in can read the settings, but only admins can save them: SailPoint tenant admins, and anyone in the admin list (`roles.admins`, usually a governance group). A save is refused with a plain list of problems if anything is invalid. It is also refused if someone else saved in the meantime, or if it would remove your own admin access. Each save keeps the previous file as `policy.previous.json` and records who changed what in `settings-audit.jsonl`. Templates are saved from a deployment's page.
+People who plan, approve, deploy or run the app can read the settings (someone who may only look at deployments can't), but only admins can save them: SailPoint tenant admins, and anyone in the admin list (`roles.admins`, usually a governance group). A save is refused with a plain list of problems if anything is invalid. It is also refused if someone else saved in the meantime, or if it would remove your own admin access. Each save keeps the previous file as `policy.previous.json` and records who changed what in `settings-audit.jsonl`. Templates are saved from a deployment's page.
 
 **Respect Configuration Hub approvals.** If your tenants use Configuration Hub's own approvals, turn this on. Every deploy then goes through a Configuration Hub draft and waits for that approval, so the app never deploys around it.
 
@@ -713,7 +717,8 @@ staging folder and checked first: nothing is written to the Git folder while a f
 If pushing is on, the page shows the folder's own remote, and the person confirms it; the app makes a new branch
 (never the default branch), commits and pushes with that person's own Git sign-in. GitLab opens a merge request
 with the push; on GitHub the GitHub command line opens a pull request if it is installed, otherwise the page links
-to one. Plans are not exported.
+to one. Plans are not exported. **Download as a zip** gives the same files to someone who commits from their own computer; it
+needs no folder and no push. With a folder set, each file is marked new, changed or the same against what is there.
 
 ## Approvals by risk
 
@@ -983,7 +988,7 @@ Connect the system under **Settings › Connections** and choose it under **Sett
 
 Everything the app does is also a command, for pipelines and scripts (`npx iscdm --help`):
 `export`, `plan`, `approve`, `apply`, `verify`, `rollback`, `report`, `watch`, `evidence`, `drift`, `sources`,
-`notify-test`, `ticket-check`, `demo`. `plan --stage prod --previous runs/CHG1-qa` continues a deployment in the
+`notify-test`, `ticket-check`. `plan --stage prod --previous runs/CHG1-qa` continues a deployment in the
 next stage. Inside the container: `docker compose -f app/docker-compose.yml run --rm app <command>`.
 
 ## Least privilege
@@ -1097,8 +1102,8 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (276 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
-`npx iscdm demo --out runs`. To start what you built: `./app/run-local.sh`.
+Node.js 22 or later: `npm ci`, `npm test` (285 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+`npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License
 
@@ -1108,7 +1113,7 @@ MIT. See [LICENSE](LICENSE).
 
 | | |
 |---|---|
-| ![The welcome page before a tenant is connected](docs/screen-welcome.png) | ![Deployments, with what is waiting](docs/screen-dashboard.png) |
-| ![A plan waiting for approval: checks, what changes, who is affected](docs/screen-plan.png) | ![Rolled back, with the reason](docs/screen-rolled-back.png) |
+| ![Signing in: single sign-on, or user name and password](docs/screen-welcome.png) | ![Deployments, with what is waiting](docs/screen-dashboard.png) |
+| ![A plan waiting for approval: what is written in which order, and the checks](docs/screen-plan.png) | ![Rolled back, with the reason](docs/screen-rolled-back.png) |
 | ![New deployment, in dark colours: compare, choose objects, describe the change](docs/screen-new-deployment.png) | ![Settings, in dark colours: people and approvals](docs/screen-settings.png) |
-| ![What was checked for each object](docs/screen-coverage.png) | |
+| ![Who is affected: who gains or loses access through this deployment](docs/screen-coverage.png) | |

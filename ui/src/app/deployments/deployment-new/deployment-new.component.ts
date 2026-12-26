@@ -1,29 +1,28 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { Router, RouterModule } from '@angular/router';
-import { Capabilities, Checks, DependencyResult, Estimate, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
+import { FrameService } from '../../frame.service';
+import { IconComponent } from '../../ui/icon.component';
+import { Checks, DependencyResult, Estimate, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { TENANT_SETTING_TYPES, TYPE_KINDS, splitKey, when } from '../deployments.utils';
+import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, typeCounts, typeWords, when } from '../deployments.utils';
 
 type Filter = 'changes' | 'new' | 'changed' | 'all';
 
 /** New deployment: compare sandbox with the target, choose objects, enter the ticket, plan. */
 @Component({
   selector: 'app-deployment-new',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
   templateUrl: './deployment-new.component.html',
   styleUrl: './deployment-new.component.scss',
 })
 export class DeploymentNewComponent implements OnInit {
   private readonly api = inject(DeploymentsApiService);
   private readonly router = inject(Router);
+  private readonly frame = inject(FrameService);
 
-  readonly caps = signal<Capabilities | null>(null);
+  readonly caps = this.frame.caps;
   readonly scan = signal<ScanResult | null>(null);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -159,6 +158,12 @@ export class DeploymentNewComponent implements OnInit {
 
   /** Stages a new deployment can start at (later ones take only deployments verified in the stage before). */
   readonly startStages = computed(() => (this.caps()?.stages ?? []).filter((s) => !s.requiresPrevious));
+  /** What is chosen, one line per kind of object. */
+  readonly chosen = computed(() => typeCounts([...this.selected()]));
+  readonly needed = computed(() => typeWords(this.depsMissing().map((d) => d.key)));
+  readonly plural = plural;
+  /** Another deployment writing to the same tenant right now, or null when none is, or undefined when that is not known. */
+  readonly other = signal<string | null | undefined>(undefined);
   readonly targetName = computed(() => {
     const st = (this.caps()?.stages ?? []).find((x) => x.name === this.stage());
     return st?.tenant || this.caps()?.tenants?.target || 'the target tenant';
@@ -246,8 +251,7 @@ export class DeploymentNewComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     try {
-      const [caps, scan] = await Promise.all([this.api.capabilities(), this.api.scan()]);
-      this.caps.set(caps);
+      const [caps, scan] = await Promise.all([this.frame.load(), this.api.scan()]);
       this.scan.set(scan);
       this.canaries.set((caps.defaultCanaries ?? []).join('\n'));
       if (caps.checks) this.checks.set({ ...caps.checks.defaults });
@@ -271,6 +275,10 @@ export class DeploymentNewComponent implements OnInit {
             : `The next wave: ${replan.keys.length} objects that waited. Plan them once what they waited for is there.`);
       }
       this.refreshEstimate();
+      void this.api.list().then((rows) => {
+        const busy = rows.find((r) => r.busy && r.target === this.targetName());
+        this.other.set(busy ? busy.ticket || busy.id : null);
+      }).catch(() => undefined);
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load.');
     } finally {
@@ -333,7 +341,7 @@ export class DeploymentNewComponent implements OnInit {
         this.planWaiting.set(`Plan waiting${at ? ` until ${at}` : ''}. ${done.wait?.message ?? ''} `
           + (this.caps()?.resumeAfterWait !== false
             ? 'It starts again by itself then, while the app is open; the deployment appears in the list once it is planned.'
-            : `Choose "Create plan" again${at ? ` after ${at}` : ' later'}.`));
+            : `Choose "Make the plan" again${at ? ` after ${at}` : ' later'}.`));
         return;
       }
       await this.router.navigate(['/deployment'], { queryParams: { id: job.deploymentId ?? done.runId } });

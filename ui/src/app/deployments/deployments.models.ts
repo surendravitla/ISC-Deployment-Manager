@@ -19,6 +19,23 @@ export interface DeploymentSummary {
   risk?: string | null;
   /** A plan, deploy or rollback waiting for the tenant's SailPoint allowance: why, and from when it can start. */
   waiting?: { step: 'plan' | 'deploy' | 'rollback'; message: string; until: string; resumes?: boolean } | null;
+  planned?: string;
+  approvedBy?: string[];
+  deployedAt?: string | null;
+  deployedBy?: string | null;
+  rolledBackAt?: string | null;
+  rolledBackBy?: string | null;
+  problems?: number;
+  doing?: string | null;
+}
+
+/** How far a deploy is, counted by the server from its own journal. */
+export interface DeployProgress {
+  steps: { step: number; label: string; total: number; done: number }[];
+  total: number;
+  done: number;
+  heldBack: number;
+  job: { id: string; kind: string; status: string; step: string; startedAt: string; actor: string; log: { at: string; text: string }[]; slow: { until: string; tenant: string; what: string } | null } | null;
 }
 
 export interface FieldChange {
@@ -208,7 +225,7 @@ export interface SafetyView { results: Record<string, Record<string, SafetyResul
 
 export interface GitPreview {
   id: string; folder: string; remote: string; defaultBranch: string; branch: string; isRepo: boolean; push: boolean;
-  files: { path: string; key: string; replaced: { name: string; value: string; path: string }[] }[];
+  files: { path: string; key: string; since: 'new' | 'changed' | 'same' | null; replaced: { name: string; value: string; path: string }[] }[];
   findings: { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string }[];
 }
 export interface GitResult { saved: number; branch?: string; commit?: string; pushed: boolean; pullRequest?: { how: 'compare page' | 'gitlab' | 'gh'; url?: string } }
@@ -298,7 +315,7 @@ export interface AuditEvent {
   at: string;
   event: string;
   actor: string;
-  /** The computer and the account signed in to it, when the action was made in the desktop app. */
+  /** The computer and the account signed in to it, when the action was made on the command line. */
   from?: string;
 }
 
@@ -371,8 +388,10 @@ export interface Capabilities {
   settingsLock?: SettingsLock;
   /** Plan, impact and drift only: deploy and rollback are off. */
   readOnly?: boolean;
-  demo?: boolean;
-  singleUser?: boolean;
+  canApprove?: boolean;
+  canAdmin?: boolean;
+  /** May look at deployments and nothing else. */
+  viewOnly?: boolean;
   update?: { current: string; latest: string; url: string } | null;
   setup?: SetupState;
 }
@@ -557,6 +576,8 @@ export interface SettingsView {
   changed?: string[];
   connections?: { groups: ConnectionGroup[]; states: Record<string, ConnectionState> };
   setup?: SetupState;
+  /** Where the server keeps its records (admins only). */
+  storage?: { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file' };
   you?: { name: string; isTenantAdmin: boolean; source: 'sign-in' | 'SailPoint' | 'unknown' };
 }
 

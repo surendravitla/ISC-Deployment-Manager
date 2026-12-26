@@ -67,8 +67,8 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           # "latest" moves only with a full release, never with a pre-release.
           case "$TAG" in *-*) echo "tags=$name:$TAG" >> "$GITHUB_OUTPUT" ;; *) echo "tags=$name:$TAG,$name:latest" >> "$GITHUB_OUTPUT" ;; esac
-      # Built and started once before it is published: without a sign-in client it must answer, show the sample
-      # deployments, and refuse to change them.
+      # Built and started once before it is published: without a sign-in client it must answer and say that signing in
+      # is not set up; with one it must refuse anyone who has not signed in.
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -85,8 +85,13 @@ jobs:
           docker logs check
           curl -fsS http://localhost:3000/api/config | grep -F '"version":"${{ steps.meta.outputs.version }}"'
           curl -fsS http://localhost:3000/ | grep -q '<app-root>'
-          test "$(curl -fsS http://localhost:3000/api/deployments | jq length)" = 4
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/api/deployments/scan)" = 403
+          test "$(curl -fsS http://localhost:3000/api/auth/me | jq .signInReady)" = false
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/deployments)" = 503
+          docker run -d --name signin -p 3001:3000 -e TENANT_URL=https://acme.identitynow.com -e CLIENT_ID=x -e CLIENT_SECRET=y iscdm-check
+          for i in $(seq 1 60); do curl -fs http://localhost:3001/api/config && break; sleep 1; done
+          test "$(curl -fsS http://localhost:3001/api/auth/me | jq .signInReady)" = true
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3001/api/deployments)" = 401
+          docker rm -f signin > /dev/null
           docker run --rm iscdm-check --help > /dev/null
           for i in $(seq 1 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' check)" = healthy ] && break; sleep 2; done
           test "$(docker inspect -f '{{.State.Health.Status}}' check)" = healthy
@@ -166,7 +171,7 @@ jobs:
         run: gh release upload "$TAG" ISC-Deployment-Manager-windows-signed.zip --repo "$GITHUB_REPOSITORY" --clobber
 
   # The signed edition, started on a Windows computer: Windows itself checks the signature of node.exe, and the app
-  # must answer and show the sample deployments.
+  # must answer and say that signing in is not set up.
   windows-check:
     needs: windows-signed
     runs-on: windows-latest
@@ -194,8 +199,9 @@ jobs:
           Get-Content ..\out.txt, ..\err.txt
           if (-not $ok) { throw 'The app did not answer.' }
           if ($c.version -ne $env:TAG.Substring(1)) { throw "Wrong version: $($c.version)" }
-          $d = Invoke-RestMethod http://localhost:3000/api/deployments
-          if ($d.Count -ne 4) { throw "Expected 4 sample deployments, found $($d.Count)" }
+          $me = Invoke-RestMethod http://localhost:3000/api/auth/me
+          if ($me.signInReady -or $me.signedIn) { throw 'It should say that signing in is not set up yet.' }
+          if ((Invoke-WebRequest -UseBasicParsing http://localhost:3000/).Content -notmatch '<app-root>') { throw 'The screens are missing.' }
           if (-not (Test-Path .\settings.env)) { throw 'settings.env was not created.' }
           $listen = Get-NetTCPConnection -LocalPort 3000 -State Listen
           if ($listen.LocalAddress -ne '127.0.0.1') { throw "It listens on $($listen.LocalAddress), not only on this computer." }

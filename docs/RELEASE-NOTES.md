@@ -22,27 +22,34 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
+  tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
+  attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the
+  people affected and its evidence on four tabs. Every page works at phone width and with a keyboard, in light and dark.
+- **A running deploy shows what it has written,** with a live log. When a tenant asks the app to slow down, the page says
+  so and for how long. The page can be closed; the work goes on.
+- **Settings shows one section at a time.** Unsaved changes are kept while moving between sections, and the app asks
+  before leaving with some. New section: where deployments are kept.
+- **Sign-in.** Two buttons, single sign-on or user name and password, both on SailPoint's own pages. SailPoint's tokens
+  stay on the server, and the browser holds a session number that scripts can't read. A link to a deployment opens it
+  after signing in. Being signed out while a page is open is said on the page, without losing what was typed.
+- **People who may only look** see the deployments and nothing else: no Settings, Export to Git or New deployment.
+- **Export to Git** can be downloaded as a zip, and marks each file new, changed or the same against the Git folder.
 - **Smaller and simpler to install.** The first start from the source takes a few minutes, with Node.js alone.
-- **Sample deployments before anything is connected.** Without a sign-in client the app shows four sample deployments
-  to look around in, read-only.
-- **Sign-in.** SailPoint's tokens stay on the server, and the browser holds a session number that scripts can't read.
-  Sign-ins are renewed while they last, so a closed account or changed rights are noticed. A link opened signed out
-  leads to the same page after signing in, also when the first try fails. Being signed out while a page is open is said
-  on the page, without losing what was typed.
-- **Screens.** One frame with the person signed in, sign out, and light or dark colours. The app opens on Deployments.
 - **Signed Windows edition.** Each release starts the zip on a Windows machine and checks the signature there.
 - **Node.js 22.** The image, the Windows edition and the pipeline templates use it; Node.js 20 no longer gets fixes.
-- **Fixed: sample deployments did not open.** They were listed, but opening one failed.
 - **Fixed: "left for a later deployment"** was not kept with a plan made on the team server.
 
 Changed:
 
 - There is no separate desktop program any more; the signed Windows edition takes its place. The README says how to
   carry on with a desktop app's data. The "Open in the app" links and their page went with it.
+- The sample deployments are gone. Until signing in is set up, the app shows how to do that.
 - `JWT_SECRET` and `SESSION_SECRET` are no longer used.
 
 Not yet tried on a tenant: this version's own web server and screens. They have been run in a browser against
-simulated tenants only. See [SUPPORTED.md](../SUPPORTED.md) and the list under version 1.1.0 below.
+simulated tenants only. The Windows zip has not been used with a tenant from a person's own computer. See
+[SUPPORTED.md](../SUPPORTED.md) and the list under version 1.1.0 below.
 
 ## Version 1.1.0
 
@@ -182,7 +189,7 @@ says which still are not.
 - A settings file that can't be read stops the app with a message naming the file and the copy from before the last save, instead of a general error. A deployment whose plan file is damaged no longer hides the list of the others; opening it says which file is damaged.
 - New: presets under Settings > Features (Simple, Team with approvals, Regulated). A preset fills in the approval rules and a set of features for review before saving; none switches on a feature still marked "Not yet tried on a tenant". The single switches are under Advanced.
 - New: a Getting started panel on the Deployments page, with the steps from connecting the tenants to a first plan, each ticked off when done.
-- New: "Try with demo data" (desktop app): four sample deployments from made-up tenants, kept apart from real data.
+- New: "Try with demo data" (desktop app; taken out again in version 1.2): four sample deployments from made-up tenants, kept apart from real data.
 - New: "Export evidence (zip)" on a deployment: every file with the manifest of SHA-256 hashes, credentials blanked.
 - New: "Report a problem": a file to attach to an issue, with versions, which settings are set, counts and error messages; names, addresses, ids and quoted text are taken out.
 - New: a notice when a newer release exists (version number read from GitHub at most twice a day; Settings > Deploy switches it off). Inactive until the rules file names the repository.

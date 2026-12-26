@@ -1,21 +1,35 @@
 :host { display: flex; flex-direction: column; min-height: 100vh; }
 .skip { position: absolute; left: -9999px; }
-.skip:focus { left: 12px; top: 12px; z-index: 10; background: var(--pa-surface); padding: 8px 12px; border-radius: 8px; }
-.bar {
-  display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 0 24px; box-sizing: border-box;
-  background: var(--pa-surface); border-bottom: 1px solid var(--pa-line); color: var(--pa-ink);
-}
-.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 16px; color: var(--pa-ink); text-decoration: none; white-space: nowrap; }
-.space { flex: 1; }
-.who { display: inline-flex; align-items: center; gap: 6px; color: var(--pa-muted); min-width: 0; margin-right: 4px; }
-.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
-.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 24px; background: var(--pa-info-soft); color: var(--pa-info-text); }
-.notice a:not([mat-flat-button]) { color: inherit; }
-.notice.bad { background: var(--pa-bad-soft); color: var(--pa-bad-soft-text); }
-.main { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; outline: none; }
-@media (max-width: 600px) {
-  .bar { padding: 0 12px; }
-  .brand { font-size: 14px; }
-  .name { display: none; }
-  .bar button { white-space: nowrap; }
+.skip:focus { left: 12px; top: 12px; z-index: 10; background: var(--surface); padding: 12px; border-radius: 4px; }
+.strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 16px; padding: 6px 24px; font-size: 12px; line-height: 20px; font-weight: 700; letter-spacing: .04em; color: #fff; }
+.strip .mono { font-weight: 600; letter-spacing: 0; overflow-wrap: anywhere; }
+.strip-label { text-transform: uppercase; }
+.sandbox { background: #1e7b45; }
+.test { background: #ffc95c; color: #1f2933; }
+.production { background: #b42318; }
+.none { background: #52606d; }
+.bar { background: #14233c; color: #fff; border-bottom: 1px solid #24375a; }
+.bar-in { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; min-height: 56px; }
+.brand { display: inline-flex; align-items: center; gap: 12px; min-height: 56px; font-size: 16px; font-weight: 800; letter-spacing: -.01em; color: #fff; text-decoration: none; }
+.links { display: flex; flex-wrap: wrap; flex: 1 1 auto; }
+.links a { display: inline-flex; align-items: center; gap: 8px; min-height: 56px; box-sizing: border-box; padding: 0 14px; font-weight: 500; color: #b8c9dd; border: solid transparent; border-width: 3px 0; text-decoration: none; }
+.links a:hover { color: #fff; }
+.links a.here { color: #fff; font-weight: 700; border-bottom-color: #fff; }
+.who { display: flex; align-items: center; gap: 12px; min-height: 56px; font-size: 13px; min-width: 0; }
+.face { width: 32px; height: 32px; flex: none; border-radius: 999px; background: #24375a; border: 1px solid #3a5078; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.out, .theme { background: none; border: 0; color: #b8c9dd; font: 600 13px var(--font); min-height: 44px; min-width: 44px; cursor: pointer; }
+.out { text-decoration: underline; }
+.theme { display: inline-flex; align-items: center; justify-content: center; }
+.out:hover, .theme:hover { color: #fff; }
+.bar :focus-visible { outline-color: #fff; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 24px; background: var(--bad-soft); color: var(--bad-text); font-weight: 600; }
+.main { flex: 1; outline: none; }
+@media (max-width: 640px) {
+  .strip { padding: 6px 16px; }
+  .links { order: 3; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid #24375a; margin: 0 -16px; }
+  .links a { min-height: 48px; padding: 0 16px; }
+  .who { margin-left: auto; gap: 6px; }
+  .brand { font-size: 15px; gap: 8px; }
+  .name, .face { display: none; }
 }

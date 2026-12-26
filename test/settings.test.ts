@@ -418,14 +418,11 @@ test('read-only mode: plans are made, the two checks that need write rights are 
   assert.ok(!env.prd.writes.length || !env.prd.writes.some((w: any) => String(w.key).includes('New Transform')), 'nothing was written to the target');
 });
 
-test('evidence zip, problem report, demo mode, newer release and the rollback point', async () => {
+test('evidence zip, problem report, newer release and the rollback point', async () => {
   const { handleRequest } = await import('../src/requests');
   const { waitForJob } = await import('../src/jobs');
   const { useReleaseLookup } = await import('../src/engine');
-  const { desktopOptions } = await import('../src/desktop');
   const { inflateRawSync } = await import('node:zlib');
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
   const person = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
   writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false }));
   const started = await handleRequest(o(), person, 'POST', '/deployments', { ticket: 'ACME-EV1', title: 'Evidence', keys: ['TRANSFORM::New Transform'] });
@@ -465,16 +462,4 @@ test('evidence zip, problem report, demo mode, newer release and the rollback po
   assert.equal(((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update, null, 'no repository named: no check');
   (await import('node:fs')).unlinkSync(rulesCopy);
   useReleaseLookup(async () => null);
-
-  // Demo mode: sample deployments apart from the real ones, and back.
-  const userData = mkdtempSync(join(tmpdir(), 'iscdm-demo-'));
-  const real = desktopOptions(userData);
-  assert.equal((await handleRequest(real, person, 'POST', '/deployments/demo', { on: true })).status, 200);
-  const demo = desktopOptions(userData);
-  assert.equal(demo.demoOf, real.dataDir);
-  assert.ok(((await handleRequest(demo, person, 'GET', '/deployments', {})).body as any[]).length >= 3);
-  assert.equal(((await handleRequest(demo, person, 'GET', '/deployments/capabilities', {})).body as any).demo, true);
-  await handleRequest(demo, person, 'POST', '/deployments/demo', { on: false });
-  assert.equal(desktopOptions(userData).demoOf, undefined);
-  assert.deepEqual((await handleRequest(desktopOptions(userData), person, 'GET', '/deployments', {})).body, []);
 });

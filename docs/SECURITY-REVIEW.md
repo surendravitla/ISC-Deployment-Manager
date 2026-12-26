@@ -78,7 +78,8 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 
 ## Built-in controls
 
-- **Roles** come from SailPoint governance groups or named users: authors, approvers, deployers.
+- **Roles** come from SailPoint governance groups or named users: authors, approvers, deployers, and people who may
+  only look. Someone who may only look gets no settings from the server, not just no link to them.
 - **Separation of duties:** authors can't approve their own change, and approvers can't deploy what they
   approved.
 - **Approvals** are bound to the bundle's SHA-256. Any change after approval needs a new approval.
@@ -89,12 +90,14 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 - **Rollback point:** a snapshot of everything a deployment changes is taken before deploying.
 - **Audit:** every step is written to an append-only audit log per deployment. Evidence copies with a
   SHA-256 manifest make later edits to exported records detectable.
+- **Sign-ins** are kept in the server's memory only. Restarting the server signs everyone out; nothing about a sign-in
+  is written to disk.
 - **Web protections:** every request that changes something needs a CSRF token bound to the session. Sign-in and all
   other requests are rate limited. A strict content security policy lets the pages run only the app's own scripts and
   keeps them out of frames; change reports are served so that they can run nothing. Unexpected errors return a
   general message, and details stay in the server log.
-- **Without a sign-in client** the server shows made-up sample deployments, read-only. Connections in the environment
-  are dropped and saved ones are not read, so nothing of a real tenant is within reach.
+- **Without a sign-in client** nobody can sign in, and every request about deployments is refused. Only the page that says how to
+  set up signing in is shown.
 
 ## Threats and mitigations
 
@@ -122,7 +125,7 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 
 ## Testing
 
-There are 276 automated tests, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
+There are 285 automated tests, and a run of the screens in a real browser, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
 foreign states), sessions, the CSRF check, who may open the app, that tokens are in no answer, export, compare, plan,
 approvals and separation of duties, both deploy routes, verify, rollback (including deleting added objects),
 impact analysis, the optional checks, environment values, the deployment path, approvals by risk, windows and

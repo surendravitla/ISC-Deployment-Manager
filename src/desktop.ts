@@ -49,11 +49,6 @@ export function desktopOptions(userData: string): EngineOptions {
   const l = readLocation(userData);
   const dataDir = dataDirFor(userData, l);
   if (l.mode === 'local') mkdirSync(dataDir, { recursive: true });
-  // Demo mode: the screens show sample deployments kept apart from the real ones (engine.setDemo).
-  if (existsSync(join(dataDir, 'demo-mode.json'))) {
-    const demo = join(dataDir, 'demo');
-    return { dataDir: demo, runsDir: join(demo, 'runs'), policyPath: join(demo, 'policy.json'), demoOf: dataDir };
-  }
   return { dataDir, runsDir: join(dataDir, 'runs'), policyPath: join(dataDir, 'policy.json') };
 }
 

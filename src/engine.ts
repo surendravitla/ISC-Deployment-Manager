@@ -9,14 +9,14 @@
  */
 import { readText } from './text';
 import { readSealed, sealExisting, writeSealed } from './sealed';
-import { appendFileSync, renameSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withPseudoItems } from './coverage';
 import { featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
-import { ExportPreview, PushResult, branchName, repoInfo, saveExport, stageExport } from './gitexport';
+import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
 import { compare } from './drift';
@@ -25,7 +25,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
-import { Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
@@ -64,8 +64,6 @@ export interface EngineOptions {
   dataDir?: string;
   sourcePrefix?: string;
   targetPrefix?: string;
-  /** Set while demo mode is on: the real data folder, which these options stand in front of. */
-  demoOf?: string;
 }
 
 const dataDirOf = (o: EngineOptions) => o.dataDir ?? dirname(o.runsDir);
@@ -290,20 +288,73 @@ export interface DeploymentSummary {
   waiting: { step: 'plan' | 'deploy' | 'rollback'; message: string; until: string; resumes: boolean } | null;
   stage: string;
   risk: string | null;
+  planned: string;
+  /** The current plan's approvers, and who deployed or rolled back and when, from the deployment's activity. */
+  approvedBy: string[];
+  deployedAt: string | null;
+  deployedBy: string | null;
+  rolledBackAt: string | null;
+  rolledBackBy: string | null;
+  /** Problems that stop the plan from being approved. */
+  problems: number;
+  /** A step running right now, in its own words. */
+  doing: string | null;
 }
 
 function summary(run: Run, dataDir?: string): DeploymentSummary {
   const p = run.load<Plan>('plan.json');
   const busy = isBusy(run.id, dataDir);
   let [label, tone] = status(run);
-  // While the deploy is still writing, its unfinished record reads like a stopped one. It hasn't stopped.
-  if (busy && label === 'Deploy stopped part-way') [label, tone] = ['Deploying', 'info'];
+  // While a step is still writing, its unfinished record reads like a stopped one, or like the state before it.
+  const running = busy && dataDir ? stepsRunningHere().find((j) => j.runId === run.id) : undefined;
+  if (running?.kind === 'rollback' || running?.kind === 'cleanup') [label, tone] = ['Rolling back', 'info'];
+  else if (running?.kind === 'deploy' || (busy && label === 'Deploy stopped part-way')) [label, tone] = ['Deploying', 'info'];
   const events = run.events();
   return {
     id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: p.target,
     adds: p.adds.length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
+    planned: p.created, problems: (p.blockers ?? []).length,
+    approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve').map((a) => a.approver),
+    ...lastDone(events),
+    doing: running?.step ?? null,
+  };
+}
+
+/** Who deployed and rolled back last, and when. */
+function lastDone(events: ReturnType<Run['events']>): Pick<DeploymentSummary, 'deployedAt' | 'deployedBy' | 'rolledBackAt' | 'rolledBackBy'> {
+  const last = (name: string) => [...events].reverse().find((e) => e.event === name);
+  const d = last('deployed');
+  const r = last('rolled-back');
+  return { deployedAt: d?.at ?? null, deployedBy: d?.actor ?? null, rolledBackAt: r?.at ?? null, rolledBackBy: r?.actor ?? null };
+}
+
+export interface DeployProgress {
+  /** One line per step of the plan's deploy order: how many of its objects are in the target. */
+  steps: { step: number; label: string; total: number; done: number }[];
+  total: number;
+  done: number;
+  heldBack: number;
+  job: Pick<JobRecord, 'id' | 'kind' | 'status' | 'step' | 'startedAt' | 'actor'> & { log: NonNullable<JobRecord['log']>; slow: JobRecord['slow'] | null } | null;
+}
+
+/** How far a deploy is, counted from its own journal. Null values are never filled in with estimates. */
+export function deployProgress(o: EngineOptions, id: string): DeployProgress {
+  const run = mustRun(o, id);
+  const p = run.load<Plan>('plan.json');
+  const j = run.load<Partial<DeployJournal> | null>('deploy-journal.json', null);
+  const d = run.load<{ objects?: { key: string }[]; imported?: string[]; heldBack?: { key: string; deployedAt?: string }[] } | null>('deploy.json', null);
+  const done = new Set<string>([...(j?.written ?? []).map((c) => c.key), ...(j?.importDone?.imported ?? []), ...(j?.import2Done?.imported ?? []),
+    ...(d?.objects ?? []).map((c) => c.key), ...(d?.imported ?? [])]);
+  const held = new Set((d?.heldBack ?? j?.heldBack ?? []).filter((h) => !(h as { deployedAt?: string }).deployedAt).map((h) => h.key));
+  for (const k of held) done.delete(k);
+  const order = p.coverage?.order?.length ? p.coverage.order : [{ step: 1, label: 'Objects', keys: [...p.adds, ...Object.keys(p.modifies ?? {})] }];
+  const steps = order.map((s) => ({ step: s.step, label: s.label, total: s.keys.length, done: s.keys.filter((k) => done.has(k)).length }));
+  const job = lastJobFor(o, run.id);
+  return {
+    steps, total: steps.reduce((n, s) => n + s.total, 0), done: steps.reduce((n, s) => n + s.done, 0), heldBack: held.size,
+    job: job ? { id: job.id, kind: job.kind, status: job.status, step: job.step, startedAt: job.startedAt, actor: job.actor, log: job.log ?? [], slow: job.status === 'running' ? job.slow ?? null : null } : null,
   };
 }
 
@@ -365,8 +416,11 @@ export interface Capabilities {
   settingsLock: LockState;
   /** Plan, impact and drift only: deploy and rollback are off. */
   readOnly: boolean;
-  /** Sample deployments are shown in place of the real ones. */
-  demo: boolean;
+  canApprove: boolean;
+  /** May change the settings of the app. */
+  canAdmin: boolean;
+  /** May look at deployments and nothing else: no Settings, Export to Git or New deployment. */
+  viewOnly: boolean;
   /** The desktop app or the command line: one person's copy, where the app's rules guide and the person's own SailPoint rights decide. */
   singleUser: boolean;
   /** A newer release, when there is one and the check is on. */
@@ -389,6 +443,8 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
   const target = client(o, 'target');
   const author = await checkRole(p, 'authors', viewer, target);
   const deployer = await checkRole(p, 'deployers', viewer, target);
+  const approver = await checkRole(p, 'approvers', viewer, target);
+  const admin = await checkRole(p, 'admins', viewer, target);
   return {
     viewer: viewer?.name ?? null,
     canAuthor: author.allowed, cannotAuthorReason: author.allowed ? null : author.reason ?? null,
@@ -407,7 +463,8 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     settingsChangedOutside: settingsChangedOutside(o.policyPath)?.noticed ?? null,
     settingsLock: await lockState(o),
     readOnly: !!p.read_only,
-    demo: !!o.demoOf,
+    canApprove: approver.allowed, canAdmin: admin.allowed,
+    viewOnly: !author.allowed && !deployer.allowed && !approver.allowed && !admin.allowed,
     singleUser: process.env.ISCDM_WEB !== '1',
     update: await updateCheck(o).catch(() => null),
     setup: setupState(o, p),
@@ -431,7 +488,7 @@ function setupState(o: EngineOptions, p: Policy): SetupState {
   const planned = existsSync(o.runsDir) && readdirSync(o.runsDir).some((d) => existsSync(join(o.runsDir, d, 'plan.json')));
   const guide: GuideStep[] = [
     { id: 'sandbox', done: hasSource, where: 'settings', title: 'Connect the sandbox', text: 'Settings, Connections: the sandbox tenant, with a connection that may read its configuration.' },
-    { id: 'target', done: hasTarget, where: 'settings', title: 'Connect the target', text: 'Settings, Connections: the tenant you deploy to. Read rights are enough to start; switch on Read-only mode under Settings, Deploy.' },
+    { id: 'target', done: hasTarget, where: 'settings', title: 'Connect the target', text: 'Settings, Connections: the tenant you deploy to. Read rights are enough to start; switch on Read-only mode under Settings, Deploying.' },
     { id: 'test', done: hasSource && hasTarget && compared, where: 'settings', title: 'Test both connections', text: 'Use Test beside each connection. The first plan then shows the user level and scopes of each sign-in, and says what they can\'t see or change.' },
     { id: 'compare', done: compared, where: 'new', title: 'Compare the tenants', text: 'New deployment reads both tenants and lists what is new or changed. Nothing is written.' },
     { id: 'plan', done: planned, where: 'new', title: 'Plan a first deployment', text: 'Choose one small object, give it a ticket and a title, and create the plan. Read it, approve it, and deploy when you are ready.' },
@@ -622,7 +679,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   };
 }
 
-const READ_ONLY = 'Read-only mode is on (Settings, Deploy): nothing is written to a tenant. An admin switches it off to deploy or roll back.';
+const READ_ONLY = 'Read-only mode is on (Settings, Deploying): nothing is written to a tenant. An admin switches it off to deploy or roll back.';
 
 async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): Promise<ActionState> {
   const policy = policyOf(o);
@@ -1372,26 +1429,6 @@ export async function evidenceZipNow(o: EngineOptions, id: string, viewer: Viewe
   return { name: z.name, base64: z.data.toString('base64'), files: z.files, manifestHash: z.manifestHash };
 }
 
-// ------------------------------------------------------------------------------- demo mode
-
-/** Switches demo mode on or off. On: sample deployments, made from simulated tenants, are shown in place of the real ones. */
-export async function setDemo(o: EngineOptions, viewer: Viewer | null, on: boolean): Promise<{ demo: boolean }> {
-  if (!viewer) throw new EngineError('Sign in first.', 401);
-  const base = o.demoOf ?? dataDirOf(o);
-  const flag = join(base, 'demo-mode.json');
-  if (on) {
-    const runs = join(base, 'demo', 'runs');
-    if (!existsSync(runs) || !readdirSync(runs).length) {
-      const { makeDemoRuns } = await import('./demo');
-      await makeDemoRuns(runs);
-    }
-    writeFileSync(flag, JSON.stringify({ on: true, at: new Date().toISOString(), by: viewer.name }));
-  } else if (existsSync(flag)) {
-    unlinkSync(flag);
-  }
-  return { demo: on };
-}
-
 // ------------------------------------------------------------------------------- report a problem
 
 const APP_VERSION = (() => {
@@ -1752,7 +1789,11 @@ export async function deleteTemplate(o: EngineOptions, viewer: Viewer | null, te
 export async function getSettings(o: EngineOptions, viewer: Viewer | null): Promise<SettingsView> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
-  const r = await checkRole(policy, 'admins', viewer, client(o, 'target'));
+  const target = client(o, 'target');
+  const r = await checkRole(policy, 'admins', viewer, target);
+  if (!r.allowed && !(await Promise.all((['authors', 'approvers', 'deployers'] as const).map((x) => checkRole(policy, x, viewer, target)))).some((x) => x.allowed)) {
+    throw new EngineError('You can look at deployments. Settings are for the people who plan, approve, deploy or run this app.', 403);
+  }
   const lock = await lockState(o, true);
   const current = readSettings(o.policyPath ?? null);
   return {
@@ -1767,7 +1808,17 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     setup: setupState(o, policy),
     you: viewer ? { name: viewer.name, ...(await tenantAdminStatus(viewer, client(o, 'target'))) } : undefined,
     lock,
+    ...(r.allowed ? { storage: storageOf(o) } : {}),
   };
+}
+
+/** Where this server keeps its records, for admins: facts only, nothing here can be changed on the screen. */
+export interface StorageView { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file' }
+function storageOf(o: EngineOptions): StorageView {
+  const folder = dataDirOf(o);
+  let freeBytes: number | null = null;
+  try { const f = statfsSync(folder); freeBytes = f.bavail * f.bsize; } catch { /* not told by this file system */ }
+  return { folder, settingsFile: o.policyPath ?? null, deployments: listDeployments(o).length, freeBytes, keyFrom: process.env.ISCDM_SECRETS_KEY ? 'environment' : 'file' };
 }
 
 function connectionsView(o: EngineOptions, policy: Policy) {
@@ -2017,7 +2068,6 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   const policy = policyOf(o);
   if (!policy.extras.features.git_export) throw new EngineError(featureOffText('git_export'), 409);
   const g = policy.extras.git;
-  if (!g.folder) throw new EngineError('Set the Git folder under Settings, Git, first.', 400);
   const c = needClient(o, body?.side === 'target' ? 'target' : 'source');
   const keys = Array.isArray(body?.keys) ? body.keys.map(String) : [];
   const types = keys.length ? [...new Set(keys.map((k) => k.split('::')[0]))] : undefined;
@@ -2025,20 +2075,33 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   const items = keys.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects;
   const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
   const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder);
-  const info = await repoInfo(g.folder);
+  const info = g.folder ? await repoInfo(g.folder) : { isRepo: false, remote: '', defaultBranch: '' };
   writeFileSync(join(pv.staged, '..', `${pv.id}.json`), JSON.stringify(pv));
   return { ...pv, remote: info.remote, defaultBranch: info.defaultBranch, isRepo: info.isRepo, branch: branchName(g.branch), push: g.push };
+}
+
+function stagedExport(o: EngineOptions, exportId: unknown): ExportPreview {
+  const id = String(exportId ?? '');
+  if (!/^export-\d{14,17}$/.test(id)) throw new EngineError('Unknown export.', 404);
+  const f = join(dataDirOf(o), 'git-exports', `${id}.json`);
+  if (!existsSync(f)) throw new EngineError('This export is no longer staged. Preview it again.', 404);
+  return JSON.parse(readText(f)) as ExportPreview;
+}
+
+/** Export to Git, step 2 for people who commit from their own computer: the staged files as one .zip. */
+export async function gitZip(o: EngineOptions, viewer: Viewer | null, exportId: string): Promise<{ name: string; base64: string; files: number }> {
+  await mustHaveRole(o, 'authors', viewer);
+  if (!policyOf(o).extras.features.git_export) throw new EngineError(featureOffText('git_export'), 409);
+  const pv = stagedExport(o, exportId);
+  if (!existsSync(pv.staged)) throw new EngineError('This export is no longer staged. Preview it again.', 404);
+  return { name: `${pv.id}.zip`, base64: zipExport(pv).toString('base64'), files: pv.files.length };
 }
 
 /** Export to Git, step 2: saves the staged files and, if set, pushes a new branch. The remote must be confirmed. */
 export async function gitSave(o: EngineOptions, viewer: Viewer | null, body: { id?: string; confirmRemote?: string; branch?: string }): Promise<PushResult> {
   const who = await mustHaveRole(o, 'authors', viewer);
   const policy = policyOf(o);
-  const id = String(body?.id ?? '');
-  if (!/^export-\d{14}$/.test(id)) throw new EngineError('Unknown export.', 404);
-  const f = join(dataDirOf(o), 'git-exports', `${id}.json`);
-  if (!existsSync(f)) throw new EngineError('This export is no longer staged. Preview it again.', 404);
-  const pv = JSON.parse(readText(f)) as ExportPreview;
+  const pv = stagedExport(o, body?.id);
   const r = await saveExport(pv, { push: policy.extras.git.push, branch: String(body?.branch || branchName(policy.extras.git.branch)), pullRequest: policy.extras.git.pull_request, confirmRemote: String(body?.confirmRemote ?? ''), message: `Export from ISC Deployment Manager by ${who.name}` });
   return r;
 }

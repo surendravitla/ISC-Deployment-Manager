@@ -57,6 +57,19 @@ export class TenantSignIn {
     return `https://${tenant}.login.sailpoint.com/oauth/authorize`;
   }
 
+  private asked: { at: number; answer: boolean } | null = null;
+  /** Whether the tenant answers (asked at most once a minute, whoever opens the sign-in page). */
+  async reachable(): Promise<boolean> {
+    if (this.asked && this.clock() - this.asked.at < 60_000) return this.asked.answer;
+    let answer = false;
+    try {
+      const r = await axios.get(`${this.client.apiUrl}/oauth/info`, { timeout: 8_000, maxRedirects: 0, validateStatus: () => true });
+      answer = r.status < 500;
+    } catch { /* no answer */ }
+    this.asked = { at: this.clock(), answer };
+    return answer;
+  }
+
   /**
    * Where to send the browser. With `password`, the tenant's own sign-in page with its prompt: it shows the user
    * name and password boxes where the tenant would otherwise send everyone to single sign-on, and then carries on

@@ -11,7 +11,7 @@ bootstrapApplication(AppComponent, {
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideHttpClient(),
     // Pages live behind #, so links in emails and chat messages are <address>/#/deployment?id=<id>.
-    provideRouter(routes, withHashLocation(), withInMemoryScrolling({ anchorScrolling: 'enabled', scrollPositionRestoration: 'enabled' })),
+    provideRouter(routes, withHashLocation(), withInMemoryScrolling({ scrollPositionRestoration: 'enabled' })),
     provideAppInitializer(() => inject(SessionService).load()),
   ],
 }).catch((e) => console.error(e));

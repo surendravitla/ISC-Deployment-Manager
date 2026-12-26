@@ -8,6 +8,7 @@
  *   <PREFIX>_BASE_URL        optional override of the API base URL
  * Prefixes: ISC_SRC (sandbox, export only) and ISC_DST (target).
  */
+import { noteWait } from './slowdown';
 import axios, { AxiosError, AxiosResponse } from 'axios';
 import { Configuration } from 'sailpoint-api-client';
 
@@ -48,7 +49,7 @@ export function retryAfterSeconds(value: unknown, at = Date.now()): number | und
 
 let pollSeconds = Number(process.env.ISCDM_POLL_SECONDS ?? '5');
 export const getPollSeconds = (): number => pollSeconds;
-/** Used by tests and the demo to poll without waiting. */
+/** Used by tests to poll without waiting. */
 export const setPollSeconds = (s: number): void => {
   pollSeconds = s;
 };
@@ -257,10 +258,12 @@ export class IscClient {
           const after = retryAfterSeconds(headers['retry-after']);
           if (after !== undefined) {
             if (after > maxWait || attempt >= retries) throw new RateLimited(what, new Date(Date.now() + after * 1000));
+            noteWait({ seconds: after, tenant: this.tenantName, what });
             await sleep(after);
             continue;
           }
           if (attempt >= retries) throw new RateLimited(what);
+          noteWait({ seconds: base * 2 ** attempt, tenant: this.tenantName, what });
           await sleep(base * 2 ** attempt);
           continue;
         }

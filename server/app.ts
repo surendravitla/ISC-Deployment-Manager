@@ -10,7 +10,7 @@ import type { ServerConfig } from './config';
 import { claimsOf, Refused, TenantSignIn } from './signin';
 import { fingerprint, RateLimit, sameText, secret, Session, Sessions, STATE_MS } from './sessions';
 
-export interface EngineOptions { runsDir: string; dataDir: string; policyPath: string; demoOf?: string }
+export interface EngineOptions { runsDir: string; dataDir: string; policyPath: string }
 export interface Viewer { name: string; identityId: string | null; authorities?: string[] }
 /** What the server needs of the engine (src/): one function that answers every screen request. */
 export interface Engine {
@@ -92,15 +92,10 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
 
   const sessions = new Sessions(clock);
   const signIn = config.signIn ? new TenantSignIn(config.signIn, log, clock) : null;
-  const demo = !signIn;
   const signInLimit = new RateLimit(40, 5 * 60_000, clock);
   const callerLimit = new RateLimit(600, 60_000, clock);
   const sessionLimit = new RateLimit(1200, 60_000, clock);
-  const demoDir = join(config.dataDir, 'demo');
-  const options: EngineOptions = demo
-    ? { dataDir: demoDir, runsDir: join(demoDir, 'runs'), policyPath: join(demoDir, 'policy.json'), demoOf: config.dataDir }
-    : { dataDir: config.dataDir, runsDir: config.runsDir, policyPath: config.policyPath };
-  const DEMO_VIEWER: Viewer = { name: 'demo.visitor', identityId: null, authorities: [] };
+  const options: EngineOptions = { dataDir: config.dataDir, runsDir: config.runsDir, policyPath: config.policyPath };
   const files = new Map<string, { data: Buffer; gzip: Buffer | null }>();
 
   const send = (res: ServerResponse, status: number, type: string, data: string | Buffer, headers: Record<string, string | string[]> = {}) => {
@@ -184,9 +179,14 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
   }
 
   async function me(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const about = { version, demo, tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null };
+    const about = { version, signInReady: !!signIn, tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null };
     const s = await sessionOf(req);
     json(res, 200, s ? { ...about, signedIn: true, name: s.name, csrfToken: s.csrf } : { ...about, signedIn: false });
+  }
+
+  /** Whether the tenant answers right now, for the sign-in page. */
+  async function tenantState(res: ServerResponse): Promise<void> {
+    json(res, 200, { tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null, reachable: signIn ? await signIn.reachable() : null });
   }
 
   async function signOut(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -203,25 +203,18 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
 
   async function deployments(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method === 'HEAD' ? 'GET' : req.method ?? 'GET';
-    let viewer: Viewer;
     let body: unknown;
-    if (demo) {
-      if (method !== 'GET') throw new HttpError(403, 'These are sample deployments: they can be looked at, not changed. Connect a tenant to use the app for real.');
-      viewer = DEMO_VIEWER;
-    } else {
-      const s = await sessionOf(req);
-      if (!s) throw new HttpError(401, 'Sign in first.');
-      limited(sessionLimit.hit(fingerprint(s.csrf)));
-      // Sample data in place of the real deployments would be shown to the whole team.
-      if (path === '/api/deployments/demo') throw new HttpError(404, 'Not found');
-      if (method !== 'GET') {
-        mustCarryToken(req, s);
-        // Read only once the caller is known, so nobody else can send large files.
-        body = await bodyOf(req, path === '/api/deployments/attachments' ? ATTACHMENT_BODY : SMALL_BODY);
-      }
-      const who = claimsOf(s.tokens.access);
-      viewer = { name: s.name, identityId: who.identityId, authorities: who.authorities };
+    if (!signIn) throw new HttpError(503, 'Signing in is not set up on this server yet.');
+    const s = await sessionOf(req);
+    if (!s) throw new HttpError(401, 'Sign in first.');
+    limited(sessionLimit.hit(fingerprint(s.csrf)));
+    if (method !== 'GET') {
+      mustCarryToken(req, s);
+      // Read only once the caller is known, so nobody else can send large files.
+      body = await bodyOf(req, path === '/api/deployments/attachments' ? ATTACHMENT_BODY : SMALL_BODY);
     }
+    const who = claimsOf(s.tokens.access);
+    const viewer: Viewer = { name: s.name, identityId: who.identityId, authorities: who.authorities };
     const r = await engine.handleRequest(options, viewer, method, path, body, (e) => log(`Deployment engine error: ${(e as Error)?.stack ?? e}`));
     if (/\/report$/.test(path) && r.status === 200 && typeof r.body === 'string') {
       return send(res, 200, TYPES['.html'], r.body, { 'Content-Security-Policy': REPORT_POLICY });
@@ -267,6 +260,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     if (is('GET', '/api/auth/login')) return startSignIn(req, res, url);
     if (is('GET', '/api/oauth/callback')) return finishSignIn(req, res, url);
     if (is('GET', '/api/auth/me')) return me(req, res);
+    if (is('GET', '/api/auth/tenant')) return tenantState(res);
     if (is('POST', '/api/auth/logout')) return signOut(req, res);
     // The path is passed on as it was sent: the engine decodes the parts itself.
     if (path === '/api/deployments' || path.startsWith('/api/deployments/')) return deployments(req, res, url.pathname.replace(/\/+$/, ''));

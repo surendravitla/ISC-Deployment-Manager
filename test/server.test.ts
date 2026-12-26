@@ -1,4 +1,4 @@
-/** The web server: sign-in with the tenant, sessions, the anti-forgery check, who may open Deployments, demo. */
+/** The web server: sign-in with the tenant, sessions, the anti-forgery check, who may open Deployments. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingHttpHeaders, request, Server } from 'node:http';
@@ -10,7 +10,9 @@ import { createApp, pageOf } from '../server/app';
 import { apiUrlOf, readConfig, ServerConfig } from '../server/config';
 import { IDLE_MS, LONGEST_MS, RateLimit, STATE_MS } from '../server/sessions';
 import { handleRequest } from '../src/requests';
-import { makeDemoRuns } from '../src/demo';
+import { setPollSeconds } from '../src/client';
+import { waitForJob } from '../src/jobs';
+import { Env, setup } from './helpers';
 import { clearGroupCache } from '../src/roles';
 
 const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
@@ -334,7 +336,7 @@ test('SailPoint\'s tokens and the client secret are in no answer and no log line
 
 // Every request the screens make. Someone who may not open Deployments is refused all of them.
 const table = readFileSync(join(__dirname, '..', '..', 'src', 'requests.ts'), 'utf8');
-const ROUTES = [...table.matchAll(/route\('([A-Z]+)', '([^']+)'/g)].map((m) => [m[1], m[2].replace(/:\w+/g, 'CHG1')]).filter(([, p]) => p !== '/deployments/demo');
+const ROUTES = [...table.matchAll(/route\('([A-Z]+)', '([^']+)'/g)].map((m) => [m[1], m[2].replace(/:\w+/g, 'CHG1')]);
 
 test('someone who may not open Deployments gets 403 on every request, and nobody signed in gets 401', async () => {
   await s.start();
@@ -351,20 +353,31 @@ test('someone who may not open Deployments gets 403 on every request, and nobody
   }
 });
 
-test('the report is a page that can run nothing, and sample data cannot replace the team\'s deployments', async () => {
-  await makeDemoRuns(join(s.dir, 'runs'));
-  await s.start();
-  await s.signIn();
-  const id = (await s.call('GET', '/api/deployments')).json[0].id;
-  const r = await s.call('GET', `/api/deployments/${id}/report`);
-  assert.equal(r.status, 200);
-  assert.match(r.text, /<html/i);
-  assert.match(String(r.headers['content-type']), /text\/html/);
-  assert.match(String(r.headers['content-security-policy']), /default-src 'none'.*sandbox/);
-  const zip = await s.call('GET', `/api/deployments/${id}/evidence-zip`);
-  assert.equal(Buffer.from(zip.json.base64, 'base64').subarray(0, 2).toString(), 'PK');
-  const token = await s.csrf();
-  for (const p of ['/demo', '/demo/']) assert.equal((await s.call('POST', `/api/deployments${p}`, { body: { on: true }, headers: { 'x-csrf-token': token } })).status, 404);
+test('downloads arrive whole: change report, evidence zip and problem report', async () => {
+  const env: Env = await setup();
+  try {
+    await s.start();
+    writeFileSync(s.config.policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false }));
+    await s.signIn();
+    const headers = { 'x-csrf-token': await s.csrf() };
+    const made = await s.call('POST', '/api/deployments', { body: { ticket: 'CHG1', title: 'Acme transform', keys: ['TRANSFORM::New Transform'] }, headers });
+    assert.equal(made.status, 202, made.text);
+    assert.equal((await waitForJob(s.dir, made.json.id)).status, 'succeeded');
+    const r = await s.call('GET', '/api/deployments/CHG1/report');
+    assert.match(r.text, /<html[\s\S]*<\/html>\s*$/i, 'the whole page');
+    assert.match(String(r.headers['content-type']), /text\/html/);
+    assert.match(String(r.headers['content-security-policy']), /default-src 'none'.*sandbox/);
+    for (const [path, inside] of [['/CHG1/evidence-zip', 'evidence-manifest.json'], ['/CHG1/support-bundle', 'support.json'], ['/support-bundle', 'support.json']]) {
+      const z = await s.call('GET', `/api/deployments${path}`);
+      const bytes = Buffer.from(z.json.base64, 'base64');
+      assert.equal(bytes.readUInt32LE(0), 0x04034b50, `${path} starts as a zip`);
+      const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+      assert.equal(end, bytes.length - 22, `${path} is not cut off`);
+      const dir = bytes.readUInt32LE(end + 16);
+      assert.equal(bytes.readUInt32LE(dir), 0x02014b50, `${path}: its list of files is where it says`);
+      assert.ok(bytes.subarray(dir).includes(Buffer.from(inside)), `${path} holds ${inside}`);
+    }
+  } finally { await env.stop(); setPollSeconds(0); }
 });
 
 test('attachments may be large; other requests may not; bad JSON is said plainly', async () => {
@@ -425,16 +438,44 @@ test('sign-in is rate limited for each caller', async () => {
   assert.equal(l.hit('a'), 1);
 });
 
-test('without a sign-in client: the sample deployments, to look at only', async () => {
-  await makeDemoRuns(join(s.dir, 'demo', 'runs'));
+test('without a sign-in client the app says so, and nothing can be read', async () => {
   await s.start({}, false);
-  assert.deepEqual((await s.call('GET', '/api/auth/me')).json, { version: '1.2.0', demo: true, tenant: null, signedIn: false });
-  const list = await s.call('GET', '/api/deployments');
-  assert.equal(list.json.length, 4);
-  assert.equal((await s.call('GET', '/api/deployments/capabilities')).json.demo, true);
-  assert.equal((await s.call('GET', `/api/deployments/${list.json[0].id}`)).status, 200);
-  for (const [m, p] of ROUTES.filter(([x]) => x !== 'GET')) assert.equal((await s.call(m, `/api${p}`, { body: {} })).status, 403, `${m} ${p}`);
+  assert.deepEqual((await s.call('GET', '/api/auth/me')).json, { version: '1.2.0', signInReady: false, tenant: null, signedIn: false });
+  for (const [m, p] of ROUTES) assert.equal((await s.call(m, `/api${p}`, m === 'GET' ? {} : { body: {} })).status, 503, `${m} ${p}`);
   assert.equal((await s.call('GET', '/api/auth/login')).headers.location, `${s.base}/#/sign-in`);
+});
+
+test('the sign-in page can tell whether the tenant answers', async () => {
+  await s.start();
+  assert.deepEqual((await s.call('GET', '/api/auth/tenant')).json, { tenant: new URL(s.config.signIn!.tenantUrl).host, reachable: true });
+  s.tenant.closeAllConnections();
+  await new Promise((r) => s.tenant.close(r));
+  assert.equal((await s.call('GET', '/api/auth/tenant')).json.reachable, true, 'asked at most once a minute');
+  s.now += 61_000;
+  assert.equal((await s.call('GET', '/api/auth/tenant')).json.reachable, false);
+});
+
+test('someone who may only look: deployments yes; settings, export and planning no', async () => {
+  await s.start();
+  const only = { groups: [], users: ['listed.person'] };
+  writeFileSync(s.config.policyPath, JSON.stringify({ roles: { viewers: { groups: [], users: ['acme.visitor'] }, authors: only, approvers: only, deployers: only } }));
+  s.person = { user_name: 'acme.visitor', identity_id: 'id-v', authorities: [] };
+  await s.signIn();
+  const headers = { 'x-csrf-token': await s.csrf() };
+  const caps = (await s.call('GET', '/api/deployments/capabilities')).json;
+  assert.deepEqual([caps.viewOnly, caps.canAuthor, caps.canApprove, caps.canDeploy, caps.canAdmin], [true, false, false, false, false]);
+  assert.equal((await s.call('GET', '/api/deployments')).status, 200);
+  assert.equal((await s.call('GET', '/api/deployments/settings')).status, 403);
+  assert.equal((await s.call('POST', '/api/deployments/git/preview', { body: {}, headers })).status, 403);
+  assert.equal((await s.call('POST', '/api/deployments', { body: { ticket: 'X', keys: ['ROLE::x'] }, headers })).status, 403);
+  // Someone who may do one of the jobs can read the settings.
+  s.person = { user_name: 'listed.person', identity_id: 'id-l', authorities: [] };
+  await s.signIn();
+  assert.equal((await s.call('GET', '/api/deployments/capabilities')).json.viewOnly, false);
+  const st = await s.call('GET', '/api/deployments/settings');
+  assert.equal(st.status, 200);
+  assert.equal(st.json.canEdit, false);
+  assert.equal(st.json.storage, undefined, 'where records are kept is for admins');
 });
 
 test('HOST decides who can reach the server', async () => {

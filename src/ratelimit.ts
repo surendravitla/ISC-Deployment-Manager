@@ -12,6 +12,7 @@
  * for example after deploys made in Configuration Hub itself; that answer is honoured the same way and remembered
  * for everyone. The allowances are settings (Settings › Limits), so a change by SailPoint needs no new release.
  */
+import { noteWait } from './slowdown';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IscClient, IscError, RateLimited, sleep } from './client';
@@ -197,6 +198,7 @@ export async function reserve(tenant: string, kind: Key, need = 1): Promise<void
     });
     if (next.t <= at) return;
     if (next.t - at > maxWaitSeconds * 1000) throw new RateLimitWait(kind, tenant, new Date(next.t), next.refused, next.guessed);
+    noteWait({ seconds: (next.t - at) / 1000 + 0.5, tenant, what: kind });
     await sleep((next.t - at) / 1000 + 0.5);
   }
 }
@@ -211,6 +213,7 @@ export async function checkRoom(tenant: string, kind: Key, need = 1): Promise<vo
     });
     if (next.t <= at) return;
     if (next.t - at > maxWaitSeconds * 1000) throw new RateLimitWait(kind, tenant, new Date(next.t), next.refused, next.guessed);
+    noteWait({ seconds: (next.t - at) / 1000 + 0.5, tenant, what: kind });
     await sleep((next.t - at) / 1000 + 0.5);
   }
 }

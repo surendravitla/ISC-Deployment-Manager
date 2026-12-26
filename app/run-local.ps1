@@ -5,8 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File app\run-local.ps1 -BuildOnly (build only; start later)
 #
 # The first run builds the app (a few minutes). Later runs start in seconds. Needs Node.js 22 or later.
-# The first start asks for the sign-in client and saves it to app\.env; press Enter to look around with sample
-# deployments first. Every other setting is made on the app's Settings page. Deployments and settings are kept
+# The first start asks for the sign-in client and saves it to app\.env. Every other setting is made on the app's Settings page. Deployments and settings are kept
 # in app\data.
 param([switch]$Rebuild, [switch]$BuildOnly)
 $ErrorActionPreference = 'Stop'
@@ -71,11 +70,8 @@ if ($missing.Count) {
   Write-Host 'First start: the app needs the SailPoint OAuth client people sign in with.'
   Write-Host "Create it in SailPoint: Admin > Global > Security Settings > API Management > New, grant types Authorization Code and Refresh Token,"
   Write-Host "redirect URL http://localhost:$(if ($settings['PORT']) { $settings['PORT'] } else { '3000' })/api/oauth/callback"
-  Write-Host 'To look around with sample deployments first, press Enter at the tenant address.'
   Write-Host ''
-  $later = $false
   foreach ($q in $missing) {
-    if ($later) { break }
     do {
       if ($q.Secret) {
         $sec = Read-Host -Prompt $q.Prompt -AsSecureString
@@ -86,12 +82,9 @@ if ($missing.Count) {
       }
       $val = "$val".Trim()
       if ($q.Key -eq 'TENANT_URL' -and $val -and $val -notmatch '^https://') { Write-Host '  It must start with https://'; $val = ''; continue }
-      if ($q.Key -eq 'TENANT_URL' -and -not $val) { $later = $true; break }
     } while (-not $val)
-    if ($later) { break }
     $settings[$q.Key] = $val
   }
-  if (-not $later) {
   # Saved for the next start. The file is readable by this Windows account only.
   $lines = @()
   if (Test-Path $envFile) { $lines = @(Get-Content $envFile | Where-Object { $_ -notmatch '^\s*(TENANT_URL|CLIENT_ID|CLIENT_SECRET)\s*=' }) }
@@ -106,7 +99,6 @@ if ($missing.Count) {
     Set-Acl $envFile $acl
   } catch { Write-Warning "Couldn't limit who can read app\.env: $($_.Exception.Message)" }
   Write-Host 'Saved to app\.env.'
-  } else { foreach ($q in $ask) { $settings.Remove($q.Key) } }
 }
 
 # ---- data folder and a starter policy

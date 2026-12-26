@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "outDir": "build-test", "rootDir": ".", "declaration": false },
-  "include": ["src", "server", "test"]
+  "include": ["src", "server", "test"],
+  "exclude": []
 }

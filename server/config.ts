@@ -22,7 +22,7 @@ export interface ServerConfig {
   port: number;
   /** The address people open the app at, without a trailing slash. */
   websiteUrl: string;
-  /** Null when no sign-in client is set: the app then only shows the sample deployments. */
+  /** Null when no sign-in client is set: the app then only shows how to set one up. */
   signIn: SignInClient | null;
   runsDir: string;
   dataDir: string;

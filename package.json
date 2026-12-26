@@ -18,6 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.server.json && node -e \"require('fs').cpSync('rules','dist/rules',{recursive:true})\"",
     "test": "tsc -p tsconfig.test.json && node scripts/run-tests.js",
+    "test:screens": "tsc -p tsconfig.test.json && node test/screens/run.js",
     "clean": "node -e \"for (const d of ['dist','build-test']) require('fs').rmSync(d, { recursive: true, force: true })\"",
     "release": "node scripts/release.js",
     "build:ui": "npm --prefix ui ci --no-audit --no-fund && npm --prefix ui run build",
@@ -31,6 +32,8 @@
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@types/nodemailer": "^8.0.2",
+    "axe-core": "^4.14.1",
+    "playwright-core": "^1.66.1",
     "typescript": "~5.6.3"
   },
   "overrides": {

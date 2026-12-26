@@ -92,6 +92,8 @@ export interface SettingsView {
   connections?: { groups: import('./connections').ConnectionGroup[]; states: Record<string, import('./connections').FieldState> };
   /** What a new install still needs. */
   setup?: { complete: boolean; missing: string[] };
+  /** Where this server keeps its records (admins only). */
+  storage?: import('./engine').StorageView;
   /** The settings lock kept in the target tenant. */
   lock?: { on: boolean; matches: boolean; by: string; at: string; tenant: string | null };
   /** The signed-in person, and whether SailPoint says they're a tenant admin (and where that came from). */

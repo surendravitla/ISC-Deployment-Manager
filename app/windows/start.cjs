@@ -68,8 +68,8 @@ const child = spawn(process.execPath, [server], {
 console.log(`ISC Deployment Manager is starting at ${address}`);
 console.log(`Deployments and settings are kept in ${data}`);
 if (missing.length) {
-  console.log('\nNo tenant is connected yet, so the app shows sample deployments to look around in.');
-  console.log('To use it for real: open settings.env in this folder with Notepad, fill in TENANT_URL, CLIENT_ID and');
+  console.log('\nNo tenant is connected yet: nobody can sign in until that is done. The page that opens says how.');
+  console.log('In short: open settings.env in this folder with Notepad, fill in TENANT_URL, CLIENT_ID and');
   console.log('CLIENT_SECRET (START-HERE.txt says where they come from), save it, close this window and start again.\n');
 }
 console.log('Keep this window open while you use it. Close it to stop.');

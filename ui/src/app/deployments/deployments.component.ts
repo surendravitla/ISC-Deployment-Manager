@@ -1,24 +1,23 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { RouterModule } from '@angular/router';
-import { Capabilities, Digest, DriftStage, DeploymentSummary } from './deployments.models';
+import { FrameService, stageKind } from '../frame.service';
+import { IconComponent } from '../ui/icon.component';
+import { Digest, DriftStage, DeploymentSummary, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
-import { saveBase64, splitKey, when } from './deployments.utils';
+import { plural, saveBase64, splitKey, when } from './deployments.utils';
 
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
   selector: 'app-deployments',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
   templateUrl: './deployments.component.html',
   styleUrl: './deployments.component.scss',
 })
 export class DeploymentsComponent implements OnInit {
   private readonly api = inject(DeploymentsApiService);
+  readonly frame = inject(FrameService);
 
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -33,7 +32,8 @@ export class DeploymentsComponent implements OnInit {
     }
   }
   readonly rows = signal<DeploymentSummary[]>([]);
-  readonly caps = signal<Capabilities | null>(null);
+  readonly caps = this.frame.caps;
+  readonly scan = signal<ScanResult | null>(null);
   readonly query = signal('');
   readonly drift = signal<DriftStage[]>([]);
   readonly digest = signal<Digest | null>(null);
@@ -81,11 +81,87 @@ export class DeploymentsComponent implements OnInit {
       [r.ticket, r.title, r.author, r.status].some((v) => (v || '').toLowerCase().includes(q)));
   });
 
-  readonly waiting = computed(() => this.rows().filter((r) => r.status === 'Waiting for approval'));
-  readonly deployed = computed(() => this.rows().filter((r) => r.status === 'Deployed and verified').length);
-  readonly rolledBack = computed(() => this.rows().filter((r) => r.status === 'Rolled back').length);
-  readonly needsAttention = computed(() =>
-    this.rows().filter((r) => r.tone === 'bad' || r.status === 'Deployed, not verified').length);
+  readonly waiting = computed(() => this.rows().filter((r) => r.status === 'Waiting for approval')
+    .sort((a, b) => (a.planned ?? '').localeCompare(b.planned ?? '')));
+  readonly working = computed(() => this.rows().filter((r) => r.status === 'Deploying'));
+  readonly thisMonth = computed(() => {
+    const m = new Date().toISOString().slice(0, 7);
+    return this.rows().filter((r) => r.deployedAt?.startsWith(m));
+  });
+  readonly monthNote = computed(() => {
+    const all = this.thisMonth();
+    const back = all.filter((r) => r.rolledBackAt).length;
+    const ok = all.filter((r) => r.status === 'Deployed and verified').length;
+    const left = all.length - back;
+    return !all.length ? 'None yet this month' : [left ? (ok === left ? (back ? `${ok} verified` : 'All verified') : `${ok} of ${left} verified`) : '', back ? `${back} rolled back since` : ''].filter(Boolean).join(', ');
+  });
+  readonly rolledBack = computed(() => this.rows().filter((r) => r.rolledBackAt)
+    .sort((a, b) => b.rolledBackAt!.localeCompare(a.rolledBackAt!)));
+  readonly tenants = computed(() => {
+    const c = this.caps();
+    return new Set([c?.tenants.source, c?.tenants.target, ...(c?.stages ?? []).map((s) => s.tenant)].filter(Boolean)).size;
+  });
+
+  readonly tenantPath = computed(() => {
+    const c = this.caps();
+    return c?.stages?.length ? c.stages.map((s) => s.tenant || s.name).join(', then ') : c?.tenants.target;
+  });
+
+  kindOf(r: { stage?: string; target: string }): string { return stageKind(this.caps(), r.stage, r.target); }
+
+  /** One line on who did what last. */
+  about(r: DeploymentSummary): string {
+    if (r.busy) return r.doing || 'Working...';
+    if (r.waiting) return r.waiting.message;
+    if (r.rolledBackAt) return `Rolled back by ${r.rolledBackBy}`;
+    if (r.deployedAt) return `Deployed by ${r.deployedBy}`;
+    if (r.problems) return `${r.problems} thing${r.problems === 1 ? '' : 's'} to fix in the plan`;
+    if (r.approvedBy?.length) return `Approved by ${r.approvedBy.join(', ')}`;
+    return `Planned by ${r.author}`;
+  }
+
+  ago(iso?: string): string {
+    const h = iso ? Math.floor((Date.now() - Date.parse(iso)) / 3_600_000) : NaN;
+    if (isNaN(h)) return '';
+    return h < 1 ? 'less than 1 hour' : h < 48 ? `${h} ${plural('hour', h)}` : `${Math.floor(h / 24)} days`;
+  }
+
+  /** The sandbox and each stage after it, with what the last comparison counted. */
+  readonly path = computed(() => {
+    const c = this.caps();
+    if (!c) return [];
+    const scan = this.scan();
+    const differ = scan ? scan.objects.filter((o) => o.status !== 'same').length : 0;
+    const stages = c.stages?.length ? c.stages : [{ name: 'target', tenant: c.tenants.target, requiresPrevious: false }];
+    return [
+      { kind: 'sandbox', label: 'Sandbox', tenant: c.tenants.source, count: scan && scan.source === c.tenants.source ? scan.objects.length : null, word: 'objects' },
+      ...stages.map((s) => ({
+        kind: stageKind(c, s.name, s.tenant ?? ''), label: s.name === 'target' ? 'Target' : s.name, tenant: s.tenant,
+        count: scan && scan.target === s.tenant ? differ : null, word: 'differ from the sandbox',
+      })),
+    ];
+  });
+
+  /** What someone should look at next, only ever from the deployments and tenant checks shown on this page. */
+  readonly attention = computed(() => {
+    const out: { icon: string; tone: string; title: string; text: string; link?: string; id?: string; go?: string }[] = [];
+    const w = this.waiting();
+    if (w.length) out.push({ icon: 'person', tone: 'warn', title: w.length === 1 ? '1 deployment waits for an approver' : `${w.length} deployments wait for an approver`,
+      text: `${w.slice(0, 3).map((r) => r.ticket || r.id).join(', ')}${w.length > 3 ? ' and more' : ''}`, link: 'Open the oldest', id: w[0].id });
+    for (const r of this.rows().filter((x) => !x.busy && (x.tone === 'bad' || x.status === 'Deployed, not verified')).slice(0, 5)) {
+      out.push({ icon: 'alert', tone: 'bad', title: `${r.title || r.ticket || r.id}`, text: r.problems && !r.deployedAt ? `${r.status}. ${this.about(r)}.` : `${r.status}.`, link: 'Open it', id: r.id });
+    }
+    for (const d of this.drift().filter((x) => x.count && !x.latest?.accepted)) {
+      out.push({ icon: 'clock', tone: 'info', title: `${d.tenant || d.stage} changed outside the app`,
+        text: `${d.count} ${plural('object', d.count)} changed since ${when(d.latest?.baselineAt)}.`, link: 'See what changed', go: d.stage });
+    }
+    return out;
+  });
+
+  openDrift(stage: string): void {
+    this.driftOpen.set(stage);
+    setTimeout(() => document.getElementById('drift')?.scrollIntoView({ block: 'start' }));
+  }
 
   async ngOnInit(): Promise<void> {
     await this.load();
@@ -95,12 +171,12 @@ export class DeploymentsComponent implements OnInit {
     this.loading.set(true);
     this.error.set(null);
     try {
-      const [rows, caps] = await Promise.all([this.api.list(), this.api.capabilities()]);
+      const [rows] = await Promise.all([this.api.list(), this.frame.load()]);
       this.rows.set(rows);
-      this.caps.set(caps);
-      // Optional parts: an older engine without them still shows the list.
+      // The list shows without these.
       this.drift.set(await this.api.drift().catch(() => []));
       this.digest.set(await this.api.digest().catch(() => null));
+      this.scan.set(await this.api.scan().catch(() => null));
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load deployments.');
     } finally {

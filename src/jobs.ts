@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
+import { SlowDown, hearingWaits } from './slowdown';
 import { HOST, OWNER, acquire, lockHeld, processAlive, writeAtomic } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
@@ -34,6 +35,10 @@ export interface JobRecord {
   host?: string;
   owner?: string;
   heartbeatAt?: string;
+  /** What the step said while it ran, newest last (the last 200 lines). */
+  log?: { at: string; text: string }[];
+  /** The tenant asked the app to slow down: it carries on by itself from the same object at `until`. */
+  slow?: { until: string; tenant: string; what: string };
 }
 
 const live = new Map<string, JobRecord>();
@@ -118,12 +123,20 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   live.set(job.id, job);
   busyRuns.add(lockKey);
   persist(dataDir, job);
+  const note = (text: string) => { job.log = [...(job.log ?? []).slice(-199), { at: new Date().toISOString(), text }]; };
   const step = (s: string) => {
+    if (s !== job.step) note(s);
     job.step = s;
+    delete job.slow;
     job.heartbeatAt = new Date().toISOString();
     persist(dataDir, job);
     lock.renew();
     tenantLock?.renew();
+  };
+  const slowed = (w: SlowDown) => {
+    job.slow = { until: new Date(Date.now() + w.seconds * 1000).toISOString(), tenant: w.tenant, what: w.what };
+    note(`${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} seconds, then carrying on from the same object`);
+    persist(dataDir, job);
   };
   const beat = setInterval(() => {
     job.heartbeatAt = new Date().toISOString();
@@ -132,7 +145,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   beat.unref?.();
   void (async () => {
     try {
-      job.result = await work(step);
+      job.result = await hearingWaits(slowed, () => work(step));
       job.status = 'succeeded';
       job.step = 'Done';
     } catch (e) {
@@ -156,6 +169,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
       }
       job.error = (e as Error).message;
     } finally {
+      delete job.slow;
       job.finishedAt = new Date().toISOString();
       clearInterval(beat);
       busyRuns.delete(lockKey);

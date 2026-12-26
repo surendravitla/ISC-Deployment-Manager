@@ -157,7 +157,7 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N5 | A link opened signed out goes to the sign-in page and keeps the page asked for | Pass | |
 | N6 | First button opens the tenant's single sign-on | Pass | |
 | N7 | Second button opens the tenant's own user name and password page | Pass | In a browser with no open tenant session |
-| N8 | Signed Windows edition on a Windows machine | Pass | Signature of node.exe valid; first start creates settings.env and shows the sample deployments; only that computer can reach it |
+| N8 | Signed Windows edition on a Windows machine | Pass | Signature of node.exe valid; first start creates settings.env; only that computer can reach it |
 
 | Run against simulated tenants | Result |
 |---|---|
@@ -166,7 +166,15 @@ is signed in; the second was run in a browser against simulated tenants before t
 | Change report, evidence zip and problem report downloaded | Pass |
 | Settings saved by an admin, read-only for others | Pass |
 | Server restarted with a page open: the page says so, and signing in returns to it | Pass |
-| Light and dark, desktop and phone width, sample deployments | Pass |
+| Every page at 1360, 768, 390 and 320 px: nothing wider than the screen, nothing overlapping, 44 px to touch | Pass |
+| Every page in light and dark: contrast, labels and roles (axe, WCAG 2.2 A and AA) | Pass |
+| Settings: 19 sections, one shown at a time; changes kept while switching; saved from another section | Pass |
+| Both sign-in buttons; a link to a deployment through sign-in, and when already signed in | Pass |
+| Someone who may only look: no Settings, Export or New deployment, also by typing the address | Pass |
+| Someone not listed: the no-access page | Pass |
+| The tenant asks the app to slow down during a deploy: shown on the page, carried on, nothing sent twice | Pass |
+| Nothing loaded from outside, no errors in the browser console | Pass |
+| Every heading, button, label and column of the earlier screens still there (`test/parts.json`) | Pass |
 
 Rows S2 to S26 with a signed-in person are still to be run again on this version with the two real tenants.
 

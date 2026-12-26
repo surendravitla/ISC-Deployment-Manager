@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch } from './deployments.models';
+import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -20,6 +20,10 @@ export class DeploymentsApiService {
 
   detail(id: string): Promise<DeploymentDetail> {
     return this.get<DeploymentDetail>(`deployments/${encodeURIComponent(id)}`);
+  }
+
+  progress(id: string): Promise<DeployProgress> {
+    return this.get<DeployProgress>(`deployments/${encodeURIComponent(id)}/progress`);
   }
 
   scan(): Promise<ScanResult | null> {
@@ -148,6 +152,10 @@ export class DeploymentsApiService {
 
   gitPreview(keys: string[], side: 'source' | 'target' = 'source'): Promise<GitPreview> {
     return this.post<GitPreview>('deployments/git/preview', { keys, side });
+  }
+
+  gitZip(id: string): Promise<{ name: string; base64: string; files: number }> {
+    return this.get(`deployments/git/${encodeURIComponent(id)}/zip`);
   }
 
   findOwners(q: string, stage?: string): Promise<OwnerSearch> {

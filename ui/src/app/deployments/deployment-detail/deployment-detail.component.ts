@@ -1,26 +1,176 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
-import { Checks, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
+import { FrameService } from '../../frame.service';
+import { IconComponent } from '../../ui/icon.component';
+import { Checks, DeployProgress, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, saveBase64, scopeRows, splitKey, typeLabel, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 @Component({
   selector: 'app-deployment-detail',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
 export class DeploymentDetailComponent implements OnInit, OnDestroy {
+  private id = '';
   private readonly api = inject(DeploymentsApiService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly frame = inject(FrameService);
+
+  readonly tabs = [
+    { id: 'plan', label: 'Plan' }, { id: 'changes', label: 'What changes' }, { id: 'people', label: 'Who is affected' }, { id: 'evidence', label: 'Evidence' },
+  ] as const;
+  readonly tab = signal<'plan' | 'changes' | 'people' | 'evidence'>('plan');
+  readonly plural = plural;
+  readonly source = computed(() => this.frame.caps()?.tenants.source ?? 'the sandbox');
+  readonly viewOnly = computed(() => !!this.frame.caps()?.viewOnly);
+
+  /** Left and right arrow keys move between the tabs, as a screen reader's user expects. */
+  moveTab(e: KeyboardEvent): void {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const i = this.tabs.findIndex((t) => t.id === this.tab());
+    const next = this.tabs[(i + step + this.tabs.length) % this.tabs.length].id;
+    this.tab.set(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  }
+
+  goTo(tab: 'plan' | 'changes' | 'people' | 'evidence', id: string): void {
+    this.tab.set(tab);
+    setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+  }
+
+  /** What a running deploy has written so far, read from the server every second or so while something runs. */
+  readonly progress = signal<DeployProgress | null>(null);
+  readonly now = signal(Date.now());
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  readonly running = computed(() => this.working() || !!this.data()?.busy);
+  readonly slowFor = computed(() => {
+    const until = this.progress()?.job?.slow?.until;
+    return until ? Math.max(0, Math.round((Date.parse(until) - this.now()) / 1000)) : 0;
+  });
+  private readonly watching = effect(() => {
+    const on = this.running() && !!this.data();
+    if (on === !!this.ticker) return;
+    if (this.ticker) { clearInterval(this.ticker); this.ticker = null; return; }
+    const look = async () => {
+      this.now.set(Date.now());
+      const id = this.id;
+      const p = await this.api.progress(id).catch(() => null);
+      if (p && id === this.id) this.progress.set(p);
+    };
+    void look();
+    this.ticker = setInterval(() => void look(), 1500);
+  });
+  readonly deploying = computed(() => this.running() && this.progress()?.job?.kind === 'deploy' && this.progress()?.job?.status === 'running');
+  clock(iso: string): string { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }
+
+  /** Plan, Approve, Deploy, Verify, Close: where this deployment is, from its own records. */
+  readonly steps = computed(() => {
+    const d = this.data();
+    if (!d) return [];
+    const v = this.verify();
+    const blocked = d.approval.planBlockers.length;
+    const met = d.approval.requirements?.length ? d.approval.requirements.every((r) => r.met) : d.approval.have >= d.approval.needed;
+    const dead = d.actions.withdrawn || d.approval.rejected;
+    const p = this.progress();
+    const out: { label: string; note: string; state: '' | 'done' | 'now' | 'bad' }[] = [
+      { label: 'Plan', state: blocked && !d.deploy ? 'bad' : 'done', note: blocked && !d.deploy ? 'Needs fixing' : when(d.plan.created) },
+      { label: 'Approve', state: '', note: 'Not started' }, { label: 'Deploy', state: '', note: 'Not started' },
+      { label: 'Verify', state: '', note: 'Not started' }, { label: 'Close', state: '', note: 'Or roll back' },
+    ];
+    const [, approve, deploy, verify, close] = out;
+    if (d.actions.withdrawn) Object.assign(approve, { state: 'bad', note: 'Withdrawn' });
+    else if (d.approval.rejected) Object.assign(approve, { state: 'bad', note: 'Rejected' });
+    else if (d.deploy || met && !blocked) Object.assign(approve, { state: 'done', note: d.approval.approvers.join(', ') || 'No approval needed' });
+    else if (!blocked) Object.assign(approve, { state: 'now', note: 'Waiting' });
+    if (this.deploying()) Object.assign(deploy, { state: 'now', note: p?.total ? `${p.done} of ${p.total}` : 'Running' });
+    else if (d.actions.paused) Object.assign(deploy, { state: 'bad', note: 'Paused part-way' });
+    else if (d.deployedAt) Object.assign(deploy, { state: 'done', note: when(d.deployedAt) });
+    else if (d.deploy) Object.assign(deploy, { state: 'bad', note: d.status });
+    else if (approve.state === 'done' && !dead) Object.assign(deploy, { state: 'now', note: 'Ready' });
+    if (v) Object.assign(verify, v.passed ? { state: 'done', note: 'Passed' } : { state: 'bad', note: 'Failed' });
+    else if (d.deployedAt && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.running() ? 'Running' : 'Not verified' });
+    if (d.rolledBackAt) Object.assign(close, { state: 'done', note: `Rolled back ${when(d.rolledBackAt)}` });
+    else if (d.laterStages?.length) Object.assign(close, { state: 'done', note: `Moved on to ${d.laterStages[0].stage}` });
+    else if (v?.passed) Object.assign(close, { state: 'now', note: d.nextStage ? `Next: ${d.nextStage.name}` : 'Or roll back' });
+    return out;
+  });
+
+  /** The one blue button of the page: the step this person can take next. */
+  readonly primary = computed<'resume' | 'held' | 'ready' | 'replan' | 'deploy' | 'approve' | 'next' | ''>(() => {
+    const d = this.data();
+    if (!d || this.running()) return '';
+    const a = d.actions;
+    if (a.paused) return a.canDeploy ? 'resume' : '';
+    if (a.heldBack?.length && a.canDeployHeldBack) return 'held';
+    if (!d.deploy && !a.withdrawn && d.approval.planBlockers.length) {
+      const bs = d.approval.blockerSummary;
+      return !a.canChange ? '' : bs && bs.blocked.length > 1 && bs.ready.length ? 'ready' : 'replan';
+    }
+    return a.canDeploy ? 'deploy' : d.approval.canDecide ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
+  });
+
+  readonly blockedCount = computed(() => {
+    const a = this.data()?.approval;
+    return a?.blockerSummary?.blocked.length || a?.planBlockers.length || 0;
+  });
+
+  /** One row per step of the deploy order, with what the checks (or, after the deploy, the verification) said about it. */
+  readonly order = computed(() => {
+    const d = this.data();
+    const cv = d?.plan.coverage;
+    if (!d || !cv) return [];
+    const adds = new Set(d.plan.adds);
+    const held = new Set((d.actions.heldBack ?? []).map((h) => h.key));
+    const cc = this.configCheck();
+    const wrong = new Set([...(cc?.missing ?? []), ...this.mismatched().map(([k]) => k)]);
+    const review = new Set([...this.reviewItems().map((f) => f.key), ...(d.plan.cautions ?? []).map((c) => c.key)]);
+    return cv.order.map((st) => {
+      const n = (test: (k: string) => boolean) => st.keys.filter(test).length;
+      const heldHere = n((k) => held.has(k));
+      const wrongHere = n((k) => wrong.has(k));
+      const blocked = n((k) => d.approval.planBlockers.some((b) => b.startsWith(`${k}:`)) || !!d.approval.blockerSummary?.blocked.includes(k));
+      const toReview = n((k) => review.has(k));
+      const state = heldHere ? { tone: 'warn', text: `${heldHere} held back` }
+        : d.rolledBackAt ? { tone: '', text: 'Rolled back' }
+        : d.deployedAt ? wrongHere ? { tone: 'bad', text: `${wrongHere} not as planned` } : cc ? { tone: 'ok', text: 'Read back and matched' } : { tone: '', text: 'Not read back' }
+        : blocked ? { tone: 'bad', text: `${blocked} need${blocked === 1 ? 's' : ''} fixing` } : toReview ? { tone: 'warn', text: `${toReview} to review` } : { tone: 'ok', text: 'No problems found' };
+      const names = st.keys.map((k) => splitKey(k.replace(/^DELETE::/, '')).name);
+      return { ...st, about: names.length > 3 ? typeWords(st.keys) : names.join(', '), added: n((k) => adds.has(k) && !k.startsWith('DELETE::')), changed: n((k) => !adds.has(k)), deleted: n((k) => k.startsWith('DELETE::')), state };
+    });
+  });
+
+  readonly checksToReview = computed(() => {
+    const d = this.data();
+    if (!d) return 0;
+    return d.plan.warnings.length + (d.plan.cautions?.length ?? 0) + this.reviewItems().length + this.failingSources().length
+      + (d.plan.visibility ?? []).reduce((n, v) => n + (v.warnings?.length ?? 0), 0);
+  });
+  readonly gained = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.gained ?? 0), 0));
+  readonly lost = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.lost ?? 0), 0));
+
+  /** "Waiting for one approver" and the like, over the approval facts. */
+  readonly approvalTitle = computed(() => {
+    const d = this.data();
+    if (!d) return '';
+    if (d.actions.withdrawn) return 'Withdrawn';
+    if (d.approval.rejected) return 'Rejected';
+    if (d.approval.planBlockers.length && !d.deploy) return 'Not sent for approval yet';
+    const missing = this.requirements().length ? this.requirements().reduce((n, r) => n + Math.max(0, r.count - (r.have?.length ?? 0)), 0) : d.approval.needed - d.approval.have;
+    if (missing <= 0) return d.approval.approvers.length ? 'Approved' : 'No approval needed';
+    return `Waiting for ${missing === 1 ? 'one approver' : `${missing} approvers`}`;
+  });
+
+  eventTone(e: string): string {
+    return /fail|lost|blocked|refused|reject|needs-fixing/.test(e) ? 'bad' : /waiting|paused|held-back$|rolled|closed|withdrawn|running|left-off|to-enter/.test(e) ? 'warn' : '';
+  }
 
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -164,7 +314,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     } } });
   }
 
-  /** Plans the same objects again under the same ticket, without leaving this page. */
   /** Missing owners named in the plan's cautions (sandbox owners the target doesn't have). */
   readonly missingOwners = computed(() => [...new Set((this.data()?.plan.cautions ?? [])
     .map((c) => /^owner-missing:(.+)$/.exec(c.id)?.[1]).filter((n): n is string => !!n))]);
@@ -218,6 +367,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Plans the same objects again under the same ticket, without leaving this page. */
   async planAgainNow(owners: OwnerChoice[] = [], rememberOwners = false, onlyKeys?: string[], leftForLater?: { key: string; why: string }[]): Promise<void> {
     const d = this.data();
     if (!d) return;
@@ -319,7 +469,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   rollBackPaused(): void {
     this.rollbackReason.set(this.rollbackReason() || 'Deploy paused part-way; undoing what it wrote.');
     this.rollbackOpen.set(true);
-    setTimeout(() => document.getElementById('pa-deploy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    setTimeout(() => document.getElementById('deploy')?.scrollIntoView({ block: 'start' }));
   }
   readonly when = when;
   readonly eventLabels = EVENT_LABELS;
@@ -461,11 +611,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     return `${rest.join(':')} (${t === 'ACCESS_PROFILE' ? 'access profile' : t.toLowerCase()}${src ? `, ${src}` : ''})`;
   }
 
-  private id = '';
 
   async ngOnInit(): Promise<void> {
     this.id = this.route.snapshot.queryParamMap.get('id') ?? '';
-    this.api.capabilities().then((c) => this.ownerFeature.set(!!c.features?.['owner_choice'])).catch(() => this.ownerFeature.set(null));
+    this.frame.load().then((c) => this.ownerFeature.set(!!c.features?.['owner_choice'])).catch(() => this.ownerFeature.set(null));
     // A link to another deployment while this page is open (an "Open in the app" link) shows that one.
     this.paramsSub = this.route.queryParamMap.subscribe((q) => {
       const next = q.get('id') ?? '';
@@ -475,6 +624,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       this.view++;
       this.working.set(false);
       this.jobStep.set('');
+      this.data.set(null);
+      this.progress.set(null);
+      this.tab.set('plan');
       this.clearForms();
       void this.load().then(() => {
         const job = this.data()?.lastJob;
@@ -609,7 +761,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.error.set(null);
     try {
-      this.data.set(await this.api.detail(this.id));
+      const d = await this.api.detail(this.id);
+      this.data.set(d);
+      this.frame.showTarget(d.plan.stage, d.target);
       this.watchResume();
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load this deployment.');
@@ -637,6 +791,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.paramsSub?.unsubscribe();
+    if (this.ticker) clearInterval(this.ticker);
+    this.frame.showSource();
     if (this.resumeTimer) clearTimeout(this.resumeTimer);
   }
 

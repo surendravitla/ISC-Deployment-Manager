@@ -8,7 +8,7 @@
  * it is installed and signed in.
  */
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { TenantValue } from './extras';
@@ -16,10 +16,16 @@ import { IscError } from './client';
 import { VOLATILE, canon, looksSecret, pathText } from './secrets';
 import { SpItem, isRunState, keyOf } from './spconfig';
 import { leftoverValues, toPlaceholders } from './tenantvalues';
+import { zip } from './zip';
 
 const run = promisify(execFile);
 
-export interface ExportFile { path: string; key: string; replaced: { name: string; value: string; path: string }[] }
+export interface ExportFile {
+  path: string; key: string;
+  /** Against the file of the same name in the Git folder; null when there is no folder to compare with. */
+  since: 'new' | 'changed' | 'same' | null;
+  replaced: { name: string; value: string; path: string }[];
+}
 export interface Finding { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string }
 export interface ExportPreview { id: string; files: ExportFile[]; findings: Finding[]; folder: string; staged: string }
 
@@ -52,9 +58,28 @@ function blankSecrets(v: unknown, key = ''): unknown {
   return v;
 }
 
+/** Whether the Git folder has this file already, and with the same text (a checkout may have changed its line ends). */
+function sinceLast(folder: string, rel: string, text: string): ExportFile['since'] {
+  if (!folder || !existsSync(folder)) return null;
+  const at = join(folder, rel);
+  if (!existsSync(at)) return 'new';
+  return readFileSync(at, 'utf8').replace(/\r\n/g, '\n') === text ? 'same' : 'changed';
+}
+
+/** The staged files as one .zip, under the same rule as saving: nothing leaves while a sandbox value is still in it. */
+export function zipExport(preview: ExportPreview): Buffer {
+  mustBeClean(preview);
+  return zip(preview.files.map((f) => ({ name: f.path, data: readFileSync(join(preview.staged, f.path)) })));
+}
+
+function mustBeClean(preview: ExportPreview): void {
+  const blocking = preview.findings.filter((f) => f.kind === 'sandbox value');
+  if (blocking.length) throw new IscError(`Not saved: ${blocking.length} file${blocking.length === 1 ? ' still holds' : 's still hold'} sandbox values (${blocking.slice(0, 3).map((f) => `${f.file} ${f.path}`).join(', ')}). Add the values to Values per tenant or change their path.`);
+}
+
 /** Writes the files to a staging folder (never the repository) and scans them. */
 export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot: string, repoFolder: string): ExportPreview {
-  const id = `export-${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)}`;
+  const id = `export-${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 17)}`;
   const staged = join(stagingRoot, id);
   mkdirSync(staged, { recursive: true });
   const files: ExportFile[] = [];
@@ -74,8 +99,9 @@ export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot:
     findings.push(...scan(object, rel, values, type));
     const clean = blankSecrets(object);
     mkdirSync(join(staged, rel, '..'), { recursive: true });
-    writeFileSync(join(staged, rel), JSON.stringify(canon({ type, name: it.self?.name, object: clean }), null, 2) + '\n');
-    files.push({ path: rel, key, replaced });
+    const text = JSON.stringify(canon({ type, name: it.self?.name, object: clean }), null, 2) + '\n';
+    writeFileSync(join(staged, rel), text);
+    files.push({ path: rel, key, replaced, since: sinceLast(repoFolder, rel, text) });
   }
   return { id, files, findings, folder: repoFolder, staged };
 }
@@ -125,8 +151,8 @@ export interface PushResult { saved: number; branch?: string; commit?: string; p
  * confirmRemote must equal the repository's remote address, as shown to the person. Never the default branch.
  */
 export async function saveExport(preview: ExportPreview, o: { push: boolean; branch: string; pullRequest: boolean; confirmRemote: string; message: string }): Promise<PushResult> {
-  const blocking = preview.findings.filter((f) => f.kind === 'sandbox value');
-  if (blocking.length) throw new IscError(`Not saved: ${blocking.length} file${blocking.length === 1 ? ' still holds' : 's still hold'} sandbox values (${blocking.slice(0, 3).map((f) => `${f.file} ${f.path}`).join(', ')}). Add the values to Values per tenant or change their path.`);
+  mustBeClean(preview);
+  if (!preview.folder) throw new IscError('Set the Git folder under Settings, Git, first. Or download the files as a zip.');
   const folder = resolve(preview.folder);
   if (!folder || !existsSync(folder)) throw new IscError(`The Git folder ${preview.folder} doesn't exist.`);
   const info = await repoInfo(folder);

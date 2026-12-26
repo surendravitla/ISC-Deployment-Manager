@@ -1,23 +1,42 @@
-<main class="page">
-  <section class="card" aria-labelledby="h-signin">
-    @if (me().demo) {
-      <h1 id="h-signin">Welcome</h1>
-      <p>Plan, approve, deploy and roll back configuration between SailPoint Identity Security Cloud tenants. No tenant is connected yet.</p>
-      <a mat-flat-button class="wide" routerLink="/deployments"><mat-icon>science</mat-icon> Look around with sample deployments</a>
-      <p class="small">Made-up tenants. Nothing can be changed, and nothing touches a real tenant.</p>
-      <h2>Connect a tenant</h2>
-      <ol>
-        <li>In the tenant people sign in to, an admin creates an OAuth client: Admin, Global, Security Settings, API Management, New. Grant types Authorization Code and Refresh Token, scope <code>sp:scopes:all</code>.</li>
-        <li>Its redirect URL is <code>{{ callback }}</code></li>
-        <li>Put the tenant's address and the client's ID and secret in the app's settings file as <code>TENANT_URL</code>, <code>CLIENT_ID</code> and <code>CLIENT_SECRET</code>, and start the app again. The README says where the file is.</li>
-      </ol>
-    } @else {
-      <h1 id="h-signin">Sign in</h1>
-      <p>Use your SailPoint account@if (me().tenant) { in <strong>{{ me().tenant }}</strong>}.</p>
-      @if (problem(); as p) { <p class="problem" role="alert"><mat-icon>error</mat-icon><span>{{ p }}</span></p> }
-      <a mat-flat-button class="wide" [href]="usual()"><mat-icon>login</mat-icon> Sign in with SailPoint</a>
-      <a mat-stroked-button class="wide" [href]="password()"><mat-icon>password</mat-icon> Sign in with a user name and password</a>
-      <p class="small">The first button uses your tenant's usual sign-in, including single sign-on. Use the second when your account signs in to the tenant with its own user name and password. You type them on SailPoint's page, never here.</p>
-    }
+<main class="split">
+  <section class="about" aria-label="About the app">
+    <div class="brand"><img src="icon.svg" alt="" width="32" height="32"> ISC Deployment Manager</div>
+    <div class="mid">
+      <div><div class="eyebrow">For SailPoint Identity Security Cloud</div><h1>Move configuration between tenants, with proof.</h1></div>
+      <div class="path" aria-label="From sandbox to test to production">
+        <div class="stop sandbox">Sandbox</div><app-icon name="arrow" [size]="20" /><div class="stop test">Test</div><app-icon name="arrow" [size]="20" /><div class="stop production">Production</div>
+      </div>
+      <ul>
+        <li><span class="tile"><app-icon name="file" [size]="20" /></span><span><strong>A plan you can read first</strong>Every object, in order, before anything is written.</span></li>
+        <li><span class="tile"><app-icon name="person" [size]="20" /></span><span><strong>Approval by a second person</strong>The one who plans cannot approve, unless an admin allows it.</span></li>
+        <li><span class="tile"><app-icon name="undo" [size]="20" /></span><span><strong>Verified, with a way back</strong>Checked after the deploy, and rolled back from a sealed snapshot.</span></li>
+      </ul>
+    </div>
+    <div class="foot">Runs on your own server.</div>
+  </section>
+  <section class="side">
+    <div class="center">
+      <div class="card">
+        @if (me().signInReady) {
+          <div class="head"><div class="eyebrow">Welcome</div><h2>Sign in</h2><p>Use your SailPoint account for this tenant.</p></div>
+          <div class="tenant-line"><span class="mono">{{ me().tenant }}</span>
+            @if (reachable() === true) { <span class="badge ok">Reachable</span> } @else if (reachable() === false) { <span class="badge bad">Not answering</span> }</div>
+          @if (problem(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}</span></p> }
+          <div class="ways">
+            <a class="btn btn-primary" [href]="usual()">Sign in to SailPoint with SSO</a>
+            <a class="btn" [href]="password()">Sign in to SailPoint with user name and password</a>
+          </div>
+          <div class="note"><app-icon name="lock" /><span>Both open SailPoint's own sign-in page. Use the second if your company's single sign-on does not know your account. The app never sees or stores your password.</span></div>
+        } @else {
+          <div class="head"><div class="eyebrow">New server</div><h2>Signing in is not set up yet</h2><p>An admin of the server does this once.</p></div>
+          <ol>
+            <li>In the tenant people sign in to, create an OAuth client: Admin, Global, Security Settings, API Management, New. Grant types Authorization Code and Refresh Token, scope <code>sp:scopes:all</code>.</li>
+            <li>Give it this redirect URL: <code>{{ callback }}</code></li>
+            <li>Put the tenant's address and the client's ID and secret in the server's settings file as <code>TENANT_URL</code>, <code>CLIENT_ID</code> and <code>CLIENT_SECRET</code>, and start the app again. The README says where the file is.</li>
+          </ol>
+        }
+      </div>
+      @if (me().signInReady) { <p class="under">An admin of the app decides who can open Deployments.</p> }
+    </div>
   </section>
 </main>

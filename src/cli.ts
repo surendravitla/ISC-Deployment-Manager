@@ -21,7 +21,6 @@
  *   sources   [--prefix ISC_DST] [--out sources.json]
  *   notify-test                                          send a test message to every configured channel
   ticket-check --ticket CHG1                           show the change ticket's status in ServiceNow or Jira
-  demo      [--out runs]                               four demo deployments from a simulated tenant
  * Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
  * Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.
  */
@@ -66,7 +65,6 @@ Operations:
   sources   [--prefix ISC_DST] [--out sources.json]
   notify-test                                          send a test message to every configured channel
   ticket-check --ticket CHG1                           show the change ticket's status in ServiceNow or Jira
-  demo      [--out runs]                               four demo deployments from a simulated tenant
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
 Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
 
@@ -322,13 +320,6 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         }
         log(`${st.system} ${need(a, 'ticket')}: ${st.found ? st.status : 'not found'}${st.approved ? ' (approved)' : ''}${st.url ? `  ${st.url}` : ''}`);
         return st.found && st.approved ? 0 : 1;
-      }
-      case 'demo': {
-        const { makeDemoRuns } = await import('./demo');
-        const out = str(a, 'out', 'runs');
-        await makeDemoRuns(out);
-        log(`Demo deployments written to ${out}`);
-        return 0;
       }
       default:
         err(`Unknown command: ${cmd}. Run iscdm --help.`);

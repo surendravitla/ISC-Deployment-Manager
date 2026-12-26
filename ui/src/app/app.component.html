@@ -1,27 +1,45 @@
 <a class="skip" href="#main" (click)="$event.preventDefault(); main.focus()">Skip to the page</a>
-<header class="bar">
-  <a class="brand" routerLink="/" [attr.title]="me().version ? 'Version ' + me().version : null">
-    <img src="icon.svg" alt="" width="28" height="28"> ISC Deployment Manager
-  </a>
-  <span class="space"></span>
-  @if (me().signedIn) {
-    <span class="who" [attr.title]="'Signed in to ' + me().tenant"><mat-icon aria-hidden="true">account_circle</mat-icon><span class="name">{{ me().name }}</span></span>
+@if (!onSignIn()) {
+  @if (!frame.noAccess() && frame.caps()) {
+    <div class="strip" [class]="'strip ' + frame.strip().kind" role="note" aria-label="Tenant this page is about">
+      <span class="strip-label">{{ frame.strip().label }}</span>@if (frame.strip().tenant) { <span class="mono">{{ frame.strip().tenant }}</span> }
+    </div>
   }
-  <button mat-icon-button type="button" (click)="switchTheme()" [attr.aria-label]="dark() ? 'Use light colours' : 'Use dark colours'" [title]="dark() ? 'Light' : 'Dark'">
-    <mat-icon>{{ dark() ? 'light_mode' : 'dark_mode' }}</mat-icon>
-  </button>
-  @if (me().signedIn) { <button mat-button type="button" (click)="signOut()">Sign out</button> }
-</header>
+  <header class="bar"><div class="wrap bar-in">
+    <a class="brand" routerLink="/deployments" [attr.title]="me().version ? 'Version ' + me().version : null"><img src="icon.svg" alt="" width="32" height="32"> ISC Deployment Manager</a>
+    <nav class="links" aria-label="Pages">
+      @for (l of links(); track l.to) {
+        <a [routerLink]="l.to" [class.here]="l.here.test(page())" [attr.aria-current]="l.here.test(page()) ? 'page' : null"><app-icon [name]="l.icon" />{{ l.label }}</a>
+      }
+    </nav>
+    <div class="who">
+      <button type="button" class="theme" (click)="switchTheme()" [attr.aria-label]="dark() ? 'Use light colours' : 'Use dark colours'" [title]="dark() ? 'Light' : 'Dark'"><app-icon [name]="dark() ? 'sun' : 'moon'" [size]="18" /></button>
+      @if (me().signedIn) {
+        <span class="face" aria-hidden="true">{{ initials() }}</span>
+        <span class="name" [attr.title]="'Signed in to ' + me().tenant">{{ me().name }}</span>
+        <button type="button" class="out" (click)="signOut()">Sign out</button>
+      }
+    </div>
+  </div></header>
+}
 
 @if (session.unreachable()) {
-  <div class="notice bad" role="alert"><mat-icon>cloud_off</mat-icon><span>The app's server can't be reached.</span><button mat-button type="button" (click)="reload()">Try again</button></div>
+  <div class="notice" role="alert"><app-icon name="unlink" /><span>The app's server can't be reached.</span><button type="button" class="btn" (click)="reload()">Try again</button></div>
 } @else if (session.ended() && !onSignIn()) {
-  <div class="notice bad" role="alert"><mat-icon>lock</mat-icon>
+  <div class="notice" role="alert"><app-icon name="lock" />
     <span>You have been signed out. What is on this page has not been saved: copy anything you need first.</span>
-    <a mat-flat-button [href]="signInAgain()">Sign in again</a></div>
+    <a class="btn" [href]="signInAgain()">Sign in again</a></div>
 } @else if (signOutProblem()) {
-  <div class="notice bad" role="alert"><mat-icon>error</mat-icon><span>Signing out did not go through. Try again.</span></div>
-} @else if (me().demo && !onSignIn()) {
-  <div class="notice" role="status"><mat-icon>science</mat-icon><span><strong>Sample deployments.</strong> No tenant is connected yet.</span><a routerLink="/sign-in">How to connect one</a></div>
+  <div class="notice" role="alert"><app-icon name="error" /><span>Signing out did not go through. Try again.</span></div>
 }
-<div #main id="main" tabindex="-1" class="main"><router-outlet /></div>
+<div #main id="main" tabindex="-1" class="main">
+  @if (frame.noAccess() && !onSignIn()) {
+    <div class="band"><div class="wrap"><h1>You don't have access to Deployments</h1></div></div>
+    <main class="wrap page"><section class="panel narrow"><div class="panel-body">
+      <p>{{ frame.noAccess() }}</p>
+      <p class="quiet">You are signed in as <strong>{{ me().name }}</strong>. If this is not the account you meant to use, sign out and sign in with the other one.</p>
+      <div class="actions"><button type="button" class="btn" (click)="reload()">Try again</button><button type="button" class="btn" (click)="signOut()">Sign out</button></div>
+    </div></section></main>
+  }
+  <div [hidden]="frame.noAccess() && !onSignIn()"><router-outlet /></div>
+</div>

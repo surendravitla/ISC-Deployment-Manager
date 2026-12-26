@@ -1,0 +1,361 @@
+/**
+ * The screens, in a real browser, against the real server and simulated tenants: signing in, roles, a deployment from
+ * comparison to rollback, Settings, phone width, contrast and labels, and that nothing is loaded from outside.
+ * Needs the app and the screens built (npm run build, npm run build:ui) and Chrome or Edge on the computer.
+ * SHOTS=<folder> also saves pictures of the pages there.
+ */
+const { chromium } = require('playwright-core');
+const { existsSync, mkdirSync, statSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { world } = require('./world.js');
+const axe = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+
+const shots = process.env.SHOTS;
+let failed = 0;
+let passed = 0;
+function check(name, ok, detail = '') {
+  if (ok) passed++;
+  else failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail ? `: ${detail}` : ''}`);
+}
+
+async function browser() {
+  const own = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
+  const args = ['--no-sandbox', '--no-proxy-server'];
+  if (own) return chromium.launch({ executablePath: own, args });
+  return chromium.launch({ channel: 'chrome', args }).catch(() => chromium.launch({ channel: 'msedge', args }));
+}
+
+/** Controls that are too small to touch, and controls that cover each other. Runs in the page. */
+function layoutProblems() {
+  const out = [];
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+  if (wide > 0) out.push(`the page is ${wide} px wider than the screen`);
+  const hits = [];
+  for (const e of document.querySelectorAll('button, a[href], input, select, textarea, summary')) {
+    if (!shown(e) || e.closest('.sr, .skip') || e.classList.contains('sr')) continue;
+    // A link inside a sentence is read as text; a tick box counts with the label around it.
+    const p = e.closest('p, dd, li > span, .panel-head, .crumbs');
+    if (e.tagName === 'A' && !e.classList.contains('btn') && p) continue;
+    const box = (e.matches('input[type=checkbox], input[type=radio]') ? e.closest('label') ?? e : e).getBoundingClientRect();
+    if (box.height < 43.5 || box.width < 43.5) out.push(`${e.tagName.toLowerCase()} "${(e.textContent || e.getAttribute('aria-label') || e.id).trim().slice(0, 40)}" is ${Math.round(box.width)} by ${Math.round(box.height)} px`);
+    hits.push([e, e.getBoundingClientRect()]);
+  }
+  for (let i = 0; i < hits.length; i++) for (let j = i + 1; j < hits.length; j++) {
+    const [a, x] = hits[i]; const [b, y] = hits[j];
+    if (a.contains(b) || b.contains(a) || a.closest('.savebar, .scroll') || b.closest('.savebar, .scroll')) continue;
+    if (Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1) out.push(`"${a.textContent.trim().slice(0, 30)}" and "${b.textContent.trim().slice(0, 30)}" overlap`);
+  }
+  // Text cut off or spilling out of its own box, except where the box scrolls or shortens on purpose.
+  for (const e of document.querySelectorAll('.btn, .badge, h1, h2, dd, dt, label, .tile-count, .counter')) {
+    if (shown(e) && !e.closest('.scroll') && !e.classList.contains('sr') && e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).display !== 'inline') out.push(`"${e.textContent.trim().slice(0, 40)}" does not fit its box`);
+  }
+  return [...new Set(out)];
+}
+
+async function main() {
+  if (shots) mkdirSync(shots, { recursive: true });
+  const w = await world();
+  const b = await browser();
+  const outside = new Set();
+  const consoleErrors = [];
+  const own = [new URL(w.url).host, new URL(w.signIn).host];
+
+  const open = async (options = {}) => {
+    const c = await b.newContext({ viewport: { width: 1360, height: 900 }, colorScheme: 'light', acceptDownloads: true, ...options });
+    const p = await c.newPage();
+    p.setDefaultTimeout(30_000);
+    p.on('request', (r) => { if (/^https?:/.test(r.url()) && !own.includes(new URL(r.url()).host)) outside.add(r.url()); });
+    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of 40[1349]/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
+    p.on('pageerror', (e) => consoleErrors.push(e.message.slice(0, 300)));
+    return p;
+  };
+  const settle = async (p) => { await p.waitForLoadState('networkidle').catch(() => undefined); await p.waitForSelector('.loading', { state: 'detached' }).catch(() => undefined); await p.waitForTimeout(150); };
+  const signIn = async (who, options, to = '/') => {
+    const p = await open(options);
+    await p.goto(`${w.url}${to}`);
+    await p.click('text=Sign in to SailPoint with SSO');
+    await p.click(`#${who}`);
+    await p.waitForURL(/#\/deployment/);
+    await settle(p);
+    return p;
+  };
+  const picture = async (p, name, full = true) => { if (shots) { await p.waitForTimeout(100); await p.screenshot({ path: join(shots, `${name}.png`), fullPage: full }); } };
+  const accessible = async (p, name) => {
+    await p.evaluate(axe);
+    const r = await p.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
+    check(`${name}: labels, contrast and keyboard`, r.violations.length === 0, r.violations.map((v) => `${v.id} (${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${n.any[0]?.message ?? ''}`).join('; ')})`).join(' | '));
+  };
+  const size = async (p, name, width, height = 844) => {
+    await p.setViewportSize({ width, height });
+    await p.waitForTimeout(120);
+    const x = await p.evaluate(layoutProblems);
+    check(`${name}: fits at ${width} px, nothing overlaps, 44 px to touch`, x.length === 0, x.slice(0, 6).join(' | '));
+  };
+  const look = async (p, name, picName) => {
+    await settle(p);
+    await p.setViewportSize({ width: 1360, height: 900 });
+    if (picName) await picture(p, picName);
+    await accessible(p, `${name}, light`);
+    await size(p, name, 1360, 900);
+    await size(p, name, 768, 1024);
+    await size(p, name, 390);
+    if (picName) await picture(p, `${picName}-phone`);
+    await size(p, name, 320);
+    await p.setViewportSize({ width: 1360, height: 900 });
+    await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+    await accessible(p, `${name}, dark`);
+    if (picName) await picture(p, `${picName}-dark`);
+    await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  };
+  const blue = (p) => p.locator('.btn-primary:visible').allInnerTexts();
+
+  try {
+    // ------------------------------------------------------------------ signing in
+    const guest = await open();
+    await guest.goto(w.url);
+    await guest.waitForSelector('h2:has-text("Sign in")');
+    const buttons = await guest.locator('.ways a').allInnerTexts();
+    check('sign-in page has the two buttons', buttons.join('|') === 'Sign in to SailPoint with SSO|Sign in to SailPoint with user name and password', buttons.join('|'));
+    check('sign-in page asks for no password', await guest.locator('input').count() === 0);
+    await look(guest, 'Sign in', 'sign-in');
+    await guest.click('text=Sign in to SailPoint with user name and password');
+    check('the second button opens SailPoint\'s user name and password page', await guest.locator('h1').innerText() === 'User name and password' && guest.url().startsWith(w.signIn));
+    await guest.click('#on');
+    await guest.click('#alex-morgan');
+    await guest.waitForURL(/#\/deployments/);
+    check('signing in with user name and password opens Deployments', true);
+    await guest.context().close();
+
+    const admin = await signIn('alex-morgan');
+    check('signing in with SSO opens Deployments', await admin.locator('h1').innerText().then((t) => t.startsWith('Deployments')));
+    check('header has the four links', (await admin.locator('.links a').allInnerTexts()).join('|') === 'Deployments|New deployment|Export to Git|Settings', (await admin.locator('.links a').allInnerTexts()).join('|'));
+    check('strip names the sandbox, green', await admin.locator('.strip.sandbox').innerText().then((t) => /sandbox/i.test(t) && t.includes('acme-sandbox')));
+    await look(admin, 'Deployments, first time', 'list-first');
+
+    // ------------------------------------------------------------------ settings, set through the screen's own route
+    const setSettings = (change) => admin.evaluate(async (c) => {
+      const me = await (await fetch('/api/auth/me')).json();
+      const v = await (await fetch('/api/deployments/settings')).json();
+      for (const [path, value] of Object.entries(c)) { const k = path.split('.'); const last = k.pop(); let o = v.settings; for (const x of k) o = o[x]; o[last] = value; }
+      const r = await fetch('/api/deployments/settings', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ settings: v.settings, version: v.version }) });
+      return r.ok ? '' : r.text();
+    }, change);
+    const saved = await setSettings({
+      stages: [{ name: 'Test', target_prefix: 'ISC_DST' }, { name: 'Production', target_prefix: 'ISC_PRD', requires_previous: true }],
+      'people.min_approvals': 1, 'people.forbid_self_approval': true, 'people.forbid_approver_as_deployer': true,
+      'people.authors': { groups: [], users: ['alex.morgan', 'sam.rivera'] }, 'people.approvers': { groups: [], users: ['jordan.lee', 'alex.morgan'] },
+      'people.deployers': { groups: [], users: ['alex.morgan'] }, 'people.viewers': { groups: [], users: ['casey.jones'] },
+      'checks.verify_wait_seconds': 0, 'extras.features.git_export': true, 'extras.features.source_route': true, 'extras.features.owner_choice': true, 'extras.features.deletes': true,
+    });
+    check('settings saved', saved === '', saved);
+
+    // ------------------------------------------------------------------ a new deployment
+    await admin.click('.links a:has-text("New deployment")');
+    await admin.click('button:has-text("Compare")');
+    await admin.waitForSelector('text=Display Name', { timeout: 60_000 });
+    for (const name of ['Display Name', 'Department Code', 'Acme HR', 'Finance Analyst', 'Ledger Read']) await admin.getByRole('checkbox', { name, exact: false }).first().check();
+    await admin.getByLabel('Change ticket').fill('CHG-1042');
+    await admin.getByLabel('Title', { exact: true }).fill('Department codes and HR page size');
+    await admin.waitForTimeout(600);
+    check('"Your deployment" counts what is chosen', await admin.locator('.box .big strong').innerText() === '5');
+    check('new deployment has one blue button', (await blue(admin)).join('|') === 'Make the plan', (await blue(admin)).join('|'));
+    await admin.click('button:has-text("Show and change the checks")');
+    await look(admin, 'New deployment', 'new');
+    await admin.click('button:has-text("Make the plan")');
+    await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 });
+    await admin.waitForSelector('h2:has-text("Pre-deploy checks")');
+    const link = admin.url();
+
+    // ------------------------------------------------------------------ reading the plan
+    check('strip names the target, amber for test', await admin.locator('.strip.test').innerText().then((t) => t.includes('acme-qa')));
+    check('the author cannot approve', await admin.locator('button:has-text("Approve")').count() === 0);
+    check('step bar waits at Approve', await admin.locator('.steps .now b').innerText() === 'Approve');
+    await look(admin, 'Plan', 'plan');
+    for (const [tab, pic, heading] of [['What changes', 'changes', 'What changes in acme-qa'], ['Who is affected', 'people', 'Who is affected'], ['Evidence', 'evidence', 'What happened']]) {
+      await admin.click(`.tabs button:has-text("${tab}")`);
+      check(`tab ${tab}`, await admin.waitForSelector(`h2:has-text("${heading}")`, { timeout: 5000 }).then(() => true, () => false));
+      await look(admin, tab, pic);
+    }
+
+    // ------------------------------------------------------------------ the link in a message, through sign-in
+    const second = await open();
+    await second.goto(link);
+    await second.click('text=Sign in to SailPoint with SSO');
+    await second.click('#jordan-lee');
+    await second.waitForURL(link);
+    await settle(second);
+    check('a link to a deployment survives sign-in', await second.locator('h1').innerText() === 'Department codes and HR page size');
+    const again = await second.context().newPage();
+    await again.goto(link);
+    await settle(again);
+    check('a link opens directly when already signed in', await again.locator('h1').innerText() === 'Department codes and HR page size');
+    await again.close();
+    check('an approver who is no author sees no New deployment', !(await second.locator('nav.links').innerText()).includes('New deployment'));
+    check('approving is the one blue button', (await blue(second)).join('|') === 'Approve', (await blue(second)).join('|'));
+    await picture(second, 'approve');
+    await second.click('button:has-text("Reject")');
+    check('rejecting asks why', await second.locator('[role=alert]').innerText().then((t) => t.includes('Say why')));
+    await second.getByLabel('Comment').fill('Agreed with the HR team.');
+    await second.click('.box button:has-text("Approve")');
+    await second.waitForSelector('text=1 of 1');
+    check('a second person approves', await second.locator('.steps .done').count() === 2);
+
+    // ------------------------------------------------------------------ deploying, with the tenant asking to slow down once
+    w.qa.delayMs = 120;
+    w.qa.rateLimit.set('GET /sp-config/v1/import/*', { retryAfter: '5', times: 1 });
+    await admin.goto(link);
+    await admin.reload();
+    await settle(admin);
+    check('deploying is the one blue button', (await blue(admin)).join('|') === 'Deploy to acme-qa', (await blue(admin)).join('|'));
+    await admin.click('.box button:has-text("Deploy to acme-qa")');
+    await admin.waitForSelector('h2:has-text("Live log")');
+    check('a running deploy says it is safe to close the page', await admin.locator('h2:has-text("Safe to close this page")').count() === 1);
+    const slowed = await admin.waitForSelector('text=asked the app to slow down', { timeout: 15_000 }).then(() => true, () => false);
+    check('a slow-down is shown on the page', slowed);
+    if (slowed) { await picture(admin, 'deploying'); await size(admin, 'Deploying', 390); await admin.setViewportSize({ width: 1360, height: 900 }); }
+    await second.goto(`${w.url}/#/deployments`);
+    await second.waitForSelector('text=Recent deployments');
+    check('the list says Deploying while it runs', await second.locator('.table .badge').first().innerText() === 'Deploying', await second.locator('.table .badge').first().innerText());
+    await admin.waitForSelector('h2:has-text("Verification after deploy")', { timeout: 120_000 });
+    w.qa.delayMs = 0;
+    await settle(admin);
+    check('deployed and verified', await admin.locator('.pills').innerText().then((t) => t.includes('Deployed and verified')), await admin.locator('.pills').innerText());
+    check('the next stage is the one blue button', (await blue(admin)).join('|') === 'Deploy to Production', (await blue(admin)).join('|'));
+    await look(admin, 'Deployed', 'deployed');
+
+    for (const [name, sig] of [['Change report', '<!do'], ['Evidence zip', 'PK'], ['Report a problem', 'PK']]) {
+      const [d] = await Promise.all([admin.waitForEvent('download'), admin.locator('.links').last().getByRole('button', { name }).click()]);
+      const f = await d.path();
+      check(`${name} downloads whole`, statSync(f).size > 500 && readFileSync(f).subarray(0, sig.length).toString().toLowerCase() === sig.toLowerCase());
+    }
+
+    // ------------------------------------------------------------------ production, on the red strip
+    await admin.click('button:has-text("Deploy to Production")');
+    await admin.click('button:has-text("Plan Production")');
+    await admin.waitForSelector('.strip.production', { timeout: 60_000 });
+    check('strip names production, red', await admin.locator('.strip.production').innerText().then((t) => t.includes('acme-prod')));
+    await settle(admin);
+    await picture(admin, 'plan-production');
+    await admin.click('button:has-text("Withdraw")');
+    await admin.click('button:has-text("Withdraw this deployment")');
+    await admin.waitForSelector('.callout:has-text("Withdrawn")');
+    check('a plan can be withdrawn', true);
+
+    // ------------------------------------------------------------------ rolling back
+    await admin.goto(link);
+    await settle(admin);
+    await admin.click('button:has-text("Roll back")');
+    await admin.getByLabel('Why roll back?').fill('Wrong page size.');
+    await admin.getByRole('checkbox', { name: /Also delete/ }).check();
+    await admin.click('button:has-text("Roll back now")');
+    await admin.waitForSelector('h2:has-text("Rolled back")', { timeout: 60_000 });
+    await settle(admin);
+    check('rolled back, and the page says so', await admin.locator('.pills').innerText().then((t) => t.includes('Rolled back')));
+    check('what was added is gone from the tenant', !Object.keys(w.qa.objects).some((k) => k.includes('Display Name')));
+    await look(admin, 'Rolled back', 'rolled-back');
+
+    // ------------------------------------------------------------------ the list with something on it, and a missing one
+    await admin.goto(`${w.url}/#/deployments`);
+    await look(admin, 'Deployments', 'list');
+    check('list has the four counts', await admin.locator('.tile-count').count() === 4);
+    await admin.goto(`${w.url}/#/deployment?id=chg-9999-nowhere`);
+    await admin.waitForSelector('[role=alert]');
+    check('a deployment made elsewhere says it is not in this app\'s list', /isn't in this app's list|not in this app's list/.test(await admin.locator('[role=alert]').innerText()), await admin.locator('[role=alert]').innerText());
+
+    // ------------------------------------------------------------------ export
+    await admin.goto(`${w.url}/#/deployment-export`);
+    await settle(admin);
+    check('export has one blue button', (await blue(admin)).join('|') === 'Prepare the files');
+    await admin.click('button:has-text("Prepare the files")');
+    await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
+    check('without a Git folder the zip is the one blue button', (await blue(admin)).join('|') === 'Download as a zip', (await blue(admin)).join('|'));
+    const [z] = await Promise.all([admin.waitForEvent('download'), admin.click('button:has-text("Download as a zip")')]);
+    check('exported files download whole', readFileSync(await z.path()).subarray(0, 2).toString() === 'PK');
+    await look(admin, 'Export to Git', 'export');
+
+    // ------------------------------------------------------------------ settings, one section at a time
+    await admin.click('.links a:has-text("Settings")');
+    await settle(admin);
+    const names = await admin.locator('.toc button').allInnerTexts();
+    check('settings has 19 sections in five groups', names.length === 19 && await admin.locator('.toc .eyebrow').count() === 5, names.join('|'));
+    const visible = () => admin.locator('.shown section.panel:visible').count();
+    for (const name of names) {
+      await admin.locator('.toc button', { hasText: new RegExp(`^${name}$`) }).click();
+      await admin.waitForTimeout(80);
+      const heading = await admin.locator('.shown section.panel:visible h2').allInnerTexts();
+      check(`settings, ${name}: shown alone`, heading.length === 1 && heading[0] === name, heading.join('|'));
+      if (name === 'Features') await admin.click('.advanced > summary');
+      if (name === 'Values per tenant') { await admin.click('#s-env button:has-text("Value")'); }
+      if (name === 'Risky-change approvals') await admin.click('button:has-text("Add rule")');
+      if (name === 'Deploy windows') { await admin.click('button:has-text("Change window")'); await admin.click('button:has-text("Freeze")'); }
+      if (name === 'Drift and daily summary') await admin.fill('#s-at', '08:00');
+      if (name === 'Change tickets') await admin.selectOption('#t-sys', 'jira');
+      await look(admin, `Settings, ${name}`, name === 'People and approvals' ? 'settings' : name === 'Connections' ? 'settings-connections' : `settings-${names.indexOf(name)}`);
+    }
+    await admin.click('.savebar button:has-text("Discard")');
+    await admin.locator('.toc button', { hasText: 'Checks' }).click();
+    await admin.fill('#c-wait', '90');
+    await admin.locator('.toc button', { hasText: 'Limits and links' }).click();
+    await admin.fill('#l-max', '321');
+    check('unsaved changes are counted', await admin.locator('.savebar .badge').innerText() === '2 unsaved changes', await admin.locator('.savebar').innerText());
+    await admin.locator('.toc button', { hasText: 'Checks' }).click();
+    check('what was typed is still there after switching sections', await admin.inputValue('#c-wait') === '90');
+    const asked = new Promise((r) => admin.once('dialog', async (d) => { await d.dismiss(); r(true); }));
+    await admin.locator('.links a', { hasText: 'Deployments' }).click();
+    check('leaving with unsaved changes asks first, and stays', await Promise.race([asked, admin.waitForTimeout(3000).then(() => false)]) && admin.url().includes('deployment-settings'));
+    await admin.locator('.toc button', { hasText: 'Evidence' }).click();
+    await admin.click('.band button:has-text("Save settings")');
+    await admin.waitForSelector('text=Saved:');
+    await admin.reload();
+    await settle(admin);
+    check('saved from another section, and kept', await admin.inputValue('#c-wait') === '90' && await admin.inputValue('#l-max') === '321' && await visible() === 1);
+    check('a link opens one section', admin.url().endsWith('#evidence') && await admin.locator('h2:visible').first().innerText() === 'Evidence', admin.url());
+
+    // ------------------------------------------------------------------ people with fewer rights
+    const viewer = await signIn('casey-jones');
+    check('a viewer sees only Deployments in the header', (await viewer.locator('.links a').allInnerTexts()).join('|') === 'Deployments', (await viewer.locator('.links a').allInnerTexts()).join('|'));
+    check('a viewer has no New deployment button', await viewer.locator('text=New deployment').count() === 0);
+    await viewer.goto(`${w.url}/#/deployment-settings`);
+    await viewer.waitForSelector('[role=alert]');
+    check('a viewer who types the Settings address is refused', await viewer.locator('.shown').count() === 0);
+    await viewer.goto(link);
+    await settle(viewer);
+    check('a viewer can read a deployment and change nothing', await viewer.locator('button:has-text("Approve"), button:has-text("Withdraw"), button:has-text("Plan again"), .btn-primary').count() === 0);
+    const settings = await setSettings({ 'people.viewers': { groups: [], users: ['jordan.lee'] }, 'people.open_listed_only': true });
+    check('people list saved', settings === '', settings);
+    const stranger = await signIn('casey-jones');
+    check('someone not listed gets the no-access page', await stranger.locator('h1:visible').innerText() === "You don't have access to Deployments", await stranger.locator('h1:visible').innerText());
+    check('and no pages in the header', await stranger.locator('.links a').count() === 0);
+    await look(stranger, 'No access', 'no-access');
+    await stranger.click('.page button:has-text("Sign out")');
+    await stranger.waitForURL(/sign-in/);
+    check('signing out goes to the sign-in page', await stranger.locator('.ways').count() === 1);
+
+    // ------------------------------------------------------------------ the server starts again
+    await admin.goto(link);
+    await settle(admin);
+    await w.stop();
+    await w.start();
+    await admin.click('button:has-text("Change report") >> nth=0');
+    await admin.waitForSelector('text=You have been signed out');
+    await admin.click('text=Sign in again');
+    await admin.click('#alex-morgan');
+    await admin.waitForURL(link);
+    check('after a server restart, signing in again returns to the same page', true);
+
+    check('nothing is loaded from outside', outside.size === 0, [...outside].join(' '));
+    check('no errors in the browser console', consoleErrors.length === 0, [...new Set(consoleErrors)].slice(0, 5).join(' | '));
+  } catch (e) {
+    check('the run finished', false, e.stack);
+    if (shots) for (const c of b.contexts()) for (const p of c.pages()) await p.screenshot({ path: join(shots, `stopped-${b.contexts().indexOf(c)}.png`), fullPage: true }).catch(() => undefined);
+  } finally {
+    await b.close();
+    await w.close();
+  }
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+
+main();

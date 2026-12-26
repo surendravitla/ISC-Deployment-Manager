@@ -1,198 +1,95 @@
-<main class="pa-page">
-  <header class="pa-header">
-    <div class="pa-heading">
-      <h1>Deployments @if (caps()?.readOnly) { <span class="pa-pill pa-pill-off" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }</h1>
+<div class="band"><div class="wrap">
+  <div class="band-top">
+    <div class="band-title">
+      <div class="eyebrow">{{ tenants() }} tenant{{ tenants() === 1 ? '' : 's' }} connected</div>
+      <h1>Deployments @if (caps()?.readOnly) { <span class="badge" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }</h1>
       <p>Every change from the sandbox to your other tenants, with its plan, approvals and evidence.</p>
     </div>
-    <div class="pa-header-actions">
-      <!-- Nothing but Refresh for someone who may not open Deployments: the rest would only refuse them. -->
-      @if (caps()) {
-        <a mat-stroked-button routerLink="/deployment-settings"><mat-icon>settings</mat-icon> Settings</a>
-        <a mat-stroked-button routerLink="/deployment-export"><mat-icon>upload</mat-icon> Export to Git</a>
-      }
-      <button mat-stroked-button type="button" (click)="load()" [disabled]="loading()">
-        <mat-icon>refresh</mat-icon> Refresh
-      </button>
-      @if (caps()) { <button mat-stroked-button type="button" (click)="reportProblem()" title="Saves a file to attach to a problem report. It holds no names, addresses or secrets."><mat-icon>bug_report</mat-icon> Report a problem</button> }
-      @if (caps()?.canAuthor && !caps()?.demo) {
-        <a mat-flat-button color="primary" routerLink="/deployment-new"><mat-icon>add</mat-icon> New deployment</a>
-      }
+    <div class="actions">
+      <button class="btn" type="button" (click)="load()" [disabled]="loading()"><app-icon name="refresh" />Refresh</button>
+      <button class="btn" type="button" (click)="reportProblem()" title="Saves a file to attach to a problem report. It holds no names, addresses or secrets."><app-icon name="bug" />Report a problem</button>
+      @if (caps()?.canAuthor) { <a class="btn btn-primary" routerLink="/deployment-new"><app-icon name="plus" />New deployment</a> }
     </div>
-  </header>
-
-  @if (caps()?.update; as up) {
-    <div class="pa-callout" role="status">
-      <mat-icon>new_releases</mat-icon>
-      <span>Version {{ up.latest }} is available (this is {{ up.current }}). <a [href]="up.url" target="_blank" rel="noopener">Release notes and downloads</a>. An admin can switch this notice off under Settings, Deploy.</span>
+  </div>
+  @if (!loading() && !error()) {
+    <div class="tiles" role="group" aria-label="Summary">
+      <div class="tile-count" style="--dot: #ffc95c"><span class="eyebrow">Waiting for approval</span><strong>{{ waiting().length }}</strong>{{ waiting().length ? 'Oldest: ' + ago(waiting()[0].planned) : 'Nothing waiting' }}</div>
+      <div class="tile-count" style="--dot: #7fb0ff"><span class="eyebrow">Deploying now</span><strong>{{ working().length }}</strong>{{ working().length ? working()[0].target : 'Nothing running' }}</div>
+      <div class="tile-count" style="--dot: #5bd08a"><span class="eyebrow">Deployed this month</span><strong>{{ thisMonth().length }}</strong>{{ monthNote() }}</div>
+      <div class="tile-count" style="--dot: #b8c9dd"><span class="eyebrow">Rolled back</span><strong>{{ rolledBack().length }}</strong>{{ rolledBack().length ? 'Last: ' + when(rolledBack()[0].rolledBackAt) : 'None' }}</div>
     </div>
   }
-  @if (!caps()?.demo && caps()?.setup?.guide && !caps()?.setup?.started) {
-    <section class="pa-panel pa-guide-panel" aria-labelledby="pa-guide">
-      <h2 id="pa-guide" class="pa-section-title">Getting started</h2>
-      <ol class="pa-guide">
-        @for (g of (caps()?.setup?.guide ?? []); track g.id) {
-          <li [class.pa-done]="g.done">
-            <mat-icon inline>{{ g.done ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
-            <span><strong>{{ g.title }}</strong> {{ g.text }}
-              @if (!g.done) { <a [routerLink]="g.where === 'settings' ? '/deployment-settings' : '/deployment-new'">{{ g.where === 'settings' ? 'Open Settings' : 'Open New deployment' }}</a> }</span>
-          </li>
-        }
-      </ol>
-    </section>
+</div></div>
+
+<main class="wrap page">
+  @if (caps()?.update; as up) {
+    <div class="callout info" role="status"><app-icon name="download" [size]="20" /><div>
+      <p>Version {{ up.latest }} is available (this is {{ up.current }}). <a [href]="up.url" target="_blank" rel="noopener">Release notes and downloads</a>. An admin can switch this notice off under Settings, Deploying.</p>
+    </div></div>
   }
   @if (caps()?.setup; as su) {
-    @if (!su.complete && !caps()?.demo) {
-      <div class="pa-callout pa-setup" role="status">
-        <mat-icon>construction</mat-icon>
-        <div>
-          <strong>Finish setting up the app</strong>
-          <ul>
-            @for (m of su.missing; track m) { <li>Add {{ m }}.</li> }
-          </ul>
-        </div>
-        <span class="pa-small">A SailPoint tenant admin sets this up under Settings.</span>
-        <a mat-flat-button color="primary" routerLink="/deployment-settings">Open Settings</a>
-      </div>
+    @if (!su.complete) {
+      <div class="callout warn" role="status"><app-icon name="gear" [size]="20" /><div>
+        <strong>Finish setting up the app</strong>
+        <ul>@for (m of su.missing; track m) { <li>Add {{ m }}.</li> }</ul>
+        <p>A SailPoint tenant admin sets this up under Settings.</p>
+        @if (!caps()?.viewOnly) { <div class="actions"><a class="btn" routerLink="/deployment-settings">Open Settings</a></div> }
+      </div></div>
+    }
+    @if (su.guide && !su.started && !caps()?.viewOnly) {
+      <section class="panel" aria-labelledby="guide">
+        <div class="panel-head"><h2 id="guide">Getting started</h2></div>
+        <ol class="lines">
+          @for (g of su.guide; track g.id) {
+            <li><span class="mark" [class.ok]="g.done"><app-icon [name]="g.done ? 'check' : 'circle'" /></span>
+              <div><strong>{{ g.title }}</strong>&ngsp;@if (g.done) { <span class="ok-text">Done.</span> } {{ g.text }}
+                @if (!g.done) { <a [routerLink]="g.where === 'settings' ? '/deployment-settings' : '/deployment-new'">{{ g.where === 'settings' ? 'Open Settings' : 'Open New deployment' }}</a> }</div></li>
+          }
+        </ol>
+      </section>
     }
   }
 
   @if (loading()) {
-    <div class="pa-loading"><mat-spinner diameter="36"></mat-spinner></div>
+    <div class="loading" role="status"><span class="spin"></span> Loading deployments</div>
   } @else if (error()) {
-    <div class="pa-callout pa-callout-bad" role="alert">
-      <mat-icon>error</mat-icon>
-      <span>{{ error() }}</span>
-      <button mat-button type="button" (click)="load()">Try again</button>
-    </div>
+    <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div>
   } @else {
     @if (caps()?.settingsLock?.on && !caps()?.settingsLock?.matches) {
-      <div class="pa-callout pa-callout-bad" role="alert">
-        <mat-icon>lock</mat-icon>
-        <span>The settings here are not the ones locked in {{ caps()?.settingsLock?.tenant }} by {{ caps()?.settingsLock?.by }}. Nothing can be planned, approved or deployed until the settings file is put back, or a SailPoint tenant admin checks Settings and saves.</span>
-      </div>
+      <div class="callout bad" role="alert"><app-icon name="lock" [size]="20" /><div>
+        <p>The settings here are not the ones locked in {{ caps()?.settingsLock?.tenant }} by {{ caps()?.settingsLock?.by }}. Nothing can be planned, approved or deployed until the settings file is put back, or a SailPoint tenant admin checks Settings and saves.</p>
+      </div></div>
     } @else if (caps()?.settingsChangedOutside) {
-      <div class="pa-callout pa-callout-bad" role="alert">
-        <mat-icon>warning</mat-icon>
-        <span>The settings file was edited outside the app, so the roles and rules in use may not be what an admin set. An admin can check them under Settings and save to accept them. It is recorded in the settings history.</span>
-      </div>
-    }
-    <section class="pa-cards" aria-label="Summary">
-      <div class="pa-card">
-        <span class="pa-card-label">Waiting for approval</span>
-        <span class="pa-card-value pa-warn">{{ waiting().length }}</span>
-        <span class="pa-card-note">{{ waiting()[0]?.ticket || 'Nothing waiting' }}</span>
-      </div>
-      <div class="pa-card">
-        <span class="pa-card-label">Deployed and verified</span>
-        <span class="pa-card-value">{{ deployed() }}</span>
-        <span class="pa-card-note">All time</span>
-      </div>
-      <div class="pa-card">
-        <span class="pa-card-label">Rolled back</span>
-        <span class="pa-card-value pa-bad">{{ rolledBack() }}</span>
-        <span class="pa-card-note">Check the reports for objects to delete</span>
-      </div>
-      <div class="pa-card">
-        <span class="pa-card-label">Need attention</span>
-        <span class="pa-card-value" [class.pa-bad]="needsAttention() > 0">{{ needsAttention() }}</span>
-        <span class="pa-card-note">Rejected, failed or not verified</span>
-      </div>
-    </section>
-
-    @if (digest(); as dg) {
-      <p class="pa-digest"><mat-icon>inbox</mat-icon> <span><strong>Waiting on your team:</strong> {{ dg.summary }}</span></p>
+      <div class="callout bad" role="alert"><app-icon name="alert" [size]="20" /><div>
+        <p>The settings file was edited outside the app, so the roles and rules in use may not be what an admin set. An admin can check them under Settings and save to accept them. It is recorded in the settings history.</p>
+      </div></div>
     }
 
-    @if (drift().length) {
-      <section class="pa-panel" aria-labelledby="pa-drift">
-        <div class="pa-panel-head">
-          <h2 id="pa-drift">Changes made outside the app</h2>
-        </div>
-        <p class="pa-panel-note">Compares each tenant with how the app last knew it. Deployments' own changes are never counted.{{ drift()[0].everyHours ? ' Checked every ' + drift()[0].everyHours + ' hours.' : '' }}</p>
-        @if (driftError()) { <p class="pa-error" role="alert">{{ driftError() }}</p> }
-        <div class="pa-scroll">
-          <table class="pa-table">
-            <thead><tr><th scope="col">Tenant</th><th scope="col">Last checked</th><th scope="col">Changed outside the app</th><th scope="col"><span class="pa-visually-hidden">Actions</span></th></tr></thead>
-            <tbody>
-              @for (d of drift(); track d.stage) {
-                <tr>
-                  <th scope="row">{{ d.tenant || d.stage }}@if (d.stage !== 'target') { <span class="pa-sub">{{ d.stage }}</span> }</th>
-                  <td>{{ d.latest ? when(d.latest.at) : 'Never' }}</td>
-                  <td>
-                    @if (!d.latest) { <span class="pa-muted">Not checked yet</span> }
-                    @else if (d.latest.baselineCreated) { <span class="pa-muted">Starting point saved</span> }
-                    @else if (d.latest.accepted) { <span class="pa-muted">Accepted by {{ d.latest.accepted.by }}</span> }
-                    @else if (!d.count) { <span class="pa-pill pa-pill-ok">None</span> }
-                    @else {
-                      <button type="button" class="pa-linklike" (click)="driftOpen.set(driftOpen() === d.stage ? null : d.stage)" [attr.aria-expanded]="driftOpen() === d.stage">
-                        <span class="pa-pill pa-pill-bad">{{ d.count }} object{{ d.count === 1 ? '' : 's' }}</span> since {{ when(d.latest.baselineAt) }}
-                      </button>
-                    }
-                  </td>
-                  <td class="pa-row-actions">
-                    <button mat-stroked-button type="button" (click)="checkDrift(d.stage)" [disabled]="driftBusy() !== null || d.running">{{ driftBusy() === d.stage ? 'Checking...' : 'Check now' }}</button>
-                    @if (d.count && !d.latest?.accepted) {
-                      <button mat-button type="button" (click)="acceptDrift(d.stage)" [disabled]="driftBusy() !== null" title="Make the tenant as it is now the starting point">Accept as is</button>
-                    }
-                  </td>
-                </tr>
-                @if (driftOpen() === d.stage && d.latest) {
-                  <tr class="pa-drift-detail"><td colspan="4">
-                    <ul>
-                      @for (k of d.latest.added; track k) { <li><strong>Added</strong> {{ splitKey(k).name }} <span class="pa-sub">{{ splitKey(k).type }}</span></li> }
-                      @for (k of d.latest.removed; track k) { <li><strong>Deleted</strong> {{ splitKey(k).name }} <span class="pa-sub">{{ splitKey(k).type }}</span></li> }
-                      @for (c of changedList(d); track c[0]) { <li><strong>Changed</strong> {{ splitKey(c[0]).name }} <span class="pa-sub">{{ splitKey(c[0]).type }} · {{ c[1].slice(0, 4).join(', ') }}{{ c[1].length > 4 ? '...' : '' }}</span></li> }
-                    </ul>
-                    <p class="pa-small">Bring these into the sandbox, deploy over them, or choose "Accept as is" once they're intended.</p>
-                  </td></tr>
-                }
-              }
-            </tbody>
-          </table>
-        </div>
-      </section>
-    }
-
-    <section class="pa-panel" aria-labelledby="pa-recent">
-      <div class="pa-panel-head">
-        <h2 id="pa-recent">Recent deployments</h2>
-        <label class="pa-search">Search
-          <input type="search" placeholder="Ticket, change, author or status" [ngModel]="query()" (ngModelChange)="query.set($event)">
-        </label>
+    <section class="panel" aria-labelledby="recent">
+      <div class="panel-head">
+        <h2 id="recent">Recent deployments</h2>
+        <div class="find"><span class="key new">New</span><span class="key chg">Changed</span>
+          <label><span class="sr">Search deployments</span><input type="search" placeholder="Ticket, change, author or status" [ngModel]="query()" (ngModelChange)="query.set($event)"></label></div>
       </div>
       @if (filtered().length === 0) {
-        <p class="pa-empty">
+        <p class="panel-note">
           @if (rows().length === 0) {
-            No deployments yet. Choose <strong>New deployment</strong> to compare the tenants and plan the first one.
-          } @else {
-            Nothing matches "{{ query() }}".
-          }
+            No deployments yet. @if (caps()?.canAuthor) { Choose <strong>New deployment</strong> to compare the tenants and plan the first one. }
+          } @else { Nothing matches "{{ query() }}". }
         </p>
       } @else {
-        <div class="pa-scroll">
-          <table class="pa-table">
-            <thead>
-              <tr>
-                <th scope="col">Ticket</th>
-                <th scope="col">Change</th>
-                <th scope="col">Author</th>
-                <th scope="col">Target</th>
-                <th scope="col">Objects</th>
-                <th scope="col">Status</th>
-                <th scope="col">Updated</th>
-              </tr>
-            </thead>
+        <div class="scroll" tabindex="0" role="region" aria-label="Recent deployments">
+          <table class="table w860">
+            <thead><tr><th scope="col">Change</th><th scope="col">Summary</th><th scope="col">Target</th><th scope="col" class="num">Objects</th><th scope="col">Status</th><th scope="col">Updated</th></tr></thead>
             <tbody>
               @for (r of filtered(); track r.id) {
                 <tr>
-                  <th scope="row"><a routerLink="/deployment" [queryParams]="{ id: r.id }">{{ r.ticket || r.id }}</a>@if (r.ticket && r.id !== r.ticket) {<span class="pa-sub">Run {{ r.id }}</span>}</th>
-                  <td>{{ r.title }}</td>
-                  <td>{{ r.author }}</td>
-                  <td>{{ r.target }}@if (r.stage && r.stage !== 'target') { <span class="pa-sub">{{ r.stage }}</span> }</td>
-                  <td>{{ r.adds }} add · {{ r.modifies }} modify</td>
-                  <td><span class="pa-pill" [ngClass]="'pa-pill-' + r.tone">{{ r.status }}</span>
-                    @if (r.busy) { <span class="pa-sub">Working...</span> }</td>
-                  <td>{{ when(r.updated) }}</td>
+                  <th scope="row"><a class="mono open" routerLink="/deployment" [queryParams]="{ id: r.id }">{{ r.ticket || r.id }}</a>@if (r.ticket && r.id !== r.ticket) { <span class="sub">Run {{ r.id }}</span> }</th>
+                  <td><strong class="t">{{ r.title || 'No title' }}</strong><span class="sub">{{ about(r) }}</span></td>
+                  <td><span class="tenant" [class]="'tenant ' + kindOf(r)"><span><span class="mono">{{ r.target }}</span>@if (r.stage && r.stage !== 'target') { <span class="sub">{{ r.stage }}</span> }</span></span></td>
+                  <td class="num"><span class="objects" [title]="r.adds + ' new, ' + r.modifies + ' changed'"><span class="meter" aria-hidden="true"><i [style.flex]="r.adds"></i><i [style.flex]="r.modifies"></i></span><strong>{{ r.adds + r.modifies }}</strong><span class="sr">objects, {{ r.adds }} new and {{ r.modifies }} changed</span></span></td>
+                  <td><span class="badge" [class]="'badge ' + (r.status === 'Rolled back' ? '' : r.tone)">{{ r.status }}</span></td>
+                  <td class="quiet">{{ when(r.updated) }}</td>
                 </tr>
               }
             </tbody>
@@ -201,27 +98,103 @@
       }
     </section>
 
-    @if (caps(); as c) {
-      <section class="pa-panel pa-setup" aria-labelledby="pa-setup">
-        <h2 id="pa-setup" class="pa-section-title">How deployments work here</h2>
-        <dl class="pa-setup-grid">
-          <div><dt>Tenants</dt><dd>{{ c.tenants.source || 'Sandbox not set' }} → {{ c.tenants.target || 'Target not set' }}</dd></div>
-          <div><dt>Who can create</dt><dd>{{ c.roles.authors }}</dd></div>
-          <div><dt>Who can approve</dt><dd>{{ c.roles.approvers }}</dd></div>
-          <div><dt>Who can deploy</dt><dd>{{ c.roles.deployers }}</dd></div>
-          <div><dt>Notifications</dt><dd>{{ c.notifications.length ? c.notifications.join(', ') : 'None set up' }}</dd></div>
-          <div><dt>Change tickets</dt><dd>
-            @if (c.ticket.system === 'none') { Ticket number recorded only }
-            @else {
-              {{ c.ticket.system === 'servicenow' ? 'ServiceNow' : 'Jira' }}
-              · {{ c.ticket.connected ? 'connected' : 'not connected' }}
-              @if (c.ticket.requireApproved) { · must be approved before deploy }
-              @if (c.ticket.postUpdates) { · updates posted to the ticket }
+    <div class="cols">
+      <div>
+        <section class="panel" aria-labelledby="path">
+          <div class="panel-head"><h2 id="path">Deployment path</h2>@if (!caps()?.viewOnly) { <a routerLink="/deployment-settings" fragment="stages">Change the path</a> }</div>
+          <div class="path">
+            @for (p of path(); track p.label; let first = $first) {
+              @if (!first) { <app-icon name="arrow" [size]="20" class="quiet" /> }
+              <div class="stop" [class]="'stop ' + p.kind"><div class="eyebrow quiet">{{ p.label }}</div>
+                <div class="mono break">{{ p.tenant || 'Not set' }}</div>
+                <div class="many">@if (p.count !== null) { <strong>{{ p.count | number }}</strong> {{ p.word }} } @else { Not compared yet }</div></div>
             }
-          </dd></div>
-        </dl>
-        @if (!c.canAuthor && c.cannotAuthorReason) { <p class="pa-small">{{ c.cannotAuthorReason }}</p> }
-      </section>
-    }
+          </div>
+          @if (scan(); as s) { <p class="panel-foot quiet small">Counts are from the comparison of {{ s.source }} with {{ s.target }}, {{ when(s.at) }}.</p> }
+        </section>
+
+        @if (drift().length) {
+          <section class="panel" aria-labelledby="drift">
+            <div class="panel-head"><h2 id="drift">Changes made outside the app</h2></div>
+            <p class="panel-note">Compares each tenant with how the app last knew it. Deployments' own changes are never counted.{{ drift()[0].everyHours ? ' Checked every ' + drift()[0].everyHours + ' hours.' : '' }}</p>
+            @if (driftError()) { <p class="panel-note bad-text" role="alert">{{ driftError() }}</p> }
+            <div class="scroll" tabindex="0" role="region" aria-label="Changes made outside the app">
+              <table class="table w600">
+                <thead><tr><th scope="col">Tenant</th><th scope="col">Last checked</th><th scope="col">Changed outside the app</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+                <tbody>
+                  @for (d of drift(); track d.stage) {
+                    <tr>
+                      <th scope="row"><span class="mono">{{ d.tenant || d.stage }}</span>@if (d.stage !== 'target') { <span class="sub">{{ d.stage }}</span> }</th>
+                      <td>{{ d.latest ? when(d.latest.at) : 'Never' }}</td>
+                      <td>
+                        @if (!d.latest) { <span class="quiet">Not checked yet</span> }
+                        @else if (d.latest.baselineCreated) { <span class="quiet">Starting point saved</span> }
+                        @else if (d.latest.accepted) { <span class="quiet">Accepted by {{ d.latest.accepted.by }}</span> }
+                        @else if (!d.count) { <span class="badge ok">None</span> }
+                        @else {
+                          <button type="button" class="linklike" (click)="driftOpen.set(driftOpen() === d.stage ? null : d.stage)" [attr.aria-expanded]="driftOpen() === d.stage">
+                            <span class="badge bad">{{ d.count }} object{{ d.count === 1 ? '' : 's' }}</span> since {{ when(d.latest.baselineAt) }}</button>
+                        }
+                      </td>
+                      <td><div class="actions">
+                        <button class="btn" type="button" (click)="checkDrift(d.stage)" [disabled]="driftBusy() !== null || d.running">{{ driftBusy() === d.stage ? 'Checking...' : 'Check now' }}</button>
+                        @if (d.count && !d.latest?.accepted) { <button class="btn" type="button" (click)="acceptDrift(d.stage)" [disabled]="driftBusy() !== null" title="Make the tenant as it is now the starting point">Accept as is</button> }
+                      </div></td>
+                    </tr>
+                    @if (driftOpen() === d.stage && d.latest) {
+                      <tr><td colspan="4">
+                        <ul class="plain">
+                          @for (k of d.latest.added; track k) { <li><strong>Added</strong> {{ splitKey(k).name }} <span class="sub">{{ splitKey(k).type }}</span></li> }
+                          @for (k of d.latest.removed; track k) { <li><strong>Deleted</strong> {{ splitKey(k).name }} <span class="sub">{{ splitKey(k).type }}</span></li> }
+                          @for (c of changedList(d); track c[0]) { <li><strong>Changed</strong> {{ splitKey(c[0]).name }} <span class="sub">{{ splitKey(c[0]).type }}: {{ c[1].slice(0, 4).join(', ') }}{{ c[1].length > 4 ? '...' : '' }}</span></li> }
+                        </ul>
+                        <p class="quiet small">Bring these into the sandbox, deploy over them, or choose "Accept as is" once they're intended.</p>
+                      </td></tr>
+                    }
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>
+        }
+
+        @if (caps(); as c) {
+          <section class="panel" aria-labelledby="setup">
+            <div class="panel-head"><h2 id="setup">How deployments work here</h2></div>
+            <dl class="facts">
+              <div><dt>Tenants</dt><dd>{{ c.tenants.source || 'Sandbox not set' }} to {{ tenantPath() || 'Target not set' }}</dd></div>
+              <div><dt>Who can create</dt><dd>{{ c.roles.authors }}</dd></div>
+              <div><dt>Who can approve</dt><dd>{{ c.roles.approvers }}</dd></div>
+              <div><dt>Who can deploy</dt><dd>{{ c.roles.deployers }}</dd></div>
+              <div><dt>Notifications</dt><dd>{{ c.notifications.length ? c.notifications.join(', ') : 'None set up' }}</dd></div>
+              <div><dt>Change tickets</dt><dd>
+                @if (c.ticket.system === 'none') { Ticket number recorded only }
+                @else {
+                  {{ c.ticket.system === 'servicenow' ? 'ServiceNow' : 'Jira' }}, {{ c.ticket.connected ? 'connected' : 'not connected' }}
+                  @if (c.ticket.requireApproved) { <span class="sub">Must be approved before deploy</span> }
+                  @if (c.ticket.postUpdates) { <span class="sub">Updates posted to the ticket</span> }
+                }
+              </dd></div>
+            </dl>
+            @if (!c.canAuthor && c.cannotAuthorReason) { <p class="panel-foot quiet small">{{ c.cannotAuthorReason }}</p> }
+          </section>
+        }
+      </div>
+
+      <aside class="first">
+        <section class="panel" aria-labelledby="attention">
+          <div class="panel-head"><h2 id="attention">Needs attention</h2></div>
+          @if (digest(); as dg) { <p class="panel-note"><strong>Waiting on your team:</strong> {{ dg.summary }}</p> }
+          <ul class="lines">
+            @for (a of attention(); track $index) {
+              <li><span class="mark square" [class]="'mark square ' + a.tone"><app-icon [name]="a.icon" [size]="18" /></span>
+                <div><strong>{{ a.title }}</strong><span class="sub">{{ a.text }}</span>
+                  @if (a.id) { <a class="go" routerLink="/deployment" [queryParams]="{ id: a.id }">{{ a.link }}</a> }
+                  @else if (a.go) { <button type="button" class="linklike" style="padding: 0" (click)="openDrift(a.go)">{{ a.link }}</button> }</div></li>
+            } @empty { <li><span class="mark ok"><app-icon name="check" /></span><div>Nothing needs you right now.</div></li> }
+          </ul>
+        </section>
+      </aside>
+    </div>
   }
 </main>

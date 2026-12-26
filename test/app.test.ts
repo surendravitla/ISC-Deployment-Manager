@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
   EngineError, capabilities, decide, getDeployment, getScan, listDeployments, reportHtml, startDeploy, startPlan,
-  startRetryCleanup, startRollback, startScan,
+  deployProgress, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
 } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
@@ -206,4 +206,59 @@ test('after a rollback that left an added object, a deployer can try the deletes
   assert.deepEqual(d.actions.leftToDelete, []);
   assert.equal(d.actions.canRetryCleanup, false);
   await expectError(startRetryCleanup(o(), id, deployer), 409, /Nothing is left/);
+});
+
+test('while a deploy runs the app says how far it is, what it said, and when the tenant asked it to slow down', async () => {
+  const id = await createCHG1();
+  await decide(o(), id, approver, 'approve');
+  env.prd.delayMs = 15;
+  env.prd.rateLimit.set('GET /sp-config/v1/import/*', { retryAfter: '2', times: 1 });
+  env.prd.calls.length = 0;
+  const dep = await startDeploy(o(), id, deployer);
+  let slow: string | undefined;
+  let status = '';
+  for (let i = 0; i < 400 && !slow; i++) {
+    slow = deployProgress(o(), id).job?.slow?.tenant;
+    if (slow) status = listDeployments(o())[0].status;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(slow, 'acme', 'the wait was never told');
+  assert.equal(status, 'Deploying');
+  assert.equal((await waitForJob(o().dataDir, dep.id)).status, 'succeeded');
+  env.prd.delayMs = 0;
+  const p = deployProgress(o(), id);
+  assert.equal(p.total, 3);
+  assert.equal(p.done, 3);
+  assert.equal(p.job?.slow, null);
+  assert.ok(p.job!.log.some((l) => /asked the app to slow down: waiting 2 seconds/.test(l.text)));
+  // The deploy sends two imports (sources and transforms, then identity profiles); the wait added none.
+  assert.equal(env.prd.calls.filter((c) => c === 'POST /sp-config/v1/import').length, 2);
+  const s = listDeployments(o())[0];
+  assert.equal(s.deployedBy, 'test-deployer');
+  assert.deepEqual(s.approvedBy, ['test-approver']);
+  assert.ok(s.deployedAt && s.planned && !s.rolledBackAt && !s.doing);
+});
+
+test('an export can be taken as a zip, without a Git folder, by authors only', async () => {
+  const { readFileSync } = await import('node:fs');
+  const policy = JSON.parse(readFileSync(o().policyPath, 'utf8'));
+  writeFileSync(o().policyPath, JSON.stringify({ ...policy, extras: { features: { git_export: true } } }));
+  const pv = await gitPreview(o(), author, { keys: ['TRANSFORM::New Transform', 'TRANSFORM::Email Lower'] });
+  assert.equal(pv.folder, '');
+  assert.deepEqual(pv.files.map((f) => f.since), [null, null]);
+  const z = await gitZip(o(), author, pv.id);
+  assert.equal(z.files, 2);
+  assert.equal(Buffer.from(z.base64, 'base64').subarray(0, 2).toString(), 'PK');
+  await expectError(gitZip(o(), mallory, pv.id), 403);
+  await expectError(gitZip(o(), author, 'export-../../x'), 404);
+  await assert.rejects(gitSave(o(), author, { id: pv.id }), /Set the Git folder/);
+
+  // With a folder, each file says whether it is new, changed or the same there.
+  const folder = join(env.dir, 'repo');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(folder);
+  writeFileSync(o().policyPath, JSON.stringify({ ...policy, extras: { features: { git_export: true }, git: { folder, push: false } } }));
+  await gitSave(o(), author, { id: (await gitPreview(o(), author, { keys: ['TRANSFORM::Email Lower'] })).id });
+  const next = await gitPreview(o(), author, { keys: ['TRANSFORM::New Transform', 'TRANSFORM::Email Lower'] });
+  assert.deepEqual(Object.fromEntries(next.files.map((f) => [f.key, f.since])), { 'TRANSFORM::Email Lower': 'same', 'TRANSFORM::New Transform': 'new' });
 });

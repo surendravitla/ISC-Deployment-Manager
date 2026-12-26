@@ -1,10 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { ActivatedRoute, RouterModule } from '@angular/router';
+import { ActivatedRoute, Router, RouterModule } from '@angular/router';
+import { FrameService } from '../../frame.service';
+import { IconComponent } from '../../ui/icon.component';
 import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { when } from '../deployments.utils';
@@ -12,29 +11,41 @@ import { when } from '../deployments.utils';
 /** One environment's values, as rows the screen can edit (saved as { name: { substitutions } }). */
 interface EnvRows { name: string; substitutions: Substitution[]; }
 
-/** A value that differs per tenant: one placeholder name, where it goes, and the value in each tenant. */
-/** An object that exists for one tenant only and is never deployed to the others. */
-
-export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
-  { id: 'connections', label: 'Connections' },
-  { id: 'checks', label: 'Checks' },
-  { id: 'deploy', label: 'Deploying' },
-  { id: 'people', label: 'People and approvals' },
-  { id: 'rules', label: 'Risky-change approvals' },
-  { id: 'when', label: 'Deploy windows' },
-  { id: 'stages', label: 'Deployment path' },
-  { id: 'features', label: 'Features' },
-  { id: 'env', label: 'Values per tenant' },
-  { id: 'owners', label: 'Owners in each tenant' },
-  { id: 'secrets', label: 'Secrets' },
-  { id: 'git', label: 'Git' },
-  { id: 'notify', label: 'Notifications' },
-  { id: 'tickets', label: 'Change tickets' },
-  { id: 'evidence', label: 'Evidence' },
-  { id: 'schedules', label: 'Drift and daily summary' },
-  { id: 'limits', label: 'Limits and links' },
-  { id: 'platform', label: 'SailPoint platform' },
+export const SETTINGS_GROUPS: { label: string; sections: { id: string; label: string }[] }[] = [
+  { label: 'Setup', sections: [
+    { id: 'storage', label: 'Where deployments are kept' }, { id: 'connections', label: 'Connections' },
+    { id: 'stages', label: 'Deployment path' }, { id: 'features', label: 'Features' }] },
+  { label: 'Rules', sections: [
+    { id: 'checks', label: 'Checks' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
+    { id: 'rules', label: 'Risky-change approvals' }, { id: 'when', label: 'Deploy windows' }] },
+  { label: 'Per tenant', sections: [
+    { id: 'env', label: 'Values per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
+  { label: 'Connected tools', sections: [
+    { id: 'git', label: 'Git' }, { id: 'notify', label: 'Notifications' }, { id: 'tickets', label: 'Change tickets' }, { id: 'evidence', label: 'Evidence' }] },
+  { label: 'Upkeep', sections: [
+    { id: 'schedules', label: 'Drift and daily summary' }, { id: 'limits', label: 'Limits and links' }, { id: 'platform', label: 'SailPoint platform' }] },
 ];
+export const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((g) => g.sections);
+
+/** Which section of the page a part of the settings belongs to, for the "Unsaved" marks. The longest match wins. */
+const SECTION_OF: [string, string][] = [
+  ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
+  ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'],
+  ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
+  ['change_windows', 'when'], ['freeze_periods', 'when'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
+  ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
+  ['limits', 'limits'], ['app_url', 'limits'], ['links', 'limits'], ['default_canaries', 'limits'],
+];
+
+/** The places where two values differ. A missing, null or undefined field is the same thing; a list of names counts once. */
+export function differences(a: unknown, b: unknown, path = ''): string[] {
+  const none = (x: unknown) => x === undefined || x === null;
+  if (none(a) && none(b)) return [];
+  const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
+  const plain = (x: unknown) => Array.isArray(x) && x.every((y) => !obj(y));
+  if (!obj(a) || !obj(b) || Array.isArray(a) !== Array.isArray(b) || (plain(a) && plain(b))) return JSON.stringify(a) === JSON.stringify(b) ? [] : [path];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => differences(a[k], b[k], path ? `${path}.${k}` : k));
+}
 
 export const EVENT_LABELS: { id: string; label: string }[] = [
   { id: 'planned', label: 'A deployment is planned' },
@@ -56,6 +67,7 @@ const SECTION_NAMES: Record<string, string> = {
   change_windows: 'change windows', freeze_periods: 'freeze periods', environments: 'environment values',
   evidence: 'evidence', schedules: 'drift check and daily summary', notifications: 'notifications',
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
+  extras: 'features, values per tenant, secrets and Git',
 };
 
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -63,8 +75,7 @@ export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /** Settings for deployments: what every deployment checks, how it deploys, who approves, and when. Admins edit; others read. */
 @Component({
   selector: 'app-deployment-settings',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
   templateUrl: './deployment-settings.component.html',
   styleUrl: './deployment-settings.component.scss',
 })
@@ -78,7 +89,10 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   private readonly api = inject(DeploymentsApiService);
   private readonly route = inject(ActivatedRoute);
 
+  private readonly router = inject(Router);
+  private readonly frame = inject(FrameService);
   readonly sections = SETTINGS_SECTIONS;
+  readonly groups = SETTINGS_GROUPS;
   readonly eventLabels = EVENT_LABELS;
 
   /** Connections: what's typed in each field (secrets only while being entered), and per-group state. */
@@ -101,19 +115,31 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly error = signal<string | null>(null);
   readonly problems = signal<string[]>([]);
   readonly savedNote = signal<string | null>(null);
-  /** The section being read, highlighted in the list on the left. */
+  /** The one section shown. The others stay in the page, hidden, so nothing typed in them is lost. */
   readonly current = signal<string>(SETTINGS_SECTIONS[0].id);
-  private observer: IntersectionObserver | null = null;
+  private fragments: { unsubscribe(): void } | null = null;
   /** Bumped on every edit so `dirty` recomputes (the draft is edited in place by the form). */
   private readonly edits = signal(0);
 
   readonly canEdit = computed(() => !!this.view()?.canEdit);
-  readonly dirty = computed(() => {
+  private readonly changes = computed(() => {
     this.edits();
     const v = this.view();
     const d = this.draft();
-    return !!v && !!d && JSON.stringify(this.toSave(d, this.envRows())) !== JSON.stringify(v.settings);
+    return v && d ? differences(v.settings, this.toSave(d, this.envRows())) : [];
   });
+  readonly changeCount = computed(() => this.changes().length);
+  readonly dirty = computed(() => this.changeCount() > 0);
+  readonly changedIn = computed(() => new Set([
+    ...this.changes().map((c) => SECTION_OF.find(([p]) => c === p || c.startsWith(`${p}.`))?.[1] ?? ''),
+    ...((this.view()?.connections?.groups ?? []).some((g) => this.groupDirty(g)) ? ['connections'] : []),
+  ]));
+
+  /** Asked before leaving the page with something unsaved. */
+  mayLeave(): boolean {
+    return this.changedIn().size === 0 || window.confirm('Leave Settings without saving? What you changed here will be lost.');
+  }
+  private readonly beforeUnload = (e: BeforeUnloadEvent) => { if (this.changedIn().size) e.preventDefault(); };
 
   /** Owner choices remembered per target tenant (from plans). */
   readonly owners = signal<{ tenant: string; choices: OwnerChoice[] }[]>([]);
@@ -139,30 +165,16 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    void this.load().then(() => {
-      // A link to one section (the Git settings, say): shown once the sections are there.
-      const section = this.route.snapshot.fragment;
-      if (section && SETTINGS_SECTIONS.some((x) => x.id === section)) setTimeout(() => this.jump(section), 50);
-    });
+    window.addEventListener('beforeunload', this.beforeUnload);
+    // The section is part of the address, so a link can open one and Back goes to the one before.
+    this.fragments = this.route.fragment.subscribe((f) => { if (f && SETTINGS_SECTIONS.some((x) => x.id === f)) this.current.set(f); });
+    void this.load();
     void this.loadOwners();
   }
 
   ngOnDestroy(): void {
-    this.observer?.disconnect();
-  }
-
-  /** Follows which section is in view (the sections exist only once the settings have loaded). */
-  private watchSections(): void {
-    this.observer?.disconnect();
-    if (typeof IntersectionObserver === 'undefined') return;
-    this.observer = new IntersectionObserver((entries) => {
-      const seen = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-      if (seen.length) this.current.set(seen[0].target.id.replace(/^pa-s-/, ''));
-    }, { rootMargin: '0px 0px -60% 0px' });
-    for (const s of SETTINGS_SECTIONS) {
-      const el = document.getElementById(`pa-s-${s.id}`);
-      if (el) this.observer.observe(el);
-    }
+    window.removeEventListener('beforeunload', this.beforeUnload);
+    this.fragments?.unsubscribe();
   }
 
   async load(): Promise<void> {
@@ -213,7 +225,6 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.draft.set(d);
     this.envRows.set(Object.entries(d.environments).map(([name, e]) => ({ name, substitutions: structuredClone(e.substitutions) })));
     this.edits.update((n) => n + 1);
-    setTimeout(() => this.watchSections());
   }
 
   touched(): void {
@@ -257,11 +268,13 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
       const r = await this.api.saveSettings(this.toSave(d, this.envRows()), v.version);
       this.take(r);
       const changed = (r.changed ?? []).map((k) => SECTION_NAMES[k] ?? k);
+      void this.frame.load().catch(() => undefined);
       this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.` : 'Nothing had changed.');
     } catch (e) {
       const msg = (e as Error).message;
       const lines = msg.split('\n- ');
       this.problems.set(lines.length > 1 ? lines.slice(1) : [msg]);
+      window.scrollTo({ top: 0 });
     } finally {
       this.saving.set(false);
     }
@@ -335,7 +348,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
       d.checks.config_check_after_deploy = true;
     }
     const label = { simple: 'Simple', team: 'Team with approvals', regulated: 'Regulated' }[name];
-    this.presetNote.set(`${label} filled in. Check the sections above, then Save.${leftOff.length ? ` Left off because not yet tried on a tenant: ${leftOff.join(', ')}.` : ''}`);
+    this.presetNote.set(`${label} filled in. Look through the sections marked Unsaved, then save.${leftOff.length ? ` Left off because not yet tried on a tenant: ${leftOff.join(', ')}.` : ''}`);
     this.touched();
   }
   readonly safetyResults = signal<SafetyView['results']>({});
@@ -435,16 +448,14 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     return ev.s3;
   }
 
-  /**
-   * Scrolls to a section. The app routes on the part of the address after "#", so in-page anchors would be
-   * read as a page that doesn't exist; this scrolls instead and moves keyboard focus to the section's heading.
-   */
+  /** Shows one section and moves keyboard focus to its heading. */
   jump(id: string): void {
-    const section = document.getElementById(`pa-s-${id}`);
-    if (!section) return;
     this.current.set(id);
-    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    (section.querySelector('h2') as HTMLElement | null)?.focus({ preventScroll: true });
+    void this.router.navigate([], { fragment: id, relativeTo: this.route });
+    setTimeout(() => {
+      window.scrollTo({ top: 0 });
+      document.getElementById(`h-${id}`)?.focus({ preventScroll: true });
+    });
   }
 
   // ---------------------------------------------------------------- connections

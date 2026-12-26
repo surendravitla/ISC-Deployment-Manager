@@ -4,8 +4,8 @@ import { firstValueFrom } from 'rxjs';
 
 export interface Me {
   signedIn: boolean;
-  /** No tenant is set up: only the sample deployments can be seen. */
-  demo: boolean;
+  /** False until the server has a sign-in client: nobody can sign in yet. */
+  signInReady: boolean;
   tenant: string | null;
   version: string;
   name?: string;
@@ -16,7 +16,7 @@ export interface Me {
 @Injectable({ providedIn: 'root' })
 export class SessionService {
   private readonly http = inject(HttpClient);
-  readonly me = signal<Me>({ signedIn: false, demo: false, tenant: null, version: '' });
+  readonly me = signal<Me>({ signedIn: false, signInReady: true, tenant: null, version: '' });
   /** The server could not be asked. */
   readonly unreachable = signal(false);
   /** Set when the server says the person is no longer signed in, while a page is open. */
@@ -41,6 +41,11 @@ export class SessionService {
     if (this.me().signedIn) window.location.reload();
     else this.ended.set(true);
     return false;
+  }
+
+  /** Whether the tenant people sign in to answers right now. */
+  async tenantAnswers(): Promise<boolean | null> {
+    try { return (await firstValueFrom(this.http.get<{ reachable: boolean | null }>('/api/auth/tenant'))).reachable; } catch { return null; }
   }
 
   /** The address that starts signing in and comes back to `to`. */

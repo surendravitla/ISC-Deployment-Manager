@@ -68,15 +68,15 @@ Configuration Hub approvals when they are switched on.
 | Evidence to Amazon S3 | Untested | |
 | Read-only mode, who can open Deployments, warning for settings edited outside the app, activity checksum chain | Tested | |
 | Approval by a second person, owners chosen in the target | Tested | |
-| Presets, demo data in the app, evidence as a zip, problem report | Tested | |
+| Presets, evidence as a zip, problem report | Tested | |
 | Settings lock in the tenant, Getting started panel on a new install | Tested | |
 | Newer-release notice | Untested | Needs a full release newer than the one installed |
 | Team server (web version, Docker) | Tested | Installed from the published image on a new Linux server, behind HTTPS |
 | Several computers sharing one data folder | Untested | |
 | Pipeline templates (GitHub, GitLab, Azure DevOps, Jenkins) | Untested | Not run in a real pipeline |
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
-| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Tested in part | Each release starts it on a Windows machine, checks the signature and opens the sample deployments; not yet used with a tenant |
-| Version 1.2's own web server and screens | Untested | Sign-in, planning, approval by a second person, deploy, verify and roll back run in a browser against simulated tenants; the rows above were tested with version 1.1 |
+| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Tested in part | Each release starts it on a Windows machine, checks the signature and opens the app; not yet used with a tenant from a person's own Windows computer |
+| Version 1.2's own web server and screens | Untested | On a real server: start, upgrade, restart and both sign-in pages. Sign-in, planning, approval by a second person, deploy, verify and roll back run in a browser against simulated tenants; the rows above were tested with version 1.1 |
 | Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest single deploys: 150 roles, and 100 access profiles with 50 roles that use them; largest compare: about 1,200 objects |
 | Plan or deploy from a Git branch | Not built | The app plans from the sandbox tenant; Git is an export |
 | Branding logo images | Not built | |
