@@ -1,4 +1,4 @@
-/** ISC Deployment Manager: public API (used by the UI Development Kit's server and by scripts). */
+/** ISC Deployment Manager: public API (used by the web server in server/ and by scripts). */
 export * from './client';
 export * as configHub from './confighub';
 export * from './drift';

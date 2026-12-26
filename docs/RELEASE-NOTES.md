@@ -3,19 +3,46 @@
 Moves configuration between SailPoint Identity Security Cloud tenants with a plan, approvals, impact checks,
 verification, rollback and evidence. See README.md for setup and docs/SECURITY-REVIEW.md for the security review.
 
-Each release contains the product (`.tar.gz`), a CycloneDX bill of materials (`sbom.cdx.json`), the runtime
-vulnerability check (`npm-audit.json`), the test run (`test-results.txt`) and `SHA256SUMS.txt`.
+Each release contains:
 
-It also has the desktop app (the UI Development Kit with Deployments inside). For Windows:
-`ISC-Deployment-Manager-Setup-windows.exe` (the installer; silent install with `/S`, add `/allusers` for everyone),
-`ISC-Deployment-Manager-Portable-windows.exe` (runs without installing) and `ISC-Deployment-Manager-windows.zip`.
-Also `ISC-Deployment-Manager-macos.dmg` and `ISC-Deployment-Manager-linux.AppImage`. They are code-signed only when
-the release was built with a signing certificate; each has a GitHub build attestation either way.
+- the team server as a container image, `ghcr.io/surendravitla/isc-deployment-manager:<version>`;
+- `ISC-Deployment-Manager-windows-signed.zip`, the same server for one Windows computer, started by an unchanged,
+  signed `node.exe`;
+- the source (`.tar.gz`), two CycloneDX bills of materials (`sbom.cdx.json` for the engine and server, `sbom-ui.cdx.json`
+  for the screens), the runtime vulnerability check (`npm-audit.json`), the test run (`test-results.txt`) and
+  `SHA256SUMS.txt`.
 
 Check a download:
 
     sha256sum -c SHA256SUMS.txt --ignore-missing (Windows: Get-FileHash <file> -Algorithm SHA256)
     gh attestation verify <file> --repo <owner>/<repo>
+
+## Version 1.2.0
+
+The app is now a product of its own: its own web server and its own screens around the same deployment engine.
+Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
+
+- **Smaller and simpler to install.** The first start from the source takes a few minutes, with Node.js alone.
+- **Sample deployments before anything is connected.** Without a sign-in client the app shows four sample deployments
+  to look around in, read-only.
+- **Sign-in.** SailPoint's tokens stay on the server, and the browser holds a session number that scripts can't read.
+  Sign-ins are renewed while they last, so a closed account or changed rights are noticed. A link opened signed out
+  leads to the same page after signing in, also when the first try fails. Being signed out while a page is open is said
+  on the page, without losing what was typed.
+- **Screens.** One frame with the person signed in, sign out, and light or dark colours. The app opens on Deployments.
+- **Signed Windows edition.** Each release starts the zip on a Windows machine and checks the signature there.
+- **Node.js 22.** The image, the Windows edition and the pipeline templates use it; Node.js 20 no longer gets fixes.
+- **Fixed: sample deployments did not open.** They were listed, but opening one failed.
+- **Fixed: "left for a later deployment"** was not kept with a plan made on the team server.
+
+Changed:
+
+- There is no separate desktop program any more; the signed Windows edition takes its place. The README says how to
+  carry on with a desktop app's data. The "Open in the app" links and their page went with it.
+- `JWT_SECRET` and `SESSION_SECRET` are no longer used.
+
+Not yet tried on a tenant: this version's own web server and screens. They have been run in a browser against
+simulated tenants only. See [SUPPORTED.md](../SUPPORTED.md) and the list under version 1.1.0 below.
 
 ## Version 1.1.0
 

@@ -1,0 +1,556 @@
+import { CommonModule } from '@angular/common';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { ActivatedRoute, RouterModule } from '@angular/router';
+import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
+import { DeploymentsApiService } from '../deployments-api.service';
+import { when } from '../deployments.utils';
+
+/** One environment's values, as rows the screen can edit (saved as { name: { substitutions } }). */
+interface EnvRows { name: string; substitutions: Substitution[]; }
+
+/** A value that differs per tenant: one placeholder name, where it goes, and the value in each tenant. */
+/** An object that exists for one tenant only and is never deployed to the others. */
+
+export const SETTINGS_SECTIONS: { id: string; label: string }[] = [
+  { id: 'connections', label: 'Connections' },
+  { id: 'checks', label: 'Checks' },
+  { id: 'deploy', label: 'Deploying' },
+  { id: 'people', label: 'People and approvals' },
+  { id: 'rules', label: 'Risky-change approvals' },
+  { id: 'when', label: 'Deploy windows' },
+  { id: 'stages', label: 'Deployment path' },
+  { id: 'features', label: 'Features' },
+  { id: 'env', label: 'Values per tenant' },
+  { id: 'owners', label: 'Owners in each tenant' },
+  { id: 'secrets', label: 'Secrets' },
+  { id: 'git', label: 'Git' },
+  { id: 'notify', label: 'Notifications' },
+  { id: 'tickets', label: 'Change tickets' },
+  { id: 'evidence', label: 'Evidence' },
+  { id: 'schedules', label: 'Drift and daily summary' },
+  { id: 'limits', label: 'Limits and links' },
+  { id: 'platform', label: 'SailPoint platform' },
+];
+
+export const EVENT_LABELS: { id: string; label: string }[] = [
+  { id: 'planned', label: 'A deployment is planned' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'rejected', label: 'Rejected' },
+  { id: 'deployed', label: 'Deployed' },
+  { id: 'verify_passed', label: 'Verification passed' },
+  { id: 'verify_failed', label: 'Verification failed' },
+  { id: 'rolled_back', label: 'Rolled back' },
+  { id: 'failed', label: 'Something failed' },
+  { id: 'watch_passed', label: 'Re-check passed' },
+  { id: 'watch_failed', label: 'Re-check failed' },
+  { id: 'drift_found', label: 'Changes made outside the app' },
+  { id: 'digest', label: 'Daily summary' },
+];
+
+const SECTION_NAMES: Record<string, string> = {
+  checks: 'checks', deploy: 'deploying', people: 'people and approvals', approval_rules: 'extra approvals',
+  change_windows: 'change windows', freeze_periods: 'freeze periods', environments: 'environment values',
+  evidence: 'evidence', schedules: 'drift check and daily summary', notifications: 'notifications',
+  ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
+};
+
+export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** Settings for deployments: what every deployment checks, how it deploys, who approves, and when. Admins edit; others read. */
+@Component({
+  selector: 'app-deployment-settings',
+  standalone: true,
+  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  templateUrl: './deployment-settings.component.html',
+  styleUrl: './deployment-settings.component.scss',
+})
+export class DeploymentSettingsComponent implements OnInit, OnDestroy {
+  readonly rateRows: { key: 'confighub_deploys' | 'confighub_uploads' | 'connector_rule_deletes'; label: string }[] = [
+    { key: 'confighub_deploys', label: 'Configuration Hub deploys' },
+    { key: 'confighub_uploads', label: 'Configuration Hub uploads' },
+    { key: 'connector_rule_deletes', label: 'Connector rule deletions' },
+  ];
+
+  private readonly api = inject(DeploymentsApiService);
+  private readonly route = inject(ActivatedRoute);
+
+  readonly sections = SETTINGS_SECTIONS;
+  readonly eventLabels = EVENT_LABELS;
+
+  /** Connections: what's typed in each field (secrets only while being entered), and per-group state. */
+  readonly connInput = signal<Record<string, string>>({});
+  readonly connReplacing = signal<Set<string>>(new Set());
+  readonly connSaving = signal<string | null>(null);
+  readonly connNote = signal<Record<string, { ok: boolean; text: string }>>({});
+  readonly dayNames = DAY_NAMES;
+  readonly when = when;
+
+  readonly view = signal<SettingsView | null>(null);
+  /** What the app has learned about each tenant from SailPoint's answers. */
+  readonly platform = signal<PlatformView | null>(null);
+  readonly platformNote = signal<{ ok: boolean; text: string } | null>(null);
+  readonly platformBusy = signal(false);
+  readonly draft = signal<Settings | null>(null);
+  readonly envRows = signal<EnvRows[]>([]);
+  readonly loading = signal(true);
+  readonly saving = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly problems = signal<string[]>([]);
+  readonly savedNote = signal<string | null>(null);
+  /** The section being read, highlighted in the list on the left. */
+  readonly current = signal<string>(SETTINGS_SECTIONS[0].id);
+  private observer: IntersectionObserver | null = null;
+  /** Bumped on every edit so `dirty` recomputes (the draft is edited in place by the form). */
+  private readonly edits = signal(0);
+
+  readonly canEdit = computed(() => !!this.view()?.canEdit);
+  readonly dirty = computed(() => {
+    this.edits();
+    const v = this.view();
+    const d = this.draft();
+    return !!v && !!d && JSON.stringify(this.toSave(d, this.envRows())) !== JSON.stringify(v.settings);
+  });
+
+  /** Owner choices remembered per target tenant (from plans). */
+  readonly owners = signal<{ tenant: string; choices: OwnerChoice[] }[]>([]);
+  readonly ownersError = signal<string | null>(null);
+
+  async loadOwners(): Promise<void> {
+    try {
+      const all = await this.api.rememberedOwners();
+      this.owners.set(Object.entries(all).map(([tenant, choices]) => ({ tenant, choices })).filter((x) => x.choices.length));
+    } catch (e) {
+      this.ownersError.set(e instanceof Error ? e.message : "Couldn't read the remembered owners.");
+    }
+  }
+
+  async forgetOwner(tenant: string, from: string): Promise<void> {
+    this.ownersError.set(null);
+    try {
+      const all = await this.api.forgetOwner(tenant, from);
+      this.owners.set(Object.entries(all).map(([t, choices]) => ({ tenant: t, choices })).filter((x) => x.choices.length));
+    } catch (e) {
+      this.ownersError.set(e instanceof Error ? e.message : "Couldn't forget it.");
+    }
+  }
+
+  ngOnInit(): void {
+    void this.load().then(() => {
+      // A link to one section (the Git settings, say): shown once the sections are there.
+      const section = this.route.snapshot.fragment;
+      if (section && SETTINGS_SECTIONS.some((x) => x.id === section)) setTimeout(() => this.jump(section), 50);
+    });
+    void this.loadOwners();
+  }
+
+  ngOnDestroy(): void {
+    this.observer?.disconnect();
+  }
+
+  /** Follows which section is in view (the sections exist only once the settings have loaded). */
+  private watchSections(): void {
+    this.observer?.disconnect();
+    if (typeof IntersectionObserver === 'undefined') return;
+    this.observer = new IntersectionObserver((entries) => {
+      const seen = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (seen.length) this.current.set(seen[0].target.id.replace(/^pa-s-/, ''));
+    }, { rootMargin: '0px 0px -60% 0px' });
+    for (const s of SETTINGS_SECTIONS) {
+      const el = document.getElementById(`pa-s-${s.id}`);
+      if (el) this.observer.observe(el);
+    }
+  }
+
+  async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set(null);
+    try {
+      this.take(await this.api.settings());
+      void this.loadPlatform();
+      void this.loadSafety();
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async loadPlatform(): Promise<void> {
+    try {
+      this.platform.set(await this.api.platform());
+    } catch {
+      this.platform.set(null);
+    }
+  }
+
+  async changePlatform(change: { tenant: string; action: 'mark-fixed' | 'restore-limit' | 'dismiss'; feature?: string; call?: string; notice?: string }, done: string): Promise<void> {
+    this.platformBusy.set(true);
+    this.platformNote.set(null);
+    try {
+      this.platform.set(await this.api.changePlatform(change));
+      this.platformNote.set({ ok: true, text: done });
+    } catch (e) {
+      this.platformNote.set({ ok: false, text: (e as Error).message });
+    } finally {
+      this.platformBusy.set(false);
+    }
+  }
+
+  private take(v: SettingsView): void {
+    this.view.set(v);
+    // Non-secret values start as they are; secret boxes always start empty (their values never come back).
+    const input: Record<string, string> = {};
+    for (const g of v.connections?.groups ?? []) {
+      for (const f of g.fields) input[f.key] = f.secret ? '' : (v.connections?.states[f.key]?.value ?? '');
+    }
+    this.connInput.set(input);
+    this.connReplacing.set(new Set());
+    const d = structuredClone(v.settings);
+    this.draft.set(d);
+    this.envRows.set(Object.entries(d.environments).map(([name, e]) => ({ name, substitutions: structuredClone(e.substitutions) })));
+    this.edits.update((n) => n + 1);
+    setTimeout(() => this.watchSections());
+  }
+
+  touched(): void {
+    this.edits.update((n) => n + 1);
+    this.savedNote.set(null);
+  }
+
+  discard(): void {
+    const v = this.view();
+    if (v) this.take(v);
+    this.problems.set([]);
+  }
+
+  private toSave(d: Settings, env: EnvRows[]): Settings {
+    const environments: Settings['environments'] = {};
+    for (const e of env) if (e.name.trim()) environments[e.name.trim()] = { substitutions: e.substitutions };
+    // Empty boxes mean "not set", the same as the saved file.
+    const evidence = { ...d.evidence };
+    if (!evidence.folder?.trim()) delete evidence.folder;
+    if (!evidence.azure_blob) delete evidence.azure_blob;
+    if (!evidence.s3?.bucket?.trim()) delete evidence.s3;
+    else {
+      evidence.s3 = { ...evidence.s3 };
+      if (!evidence.s3.prefix?.trim()) delete evidence.s3.prefix;
+      if (!evidence.s3.region?.trim()) delete evidence.s3.region;
+    }
+    const digest = d.digest.at?.trim() ? { ...d.digest } : {};
+    if (!digest.time_zone?.trim()) delete digest.time_zone;
+    if (!digest.send_when_empty) delete digest.send_when_empty;
+    return { ...d, environments, evidence, digest };
+  }
+
+  async save(): Promise<void> {
+    const v = this.view();
+    const d = this.draft();
+    if (!v || !d) return;
+    this.saving.set(true);
+    this.problems.set([]);
+    this.savedNote.set(null);
+    try {
+      const r = await this.api.saveSettings(this.toSave(d, this.envRows()), v.version);
+      this.take(r);
+      const changed = (r.changed ?? []).map((k) => SECTION_NAMES[k] ?? k);
+      this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.` : 'Nothing had changed.');
+    } catch (e) {
+      const msg = (e as Error).message;
+      const lines = msg.split('\n- ');
+      this.problems.set(lines.length > 1 ? lines.slice(1) : [msg]);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  // ---------------------------------------------------------------- small helpers for the form
+
+  /** "a, b" <-> ["a", "b"] for names typed in one box. */
+  listText(v: string[] | undefined): string {
+    return (v ?? []).join(', ');
+  }
+  textList(t: string): string[] {
+    return t.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  }
+
+  isLocked(k: keyof Checks): boolean {
+    return !!this.draft()?.locked_checks.includes(k);
+  }
+  toggleLock(k: keyof Checks, on: boolean): void {
+    const d = this.draft();
+    if (!d) return;
+    d.locked_checks = on ? [...new Set([...d.locked_checks, k])] : d.locked_checks.filter((x) => x !== k);
+    this.touched();
+  }
+
+  hasDay(days: number[] | undefined, day: number): boolean {
+    return !!days?.includes(day);
+  }
+  toggleDay(target: { days?: number[] }, day: number, on: boolean): void {
+    const set = new Set(target.days ?? []);
+    if (on) set.add(day);
+    else set.delete(day);
+    target.days = [...set].sort();
+    if (!target.days.length) delete target.days;
+    this.touched();
+  }
+
+  // Features, values per tenant, never deploy, secrets and Git: all saved with the other settings.
+  readonly tenantColumns = computed(() => ['Sandbox', ...(this.view()?.stages ?? [])]);
+  readonly editingValue = signal<number | null>(null);
+  readonly features = signal<FeatureInfo[]>([]);
+  readonly featureList = computed(() => this.features());
+  readonly presetNote = signal<string | null>(null);
+  /** Counted on each look: the draft is changed in place, which a computed value would not notice. */
+  featuresOn(): number {
+    return Object.values(this.draft()?.extras.features ?? {}).filter(Boolean).length;
+  }
+
+  /**
+   * Fills the draft from a preset. The feature sets name what each kind of team usually needs; one still marked
+   * "Not yet tried on a tenant" is left off whatever the preset, and the note says which.
+   */
+  applyPreset(name: 'simple' | 'team' | 'regulated'): void {
+    const d = this.draft();
+    if (!d) return;
+    const core = ['source_route', 'workflow_route', 'tenant_values', 'owner_choice'];
+    const team = [...core, 'source_details', 'workflow_launchers', 'entitlement_values', 'owner_alias', 'deprecation_notes', 'trigger_subscriptions', 'service_desk', 'password_policies'];
+    const want = new Set(name === 'simple' ? core : team);
+    const leftOff: string[] = [];
+    for (const f of this.features()) {
+      const on = want.has(f.id) && f.tried;
+      if (want.has(f.id) && !f.tried) leftOff.push(f.label);
+      d.extras.features[f.id] = on;
+    }
+    d.people.min_approvals = name === 'simple' ? 0 : 1;
+    d.people.forbid_self_approval = name !== 'simple';
+    d.people.forbid_approver_as_deployer = name !== 'simple';
+    d.people.require_ticket = name === 'regulated';
+    if (name === 'regulated') {
+      d.deploy.respect_confighub_approvals = true;
+      d.checks.config_check_after_deploy = true;
+    }
+    const label = { simple: 'Simple', team: 'Team with approvals', regulated: 'Regulated' }[name];
+    this.presetNote.set(`${label} filled in. Check the sections above, then Save.${leftOff.length ? ` Left off because not yet tried on a tenant: ${leftOff.join(', ')}.` : ''}`);
+    this.touched();
+  }
+  readonly safetyResults = signal<SafetyView['results']>({});
+  readonly safetyRows = computed(() => Object.entries(this.safetyResults()).flatMap(([tenant, byType]) =>
+    Object.entries(byType).map(([type, result]) => ({ tenant, type, result }))));
+  readonly safetySource = signal('');
+  readonly safetyBusy = signal(false);
+  readonly safetyStep = signal('');
+  readonly deleteLimits = 'Only transforms, connector rules, workflows, forms, notification templates and password instructions can be deleted, '
+    + 'after the approver types the object\'s name. Sources, identity profiles, roles, access profiles and governance groups are never deleted: '
+    + 'a rollback could not bring back their accounts, access or memberships.';
+
+  addTenantValue(): void {
+    this.draft()!.extras.tenant_values.push({ name: '', types: [], path: '', values: {} });
+    this.editingValue.set(this.draft()!.extras.tenant_values.length - 1);
+    this.touched();
+  }
+  addNeverDeploy(): void {
+    this.draft()!.extras.never_deploy.push({ key: '', tenants: [] });
+    this.touched();
+  }
+  addSecretEnv(): void {
+    this.draft()!.extras.secret_env.push({ key: '', field: '', tenant: '', env: '' });
+    this.touched();
+  }
+
+  async loadSafety(): Promise<void> {
+    try {
+      const v = await this.api.safety();
+      this.features.set(v.features);
+      this.safetyResults.set(v.results);
+    } catch {
+      // Older engine: no feature list to show.
+    }
+  }
+
+  async runSafety(): Promise<void> {
+    this.safetyBusy.set(true);
+    this.safetyStep.set('Starting');
+    try {
+      const job = await this.api.runSafetyCheck(this.safetySource().trim());
+      const done = await this.api.waitForJob(job.id, (j) => this.safetyStep.set(j.step || 'Working'));
+      this.safetyStep.set(done.status === 'succeeded' ? 'Finished.' : `Stopped: ${done.error ?? done.wait?.message ?? 'see the job'}`);
+      await this.loadSafety();
+    } catch (e) {
+      this.safetyStep.set(e instanceof Error ? e.message : 'The check could not start.');
+    } finally {
+      this.safetyBusy.set(false);
+    }
+  }
+  /** Ready-made approval rules an admin can add with one click. */
+  readonly suggestedRules: { label: string; rule: ApprovalRule }[] = [
+    { label: 'Connector files and custom connectors', rule: { name: 'Connector files review', when: { types: ['CONNECTOR_FILE', 'CUSTOM_CONNECTOR'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
+    { label: 'Tenant settings', rule: { name: 'Tenant settings review', when: { types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_POLICY', 'PASSWORD_INSTRUCTION'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
+  ];
+  hasRule(name: string): boolean { return !!this.draft()?.approval_rules.some((r) => r.name === name); }
+  addSuggestedRule(rule: ApprovalRule): void {
+    this.draft()!.approval_rules.push(JSON.parse(JSON.stringify(rule)));
+    this.touched();
+  }
+
+  addRule(): void {
+    this.draft()!.approval_rules.push({ name: '', when: { risk_at_least: 'high' }, require: { count: 1, groups: [], users: [] } } as ApprovalRule);
+    this.touched();
+  }
+  addWindow(): void {
+    this.draft()!.change_windows.push({ days: [1, 2, 3, 4, 5], start: '18:00', end: '22:00' } as ChangeWindow);
+    this.touched();
+  }
+  addFreeze(): void {
+    this.draft()!.freeze_periods.push({ from: '', to: '', reason: '' } as FreezePeriod);
+    this.touched();
+  }
+  addEnv(): void {
+    const stages = this.view()?.stages ?? [];
+    const used = new Set(this.envRows().map((e) => e.name));
+    this.envRows.update((rows) => [...rows, { name: stages.find((s) => !used.has(s)) ?? '', substitutions: [{ find: '', replace: '' }] }]);
+    this.touched();
+  }
+  addSub(e: EnvRows): void {
+    e.substitutions.push({ find: '', replace: '' });
+    this.touched();
+  }
+  remove<T>(list: T[], i: number): void {
+    list.splice(i, 1);
+    this.touched();
+  }
+  removeEnv(i: number): void {
+    this.envRows.update((rows) => rows.filter((_, j) => j !== i));
+    this.touched();
+  }
+
+  /** The S3 block exists only while a bucket is set; the form edits a stand-in. */
+  s3(): { bucket: string; prefix?: string; region?: string } {
+    const ev = this.draft()!.evidence;
+    if (!ev.s3) ev.s3 = { bucket: '' };
+    return ev.s3;
+  }
+
+  /**
+   * Scrolls to a section. The app routes on the part of the address after "#", so in-page anchors would be
+   * read as a page that doesn't exist; this scrolls instead and moves keyboard focus to the section's heading.
+   */
+  jump(id: string): void {
+    const section = document.getElementById(`pa-s-${id}`);
+    if (!section) return;
+    this.current.set(id);
+    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    (section.querySelector('h2') as HTMLElement | null)?.focus({ preventScroll: true });
+  }
+
+  // ---------------------------------------------------------------- connections
+
+  state(key: string): ConnectionState | undefined {
+    return this.view()?.connections?.states[key];
+  }
+
+  setInput(key: string, value: string): void {
+    this.connInput.update((m) => ({ ...m, [key]: value }));
+  }
+
+  startReplace(key: string): void {
+    this.connReplacing.update((s) => new Set([...s, key]));
+  }
+
+  cancelReplace(key: string): void {
+    this.connReplacing.update((s) => { const n = new Set(s); n.delete(key); return n; });
+    this.setInput(key, '');
+  }
+
+  /** What would be saved for a group: changed plain values, and secrets that were typed. */
+  private groupChanges(g: ConnectionGroup): { key: string; value: string | null }[] {
+    const input = this.connInput();
+    const out: { key: string; value: string | null }[] = [];
+    for (const f of g.fields) {
+      const typed = input[f.key] ?? '';
+      if (f.secret) {
+        if (typed) out.push({ key: f.key, value: typed });
+      } else if (typed !== (this.state(f.key)?.value ?? '')) {
+        out.push({ key: f.key, value: typed || null });
+      }
+    }
+    return out;
+  }
+
+  groupDirty(g: ConnectionGroup): boolean {
+    this.connInput();
+    return this.groupChanges(g).length > 0;
+  }
+
+  async saveGroup(g: ConnectionGroup): Promise<void> {
+    await this.sendConnections(g, this.groupChanges(g), 'Saved.');
+  }
+
+  /** Removes a value entered on this screen (the server file's value, if any, is used again). */
+  async removeValue(g: ConnectionGroup, key: string): Promise<void> {
+    await this.sendConnections(g, [{ key, value: null }], 'Removed.');
+  }
+
+  private async sendConnections(g: ConnectionGroup, changes: { key: string; value: string | null }[], done: string): Promise<void> {
+    if (!changes.length) return;
+    this.connSaving.set(g.id);
+    try {
+      const v = await this.api.saveConnections(changes);
+      // Keep any unsaved edits to the main settings; refresh only the connections.
+      this.view.update((cur) => (cur ? { ...cur, connections: v.connections, version: cur.version } : v));
+      const input = { ...this.connInput() };
+      for (const f of g.fields) input[f.key] = f.secret ? '' : (v.connections?.states[f.key]?.value ?? '');
+      this.connInput.set(input);
+      this.connReplacing.update((s) => { const n = new Set(s); for (const f of g.fields) n.delete(f.key); return n; });
+      this.connNote.update((m) => ({ ...m, [g.id]: { ok: true, text: done } }));
+    } catch (e) {
+      const msg = (e as Error).message;
+      this.connNote.update((m) => ({ ...m, [g.id]: { ok: false, text: msg.replace(/^Not saved:\n- /, 'Not saved: ').replace(/\n- /g, ' ') } }));
+    } finally {
+      this.connSaving.set(null);
+    }
+  }
+
+  /** SailPoint groups can be tested; the prefix is the part before _CLIENT_ID. */
+  testPrefix(g: ConnectionGroup): string | null {
+    const f = g.fields.find((x) => x.key.endsWith('_CLIENT_ID'));
+    return f ? f.key.replace(/_CLIENT_ID$/, '') : null;
+  }
+
+  async test(g: ConnectionGroup): Promise<void> {
+    const prefix = this.testPrefix(g);
+    if (!prefix) return;
+    this.connSaving.set(g.id);
+    try {
+      const r = await this.api.testConnection(prefix);
+      this.connNote.update((m) => ({ ...m, [g.id]: { ok: r.ok, text: r.message } }));
+    } catch (e) {
+      this.connNote.update((m) => ({ ...m, [g.id]: { ok: false, text: (e as Error).message } }));
+    } finally {
+      this.connSaving.set(null);
+    }
+  }
+
+  // ---------------------------------------------------------------- notifications and stages
+
+  hasEvent(id: string): boolean {
+    return !!this.draft()?.notifications.events.includes(id);
+  }
+  toggleEvent(id: string, on: boolean): void {
+    const n = this.draft()!.notifications;
+    n.events = on ? [...new Set([...n.events, id])] : n.events.filter((e) => e !== id);
+    this.touched();
+  }
+  addStage(): void {
+    this.draft()!.stages.push({ name: '', target_prefix: 'ISC_' });
+    this.touched();
+  }
+
+  sectionNames(keys: string[]): string {
+    return keys.map((k) => SECTION_NAMES[k] ?? k).join(', ');
+  }
+}

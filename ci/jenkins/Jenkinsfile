@@ -5,11 +5,11 @@
 // approver deploying.
 // Credentials (Manage Jenkins > Credentials, "Secret text"): isc-src-client-id, isc-src-client-secret,
 // isc-dst-client-id, isc-dst-client-secret. Tenant names are set below.
-// Needs the NodeJS plugin with a "node20" installation, or Node.js 20 on the agent.
+// Needs the NodeJS plugin with a "node22" installation, or Node.js 22 on the agent.
 
 pipeline {
   agent any
-  tools { nodejs 'node20' }
+  tools { nodejs 'node22' }
   parameters {
     string(name: 'TICKET', description: 'Change ticket, e.g. CHG0012345')
     string(name: 'TITLE', defaultValue: '', description: 'Short description')

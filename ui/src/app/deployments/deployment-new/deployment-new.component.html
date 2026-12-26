@@ -1,0 +1,311 @@
+<main class="pa-page">
+  <nav class="pa-crumbs" aria-label="Breadcrumb"><a routerLink="/deployments">Deployments</a> / New deployment</nav>
+  <header class="pa-heading">
+    <h1>New deployment</h1>
+    <p>Choose what to move from {{ caps()?.tenants?.source || 'the sandbox' }} to {{ targetName() }}. Nothing changes until it's approved and deployed.</p>
+  </header>
+
+  @if (loading()) {
+    <div class="pa-loading"><mat-spinner diameter="36"></mat-spinner></div>
+  } @else if (caps() && !caps()!.canAuthor) {
+    <div class="pa-callout"><mat-icon>lock</mat-icon><span>{{ caps()!.cannotAuthorReason || "You can't create deployments." }}</span></div>
+  } @else {
+    @if (error()) { <div class="pa-callout pa-callout-bad" role="alert"><mat-icon>error</mat-icon><span>{{ error() }}</span></div> }
+
+    <section class="pa-panel" aria-labelledby="pa-step1">
+      <div class="pa-panel-head">
+        <h2 id="pa-step1">1. Choose objects</h2>
+        <button mat-stroked-button type="button" (click)="compare()" [disabled]="scanning() || planning()">
+          <mat-icon>compare_arrows</mat-icon> {{ scan() ? 'Compare again' : 'Compare sandbox with ' + (caps()?.tenants?.target || 'the target') }}
+        </button>
+      </div>
+      @if (scanning()) {
+        <div class="pa-progress"><mat-spinner diameter="20"></mat-spinner><span>{{ scanStep() || 'Starting' }}...</span></div>
+      }
+      @if (scan() && templates().length) {
+        <div class="pa-template-bar">
+          <label class="pa-field pa-inline-field">Start from a template
+            <select #tpl (change)="applyTemplate(tpl.value); tpl.value = ''">
+              <option value="">Choose...</option>
+              @for (t of templates(); track t.id) { <option [value]="t.id">{{ t.name }}{{ t.readOnly ? ' (from your admin)' : ' · ' + t.createdBy }}</option> }
+            </select>
+          </label>
+        </div>
+      }
+      @if (templateNote()) { <p class="pa-hint" role="status">{{ templateNote() }}</p> }
+      @if (scan(); as s) {
+        <p class="pa-panel-note">Compared {{ when(s.at) }} by {{ s.by }}: <strong>{{ counts().new }} new</strong> and
+          <strong>{{ counts().changed }} changed</strong> in {{ s.source }}. {{ s.onlyInTarget }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>
+        <div class="pa-toolbar">
+          <div class="pa-tabs" role="group" aria-label="Show">
+            <button type="button" [class.on]="filter() === 'changes'" (click)="filter.set('changes')">New or changed ({{ counts().new + counts().changed }})</button>
+            <button type="button" [class.on]="filter() === 'new'" (click)="filter.set('new')">New ({{ counts().new }})</button>
+            <button type="button" [class.on]="filter() === 'changed'" (click)="filter.set('changed')">Changed ({{ counts().changed }})</button>
+            <button type="button" [class.on]="filter() === 'all'" (click)="filter.set('all')">All ({{ counts().all }})</button>
+          </div>
+          @if (kinds().length > 1) {
+            <div class="pa-tabs" role="group" aria-label="Kind">
+              <button type="button" [class.on]="kind() === 'all'" (click)="kind.set('all')">All kinds</button>
+              @for (k of kinds(); track k.id) {
+                <button type="button" [class.on]="kind() === k.id" (click)="kind.set(k.id)">{{ k.label }} ({{ k.count }})</button>
+              }
+            </div>
+          }
+          <label class="pa-search">Search
+            <input type="search" placeholder="Name or type" [ngModel]="query()" (ngModelChange)="query.set($event)">
+          </label>
+        </div>
+        @if (visible().length === 0) {
+          <p class="pa-empty">Nothing to show. {{ filter() === 'changes' ? 'The sandbox matches ' + s.target + '.' : '' }}</p>
+        } @else {
+          <div class="pa-scroll pa-objects">
+            <table class="pa-table pa-table-fixed">
+              <thead>
+                <tr>
+                  <th scope="col" style="width: 8%"><input type="checkbox" aria-label="Select all shown" [checked]="allVisibleSelected()" (change)="toggleAllVisible($any($event.target).checked)"></th>
+                  <th scope="col" style="width: 46%">Object</th>
+                  <th scope="col" style="width: 26%">Type</th>
+                  <th scope="col" style="width: 20%">Compared with {{ s.target }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (o of visible(); track o.key) {
+                  <tr>
+                    <td><input type="checkbox" [attr.aria-label]="'Select ' + o.name" [checked]="selected().has(o.key)" (change)="toggle(o.key, $any($event.target).checked)"></td>
+                    <th scope="row">{{ o.name }}@if (isTenantSetting(o.type) && o.status !== 'new') { <span class="pa-sub">One per tenant: replaces {{ s.target }}'s setting</span> }</th>
+                    <td>{{ typeLabel(o.type) }}</td>
+                    <td>
+                      @if (o.status === 'new') { <span class="pa-chip pa-chip-add">New</span> }
+                      @else if (o.status === 'changed') { <span class="pa-chip">{{ o.changedFields }} {{ o.changedFields === 1 ? 'field differs' : 'fields differ' }}</span> }
+                      @else { <span class="pa-muted">Same</span> }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+        <p class="pa-panel-note"><strong>{{ selected().size }} selected.</strong></p>
+        @if (depsMissing().length || depsDiffer().length || deps()?.unresolved?.length) {
+          <div class="pa-deps" role="region" aria-label="Objects the chosen ones need">
+            @if (depsMissing().length) {
+              <div class="pa-deps-head">
+                <mat-icon class="pa-bad">link_off</mat-icon>
+                <strong>Also needed: {{ depsMissing().length }} object{{ depsMissing().length === 1 ? '' : 's' }} {{ caps()?.tenants?.target || 'the target' }} doesn't have.</strong>
+                <button mat-stroked-button type="button" (click)="addDependencies(depKeys(depsMissing()))">Add all</button>
+              </div>
+              <ul>
+                @for (d of depsMissing(); track d.key) {
+                  <li><button type="button" class="pa-linklike" (click)="addDependencies([d.key])">Add</button> {{ splitKey(d.key).name }} <span class="pa-sub">{{ splitKey(d.key).type }} · needed by {{ d.neededBy.map(n => splitKey(n.key).name).join(', ') }}</span></li>
+                }
+              </ul>
+            }
+            @if (depsDiffer().length) {
+              <p class="pa-hint">Different in {{ caps()?.tenants?.target || 'the target' }} (optional; the target's version stays in use unless you add it):
+                @for (d of depsDiffer(); track d.key) { <button type="button" class="pa-chip-button" (click)="addDependencies([d.key])">+ {{ splitKey(d.key).name }}</button> }
+              </p>
+            }
+            @for (u of deps()?.unresolved ?? []; track u.key + u.name) {
+              <p class="pa-hint"><mat-icon class="pa-bad pa-lock-icon" inline>error</mat-icon> {{ splitKey(u.key).name }} refers to {{ u.type.toLowerCase().replace('_', ' ') }} "{{ u.name }}", which is in neither tenant. Create it first.</p>
+            }
+          </div>
+        }
+        @if (s.targetOnly?.length) {
+          <details class="pa-card pa-target-only">
+            <summary><strong>Only in {{ s.target }}: {{ s.targetOnly!.length }}</strong>@if (targetOnlyVisible().length !== s.targetOnly!.length) { <span class="pa-hint"> ({{ targetOnlyVisible().length }} match the search)</span> }
+              <span class="pa-hint"> Deployments never delete these unless you choose one here{{ features()['deletes'] ? '' : ' (an admin switches deletes on under Settings, Features)' }}.</span></summary>
+            <table class="pa-table">
+              <thead><tr><th scope="col" style="width: 12%">Delete</th><th scope="col">Object</th><th scope="col">Type</th></tr></thead>
+              <tbody>
+                @for (t of targetOnlyVisible(); track t.key) {
+                  <tr>
+                    <td><input type="checkbox" [attr.aria-label]="'Delete ' + t.name + ' in ' + s.target" [disabled]="!t.deletable || !features()['deletes']"
+                      [checked]="deletes().has(t.key)" (change)="toggleDelete(t.key, $any($event.target).checked)"></td>
+                    <th scope="row">{{ t.name }}@if (!t.deletable) { <span class="pa-sub">{{ t.reason }}</span> }</th>
+                    <td>{{ typeLabel(t.type) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            @if (deletes().size) { <p class="pa-hint">The plan checks that nothing in {{ s.target }} still uses each one, saves it first, and the approver types its name.</p> }
+          </details>
+        }
+        @if (features()['connector_files'] && selectedSources().length) {
+          <div class="pa-card">
+            <div class="pa-card-head"><strong>Connector files</strong></div>
+            <span class="pa-hint">Files a source needs, such as a JDBC driver. Attach the same file you use in the sandbox; the plan shows its size and checksum and uploads it only if it is new or changed in {{ s.target }}.</span>
+            @for (src of selectedSources(); track src) {
+              <div class="pa-inline"><span>{{ src }}</span>
+                <label class="pa-file-button" mat-stroked-button>Attach a file<input type="file" class="pa-visually-hidden" (change)="attach($any($event.target), 'connector-file', src)"></label></div>
+            }
+          </div>
+        }
+        @if (features()['custom_connectors']) {
+          <div class="pa-card">
+            <div class="pa-card-head"><strong>Custom SaaS connector</strong></div>
+            <span class="pa-hint">A finished connector .zip, built and tested by your connector developer. It is uploaded as a new version of the connector named here; if the target has no connector with this name, the deploy creates it first. This app never builds connectors.</span>
+            <div class="pa-inline">
+              <input type="text" placeholder="Connector name in SailPoint" aria-label="Connector name" [ngModel]="connectorName()" (ngModelChange)="connectorName.set($event)">
+              <label class="pa-file-button">Attach the .zip<input type="file" accept=".zip" class="pa-visually-hidden" [disabled]="!connectorName().trim()" (change)="attach($any($event.target), 'custom-connector', connectorName().trim())"></label>
+            </div>
+          </div>
+        }
+        @if (attachments().length) {
+          <ul class="pa-list">
+            @for (a of attachments(); track a.sha256 + a.name; let i = $index) {
+              <li><strong>{{ a.name }}</strong> for {{ a.source || a.connector }}: {{ a.bytes | number }} bytes
+                <span class="pa-sub"><code>sha256 {{ a.sha256 }}</code></span>
+                <button type="button" class="pa-linklike" (click)="removeAttachment(i)">Remove</button></li>
+            }
+          </ul>
+        }
+        @if (attachNote()) { <p class="pa-hint" role="status">{{ attachNote() }}</p> }
+        <label class="pa-check-inline pa-deps-auto">
+          <input type="checkbox" [ngModel]="includeDeps() !== false" (ngModelChange)="includeDeps.set($event ? 'required' : false)">
+          <span>When planning, add anything still missing automatically <span class="pa-hint">Re-checked against {{ caps()?.tenants?.target || 'the target' }} at planning time; the plan lists what was added.</span></span>
+        </label>
+      } @else if (!scanning()) {
+        <p class="pa-panel-note">Start by comparing the sandbox with {{ caps()?.tenants?.target || 'the target' }}. It reads both tenants and usually takes a minute or two.</p>
+      }
+    </section>
+
+    <section class="pa-panel pa-form" aria-labelledby="pa-step2">
+      <h2 id="pa-step2" class="pa-section-title">2. Describe the change</h2>
+      <div class="pa-fields">
+        @if (startStages().length > 1) {
+          <label class="pa-field">Deploy to
+            <select [ngModel]="stage()" (ngModelChange)="stage.set($event)">
+              @for (st of startStages(); track st.name) { <option [value]="st.name">{{ st.name }}{{ st.tenant ? ' (' + st.tenant + ')' : '' }}</option> }
+            </select>
+          </label>
+        }
+        <label class="pa-field">Change ticket{{ caps()?.requireTicket ? '' : ' (optional)' }}
+          <input type="text" placeholder="CHG0012345" [ngModel]="ticket()" (ngModelChange)="ticket.set($event)" [readonly]="!!replacing()">
+        </label>
+        <label class="pa-field">Title
+          <input type="text" placeholder="HR display name mapping" [ngModel]="title()" (ngModelChange)="title.set($event)">
+        </label>
+      </div>
+      <label class="pa-field">Test identities (optional)
+        <span class="pa-hint">Identity IDs or names in {{ targetName() }}, one per line. The plan previews their changes, and verification checks them after deploy.</span>
+        <textarea rows="4" placeholder="2c9180..." [ngModel]="canaries()" (ngModelChange)="canaries.set($event)"></textarea>
+      </label>
+      @if (checks(); as c) {
+        <div class="pa-checks">
+          <div class="pa-checks-head">
+            <button type="button" class="pa-linklike" (click)="showChecks.set(!showChecks())" [attr.aria-expanded]="showChecks()">
+              <mat-icon>{{ showChecks() ? 'expand_less' : 'expand_more' }}</mat-icon>
+              Checks{{ changedCount() ? ' (' + changedCount() + ' changed)' : '' }}
+            </button>
+            @if (estimate(); as est) {
+              <span class="pa-muted">Plan {{ minutes(est.planSeconds) }} · deploy and verify {{ minutes(est.deploySeconds) }}</span>
+            }
+          </div>
+          @if (showChecks()) {
+            <p class="pa-hint">Your admin sets the defaults. <mat-icon class="pa-lock-icon" inline>lock</mat-icon> means locked by your admin.</p>
+            <div class="pa-check-grid">
+              <label class="pa-check">Source connections
+                <span class="pa-hint">Test before and after deploy.</span>
+                <span class="pa-check-control">
+                  <select [disabled]="locked('source_checks')" [ngModel]="c.source_checks" (ngModelChange)="setCheck('source_checks', $event)">
+                    <option value="related">Sources this change touches</option><option value="all">All sources (slower)</option><option value="none">None</option>
+                  </select>
+                  @if (locked('source_checks')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+              <label class="pa-check">Source check depth
+                <span class="pa-hint">Deep adds SailPoint's configuration test and a cluster ping.</span>
+                <span class="pa-check-control">
+                  <select [disabled]="locked('source_check_depth') || c.source_checks === 'none'" [ngModel]="c.source_check_depth" (ngModelChange)="setCheck('source_check_depth', $event)">
+                    <option value="connection">Connection</option><option value="deep">Deep</option>
+                  </select>
+                  @if (locked('source_check_depth')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+              <label class="pa-check">Separation of duties
+                <span class="pa-hint">"Everyone" also estimates new violations across {{ targetName() }}.</span>
+                <span class="pa-check-control">
+                  <select [disabled]="locked('sod')" [ngModel]="c.sod" (ngModelChange)="setCheck('sod', $event)">
+                    <option value="test_identities">Test identities (SailPoint's prediction)</option><option value="tenant">Test identities and everyone</option>
+                  </select>
+                  @if (locked('sod')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+              <label class="pa-check">Test identities
+                <span class="pa-hint">Automatic adds people from each affected group.</span>
+                <span class="pa-check-control">
+                  <select [disabled]="locked('test_identities')" [ngModel]="c.test_identities" (ngModelChange)="setCheck('test_identities', $event)">
+                    <option value="manual">Only the ones listed above</option><option value="auto">Also pick automatically</option>
+                  </select>
+                  @if (c.test_identities === 'auto') {
+                    <input type="number" min="1" max="20" aria-label="People per group" [disabled]="locked('auto_test_identities_per_group')" [ngModel]="c.auto_test_identities_per_group" (ngModelChange)="setCheck('auto_test_identities_per_group', +$event)">
+                    <span class="pa-muted">per group</span>
+                  }
+                  @if (locked('test_identities')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+              <label class="pa-check pa-check-inline">
+                <input type="checkbox" [disabled]="locked('access_impact')" [ngModel]="c.access_impact" (ngModelChange)="setCheck('access_impact', $event)">
+                <span>Count who gains or loses access <span class="pa-hint">Searches {{ targetName() }} for each role and access profile.</span></span>
+                @if (locked('access_impact')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+              </label>
+              <label class="pa-check pa-check-inline">
+                <input type="checkbox" [disabled]="locked('import_preview')" [ngModel]="c.import_preview" (ngModelChange)="setCheck('import_preview', $event)">
+                <span>SailPoint import preview <span class="pa-hint">SailPoint checks references while planning; nothing changes.</span></span>
+                @if (locked('import_preview')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+              </label>
+              <label class="pa-check pa-check-inline">
+                <input type="checkbox" [disabled]="locked('config_check_after_deploy')" [ngModel]="c.config_check_after_deploy" (ngModelChange)="setCheck('config_check_after_deploy', $event)">
+                <span>Full configuration check after deploy <span class="pa-hint">Reads {{ targetName() }} again: deployed objects must match the plan; other changes are reported.</span></span>
+                @if (locked('config_check_after_deploy')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+              </label>
+              <label class="pa-check">Wait before verifying
+                <span class="pa-hint">Time for identity processing after deploy.</span>
+                <span class="pa-check-control">
+                  <input type="number" min="0" max="3600" step="30" aria-label="Seconds" [disabled]="locked('verify_wait_seconds')" [ngModel]="c.verify_wait_seconds" (ngModelChange)="setCheck('verify_wait_seconds', +$event)"> <span class="pa-muted">seconds</span>
+                  @if (locked('verify_wait_seconds')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+              <label class="pa-check">If verification fails
+                <span class="pa-hint">What happens automatically.</span>
+                <span class="pa-check-control">
+                  <select [disabled]="locked('on_verify_failure')" [ngModel]="c.on_verify_failure" (ngModelChange)="setCheck('on_verify_failure', $event)">
+                    <option value="report">Report only</option><option value="rollback">Roll back</option><option value="rollback_delete">Roll back and delete added objects</option>
+                  </select>
+                  @if (locked('on_verify_failure')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+              <label class="pa-check">Re-check later
+                <span class="pa-hint">Check sources and test identities again after deploy (0 = off).</span>
+                <span class="pa-check-control">
+                  <input type="number" min="0" max="168" aria-label="Hours" [disabled]="locked('watch_after_hours')" [ngModel]="c.watch_after_hours" (ngModelChange)="setCheck('watch_after_hours', +$event)"> <span class="pa-muted">hours</span>
+                  @if (locked('watch_after_hours')) { <mat-icon class="pa-lock-icon" aria-label="Locked by your admin">lock</mat-icon> }
+                </span>
+              </label>
+            </div>
+            @if (changedCount()) { <button type="button" class="pa-linklike" (click)="resetChecks()">Use the admin's defaults</button> }
+          }
+        </div>
+      }
+      @if (caps()?.deployWindow) { <p class="pa-hint"><mat-icon class="pa-lock-icon" inline>schedule</mat-icon> {{ caps()!.deployWindow }} You can plan and approve now; deploy waits for the window.</p> }
+      <div class="pa-template-save">
+        @if (!saveOpen()) {
+          <button type="button" class="pa-linklike" (click)="saveOpen.set(true)" [disabled]="!selected().size"><mat-icon>bookmark_add</mat-icon> Save as a template</button>
+        } @else {
+          <label class="pa-field pa-inline-field">Template name <input type="text" maxlength="120" [ngModel]="templateName()" (ngModelChange)="templateName.set($event)"></label>
+          <button mat-stroked-button type="button" (click)="saveTemplate()" [disabled]="!templateName().trim()">Save</button>
+          <button mat-button type="button" (click)="saveOpen.set(false)">Cancel</button>
+          <span class="pa-hint">Saves the {{ selected().size }} chosen objects, test identities and changed checks.</span>
+        }
+      </div>
+      @if (formError()) { <p class="pa-error" role="alert">{{ formError() }}</p> }
+      @if (planWaiting()) { <div class="pa-callout" role="status"><mat-icon>schedule</mat-icon><span>{{ planWaiting() }}</span></div> }
+      <div class="pa-actions">
+        <button mat-flat-button color="primary" type="button" (click)="plan()" [disabled]="planning() || scanning()">
+          {{ planning() ? 'Planning...' : (replacing() ? 'Plan again' : 'Create plan') }}
+        </button>
+        @if (planning()) { <span class="pa-progress-inline"><mat-spinner diameter="18"></mat-spinner>{{ planStep() || 'Starting' }}...</span> }
+      </div>
+    </section>
+  }
+</main>

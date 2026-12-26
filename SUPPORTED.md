@@ -62,8 +62,6 @@ Configuration Hub approvals when they are switched on.
 | Change tickets: Jira | Tested | |
 | Notifications: Microsoft Teams | Tested | |
 | Evidence to Azure Blob storage | Tested | |
-| Links that open a deployment in the app | Tested | `http://127.0.0.1` links; the `iscdm://` link: untested |
-| Close warning, computer and account in the activity | Tested | |
 | Change tickets: ServiceNow | Untested | |
 | Notifications: Slack, email | Tested | |
 | Notifications: webhook | Untested | |
@@ -77,9 +75,8 @@ Configuration Hub approvals when they are switched on.
 | Several computers sharing one data folder | Untested | |
 | Pipeline templates (GitHub, GitLab, Azure DevOps, Jenkins) | Untested | Not run in a real pipeline |
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
-| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Untested | The same files run in the tested container image |
-| Clean install, Windows desktop app | Tested in part | Download, checksum and install on a new computer; the demo, upgrade and uninstall not yet |
-| macOS and Linux desktop builds | Untested | Experimental |
+| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Tested in part | Each release starts it on a Windows machine, checks the signature and opens the sample deployments; not yet used with a tenant |
+| Version 1.2's own web server and screens | Untested | Sign-in, planning, approval by a second person, deploy, verify and roll back run in a browser against simulated tenants; the rows above were tested with version 1.1 |
 | Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest single deploys: 150 roles, and 100 access profiles with 50 roles that use them; largest compare: about 1,200 objects |
 | Plan or deploy from a Git branch | Not built | The app plans from the sandbox tenant; Git is an export |
 | Branding logo images | Not built | |

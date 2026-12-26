@@ -1,0 +1,130 @@
+import { ImpactRow, Plan, ScopeRow } from './deployments.models';
+
+const TYPE_LABELS: Record<string, string> = {
+  SOURCE: 'Source', TRANSFORM: 'Transform', RULE: 'Cloud rule', CONNECTOR_RULE: 'Connector rule',
+  IDENTITY_PROFILE: 'Identity profile', IDENTITY_OBJECT_CONFIG: 'Identity attributes', ROLE: 'Role',
+  ACCESS_PROFILE: 'Access profile', WORKFLOW: 'Workflow', LIFECYCLE_STATE: 'Lifecycle state',
+  GOVERNANCE_GROUP: 'Governance group', SOD_POLICY: 'SoD policy', FORM_DEFINITION: 'Form',
+  NOTIFICATION_TEMPLATE: 'Notification template', PASSWORD_POLICY: 'Password policy',
+  TRIGGER_SUBSCRIPTION: 'Event trigger subscription', ORG_CONFIG: 'Organization settings', BRANDING_CONFIG: 'Branding',
+  ACCESS_REQUEST_CONFIG: 'Access request settings', PASSWORD_INSTRUCTION: 'Password instructions',
+  SERVICE_DESK_INTEGRATION: 'Service desk integration', CONNECTOR_FILE: 'Connector file', CUSTOM_CONNECTOR: 'Custom connector',
+  SOURCE_SCHEDULE: 'Source schedule', SOURCE_ATTR_SYNC: 'Attribute sync', SOURCE_NCD: 'Native change detection',
+  MACHINE_CLASSIFICATION: 'Machine classification', DELETE: 'Delete',
+};
+
+export function typeLabel(type: string): string {
+  return TYPE_LABELS[type] ?? type;
+}
+
+/** Object types grouped the way people look for them when choosing what to deploy. */
+export const TYPE_KINDS: { id: string; label: string; types: string[] }[] = [
+  { id: 'access', label: 'Identities and access', types: ['ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE', 'IDENTITY_OBJECT_CONFIG', 'LIFECYCLE_STATE', 'GOVERNANCE_GROUP', 'SOD_POLICY'] },
+  { id: 'sources', label: 'Sources and connectors', types: ['SOURCE', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'TRANSFORM', 'RULE', 'CONNECTOR_RULE', 'SERVICE_DESK_INTEGRATION'] },
+  { id: 'automation', label: 'Workflows and forms', types: ['WORKFLOW', 'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'TRIGGER_SUBSCRIPTION'] },
+  { id: 'tenant', label: 'Tenant settings', types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_POLICY', 'PASSWORD_INSTRUCTION'] },
+];
+/** Types that exist once per tenant: deploying one replaces the target's setting. */
+export const TENANT_SETTING_TYPES = new Set(['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION']);
+
+export function splitKey(key: string): { type: string; name: string } {
+  const i = key.indexOf('::');
+  const type = i >= 0 ? key.slice(0, i) : 'UNKNOWN';
+  return { type: TYPE_LABELS[type] ?? type, name: i >= 0 ? key.slice(i + 2) : key };
+}
+
+export function show(value: unknown, max = 80): string {
+  if (value === null || value === undefined) return '-';
+  const s = typeof value === 'string' ? value : JSON.stringify(value);
+  return s.length > max ? `${s.slice(0, max - 1)}...` : s;
+}
+
+export function scopeRows(plan: Plan, maxFieldsPerObject = 6): ScopeRow[] {
+  const rows: ScopeRow[] = [];
+  for (const key of plan.adds) {
+    if (key.startsWith('DELETE::')) {
+      const inner = splitKey(key.slice('DELETE::'.length));
+      rows.push({ objectName: inner.name, objectType: inner.type, change: 'Delete', field: 'whole object', now: `in ${plan.target}`, after: 'deleted (saved first)' });
+      continue;
+    }
+    const { type, name } = splitKey(key);
+    if (key.startsWith('CONNECTOR_FILE::') || key.startsWith('CUSTOM_CONNECTOR::')) {
+      rows.push({ objectName: name, objectType: type, change: 'Upload', field: 'file', now: '', after: 'uploaded if new or changed' });
+      continue;
+    }
+    rows.push({ objectName: name, objectType: type, change: 'Add', field: 'whole object', now: `not in ${plan.target}`, after: 'added' });
+  }
+  for (const [key, changes] of Object.entries(plan.modifies)) {
+    const { type, name } = splitKey(key);
+    changes.slice(0, maxFieldsPerObject).forEach((c) =>
+      rows.push({ objectName: name, objectType: type, change: 'Modify', field: c.path, now: show(c.target), after: show(c.bundle) }));
+    if (changes.length > maxFieldsPerObject) {
+      rows.push({ objectName: name, objectType: type, change: 'Modify', field: `+${changes.length - maxFieldsPerObject} more fields`, now: '', after: '' });
+    }
+  }
+  return rows;
+}
+
+export function impactRows(plan: Plan): ImpactRow[] {
+  const rows: ImpactRow[] = [];
+  for (const [profile, entry] of Object.entries(plan.impact?.profiles ?? {})) {
+    for (const [id, info] of Object.entries(entry.identities)) {
+      for (const [attr, ch] of Object.entries(info.changes)) {
+        rows.push({ profile, identity: info.name || id, attribute: attr, now: show(ch.from), after: show(ch.to) });
+      }
+    }
+  }
+  return rows;
+}
+
+export function when(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const today = new Date();
+  const sameDay = d.toDateString() === today.toDateString();
+  return sameDay
+    ? `Today ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+export const EVENT_LABELS: Record<string, string> = {
+  planned: 'Planned', approve: 'Approved', reject: 'Rejected', uploaded: 'Uploaded to Config Hub',
+  'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'rolled-back': 'Rolled back', 'cleanup-retried': 'Deletes tried again',
+  'apply-blocked': 'Deploy blocked by policy', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
+  'deploy-waiting': 'Deploy waiting for ISC rate limit', 'rollback-waiting': 'Rollback waiting for ISC rate limit',
+  'deploy-paused': 'Deploy paused part-way', 'withdrawn': 'Withdrawn', 're-planned': 'Fixed and planned again', 'owners-chosen': 'Owner chosen in the target', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
+  'still-running': 'Still running at SailPoint', 'held-back': 'Held back (refused by the target)',
+  'app-closed-while-running': 'App closed while a step was running', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'held-back-refused': 'Held-back objects not deployed (changed since the plan)', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
+  'paused-reminder': 'Reminder: deploy still paused', 'tasks-running': 'SailPoint tasks were running',
+  watched: 'Re-checked after deploy', 'watch-failed': 'Re-check could not run', 'evidence-exported': 'Evidence exported',
+  notified: 'Notified', 'ticket-checked': 'Change ticket checked', 'ticket-update-failed': 'Change ticket not updated', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated',
+  'deploy-failed': 'Deploy failed', deleted: 'Deleted', 'restored-objects': 'Objects restored',
+  'secrets-to-enter': 'Secrets to enter in SailPoint', 'secret-supplied': 'Secret supplied (not saved)', 'secrets-typed': 'Secrets typed on the deploy screen (not saved)',
+  'secret-lost': 'Secret lost in a write (stopped)', 'source-tested': 'Source connection tested', 'connector-uploaded': 'Connector file uploaded',
+  'workflow-left-off': 'Workflow left switched off', 'confighub-backup': 'Config Hub backup taken', 'confighub-record': 'Config Hub record kept',
+};
+
+export const CHECK_LABELS: Record<string, string> = {
+  source_checks: 'Source connections', source_check_depth: 'Source check depth', sod: 'Separation of duties',
+  access_impact: 'Who gains or loses access', test_identities: 'Test identities', auto_test_identities_per_group: 'Picked per group',
+  import_preview: 'SailPoint import preview', config_check_after_deploy: 'Configuration check after deploy',
+  verify_wait_seconds: 'Wait before verifying (s)', on_verify_failure: 'If verification fails', watch_after_hours: 'Re-check after (hours)',
+};
+
+export const CHECK_VALUES: Record<string, string> = {
+  related: 'Sources this change touches', all: 'All sources', none: 'None', connection: 'Connection', deep: 'Deep',
+  test_identities: 'Test identities', tenant: 'Test identities and everyone', manual: 'Listed only', auto: 'Listed and picked automatically',
+  report: 'Report only', rollback: 'Roll back', rollback_delete: 'Roll back and delete added', true: 'On', false: 'Off',
+};
+
+/** Saves a base64 file the engine made (a .zip) through the browser's download. */
+export function saveBase64(name: string, base64: string, type = 'application/zip'): void {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

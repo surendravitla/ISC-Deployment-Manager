@@ -1,0 +1,830 @@
+<main class="pa-page">
+  <nav class="pa-crumbs" aria-label="Breadcrumb"><a routerLink="/deployments">Deployments</a> / Settings</nav>
+  <header class="pa-header">
+    <div class="pa-heading">
+      <h1>Settings</h1>
+      <p>What every deployment checks, how it deploys, who approves it and when it may go out. New deployments use these from the moment you save.</p>
+    </div>
+  </header>
+
+  @if (loading()) {
+    <div class="pa-loading"><mat-spinner diameter="36"></mat-spinner></div>
+  } @else if (error()) {
+    <div class="pa-callout pa-callout-bad" role="alert">
+      <mat-icon>error</mat-icon><span>{{ error() }}</span>
+      <button mat-button type="button" (click)="load()">Try again</button>
+    </div>
+  } @else if (draft(); as d) {
+    @if (view()?.you; as me) {
+      <p class="pa-muted pa-you">Signed in as {{ me.name }} ·
+        @if (me.isTenantAdmin) { SailPoint tenant admin (from {{ me.source === 'sign-in' ? 'your sign-in' : 'SailPoint' }}), so you can change these settings. }
+        @else if (me.source === 'unknown') { couldn't confirm your SailPoint admin rights yet. }
+        @else { not a SailPoint tenant admin. }
+      </p>
+    }
+    @if (!canEdit()) {
+      <div class="pa-callout" role="status"><mat-icon>lock</mat-icon><span>You can read these settings. {{ view()?.editReason }}</span></div>
+    }
+    @if (canEdit() && view()?.setup?.missing?.length) {
+      <div class="pa-callout" role="status">
+        <mat-icon>construction</mat-icon>
+        <span>Still to set up: {{ view()?.setup?.missing?.join(', ') }}. <button type="button" class="pa-linkish" (click)="jump('connections')">Go to Connections</button></span>
+      </div>
+    }
+    @if (view()?.lastChange; as lc) {
+      <p class="pa-muted pa-last">Last changed {{ when(lc.at) }} by {{ lc.by }} ({{ sectionNames(lc.sections) }}).</p>
+    }
+
+    <div class="pa-settings">
+      <nav class="pa-toc" aria-label="Settings sections">
+        @for (s of sections; track s.id) {
+          <button type="button" class="pa-toc-item" [class.pa-toc-current]="current() === s.id" [attr.aria-current]="current() === s.id ? 'true' : null" (click)="jump(s.id)">{{ s.label }}</button>
+        }
+      </nav>
+
+      <div class="pa-body-wrap">
+      <fieldset class="pa-body" [disabled]="!canEdit() || saving()">
+        <legend class="pa-visually-hidden">Deployment settings</legend>
+
+        <!-- Connections -->
+        <section class="pa-panel" id="pa-s-connections" aria-labelledby="pa-h-connections">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-connections">Connections</h2></div>
+          <p class="pa-panel-note">How the app reaches SailPoint and your other systems. Passwords, secrets and tokens are hidden as you type, stored encrypted on the server, and never shown again: you can replace or remove them, not read them. Each connection is saved with its own button.</p>
+          @for (g of view()?.connections?.groups ?? []; track g.id) {
+            <div class="pa-card pa-conn">
+              <div class="pa-conn-head">
+                <h3>{{ g.label }}</h3>
+                @if (g.hint) { <span class="pa-hint">{{ g.hint }}</span> }
+              </div>
+              @for (f of g.fields; track f.key) {
+                <div class="pa-conn-row">
+                  <label [for]="'cf-' + f.key">{{ f.label }}@if (f.hint) {<span class="pa-hint">{{ f.hint }}</span>}</label>
+                  @if (!f.secret) {
+                    <span class="pa-conn-control">
+                      @if (f.choices) {
+                        <select [id]="'cf-' + f.key" [ngModel]="connInput()[f.key]" (ngModelChange)="setInput(f.key, $event)">
+                          <option value="">Not set</option>
+                          @for (c of f.choices; track c) { <option [value]="c">{{ c }}</option> }
+                        </select>
+                      } @else {
+                        <input [id]="'cf-' + f.key" type="text" autocomplete="off" spellcheck="false" [ngModel]="connInput()[f.key]" (ngModelChange)="setInput(f.key, $event)">
+                      }
+                      @if (state(f.key)?.source === 'server') { <span class="pa-src">From the server file</span> }
+                    </span>
+                  } @else if (state(f.key)?.set && !connReplacing().has(f.key)) {
+                    <span class="pa-conn-control pa-secret-set">
+                      <span class="pa-pill pa-pill-ok"><mat-icon inline>lock</mat-icon> Set</span>
+                      <span class="pa-muted">
+                        @if (state(f.key)?.source === 'screen') { by {{ state(f.key)?.setBy }}, {{ when(state(f.key)?.setAt!) }} } @else { in the server file }
+                      </span>
+                      <button mat-button type="button" (click)="startReplace(f.key)">Replace</button>
+                      @if (state(f.key)?.source === 'screen') {
+                        <button mat-button type="button" (click)="removeValue(g, f.key)" [disabled]="connSaving() === g.id">Remove</button>
+                      }
+                    </span>
+                  } @else {
+                    <span class="pa-conn-control">
+                      <input [id]="'cf-' + f.key" type="password" autocomplete="new-password" spellcheck="false"
+                        [placeholder]="state(f.key)?.set ? 'Type the new value' : 'Not set'"
+                        [ngModel]="connInput()[f.key]" (ngModelChange)="setInput(f.key, $event)">
+                      @if (connReplacing().has(f.key)) { <button mat-button type="button" (click)="cancelReplace(f.key)">Cancel</button> }
+                    </span>
+                  }
+                </div>
+              }
+              <div class="pa-conn-actions">
+                @if (connNote()[g.id]; as n) {
+                  <span class="pa-conn-note" [class.pa-bad]="!n.ok" role="status">{{ n.text }}</span>
+                }
+                @if (testPrefix(g)) {
+                  <button mat-stroked-button type="button" (click)="test(g)" [disabled]="connSaving() === g.id || groupDirty(g)"
+                    [attr.title]="groupDirty(g) ? 'Save first, then test' : null">Test connection</button>
+                }
+                <button mat-flat-button color="primary" type="button" (click)="saveGroup(g)" [disabled]="!groupDirty(g) || connSaving() === g.id">
+                  @if (connSaving() === g.id) { Working... } @else { Save {{ g.label }} }
+                </button>
+              </div>
+            </div>
+          }
+        </section>
+
+        <!-- Checks -->
+        <section class="pa-panel" id="pa-s-checks" aria-labelledby="pa-h-checks">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-checks">Checks</h2></div>
+          <p class="pa-panel-note">The defaults for every new deployment. Authors can change a check for their deployment unless you lock it.</p>
+          <div class="pa-rows">
+            <div class="pa-row">
+              <label for="c-src">Source connections<span class="pa-hint">Tested before and after deploy.</span></label>
+              <select id="c-src" [(ngModel)]="d.checks.source_checks" (ngModelChange)="touched()">
+                <option value="related">Sources the change touches</option><option value="all">All sources (slower)</option><option value="none">None</option>
+              </select>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('source_checks')" (ngModelChange)="toggleLock('source_checks', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <label for="c-depth">Source check depth<span class="pa-hint">Deep adds SailPoint's configuration test and a cluster ping.</span></label>
+              <select id="c-depth" [(ngModel)]="d.checks.source_check_depth" (ngModelChange)="touched()">
+                <option value="connection">Connection</option><option value="deep">Deep</option>
+              </select>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('source_check_depth')" (ngModelChange)="toggleLock('source_check_depth', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <label for="c-sod">Separation of duties<span class="pa-hint">"Everyone" also estimates new violations across the whole tenant.</span></label>
+              <select id="c-sod" [(ngModel)]="d.checks.sod" (ngModelChange)="touched()">
+                <option value="test_identities">Test identities</option><option value="tenant">Test identities and everyone</option>
+              </select>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('sod')" (ngModelChange)="toggleLock('sod', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <label for="c-ti">Test identities<span class="pa-hint">Automatic also picks people from each affected group.</span></label>
+              <span class="pa-inline">
+                <select id="c-ti" [(ngModel)]="d.checks.test_identities" (ngModelChange)="touched()">
+                  <option value="manual">Only the ones the author lists</option><option value="auto">Also pick automatically</option>
+                </select>
+                @if (d.checks.test_identities === 'auto') {
+                  <input type="number" min="1" max="20" aria-label="People per group" [(ngModel)]="d.checks.auto_test_identities_per_group" (ngModelChange)="touched()"> per group
+                }
+              </span>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('test_identities')" (ngModelChange)="toggleLock('test_identities', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">Who gains or loses access<span class="pa-hint">Counts people affected by role and access profile changes.</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.checks.access_impact" (ngModelChange)="touched()"> On</label>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('access_impact')" (ngModelChange)="toggleLock('access_impact', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">SailPoint import preview<span class="pa-hint">SailPoint checks references while planning; nothing changes.</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.checks.import_preview" (ngModelChange)="touched()"> On</label>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('import_preview')" (ngModelChange)="toggleLock('import_preview', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">Full configuration check after deploy<span class="pa-hint">Reads the target again: deployed objects must match the plan.</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.checks.config_check_after_deploy" (ngModelChange)="touched()"> On</label>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('config_check_after_deploy')" (ngModelChange)="toggleLock('config_check_after_deploy', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <label for="c-wait">Wait before verifying<span class="pa-hint">Time for identity processing after deploy.</span></label>
+              <span class="pa-inline"><input id="c-wait" type="number" min="0" max="3600" step="30" [(ngModel)]="d.checks.verify_wait_seconds" (ngModelChange)="touched()"> seconds</span>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('verify_wait_seconds')" (ngModelChange)="toggleLock('verify_wait_seconds', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <label for="c-fail">If verification fails</label>
+              <select id="c-fail" [(ngModel)]="d.checks.on_verify_failure" (ngModelChange)="touched()">
+                <option value="report">Report only</option><option value="rollback">Roll back</option><option value="rollback_delete">Roll back and delete added objects</option>
+              </select>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('on_verify_failure')" (ngModelChange)="toggleLock('on_verify_failure', $event)"> Lock</label>
+            </div>
+            <div class="pa-row">
+              <label for="c-watch">Re-check later<span class="pa-hint">Check sources and test identities again after deploy (0 = off).</span></label>
+              <span class="pa-inline"><input id="c-watch" type="number" min="0" max="168" [(ngModel)]="d.checks.watch_after_hours" (ngModelChange)="touched()"> hours</span>
+              <label class="pa-lock"><input type="checkbox" [ngModel]="isLocked('watch_after_hours')" (ngModelChange)="toggleLock('watch_after_hours', $event)"> Lock</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Deploying -->
+        <section class="pa-panel" id="pa-s-deploy" aria-labelledby="pa-h-deploy">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-deploy">Deploying</h2></div>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Respect Configuration Hub approvals
+                <span class="pa-hint">Turn this on if Configuration Hub approvals are switched on in your tenants. Every deploy then goes through a Configuration Hub draft and waits for that approval, so nothing gets around it.</span>
+              </span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.deploy.respect_confighub_approvals" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="d-via">How changes are applied
+                <span class="pa-hint">
+                  @if (d.deploy.respect_confighub_approvals) { Not used while Configuration Hub approvals are respected. }
+                  @else if (d.deploy.deploy_via === 'auto') { SailPoint's import API for the 7 types it supports, and each object type's own API for roles, access profiles, workflows, forms, SoD policies, lifecycle states and governance groups. }
+                  @else if (d.deploy.deploy_via === 'spconfig') { SailPoint's import API only: sources, transforms, rules, connector rules, identity profiles, identity object configuration and event triggers. }
+                  @else { A Configuration Hub upload, draft and deploy. On some tenants someone has to prepare the draft in Configuration Hub. }
+                </span>
+              </label>
+              <select id="d-via" [disabled]="d.deploy.respect_confighub_approvals" [(ngModel)]="d.deploy.deploy_via" (ngModelChange)="touched()">
+                <option value="auto">Automatic (recommended)</option><option value="spconfig">SailPoint import API only</option><option value="confighub">Configuration Hub</option>
+              </select>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Record each deploy in Configuration Hub
+                <span class="pa-hint">Uploads exactly what was deployed to Configuration Hub's Uploads, named "RECORD ONLY - do not deploy:" and the ticket and title. Configuration Hub still offers "Prepare Draft for Deployment" on it, so don't deploy from these. Deploys that go through Configuration Hub are there already. It shows in Uploads, not under Deploys or the Activity Log.</span>
+              </span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.deploy.record_in_confighub" (ngModelChange)="touched()"> On</label>
+            </div>
+            @if (d.deploy.record_in_confighub) {
+              <div class="pa-row pa-row-wide">
+                <label for="d-keep">Records to keep in Configuration Hub
+                  <span class="pa-hint">Uploads has a limit. After each new record, older ones the app made are deleted, newest kept. Uploads anyone else made are never touched. 0 = keep all.</span>
+                </label>
+                <input id="d-keep" type="number" min="0" max="50" [(ngModel)]="d.deploy.confighub_records_keep" (ngModelChange)="touched()">
+              </div>
+            }
+            @if (d.deploy.record_in_confighub || d.deploy.backup_after_deploy) {
+              <div class="pa-row pa-row-wide">
+                <label for="d-recname">Configuration Hub names
+                  <span class="pa-hint">How records and backups start; the ticket and title follow. Tidying only ever touches uploads whose names start with the record name.</span>
+                </label>
+                <span class="pa-stack">
+                  <label class="pa-sub-label">Record name starts with <input id="d-recname" type="text" maxlength="60" [(ngModel)]="d.deploy.confighub_record_prefix" (ngModelChange)="touched()"></label>
+                  <label class="pa-sub-label">Backup name starts with <input type="text" maxlength="60" [(ngModel)]="d.deploy.confighub_backup_prefix" (ngModelChange)="touched()"></label>
+                </span>
+              </div>
+            }
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Back up to Configuration Hub after each deploy
+                <span class="pa-hint">Asks Configuration Hub for a backup of the target named "After deployment" and the ticket, so Configuration Hub has a clear point after each change.</span>
+              </span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.deploy.backup_after_deploy" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Read-only mode<span class="pa-hint">On: plan, impact and drift only. Deploy and roll back are off for everyone, so connections with read rights are enough. Source connection tests and SailPoint's import preview are left out of plans, because they need rights to change the target.</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.deploy.read_only" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Tell me about newer releases<span class="pa-hint">Looks at the project's GitHub releases at most twice a day and shows a notice when a newer version exists. Only the version number is read; nothing is downloaded.</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.deploy.check_updates" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Allow deploying with warnings<span class="pa-hint">Off: a plan with warnings can't be deployed until they're resolved.</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.deploy.allow_warnings" (ngModelChange)="touched()"> On</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- People -->
+        <section class="pa-panel" id="pa-s-people" aria-labelledby="pa-h-people">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-people">People and approvals</h2></div>
+          <p class="pa-panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in (approvers: anyone but the author); for admins, empty means SailPoint tenant admins only. Members are managed in SailPoint.</p>
+          <div class="pa-table-wrap">
+            <table class="pa-table">
+              <thead><tr><th scope="col">Role</th><th scope="col">Governance groups</th><th scope="col">People</th></tr></thead>
+              <tbody>
+                @for (r of [
+                  { key: 'admins', label: 'Admins', hint: 'Change these settings. SailPoint tenant admins always can.' },
+                  { key: 'authors', label: 'Authors', hint: 'Create deployments' },
+                  { key: 'approvers', label: 'Approvers', hint: 'Approve deployments' },
+                  { key: 'deployers', label: 'Deployers', hint: 'Deploy and roll back' },
+                  { key: 'viewers', label: 'Who can open Deployments', hint: 'Empty: anyone signed in. When filled: these people, anyone named in another role, and admins' }
+                ]; track r.key) {
+                  <tr>
+                    <th scope="row">{{ r.label }}<span class="pa-sub">{{ r.hint }}</span></th>
+                    <td><input type="text" [attr.aria-label]="r.label + ' groups'" [ngModel]="listText($any(d.people)[r.key].groups)" (ngModelChange)="$any(d.people)[r.key].groups = textList($event); touched()"></td>
+                    <td><input type="text" [attr.aria-label]="r.label + ' people'" [ngModel]="listText($any(d.people)[r.key].users)" (ngModelChange)="$any(d.people)[r.key].users = textList($event); touched()"></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="pa-rows">
+            <div class="pa-row">
+              <label for="p-min">Approvals needed<span class="pa-hint">For every deployment, before the extra rules below.</span></label>
+              <input id="p-min" type="number" min="0" max="10" [(ngModel)]="d.people.min_approvals" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">Authors can't approve their own deployments</span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.people.forbid_self_approval" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">Approvers can't deploy what they approved</span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.people.forbid_approver_as_deployer" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">Tenant admins need to be listed too<span class="pa-sub">With people under "Who can open Deployments": a SailPoint tenant admin who isn't listed there, or in another role, can't open Deployments either</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.people.open_listed_only" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">Lock these settings in the target tenant<span class="pa-sub">Keeps the fingerprint of the saved settings in {{ view()?.lock?.tenant || 'the target tenant' }} (one transform of the app's own). A settings file changed outside the app then stops planning, approving and deploying until a SailPoint tenant admin saves here again. Only a tenant admin can set, change or remove the lock.@if (view()?.lock?.on) { Locked by {{ view()?.lock?.by }}@if (!view()?.lock?.matches) { ; the settings here are NOT the locked ones }.}</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.people.lock_in_tenant" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row">
+              <span class="pa-label">A change ticket is required</span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.people.require_ticket" (ngModelChange)="touched()"> On</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Approval rules -->
+        <section class="pa-panel" id="pa-s-rules" aria-labelledby="pa-h-rules">
+          <div class="pa-panel-head">
+            <h2 tabindex="-1" id="pa-h-rules">Risky-change approvals</h2>
+            <button mat-stroked-button type="button" (click)="addRule()"><mat-icon>add</mat-icon> Add rule</button>
+          </div>
+          <p class="pa-panel-note">When a deployment matches every condition you fill in, it also needs these approvals.</p>
+          <div class="pa-suggest">
+            <span class="pa-muted">Add a ready-made rule:</span>
+            @for (r of suggestedRules; track r.label) {
+              <button mat-stroked-button type="button" [disabled]="hasRule(r.rule.name)" (click)="addSuggestedRule(r.rule)"><mat-icon>{{ hasRule(r.rule.name) ? 'check' : 'add' }}</mat-icon> {{ r.label }}</button>
+            }
+          </div>
+          @if (!d.approval_rules.length) { <p class="pa-empty">No extra rules. Every deployment needs the approvals above.</p> }
+          @for (r of d.approval_rules; track $index; let i = $index) {
+            <div class="pa-card">
+              <div class="pa-card-head">
+                <input type="text" class="pa-name" placeholder="Rule name, e.g. Security review" aria-label="Rule name" [(ngModel)]="r.name" (ngModelChange)="touched()">
+                <button mat-icon-button type="button" aria-label="Remove this rule" (click)="remove(d.approval_rules, i)"><mat-icon>delete</mat-icon></button>
+              </div>
+              <div class="pa-grid">
+                <label>Object types<span class="pa-hint">e.g. ROLE, WORKFLOW</span>
+                  <input type="text" [ngModel]="listText(r.when.types)" (ngModelChange)="r.when.types = textList($event); touched()"></label>
+                <label>Risk at least
+                  <select [(ngModel)]="r.when.risk_at_least" (ngModelChange)="touched()"><option [ngValue]="undefined">Any</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+                <label>People affected over
+                  <input type="number" min="0" [(ngModel)]="r.when.people_over" (ngModelChange)="touched()"></label>
+                <label class="pa-check-line"><input type="checkbox" [(ngModel)]="r.when.high_findings" (ngModelChange)="touched()"> The plan has high findings</label>
+                <label>Approvals
+                  <input type="number" min="1" max="10" [(ngModel)]="r.require.count" (ngModelChange)="touched()"></label>
+                <label>From governance groups
+                  <input type="text" [ngModel]="listText(r.require.groups)" (ngModelChange)="r.require.groups = textList($event); touched()"></label>
+                <label>Or these people
+                  <input type="text" [ngModel]="listText(r.require.users)" (ngModelChange)="r.require.users = textList($event); touched()"></label>
+              </div>
+            </div>
+          }
+        </section>
+
+        <!-- When -->
+        <section class="pa-panel" id="pa-s-when" aria-labelledby="pa-h-when">
+          <div class="pa-panel-head">
+            <h2 tabindex="-1" id="pa-h-when">Deploy windows</h2>
+            <span class="pa-head-actions">
+              <button mat-stroked-button type="button" (click)="addWindow()"><mat-icon>add</mat-icon> Change window</button>
+              <button mat-stroked-button type="button" (click)="addFreeze()"><mat-icon>add</mat-icon> Freeze</button>
+            </span>
+          </div>
+          <p class="pa-panel-note">With no change windows, deploys may happen at any time. During a freeze, nothing deploys.</p>
+          @for (w of d.change_windows; track $index; let i = $index) {
+            <div class="pa-card pa-card-row">
+              <span class="pa-days" role="group" aria-label="Days">
+                @for (n of dayNames; track $index; let di = $index) {
+                  <label class="pa-day"><input type="checkbox" [ngModel]="hasDay(w.days, di + 1)" (ngModelChange)="toggleDay(w, di + 1, $event)"> {{ n }}</label>
+                }
+              </span>
+              <label>From <input type="time" [(ngModel)]="w.start" (ngModelChange)="touched()"></label>
+              <label>to <input type="time" [(ngModel)]="w.end" (ngModelChange)="touched()"></label>
+              <label>Time zone <input type="text" placeholder="America/New_York" [(ngModel)]="w.time_zone" (ngModelChange)="touched()"></label>
+              <button mat-icon-button type="button" aria-label="Remove this change window" (click)="remove(d.change_windows, i)"><mat-icon>delete</mat-icon></button>
+            </div>
+          }
+          @for (f of d.freeze_periods; track $index; let i = $index) {
+            <div class="pa-card pa-card-row">
+              <strong>Freeze</strong>
+              <label>From <input type="date" [(ngModel)]="f.from" (ngModelChange)="touched()"></label>
+              <label>to <input type="date" [(ngModel)]="f.to" (ngModelChange)="touched()"></label>
+              <label class="pa-grow">Reason <input type="text" placeholder="e.g. Year-end close" [(ngModel)]="f.reason" (ngModelChange)="touched()"></label>
+              <button mat-icon-button type="button" aria-label="Remove this freeze" (click)="remove(d.freeze_periods, i)"><mat-icon>delete</mat-icon></button>
+            </div>
+          }
+        </section>
+
+        <!-- Deployment path -->
+        <section class="pa-panel" id="pa-s-stages" aria-labelledby="pa-h-stages">
+          <div class="pa-panel-head">
+            <h2 tabindex="-1" id="pa-h-stages">Deployment path</h2>
+            <button mat-stroked-button type="button" (click)="addStage()"><mat-icon>add</mat-icon> Stage</button>
+          </div>
+          <p class="pa-panel-note">The tenants a change moves through, in order, e.g. QA then production. With none, every change goes to the target in Connections. Each stage's SailPoint connection appears under Connections once you save.</p>
+          @if (d.stages.length) {
+            <div class="pa-table-wrap">
+              <table class="pa-table">
+                <thead><tr><th scope="col">Stage</th><th scope="col">Connection name</th><th scope="col">Only changes verified in the stage before</th><th scope="col"><span class="pa-visually-hidden">Remove</span></th></tr></thead>
+                <tbody>
+                  @for (st of d.stages; track $index; let i = $index) {
+                    <tr>
+                      <td><input type="text" aria-label="Stage name" placeholder="e.g. Production" [(ngModel)]="st.name" (ngModelChange)="touched()"></td>
+                      <td><input type="text" aria-label="Connection name" placeholder="e.g. ISC_PRD" [(ngModel)]="st.target_prefix" (ngModelChange)="touched()"></td>
+                      <td><label class="pa-switch"><input type="checkbox" [(ngModel)]="st.requires_previous" (ngModelChange)="touched()"> Required</label></td>
+                      <td><button mat-icon-button type="button" aria-label="Remove this stage" (click)="remove(d.stages, i)"><mat-icon>delete</mat-icon></button></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </section>
+
+        <!-- Values per tenant -->
+        <section class="pa-panel" id="pa-s-features" aria-labelledby="pa-h-features">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-features">Features</h2></div>
+          <p class="pa-panel-note">Each of these is off until an admin switches it on. A plan that needs one that is off says which, and is marked Needs fixing. Those marked "Not yet tried on a tenant" have only been run against the test tenants in this app's own tests.</p>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Start from a preset<span class="pa-hint">A preset fills in the approval rules and switches on a set of features. Nothing is saved until you press Save, and you can change anything afterwards. No preset switches on a feature still marked "Not yet tried on a tenant".</span></span>
+              <span class="pa-preset">
+                <button mat-stroked-button type="button" [disabled]="!canEdit()" (click)="applyPreset('simple')" title="One person: no approval needed, core object types only">Simple</button>
+                <button mat-stroked-button type="button" [disabled]="!canEdit()" (click)="applyPreset('team')" title="One independent approval, authors can't approve their own, approvers can't deploy">Team with approvals</button>
+                <button mat-stroked-button type="button" [disabled]="!canEdit()" (click)="applyPreset('regulated')" title="As Team, plus a change ticket, Configuration Hub approvals respected and the full configuration check after deploy">Regulated</button>
+              </span>
+            </div>
+            @if (presetNote()) { <p class="pa-small" role="status">{{ presetNote() }}</p> }
+          </div>
+          <details class="pa-advanced">
+            <summary>Advanced: each feature on its own ({{ featuresOn() }} on)</summary>
+          <div class="pa-rows">
+            @for (f of featureList(); track f.id) {
+              <div class="pa-row pa-row-wide"><span class="pa-label">{{ f.label }}
+                <span class="pa-hint">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }</span></span>
+                <span><label class="pa-switch"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"> On</label>
+                  @if (!f.tried) { <span class="pa-pill pa-pill-warn">Not yet tried on a tenant</span> }</span></div>
+            }
+          </div>
+          </details>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide"><label for="pa-net-addr">This computer's address<span class="pa-hint">The public address SailPoint sees for this computer or server. A network allow list change that would shut it out is refused, and the deployer confirms it each time.</span></label>
+              <input id="pa-net-addr" type="text" placeholder="e.g. 203.0.113.10" [disabled]="!canEdit()" [ngModel]="d.extras.network_address" (ngModelChange)="d.extras.network_address = $event; touched()"></div>
+            <div class="pa-row pa-row-wide"><span class="pa-label">Connector files need their own approval<span class="pa-hint">Adds a "Connector files review" approval to plans that upload a file or a custom connector.</span></span>
+              <label class="pa-switch"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.connector_file_approval" (ngModelChange)="d.extras.connector_file_approval = $event; touched()"> On</label></div>
+          </div>
+        </section>
+
+        <section class="pa-panel" id="pa-s-env" aria-labelledby="pa-h-env">
+          <div class="pa-panel-head">
+            <h2 tabindex="-1" id="pa-h-env">Values per tenant</h2>
+            <button mat-stroked-button type="button" [disabled]="!canEdit()" (click)="addTenantValue()"><mat-icon>add</mat-icon> Value</button>
+          </div>
+          <p class="pa-panel-note">Values that differ between tenants, such as hosts, URLs, email addresses and group names. Each gets a placeholder name and a value for every tenant. Deploys fill in the target's value, and Git exports keep the placeholder, so one copy works everywhere. Needs "Values per tenant" under Features.</p>
+          <div class="pa-table-wrap">
+            <table class="pa-table pa-values">
+              <thead><tr><th scope="col">Placeholder</th><th scope="col">Types</th><th scope="col">Path</th>
+                @for (t of tenantColumns(); track t) { <th scope="col">{{ t }}</th> }
+                <th scope="col"><span class="pa-visually-hidden">Change</span></th></tr></thead>
+              <tbody>
+                @for (v of d.extras.tenant_values; track $index; let i = $index) {
+                  @if (editingValue() === i) {
+                    <tr class="pa-editing">
+                      <td><input type="text" class="pa-code" aria-label="Placeholder" placeholder="e.g. HR_HOST" [ngModel]="v.name" (ngModelChange)="v.name = $event.toUpperCase(); touched()"></td>
+                      <td><input type="text" aria-label="Types" placeholder="e.g. SOURCE (empty: all)" [ngModel]="v.types.join(', ')" (ngModelChange)="v.types = textList($event); touched()"></td>
+                      <td><input type="text" aria-label="Path" placeholder="e.g. $.connectorAttributes.host" [ngModel]="v.path" (ngModelChange)="v.path = $event; touched()"></td>
+                      @for (t of tenantColumns(); track t) {
+                        <td><input type="text" [attr.aria-label]="v.name + ' in ' + t" placeholder="Not set" [ngModel]="v.values[t]" (ngModelChange)="v.values[t] = $event; touched()"></td>
+                      }
+                      <td class="pa-row-actions"><button mat-icon-button type="button" aria-label="Done" (click)="editingValue.set(null)"><mat-icon>check</mat-icon></button></td>
+                    </tr>
+                  } @else {
+                    <tr>
+                      <th scope="row"><code>{{ v.name }}</code></th>
+                      <td class="pa-break">{{ v.types.join(', ') || 'All' }}</td>
+                      <td class="pa-break"><code>{{ v.path || 'whole value' }}</code></td>
+                      @for (t of tenantColumns(); track t) {
+                        <td class="pa-break">@if (v.values[t]) { {{ v.values[t] }} } @else { <span class="pa-pill pa-pill-warn">Not set</span> }</td>
+                      }
+                      <td class="pa-row-actions">
+                        <button mat-icon-button type="button" [disabled]="!canEdit()" [attr.aria-label]="'Edit ' + v.name" (click)="editingValue.set(i)"><mat-icon>edit</mat-icon></button>
+                        <button mat-icon-button type="button" [disabled]="!canEdit()" [attr.aria-label]="'Remove ' + v.name" (click)="remove(d.extras.tenant_values, i)"><mat-icon>delete</mat-icon></button>
+                      </td>
+                    </tr>
+                  }
+                } @empty {
+                  <tr><td [attr.colspan]="tenantColumns().length + 4" class="pa-muted">No values yet.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <p class="pa-panel-note pa-after">A plan whose target has no value for a placeholder it uses is marked Needs fixing. Never put passwords or secrets here.</p>
+
+          <div class="pa-card">
+            <div class="pa-card-head"><strong>Never deploy to a tenant</strong>
+              <button mat-button type="button" [disabled]="!canEdit()" (click)="addNeverDeploy()"><mat-icon>add</mat-icon> Object</button></div>
+            <span class="pa-hint">Objects that exist for one tenant only, such as test workflows. They never appear in plans for the tenants listed.</span>
+            <table class="pa-table">
+              <thead><tr><th scope="col">Object</th><th scope="col">Never deploy to</th><th scope="col"><span class="pa-visually-hidden">Remove</span></th></tr></thead>
+              <tbody>
+                @for (x of d.extras.never_deploy; track $index; let i = $index) {
+                  <tr>
+                    <td><input type="text" aria-label="Object" placeholder="TYPE::Name, e.g. WORKFLOW::Sandbox Data Reset" [disabled]="!canEdit()" [ngModel]="x.key" (ngModelChange)="x.key = $event; touched()"></td>
+                    <td><input type="text" aria-label="Never deploy to" placeholder="e.g. QA, Production" [disabled]="!canEdit()" [ngModel]="x.tenants.join(', ')" (ngModelChange)="x.tenants = textList($event); touched()"></td>
+                    <td><button mat-icon-button type="button" aria-label="Remove" [disabled]="!canEdit()" (click)="remove(d.extras.never_deploy, i)"><mat-icon>close</mat-icon></button></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Secrets -->
+        <section class="pa-panel" id="pa-s-owners" aria-labelledby="pa-h-owners">
+          <div class="pa-panel-head"><h2 id="pa-h-owners">Owners in each tenant</h2></div>
+          <p class="pa-panel-note">When a sandbox owner isn't in a target, the plan lets the author pick someone there. Choices remembered by an admin are used by every later deployment to that tenant and shown on its plan. Needs "Choose owners in the target" under Features.</p>
+          @if (ownersError(); as err) { <p class="pa-small pa-bad" role="alert">{{ err }}</p> }
+          @if (!owners().length) {
+            <p class="pa-panel-note">Nothing remembered yet.</p>
+          } @else {
+            <div class="pa-scroll">
+              <table class="pa-table pa-table-fixed">
+                <thead><tr><th scope="col" style="width: 22%">Tenant</th><th scope="col" style="width: 30%">Sandbox owner</th><th scope="col" style="width: 30%">Owner there</th><th scope="col" style="width: 18%"><span class="pa-visually-hidden">Actions</span></th></tr></thead>
+                <tbody>
+                  @for (t of owners(); track t.tenant) {
+                    @for (c of t.choices; track c.from) {
+                      <tr><td>{{ t.tenant }}</td><td>{{ c.from }}</td><td>{{ c.to }}@if (c.standIn) { <span class="pa-sub">stand-in</span> }</td>
+                        <td>@if (canEdit()) { <button mat-button type="button" (click)="forgetOwner(t.tenant, c.from)">Forget</button> }</td></tr>
+                    }
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </section>
+
+        <section class="pa-panel" id="pa-s-secrets" aria-labelledby="pa-h-secrets">
+          <div class="pa-panel-head">
+            <h2 tabindex="-1" id="pa-h-secrets">Secrets</h2>
+            <button mat-stroked-button type="button" [disabled]="!canEdit()" (click)="addSecretEnv()"><mat-icon>add</mat-icon> Environment variable</button>
+          </div>
+          <p class="pa-panel-note">SailPoint never exports passwords or client secrets. This app never stores a secret value. A secret already set in the target is never sent or changed. A new one is entered in SailPoint after the deploy, typed on the deploy screen (sent with that deploy only), or read from an environment variable on the deploying computer. Only the variable's name is kept here.</p>
+          <table class="pa-table">
+            <thead><tr><th scope="col">Object</th><th scope="col">Field</th><th scope="col">Tenant</th><th scope="col">Environment variable</th><th scope="col"><span class="pa-visually-hidden">Remove</span></th></tr></thead>
+            <tbody>
+              @for (x of d.extras.secret_env; track $index; let i = $index) {
+                <tr>
+                  <td><input type="text" aria-label="Object" placeholder="SOURCE::Acme AD" [disabled]="!canEdit()" [ngModel]="x.key" (ngModelChange)="x.key = $event; touched()"></td>
+                  <td><input type="text" aria-label="Field" placeholder="connectorAttributes.password" [disabled]="!canEdit()" [ngModel]="x.field" (ngModelChange)="x.field = $event; touched()"></td>
+                  <td><input type="text" aria-label="Tenant" placeholder="Production" [disabled]="!canEdit()" [ngModel]="x.tenant" (ngModelChange)="x.tenant = $event; touched()"></td>
+                  <td><input type="text" class="pa-code" aria-label="Environment variable" placeholder="ACME_AD_PASSWORD" [disabled]="!canEdit()" [ngModel]="x.env" (ngModelChange)="x.env = $event; touched()"></td>
+                  <td><button mat-icon-button type="button" aria-label="Remove" [disabled]="!canEdit()" (click)="remove(d.extras.secret_env, i)"><mat-icon>close</mat-icon></button></td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pa-muted">None. New secrets are typed on the deploy screen or entered in SailPoint.</td></tr>
+              }
+            </tbody>
+          </table>
+
+          <div class="pa-card">
+            <div class="pa-card-head"><strong>Secret safety check</strong></div>
+            <span class="pa-hint">Makes a short-lived copy of one source on the sandbox with made-up secrets, tries a partial update and an import the way this app sends them, reads the copy back after each, and deletes it. A connector type that passes may use SailPoint's import; every other source is written with partial updates only. Needs "Secret safety check" under Features. Admins only.</span>
+            <table class="pa-table">
+              <thead><tr><th scope="col">Connector type</th><th scope="col">Result</th><th scope="col">Checked with</th><th scope="col">When</th></tr></thead>
+              <tbody>
+                @for (r of safetyRows(); track r.type) {
+                  <tr><th scope="row">{{ r.type }}</th>
+                    <td><span class="pa-pill" [class.pa-pill-ok]="r.result.status === 'checked'" [class.pa-pill-bad]="r.result.status === 'failed'">{{ r.result.status === 'checked' ? 'Checked' : r.result.status === 'failed' ? 'Failed' : 'Not checked' }}</span>
+                      <span class="pa-sub">{{ r.result.detail }}</span></td>
+                    <td>{{ r.result.source }} <span class="pa-muted">on {{ r.tenant }}</span></td><td>{{ r.result.at | date: 'short' }}</td></tr>
+                } @empty {
+                  <tr><td colspan="4" class="pa-muted">No connector type checked yet: every source is written with partial updates only.</td></tr>
+                }
+              </tbody>
+            </table>
+            <div class="pa-inline">
+              <label for="pa-safety-src" class="pa-visually-hidden">Sandbox source to check</label>
+              <input id="pa-safety-src" type="text" placeholder="Name of a source on the sandbox" [ngModel]="safetySource()" (ngModelChange)="safetySource.set($event)">
+              <button mat-stroked-button type="button" (click)="runSafety()" [disabled]="safetyBusy() || !safetySource().trim() || !d.extras.features['safety_check']">Run the check</button>
+            </div>
+            @if (safetyStep()) { <p class="pa-small" role="status">{{ safetyStep() }}</p> }
+          </div>
+        </section>
+
+        <!-- Git -->
+        <section class="pa-panel" id="pa-s-git" aria-labelledby="pa-h-git">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-git">Git</h2></div>
+          <p class="pa-panel-note">Where Export to Git writes files. Values per tenant are saved as placeholders, and secrets are never written. Needs "Export to Git" under Features.</p>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide"><label for="pa-git-folder">Folder<span class="pa-hint">A folder on the computer that runs the app, inside a Git working copy if you push.</span></label>
+              <input id="pa-git-folder" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.folder" (ngModelChange)="d.extras.git.folder = $event; touched()"></div>
+            <div class="pa-row pa-row-wide"><span class="pa-label">Push to the repository<span class="pa-hint">Pushes to the folder's own remote, which is shown on the export screen for you to confirm. Never to the default branch.</span></span>
+              <label class="pa-switch"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.push" (ngModelChange)="d.extras.git.push = $event; touched()"> Push after exporting</label></div>
+            @if (d.extras.git.push) {
+              <div class="pa-row pa-row-wide"><label for="pa-git-branch">New branch<span class="pa-hint">{{ '{' }}date{{ '}' }} and {{ '{' }}ticket{{ '}' }} are filled in.</span></label>
+                <input id="pa-git-branch" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.branch" (ngModelChange)="d.extras.git.branch = $event; touched()"></div>
+              <div class="pa-row pa-row-wide"><span class="pa-label">Pull request<span class="pa-hint">GitLab opens a merge request with the push. On GitHub the GitHub command line opens one if it is installed; otherwise you get the link to open it.</span></span>
+                <label class="pa-switch"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.pull_request" (ngModelChange)="d.extras.git.pull_request = $event; touched()"> Open one for review</label></div>
+              <div class="pa-row pa-row-wide"><span class="pa-label">Signing in to Git<span class="pa-hint">Uses the Git sign-in of the computer that runs the app. The app holds no Git token.</span></span><span class="pa-muted">The server's Git sign-in</span></div>
+            }
+          </div>
+        </section>
+
+        <!-- Notifications -->
+        <section class="pa-panel" id="pa-s-notify" aria-labelledby="pa-h-notify">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-notify">Notifications</h2></div>
+          <p class="pa-panel-note">Sent by email, Teams, Slack or your webhook, whichever are set up under Connections.</p>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Send a message when</span>
+              <span class="pa-events">
+                @for (ev of eventLabels; track ev.id) {
+                  <label class="pa-check-line"><input type="checkbox" [ngModel]="hasEvent(ev.id)" (ngModelChange)="toggleEvent(ev.id, $event)"> {{ ev.label }}</label>
+                }
+              </span>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="n-to">Email these addresses<span class="pa-hint">Separated by commas.</span></label>
+              <input id="n-to" type="text" [ngModel]="listText(d.notifications.email.to)" (ngModelChange)="d.notifications.email.to = textList($event); touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Also email everyone who can approve</span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.notifications.email.approver_group" (ngModelChange)="touched()"> On</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Change tickets -->
+        <section class="pa-panel" id="pa-s-tickets" aria-labelledby="pa-h-tickets">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-tickets">Change tickets</h2></div>
+          <p class="pa-panel-note">Connect ServiceNow or Jira under Connections.</p>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <label for="t-sys">Ticket system</label>
+              <select id="t-sys" [(ngModel)]="d.ticket.system" (ngModelChange)="touched()">
+                <option value="none">None (ticket number recorded only)</option><option value="servicenow">ServiceNow</option><option value="jira">Jira</option>
+              </select>
+            </div>
+            @if (d.ticket.system !== 'none') {
+              <div class="pa-row pa-row-wide">
+                <span class="pa-label">The ticket must be approved before deploying</span>
+                <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.ticket.require_approved" (ngModelChange)="touched()"> On</label>
+              </div>
+              <div class="pa-row pa-row-wide">
+                <label for="t-vals">States that count as approved<span class="pa-hint">Separated by commas. Empty: the system's usual approved states.</span></label>
+                <input id="t-vals" type="text" [ngModel]="listText(d.ticket.approved_values)" (ngModelChange)="d.ticket.approved_values = textList($event); touched()">
+              </div>
+              <div class="pa-row pa-row-wide">
+                <span class="pa-label">Post updates to the ticket<span class="pa-hint">Planned, approved, deployed, verified, rolled back.</span></span>
+                <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.ticket.post_updates" (ngModelChange)="touched()"> On</label>
+              </div>
+            }
+          </div>
+        </section>
+
+        <!-- Evidence -->
+        <section class="pa-panel" id="pa-s-evidence" aria-labelledby="pa-h-evidence">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-evidence">Evidence</h2></div>
+          <p class="pa-panel-note">Each deployment's plan, approvals, deploy and verification are kept in the app. You can also copy them somewhere your auditors can reach. Passwords and keys stay in the server's settings, never here.</p>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <label for="e-folder">Folder<span class="pa-hint">A network share or a synced SharePoint/OneDrive folder.</span></label>
+              <input id="e-folder" type="text" [(ngModel)]="d.evidence.folder" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Azure Blob Storage<span class="pa-hint">Uses the container address set on the server (EVIDENCE_AZURE_SAS_URL).</span></span>
+              <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.evidence.azure_blob" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">Amazon S3<span class="pa-hint">Credentials come from the server's AWS settings.</span></span>
+              <span class="pa-stack">
+                <input type="text" placeholder="Bucket" aria-label="S3 bucket" [(ngModel)]="s3().bucket" (ngModelChange)="touched()">
+                <input type="text" placeholder="Folder in the bucket" aria-label="S3 prefix" [(ngModel)]="s3().prefix" (ngModelChange)="touched()">
+                <input type="text" placeholder="Region" aria-label="S3 region" [(ngModel)]="s3().region" (ngModelChange)="touched()">
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Schedules -->
+        <section class="pa-panel" id="pa-s-schedules" aria-labelledby="pa-h-schedules">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-schedules">Drift and daily summary</h2></div>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <label for="s-drift">Check for changes made outside the app every<span class="pa-hint">0 = only when someone presses "Check now".</span></label>
+              <span class="pa-inline"><input id="s-drift" type="number" min="0" max="168" [(ngModel)]="d.drift.every_hours" (ngModelChange)="touched()"> hours</span>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="s-at">Daily summary for approvers and deployers<span class="pa-hint">What's waiting for them. Empty = off.</span></label>
+              <span class="pa-inline">
+                <input id="s-at" type="time" [(ngModel)]="d.digest.at" (ngModelChange)="touched()">
+                <input type="text" placeholder="Time zone, e.g. America/New_York" aria-label="Summary time zone" [(ngModel)]="d.digest.time_zone" (ngModelChange)="touched()">
+              </span>
+            </div>
+            @if (d.digest.at) {
+              <div class="pa-row pa-row-wide">
+                <span class="pa-label">Send on<span class="pa-hint">None ticked = Monday to Friday.</span></span>
+                <span class="pa-days">
+                  @for (n of dayNames; track $index; let di = $index) {
+                    <label class="pa-day"><input type="checkbox" [ngModel]="hasDay(d.digest.days, di + 1)" (ngModelChange)="toggleDay(d.digest, di + 1, $event)"> {{ n }}</label>
+                  }
+                </span>
+              </div>
+              <div class="pa-row pa-row-wide">
+                <span class="pa-label">Send even when nothing is waiting</span>
+                <label class="pa-switch"><input type="checkbox" [(ngModel)]="d.digest.send_when_empty" (ngModelChange)="touched()"> On</label>
+              </div>
+            }
+          </div>
+        </section>
+
+        <!-- Limits and links -->
+        <section class="pa-panel" id="pa-s-limits" aria-labelledby="pa-h-limits">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-limits">Limits and links</h2></div>
+          <div class="pa-rows">
+            <div class="pa-row pa-row-wide">
+              <label for="l-blocked">Object types that may never be deployed<span class="pa-hint">e.g. SOURCE. Separated by commas.</span></label>
+              <input id="l-blocked" type="text" [ngModel]="listText(d.limits.blocked_types)" (ngModelChange)="d.limits.blocked_types = textList($event); touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-max">Most objects in one deployment</label>
+              <input id="l-max" type="number" min="1" max="5000" [(ngModel)]="d.limits.max_objects" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-searches">Most searches in one plan<span class="pa-hint">For counting who gains or loses access, and for checking owners and entitlements in the target. SailPoint limits searches per tenant; past this number a plan lists what it didn't count. Changed objects are counted first.</span></label>
+              <input id="l-searches" type="number" min="10" max="2000" [(ngModel)]="d.limits.max_searches_per_plan" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-keep-plans">Earlier plans kept in full<span class="pa-hint">Each time a deployment is planned again, the plan before it is kept with its copies of both tenants, which take the most disk space. Plans older than this number keep their plan, approvals and report, and lose those copies. The current plan and its rollback point are never touched.</span></label>
+              <input id="l-keep-plans" type="number" min="1" max="50" [(ngModel)]="d.limits.keep_earlier_plans" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <span class="pa-label">SailPoint's rate limits per tenant<span class="pa-hint">Shared by everyone writing to the same tenant, including people using Configuration Hub directly. The app spaces its own calls to stay inside them. Change these only if SailPoint changes its limits.</span></span>
+              <div class="pa-rate-limits">
+                @for (r of rateRows; track r.key) {
+                  <div class="pa-rate">
+                    <span>{{ r.label }}</span>
+                    <input type="number" min="1" max="1000" [attr.aria-label]="r.label + ': calls'" [(ngModel)]="d.limits.rate_limits[r.key].per" (ngModelChange)="touched()">
+                    <span>per</span>
+                    <input type="number" min="1" max="1440" [attr.aria-label]="r.label + ': minutes'" [(ngModel)]="d.limits.rate_limits[r.key].minutes" (ngModelChange)="touched()">
+                    <span>minutes</span>
+                  </div>
+                }
+              </div>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-resume">Start again by itself after a wait<span class="pa-hint">When a deploy, rollback or delete has to wait for one of these limits, it starts again at the time shown, as long as the app is open. Off: someone starts it again.</span></label>
+              <label class="pa-switch"><input id="l-resume" type="checkbox" [ngModel]="d.limits.resume_after_wait !== false" (ngModelChange)="d.limits.resume_after_wait = $event; touched()"> On</label>
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-proxy">Proxy to reach SailPoint<span class="pa-hint">Leave empty for a direct connection. No user name or password here.</span></label>
+              <input id="l-proxy" type="text" placeholder="http://proxy.acme.com:8080" [(ngModel)]="d.limits.network.proxy" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-noproxy">Addresses that skip the proxy<span class="pa-hint">Separated by commas.</span></label>
+              <input id="l-noproxy" type="text" placeholder="localhost,.acme.internal" [(ngModel)]="d.limits.network.no_proxy" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-ca">Extra trusted certificate<span class="pa-hint">A PEM file on the computer running the app, for a network that inspects HTTPS traffic.</span></label>
+              <input id="l-ca" type="text" placeholder="C:\certs\acme-root.pem" [(ngModel)]="d.limits.network.ca_file" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-url">Address people open the app at<span class="pa-hint">For links in notifications. Leave it empty to use the server's own address. A localhost address only works on one computer, so no browser link is sent for it.</span></label>
+              <input id="l-url" type="text" placeholder="https://deployments.acme.com" [(ngModel)]="d.app_url" (ngModelChange)="touched()">
+            </div>
+            <div class="pa-row pa-row-wide">
+              <label for="l-can">Test identities for every deployment<span class="pa-hint">Identity IDs, separated by commas. Authors can add more.</span></label>
+              <input id="l-can" type="text" [ngModel]="listText(d.default_canaries)" (ngModelChange)="d.default_canaries = textList($event); touched()">
+            </div>
+          </div>
+        </section>
+      </fieldset>
+
+        <!-- SailPoint platform: learned from SailPoint's answers, changed here with its own buttons -->
+        <section class="pa-panel" id="pa-s-platform" aria-labelledby="pa-h-platform">
+          <div class="pa-panel-head"><h2 tabindex="-1" id="pa-h-platform">SailPoint platform</h2></div>
+          <div class="pa-platform">
+          <p class="pa-panel-note pa-flush">What the app has learned from SailPoint's answers on each tenant: features switched off, allowances it slowed down to, and other notices.
+            Everyone sharing the deployments folder sees the same. @if (platform(); as pv) { Rules version {{ pv.rulesVersion }}. }</p>
+          @if (platformNote(); as n) { <p [class.pa-error]="!n.ok" [class.pa-small]="n.ok" role="status">{{ n.text }}</p> }
+          @if (platform(); as pv) {
+            @if (!pv.tenants.length) {
+              <div class="pa-note"><mat-icon>check_circle</mat-icon><span>Nothing noted yet.</span></div>
+            }
+            @for (t of pv.tenants; track t.tenant) {
+              <h3>{{ t.tenant }}</h3>
+              @if (t.editedOutside) {
+                <div class="pa-check"><mat-icon class="pa-bad">gpp_maybe</mat-icon><span>This tenant's notes were changed outside the app; the last state the app saved is used.</span></div>
+              }
+              @for (f of t.features; track f.feature) {
+                <div class="pa-check"><mat-icon [class.pa-bad]="f.status === 'off'" [class.pa-ok]="f.status === 'fixed'">{{ f.status === 'off' ? 'block' : 'check_circle' }}</mat-icon>
+                  <span>@if (f.status === 'fixed') { <strong>Marked fixed by {{ f.fixedBy }}.</strong> } {{ f.plain }} <span class="pa-sub">Seen {{ f.count }} time{{ f.count === 1 ? '' : 's' }}, last {{ f.lastSeen.slice(0, 10) }}. {{ f.next }}</span>
+                    @if (pv.canChange && f.status === 'off') {
+                      <button mat-stroked-button type="button" [disabled]="platformBusy()" (click)="changePlatform({ tenant: t.tenant, action: 'mark-fixed', feature: f.feature }, 'Marked fixed. Plans no longer block on it.')">Mark fixed</button>
+                    }
+                  </span></div>
+              }
+              @for (l of t.limits; track l.call) {
+                <div class="pa-check"><mat-icon class="pa-warn">speed</mat-icon>
+                  <span><strong>{{ l.call }}</strong>: @if (l.published) { SailPoint publishes {{ l.published }}; } @else { no published limit, learned from refusals; } the app keeps to {{ l.keptTo }}
+                    @if (l.lasting) { until an admin restores it } (refused on {{ l.refusalDays.join(', ') }}).
+                    @if (pv.canChange) {
+                      <button mat-stroked-button type="button" [disabled]="platformBusy()" (click)="changePlatform({ tenant: t.tenant, action: 'restore-limit', call: l.call }, 'Allowance restored.')">Restore allowance</button>
+                    }
+                  </span></div>
+              }
+              @for (n of t.notices; track n.id) {
+                <div class="pa-check"><mat-icon class="pa-warn">info</mat-icon>
+                  <span>{{ n.plain }} <span class="pa-sub">{{ n.next }} Seen {{ n.count }} time{{ n.count === 1 ? '' : 's' }}, last {{ n.lastSeen.slice(0, 10) }}.</span>
+                    @if (pv.canChange) {
+                      <button mat-button type="button" [disabled]="platformBusy()" (click)="changePlatform({ tenant: t.tenant, action: 'dismiss', notice: n.id }, 'Dismissed.')">Dismiss</button>
+                    }
+                  </span></div>
+              }
+            }
+          } @else {
+            <p class="pa-small">Couldn't load what was noted about the tenants.</p>
+          }
+        </div>
+        </section>
+      </div>
+    </div>
+
+    @if (canEdit()) {
+      <!-- Floats over the page only while there is something to save; otherwise it sits at the end and hides nothing. -->
+      <div class="pa-savebar" [class.pa-savebar-quiet]="!dirty() && !problems().length && !saving()" role="region" aria-label="Save settings">
+        @if (problems().length) {
+          <div class="pa-problems" role="alert">
+            <strong>Not saved. Please fix:</strong>
+            <ul>@for (p of problems(); track $index) { <li>{{ p }}</li> }</ul>
+          </div>
+        }
+        <span class="pa-save-state" aria-live="polite">{{ savedNote() || (dirty() ? 'You have unsaved changes.' : 'No unsaved changes.') }}</span>
+        <button mat-button type="button" [disabled]="!dirty() || saving()" (click)="discard()">Discard</button>
+        <button mat-flat-button color="primary" type="button" [disabled]="!dirty() || saving()" (click)="save()">
+          @if (saving()) { Saving... } @else { Save settings }
+        </button>
+      </div>
+    }
+  }
+</main>

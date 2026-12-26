@@ -1,0 +1,96 @@
+<main class="pa-page">
+  <nav class="pa-crumbs" aria-label="Breadcrumb"><a routerLink="/deployments">Deployments</a> / Export to Git</nav>
+  <header class="pa-header">
+    <div class="pa-heading">
+      <h1>Export to Git</h1>
+      <p>Save a tenant's configuration as files. Values per tenant become placeholders, so the same files deploy to every tenant.</p>
+    </div>
+    <div class="pa-header-actions">
+      <a mat-stroked-button routerLink="/deployment-settings" fragment="git"><mat-icon>settings</mat-icon> Git settings</a>
+    </div>
+  </header>
+
+  @if (caps() && !enabled()) {
+    <div class="pa-note"><mat-icon>info</mat-icon><span>Export to Git is off. An admin switches it on under Settings, Features, and sets the folder under Settings, Git.</span></div>
+  }
+
+  <div class="pa-export">
+    <section class="pa-panel pa-form" aria-labelledby="pa-x-what">
+      <h2 id="pa-x-what" class="pa-section-title">What to export</h2>
+      <fieldset class="pa-field pa-plain">
+        <legend>From</legend>
+        <label class="pa-check-line"><input type="radio" name="side" [checked]="side() === 'source'" (change)="side.set('source')"> {{ caps()?.tenants?.source || 'The sandbox' }}</label>
+        <label class="pa-check-line"><input type="radio" name="side" [checked]="side() === 'target'" (change)="side.set('target')"> {{ caps()?.tenants?.target || 'The target' }}</label>
+      </fieldset>
+      <fieldset class="pa-field pa-plain">
+        <legend>Objects</legend>
+        <label class="pa-check-line"><input type="radio" name="which" [checked]="which() === 'changed'" [disabled]="!changedKeys().length" (change)="which.set('changed')">
+          Different in the last comparison ({{ changedKeys().length }})</label>
+        <label class="pa-check-line"><input type="radio" name="which" [checked]="which() === 'all'" (change)="which.set('all')"> Everything</label>
+      </fieldset>
+      <div class="pa-actions">
+        <button mat-flat-button color="primary" type="button" (click)="makePreview()" [disabled]="busy() || !enabled()">Prepare the files</button>
+      </div>
+      <p class="pa-small pa-muted">Nothing is written to the Git folder until you save. Secrets are never written. Ids, dates and other values SailPoint sets itself are left out, so files only change when the configuration does.</p>
+      @if (error()) { <p class="pa-error" role="alert">{{ error() }}</p> }
+      @if (result(); as r) {
+        <div class="pa-note"><mat-icon>check_circle</mat-icon>
+          <span>Saved {{ r.saved }} file{{ r.saved === 1 ? '' : 's' }}.
+            @if (r.pushed) { Pushed to branch <code>{{ r.branch }}</code>. }
+            @if (r.pullRequest?.url) { <a [href]="r.pullRequest!.url" target="_blank" rel="noopener">Open the pull request</a> }
+            @else if (r.pullRequest?.how === 'gitlab') { GitLab opened a merge request with the push. }</span></div>
+      }
+    </section>
+
+    <section class="pa-panel" aria-labelledby="pa-x-preview">
+      <div class="pa-panel-head"><h2 id="pa-x-preview">Files</h2></div>
+      @if (preview(); as p) {
+        <div class="pa-where">
+          <div><span class="pa-label">Folder</span><code>{{ p.folder }}</code></div>
+          <div><span class="pa-label">Remote</span><code>{{ p.remote || '(none)' }}</code></div>
+          <div><span class="pa-label">Default branch</span><code>{{ p.defaultBranch || '(unknown)' }}</code></div>
+        </div>
+        @if (blocking().length) {
+          <div class="pa-note pa-note-bad"><mat-icon>block</mat-icon><span>{{ blocking().length }} file{{ blocking().length === 1 ? ' still holds' : 's still hold' }} sandbox values, so nothing can be saved. Add them to Values per tenant, or fix their path.</span></div>
+          <ul class="pa-list">@for (f of blocking(); track $index) { <li><code>{{ f.file }}</code> {{ f.path }}: {{ f.text }}</li> }</ul>
+        }
+        @if (blanked().length) {
+          <p class="pa-small">{{ blanked().length }} secret field{{ blanked().length === 1 ? ' was' : 's were' }} found and left empty in the files.</p>
+        }
+        <div class="pa-files" role="tablist" aria-label="Files">
+          @for (f of p.files; track f.path; let i = $index) {
+            <button type="button" role="tab" [class.on]="shown() === i" [attr.aria-selected]="shown() === i" (click)="shown.set(i)">{{ f.path }}</button>
+          }
+        </div>
+        @if (file(); as f) {
+          @if (f.replaced.length) {
+            <div class="pa-scroll">
+              <table class="pa-table pa-table-fixed">
+                <thead><tr><th scope="col" style="width: 30%">Placeholder</th><th scope="col" style="width: 30%">Where</th><th scope="col" style="width: 40%">Value replaced</th></tr></thead>
+                <tbody>@for (r of f.replaced; track $index) { <tr><td><code>%%{{ r.name }}%%</code></td><td>{{ r.path }}</td><td>{{ r.value }}</td></tr> }</tbody>
+              </table>
+            </div>
+          } @else { <p class="pa-empty">No values replaced in this file.</p> }
+        }
+        @if (!blocking().length) {
+          <div class="pa-form">
+            @if (p.push && p.isRepo && p.remote) {
+              <label class="pa-field">New branch
+                <input type="text" [ngModel]="branch()" (ngModelChange)="branch.set($event)">
+              </label>
+              <label class="pa-check-line"><input type="checkbox" [checked]="remoteConfirmed()" (change)="remoteConfirmed.set(!remoteConfirmed())">
+                Push to <code>{{ p.remote }}</code></label>
+            }
+            <div class="pa-actions">
+              <button mat-flat-button color="primary" type="button" (click)="save()" [disabled]="busy() || (p.push && p.isRepo && !!p.remote && !remoteConfirmed())">
+                Save {{ p.files.length }} file{{ p.files.length === 1 ? '' : 's' }}{{ p.push && p.isRepo && p.remote ? ' and push' : '' }}</button>
+            </div>
+            <p class="pa-small pa-muted">Never pushed to {{ p.defaultBranch || 'the default branch' }}. The push uses your own Git sign-in.</p>
+          </div>
+        }
+      } @else {
+        <p class="pa-empty">Prepare the files to see what will be written.</p>
+      }
+    </section>
+  </div>
+</main>

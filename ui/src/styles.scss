@@ -1,0 +1,50 @@
+@use '@angular/material' as mat;
+@import 'material-icons/iconfont/filled.css';
+
+// Every colour of the screens, once for light and once for dark.
+:root {
+  color-scheme: light;
+  --pa-page: #f5f6f8;
+  --pa-ink: #121826; --pa-muted: #4b5565; --pa-line: #e4e7ec; --pa-field-line: #c5ccd8;
+  --pa-surface: #ffffff; --pa-raised: #fafbfc; --pa-ground: #f5f6f8; --pa-tint: #f3f6fe; --pa-code: #f1f3f6;
+  --pa-accent: #1f4fd1;
+  --pa-ok: #1a7f4b; --pa-ok-soft: #e3f6ea; --pa-ok-text: #17663a;
+  --pa-warn: #9a5b00; --pa-warn-soft: #fff4dc; --pa-warn-soft-text: #7a4a00;
+  --pa-bad: #b42318; --pa-bad-soft: #fdecea; --pa-bad-soft-text: #8a1c12; --pa-bad-line: #f0c2bd;
+  --pa-info-soft: #e8eefc; --pa-info-text: #163c9e; --pa-info-line: #9fb6ee; --pa-off-soft: #eef0f3;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --pa-page: #10141c;
+  --pa-ink: #e8ebf1; --pa-muted: #a7b0c0; --pa-line: #2e3646; --pa-field-line: #465066;
+  --pa-surface: #181d28; --pa-raised: #1d2330; --pa-ground: #222938; --pa-tint: #1f2a45; --pa-code: #262e3e;
+  --pa-accent: #8fb0ff;
+  --pa-ok: #5fd195; --pa-ok-soft: #163526; --pa-ok-text: #8be3b3;
+  --pa-warn: #f0b45a; --pa-warn-soft: #3a2c12; --pa-warn-soft-text: #f5cd8c;
+  --pa-bad: #ff8f85; --pa-bad-soft: #42201d; --pa-bad-soft-text: #ffb9b2; --pa-bad-line: #6e332d;
+  --pa-info-soft: #1f2d52; --pa-info-text: #b6caff; --pa-info-line: #4565b5; --pa-off-soft: #2a3141;
+}
+
+html {
+  @include mat.theme((
+    color: (primary: mat.$blue-palette, theme-type: color-scheme),
+    typography: (plain-family: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', brand-family: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'),
+    density: 0,
+  ));
+  --mat-sys-primary: var(--pa-accent);
+  --mat-sys-on-primary: #ffffff;
+  --mat-sys-outline: var(--pa-field-line);
+  --mat-sys-corner-full: 10px;
+}
+:root[data-theme='dark'] { --mat-sys-on-primary: #0c1a3d; }
+
+body {
+  margin: 0; min-height: 100vh; background: var(--pa-page); color: var(--pa-ink);
+  font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+a { color: var(--pa-accent); }
+:focus-visible { outline: 2px solid var(--pa-accent); outline-offset: 2px; }
+input, select, textarea { color: var(--pa-ink); background-color: var(--pa-surface); }
+input::placeholder, textarea::placeholder { color: var(--pa-muted); opacity: .8; }
+mat-icon.mat-icon-inline { vertical-align: middle; }
+mat-icon.mat-icon { flex: none; }

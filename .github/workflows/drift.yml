@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "20", cache: npm }
+        with: { node-version: "22", cache: npm }
       - run: npm ci && npm run build
       - run: npx iscdm export --prefix ISC_SRC --normalized --out snap/sandbox.json
       - run: npx iscdm export --prefix ISC_DST --normalized --out snap/production.json

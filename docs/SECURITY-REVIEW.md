@@ -5,14 +5,15 @@ tenants and to services you configure. There is no vendor-hosted service, no tel
 phone-home. This document covers what a security team needs to approve it: components, data flows,
 credentials and permissions, stored data, controls, threats and supply chain.
 
-Version covered: 1.0.0. Runtime: Node.js 20. License: MIT.
+Version covered: 1.2.0. Runtime: Node.js 22. License: MIT.
 
 ## Components
 
 | Component | What it is | Where it runs |
 |---|---|---|
 | Engine | TypeScript library and command line (`iscdm`): export, plan, approve, deploy, verify, rollback, reports | Your server, container or CI runner |
-| App screens | Pages added to SailPoint's open-source UI Development Kit (web mode) through `app/uidk-deployments.patch` | Your server or container, behind your network controls |
+| Web server | Our own, on Node.js without a web framework (`server/`): sign-in, sessions, static files, and the way in to the engine | Your server or container, behind your network controls |
+| App screens | An Angular app (`ui/`) that the web server serves as static files. It loads nothing from other sites | The browser |
 | CI templates | GitHub Actions, GitLab, Azure DevOps and Jenkins pipelines that call the command line | Your CI |
 
 ## Data flows
@@ -21,8 +22,8 @@ Version covered: 1.0.0. Runtime: Node.js 20. License: MIT.
 |---|---|---|---|
 | Engine | Sandbox tenant API | SP-Config export (read only) | Compare, plan |
 | Engine | Target tenant API | SP-Config export and import, search, sources, identity preview and processing, SoD prediction, Configuration Hub (optional route), governance groups | Plan, deploy, verify, rollback, drift checks |
-| Browser | App (kit server) | Signed-in user's actions; the kit's session cookie and CSRF token | Using the screens |
-| Kit server | Target tenant OAuth | The user's sign-in (authorization code flow, the kit's own implementation) | Sign-in |
+| Browser | Web server | Signed-in user's actions, a session cookie and a CSRF token | Using the screens |
+| Web server | The sign-in tenant's OAuth | The user's sign-in (authorization code flow) and its renewal | Sign-in, and when a token is due |
 | Engine | SMTP, Slack, Teams, webhook (each optional) | Deployment title, ticket, target tenant name, summary lines, link to the app | Events the policy lists |
 | Engine | ServiceNow or Jira (optional) | Ticket number lookup and a work note or comment with the outcome | Plan, deploy |
 | Engine | Evidence storage (optional): folder, Azure Blob (SAS), S3 | The deployment's records and SHA-256 manifest | After verify, rollback, re-checks, on request |
@@ -37,8 +38,12 @@ bodies can be signed (HMAC-SHA256 in `X-ISCDM-Signature`).
   secrets). They are never written to run folders, reports, logs or notifications.
 - **The sandbox client only needs read access.** Use a separate client per tenant; never reuse the
   production client elsewhere.
-- **User sign-in** uses the UI Development Kit's OAuth client and session handling (`JWT_SECRET`,
-  `SESSION_SECRET` must be set to long random values).
+- **User sign-in** uses an OAuth client of its own (`CLIENT_ID`, `CLIENT_SECRET`), read from the environment. Each
+  sign-in carries a random `state` that works once, for ten minutes, only in the browser that started it. SailPoint's tokens
+  stay in the server's memory: they are never written to disk, logged or sent to the browser, which holds only a
+  random session number in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` and bound to the host on https).
+- **Sessions** end after 8 hours without use, after 24 hours in any case, on sign out, on a restart, and when
+  SailPoint refuses to renew the sign-in. Rights are read again from each renewed token.
 - **Optional integrations** read their secrets from environment variables (`SMTP_PASSWORD`, `SN_PASSWORD` or
   `SN_TOKEN`, `JIRA_TOKEN` or `JIRA_PAT`, `WEBHOOK_SECRET`, `EVIDENCE_AZURE_SAS_URL`, `AWS_*`).
 - The app never asks users for passwords; it signs them in through SailPoint.
@@ -84,8 +89,12 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 - **Rollback point:** a snapshot of everything a deployment changes is taken before deploying.
 - **Audit:** every step is written to an append-only audit log per deployment. Evidence copies with a
   SHA-256 manifest make later edits to exported records detectable.
-- **Web protections:** the app's routes use the kit's CSRF protection and rate limiting. Unexpected engine
-  errors return a generic message; details stay in the server log.
+- **Web protections:** every request that changes something needs a CSRF token bound to the session. Sign-in and all
+  other requests are rate limited. A strict content security policy lets the pages run only the app's own scripts and
+  keeps them out of frames; change reports are served so that they can run nothing. Unexpected errors return a
+  general message, and details stay in the server log.
+- **Without a sign-in client** the server shows made-up sample deployments, read-only. Connections in the environment
+  are dropped and saved ones are not read, so nothing of a real tenant is within reach.
 
 ## Threats and mitigations
 
@@ -96,24 +105,25 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 | Tampering with records after the fact | Evidence copies with SHA-256 manifest to your storage, ideally immutable; plan page flags changed records | Local files are tamper-evident only once exported |
 | Changes made outside the app go unnoticed | Drift checks per stage with alerts | Changes to an object between its deploy and the next drift check are taken into the baseline without an alert |
 | Spoofed or altered notifications | Messages carry text and one link to the app; optional HMAC signature on webhooks; you choose the endpoints | Endpoints are only as trustworthy as their configuration |
-| Cross-site request forgery or session theft | Kit CSRF tokens and session cookies; deploy behind your single sign-on proxy or VPN if exposed | The kit's session design applies |
+| Cross-site request forgery or session theft | CSRF token on every change; `HttpOnly`, `SameSite` cookie; new session number at each sign-in; `state` bound to the browser; put it behind HTTPS, and your VPN if exposed | Someone with control of a signed-in person's browser can act as them |
 | Vulnerable dependency | Release stops on any high or critical runtime vulnerability; SBOM per release; versions pinned in `package-lock.json` | New vulnerabilities after release: re-run `npm audit` |
 | Tampered download | `SHA256SUMS`, optional cosign or GPG signature, GitHub build-provenance attestation | Users must verify |
 
 ## Supply chain
 
-- **Runtime dependencies:** SailPoint's own TypeScript SDK (`sailpoint-api-client`) and `nodemailer`, plus
+- **Runtime dependencies:** SailPoint's own TypeScript SDK (`sailpoint-api-client`), `axios` and `nodemailer`, plus
   their dependencies (62 components in the SBOM). Everything else is development-only.
 - **Each release** (`npm run release`, or the `release` GitHub workflow on a version tag) runs every test,
   writes a CycloneDX SBOM, refuses to build with high or critical runtime vulnerabilities, and writes
   `SHA256SUMS`. It signs that file when a cosign or GPG key is set up. On GitHub it also publishes a signed
   build-provenance attestation (`gh attestation verify <file> --repo <owner>/<repo>`).
-- **The app screens** are a patch to a fixed commit of SailPoint's UI Development Kit (`app/UIDK_COMMIT`), so
-  the kit's code is the version SailPoint published at that commit plus the reviewed patch.
+- **The app screens** are built from `ui/` with the versions pinned in `ui/package-lock.json`. Their packages have a
+  bill of materials of their own (`sbom-ui.cdx.json`), and a release also stops on their high or critical vulnerabilities.
 
 ## Testing
 
-There are 42 automated tests, run against simulated SailPoint tenants. They cover export, compare, plan,
+There are 276 automated tests, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
+foreign states), sessions, the CSRF check, who may open the app, that tokens are in no answer, export, compare, plan,
 approvals and separation of duties, both deploy routes, verify, rollback (including deleting added objects),
 impact analysis, the optional checks, environment values, the deployment path, approvals by risk, windows and
 freezes, re-checks, evidence export with hash checks, dependencies, drift, digest and templates. The real-tenant
@@ -138,14 +148,14 @@ See `SECURITY.md`.
 - **At rest:** AES-256-GCM, one random 96-bit IV per value, in `connections.enc.json` (owner-only permissions where the OS supports them). Key: `ISCDM_SECRETS_KEY`, preferably from a secret manager. Without it, a key file `connections.key` is made beside the store with owner-only permissions; protect the data folder accordingly. A store that can't be decrypted with the current key is ignored, and nothing is exposed.
 - **In use:** values are placed in the server process's environment, where the app reads them. Child processes of the server could read them, and the server starts none apart from build tooling.
 - **Audit:** every change is appended to `settings-audit.jsonl` with who, when, which setting and set or removed. The value is never recorded.
-- **Not stored there:** the kit's own sign-in settings, which are needed before anyone can sign in, stay in `app/.env`.
+- **Not stored there:** the sign-in client's settings, which are needed before anyone can sign in, stay in `app/.env`.
 
-## Desktop app and shared folders
+## On one person's computer
 
-- **Sign-in:** the desktop app uses the person's own SailPoint sign-in from the UI Development Kit. Requests are refused until someone is signed in. Admin rights are worked out the same way as on the web (tenant admins from the sign-in token, plus `roles.admins`).
-- **No web server:** screens talk to the engine inside the app (Electron IPC), so no port is opened.
-- **Local mode:** data is kept in the app's own folder for that Windows user.
-- **Shared folder mode, what it protects against:** two people acting on the same deployment at once. Locks are files created exclusively, owned by computer and process, renewed every 30 seconds and released at the end. A lock left by a stopped program is taken over safely. Settings saves recheck the version under the lock.
-- **Shared folder mode, what it does not protect against:** a person with write access to the folder editing files directly. Approvals and evidence are only as trustworthy as the folder's permissions. Evidence packs keep their hash, so later edits are detectable. Restrict the share to the people who deploy; for strict separation of duties, use the web version on one server instead.
-- **Secrets in a shared folder:** connections entered on the Settings screen are encrypted. Without `ISCDM_SECRETS_KEY` set on each computer, the key file sits in the same folder, so anyone who can read the folder can decrypt them. Set `ISCDM_SECRETS_KEY` the same on each computer (from your secret manager) when using a shared folder.
-- **Synced folders are refused** (OneDrive, SharePoint, Dropbox, Google Drive, iCloud), because sync tools copy files and can merge or lose lock and record files.
+- The signed Windows edition and the start scripts run the same server, listening on `127.0.0.1` only, so no other
+  computer can reach it.
+- Data is kept in a folder under that person's profile. Someone who can edit the files there can change the app's own
+  rules and records; what they can change in a tenant is still decided by SailPoint. For separation of duties nobody can
+  go around, use the team server.
+- Folders kept in step by OneDrive, SharePoint, Dropbox, Google Drive or iCloud are unsuitable as the data folder:
+  sync tools copy files after the fact and can merge or lose lock and record files.

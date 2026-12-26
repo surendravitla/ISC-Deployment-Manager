@@ -6,13 +6,14 @@
 // a folder under your own profile, so a newer copy of this folder finds them again.
 'use strict';
 const { spawn } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
 const here = __dirname;
 const app = path.join(here, 'app');
+const server = path.join(app, 'dist', 'server', 'main.js');
 const settingsFile = path.join(here, 'settings.env');
 
 function stop(lines) {
@@ -32,33 +33,22 @@ function readEnvFile(file) {
   return out;
 }
 
-if (!fs.existsSync(path.join(app, 'dist', 'web-api.js'))) stop(['The app folder is missing. Unzip the whole zip and start again.']);
-if (!fs.existsSync(settingsFile)) {
-  fs.copyFileSync(path.join(here, 'settings.example.env'), settingsFile);
-  stop([
-    'First start: settings.env was created in this folder.',
-    'Open it in Notepad, fill in TENANT_URL, CLIENT_ID and CLIENT_SECRET (START-HERE.txt says where they come from),',
-    'save it, and start again.',
-  ]);
-}
+if (!fs.existsSync(server)) stop(['The app folder is missing. Unzip the whole zip and start again.']);
+if (!fs.existsSync(settingsFile)) fs.copyFileSync(path.join(here, 'settings.example.env'), settingsFile);
 
 const env = { ...readEnvFile(settingsFile), ...process.env };
-const missing = ['TENANT_URL', 'CLIENT_ID', 'CLIENT_SECRET'].filter((k) => !env[k]);
-if (missing.length) stop([`settings.env has no value for: ${missing.join(', ')}.`, 'Fill them in (START-HERE.txt says where they come from) and start again.']);
+const NEEDED = ['TENANT_URL', 'CLIENT_ID', 'CLIENT_SECRET'];
+const missing = NEEDED.filter((k) => !env[k]);
+if (missing.length && missing.length < NEEDED.length) {
+  stop([`settings.env has no value for: ${missing.join(', ')}.`, 'Fill them in (START-HERE.txt says where they come from) and start again.']);
+}
 
 const port = env.PORT || '3000';
 const address = `http://localhost:${port}`;
 const data = env.ISCDM_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'isc-deployment-manager-server');
 fs.mkdirSync(path.join(data, 'runs'), { recursive: true });
 
-// Session secrets: made once and kept with the data, as the container does.
-const secretsFile = path.join(data, '.app-secrets');
-if (!fs.existsSync(secretsFile)) {
-  fs.writeFileSync(secretsFile, `JWT_SECRET=${randomBytes(48).toString('base64')}\nSESSION_SECRET=${randomBytes(48).toString('base64')}\n`, { mode: 0o600 });
-}
-const secrets = readEnvFile(secretsFile);
-
-const child = spawn(process.execPath, [path.join(app, 'dist', 'web-api.js')], {
+const child = spawn(process.execPath, [server], {
   cwd: app,
   stdio: 'inherit',
   env: {
@@ -72,16 +62,28 @@ const child = spawn(process.execPath, [path.join(app, 'dist', 'web-api.js')], {
     ISCDM_DATA: data,
     ISCDM_RUNS: path.join(data, 'runs'),
     ISCDM_POLICY: path.join(data, 'policy.json'),
-    JWT_SECRET: env.JWT_SECRET || secrets.JWT_SECRET,
-    SESSION_SECRET: env.SESSION_SECRET || secrets.SESSION_SECRET,
   },
 });
 
 console.log(`ISC Deployment Manager is starting at ${address}`);
 console.log(`Deployments and settings are kept in ${data}`);
+if (missing.length) {
+  console.log('\nNo tenant is connected yet, so the app shows sample deployments to look around in.');
+  console.log('To use it for real: open settings.env in this folder with Notepad, fill in TENANT_URL, CLIENT_ID and');
+  console.log('CLIENT_SECRET (START-HERE.txt says where they come from), save it, close this window and start again.\n');
+}
 console.log('Keep this window open while you use it. Close it to stop.');
-setTimeout(() => {
-  if (process.platform === 'win32' && env.ISCDM_OPEN_BROWSER !== 'no') spawn('cmd', ['/c', 'start', '', address], { stdio: 'ignore', detached: true }).unref();
-}, 2500);
+// The browser opens as soon as the app answers (at most a minute from now).
+let tries = 0;
+const wait = setInterval(() => {
+  if (++tries > 120) return clearInterval(wait);
+  http.get(`http://127.0.0.1:${port}/api/config`, (r) => {
+    r.resume();
+    if (r.statusCode !== 200 || tries > 120) return;
+    tries = 1000;
+    clearInterval(wait);
+    if (process.platform === 'win32' && env.ISCDM_OPEN_BROWSER !== 'no') spawn('cmd', ['/c', 'start', '', address], { stdio: 'ignore', detached: true }).unref();
+  }).on('error', () => undefined);
+}, 500);
 child.on('exit', (code) => process.exit(code == null ? 1 : code));
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill());

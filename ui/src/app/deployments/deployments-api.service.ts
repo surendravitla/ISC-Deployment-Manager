@@ -1,0 +1,231 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { SessionService } from '../session.service';
+import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch } from './deployments.models';
+
+/** Talks to the deployment engine through the app's own server. */
+@Injectable({ providedIn: 'root' })
+export class DeploymentsApiService {
+  private readonly http = inject(HttpClient);
+  private readonly session = inject(SessionService);
+
+  list(): Promise<DeploymentSummary[]> {
+    return this.get<DeploymentSummary[]>('deployments');
+  }
+
+  capabilities(): Promise<Capabilities> {
+    return this.get<Capabilities>('deployments/capabilities');
+  }
+
+  detail(id: string): Promise<DeploymentDetail> {
+    return this.get<DeploymentDetail>(`deployments/${encodeURIComponent(id)}`);
+  }
+
+  scan(): Promise<ScanResult | null> {
+    return this.get<ScanResult | null>('deployments/scan');
+  }
+
+  startScan(): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/scan', {});
+  }
+
+  create(req: { ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments', req);
+  }
+
+  estimate(checks: Partial<Checks>, objects: number, canaries: number): Promise<Estimate> {
+    return this.post<Estimate>('deployments/estimate', { checks, objects, canaries });
+  }
+
+  deployToNextStage(id: string, canaries: string[]): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/next-stage`, { canaries });
+  }
+
+  dependencies(keys: string[]): Promise<DependencyResult> {
+    return this.post<DependencyResult>('deployments/dependencies', { keys });
+  }
+
+  drift(): Promise<DriftStage[]> {
+    return this.get<DriftStage[]>('deployments/drift');
+  }
+
+  checkDrift(stage: string): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/drift/check', { stage });
+  }
+
+  acceptDrift(stage: string): Promise<unknown> {
+    return this.post<unknown>('deployments/drift/accept', { stage });
+  }
+
+  digest(): Promise<Digest> {
+    return this.get<Digest>('deployments/digest');
+  }
+
+  templates(): Promise<Template[]> {
+    return this.get<Template[]>('deployments/templates');
+  }
+
+  saveTemplate(t: Partial<Template>): Promise<Template> {
+    return this.post<Template>('deployments/templates', t);
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    await this.send('DELETE', `deployments/templates/${encodeURIComponent(id)}`);
+  }
+
+  templateFrom(id: string, name: string): Promise<Template> {
+    return this.post<Template>(`deployments/${encodeURIComponent(id)}/template`, { name });
+  }
+
+  settings(): Promise<SettingsView> {
+    return this.get<SettingsView>('deployments/settings');
+  }
+
+  saveSettings(settings: Settings, version: string): Promise<SettingsView> {
+    return this.send<SettingsView>('PUT', 'deployments/settings', { settings, version });
+  }
+
+  platform(): Promise<PlatformView> {
+    return this.get<PlatformView>('deployments/platform');
+  }
+
+  changePlatform(change: { tenant: string; action: 'mark-fixed' | 'restore-limit' | 'dismiss'; feature?: string; call?: string; notice?: string }): Promise<PlatformView> {
+    return this.post<PlatformView>('deployments/platform', change);
+  }
+
+  saveConnections(changes: { key: string; value: string | null }[]): Promise<SettingsView> {
+    return this.send<SettingsView>('PUT', 'deployments/settings/connections', { changes });
+  }
+
+  testConnection(prefix: string): Promise<{ ok: boolean; message: string }> {
+    return this.post<{ ok: boolean; message: string }>('deployments/settings/connections/test', { prefix });
+  }
+
+  /** The evidence of one deployment as a .zip (base64), to save. */
+  evidenceZip(id: string): Promise<{ name: string; base64: string; files: number; manifestHash: string }> {
+    return this.get(`deployments/${encodeURIComponent(id)}/evidence-zip`);
+  }
+
+  /** A problem report with names, addresses and secrets taken out, as a .zip (base64). */
+  supportBundle(id?: string): Promise<{ name: string; base64: string }> {
+    return this.get(id ? `deployments/${encodeURIComponent(id)}/support-bundle` : 'deployments/support-bundle');
+  }
+
+  exportEvidence(id: string): Promise<EvidenceRecord> {
+    return this.post<EvidenceRecord>(`deployments/${encodeURIComponent(id)}/evidence`, {});
+  }
+
+  job(id: string): Promise<JobRecord> {
+    return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
+  }
+
+  /** deleteNames: for each planned delete, the object's name as the approver typed it. */
+  decide(id: string, decision: 'approve' | 'reject', comment: string, deleteNames: Record<string, string> = {}): Promise<DeploymentDetail> {
+    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, deleteNames });
+  }
+
+  /** Typed secrets go with this one request only; nothing here keeps them. */
+  deploy(id: string, inputs: DeployInputs = {}): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/deploy`, inputs);
+  }
+
+  /** Sends a connector file or custom connector package; returns its name, size and checksum. */
+  async attach(file: File): Promise<{ name: string; bytes: number; sha256: string }> {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return this.post('deployments/attachments', { name: file.name, content: btoa(bin) });
+  }
+
+  safety(): Promise<SafetyView> {
+    return this.get<SafetyView>('deployments/safety');
+  }
+
+  runSafetyCheck(source: string): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/safety-check', { source });
+  }
+
+  gitPreview(keys: string[], side: 'source' | 'target' = 'source'): Promise<GitPreview> {
+    return this.post<GitPreview>('deployments/git/preview', { keys, side });
+  }
+
+  findOwners(q: string, stage?: string): Promise<OwnerSearch> {
+    return this.post<OwnerSearch>('deployments/owners/find', { q, stage });
+  }
+
+  rememberedOwners(): Promise<Record<string, OwnerChoice[]>> {
+    return this.get<Record<string, OwnerChoice[]>>('deployments/owners/remembered');
+  }
+
+  forgetOwner(tenant: string, from: string): Promise<Record<string, OwnerChoice[]>> {
+    return this.post<Record<string, OwnerChoice[]>>('deployments/owners/forget', { tenant, from });
+  }
+
+  gitSave(id: string, confirmRemote: string, branch: string): Promise<GitResult> {
+    return this.post<GitResult>('deployments/git/save', { id, confirmRemote, branch });
+  }
+
+  /** Deploys what the deploy held back (a feature SailPoint had switched off), under the same approval. */
+  deployHeldBack(id: string): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/held-back`, {});
+  }
+
+  /** The author or an admin cancels a deployment that hasn't been deployed. */
+  withdraw(id: string, reason: string): Promise<DeploymentDetail> {
+    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/withdraw`, { reason });
+  }
+
+  rollback(id: string, reason: string, deleteAdded = false): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/rollback`, { reason, deleteAdded });
+  }
+
+  /** After a rollback: tries again to delete the objects this deployment added that are still there. */
+  retryCleanup(id: string): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/cleanup`, {});
+  }
+
+  /** The change report as HTML text (opened by the caller in a new tab or saved). */
+  report(id: string): Promise<string> {
+    return this.send<string>('GET', `deployments/${encodeURIComponent(id)}/report`, undefined, 'text');
+  }
+
+  /** Polls a background job until it finishes, reporting each step. */
+  async waitForJob(id: string, onStep: (job: JobRecord) => void, everyMs = 1500): Promise<JobRecord> {
+    for (;;) {
+      const j = await this.job(id);
+      onStep(j);
+      if (j.status !== 'running') return j;
+      await new Promise((r) => setTimeout(r, everyMs));
+    }
+  }
+
+  private get<T>(path: string): Promise<T> {
+    return this.send<T>('GET', path);
+  }
+
+  private post<T>(path: string, body: unknown): Promise<T> {
+    return this.send<T>('POST', path, body);
+  }
+
+  /**
+   * Every request goes through here. The browser sends the session cookie by itself; a request that changes
+   * something also carries the page's own token, which another site can't know.
+   */
+  private async send<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, responseType: 'json' | 'text' = 'json', again = true): Promise<T> {
+    const headers: Record<string, string> = method === 'GET' ? {} : { 'x-csrf-token': this.session.csrfToken() };
+    try {
+      return (await firstValueFrom(this.http.request(method, `/api/${path}`, { body, headers, responseType }))) as T;
+    } catch (e) {
+      const err = e as HttpErrorResponse;
+      let answer: { error?: unknown } | null = null;
+      try { answer = typeof err.error === 'string' ? JSON.parse(err.error) : err.error; } catch { /* not the app's own answer */ }
+      const said = typeof answer?.error === 'string' ? answer.error : '';
+      if (err.status === 401) this.session.ended.set(true);
+      // Signed in again in another tab: take the new token and send it once more, as long as it is the same person.
+      if (err.status === 403 && again && /\(csrf\)/.test(said) && (await this.session.sameStill())) return this.send<T>(method, path, body, responseType, false);
+      if (err.status === 0) throw new Error("The app's server can't be reached. Check the connection and try again.");
+      throw new Error(said || `Request failed (${err.status})`);
+    }
+  }
+}

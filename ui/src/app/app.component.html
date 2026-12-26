@@ -1,0 +1,27 @@
+<a class="skip" href="#main" (click)="$event.preventDefault(); main.focus()">Skip to the page</a>
+<header class="bar">
+  <a class="brand" routerLink="/" [attr.title]="me().version ? 'Version ' + me().version : null">
+    <img src="icon.svg" alt="" width="28" height="28"> ISC Deployment Manager
+  </a>
+  <span class="space"></span>
+  @if (me().signedIn) {
+    <span class="who" [attr.title]="'Signed in to ' + me().tenant"><mat-icon aria-hidden="true">account_circle</mat-icon><span class="name">{{ me().name }}</span></span>
+  }
+  <button mat-icon-button type="button" (click)="switchTheme()" [attr.aria-label]="dark() ? 'Use light colours' : 'Use dark colours'" [title]="dark() ? 'Light' : 'Dark'">
+    <mat-icon>{{ dark() ? 'light_mode' : 'dark_mode' }}</mat-icon>
+  </button>
+  @if (me().signedIn) { <button mat-button type="button" (click)="signOut()">Sign out</button> }
+</header>
+
+@if (session.unreachable()) {
+  <div class="notice bad" role="alert"><mat-icon>cloud_off</mat-icon><span>The app's server can't be reached.</span><button mat-button type="button" (click)="reload()">Try again</button></div>
+} @else if (session.ended() && !onSignIn()) {
+  <div class="notice bad" role="alert"><mat-icon>lock</mat-icon>
+    <span>You have been signed out. What is on this page has not been saved: copy anything you need first.</span>
+    <a mat-flat-button [href]="signInAgain()">Sign in again</a></div>
+} @else if (signOutProblem()) {
+  <div class="notice bad" role="alert"><mat-icon>error</mat-icon><span>Signing out did not go through. Try again.</span></div>
+} @else if (me().demo && !onSignIn()) {
+  <div class="notice" role="status"><mat-icon>science</mat-icon><span><strong>Sample deployments.</strong> No tenant is connected yet.</span><a routerLink="/sign-in">How to connect one</a></div>
+}
+<div #main id="main" tabindex="-1" class="main"><router-outlet /></div>

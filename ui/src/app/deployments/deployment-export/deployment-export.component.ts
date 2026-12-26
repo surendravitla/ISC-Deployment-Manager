@@ -1,0 +1,79 @@
+import { CommonModule } from '@angular/common';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { RouterModule } from '@angular/router';
+import { Capabilities, GitPreview, GitResult, ScanResult } from '../deployments.models';
+import { DeploymentsApiService } from '../deployments-api.service';
+
+/** Saves a tenant's configuration as files, with values per tenant as placeholders, and optionally pushes them. */
+@Component({
+  selector: 'app-deployment-export',
+  standalone: true,
+  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule],
+  templateUrl: './deployment-export.component.html',
+  styleUrl: './deployment-export.component.scss',
+})
+export class DeploymentExportComponent implements OnInit {
+  private readonly api = inject(DeploymentsApiService);
+
+  readonly caps = signal<Capabilities | null>(null);
+  readonly scan = signal<ScanResult | null>(null);
+  readonly side = signal<'source' | 'target'>('source');
+  readonly which = signal<'changed' | 'all'>('changed');
+  readonly busy = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly preview = signal<GitPreview | null>(null);
+  readonly shown = signal(0);
+  readonly file = computed(() => this.preview()?.files[this.shown()] ?? null);
+  readonly branch = signal('');
+  readonly remoteConfirmed = signal(false);
+  readonly result = signal<GitResult | null>(null);
+  readonly enabled = computed(() => !!this.caps()?.features?.['git_export']);
+  readonly changedKeys = computed(() => (this.scan()?.objects ?? []).filter((o) => o.status !== 'same').map((o) => o.key));
+  readonly blocking = computed(() => (this.preview()?.findings ?? []).filter((f) => f.kind === 'sandbox value'));
+  readonly blanked = computed(() => (this.preview()?.findings ?? []).filter((f) => f.kind === 'secret'));
+
+  async ngOnInit(): Promise<void> {
+    try {
+      this.caps.set(await this.api.capabilities());
+      this.scan.set(await this.api.scan());
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'Could not load.');
+    }
+  }
+
+  async makePreview(): Promise<void> {
+    this.busy.set(true);
+    this.error.set(null);
+    this.result.set(null);
+    this.remoteConfirmed.set(false);
+    try {
+      const keys = this.which() === 'changed' ? this.changedKeys() : [];
+      const p = await this.api.gitPreview(keys, this.side());
+      this.preview.set(p);
+      this.branch.set(p.branch);
+      this.shown.set(0);
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'The export could not be prepared.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async save(): Promise<void> {
+    const p = this.preview();
+    if (!p) return;
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      this.result.set(await this.api.gitSave(p.id, this.remoteConfirmed() ? p.remote : '', this.branch().trim()));
+      this.preview.set(null);
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'The export could not be saved.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

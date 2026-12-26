@@ -1,6 +1,6 @@
 /**
- * What the app needs, as functions over the data folder. The UI Development Kit's server calls these
- * in-process for signed-in users and passes who they are from its own session (never from the browser).
+ * What the app needs, as functions over the data folder. The web server calls these in-process for
+ * signed-in users and passes who they are from its own session (never from the browser).
  *
  * Data folder (default: the parent of runsDir):
  *   runs/<id>/        one deployment each (see run.ts)

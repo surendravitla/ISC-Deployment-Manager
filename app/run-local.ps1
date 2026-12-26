@@ -1,20 +1,18 @@
-# Runs the app on this computer, without Docker: SailPoint's UI Development Kit with the Deployments
-# screens, and the deployment engine. Then open http://localhost:3000 and sign in with ISC.
+# Runs the app on this computer from the source, without Docker. Then open http://localhost:3000.
 #
 #   powershell -ExecutionPolicy Bypass -File app\run-local.ps1            (from the product folder)
-#   powershell -ExecutionPolicy Bypass -File app\run-local.ps1 -Rebuild   (after changing the code)
+#   powershell -ExecutionPolicy Bypass -File app\run-local.ps1 -Rebuild   (after changing or updating the code)
 #   powershell -ExecutionPolicy Bypass -File app\run-local.ps1 -BuildOnly (build only; start later)
 #
-# First run takes 10-15 minutes (downloads and builds the kit). Later runs start in seconds.
-# Needs Node.js 20+ and Git. The first start asks for the sign-in client and saves it to app\.env; every
-# other setting is made on the app's Settings page. Deployments and settings are kept in app\data.
+# The first run builds the app (a few minutes). Later runs start in seconds. Needs Node.js 22 or later.
+# The first start asks for the sign-in client and saves it to app\.env; press Enter to look around with sample
+# deployments first. Every other setting is made on the app's Settings page. Deployments and settings are kept
+# in app\data.
 param([switch]$Rebuild, [switch]$BuildOnly)
 $ErrorActionPreference = 'Stop'
 
 $root  = Split-Path -Parent $PSScriptRoot
 $app   = Join-Path $root 'app'
-$local = Join-Path $app '.local'
-$uidk  = Join-Path $local 'uidk'
 $data  = Join-Path $app 'data'
 function Step($t) { Write-Host "`n==> $t" -ForegroundColor Cyan }
 function Run($exe, [string[]]$argv, $dir) {
@@ -26,68 +24,22 @@ function Run($exe, [string[]]$argv, $dir) {
 }
 
 # ---- checks
-foreach ($tool in 'node', 'npm', 'git') {
+foreach ($tool in 'node', 'npm') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed or not on PATH." }
 }
 $major = [int]((node -v).TrimStart('v').Split('.')[0])
-if ($major -lt 20) { throw "Node.js 20 or later is needed (found $(node -v))." }
-# ---- engine
-if ($Rebuild -or -not (Test-Path (Join-Path $root 'dist\index.js'))) {
-  Step 'Building the deployment engine'
+if ($major -lt 22) { throw "Node.js 22 or later is needed (found $(node -v))." }
+# ---- build
+$main = Join-Path $root 'dist\server\main.js'
+$screens = Join-Path $root 'ui\dist'
+if ($Rebuild -or -not (Test-Path $main)) {
+  Step 'Building the engine and the server'
   Run 'npm' @('ci', '--no-audit', '--no-fund') $root
   Run 'npm' @('run', 'build') $root
 }
-
-$addonsDue = $false
-# ---- UI Development Kit at the tested version, with the Deployments screens
-$commit = (Get-Content (Join-Path $app 'UIDK_COMMIT')).Trim()
-if (-not (Test-Path $uidk)) {
-  Step 'Downloading the UI Development Kit'
-  New-Item -ItemType Directory -Force $local | Out-Null
-  Run 'git' @('-c', 'core.autocrlf=false', 'clone', 'https://github.com/sailpoint-oss/ui-development-kit.git', $uidk) $local
-  Run 'git' @('-c', 'core.autocrlf=false', 'checkout', '-q', $commit) $uidk
-  Run 'git' @('apply', '--whitespace=nowarn', (Join-Path $app 'uidk-deployments.patch')) $uidk
-  $Rebuild = $true
-  $addonsDue = $true
-} elseif ($Rebuild) {
-  Step 'Re-applying the Deployments screens'
-  Run 'git' @('-c', 'core.autocrlf=false', 'checkout', '-q', '--', '.') $uidk
-  Run 'git' @('clean', '-fdq', '--', 'projects', 'server/controllers', 'app/deployments') $uidk
-  Run 'git' @('apply', '--whitespace=nowarn', (Join-Path $app 'uidk-deployments.patch')) $uidk
-  $addonsDue = $true
-}
-# ---- Other kit components (each brings an add-to-kit.mjs). The steps above reset the kit, which
-# removes them, so they're added again after the Deployments patch and before the build.
-# Put each component's folder in app\kit-addons\, or list folders in KIT_ADDONS (separated by ;).
-if ($addonsDue) {
-  $addonDirs = @()
-  $addonRoot = Join-Path $app 'kit-addons'
-  if (Test-Path $addonRoot) { $addonDirs += Get-ChildItem $addonRoot -Directory | ForEach-Object { $_.FullName } }
-  if ($env:KIT_ADDONS) { $addonDirs += $env:KIT_ADDONS.Split(';') | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() } }
-  foreach ($d in $addonDirs) {
-    $script = Join-Path $d 'add-to-kit.mjs'
-    if (Test-Path $script) {
-      Step "Adding kit component: $(Split-Path $d -Leaf)"
-      Run 'node' @($script, $uidk) $d
-    } else {
-      Write-Warning "No add-to-kit.mjs in $d - skipped."
-    }
-  }
-}
-$server = Join-Path $uidk 'server'
-if ($Rebuild -or -not (Test-Path (Join-Path $server 'public\index.html'))) {
-  # --ignore-scripts skips the desktop app's downloads and native modules (Electron, keytar), which
-  # the web version doesn't use and which can need extra build tools on Windows.
-  Step 'Installing the kit (several minutes the first time)'
-  Run 'npm' @('ci', '--ignore-scripts', '--no-audit', '--no-fund') $uidk
-  Step 'Building the screens'
-  Run 'npm' @('run', 'build', '--', '-c', 'web-production') $uidk
-  Step 'Building the kit server'
-  Run 'npm' @('ci', '--no-audit', '--no-fund') $server
-  Run 'npm' @('run', 'build') $server
-  $public = Join-Path $server 'public'
-  if (Test-Path $public) { Remove-Item -Recurse -Force $public }
-  Copy-Item -Recurse (Join-Path $uidk 'dist') $public
+if ($Rebuild -or -not (Test-Path (Join-Path $screens 'index.html'))) {
+  Step 'Building the screens (a few minutes the first time)'
+  Run 'npm' @('run', 'build:ui') $root
 }
 
 if ($BuildOnly) {
@@ -116,12 +68,14 @@ $ask = @(
 $missing = @($ask | Where-Object { -not $settings[$_.Key] })
 if ($missing.Count) {
   Write-Host ''
-  Write-Host 'First start: the app needs the SailPoint OAuth client you sign in with.'
-  Write-Host "Create it in SailPoint: Admin > Global > Security Settings > API Management > New, grant type Authorization Code,"
+  Write-Host 'First start: the app needs the SailPoint OAuth client people sign in with.'
+  Write-Host "Create it in SailPoint: Admin > Global > Security Settings > API Management > New, grant types Authorization Code and Refresh Token,"
   Write-Host "redirect URL http://localhost:$(if ($settings['PORT']) { $settings['PORT'] } else { '3000' })/api/oauth/callback"
-  Write-Host 'Everything else is set up later on the app''s Settings page.'
+  Write-Host 'To look around with sample deployments first, press Enter at the tenant address.'
   Write-Host ''
+  $later = $false
   foreach ($q in $missing) {
+    if ($later) { break }
     do {
       if ($q.Secret) {
         $sec = Read-Host -Prompt $q.Prompt -AsSecureString
@@ -131,14 +85,17 @@ if ($missing.Count) {
         $val = Read-Host -Prompt $q.Prompt
       }
       $val = "$val".Trim()
-      if ($q.Key -eq 'TENANT_URL' -and $val -and $val -notmatch '^https://') { Write-Host '  It must start with https://'; $val = '' }
+      if ($q.Key -eq 'TENANT_URL' -and $val -and $val -notmatch '^https://') { Write-Host '  It must start with https://'; $val = ''; continue }
+      if ($q.Key -eq 'TENANT_URL' -and -not $val) { $later = $true; break }
     } while (-not $val)
+    if ($later) { break }
     $settings[$q.Key] = $val
   }
+  if (-not $later) {
   # Saved for the next start. The file is readable by this Windows account only.
   $lines = @()
   if (Test-Path $envFile) { $lines = @(Get-Content $envFile | Where-Object { $_ -notmatch '^\s*(TENANT_URL|CLIENT_ID|CLIENT_SECRET)\s*=' }) }
-  else { $lines = @('# Sign-in client for the Deployments app. Everything else is set up on the app''s Settings page.') }
+  else { $lines = @('# Sign-in client for ISC Deployment Manager. Everything else is set up on the app''s Settings page.') }
   foreach ($q in $ask) { $lines += "$($q.Key)=$($settings[$q.Key])" }
   [IO.File]::WriteAllLines($envFile, $lines, (New-Object System.Text.UTF8Encoding $false))
   try {
@@ -149,9 +106,7 @@ if ($missing.Count) {
     Set-Acl $envFile $acl
   } catch { Write-Warning "Couldn't limit who can read app\.env: $($_.Exception.Message)" }
   Write-Host 'Saved to app\.env.'
-}
-foreach ($k in 'JWT_SECRET', 'SESSION_SECRET') {
-  if (-not $settings[$k]) { $settings[$k] = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
+  } else { foreach ($q in $ask) { $settings.Remove($q.Key) } }
 }
 
 # ---- data folder and a starter policy
@@ -181,7 +136,9 @@ $url = "http://localhost:$($env:PORT)"
 if (-not $settings['WEBSITE_URL'])  { $env:WEBSITE_URL = $url }
 if (-not $settings['REDIRECT_URI']) { $env:REDIRECT_URI = "$url/api/oauth/callback" }
 $env:NODE_ENV = 'production'
-$env:ISCDM_ENGINE_MODULE = Join-Path $root 'dist\index.js'
+# Only this computer can reach it, unless HOST says otherwise.
+if (-not $env:HOST) { $env:HOST = '127.0.0.1' }
+$env:ISCDM_PUBLIC = $screens
 $env:ISCDM_DATA = $data
 $env:ISCDM_RUNS = Join-Path $data 'runs'
 $env:ISCDM_POLICY = $policy
@@ -189,4 +146,4 @@ $env:ISCDM_POLICY = $policy
 Step "Starting on $url (press Ctrl+C to stop)"
 Write-Host "Sign-in client redirect URL must be: $($env:REDIRECT_URI)"
 Start-Job -ScriptBlock { param($u) Start-Sleep 4; Start-Process $u } -ArgumentList $url | Out-Null
-Run 'node' @('dist\web-api.js') $server
+Run 'node' @($main) $root

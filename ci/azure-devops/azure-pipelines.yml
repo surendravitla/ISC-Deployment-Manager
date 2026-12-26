@@ -32,7 +32,7 @@ stages:
       - job: plan
         steps:
           - task: NodeTool@0
-            inputs: { versionSpec: '20.x' }
+            inputs: { versionSpec: '22.x' }
           - script: npm ci && npm run build
           - script: npx iscdm export --prefix ISC_SRC --select "${{ parameters.selection }}" --out bundle.json
             env: { ISC_SRC_CLIENT_SECRET: $(ISC_SRC_CLIENT_SECRET) }
@@ -54,7 +54,7 @@ stages:
                 - download: current
                   artifact: runs-plan
                 - task: NodeTool@0
-                  inputs: { versionSpec: '20.x' }
+                  inputs: { versionSpec: '22.x' }
                 - script: |
                     npm ci && npm run build && mkdir -p runs && cp -r "$(Pipeline.Workspace)/runs-plan/." runs/
                     APPROVER=$(node ci/azure-devops/record-approver.js deployment-approval)
@@ -76,7 +76,7 @@ stages:
                 - download: current
                   artifact: runs-approved
                 - task: NodeTool@0
-                  inputs: { versionSpec: '20.x' }
+                  inputs: { versionSpec: '22.x' }
                 - script: |
                     npm ci && npm run build && mkdir -p runs && cp -r "$(Pipeline.Workspace)/runs-approved/." runs/
                     DEPLOYER=$(node ci/azure-devops/record-approver.js production)

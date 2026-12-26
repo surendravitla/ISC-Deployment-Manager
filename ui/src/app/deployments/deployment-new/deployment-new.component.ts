@@ -1,0 +1,346 @@
+import { CommonModule } from '@angular/common';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { Router, RouterModule } from '@angular/router';
+import { Capabilities, Checks, DependencyResult, Estimate, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
+import { DeploymentsApiService } from '../deployments-api.service';
+import { TENANT_SETTING_TYPES, TYPE_KINDS, splitKey, when } from '../deployments.utils';
+
+type Filter = 'changes' | 'new' | 'changed' | 'all';
+
+/** New deployment: compare sandbox with the target, choose objects, enter the ticket, plan. */
+@Component({
+  selector: 'app-deployment-new',
+  standalone: true,
+  imports: [CommonModule, FormsModule, RouterModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  templateUrl: './deployment-new.component.html',
+  styleUrl: './deployment-new.component.scss',
+})
+export class DeploymentNewComponent implements OnInit {
+  private readonly api = inject(DeploymentsApiService);
+  private readonly router = inject(Router);
+
+  readonly caps = signal<Capabilities | null>(null);
+  readonly scan = signal<ScanResult | null>(null);
+  readonly loading = signal(true);
+  readonly error = signal<string | null>(null);
+  readonly scanning = signal(false);
+  readonly scanStep = signal('');
+  readonly filter = signal<Filter>('changes');
+  readonly query = signal('');
+  /** Which kind of object is shown: all, or one of TYPE_KINDS. */
+  readonly kind = signal('all');
+  readonly isTenantSetting = (t: string) => TENANT_SETTING_TYPES.has(t);
+  readonly kinds = computed(() => {
+    const objs = (this.scan()?.objects ?? []).filter((o) => o.status !== 'same');
+    return TYPE_KINDS.map((k) => ({ ...k, count: objs.filter((o) => k.types.includes(o.type)).length })).filter((k) => k.count > 0);
+  });
+  private kindTypes(): string[] | null {
+    const k = TYPE_KINDS.find((x) => x.id === this.kind());
+    return k ? k.types : null;
+  }
+  readonly selected = signal<Set<string>>(new Set());
+  readonly features = computed(() => this.caps()?.features ?? {});
+  readonly deletes = signal<Set<string>>(new Set());
+  readonly attachments = signal<Attachment[]>([]);
+  readonly connectorName = signal('');
+  readonly attachNote = signal('');
+  readonly selectedSources = computed(() => [...this.selected()].filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice('SOURCE::'.length)));
+
+  toggleDelete(key: string, on: boolean): void {
+    const s = new Set(this.deletes());
+    if (on) s.add(key);
+    else s.delete(key);
+    this.deletes.set(s);
+  }
+
+  async attach(input: HTMLInputElement, kind: Attachment['kind'], owner: string): Promise<void> {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    this.attachNote.set(`Sending ${file.name}`);
+    try {
+      const r = await this.api.attach(file);
+      const a: Attachment = { kind, name: r.name, bytes: r.bytes, sha256: r.sha256, ...(kind === 'connector-file' ? { source: owner } : { connector: owner }) };
+      this.attachments.update((l) => [...l.filter((x) => !(x.name === a.name && (x.source ?? x.connector) === owner)), a]);
+      this.attachNote.set('');
+    } catch (e) {
+      this.attachNote.set(e instanceof Error ? e.message : 'The file could not be attached.');
+    }
+  }
+
+  removeAttachment(i: number): void {
+    this.attachments.update((l) => l.filter((_, j) => j !== i));
+  }
+  readonly ticket = signal('');
+  readonly title = signal('');
+  readonly canaries = signal('');
+  /** Fixing an existing deployment: it is planned again under its own ticket. */
+  readonly replacing = signal<string | null>(null);
+  readonly planning = signal(false);
+  readonly planStep = signal('');
+  readonly formError = signal<string | null>(null);
+  readonly planWaiting = signal<string | null>(null);
+  readonly when = when;
+  readonly typeLabel = (t: string) => splitKey(`${t}::x`).type;
+  readonly splitKey = splitKey;
+
+  /** Checks for this deployment: the admin's defaults, changed here where not locked. */
+  readonly checks = signal<Checks | null>(null);
+  readonly changed = signal<Partial<Checks>>({});
+  readonly estimate = signal<Estimate | null>(null);
+  readonly showChecks = signal(false);
+  readonly stage = signal<string>('');
+  private estimateTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Templates, and objects the chosen ones need. */
+  readonly templates = signal<Template[]>([]);
+  readonly templateNote = signal<string | null>(null);
+  readonly saveOpen = signal(false);
+  readonly templateName = signal('');
+  readonly deps = signal<DependencyResult | null>(null);
+  readonly includeDeps = signal<'required' | 'all' | false>(false);
+  readonly depsMissing = computed(() => (this.deps()?.required ?? []).filter((d) => !this.selected().has(d.key)));
+  readonly depsDiffer = computed(() => (this.deps()?.optional ?? []).filter((d) => !this.selected().has(d.key)));
+
+  applyTemplate(id: string): void {
+    const t = this.templates().find((x) => x.id === id);
+    if (!t) return;
+    const inScan = new Set((this.scan()?.objects ?? []).map((o) => o.key));
+    const found = t.keys.filter((k) => inScan.has(k));
+    const missing = t.keys.filter((k) => !inScan.has(k));
+    this.selected.set(new Set(found));
+    if (t.canaries.length) this.canaries.set(t.canaries.join('\n'));
+    if (t.title && !this.title()) this.title.set(t.title);
+    this.includeDeps.set(t.includeDependencies);
+    this.resetChecks();
+    for (const [k, v] of Object.entries(t.checks)) this.setCheck(k as keyof Checks, v as never);
+    this.templateNote.set(
+      `Applied "${t.name}": ${found.length} object${found.length === 1 ? '' : 's'} selected` +
+      (missing.length ? `; not in the sandbox comparison: ${missing.join(', ')}` : '') + '.');
+    this.refreshEstimate();
+  }
+
+  async saveTemplate(): Promise<void> {
+    this.formError.set(null);
+    try {
+      const t = await this.api.saveTemplate({
+        name: this.templateName().trim(), keys: [...this.selected()], canaries: this.canaryList(),
+        checks: this.changed(), includeDependencies: this.includeDeps(), title: this.title().trim(),
+      });
+      this.templates.set(await this.api.templates());
+      this.saveOpen.set(false);
+      this.templateNote.set(`Saved template "${t.name}".`);
+    } catch (e) {
+      this.formError.set(e instanceof Error ? e.message : 'Could not save the template.');
+    }
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    try {
+      await this.api.deleteTemplate(id);
+      this.templates.set(await this.api.templates());
+    } catch (e) {
+      this.formError.set(e instanceof Error ? e.message : 'Could not delete the template.');
+    }
+  }
+
+  addDependencies(keys: string[]): void {
+    const s = new Set(this.selected());
+    keys.forEach((k) => s.add(k));
+    this.selected.set(s);
+    this.refreshEstimate();
+  }
+
+  readonly depKeys = (list: { key: string }[]) => list.map((d) => d.key);
+
+  /** Stages a new deployment can start at (later ones take only deployments verified in the stage before). */
+  readonly startStages = computed(() => (this.caps()?.stages ?? []).filter((s) => !s.requiresPrevious));
+  readonly targetName = computed(() => {
+    const st = (this.caps()?.stages ?? []).find((x) => x.name === this.stage());
+    return st?.tenant || this.caps()?.tenants?.target || 'the target tenant';
+  });
+  readonly changedCount = computed(() => Object.keys(this.changed()).length);
+
+  locked(k: keyof Checks): boolean {
+    return (this.caps()?.checks?.locked ?? []).includes(k);
+  }
+
+  /** The checks of the plan being fixed (locked ones stay as the admin set them). */
+  private applyChecks(checks: Partial<Checks>): void {
+    for (const [k, v] of Object.entries(checks)) this.setCheck(k as keyof Checks, v as never);
+  }
+
+  setCheck<K extends keyof Checks>(k: K, v: Checks[K]): void {
+    if (this.locked(k) || !this.checks()) return;
+    const defaults = this.caps()?.checks?.defaults;
+    this.checks.set({ ...this.checks()!, [k]: v });
+    const c = { ...this.changed() };
+    if (defaults && defaults[k] === v) delete c[k];
+    else c[k] = v;
+    this.changed.set(c);
+    this.refreshEstimate();
+  }
+
+  resetChecks(): void {
+    const d = this.caps()?.checks?.defaults;
+    if (d) this.checks.set({ ...d });
+    this.changed.set({});
+    this.refreshEstimate();
+  }
+
+  refreshEstimate(): void {
+    if (this.estimateTimer) clearTimeout(this.estimateTimer);
+    this.estimateTimer = setTimeout(async () => {
+      try {
+        this.estimate.set(await this.api.estimate(this.changed(), Math.max(1, this.selected().size), this.canaryList().length));
+      } catch {
+        this.estimate.set(null);
+      }
+      try {
+        this.deps.set(this.selected().size ? await this.api.dependencies([...this.selected()]) : null);
+      } catch {
+        this.deps.set(null);
+      }
+    }, 300);
+  }
+
+  minutes(seconds: number | undefined): string {
+    if (seconds === undefined) return '';
+    if (seconds < 90) return `about ${Math.max(10, Math.round(seconds / 10) * 10)} seconds`;
+    return `about ${Math.round(seconds / 60)} minutes`;
+  }
+
+  private canaryList(): string[] {
+    // One per line (or separated by commas): a person's name has spaces in it.
+    return this.canaries().split(/[\n,;]+/).map((c) => c.trim()).filter(Boolean);
+  }
+
+  readonly visible = computed<ScanObject[]>(() => {
+    const s = this.scan();
+    if (!s) return [];
+    const q = this.query().trim().toLowerCase();
+    const f = this.filter();
+    const types = this.kindTypes();
+    return s.objects.filter((o) => (!types || types.includes(o.type)) &&
+      (f === 'all' || (f === 'changes' ? o.status !== 'same' : o.status === f)) &&
+      (!q || o.name.toLowerCase().includes(q) || this.typeLabel(o.type).toLowerCase().includes(q)));
+  });
+  /** Objects only in the target, narrowed by the same search and kind as the list above; deletable ones first. */
+  readonly targetOnlyVisible = computed(() => {
+    const s = this.scan();
+    const q = this.query().trim().toLowerCase();
+    const types = this.kindTypes();
+    return (s?.targetOnly ?? [])
+      .filter((t) => (!types || types.includes(t.type)) && (!q || t.name.toLowerCase().includes(q) || this.typeLabel(t.type).toLowerCase().includes(q)))
+      .sort((a, b) => Number(b.deletable) - Number(a.deletable));
+  });
+  readonly counts = computed(() => {
+    const objs = this.scan()?.objects ?? [];
+    return { new: objs.filter((o) => o.status === 'new').length, changed: objs.filter((o) => o.status === 'changed').length, all: objs.length };
+  });
+  readonly allVisibleSelected = computed(() => this.visible().length > 0 && this.visible().every((o) => this.selected().has(o.key)));
+
+  async ngOnInit(): Promise<void> {
+    try {
+      const [caps, scan] = await Promise.all([this.api.capabilities(), this.api.scan()]);
+      this.caps.set(caps);
+      this.scan.set(scan);
+      this.canaries.set((caps.defaultCanaries ?? []).join('\n'));
+      if (caps.checks) this.checks.set({ ...caps.checks.defaults });
+      this.stage.set(caps.stages?.[0]?.name ?? '');
+      this.templates.set(await this.api.templates().catch(() => []));
+      // "Plan again without it" on a deployment: the same objects, ticket and title, less what was left out.
+      const replan = (typeof history !== 'undefined' ? history.state?.replan : null) as {
+        keys?: string[]; ticket?: string; title?: string; without?: string[]; replace?: string; canaries?: string[]; checks?: Partial<Checks>;
+      } | null;
+      if (replan?.keys?.length) {
+        const known = new Set((scan?.objects ?? []).map((o) => o.key));
+        this.selected.set(new Set(replan.keys.filter((k) => known.has(k))));
+        this.ticket.set(replan.ticket ?? '');
+        this.title.set(replan.title ?? '');
+        if (replan.canaries) this.canaries.set(replan.canaries.join('\n'));
+        if (replan.checks) this.applyChecks(replan.checks);
+        this.replacing.set(replan.replace ?? null);
+        this.templateNote.set(replan.replace
+          ? `Fixing ${replan.ticket}: change what needs changing, then plan again. It will need approving again.`
+          : (replan.without ?? []).length ? `Planning again without ${(replan.without ?? []).map((k) => splitKey(k).name).join(', ')}.`
+            : `The next wave: ${replan.keys.length} objects that waited. Plan them once what they waited for is there.`);
+      }
+      this.refreshEstimate();
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'Could not load.');
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async compare(): Promise<void> {
+    this.scanning.set(true);
+    this.error.set(null);
+    try {
+      const job = await this.api.startScan();
+      const done = await this.api.waitForJob(job.id, (j) => this.scanStep.set(j.step));
+      if (done.status === 'failed') throw new Error(done.error || 'The comparison failed.');
+      this.scan.set(await this.api.scan());
+      const keep = new Set([...this.selected()].filter((k) => this.scan()?.objects.some((o) => o.key === k)));
+      this.selected.set(keep);
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'The comparison failed.');
+    } finally {
+      this.scanning.set(false);
+    }
+  }
+
+  toggle(key: string, on: boolean): void {
+    const s = new Set(this.selected());
+    if (on) s.add(key);
+    else s.delete(key);
+    this.selected.set(s);
+    this.refreshEstimate();
+  }
+
+  toggleAllVisible(on: boolean): void {
+    const s = new Set(this.selected());
+    this.visible().forEach((o) => (on ? s.add(o.key) : s.delete(o.key)));
+    this.selected.set(s);
+    this.refreshEstimate();
+  }
+
+  async plan(): Promise<void> {
+    this.formError.set(null);
+    if (!this.selected().size && !this.deletes().size) return this.formError.set('Choose at least one object to deploy or delete.');
+    if (this.caps()?.requireTicket && !this.ticket().trim()) return this.formError.set('Enter the change ticket.');
+    const canaries = this.canaryList();
+    if (canaries.length > 250) return this.formError.set('Use at most 250 test identities.');
+    this.planning.set(true);
+    this.planWaiting.set(null);
+    try {
+      const job = await this.api.create({
+        ticket: this.ticket().trim(), title: this.title().trim(), keys: [...this.selected()], canaries, replace: this.replacing() ?? undefined,
+        checks: this.changed(), stage: this.stage() || undefined, includeDependencies: this.includeDeps(),
+        attachments: this.attachments().filter((a) => a.kind === 'custom-connector' || this.selectedSources().includes(a.source ?? '')),
+        deletes: [...this.deletes()],
+      });
+      const done = await this.api.waitForJob(job.id, (j) => this.planStep.set(j.step));
+      if (done.status === 'failed') throw new Error(done.error || 'Planning failed.');
+      if (done.status === 'waiting') {
+        // Stopped by a SailPoint rate limit before anything was planned: there is no plan to open yet.
+        const at = done.wait?.until ? new Date(done.wait.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        this.planWaiting.set(`Plan waiting${at ? ` until ${at}` : ''}. ${done.wait?.message ?? ''} `
+          + (this.caps()?.resumeAfterWait !== false
+            ? 'It starts again by itself then, while the app is open; the deployment appears in the list once it is planned.'
+            : `Choose "Create plan" again${at ? ` after ${at}` : ' later'}.`));
+        return;
+      }
+      await this.router.navigate(['/deployment'], { queryParams: { id: job.deploymentId ?? done.runId } });
+    } catch (e) {
+      this.formError.set(e instanceof Error ? e.message : 'Planning failed.');
+    } finally {
+      this.planning.set(false);
+    }
+  }
+}

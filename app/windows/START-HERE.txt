@@ -4,14 +4,17 @@ The Windows download to start with. It runs on computers that refuse programs wi
 signature, and nothing is installed. It is the team server, started on this computer and used in your browser.
 
 Start
+  Double-click ISC-Deployment-Manager.cmd. Your browser opens http://localhost:3000 with sample deployments
+  to look around in. Keep the black window open while you use the app. Closing it stops the app.
+
+Connect your tenant
   1. In the tenant people sign in to, an admin creates an OAuth client:
        Admin > Global > Security Settings > API Management > New
        Grant types: Authorization Code and Refresh Token. Scope: sp:scopes:all.
        Redirect URL: http://localhost:3000/api/oauth/callback
-  2. Double-click ISC-Deployment-Manager.cmd. The first start creates settings.env and stops.
-  3. Open settings.env in Notepad, fill in TENANT_URL, CLIENT_ID and CLIENT_SECRET, and save.
-  4. Double-click ISC-Deployment-Manager.cmd again. Your browser opens http://localhost:3000.
-     Keep the black window open while you use the app. Closing it stops the app.
+  2. Open settings.env in this folder with Notepad (the first start created it), fill in TENANT_URL, CLIENT_ID
+     and CLIENT_SECRET, and save.
+  3. Close the black window and double-click ISC-Deployment-Manager.cmd again.
 
 What is in this folder
   node.exe                    Node.js @NODE_VERSION@, exactly as published on nodejs.org. Signed by the OpenJS Foundation.

@@ -13,17 +13,16 @@
 Nothing in these steps changes a tenant.
 
 1. **Get it.** From the Releases page take the newest release (while the page shows only pre-releases, the
-   newest of those) and its Windows installer, or run the team server from the published image
-   ([Install the app: team server](#install-the-app-team-server-docker) has the few settings it needs).
+   newest of those). On a Windows computer: `ISC-Deployment-Manager-windows-signed.zip`
+   ([On one Windows computer](#on-one-windows-computer-the-signed-edition)). For a team: the published
+   container image ([Install the app: team server](#install-the-app-team-server-docker)).
    Check the download first ([Check a download](#check-a-download)).
-2. **Open it and sign in to a tenant.** The desktop app opens on the UI Development Kit's welcome page with an
-   **Environment & Connection** form below it (make the window larger if you don't see the form). Choose
-   **+ Create New Environment** and fill in the environment name, tenant name, tenant URL and API base URL; the
-   sign-in method is already set to the browser sign-in. Connect. **Deployments** then appears in the menu on
-   the left; it isn't there before you connect. Signing in changes nothing in the tenant.
-3. **Look around with demo data.** Open Deployments and choose **Try with demo data** (desktop app). You get four
-   sample deployments from made-up tenants: one waiting for approval, one approved, one deployed and one
-   rolled back. Open each, read the plan and the change report. **Leave the demo** takes you back.
+2. **Look around with sample deployments.** Start it without filling anything in and choose **Look around with
+   sample deployments**. You get four from made-up tenants: one waiting for approval, one approved, one deployed
+   and one rolled back. Open each and read the plan and the change report. Nothing there can be changed.
+3. **Sign in to a tenant.** Create the sign-in client ([Set up](#set-up)), put its three values in the settings
+   file and start the app again. The sample deployments are gone, and the app opens on its sign-in page.
+   Signing in changes nothing in the tenant.
 4. **Connect your tenants, read-only.** Settings › Connections: add the sandbox and the target, each with a
    connection that may only read ([Least privilege](#least-privilege)). Press **Test** on each. Under
    Settings › Deploy switch on **Read-only mode**.
@@ -81,15 +80,14 @@ Configuration Hub draft and respects Configuration Hub approvals.
 - Two or more ISC tenants: a sandbox you build in and at least one target (QA, production).
 - An OAuth client for signing in, and API clients for the sandbox and each target (see [Access needed](#access-needed)).
 - One of:
-  - Windows, macOS or Linux with Node.js 20 or later and Git, to run the app on your own computer;
   - Docker, to run it on a server for the team;
-  - nothing extra, with the desktop app from the Releases page.
-- The app screens are added to SailPoint's open-source [UI Development Kit](https://github.com/sailpoint-oss/ui-development-kit) at the commit in `app/UIDK_COMMIT`; the launchers download and patch it for you.
+  - a Windows computer and the signed zip from the Releases page, with nothing to install;
+  - Windows, macOS or Linux with Node.js 22 or later, to run it from the source.
 
 ## Guide
 
-1. Pick how to run it: [on a Windows computer](#on-a-windows-computer-no-docker), [with Docker](#install-the-app-docker) or [as a desktop app](#desktop-app-each-person-on-their-own-computer).
-2. Sign in as a SailPoint tenant admin and complete **Deployments › Settings** (connections, people, checks).
+1. Pick how to run it: [on a server with Docker](#install-the-app-team-server-docker), [on one Windows computer](#on-one-windows-computer-the-signed-edition) or [from the source](#from-the-source-no-docker).
+2. Sign in as a SailPoint tenant admin and complete **Settings** (connections, people, checks).
 3. Create a deployment, review its plan, have someone else approve it, deploy, and keep the change report.
 4. Try the features under **Settings › Features** on a test tenant first: [TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md).
 
@@ -100,10 +98,11 @@ The rest of this page is the full reference.
 | Part | Where | What it is |
 |---|---|---|
 | Engine and `iscdm` command | `src/` | TypeScript, on SailPoint's official SDK (`sailpoint-api-client`) |
-| App screens | `app/uidk-deployments.patch` | Deployments, New deployment and plan review screens added to SailPoint's open-source UI Development Kit |
-| Container | `app/Dockerfile`, `app/docker-compose.yml` | The kit and the engine in one Node.js container |
+| Web server | `server/` | Sign-in, sessions and the way in to the engine. Plain Node.js, no web framework |
+| App screens | `ui/` | Deployments, New deployment, plan review, Settings and Export to Git (Angular) |
+| Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 255 tests against simulated ISC tenants (with role rules, entitlements and search) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 276 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -111,39 +110,32 @@ Nobody edits code or settings files. The only thing needed before the app starts
 
 **Before you start:** in the tenant people sign in to, create an OAuth client (**Admin › Global › Security Settings › API Management › New**). Use grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all` (a person never gets more than their own user level allows), and redirect URL `http://localhost:3000/api/oauth/callback`, or your server's address. Keep its client ID and secret to hand. Later, on the Settings page, you'll also need an API client in the sandbox (read-only, `sp:config:read`) and one in the target; "Access needed" below lists their rights.
 
-### On a Windows computer (no Docker)
+### From the source (no Docker)
 
-Needs Node.js 20+ and Git.
+Needs Node.js 22 or later.
 
-1. Double-click **Start-Deployment-Manager.cmd** in the product folder. The first start builds SailPoint's UI Development Kit with the Deployments screens (10-15 minutes). It then asks for three things:
-   - the tenant address
+1. On Windows, double-click **Start-Deployment-Manager.cmd** in the product folder; on macOS or Linux run
+   `./app/run-local.sh`. The first start builds the app (a few minutes). It then asks for three things:
+   - the tenant address (press Enter here to look around with sample deployments first)
    - the sign-in client ID
    - the client secret, hidden as you type
 
-   It saves them to `app\.env`, readable by your Windows account only. Later starts take seconds.
-2. Your browser opens http://localhost:3000. Click **Authenticate with SailPoint** and sign in as a **SailPoint tenant admin**. Tenant admins are always admins of the app.
-3. Open **Deployments › Settings**. Under **Connections**, enter the sandbox and target API clients and press **Test connection** on each. Then add email, Teams, Slack, ServiceNow, Jira or evidence storage if you use them.
+   It saves them to `app\.env`, readable by your account only. Later starts take seconds.
+2. Your browser opens http://localhost:3000. Click **Sign in with SailPoint** and sign in as a **SailPoint tenant admin**. Tenant admins are always admins of the app.
+3. Open **Settings**. Under **Connections**, enter the sandbox and target API clients and press **Test connection** on each. Then add email, Teams, Slack, ServiceNow, Jira or evidence storage if you use them.
 4. Work down the rest of Settings: who may author, approve and deploy, which checks run, deploy windows, the deployment path, notifications, and change tickets. Press **Save settings**.
 
 The **Deployments** page shows what is still missing until setup is complete.
 
-- To stop the app: **Stop-Deployment-Manager.cmd**.
-- After unzipping a new version over the old one (your `app\.env` and `app\data` stay): **Stop-Deployment-Manager.cmd**, **Update-Deployment-Manager.cmd**, then **Start-Deployment-Manager.cmd**.
-- macOS or Linux: `./app/run-local.sh`.
-
-**Other kit components.** A rebuild resets the kit folder before applying the Deployments patch, which removes
-anything else added to the kit. To keep another component, put its folder (the one with `add-to-kit.mjs`) in
-`app/kit-addons/`, or list its folder in the `KIT_ADDONS` environment variable (separated by `;` on Windows,
-`:` elsewhere). The launchers and the Docker build run `node add-to-kit.mjs <kit folder>` for each one after the
-patch and before building the kit.
+- To stop the app: **Stop-Deployment-Manager.cmd**, or Ctrl+C.
+- After unzipping a new version over the old one (your `app\.env` and `app\data` stay): **Stop-Deployment-Manager.cmd**, **Update-Deployment-Manager.cmd**, then **Start-Deployment-Manager.cmd**. On macOS or Linux: `./app/run-local.sh --rebuild`.
 
 ## Which setup to use
 
 | Setup | For | What enforces the rules |
 |---|---|---|
 | **Team server** (the main product) | Two or more people, approvals that must hold | The server. It alone holds the connection that can change the target tenant; people sign in with their own SailPoint identity and need no write rights of their own. Settings, approvals and the record live on the server, where users can't edit them |
-| **On one Windows computer, signed edition** | One person, or trying the product, where unsigned programs are refused | The same team server, started on that computer by a signed `node.exe` and used in the browser. Only that computer can reach it |
-| **Desktop app** (optional) | One person who prefers a window of its own and may run unsigned programs | The person's own SailPoint rights. Roles and approvals in a desktop copy guide an honest user; someone who can edit the app's files on their own computer, and holds a token that can change the tenant, can go around them. Treat it as single-user |
+| **On one Windows computer, signed edition** | One person, or trying the product | The same server, started on that computer by a signed `node.exe` and used in the browser. Only that computer can reach it. Roles and approvals there guide an honest user: someone who can edit the app's files on their own computer can go around them |
 | **Read-only mode** (either setup) | A first look, and security reviews | Nothing can be changed. With Settings › Deploy › Read-only mode on, the app plans, shows impact and checks drift, and deploy and roll back are off for everyone, so connections with read rights are enough. Plans leave out source connection tests and SailPoint's import preview, which need rights to change the target |
 
 A team that needs approvals nobody can go around runs the team server (the next section) and gives deploy rights
@@ -151,26 +143,29 @@ in SailPoint to the server's connection only.
 
 ## On one Windows computer: the signed edition
 
-`ISC-Deployment-Manager-windows-signed.zip` is the Windows download to start with. It holds `node.exe` exactly as
+`ISC-Deployment-Manager-windows-signed.zip` is the download for Windows. It holds `node.exe` exactly as
 the Node.js project publishes it, signed by the OpenJS Foundation, with the app as readable files beside it.
 Windows starts a signed program from a known publisher, so there is no "Windows protected your PC" screen, and
 nothing is installed. This project signs nothing in the zip and does not change `node.exe` by a single byte.
-Not yet tried on a Windows computer: the same files run in the tested container image, and the start script is
-tested on Linux.
+Every release starts the zip once on a Windows machine at GitHub, checks the signature there and opens the
+sample deployments. It has not yet been used against a real tenant from a person's own computer.
+
+Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. Your browser opens `http://localhost:3000`
+with the sample deployments. Keep the black window open while you use the app; closing it stops the app. To
+connect your tenant:
 
 1. In the tenant you sign in to, an admin creates an OAuth client (**Admin › Global › Security Settings ›
    API Management › New**): grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all`,
    redirect URL `http://localhost:3000/api/oauth/callback`.
-2. Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. The first start creates `settings.env`
-   and stops.
-3. Open `settings.env` in Notepad, fill in `TENANT_URL`, `CLIENT_ID` and `CLIENT_SECRET`, and save.
-4. Double-click **ISC-Deployment-Manager.cmd** again. Your browser opens `http://localhost:3000`. Keep the
-   black window open while you use the app; closing it stops the app.
+2. Open `settings.env` in the unzipped folder with Notepad (the first start created it), fill in `TENANT_URL`,
+   `CLIENT_ID` and `CLIENT_SECRET`, and save.
+3. Close the black window and double-click **ISC-Deployment-Manager.cmd** again.
 
 `START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›
 Properties › Digital Signatures shows the signature. Deployments and settings are kept in
 `%LOCALAPPDATA%\isc-deployment-manager-server`, apart from the unzipped folder, so a newer zip finds them again.
-To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
+To use another folder, set
+`ISCDM_DATA` in `settings.env`. To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
 programs from an approved list will refuse this too.
 
 ## Install the app: team server (Docker)
@@ -192,7 +187,7 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
    `WEBSITE_URL` is the address people type; links in emails and chat messages use it. Recommended as well:
    `ISCDM_SECRETS_KEY` from your secret manager (`openssl rand -base64 32`), so the key that encrypts the
    secrets entered on the Settings page isn't stored beside the data.
-3. Start it from the published image. Use the version you checked, for example `1.1.0`; `latest` follows full
+3. Start it from the published image. Use the version you checked, for example `1.2.0`; `latest` follows full
    releases only, never a pre-release.
 
    ```
@@ -215,39 +210,28 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
 Building from this repository instead: copy `app/.env.example` to `app/.env`, fill it in, and run
 `docker compose -f app/docker-compose.yml up -d --build`.
 
-The sign-in page has two buttons. **Authenticate with SailPoint** uses the tenant's usual sign-in, including
+Without `TENANT_URL`, `CLIENT_ID` and `CLIENT_SECRET` the server shows the sample deployments to anyone who can
+reach it, and nothing else: no connection is read and nothing can be changed.
+
+The sign-in page has two buttons. **Sign in with SailPoint** uses the tenant's usual sign-in, including
 single sign-on. **Sign in with a user name and password** opens the tenant's own user name and password page,
-for accounts that aren't set up for single sign-on.
+for accounts that aren't set up for single sign-on. The app never sees a password. A sign-in lasts at most 24
+hours, ends after 8 hours without use, and is renewed with SailPoint while it lasts, so a closed account or
+changed rights are noticed.
 
 To upgrade, pull the new version and start the container again with the same `-v iscdm-data:/data`; settings,
-deployments and saved connections are kept, and people sign in again after the restart. Deployments, settings, the encrypted connections and their key all
+deployments and saved connections are kept, and people sign in again after the restart. This includes upgrading
+from version 1.1: the settings file and the sign-in client stay as they are (`JWT_SECRET` and `SESSION_SECRET`
+are no longer used and can be removed from it). Deployments, settings, the encrypted connections and their key all
 live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
 secrets have to be entered again.
 
-## Desktop app (optional, not code-signed)
+## Coming from the desktop app of version 1.1
 
-The installer and the other desktop files are not code-signed, so Windows warns about them and computers that refuse unsigned programs won't run them; use the signed edition above there. For one person, or for trying the product without running a server (see "Which setup to use" above for what a desktop copy can and can't enforce). Each person runs the UI Development Kit's desktop app with Deployments inside and signs in to SailPoint there as usual.
-
-1. Download it from the project's GitHub **Releases** page. Each release has the desktop app for Windows, macOS (`.dmg`) and Linux (`.AppImage`), built on GitHub with a build record you can check (`gh attestation verify <file> --repo surendravitla/ISC-Deployment-Manager`). For Windows there are three files; most people want the first:
-   - `ISC-Deployment-Manager-Setup-windows.exe`: the installer. It asks whether to install for you only (no admin rights needed) or for everyone on the computer, lets you choose the folder, and adds Start menu and desktop shortcuts and an entry under Settings › Apps for uninstalling. Installed for everyone it goes to `C:\Program Files\isc-deployment-manager`; installed for you only, to a folder under your own profile. Uninstalling keeps your settings and deployments, and installing a newer version over an older one keeps them too. They are kept apart from the program, in the app's own folder under `%APPDATA%`; **Deployments › Settings › Where deployments are kept** shows the exact folder. Delete that folder after uninstalling to remove them as well.
-   - `ISC-Deployment-Manager-Portable-windows.exe`: runs without installing. It unpacks itself on every start, so it takes longer to open, and some antivirus tools stop it.
-   - `ISC-Deployment-Manager-windows.zip`: the unpacked program, for computers where installers aren't allowed. Unzip it and run `isc-deployment-manager.exe`.
-   - Only one copy runs at a time: opening it again brings the open window to the front.
-   - For IT teams: install silently with `ISC-Deployment-Manager-Setup-windows.exe /S` (for you only) or `/S /allusers` (for everyone, run as administrator). Choose the folder with `/D=C:\Path\To\Folder` as the last option.
-   - Signing: unless the release was built with a code-signing certificate, Windows SmartScreen shows "Windows protected your PC" the first time (More info › Run anyway), and macOS may ask you to open it from System Settings › Privacy & Security. To sign the Windows files, add the repository secrets `WINDOWS_CERTIFICATE` (the `.pfx` file, base64) and `WINDOWS_CERTIFICATE_PASSWORD` before tagging a release; to sign a build made on your own computer, set `CSC_LINK` (path to the `.pfx`) and `CSC_KEY_PASSWORD` before running `Build-Desktop.cmd`. An organization-wide certificate (for example from the company's own certificate authority, trusted by its computers) also removes the warning inside that organization.
-   - To build it yourself instead (for example with your own kit components), double-click `Build-Desktop.cmd` (needs Node.js 20+ and Git; 15-25 minutes). The three Windows files go to `release\desktop\`. The packaging settings are in `app/desktop-builder.json`, and the version shown in the installer and under Settings › Apps comes from `package.json`.
-2. In the app, choose your tenant, or on a new install **+ Create New Environment** and fill in the form (environment name, tenant name, tenant URL, API base URL; the sign-in method is on the same form, and OAuth is the browser sign-in), and connect. Deployments appears in the left menu once you are connected. No `.env` or sign-in client of the app's own is needed: Deployments uses the person's own SailPoint sign-in in the desktop app.
-3. In **Deployments › Settings › Where deployments are kept**, choose:
-   - **This computer** (the default): deployments, settings and evidence stay on that computer. Good for one person.
-   - **A shared folder**: a network share (for example `\\fileserver\iam\deployments`) that everyone on the team chooses. Everyone then sees the same deployments, approvals, settings and evidence.
-
-How sharing stays safe:
-
-- Only one computer can deploy, roll back or approve a deployment at a time. The others are told who is doing what, on which computer, and to wait.
-- A computer that stops mid-deploy (closed, asleep, off the network) is noticed within a few minutes; the deployment is then marked for checking rather than retried automatically.
-- Scheduled re-checks run on one computer at a time.
-- Folders kept in sync by OneDrive, SharePoint, Dropbox, Google Drive or iCloud are refused, because syncing copies files between computers and can lose or merge changes. Use a real network share.
-- Anyone who can write to the shared folder can change its files. Limit the share to the people who deploy, and back it up: it holds your evidence.
+Version 1.2 has no separate desktop program; the signed Windows edition takes its place. To carry on with the
+deployments and settings of the desktop app, set `ISCDM_DATA` in `settings.env` to its data folder (shown there
+under Settings, "Where deployments are kept"), and close the desktop app first. A team that shared one network
+folder between desktop apps should move to the team server: copy that folder's files into the server's data volume.
 
 ## What every plan checks
 
@@ -396,7 +380,7 @@ Each plan shows the steps it will run, in this order:
   Settings) are never copied.
 - **Network allow list** changes are always high risk. The plan shows the address in Settings that the new list is
   checked against; a change that would shut that address out is refused, and the deployer confirms on the deploy
-  screen, each time, that it is still this computer's address.
+  screen, each time, that it is still the address of the computer the app runs on.
 - **Sign-in provider** changes are always high risk, and the deployer types the target's name to confirm.
 - **Connector files** (for example JDBC drivers) and **custom SaaS connector** packages are attached by hand on the
   New deployment page. The plan shows each file's name, size and SHA-256; a connector file is uploaded only when it
@@ -616,7 +600,7 @@ them); on the command line, `rollback --delete-added`. Automatic rollbacks delet
 
 ## Settings screen
 
-Admins change the settings in the app: **Deployments → Settings**. The screen covers:
+Admins change the settings in the app: **Settings**. The screen covers:
 
 - the checks every deployment runs, and which ones authors may not change
 - how changes are applied, respecting Configuration Hub approvals, and recording each deploy in Configuration Hub (an upload, a backup or both)
@@ -635,7 +619,7 @@ Admins change the settings in the app: **Deployments → Settings**. The screen 
 
 The encryption key comes from `ISCDM_SECRETS_KEY` (32 random bytes, base64; generate one with `openssl rand -base64 32`). In production, set it from your secret manager so the key isn't stored beside the data. Without it, the app makes `connections.key` in the data folder on first use, readable by the server's account only (on Windows, protect the folder). Back up the key with the data: without it, stored secrets can't be read and have to be entered again.
 
-Only what the app needs before anyone can sign in stays in `app/.env`: the kit's own sign-in settings and the data and policy paths.
+Only what the app needs before anyone can sign in stays in `app/.env`: the sign-in client and the data and policy paths.
 
 Everyone signed in can read the settings, but only admins can save them: SailPoint tenant admins, and anyone in the admin list (`roles.admins`, usually a governance group). A save is refused with a plain list of problems if anything is invalid. It is also refused if someone else saved in the meantime, or if it would remove your own admin access. Each save keeps the previous file as `policy.previous.json` and records who changed what in `settings-audit.jsonl`. Templates are saved from a deployment's page.
 
@@ -824,11 +808,11 @@ template, or an approver, can delete it.
 
 ## Check a download
 
-Every release has a `SHA256SUMS.txt` file listing the SHA-256 hash of every file of the release, the desktop
-files included, and a build record from GitHub.
+Every release has a `SHA256SUMS.txt` file listing the SHA-256 hash of every file of the release, and a build
+record from GitHub.
 Before running a download, check that its hash is the one listed:
 
-- Windows (PowerShell): `Get-FileHash .\ISC-Deployment-Manager-Setup-windows.exe -Algorithm SHA256`, then compare
+- Windows (PowerShell): `Get-FileHash .\ISC-Deployment-Manager-windows-signed.zip -Algorithm SHA256`, then compare
   the result with the line for that file in `SHA256SUMS.txt`.
 - macOS: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
 - Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`
@@ -836,19 +820,15 @@ Before running a download, check that its hash is the one listed:
 To check that the file was built by this repository's release workflow and not changed since:
 `gh attestation verify <file> --repo surendravitla/ISC-Deployment-Manager` (needs the GitHub CLI).
 
-The Windows files are not signed with a paid certificate, so Windows SmartScreen warns on first run; the two
-checks above are how to know the file is the published one. Where programs can't be run at all, use the
-command-line tool or the team server, which need only Node.js or Docker.
-
-The macOS and Linux desktop builds are experimental: the release workflow builds them, and they have not been
-run. Windows is the tested desktop platform.
+In the Windows zip, `node.exe` carries the signature of the OpenJS Foundation; the app's own files are readable
+text and not signed. The two checks above are how to know they are the published ones.
 
 ## Editions
 
 | Edition | What it is | For |
 |---|---|---|
 | Team server | A container image (`ghcr.io/surendravitla/isc-deployment-manager`) or `docker compose` from this repository | Teams; the recommended setup |
-| Desktop app | Windows installer, portable program or zip | One person |
+| Signed edition for Windows | A zip with a signed `node.exe` and the app | One person, or trying the product |
 | No-program edition | The engine as a Node.js command-line tool (`npm ci && npm run build && npx iscdm`), or the team server | Computers where programs can't be installed or run; pipelines |
 
 ## Back up the data folder
@@ -868,7 +848,7 @@ If your team uses ISC Deployment Manager and is happy to be named, open a pull r
 or critical runtime vulnerabilities. It contains:
 
 - the product as `.tar.gz`;
-- a CycloneDX bill of materials;
+- two CycloneDX bills of materials: the engine and server, and the packages built into the screens;
 - the vulnerability check and the test run;
 - `SHA256SUMS`, signed with cosign (`COSIGN_KEY`) or GPG (`RELEASE_GPG_KEY`) when one is set up. This is the
   local build's file. A release on GitHub has one checksum file, `SHA256SUMS.txt`, covering every file there.
@@ -902,8 +882,8 @@ can't save settings that would shut themselves out.
 
 **One sign-in per person.** The person behind every action is the owner of the sign-in or personal access token
 the app is connected with. People who share one token appear as one person, and the separation rules can't tell
-them apart, so each person needs their own. As a second trace, every activity entry made in the desktop app or
-on the command line also records the computer name and the account signed in to that computer.
+them apart, so each person needs their own. As a second trace, every activity entry made on
+the command line also records the computer name and the account signed in to that computer.
 
 **What the app's own rules can and can't protect.** The tenant is protected by SailPoint: nobody changes a
 tenant through this app without a sign-in or token of their own that SailPoint lets make that change, and a
@@ -923,8 +903,7 @@ file can change those rules. So:
   Settings, and only a tenant admin can change settings or remove the lock. SailPoint's own audit records
   changes to that transform. Each computer with its own settings file must have the same file; teams
   normally share one data folder.
-- For rules nobody can edit, keep the data folder where users can't write the settings file: the web version
-  on a server, or a shared folder whose settings file only admins may change (ordinary folder permissions).
+- For rules nobody can edit, keep the data folder where users can't write the settings file: the team server.
 - Switch on "Respect Configuration Hub approvals" to add an approval kept by SailPoint itself.
 - Send evidence to storage the team can't change (Settings, Evidence), so the record of each deployment
   doesn't depend on files on anyone's computer.
@@ -935,9 +914,8 @@ line of the record is changed, removed or added outside the app, the deployment'
 stops joining up. This shows such edits; it can't show entries cut off the end, or a record rebuilt by someone
 who recomputed every hash. Evidence copies in storage the team can't change are the answer to that.
 
-**Closing the app.** Closing the desktop app while a step is running asks first. If it is closed anyway, the
-deployment's activity records who closed it, what was running and who had started it; the deployment then
-shows "Deploy stopped part-way" with Resume and Roll back.
+**Stopping the app.** If the app or its computer stops while a step is running, the deployment shows "Deploy
+stopped part-way" with Resume and Roll back.
 
 ## Safety rules
 
@@ -963,27 +941,13 @@ Set up the channels under **Settings › Connections** and choose the events und
 Events: planned, approved, rejected, deployed, verify passed/failed, rolled back, failed, watch passed/failed, drift found, digest.
 `npx iscdm notify-test` sends a test message to every channel.
 
-Email needs someone to send to: addresses under **Settings › Notifications**, or an approver group whose members have an email address. With neither, the deployment's activity says the email had nobody to send to. On the team server, the button in a message opens the server's own address (`WEBSITE_URL`); the desktop app's messages open the desktop app.
+Email needs someone to send to: addresses under **Settings › Notifications**, or an approver group whose members have an email address. With neither, the deployment's activity says the email had nobody to send to.
 
-**Links in messages** (Settings › Limits and links). Each message can carry two buttons:
-
-| Button | When | Opens |
-|---|---|---|
-| Open in the app | "Open in the app" links on (the default) | The desktop app at the deployment, on a computer where it is installed |
-| Open in the browser | The web version's address is set to an address other people can reach (not `localhost`) | The web version at the deployment |
-
-Chat apps such as Teams open web links but not app links (`iscdm://`), so "Open in the app" is a web link:
-
-- Without a link page it is `http://127.0.0.1:47613/open?id=<id>`. The desktop app answers it on that computer
-  only, while it is open, and comes to the front at the deployment.
-- With a link page it also starts a closed app. Put `docs/open.html` on any static host (GitHub Pages works: in
-  the repository's settings, Pages, serve the `docs` folder) and enter its address as the link page. The page
-  asks an open app first and otherwise starts the app with an `iscdm://` link, which the installer registers
-  (the portable app registers itself each time it starts). The deployment id is after `#` in the address, so it
-  is never sent to the page's host. The page holds no data and needs no upkeep.
-
-A link only chooses which page the app shows; it can't approve, deploy or change anything. The port (47613 by
-default) can be changed in Settings if another program uses it.
+**Links in messages.** Each message carries an **Open in the browser** button that opens the deployment. The
+address is the server's own (`WEBSITE_URL`), or the one an admin enters under Settings › Limits and links. A
+`localhost` address only opens on one computer, so no link is sent for it. Someone who is signed out signs in
+first and then lands on the same deployment. A link only chooses which page opens; it can't approve, deploy or
+change anything.
 
 ## A first deployment to a tenant
 
@@ -1122,7 +1086,7 @@ client limited to exactly these scopes.
   `iscdm watch --run ...`.
 - Role rules on accounts, entitlements or custom rules can't be predicted before deploy; they are marked as such and checked on test identities afterwards.
 - Accounts on a new source exist only after its first aggregation, so they can only be checked after deploy.
-- In the desktop app, scheduled checks run only while someone has the app open.
+- Scheduled checks run only while the app runs. On one person's computer, that is while its window is open.
 - ISC's per-tenant rate limits (see "Rate limits") are shared with everyone writing to that tenant. The app can
   only count its own calls, so a deploy can still be told to wait because of someone else's.
 - Pausing and resuming covers the default route's per-object writes. An SP-Config import or a Configuration Hub
@@ -1133,7 +1097,8 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 20 or later: `npm ci`, `npm test` (255 tests), `npm run build`, `npx iscdm demo --out runs`.
+Node.js 22 or later: `npm ci`, `npm test` (276 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+`npx iscdm demo --out runs`. To start what you built: `./app/run-local.sh`.
 
 ## License
 
@@ -1143,9 +1108,7 @@ MIT. See [LICENSE](LICENSE).
 
 | | |
 |---|---|
-| ![Deployments, with what is waiting and changes made outside the app](docs/screen-dashboard.png) | ![New deployment: compare, choose objects, describe the change](docs/screen-new-deployment.png) |
-| ![Approved and ready to deploy](docs/screen-plan-approved.png) | ![Deployed and verified](docs/screen-deployed.png) |
-| ![Pre-deploy checks and the checks chosen for this deployment](docs/screen-plan-checks.png) | ![What changes in the target and who is affected](docs/screen-access-impact.png) |
-| ![What was checked for each object](docs/screen-coverage.png) | ![Rolled back, with the reason](docs/screen-rolled-back.png) |
-| ![Checks chosen per deployment, with locks and a time estimate](docs/screen-checks-panel.png) | ![Approval, deploy, evidence and activity](docs/screen-plan-path-evidence.png) |
-| ![Related objects that differ in the target, offered on New deployment](docs/screen-dependencies-templates.png) | ![Changes made outside the app, with Check now and Accept as is](docs/screen-drift-digest.png) |
+| ![The welcome page before a tenant is connected](docs/screen-welcome.png) | ![Deployments, with what is waiting](docs/screen-dashboard.png) |
+| ![A plan waiting for approval: checks, what changes, who is affected](docs/screen-plan.png) | ![Rolled back, with the reason](docs/screen-rolled-back.png) |
+| ![New deployment, in dark colours: compare, choose objects, describe the change](docs/screen-new-deployment.png) | ![Settings, in dark colours: people and approvals](docs/screen-settings.png) |
+| ![What was checked for each object](docs/screen-coverage.png) | |

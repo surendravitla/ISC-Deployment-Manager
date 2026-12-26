@@ -1,0 +1,30 @@
+@use './deployments.shared';
+
+.pa-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.pa-card { background: var(--pa-surface); border: 1px solid var(--pa-line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 4px; }
+.pa-card-label, .pa-card-note { font-size: 13px; color: var(--pa-muted); }
+.pa-card-value { font-size: 30px; font-weight: 700; }
+.pa-warn { color: var(--pa-warn); }
+.pa-bad { color: var(--pa-bad); }
+.pa-search { display: flex; gap: 8px; align-items: center; color: var(--pa-muted); }
+.pa-search input { border: 1px solid var(--pa-field-line); border-radius: 8px; padding: 9px 12px; font: inherit; min-width: 260px; min-height: 40px; box-sizing: border-box; }
+
+.pa-header-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.pa-setup { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.pa-guide-panel { padding: 18px 20px; display: grid; gap: 12px; }
+.pa-setup-grid { margin: 0; width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; }
+.pa-setup-grid dt { color: var(--pa-muted); font-size: 13px; }
+.pa-setup-grid dd { margin: 2px 0 0; font-weight: 600; }
+.pa-small { margin: 0; color: var(--pa-muted); font-size: 13px; }
+
+.pa-digest { display: flex; gap: 8px; align-items: center; margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--pa-ground); }
+.pa-row-actions { white-space: nowrap; text-align: right; }
+.pa-row-actions button + button { margin-left: 6px; }
+.pa-linklike { font: inherit; background: none; border: none; padding: 0; cursor: pointer; color: inherit; display: inline-flex; gap: 6px; align-items: center; }
+.pa-drift-detail ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.pa-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.pa-drift-detail li .pa-sub { display: inline; margin-left: 6px; }
+
+.pa-setup { align-items: flex-start; }
+.pa-setup > div { flex: 1; }
+.pa-setup ul { margin: 6px 0 0; padding-left: 18px; }

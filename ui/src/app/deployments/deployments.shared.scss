@@ -1,0 +1,50 @@
+// Shared look for the deployment screens. The colours (--pa-...) are set in styles.scss, once for light and once for dark.
+.pa-page {
+  box-sizing: border-box;
+  max-width: 1240px;
+  padding: 28px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  color: var(--pa-ink);
+  font-size: 14px;
+}
+.pa-header { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; }
+.pa-heading { display: flex; flex-direction: column; gap: 6px; }
+.pa-heading h1 { margin: 0; font-size: 30px; font-weight: 700; }
+.pa-heading p { margin: 0; color: var(--pa-muted); font-size: 15px; }
+.pa-callout { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 12px; background: var(--pa-ground); border: 1px solid var(--pa-line); }
+.pa-callout-bad { background: var(--pa-bad-soft); border-color: var(--pa-bad-line); color: var(--pa-bad-soft-text); }
+.pa-loading { display: flex; justify-content: center; padding: 48px; }
+.pa-panel { background: var(--pa-surface); border: 1px solid var(--pa-line); border-radius: 14px; overflow: hidden; }
+.pa-panel-head { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; padding: 16px 20px; }
+.pa-panel-head h2, .pa-section-title { margin: 0; font-size: 19px; font-weight: 600; }
+.pa-panel-note { margin: 0; padding: 0 20px 14px; color: var(--pa-muted); }
+.pa-scroll { overflow-x: auto; }
+.pa-table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.pa-table th, .pa-table td { border-bottom: 1px solid var(--pa-line); padding: 12px 16px; text-align: left; vertical-align: top; }
+.pa-table thead th { font-size: 12px; font-weight: 600; color: var(--pa-muted); text-transform: uppercase; letter-spacing: .04em; background: var(--pa-raised); }
+.pa-table tbody tr:last-child th, .pa-table tbody tr:last-child td { border-bottom: none; }
+.pa-table tbody th { font-weight: 600; }
+.pa-table-fixed { table-layout: fixed; }
+.pa-table-fixed code { white-space: normal; overflow-wrap: anywhere; }
+.pa-sub { display: block; font-weight: 400; font-size: 12px; color: var(--pa-muted); }
+.pa-pill { display: inline-block; border-radius: 999px; padding: 3px 10px; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+.pa-pill-ok { background: var(--pa-ok-soft); color: var(--pa-ok-text); }
+.pa-pill-bad { background: var(--pa-bad-soft); color: var(--pa-bad-soft-text); }
+.pa-pill-warn { background: var(--pa-warn-soft); color: var(--pa-warn-soft-text); }
+.pa-pill-info { background: var(--pa-info-soft); color: var(--pa-info-text); }
+.pa-pill-off { background: var(--pa-off-soft); color: var(--pa-muted); }
+.pa-empty { margin: 0; padding: 24px 20px; color: var(--pa-muted); }
+code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--pa-code); border-radius: 4px; padding: 1px 5px; }
+
+.pa-page .mat-mdc-button-base { white-space: nowrap; }
+// Buttons inside a callout keep their own width.
+.pa-callout .pa-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.pa-callout .pa-actions button { flex: 0 0 auto; min-height: 40px; padding: 0 20px; }
+
+.pa-guide { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pa-guide li { display: flex; gap: 8px; align-items: flex-start; }
+.pa-guide li.pa-done { color: var(--pa-muted); }
+.pa-preset { display: flex; gap: 8px; flex-wrap: wrap; }
+.pa-advanced > summary { cursor: pointer; padding: 8px 0; font-weight: 600; }

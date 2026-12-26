@@ -1,0 +1,23 @@
+<main class="page">
+  <section class="card" aria-labelledby="h-signin">
+    @if (me().demo) {
+      <h1 id="h-signin">Welcome</h1>
+      <p>Plan, approve, deploy and roll back configuration between SailPoint Identity Security Cloud tenants. No tenant is connected yet.</p>
+      <a mat-flat-button class="wide" routerLink="/deployments"><mat-icon>science</mat-icon> Look around with sample deployments</a>
+      <p class="small">Made-up tenants. Nothing can be changed, and nothing touches a real tenant.</p>
+      <h2>Connect a tenant</h2>
+      <ol>
+        <li>In the tenant people sign in to, an admin creates an OAuth client: Admin, Global, Security Settings, API Management, New. Grant types Authorization Code and Refresh Token, scope <code>sp:scopes:all</code>.</li>
+        <li>Its redirect URL is <code>{{ callback }}</code></li>
+        <li>Put the tenant's address and the client's ID and secret in the app's settings file as <code>TENANT_URL</code>, <code>CLIENT_ID</code> and <code>CLIENT_SECRET</code>, and start the app again. The README says where the file is.</li>
+      </ol>
+    } @else {
+      <h1 id="h-signin">Sign in</h1>
+      <p>Use your SailPoint account@if (me().tenant) { in <strong>{{ me().tenant }}</strong>}.</p>
+      @if (problem(); as p) { <p class="problem" role="alert"><mat-icon>error</mat-icon><span>{{ p }}</span></p> }
+      <a mat-flat-button class="wide" [href]="usual()"><mat-icon>login</mat-icon> Sign in with SailPoint</a>
+      <a mat-stroked-button class="wide" [href]="password()"><mat-icon>password</mat-icon> Sign in with a user name and password</a>
+      <p class="small">The first button uses your tenant's usual sign-in, including single sign-on. Use the second when your account signs in to the tenant with its own user name and password. You type them on SailPoint's page, never here.</p>
+    }
+  </section>
+</main>

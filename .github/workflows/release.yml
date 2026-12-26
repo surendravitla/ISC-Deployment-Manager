@@ -25,13 +25,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run release
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: 'release/*.tar.gz, release/sbom.cdx.json'
+          subject-path: 'release/*.tar.gz, release/sbom.cdx.json, release/sbom-ui.cdx.json'
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -41,101 +41,6 @@ jobs:
           case "$TAG" in v[0-9]*) ;; *) echo "The tag must look like v1.2.3: $TAG"; exit 1 ;; esac
           pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" release/* --title "$TAG" --notes-file docs/RELEASE-NOTES.md --target "$GITHUB_SHA" $pre
-
-  # The desktop app, built the way SailPoint builds the UI Development Kit's own desktop releases: on GitHub's
-  # Windows, macOS and Linux machines, with the packaging settings in app/desktop-builder.json (an installer, a
-  # single-file program and a zip on Windows, a .dmg on macOS, an AppImage on Linux). The files are added to the same
-  # GitHub release, so people download and run them; nobody builds anything on their own computer.
-  # Code signing is optional: add the repository secrets WINDOWS_CERTIFICATE (the .pfx, base64) and
-  # WINDOWS_CERTIFICATE_PASSWORD and the Windows files are signed; without them they are unsigned.
-  desktop:
-    needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            label: windows
-            targets: --win
-          - os: macos-latest
-            label: macos
-            targets: --mac
-          - os: ubuntu-22.04
-            label: linux
-            targets: --linux
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.15.0'   # the kit's own build version
-      - name: Allow long paths (Windows)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1
-      - name: Build the deployment engine
-        run: |
-          npm ci
-          npm run build
-      - name: Get the UI Development Kit and add the Deployments screens
-        run: |
-          git -c core.autocrlf=false clone https://github.com/sailpoint-oss/ui-development-kit.git uidk
-          git -C uidk checkout --quiet "$(tr -d '[:space:]' < app/UIDK_COMMIT)"
-          git -C uidk apply --whitespace=nowarn ../app/uidk-deployments.patch
-      - name: Put the engine inside the desktop app
-        run: |
-          mkdir -p uidk/resources/deployments-engine
-          cp -R dist package.json uidk/resources/deployments-engine/
-          cd uidk/resources/deployments-engine
-          npm install --omit=dev --ignore-scripts --no-package-lock --no-audit --no-fund
-      - name: Install the kit
-        working-directory: uidk
-        env:
-          NPM_CONFIG_CACHE: ${{ github.workspace }}/.npm-cache
-        run: npm ci --no-audit --no-fund
-      - name: Build and package the desktop app
-        working-directory: uidk
-        env:
-          NODE_OPTIONS: '--max-old-space-size=8192'
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          npm run build:prod
-          npm run electron:tsc
-          if [ "${{ runner.os }}" = "Windows" ] && [ -n "$WINDOWS_CERTIFICATE" ]; then
-            export CSC_LINK="$WINDOWS_CERTIFICATE" CSC_KEY_PASSWORD="$WINDOWS_CERTIFICATE_PASSWORD"
-          else
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-          fi
-          # Its own name and identity (app/desktop-builder.json), so it runs next to the plain UI Development Kit
-          # desktop app and keeps its own settings folder. The version is the release tag's, so a pre-release
-          # (1.2.0-rc.1) shows as one in the installer and under Settings, Apps.
-          cp ../app/desktop-builder.json .
-          npx electron-builder build ${{ matrix.targets }} --publish never --config desktop-builder.json \
-            -c.extraMetadata.version="${TAG#v}"
-      - name: Collect the files
-        run: |
-          mkdir -p out
-          for f in uidk/release/*.exe uidk/release/*.zip uidk/release/*.dmg uidk/release/*.AppImage; do
-            [ -f "$f" ] || continue
-            n=$(basename "$f")
-            case "$n" in
-              *-Setup-*.exe) cp "$f" "out/ISC-Deployment-Manager-Setup-windows.exe" ;;
-              *-Portable-*.exe) cp "$f" "out/ISC-Deployment-Manager-Portable-windows.exe" ;;
-              *) cp "$f" "out/ISC-Deployment-Manager-${{ matrix.label }}.${f##*.}" ;;
-            esac
-          done
-          ls out/* > /dev/null
-      - uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: 'out/*'
-      - name: Add the desktop app to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" out/* --clobber
 
   # The team server as a container image on GitHub's container registry (public when the repository is).
   # The image runs as a non-root user (see app/Dockerfile).
@@ -159,8 +64,34 @@ jobs:
         run: |
           name="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           # "latest" moves only with a full release, never with a pre-release.
           case "$TAG" in *-*) echo "tags=$name:$TAG" >> "$GITHUB_OUTPUT" ;; *) echo "tags=$name:$TAG,$name:latest" >> "$GITHUB_OUTPUT" ;; esac
+      # Built and started once before it is published: without a sign-in client it must answer, show the sample
+      # deployments, and refuse to change them.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: app/Dockerfile
+          load: true
+          tags: iscdm-check
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start the image and ask it
+        run: |
+          docker run -d --name check -p 3000:3000 iscdm-check
+          for i in $(seq 1 60); do curl -fs http://localhost:3000/api/config && break; sleep 1; done
+          docker logs check
+          curl -fsS http://localhost:3000/api/config | grep -F '"version":"${{ steps.meta.outputs.version }}"'
+          curl -fsS http://localhost:3000/ | grep -q '<app-root>'
+          test "$(curl -fsS http://localhost:3000/api/deployments | jq length)" = 4
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/api/deployments/scan)" = 403
+          docker run --rm iscdm-check --help > /dev/null
+          for i in $(seq 1 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' check)" = healthy ] && break; sleep 2; done
+          test "$(docker inspect -f '{{.State.Health.Status}}' check)" = healthy
+          test "$(docker exec check id -u)" != 0
+          docker rm -f check > /dev/null
       - id: push
         uses: docker/build-push-action@v6
         with:
@@ -168,6 +99,8 @@ jobs:
           file: app/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
       - uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ steps.meta.outputs.name }}
@@ -196,11 +129,11 @@ jobs:
           mkdir -p out/ISC-Deployment-Manager
           docker cp "$id:/app" out/ISC-Deployment-Manager/app
           docker rm "$id" > /dev/null
-          test -f out/ISC-Deployment-Manager/app/dist/web-api.js
+          test -f out/ISC-Deployment-Manager/app/dist/server/main.js
       - name: Fetch Node.js for Windows and check it
         run: |
           mkdir work && cd work
-          BASE="https://nodejs.org/dist/latest-v20.x"
+          BASE="https://nodejs.org/dist/latest-v22.x"
           curl -fsSLO "$BASE/SHASUMS256.txt"
           curl -fsSL -o node.exe "$BASE/win-x64/node.exe"
           WANT="$(grep ' win-x64/node.exe$' SHASUMS256.txt | cut -d' ' -f1)"
@@ -232,9 +165,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" ISC-Deployment-Manager-windows-signed.zip --repo "$GITHUB_REPOSITORY" --clobber
 
-  # One list of hashes for every file of the release, the desktop files included, made after they are all there.
+  # The signed edition, started on a Windows computer: Windows itself checks the signature of node.exe, and the app
+  # must answer and show the sample deployments.
+  windows-check:
+    needs: windows-signed
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Unzip it, check the signature and start it
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISCDM_OPEN_BROWSER: 'no'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --pattern 'ISC-Deployment-Manager-windows-signed.zip'
+          Expand-Archive ISC-Deployment-Manager-windows-signed.zip -DestinationPath .
+          Set-Location ISC-Deployment-Manager
+          $sig = Get-AuthenticodeSignature .\node.exe
+          Write-Host "$($sig.Status): $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { throw 'The signature of node.exe is not valid.' }
+          $p = Start-Process -FilePath .\ISC-Deployment-Manager.cmd -PassThru -RedirectStandardOutput ..\out.txt -RedirectStandardError ..\err.txt
+          $ok = $false
+          foreach ($i in 1..60) {
+            try { $c = Invoke-RestMethod http://localhost:3000/api/config; $ok = $true; break } catch { Start-Sleep 1 }
+          }
+          Get-Content ..\out.txt, ..\err.txt
+          if (-not $ok) { throw 'The app did not answer.' }
+          if ($c.version -ne $env:TAG.Substring(1)) { throw "Wrong version: $($c.version)" }
+          $d = Invoke-RestMethod http://localhost:3000/api/deployments
+          if ($d.Count -ne 4) { throw "Expected 4 sample deployments, found $($d.Count)" }
+          if (-not (Test-Path .\settings.env)) { throw 'settings.env was not created.' }
+          $listen = Get-NetTCPConnection -LocalPort 3000 -State Listen
+          if ($listen.LocalAddress -ne '127.0.0.1') { throw "It listens on $($listen.LocalAddress), not only on this computer." }
+          Get-Process node | Stop-Process -Force
+
+  # One list of hashes for every file of the release, made after they are all there.
   checksums:
-    needs: [release, desktop, windows-signed]
+    needs: [release, windows-signed, windows-check]
     if: always() && needs.release.result == 'success'
     runs-on: ubuntu-latest
     steps:

@@ -1,5 +1,5 @@
-# ISC Deployment Manager app. Only the sign-in client is needed here: put TENANT_URL, CLIENT_ID and
-# CLIENT_SECRET in app/.env (never commit it), then
+# ISC Deployment Manager. Only the sign-in client is needed here: put TENANT_URL, CLIENT_ID and
+# CLIENT_SECRET in app/.env (never commit it; without them the app shows sample deployments only), then
 #   docker compose -f app/docker-compose.yml up -d --build
 # Everything else (SailPoint API clients, email, Teams, Slack, ServiceNow, Jira, evidence storage) is set up
 # by an admin on the app's Settings page. Values below are optional and only used when the screen has none.
@@ -12,16 +12,13 @@ services:
     ports:
       - "3000:3000"
     environment:
-      # Sign-in for admins and approvers (UI Development Kit OAuth client in the target tenant)
-      TENANT_URL: ${TENANT_URL:?set TENANT_URL in app/.env (e.g. https://acme.identitynow.com)}
-      CLIENT_ID: ${CLIENT_ID:?set CLIENT_ID in app/.env (the sign-in OAuth client)}
-      CLIENT_SECRET: ${CLIENT_SECRET:?set CLIENT_SECRET in app/.env}
+      # Sign-in for admins and approvers (an OAuth client in the tenant people sign in to)
+      TENANT_URL: ${TENANT_URL:-}
+      CLIENT_ID: ${CLIENT_ID:-}
+      CLIENT_SECRET: ${CLIENT_SECRET:-}
       REDIRECT_URI: ${REDIRECT_URI:-http://localhost:3000/api/oauth/callback}
       OAUTH_SCOPES: ${OAUTH_SCOPES:-sp:scopes:all}
       WEBSITE_URL: ${WEBSITE_URL:-http://localhost:3000}
-      # Made once and kept in the data volume when not set
-      JWT_SECRET: ${JWT_SECRET:-}
-      SESSION_SECRET: ${SESSION_SECRET:-}
       # Encryption key for secrets entered on the Settings page (32 bytes, base64). Recommended: from your
       # secret manager. When empty, a key file is made in the data volume; back it up with the data.
       ISCDM_SECRETS_KEY: ${ISCDM_SECRETS_KEY:-}

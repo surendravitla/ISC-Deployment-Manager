@@ -1,0 +1,299 @@
+/**
+ * The web server: sign-in, sessions, the screens' files, and the way in to the deployment engine. It is plain
+ * Node.js without a web framework. What a signed-in person may do is decided by the engine, not here.
+ */
+import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import type { ServerConfig } from './config';
+import { claimsOf, Refused, TenantSignIn } from './signin';
+import { fingerprint, RateLimit, sameText, secret, Session, Sessions, STATE_MS } from './sessions';
+
+export interface EngineOptions { runsDir: string; dataDir: string; policyPath: string; demoOf?: string }
+export interface Viewer { name: string; identityId: string | null; authorities?: string[] }
+/** What the server needs of the engine (src/): one function that answers every screen request. */
+export interface Engine {
+  handleRequest(o: EngineOptions, viewer: Viewer | null, method: string, path: string, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
+}
+
+export interface AppParts {
+  config: ServerConfig;
+  engine: Engine;
+  version: string;
+  clock?: () => number;
+  log?: (line: string) => void;
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string, readonly headers: Record<string, string> = {}) { super(message); }
+}
+
+/** Pages that a link may ask for. Anything else opens Deployments. */
+const PAGE = /^\/(deployments|deployment|deployment-new|deployment-settings|deployment-export)(\?[A-Za-z0-9._~%&=+:-]*)?(#[A-Za-z0-9_-]+)?$/;
+export const pageOf = (v: unknown): string => (typeof v === 'string' && v.length < 300 && PAGE.test(v) ? v : '/deployments');
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
+};
+const SMALL_BODY = 5 * 1024 * 1024;
+/** Connector files are sent as base64 inside JSON. */
+const ATTACHMENT_BODY = 280 * 1024 * 1024;
+const SCREEN_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const REPORT_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox";
+
+function cookiesOf(req: IncomingMessage): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0) out[part.slice(0, at).trim()] = part.slice(at + 1).trim();
+  }
+  return out;
+}
+
+/** The caller's address, for rate limits only. Behind a reverse proxy on a private address, the one the proxy saw. */
+function callerOf(req: IncomingMessage): string {
+  const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+  if (/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd])/i.test(peer)) {
+    const passed = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()?.trim();
+    if (passed) return passed.slice(0, 64);
+  }
+  return peer;
+}
+
+async function bodyOf(req: IncomingMessage, limit: number): Promise<unknown> {
+  if (Number(req.headers['content-length'] ?? 0) > limit) throw new HttpError(413, 'That is too large to send.', { Connection: 'close' });
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new HttpError(413, 'That is too large to send.', { Connection: 'close' });
+    parts.push(chunk as Buffer);
+  }
+  if (!size) return {};
+  if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) throw new HttpError(415, 'Send JSON.');
+  try {
+    return JSON.parse(Buffer.concat(parts).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'The request could not be read.');
+  }
+}
+
+export function createApp({ config, engine, version, clock = Date.now, log = (l) => console.log(l) }: AppParts): Server {
+  const secure = config.websiteUrl.startsWith('https://');
+  const port = new URL(config.websiteUrl).port;
+  // On http (this computer only) cookies are shared by every port, so the name carries the port.
+  const cookieName = (what: string) => (secure ? `__Host-iscdm-${what}` : `iscdm-${what}${port ? `-${port}` : ''}`);
+  const SESSION = cookieName('session');
+  const BROWSER = cookieName('signin');
+  const cookie = (name: string, value: string, maxAge?: number) =>
+    `${name}=${value}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}${maxAge === undefined ? '' : `; Max-Age=${maxAge}`}`;
+
+  const sessions = new Sessions(clock);
+  const signIn = config.signIn ? new TenantSignIn(config.signIn, log, clock) : null;
+  const demo = !signIn;
+  const signInLimit = new RateLimit(40, 5 * 60_000, clock);
+  const callerLimit = new RateLimit(600, 60_000, clock);
+  const sessionLimit = new RateLimit(1200, 60_000, clock);
+  const demoDir = join(config.dataDir, 'demo');
+  const options: EngineOptions = demo
+    ? { dataDir: demoDir, runsDir: join(demoDir, 'runs'), policyPath: join(demoDir, 'policy.json'), demoOf: config.dataDir }
+    : { dataDir: config.dataDir, runsDir: config.runsDir, policyPath: config.policyPath };
+  const DEMO_VIEWER: Viewer = { name: 'demo.visitor', identityId: null, authorities: [] };
+  const files = new Map<string, { data: Buffer; gzip: Buffer | null }>();
+
+  const send = (res: ServerResponse, status: number, type: string, data: string | Buffer, headers: Record<string, string | string[]> = {}) => {
+    res.writeHead(status, { 'Content-Type': type, 'Content-Length': String(Buffer.byteLength(data)), 'Cache-Control': 'no-store', ...headers });
+    res.end(res.req.method === 'HEAD' ? undefined : data);
+  };
+  const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string | string[]> = {}) =>
+    send(res, status, 'application/json; charset=utf-8', JSON.stringify(body ?? null), headers);
+  const go = (res: ServerResponse, to: string, cookies: string[] = []) => {
+    res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });
+    res.end();
+  };
+  const signInPage = (why: string, to?: string) =>
+    `${config.websiteUrl}/#/sign-in?problem=${why}${to && to !== '/deployments' ? `&to=${encodeURIComponent(to)}` : ''}`;
+  const limited = (wait: number) => {
+    if (wait) throw new HttpError(429, `Too many requests. Try again in ${wait} seconds.`, { 'Retry-After': String(wait) });
+  };
+
+  /** The signed-in person's session, renewed with the tenant when it is due. */
+  async function sessionOf(req: IncomingMessage): Promise<Session | null> {
+    const id = cookiesOf(req)[SESSION];
+    const s = sessions.get(id);
+    if (!s || !signIn) return null;
+    if (!(await signIn.keep(s))) {
+      sessions.close(id);
+      return null;
+    }
+    return s;
+  }
+
+  function mustCarryToken(req: IncomingMessage, s: Session): void {
+    const token = req.headers['x-csrf-token'];
+    if (req.headers['sec-fetch-site'] === 'cross-site' || typeof token !== 'string' || !sameText(token, s.csrf)) {
+      throw new HttpError(403, 'This request did not come from the app\'s own page (csrf). Reload the page and try again.');
+    }
+  }
+
+  // ------------------------------------------------------------------------------------ sign-in
+
+  async function startSignIn(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    limited(signInLimit.hit(callerOf(req)));
+    if (!signIn) return go(res, `${config.websiteUrl}/#/sign-in`);
+    // Opened at another address of this server (127.0.0.1 for localhost, say): move to the one the tenant sends
+    // people back to, or the cookie set here would not be there on the way back.
+    if (req.headers.host !== new URL(config.websiteUrl).host && !url.searchParams.has('moved')) {
+      url.searchParams.set('moved', '1');
+      return go(res, `${config.websiteUrl}/api/auth/login?${url.searchParams}`);
+    }
+    // One value per browser, so signing in from two tabs works.
+    const had = cookiesOf(req)[BROWSER];
+    const browser = had && /^[A-Za-z0-9_-]{43}$/.test(had) ? had : secret();
+    const state = sessions.begin(browser, pageOf(url.searchParams.get('to')));
+    go(res, await signIn.address(state, url.searchParams.get('password') === '1'), [cookie(BROWSER, browser, STATE_MS / 1000)]);
+  }
+
+  async function finishSignIn(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    limited(signInLimit.hit(callerOf(req)));
+    if (!signIn) return go(res, `${config.websiteUrl}/#/sign-in`);
+    const pending = sessions.finish(url.searchParams.get('state') ?? '', cookiesOf(req)[BROWSER] ?? '');
+    if (!pending) return go(res, signInPage('expired'));
+    if (url.searchParams.get('error')) {
+      log(`The tenant ended a sign-in: ${String(url.searchParams.get('error')).replace(/[^\w .-]/g, '').slice(0, 80)}`);
+      return go(res, signInPage('refused', pending.to));
+    }
+    const code = url.searchParams.get('code');
+    if (!code) return go(res, signInPage('refused', pending.to));
+    try {
+      const tokens = await signIn.exchange(code);
+      const who = claimsOf(tokens.access);
+      if (!who.name) {
+        log('A sign-in was refused: the token names no user (user_name).');
+        return go(res, signInPage('no-name', pending.to));
+      }
+      sessions.close(cookiesOf(req)[SESSION]);
+      const { id } = sessions.open(who.name, tokens);
+      go(res, `${config.websiteUrl}/#${pending.to}`, [cookie(SESSION, id), cookie(BROWSER, '', 0)]);
+    } catch (e) {
+      log(`A sign-in failed: ${(e as Error).message}.`);
+      go(res, signInPage(e instanceof Refused ? 'refused' : 'no-answer', pending.to));
+    }
+  }
+
+  async function me(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const about = { version, demo, tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null };
+    const s = await sessionOf(req);
+    json(res, 200, s ? { ...about, signedIn: true, name: s.name, csrfToken: s.csrf } : { ...about, signedIn: false });
+  }
+
+  async function signOut(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const id = cookiesOf(req)[SESSION];
+    const s = sessions.get(id);
+    if (s) {
+      mustCarryToken(req, s);
+      sessions.close(id);
+    }
+    json(res, 200, { signedIn: false }, { 'Set-Cookie': cookie(SESSION, '', 0) });
+  }
+
+  // ------------------------------------------------------------------------------------ the engine
+
+  async function deployments(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    const method = req.method === 'HEAD' ? 'GET' : req.method ?? 'GET';
+    let viewer: Viewer;
+    let body: unknown;
+    if (demo) {
+      if (method !== 'GET') throw new HttpError(403, 'These are sample deployments: they can be looked at, not changed. Connect a tenant to use the app for real.');
+      viewer = DEMO_VIEWER;
+    } else {
+      const s = await sessionOf(req);
+      if (!s) throw new HttpError(401, 'Sign in first.');
+      limited(sessionLimit.hit(fingerprint(s.csrf)));
+      // Sample data in place of the real deployments would be shown to the whole team.
+      if (path === '/api/deployments/demo') throw new HttpError(404, 'Not found');
+      if (method !== 'GET') {
+        mustCarryToken(req, s);
+        // Read only once the caller is known, so nobody else can send large files.
+        body = await bodyOf(req, path === '/api/deployments/attachments' ? ATTACHMENT_BODY : SMALL_BODY);
+      }
+      const who = claimsOf(s.tokens.access);
+      viewer = { name: s.name, identityId: who.identityId, authorities: who.authorities };
+    }
+    const r = await engine.handleRequest(options, viewer, method, path, body, (e) => log(`Deployment engine error: ${(e as Error)?.stack ?? e}`));
+    if (/\/report$/.test(path) && r.status === 200 && typeof r.body === 'string') {
+      return send(res, 200, TYPES['.html'], r.body, { 'Content-Security-Policy': REPORT_POLICY });
+    }
+    json(res, r.status, r.body);
+  }
+
+  // ------------------------------------------------------------------------------------ the screens' files
+
+  async function screen(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Not allowed');
+    const name = path === '/' ? '/index.html' : path;
+    const ext = extname(name);
+    // Every page lives behind # on the first address; anything else goes there.
+    if (!ext) return go(res, '/');
+    const file = normalize(join(config.publicDir, name));
+    if (!TYPES[ext] || name.includes('\0') || !file.startsWith(normalize(config.publicDir) + sep)) throw new HttpError(404, 'Not found');
+    let f = files.get(file);
+    if (!f) {
+      const data = await readFile(file).catch(() => { throw new HttpError(404, 'Not found'); });
+      f = { data, gzip: /^(\.html|\.js|\.css|\.json|\.svg|\.txt)$/.test(ext) ? gzipSync(data) : null };
+      files.set(file, f);
+    }
+    const zipped = f.gzip && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+    send(res, 200, TYPES[ext], zipped ? f.gzip! : f.data, {
+      'Cache-Control': /-[A-Z0-9]{8}\.\w+$/.test(name) ? 'public, max-age=31536000, immutable' : 'no-cache',
+      Vary: 'Accept-Encoding', ...(zipped ? { 'Content-Encoding': 'gzip' } : {}),
+    });
+  }
+
+  async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let url: URL;
+    let path: string;
+    try {
+      url = new URL(req.url ?? '/', 'http://app');
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      throw new HttpError(400, 'The request could not be read.');
+    }
+    if (path === '/api/config') return json(res, 200, { name: 'ISC Deployment Manager', version, ok: true });
+    limited(callerLimit.hit(callerOf(req)));
+    const is = (m: string, p: string) => req.method === m && path === p;
+    if (is('GET', '/api/auth/login')) return startSignIn(req, res, url);
+    if (is('GET', '/api/oauth/callback')) return finishSignIn(req, res, url);
+    if (is('GET', '/api/auth/me')) return me(req, res);
+    if (is('POST', '/api/auth/logout')) return signOut(req, res);
+    // The path is passed on as it was sent: the engine decodes the parts itself.
+    if (path === '/api/deployments' || path.startsWith('/api/deployments/')) return deployments(req, res, url.pathname.replace(/\/+$/, ''));
+    if (path === '/api' || path.startsWith('/api/')) throw new HttpError(404, 'Not found');
+    return screen(req, res, path);
+  }
+
+  const server = createServer((req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', SCREEN_POLICY);
+    if (secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    answer(req, res).catch((e) => {
+      const known = e instanceof HttpError;
+      if (!known) log(`Server error: ${(e as Error)?.stack ?? e}`);
+      if (res.headersSent) { res.destroy(); return; }
+      json(res, known ? e.status : 500, { error: known ? e.message : 'The server hit an error. Check its log.' }, known ? e.headers : {});
+    });
+  });
+  // A large connector file over a slow line takes a while.
+  server.requestTimeout = 20 * 60_000;
+  const sweep = setInterval(() => sessions.sweep(), 60_000);
+  sweep.unref();
+  server.on('close', () => clearInterval(sweep));
+  return server;
+}

@@ -1,7 +1,6 @@
 /**
- * The app's requests as one table, for hosts that don't run the kit's web server: the desktop app passes each
- * screen request (method, path, body) here unchanged. Paths and checks match the web server's routes, so both
- * modes behave the same. Every engine function still checks who may do what; this only maps requests to calls.
+ * The app's requests as one table. The web server (server/) passes each screen request (method, path, body) here
+ * unchanged. Every engine function checks who may do what; this only maps requests to calls.
  */
 import * as E from './engine';
 import type { EngineOptions } from './engine';

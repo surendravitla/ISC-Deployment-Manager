@@ -1,8 +1,8 @@
-# Builds the engine and runs its tests on every push and pull request, on Linux and Windows.
+# Builds the engine, the server and the screens and runs the tests on every push and pull request, on Linux and Windows.
 name: test
 on:
   push:
-    branches: [main]
+    branches: [main, standalone]
   pull_request:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: [20, 22]
+        node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -24,3 +24,5 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm audit --omit=dev
+      - run: npm run build:ui
+      - run: npm --prefix ui audit --omit=dev

@@ -1,6 +1,4 @@
-# Files that must keep Unix line endings on every system: the kit patch does not apply otherwise, and the
-# container cannot run a script saved with Windows line endings.
-*.patch text eol=lf
+# Files that must keep Unix line endings on every system: a container cannot run a script saved with Windows
+# line endings.
 *.sh text eol=lf
-app/UIDK_COMMIT text eol=lf
 app/windows/ISC-Deployment-Manager.cmd -text

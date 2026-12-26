@@ -1,0 +1,13 @@
+.git
+node_modules
+ui/node_modules
+ui/dist
+ui/.angular
+dist
+build-test
+release
+runs
+app/data
+app/.env
+app/.local
+**/.env

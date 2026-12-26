@@ -124,6 +124,8 @@ export class FakeTenant {
   searchLag = new Map<string, number>();
   /** What the access token says (user level in "authorities", scopes in "scope"); none: a plain token. */
   tokenClaims: Record<string, unknown> | null = null;
+  /** Set to answer what the sign-in's API client may do, and list identity profiles and transforms with their count, as a tenant does. */
+  answersLists = false;
   /** New import and deploy jobs report IN_PROGRESS for this many status checks before they finish. */
   slowPolls = 0;
   private pending: Record<string, number> = {};
@@ -696,6 +698,16 @@ export class FakeTenant {
       const waiting = (this.pending[mm[1]] ?? 0) > 0;
       if (waiting) this.pending[mm[1]]--;
       return this.send(res, 200, waiting ? { ...this.deploys[mm[1]], status: 'IN_PROGRESS' } : this.deploys[mm[1]]);
+    }
+    if (this.answersLists && m === 'GET') {
+      if (path.startsWith('/oauth-clients/v1/')) return this.send(res, 200, { scope: ['sp:scopes:all'] });
+      const type = path === '/identity-profiles/v1' ? 'IDENTITY_PROFILE' : path === '/transforms/v1' ? 'TRANSFORM' : null;
+      if (type) {
+        const all = Object.values(this.objects).filter((o) => o.self?.type === type).map((o) => ({ id: o.self?.id, name: o.self?.name }));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'X-Total-Count': String(all.length) });
+        res.end(JSON.stringify(all.slice(Number(url.searchParams.get('offset') ?? 0))));
+        return;
+      }
     }
     return this.send(res, 404, { error: `no fake route for ${m} ${path}` });
   }

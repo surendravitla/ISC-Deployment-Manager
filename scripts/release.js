@@ -2,8 +2,9 @@
 /**
  * Builds a release for review and distribution:
  *
- *   release/isc-deployment-manager-<version>.tar.gz   the product (source, app launchers, kit patch, docs)
+ *   release/isc-deployment-manager-<version>.tar.gz   the product (source, app launchers, docs)
  *   release/sbom.cdx.json                              CycloneDX software bill of materials (runtime packages)
+ *   release/sbom-ui.cdx.json                           the same for the packages built into the screens
  *   release/npm-audit.json                             known-vulnerability check of runtime packages
  *   release/test-results.txt                           the full test run
  *   release/SHA256SUMS                                 SHA-256 of every file above
@@ -61,26 +62,39 @@ if (!sbom.ok) {
   process.exit(1);
 }
 writeFileSync(join(out, 'sbom.cdx.json'), sbom.out.slice(sbom.out.indexOf('{')));
+const ui = { cwd: join(root, 'ui') };
+const sbomUi = run(npm, ['sbom', '--sbom-format', 'cyclonedx', '--omit', 'dev', '--package-lock-only'], ui);
+if (!sbomUi.ok) {
+  say(`npm sbom failed for the screens: ${sbomUi.out.slice(0, 300)}`);
+  process.exit(1);
+}
+writeFileSync(join(out, 'sbom-ui.cdx.json'), sbomUi.out.slice(sbomUi.out.indexOf('{')));
 
 say('Checking runtime packages for known vulnerabilities');
-const audit = run(npm, ['audit', '--omit', 'dev', '--json']);
-writeFileSync(join(out, 'npm-audit.json'), audit.out.slice(audit.out.indexOf('{')));
+const audits = {};
 let vulns = 0;
-try {
-  const meta = JSON.parse(audit.out.slice(audit.out.indexOf('{'))).metadata?.vulnerabilities ?? {};
-  vulns = (meta.high ?? 0) + (meta.critical ?? 0);
-} catch {
-  /* reported below as unknown */
+for (const [part, opts] of [['engine and server', {}], ['screens', ui]]) {
+  const audit = run(npm, ['audit', '--omit', 'dev', '--package-lock-only', '--json'], opts);
+  try {
+    audits[part] = JSON.parse(audit.out.slice(audit.out.indexOf('{')));
+  } catch {
+    audits[part] = null;
+  }
+  const meta = audits[part]?.metadata?.vulnerabilities;
+  if (!meta) {
+    say(`The vulnerability check gave no answer for the ${part}. No release was built.`);
+    process.exit(1);
+  }
+  vulns += (meta.high ?? 0) + (meta.critical ?? 0);
 }
+writeFileSync(join(out, 'npm-audit.json'), `${JSON.stringify(audits, null, 2)}\n`);
 if (vulns) {
   say(`${vulns} high or critical vulnerabilities in runtime packages: see release/npm-audit.json. No release was built.`);
   process.exit(1);
 }
 
 say('Packing the product');
-const skip = new Set(['node_modules', 'build-test', 'release', '.git', '.local', 'data']);
-// Other kit components you add are yours, not part of this product: keep only the folder's README.
-const isAddon = (rel) => rel.startsWith('app/kit-addons/') && rel !== 'app/kit-addons/README.txt';
+const skip = new Set(['node_modules', 'build-test', 'release', '.git', '.angular', '.local', 'data']);
 const files = [];
 const walk = (dir) => {
   for (const f of readdirSync(dir)) {
@@ -88,7 +102,7 @@ const walk = (dir) => {
     if (skip.has(f) || f === '.env') continue;
     const rel = relative(root, p).split('\\').join('/');
     if (statSync(p).isDirectory()) walk(p);
-    else if (!isAddon(rel)) files.push(rel);
+    else files.push(rel);
   }
 };
 walk(root);

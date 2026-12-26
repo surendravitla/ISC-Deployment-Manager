@@ -16,7 +16,7 @@ variables:
   CANARIES: "canaries.txt"
 
 default:
-  image: node:20
+  image: node:22
   before_script:
     - npm ci && npm run build
 

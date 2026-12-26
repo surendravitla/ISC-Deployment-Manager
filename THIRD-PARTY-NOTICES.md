@@ -1,28 +1,27 @@
 # Third-party notices
 
-ISC Deployment Manager is released under the MIT License (see [LICENSE](LICENSE)).
+ISC Deployment Manager is licensed under the MIT License (see LICENSE). It uses the following third-party software.
 
-## SailPoint UI Development Kit
+## In the engine and the web server
 
-The Deployments screens are an add-on for the SailPoint UI Development Kit
-(https://github.com/sailpoint-oss/ui-development-kit). This repository does not contain the kit. It contains a
-patch (`app/uidk-deployments.patch`) that adds the Deployments screens to a copy of the kit, which the build
-scripts download from the kit's own repository. A patch necessarily quotes a few lines of the files it changes.
+Runtime packages are listed with their versions and licences in the bill of materials each release includes
+(`sbom.cdx.json`). They are under permissive licences (MIT, BSD, ISC, Apache-2.0). The direct ones are
+SailPoint's TypeScript SDK (`sailpoint-api-client`, MIT), `axios` (MIT) and `nodemailer` (MIT-0).
 
-The kit's README states: "Distributed under the MIT License. See `LICENSE.txt` for more information." The kit is
-the work of SailPoint Technologies and its contributors. A packaged build of this project (the desktop app or a
-container image) contains the kit and is distributed under the same MIT terms, with this notice.
+## In the screens
 
-"SailPoint" and the SailPoint logo are trademarks of SailPoint Technologies, Inc. This project is a community
-project and is not a SailPoint product.
+The screens are built with Angular and Angular Material (MIT) and RxJS (Apache-2.0), and use the Material Icons
+font by Google (Apache-2.0) through the `material-icons` package. The packages are listed in `sbom-ui.cdx.json`,
+and the licence texts of everything built into the screens are in `3rdpartylicenses.txt` beside them
+(`/app/public/3rdpartylicenses.txt` in the container image).
 
-## Other packages
+## In the container image and the Windows edition
 
-The engine's own dependencies and their licences are listed in the bill of materials that every release
-includes (`sbom.cdx.json`). A packaged desktop build also carries the kit's own list of third-party licences.
+The container image is built on the official Node.js image (Node.js, MIT and others; Alpine Linux packages under
+their own licences). The Windows edition includes `node.exe` as published by the Node.js project, with its licence
+in `NODE-LICENSE.txt`.
 
-## Node.js
+## Names
 
-The signed edition for Windows (`ISC-Deployment-Manager-windows-signed.zip`) includes `node.exe` from
-https://nodejs.org, unchanged, with its licence as `NODE-LICENSE.txt`. Node.js is distributed under the MIT
-License; that file lists the licences of the parts it includes.
+SailPoint and Identity Security Cloud are trademarks of SailPoint Technologies, Inc. This is a community project; it
+is not made, endorsed or supported by SailPoint.

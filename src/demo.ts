@@ -2,13 +2,14 @@
  * Demo deployments against two simulated tenants, for trying the app without ISC:
  * one waiting for approval, one approved, one deployed and verified, one rolled back.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IscClient, setPollSeconds } from './client';
 import * as pipeline from './pipeline';
 import { loadPolicy } from './policy';
 import { Run } from './run';
+import { isSealedName } from './sealed';
 import { exportConfig, select } from './spconfig';
 import { FakeTenant, item } from './testing/fakeTenant';
 
@@ -23,6 +24,10 @@ export async function makeDemoRuns(outDir: string): Promise<void> {
   setPollSeconds(0);
   const sbx = new FakeTenant('acme-sb');
   const prd = new FakeTenant('acme');
+  for (const t of [sbx, prd]) {
+    t.tokenClaims = { authorities: ['ORG_ADMIN'] };
+    t.answersLists = true;
+  }
   sbx.add(item('SOURCE', 'Acme HR', { connectorAttributes: { pageSize: 500 } }));
   sbx.add(item('TRANSFORM', 'New Email Format', { type: 'lower' }));
   sbx.add(item('IDENTITY_PROFILE', 'Employees', { identityAttributeConfig: profileCfg('upper') }));
@@ -70,7 +75,15 @@ export async function makeDemoRuns(outDir: string): Promise<void> {
     await deploy('CHG0012345', 'Acme HR display name and email mapping', 'acme.author', ['IDENTITY_PROFILE::Employees', 'TRANSFORM::New Email Format']);
 
     mkdirSync(outDir, { recursive: true });
-    for (const d of readdirSync(work)) cpSync(join(work, d), join(outDir, d), { recursive: true });
+    for (const d of readdirSync(work)) {
+      if (!existsSync(join(work, d, 'plan.json'))) continue; // the work folder's own key and records stay behind
+      cpSync(join(work, d), join(outDir, d), { recursive: true });
+      // Raw exports are sealed with their data folder's key: seal the copies with the key of the folder they are in now.
+      const from = new Run(join(work, d));
+      const to = new Run(join(outDir, d));
+      for (const f of readdirSync(from.dir)) if (isSealedName(f)) to.save(f, from.load(f));
+    }
+    rmSync(work, { recursive: true, force: true });
     if (!existsSync(join(outDir, 'README.txt'))) writeFileSync(join(outDir, 'README.txt'), 'Demo deployments made by `iscdm demo` against simulated tenants.\n');
   } finally {
     await sbx.stop();
