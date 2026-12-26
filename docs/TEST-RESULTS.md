@@ -160,6 +160,15 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N8 | Signed Windows edition on a Windows machine | Pass | Signature of node.exe valid; first start creates settings.env; only that computer can reach it |
 | N9 | Upgrade to 1.2.0-rc.3 (the new screens), same data volume | Pass | Healthy in seconds; all 11 deployments still there; requests without a sign-in refused |
 | N10 | New sign-in page on the server | Pass | Both buttons there, the tenant shown as reachable; the second opens SailPoint's user name and password page (the first was opened on rc.2, N6) |
+| N11 | Signed in as a person who is not an admin | Pass | With user name and password. Settings can be read; saving is refused by the server |
+| N12 | Compare the two real tenants from the new screens | Pass | 1,363 sandbox objects, under a minute |
+| N13 | Plan with the real tenants: 5 base objects; 31 transforms; 150 roles; 100 access profiles with 50 roles; a change to 30 roles | Pass | 34 to 67 seconds each, nothing blocked, missing owners replaced by the remembered choice |
+| N14 | Identity attributes, plan only | Blocked correctly | Named the 34 sources, 3 rules and the group it would need; withdrawn |
+| N15 | The author approves their own plan, or deploys without an approval | Pass | Both refused, with the reason |
+| N16 | Phone width with the real data | Pass | Deployments, a deployment, New deployment, Export and Settings: nothing wider than the screen |
+| N17 | Evidence zip and change report of a 150-object deployment; a deployment that is not in the list | Pass | |
+| N18 | Upgrade to 1.2.0-rc.5 while signed in | Pass | Everyone signed out, all deployments kept; after signing in the same deployment opened |
+| N19 | Objects that share a type and name | Fault found and fixed | 15 names on the sandbox (lifecycle states, one workflow). They could be planned as one another; now they can't be chosen, and such a plan is blocked |
 
 | Run against simulated tenants | Result |
 |---|---|
@@ -178,7 +187,8 @@ is signed in; the second was run in a browser against simulated tenants before t
 | Nothing loaded from outside, no errors in the browser console | Pass |
 | Every heading, button, label and column of the earlier screens still there (`test/parts.json`) | Pass |
 
-Rows S2 to S26 with a signed-in person are still to be run again on this version with the two real tenants.
+Still to be run again on this version with the two real tenants: approval by a second person, deploy, verify and roll
+back (S7 to S9, S18 to S20, S25), messages (S12, S24), and the rows that need an admin (S4, S5, S11, S26).
 
 ## Still to run
 
