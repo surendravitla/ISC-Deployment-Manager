@@ -79,7 +79,7 @@ Configuration Hub approvals when they are switched on.
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
 | Clean install and upgrade, Windows desktop app | Untested | |
 | macOS and Linux desktop builds | Untested | Experimental |
-| Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest single deploy: 150 roles; largest compare: about 1,200 objects |
+| Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest single deploys: 150 roles, and 100 access profiles with 50 roles that use them; largest compare: about 1,200 objects |
 | Plan or deploy from a Git branch | Not built | The app plans from the sandbox tenant; Git is an export |
 | Branding logo images | Not built | |
 | Building connectors from source | Not built | By design |
