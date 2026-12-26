@@ -19,11 +19,20 @@ Three workflows for a repository that holds your SailPoint configuration as file
    ```
 
    An author can't approve their own change and an approver can't deploy, unless the policy says otherwise.
+   **Owners.** An owner the sandbox has and the target doesn't blocks the plan. Name the person to use instead in
+   `owners.json`, by user name, and add `"owner_choice": true` to the features in `policy.json`:
+
+   ```json
+   { "sandbox.admin": "target.admin" }
+   ```
 3. Under **Settings, Secrets and variables, Actions**, add:
    - `ISC_SRC_TENANT`, `ISC_SRC_CLIENT_ID`, `ISC_SRC_CLIENT_SECRET`: the sandbox. Read access is enough.
    - `ISC_DST_TENANT`, `ISC_DST_CLIENT_ID`, `ISC_DST_CLIENT_SECRET`: the tenant deployments go to.
    - one `ISCDM_SECRET_<NAME>` for each `${secret:NAME}` in the files, and a line for it in the deploy job of
      `isc-deploy.yml`. Only variables that start with `ISCDM_SECRET_` can be read by a file.
+   A tenant whose API address isn't `https://<tenant>.api.identitynow.com` (a demo or partner tenant, say) also needs
+   the variable `ISC_SRC_BASE_URL` or `ISC_DST_BASE_URL` on the Variables tab, for example
+   `https://acme.api.identitynow-demo.com`.
 4. Under **Settings, Actions, General**, allow GitHub Actions to create pull requests, if you use the export.
 
 ## Who approves
@@ -32,6 +41,12 @@ The approval is an approving review of the pull request's **last commit**, by so
 deploy checks this itself, so it also holds where the GitHub plan has no required reviewers for private repositories.
 A review of an earlier commit, or one taken back, doesn't count. The person who merges is recorded as the deployer and
 can't be the approver.
+
+## One way in
+
+The pipeline and the app don't know of each other's plans. Both refuse to deploy when the tenant changed after the plan,
+but to keep a tenant changed from one place only, set "Deployments may come from" in the app (Settings, Git) to
+**The Git pipeline only**. If you deploy from the app instead, disable `isc-deploy` under Actions.
 
 ## What to know
 

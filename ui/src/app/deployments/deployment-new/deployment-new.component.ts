@@ -275,6 +275,7 @@ export class DeploymentNewComponent implements OnInit {
     try {
       const [caps, scan] = await Promise.all([this.frame.load(), this.api.scan()]);
       this.scan.set(scan);
+      if (caps.deployFrom === 'git') await this.chooseFrom('git');
       this.canaries.set((caps.defaultCanaries ?? []).join('\n'));
       if (caps.checks) this.checks.set({ ...caps.checks.defaults });
       this.stage.set(caps.stages?.[0]?.name ?? '');

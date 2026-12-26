@@ -212,3 +212,44 @@ test('addresses, branches and folders are checked, and the token stays out of co
   await assert.rejects(readRepository({ url: bare }, 'main', 'config', 'w'), /isn't in the repository at main/);
   assert.deepEqual(readdirSync('w'), [], 'nothing is left behind');
 });
+
+test('deployments can be limited to one place, also for a plan made before', async () => {
+  await exported();
+  const id = await plan('GIT7', ['TRANSFORM::New Transform']);
+  await decide(o(), id, approver, 'approve');
+  const only = (deploy_from: string) => policy({ extras: { features, git: { push: true, branch: 'export/x', pull_request: false, deploy_from } } });
+  only('sandbox');
+  await assert.rejects(plan('GIT8', ['SOURCE::HR']), /come from the sandbox only/);
+  await assert.rejects(startDeploy(o(), id, deployer), /come from the sandbox only/);
+  only('pipeline');
+  await assert.rejects(plan('GIT8', ['SOURCE::HR']), /by the Git pipeline only/);
+  await assert.rejects(startDeploy(o(), id, deployer), /by the Git pipeline only/);
+  only('git');
+  await assert.rejects(plan('GIT8', ['SOURCE::HR'], { gitRef: '' }), /come from Git only/);
+  await ok(startDeploy(o(), id, deployer));
+  only('pipeline');
+  await ok(startRollback(o(), id, deployer, 'still possible', true));
+});
+
+test('the import preview is told of a source that goes in first, and the command line can name owners', async () => {
+  env.sbx.add(item('IDENTITY_PROFILE', 'Acme Ledger People', { owner: { type: 'IDENTITY', name: 'Gone Person', id: 'SBX-GONE' }, authoritativeSource: { type: 'SOURCE', name: 'Acme Ledger' }, identityAttributeConfig: { enabled: true, attributeTransforms: [] } }));
+  const seen: string[][] = [];
+  env.prd.onImport = (doc: any, preview: boolean) => { if (preview) seen.push(doc.objects.map((x: any) => x.self.name)); };
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, owner_choice: true } } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  try {
+    assert.equal(await cli('files', '--out', 'config'), 0);
+    writeFileSync('s.txt', 'SOURCE::Acme Ledger\nIDENTITY_PROFILE::Acme Ledger People\n');
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--select', 's.txt', '--out', 'b.json'), 0);
+    const args = ['plan', '--bundle', 'b.json', '--ticket', 'P1', '--author', 'test-author', '--owners', 'owners.json'];
+    await cli(...args, '--run', 'runs/P1');
+    assert.deepEqual(seen.at(-1)!.sort(), ['Acme Ledger', 'Acme Ledger People']);
+    writeFileSync('owners.json', JSON.stringify({ 'Gone Person': 'nobody.here' }));
+    assert.equal(await cli(...args, '--run', 'runs/P2'), 1);
+    const someone = Object.values(env.prd.identities)[0] as any;
+    writeFileSync('owners.json', JSON.stringify({ 'Gone Person': someone.name }));
+    await cli(...args, '--run', 'runs/P3');
+    const p = JSON.parse(readFileSync('runs/P3/plan.json', 'utf8'));
+    assert.ok(p.substitutions.some((x: any) => x.from === 'Gone Person' && x.to === someone.name), JSON.stringify(p.substitutions));
+  } finally { delete process.env.ISCDM_POLICY; }
+});

@@ -15,12 +15,13 @@ permissions:
   pull-requests: write
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.8
+  APP_VERSION: v1.2.0-rc.9
 jobs:
   export:
     runs-on: ubuntu-latest
     env:
       ISC_SRC_TENANT: ${{ secrets.ISC_SRC_TENANT }}
+      ISC_SRC_BASE_URL: ${{ vars.ISC_SRC_BASE_URL }}
       ISC_SRC_CLIENT_ID: ${{ secrets.ISC_SRC_CLIENT_ID }}
       ISC_SRC_CLIENT_SECRET: ${{ secrets.ISC_SRC_CLIENT_SECRET }}
       OBJECTS: ${{ inputs.objects }}

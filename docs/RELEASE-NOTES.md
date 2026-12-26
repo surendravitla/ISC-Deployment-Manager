@@ -37,6 +37,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Deploy from Git.** A deployment can take its objects from one commit of a repository instead of the sandbox, on the
   server or in a pipeline that plans on a pull request, takes its review as the approval and deploys on merge. Switched
   off until tried on a tenant.
+- **Deployments from one place only.** Settings, Git can limit deployments to the sandbox, to Git or to the pipeline.
+- **Fixed: a new identity profile together with its new source,** with "Sources: partial updates" on, was reported by the
+  import check as pointing to nothing.
 - **Secrets by name.** Files in Git hold `${secret:NAME}`; the deploy reads the value from `ISCDM_SECRET_NAME` and stops
   before writing anything when it isn't set. Replacing a secret the target already has is a choice of its own, switched off.
 - **Export to Git** can push to a repository set under Connections, with no working copy on the server. Its files now hold

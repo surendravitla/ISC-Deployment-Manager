@@ -264,7 +264,7 @@ export interface Extras {
   tenant_values: TenantValue[];
   never_deploy: { key: string; tenants: string[] }[];
   secret_env: { key: string; field: string; tenant: string; env: string }[];
-  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string };
+  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline' };
   network_address: string;
   owner_match: 'name' | 'alias';
   connector_file_approval: boolean;
@@ -394,6 +394,7 @@ export interface ImpactRow {
 
 export interface Capabilities {
   git?: { repository: string; ref: string } | null;
+  deployFrom?: 'either' | 'sandbox' | 'git' | 'pipeline';
   viewer: string | null;
   canAuthor: boolean;
   cannotAuthorReason: string | null;

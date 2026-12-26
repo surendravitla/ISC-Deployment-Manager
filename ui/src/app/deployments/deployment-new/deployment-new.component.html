@@ -28,7 +28,7 @@
             <div class="filters">
               <label class="field"><span>Take the objects from</span>
                 <select id="n-from" [ngModel]="from()" (ngModelChange)="chooseFrom($event)" [disabled]="scanning() || planning()">
-                  <option value="sandbox">{{ caps()?.tenants?.source || 'The sandbox' }}</option><option value="git">Git</option>
+                  @if (caps()?.deployFrom !== 'git') { <option value="sandbox">{{ caps()?.tenants?.source || 'The sandbox' }}</option> }<option value="git">Git</option>
                 </select></label>
               @if (from() === 'git' && g.repository) {
                 <label class="field"><span>Branch, tag or commit</span><input id="n-ref" class="mono" type="text" [ngModel]="gitRef()" (ngModelChange)="gitRef.set($event)" [disabled]="scanning()"></label>

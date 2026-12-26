@@ -21,9 +21,10 @@ permissions:
   actions: read            # the deploy fetches the reviewed plan
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.8          # pin a version; the plan and the deploy must use the same one
+  APP_VERSION: v1.2.0-rc.9          # pin a version; the plan and the deploy must use the same one
   ISCDM: node .iscdm/dist/cli.js
   ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+  ISC_DST_BASE_URL: ${{ vars.ISC_DST_BASE_URL }}
   ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
   ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
   GH_TOKEN: ${{ github.token }}
@@ -38,7 +39,7 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       HEAD: ${{ github.event.pull_request.head.sha }}
       BASE: ${{ github.event.pull_request.base.ref }}
-      AUTHOR: ${{ github.event.pull_request.user.login }}
+      OPENED_BY: ${{ github.event.pull_request.user.login }}
       TITLE: ${{ github.event.pull_request.title }}
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +56,10 @@ jobs:
           git -c core.quotePath=false diff --name-only "origin/$BASE...$HEAD" -- config > changed.txt
           $ISCDM bundle --folder config --changed changed.txt --commit "$HEAD" --ref "PR $PR" \
             --repository "https://github.com/$GITHUB_REPOSITORY" --out bundle.json
-          $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$AUTHOR"
+          # A pull request the export opened is by whoever ran the export, not by the robot that opened it.
+          author="$OPENED_BY"
+          case "$author" in *'[bot]') author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD" --jq '.author.login // .commit.author.name');; esac
+          $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json
       - name: Show the plan on the pull request
         if: always()
         run: |

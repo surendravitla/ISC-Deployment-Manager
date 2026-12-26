@@ -153,6 +153,8 @@ export class FakeTenant {
   delayMs = 0;
   /** How many imports of an identity profile are refused because identity tasks are still running. */
   identityTasksFor = 0;
+  /** Told of each import's document. */
+  onImport: ((doc: any, preview: boolean) => void) | null = null;
   /** Identity ids SailPoint reports as tenant admins (ORG_ADMIN). */
   orgAdmins = new Set<string>();
   /** Names given to Configuration Hub uploads, by upload id. */
@@ -565,6 +567,7 @@ export class FakeTenant {
       if (!data) return this.send(res, 400, { error: 'no data part' });
       const doc = JSON.parse(data.split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, ''));
       const preview = url.searchParams.get('preview') === 'true';
+      this.onImport?.(doc, preview);
       if (!preview && this.importsBeforeOutage !== null && this.importCount >= this.importsBeforeOutage) return this.send(res, 503, { messages: [{ text: 'Service unavailable' }] });
       const results: Record<string, any> = {};
       let stopped = false;

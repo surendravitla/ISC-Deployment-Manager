@@ -7,7 +7,7 @@
  *   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
  *   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
  *             [--replace-secrets]                                         a bundle from those files, for plan
- *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis]
+ *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
  *             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
  *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { featureOffText } from './extras';
+import { OwnerChoice, peopleNamed } from './owners';
 import { exportExtras, saveExport, stageExport } from './gitexport';
 import { fromFile, originOf, readFolder } from './gitfiles';
 import { secretNames } from './sourceroute';
@@ -65,7 +66,7 @@ Deployment lifecycle (one folder per change under runs/):
   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
             [--replace-secrets]                                         a bundle from those files, for plan
-  plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis]
+  plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
@@ -200,10 +201,10 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const items = str(a, 'select') ? select(doc, lines(str(a, 'select'))).objects : doc.objects;
         const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
         const out = need(a, 'out');
+        mkdirSync(out, { recursive: true });
         const staging = mkdtempSync(join(tmpdir(), 'iscdm-files-'));
         try {
           const pv = stageExport(items, values, staging, out, await exportExtras(client, doc.objects, items, process.env.ISCDM_DATA_DIR || null));
-          mkdirSync(out, { recursive: true });
           const r = await saveExport({ ...pv, folder: out }, { push: false, branch: '', pullRequest: false, confirmRemote: '', message: '' });
           const n = (s: string) => pv.files.filter((f) => f.since === s).length;
           log(`${r.saved} files -> ${out} (${n('new')} new, ${n('changed')} changed, ${n('same')} the same)`);
@@ -254,7 +255,18 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         if (originOf(bundle) && !policy.extras.features.git_deploy) throw new IscError(featureOffText('git_deploy'));
         if (!bundle) throw new IscError('--bundle is required (or --previous to continue a verified deployment).');
         const subs = policy.environments?.[stageName]?.substitutions ?? policy.environments?.[target.tenantName]?.substitutions ?? [];
+        // Owners the sandbox has and the target doesn't: { "sandbox name": "name in the target" }.
+        const owners: OwnerChoice[] = [];
+        if (str(a, 'owners') && existsSync(str(a, 'owners'))) {
+          if (!policy.extras.features.owner_choice) throw new IscError(featureOffText('owner_choice'));
+          for (const [from, to] of Object.entries(readJson(str(a, 'owners')) as Record<string, string>)) {
+            const found = await peopleNamed(target, String(to));
+            if (found.length !== 1) throw new IscError(`${str(a, 'owners')}: ${found.length ? 'more than one person' : 'nobody'} in ${target.tenantName} has the user name "${to}".`);
+            owners.push({ from, to: found[0].name, id: found[0].id });
+          }
+        }
         const p = await planRun(run, bundle, target, {
+          owners,
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,

@@ -101,7 +101,7 @@ The rest of this page is the full reference.
 | App screens | `ui/` | Deployments, Approvals, New deployment, plan review, Settings and Export to Git (Angular) |
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 298 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 300 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -774,6 +774,10 @@ and evidence.
 - The address must be https without a redirect. The token is kept encrypted with the other connections and is never put
   on a command line, in a message or in a plan. Symbolic links, hooks and files over 20 MB are refused.
 
+**From one place only.** Under Settings, Git, "Deployments may come from" can be limited to the sandbox, to Git, or to the Git
+pipeline. With the last one this app plans and deploys nothing, and can still roll back what it deployed. A plan made
+before the setting changed can't be deployed against it.
+
 A pipeline can do the same by pull request, with no server: see [ci/github/README.md](ci/github/README.md).
 
 ### Secrets for a deployment from Git
@@ -1178,7 +1182,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (298 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (300 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

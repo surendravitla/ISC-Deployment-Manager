@@ -56,6 +56,9 @@ export interface NeverDeploy { key: string; tenants: string[] }
 /** Where a secret for a new object comes from at deploy: the name of an environment variable (never its value). */
 export interface SecretEnv { key: string; field: string; tenant: string; env: string }
 
+export const DEPLOY_FROM = ['either', 'sandbox', 'git', 'pipeline'] as const;
+export type DeployFrom = (typeof DEPLOY_FROM)[number];
+
 export interface GitSettings {
   folder: string;
   push: boolean;
@@ -64,6 +67,8 @@ export interface GitSettings {
   /** Deploy from Git, and pushes to the repository in Connections: the branch offered first, and where the files are in it. */
   read_branch: string;
   subfolder: string;
+  /** Where deployments may come from, so one tenant isn't changed from two places. */
+  deploy_from: DeployFrom;
 }
 
 export interface Extras {
@@ -86,7 +91,7 @@ export const DEFAULT_EXTRAS: Extras = {
   tenant_values: [],
   never_deploy: [],
   secret_env: [],
-  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config' },
+  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either' },
   network_address: '',
   owner_match: 'name',
   connector_file_approval: true,
@@ -138,7 +143,9 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     pull_request: g.pull_request !== false,
     read_branch: String(g.read_branch ?? 'main').trim() || 'main',
     subfolder: String(g.subfolder ?? 'config').trim().replace(/^\/+|\/+$/g, ''),
+    deploy_from: DEPLOY_FROM.includes(g.deploy_from) ? g.deploy_from : 'either',
   };
+  if (git.deploy_from === 'git' && features.git_deploy !== true) problems.push('Git: to deploy only from Git, switch on "Deploy from Git" under Features first.');
   try { checkRef(git.read_branch); checkFolder(git.subfolder); } catch (e) { problems.push(`Git: ${(e as Error).message}`); }
   if (/^(main|master|trunk|develop)$/i.test(git.branch)) problems.push('Git: the export branch must be a new branch, not the default one.');
 

@@ -331,7 +331,11 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (checks.import_preview && via !== 'confighub' && importable.objects.length) {
     say(`Asking ${target.tenantName} to check the import (preview, changes nothing)`);
     try {
-      const pv = await importConfig(target, importable, { preview: true, name: `iscdm-preview-${run.id}` });
+      // A new source goes in through its own API before the import, so the preview has to be told of it: an identity
+      // profile that uses it would be reported as pointing to nothing.
+      const inImport = new Set(importable.objects.map(keyOf));
+      const before = bundle.objects.filter((it) => keyOf(it).startsWith('SOURCE::') && !inImport.has(keyOf(it)) && res.onlyLeft.includes(keyOf(it)));
+      const pv = await importConfig(target, { ...importable, objects: [...before, ...importable.objects] }, { preview: true, name: `iscdm-preview-${run.id}` });
       const errors = pv.errors.map((m) => `${m.type}: ${m.text}`);
       const warnings = pv.warnings.map((m) => `${m.type}: ${m.text}`);
       const would = new Set(pv.wouldImport.map((k) => k.toLowerCase()));

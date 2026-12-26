@@ -15,7 +15,7 @@ import { readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withPseudoItems } from './coverage';
-import { featureList, featureOffText, featureOn } from './extras';
+import { type DeployFrom, featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
@@ -443,6 +443,8 @@ export interface Capabilities {
   features: Record<string, boolean>;
   /** Deploy from Git, when on: the repository in Settings (empty when none is set) and the branch offered first. */
   git: { repository: string; ref: string } | null;
+  /** Where Settings let deployments come from. */
+  deployFrom: DeployFrom;
   canDeploy: boolean;
   roles: { authors: string; approvers: string; deployers: string };
   notifications: string[];
@@ -495,7 +497,8 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
   const admin = await checkRole(p, 'admins', viewer, target);
   return {
     viewer: viewer?.name ?? null,
-    canAuthor: author.allowed, cannotAuthorReason: author.allowed ? null : author.reason ?? null,
+    canAuthor: author.allowed && p.extras.git.deploy_from !== 'pipeline',
+    cannotAuthorReason: !author.allowed ? author.reason ?? null : p.extras.git.deploy_from === 'pipeline' ? sourceRefused(p, false) : null,
     canDeploy: deployer.allowed,
     roles: { authors: describeRole(p, 'authors'), approvers: describeRole(p, 'approvers'), deployers: describeRole(p, 'deployers') },
     notifications: configuredChannels(),
@@ -517,7 +520,8 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     update: await updateCheck(o).catch(() => null),
     setup: setupState(o, p),
     features: { ...p.extras.features },
-    git: p.extras.features.git_deploy ? { repository: (repoAccess()?.url ?? '').replace(/^https:\/\/([^@/]*@)?/, ''), ref: p.extras.git.read_branch } : null,
+    deployFrom: p.extras.git.deploy_from,
+    git: p.extras.features.git_deploy && !['sandbox', 'pipeline'].includes(p.extras.git.deploy_from) ? { repository: (repoAccess()?.url ?? '').replace(/^https:\/\/([^@/]*@)?/, ''), ref: p.extras.git.read_branch } : null,
   };
 }
 
@@ -823,6 +827,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
     if (!r.allowed) cleanupReason = r.reason ?? 'You are not a deployer.';
   }
+  // One place only: also for a plan made before the setting. A deploy that stopped part-way may still be finished.
+  if (!deployReason && !paused) deployReason = sourceRefused(policy, !!run.load<Plan>('plan.json').git);
   // Read-only mode: nothing is written to a tenant, whoever asks.
   if (policy.read_only) {
     deployReason = READ_ONLY;
@@ -1216,6 +1222,16 @@ function newRunId(o: EngineOptions, ticket: string): string {
   for (let i = 2; ; i++) if (take(`${base}-${i}`)) return `${base}-${i}`;
 }
 
+/** Why Settings doesn't allow a deployment from this place, or null. */
+function sourceRefused(policy: Policy, git: boolean): string | null {
+  switch (policy.extras.git.deploy_from) {
+    case 'pipeline': return 'Settings say deployments are made by the Git pipeline only, so nothing is planned or deployed in this app.';
+    case 'git': return git ? null : 'Settings say deployments come from Git only. Choose Git, not the sandbox.';
+    case 'sandbox': return git ? 'Settings say deployments come from the sandbox only.' : null;
+    default: return null;
+  }
+}
+
 export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: NewDeployment): Promise<JobRecord & { deploymentId: string }> {
   const who = await mustHaveRole(o, 'authors', viewer);
   const fixing = req.replace ? mustRun(o, String(req.replace)) : null;
@@ -1255,6 +1271,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     checkRef(gitRef);
     if (!featureOn(policy.extras, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
   }
+  const refused = sourceRefused(policy, prevBundle ? !!originOf(prevBundle) : !!gitRef);
+  if (refused) throw new EngineError(refused, 409);
   if (req.replaceSecrets && !featureOn(policy.extras, 'secret_replace')) throw new EngineError(featureOffText('secret_replace'), 409);
   const src = prevBundle || gitRef ? null : needClient(o, 'source');
   const dst = needStageClient(stage);

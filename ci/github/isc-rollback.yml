@@ -12,13 +12,14 @@ permissions:
 concurrency: { group: isc-deploy, cancel-in-progress: false }
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.8
+  APP_VERSION: v1.2.0-rc.9
 jobs:
   rollback:
     runs-on: ubuntu-latest
     environment: production
     env:
       ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+      ISC_DST_BASE_URL: ${{ vars.ISC_DST_BASE_URL }}
       ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
       ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
       ISCDM_DATA_DIR: runs
