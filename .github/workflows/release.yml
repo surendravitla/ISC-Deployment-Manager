@@ -2,9 +2,18 @@
 # and a signed build-provenance attestation from GitHub, then publishes a GitHub release with the files.
 # Anyone can check a download with:  gh attestation verify <file> --repo <owner>/<repo>
 name: release
+# It can also be started by hand (Actions, release, Run workflow) with the version tag to make; the tag is then
+# created on the commit the workflow runs from.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to release, for example v1.2.0 or v1.2.0-rc.1 (a hyphen makes it a pre-release)'
+        required: true
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: write        # create the GitHub release
   id-token: write        # sign the provenance attestation
@@ -27,8 +36,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A tag with a hyphen (v1.2.0-rc.1) is published as a pre-release.
-          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --notes-file docs/RELEASE-NOTES.md --verify-tag $pre
+          case "$TAG" in v[0-9]*) ;; *) echo "The tag must look like v1.2.3: $TAG"; exit 1 ;; esac
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" release/* --title "$TAG" --notes-file docs/RELEASE-NOTES.md --target "$GITHUB_SHA" $pre
 
   # The desktop app, built the way SailPoint builds the UI Development Kit's own desktop releases: on GitHub's
   # Windows, macOS and Linux machines, with the packaging settings in app/desktop-builder.json (an installer, a
@@ -122,7 +132,7 @@ jobs:
       - name: Add the desktop app to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" out/* --clobber
+        run: gh release upload "$TAG" out/* --clobber
 
   # The team server as a container image on GitHub's container registry (public when the repository is).
   # The image runs as a non-root user (see app/Dockerfile).
@@ -147,7 +157,7 @@ jobs:
           name="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           # "latest" moves only with a full release, never with a pre-release.
-          case "$GITHUB_REF_NAME" in *-*) echo "tags=$name:$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;; *) echo "tags=$name:$GITHUB_REF_NAME,$name:latest" >> "$GITHUB_OUTPUT" ;; esac
+          case "$TAG" in *-*) echo "tags=$name:$TAG" >> "$GITHUB_OUTPUT" ;; *) echo "tags=$name:$TAG,$name:latest" >> "$GITHUB_OUTPUT" ;; esac
       - id: push
         uses: docker/build-push-action@v6
         with:
@@ -172,7 +182,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir files && cd files
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
           rm -f SHA256SUMS.txt
           sha256sum * > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
@@ -182,4 +192,4 @@ jobs:
       - name: Add the list to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
