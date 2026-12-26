@@ -60,7 +60,7 @@ Changed:
 - `JWT_SECRET` and `SESSION_SECRET` are no longer used.
 
 This version's own web server and screens have been run on two real tenants; see [TEST-RESULTS.md](TEST-RESULTS.md).
-Not yet tried on a tenant: the hold on two deployments of the same object. The Windows zip has not been used with a tenant from a person's own computer. See
+Not yet tried on a tenant: planning a held deployment again after the first is deployed. The Windows zip has not been used with a tenant from a person's own computer. See
 [SUPPORTED.md](../SUPPORTED.md) and the list under version 1.1.0 below.
 
 ## Version 1.1.0

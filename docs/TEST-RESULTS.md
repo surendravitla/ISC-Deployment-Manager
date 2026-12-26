@@ -172,6 +172,8 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N20 | 31 transforms, 150 roles, and 100 access profiles with 50 roles, approved together by a second person | Pass | Deployed and verified in 22, 32 and 52 seconds |
 | N21 | Change 30 roles, then roll back | Pass | Deployed and verified in 31 seconds; all 30 restored in 18 seconds |
 | N22 | Governance group, role, source, identity profile and lifecycle state together, right after N20 | Fault found and fixed | SailPoint refused the profile while identity tasks were in progress, and the deploy stopped part-way. Rolled back in 18 seconds, 4 objects deleted, none left. The deploy now waits and tries again (run against simulated tenants; not yet repeated on a tenant) |
+| N23 | Upgrade to 1.2.0-rc.7 | Pass | All 17 deployments kept, healthy after 12 seconds |
+| N24 | Plan the same governance group in two deployments | Pass | Said before planning; the later one is held in the list and on its page. Deploying the first, then planning the held one again: not yet run |
 
 | Run against simulated tenants | Result |
 |---|---|
