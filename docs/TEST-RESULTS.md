@@ -158,6 +158,8 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N6 | First button opens the tenant's single sign-on | Pass | |
 | N7 | Second button opens the tenant's own user name and password page | Pass | In a browser with no open tenant session |
 | N8 | Signed Windows edition on a Windows machine | Pass | Signature of node.exe valid; first start creates settings.env; only that computer can reach it |
+| N9 | Upgrade to 1.2.0-rc.3 (the new screens), same data volume | Pass | Healthy in seconds; all 11 deployments still there; requests without a sign-in refused |
+| N10 | New sign-in page on the server | Pass | Both buttons, the tenant shown as reachable; each opens SailPoint's own page |
 
 | Run against simulated tenants | Result |
 |---|---|
