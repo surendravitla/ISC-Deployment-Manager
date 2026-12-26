@@ -234,6 +234,11 @@ test('a link opened signed out is kept through sign-in, also after a failed try;
   const failed = await s.back(await s.begin(`?to=${encodeURIComponent(link)}`), 'bad-code');
   assert.equal(failed.headers.location, `${s.base}/#/sign-in?problem=refused&to=${encodeURIComponent(link)}`);
   assert.equal(pageOf('/deployment-settings#git'), '/deployment-settings#git');
+  // Every page of the app can be returned to after signing in.
+  const routes = readFileSync(join(__dirname, '..', '..', 'ui', 'src', 'app', 'app.routes.ts'), 'utf8');
+  const pages = [...routes.matchAll(/path: '([a-z-]+)', canActivate/g)].map((m) => `/${m[1]}`);
+  assert.ok(pages.length >= 6);
+  for (const p of pages) assert.equal(pageOf(p), p);
   for (const bad of ['https://evil.example', '//evil.example', '/deployments\r\nSet-Cookie: a=b', '/deployment?id=<script>', '/sign-in', `/deployment?id=${'x'.repeat(400)}`, undefined]) {
     assert.equal(pageOf(bad), '/deployments', String(bad));
   }
