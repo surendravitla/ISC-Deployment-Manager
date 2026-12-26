@@ -143,6 +143,33 @@ acme-sb, target a second tenant (acme-partner). Every object written was a test 
 | S25 | 100 access profiles on 200 entitlements, and 50 roles that use them, in one deployment | Pass | Planned in about a minute with nothing blocked, deployed in dependency order and verified in 57 seconds. The entitlements have to exist in the target first (loaded there by an aggregation) |
 | S26 | Who can open Deployments, with a second person | Pass | With one person listed, a second signed-in person was told they don't have access and whom to ask |
 
+## Version 1.2: own web server and screens
+
+The same server as above, upgraded from version 1.1 with its data, following the README. In the first table nobody
+is signed in; the second was run in a browser against simulated tenants before the release.
+
+| # | Check | Result | Notes |
+|---|---|---|---|
+| N1 | Published image starts healthy, runs as a non-root user | Pass | Also started and asked by the release itself before it is published |
+| N2 | Upgrade from version 1.1 with the same settings file and data volume | Pass | All 11 deployments still there; the sign-in client unchanged |
+| N3 | Restart | Pass | Ready within seconds, data kept, no error in the log |
+| N4 | Requests without a sign-in, over HTTPS | Pass | Refused; security headers present |
+| N5 | A link opened signed out goes to the sign-in page and keeps the page asked for | Pass | |
+| N6 | First button opens the tenant's single sign-on | Pass | |
+| N7 | Second button opens the tenant's own user name and password page | Pass | In a browser with no open tenant session |
+| N8 | Signed Windows edition on a Windows machine | Pass | Signature of node.exe valid; first start creates settings.env and shows the sample deployments; only that computer can reach it |
+
+| Run against simulated tenants | Result |
+|---|---|
+| Sign in, compare, plan, approve as a second person, deploy, verify, roll back | Pass |
+| The author sees no approve button | Pass |
+| Change report, evidence zip and problem report downloaded | Pass |
+| Settings saved by an admin, read-only for others | Pass |
+| Server restarted with a page open: the page says so, and signing in returns to it | Pass |
+| Light and dark, desktop and phone width, sample deployments | Pass |
+
+Rows S2 to S26 with a signed-in person are still to be run again on this version with the two real tenants.
+
 ## Still to run
 
 | What | Why not yet |
