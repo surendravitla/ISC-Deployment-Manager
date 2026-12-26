@@ -267,6 +267,13 @@
 
         <section class="panel" id="s-people" [hidden]="current() !== 'people'" aria-labelledby="h-people">
           <div class="panel-head"><h2 tabindex="-1" id="h-people">People and approvals</h2></div>
+          <fieldset class="choices">
+            <legend>How strict should approvals be?</legend>
+            @for (x of strictness; track x.id) {
+              <label class="tick"><input type="radio" name="strictness" [value]="x.id" [checked]="strictnessNow() === x.id" (change)="setStrictness(x.id)"><span><strong>{{ x.label }}</strong><span class="sub">{{ x.detail }}</span></span></label>
+            }
+            <p class="quiet small">{{ strictnessNow() ? 'This fills in the rules further down, which you can still change one by one.' : 'The rules further down are a mix of your own. Choosing one of these fills them in.' }}</p>
+          </fieldset>
           <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in (approvers: anyone but the author); for admins, empty means SailPoint tenant admins only. Members are managed in SailPoint.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
             <table class="table w600 edit">
@@ -414,29 +421,18 @@
 
         <section class="panel" id="s-features" [hidden]="current() !== 'features'" aria-labelledby="h-features">
           <div class="panel-head"><h2 tabindex="-1" id="h-features">Features</h2></div>
-          <p class="panel-note">Each of these is off until an admin switches it on. A plan that needs one that is off says which, and is marked Needs fixing. Those marked "Not yet tried on a tenant" have only been run against the test tenants in this app's own tests.</p>
-          <div class="rows">
-            <div class="row">
-              <span class="row-label">Start from a preset<span class="sub">A preset fills in the approval rules and switches on a set of features. Nothing is saved until you press Save, and you can change anything afterwards. No preset switches on a feature still marked "Not yet tried on a tenant".</span></span>
-              <span class="actions">
-                <button class="btn" type="button" [disabled]="!canEdit()" (click)="applyPreset('simple')" title="One person: no approval needed, core object types only">Simple</button>
-                <button class="btn" type="button" [disabled]="!canEdit()" (click)="applyPreset('team')" title="One independent approval, authors can't approve their own, approvers can't deploy">Team with approvals</button>
-                <button class="btn" type="button" [disabled]="!canEdit()" (click)="applyPreset('regulated')" title="As Team, plus a change ticket, Configuration Hub approvals respected and the full configuration check after deploy">Regulated</button>
-              </span>
+          <p class="panel-note">Everything here is optional and starts off. Switch on only what you need. If a deployment needs one that is off, its plan says which. "Not yet tried on a tenant" means it has only been run in this app's own tests so far.</p>
+          @for (g of featureGroups(); track g.label) {
+            <div class="group-head"><h3>{{ g.label }}</h3><p class="sub">{{ g.about }}</p></div>
+            <div class="rows">
+              @for (f of g.list; track f.id) {
+                <div class="row"><span class="row-label">{{ f.label }}
+                  <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }@if (!f.tried) {&ngsp;<em>Not yet tried on a tenant.</em> }</span></span>
+                  <label class="check"><input type="checkbox" [attr.aria-label]="f.label" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"><span class="badge" [class.ok]="d.extras.features[f.id]" [class.bad]="!d.extras.features[f.id]">{{ d.extras.features[f.id] ? 'On' : 'Off' }}</span></label></div>
+              }
             </div>
-            @if (presetNote()) { <p class="quiet" role="status">{{ presetNote() }}</p> }
-          </div>
-          <details class="advanced" #featureDetails>
-            <summary>Advanced: each feature on its own ({{ featuresOn() }} on, {{ featureList().length - featuresOn() }} off)</summary>
-          <div class="rows">
-            @for (f of featureList(); track f.id) {
-              <div class="row"><span class="row-label">{{ f.label }}
-                <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }</span></span>
-                <span class="actions"><label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"><span class="badge" [class.ok]="d.extras.features[f.id]" [class.bad]="!d.extras.features[f.id]">{{ d.extras.features[f.id] ? 'On' : 'Off' }}</span></label>
-                  @if (!f.tried) { <span class="badge warn">Not yet tried on a tenant</span> }</span></div>
-            }
-          </div>
-          </details>
+          }
+          <div class="group-head"><h3>For the features above</h3></div>
           <div class="rows">
             <div class="row"><label for="net-addr">This computer's address<span class="sub">The public address SailPoint sees for this computer or server. A network allow list change that would shut it out is refused, and the deployer confirms it each time.</span></label>
               <input id="net-addr" type="text" placeholder="e.g. 203.0.113.10" [disabled]="!canEdit()" [ngModel]="d.extras.network_address" (ngModelChange)="d.extras.network_address = $event; touched()"></div>
@@ -818,6 +814,11 @@
         <div class="after">
           @if (canEdit()) {
             <div class="savebar" [class.float]="dirty()" role="region" aria-label="Save settings">
+              @if (dirty()) {
+                <details class="change-list"><summary>See what is unsaved</summary>
+                  <ul>@for (c of unsaved(); track c.path) { <li><button class="link" type="button" (click)="jump(c.section)"><span class="quiet">{{ c.where }}</span><span>{{ c.what }}: {{ c.from }} <span class="sr">changes to</span><span aria-hidden="true">&rarr;</span>&ngsp;<strong>{{ c.to }}</strong></span></button></li> }</ul>
+                </details>
+              }
               @if (changeCount()) { <span class="badge warn" aria-live="polite">{{ changeCount() }} unsaved change{{ changeCount() === 1 ? '' : 's' }}</span> } @else { <span class="quiet" aria-live="polite">No unsaved changes.</span> }
               @if (dirty()) { <div class="actions"><button class="btn" type="button" [disabled]="saving()" (click)="discard()">Discard</button><button class="btn" type="button" [disabled]="saving()" (click)="save()">Save settings</button></div> }
             </div>

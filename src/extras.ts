@@ -11,12 +11,12 @@ import { loadRules } from './platform';
 export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean }
 
 export const FEATURES: FeatureInfo[] = [
-  { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Sources are written with partial updates of the changed fields, secrets are never sent, and every write is read back to check no secret was lost.', tried: false },
+  { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Only the fields of a source that changed are sent, never its passwords, and the app checks afterwards that no password was lost.', tried: false },
   { id: 'source_details', label: 'Source schedules, attribute sync and native change detection', detail: 'Compared and deployed through their own calls.', tried: false },
   { id: 'machine_classification', label: 'Machine identity classification', detail: "A source's machine classification settings, only where the tenant has machine identity.", tried: false },
   { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand, uploaded when new or changed.', tried: false },
   { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand and uploaded as a new version.', tried: false },
-  { id: 'workflow_route', label: 'Workflows: switch off, keep secrets, restore', detail: "Workflows that are on are switched off for the update and restored; the target's own secret references are kept.", tried: false },
+  { id: 'workflow_route', label: 'Workflows: switch off, keep secrets, restore', detail: "A workflow that is on is switched off while it is updated, then on again. The secrets it uses in the target stay as they are.", tried: false },
   { id: 'workflow_launchers', label: 'Interactive workflow launchers', detail: 'A new interactive workflow gets its launcher, switched off.', tried: false },
   { id: 'workflow_parameters', label: 'Workflow parameters by name', detail: 'Parameter storage references are found by name in the target.', tried: false },
   { id: 'trigger_subscriptions', label: 'Event trigger subscriptions', detail: 'Partial updates only, secrets never sent, read back after every write.', tried: false },
@@ -30,11 +30,11 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'notification_templates', label: 'Notification templates (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
   { id: 'password_policies', label: 'Password policies (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
   { id: 'deletes', label: 'Delete in the target', detail: 'Planned deletes of transforms, connector rules, workflows, forms, notification templates and password instructions.', tried: false },
-  { id: 'tenant_values', label: 'Values per tenant', detail: 'Placeholders with a value for each tenant, filled in on deploy and kept in Git exports.', tried: false },
+  { id: 'tenant_values', label: 'Values per tenant', detail: 'For what differs between tenants, such as a host name or an email address: you give the value for each tenant and the deploy fills in the right one.', tried: false },
   { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.', tried: false },
   { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.', tried: false },
   { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.', tried: false },
-  { id: 'owner_choice', label: 'Choose owners in the target', detail: "When a sandbox owner isn't in the target, pick a person there (or a stand-in) on the plan; admins can remember the choice per tenant.", tried: false },
+  { id: 'owner_choice', label: 'Choose owners in the target', detail: "When the owner of an object doesn't exist in the target, choose someone who does. The choice can be remembered.", tried: false },
   { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.', tried: false },
   { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.', tried: false },
   { id: 'deprecation_notes', label: 'Deprecation notes on the plan', detail: 'Lists workflow steps and scripts that use something SailPoint is retiring, and retired calls the app made itself. Information only; never stops a deployment.', tried: false },

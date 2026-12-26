@@ -38,3 +38,7 @@
   .savebar.float .actions { flex: 1 1 100%; } .savebar.float .btn { flex: 1 1 0; } .actions.suggest .btn { flex: none; }
 }
 .shown > .callout.off { margin-bottom: 16px; }
+.group-head { padding: 20px 20px 0; } .group-head h3 { margin: 0; font-size: 1rem; } .group-head .sub { margin: 2px 0 0; }
+.choices { border: 0; margin: 0; padding: 8px 20px 12px; } .choices legend { font-weight: 700; padding: 8px 0 0; }
+.change-list { flex: 1 1 100%; max-height: 40vh; overflow: auto; } .change-list summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; } .change-list ul { margin: 0; padding: 0; list-style: none; } .change-list li { padding: 2px 0; overflow-wrap: anywhere; }
+.change-list .link { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; width: 100%; min-height: 44px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .change-list .link:hover strong { text-decoration: underline; }

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
@@ -46,6 +46,43 @@ export function differences(a: unknown, b: unknown, path = ''): string[] {
   if (!obj(a) || !obj(b) || Array.isArray(a) !== Array.isArray(b) || (plain(a) && plain(b))) return JSON.stringify(a) === JSON.stringify(b) ? [] : [path];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => differences(a[k], b[k], path ? `${path}.${k}` : k));
 }
+
+type Strictness = 'none' | 'second' | 'strict';
+
+const at = (o: unknown, path: string): unknown => path.split('.').reduce((x: any, k) => x?.[k], o);
+
+/** A setting's value in a few words. */
+export function said(v: unknown): string {
+  if (v === true) return 'On';
+  if (v === false) return 'Off';
+  if (v === undefined || v === null || v === '') return 'Not set';
+  if (Array.isArray(v)) return v.length ? (v.every((x) => typeof x !== 'object') ? v.join(', ') : `${v.length} ${v.length === 1 ? 'entry' : 'entries'}`) : 'None';
+  if (typeof v === 'object') return 'Set';
+  const t = String(v).replace(/_/g, ' ');
+  return t.length > 60 ? `${t.slice(0, 57)}...` : t;
+}
+
+/** What the page calls the settings whose own name says too little. */
+const CHANGE_LABELS: Record<string, string> = {
+  'people.min_approvals': 'Approvals needed', 'people.forbid_self_approval': "Authors can't approve their own deployments",
+  'people.forbid_approver_as_deployer': "Approvers can't deploy what they approved", 'people.require_ticket': 'A change ticket is needed',
+  'people.open_listed_only': 'Tenant admins need to be listed too',
+  'deploy.respect_confighub_approvals': 'Respect Configuration Hub approvals', 'deploy.read_only': 'Read-only mode',
+  'checks.config_check_after_deploy': 'Full configuration check after deploy', 'checks.import_preview': 'SailPoint import preview',
+  'checks.verify_wait_seconds': 'Wait before verifying (seconds)', 'checks.on_verify_failure': 'If verification fails',
+  'checks.access_impact': 'Who gains or loses access', 'checks.sod': 'Separation of duties',
+  'extras.git.deploy_from': 'Deployments may come from', 'extras.git.read_branch': 'Branch to deploy from', 'extras.git.subfolder': 'Folder in the repository',
+  'extras.network_address': "This computer's address", 'extras.connector_file_approval': 'Connector files need their own approval',
+};
+
+const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
+  { label: 'Most teams need these', about: 'For moving roles, sources and workflows between tenants that are not exactly alike.', ids: ['owner_choice', 'tenant_values', 'source_route', 'workflow_route'] },
+  { label: 'Git', about: 'Keep the configuration as files, and deploy from them.', ids: ['git_export', 'git_deploy'] },
+  { label: 'More kinds of objects', about: 'Switch one on when you deploy that kind.', ids: ['source_details', 'machine_classification', 'connector_files', 'custom_connectors', 'workflow_launchers', 'workflow_parameters', 'trigger_subscriptions', 'service_desk', 'password_policies', 'password_instructions', 'notification_templates', 'branding'] },
+  { label: 'Settings of the whole tenant', about: 'These change things for everyone in the target tenant.', ids: ['org_settings', 'org_network', 'org_sign_in', 'access_request_settings'] },
+  { label: 'Deleting and replacing', about: 'What these do can be hard or impossible to undo.', ids: ['deletes', 'secret_replace'] },
+  { label: 'Finding and checking', about: 'How things are matched between tenants, and extra notes on the plan.', ids: ['owner_alias', 'entitlement_values', 'safety_check', 'deprecation_notes'] },
+];
 
 export const EVENT_LABELS: { id: string; label: string }[] = [
   { id: 'planned', label: 'A deployment is planned' },
@@ -317,8 +354,6 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly editingValue = signal<number | null>(null);
   readonly features = signal<FeatureInfo[]>([]);
   readonly featureList = computed(() => this.features());
-  readonly presetNote = signal<string | null>(null);
-  private readonly featureDetails = viewChild<ElementRef<HTMLDetailsElement>>('featureDetails');
   /** The feature the open section depends on, while that feature is off. */
   offHere(): FeatureInfo | null {
     const id = ({ env: 'tenant_values', owners: 'owner_choice', git: 'git_export' } as Record<string, string>)[this.current()];
@@ -327,8 +362,6 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   }
   openFeatures(): void {
     this.jump('features');
-    const el = this.featureDetails()?.nativeElement;
-    if (el) el.open = true;
   }
 
   /** Counted on each look: the draft is changed in place, which a computed value would not notice. */
@@ -336,34 +369,64 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     return Object.values(this.draft()?.extras.features ?? {}).filter(Boolean).length;
   }
 
-  /**
-   * Fills the draft from a preset. The feature sets name what each kind of team usually needs; one still marked
-   * "Not yet tried on a tenant" is left off whatever the preset, and the note says which.
-   */
-  applyPreset(name: 'simple' | 'team' | 'regulated'): void {
+  /** How strict approvals are, in one choice. It fills in the rules below it, and touches no feature. */
+  readonly strictness: { id: Strictness; label: string; detail: string }[] = [
+    { id: 'none', label: 'No approval', detail: 'One person can plan and deploy alone. For trying the app out, or a tenant that only you use.' },
+    { id: 'second', label: 'A second person approves', detail: "Someone other than the author has to approve, and whoever approves can't be the one who deploys. Right for most teams." },
+    { id: 'strict', label: 'Strict, for audited companies', detail: 'A second person approves, and every deployment also needs a change ticket. After each deploy, every object is read back and compared with the plan.' },
+  ];
+
+  /** Which choice the rules match now; null when they are a mix of their own. */
+  strictnessNow(): Strictness | null {
+    const d = this.draft();
+    if (!d) return null;
+    const p = d.people;
+    if (p.min_approvals < 1) return p.require_ticket ? null : 'none';
+    if (!p.forbid_self_approval || !p.forbid_approver_as_deployer) return null;
+    return p.require_ticket && d.checks.config_check_after_deploy ? 'strict' : 'second';
+  }
+
+  setStrictness(to: Strictness): void {
     const d = this.draft();
     if (!d) return;
-    const core = ['source_route', 'workflow_route', 'tenant_values', 'owner_choice'];
-    const team = [...core, 'source_details', 'workflow_launchers', 'entitlement_values', 'owner_alias', 'deprecation_notes', 'trigger_subscriptions', 'service_desk', 'password_policies'];
-    const want = new Set(name === 'simple' ? core : team);
-    const leftOff: string[] = [];
-    for (const f of this.features()) {
-      const on = want.has(f.id) && f.tried;
-      if (want.has(f.id) && !f.tried) leftOff.push(f.label);
-      d.extras.features[f.id] = on;
-    }
-    d.people.min_approvals = name === 'simple' ? 0 : 1;
-    d.people.forbid_self_approval = name !== 'simple';
-    d.people.forbid_approver_as_deployer = name !== 'simple';
-    d.people.require_ticket = name === 'regulated';
-    if (name === 'regulated') {
-      d.deploy.respect_confighub_approvals = true;
-      d.checks.config_check_after_deploy = true;
-    }
-    const label = { simple: 'Simple', team: 'Team with approvals', regulated: 'Regulated' }[name];
-    this.presetNote.set(`${label} filled in. Look through the sections marked Unsaved, then save.${leftOff.length ? ` Left off because not yet tried on a tenant: ${leftOff.join(', ')}.` : ''}`);
+    const second = to !== 'none';
+    d.people.min_approvals = second ? Math.max(1, d.people.min_approvals) : 0;
+    d.people.forbid_self_approval = second;
+    d.people.forbid_approver_as_deployer = second;
+    d.people.require_ticket = to === 'strict';
+    if (to === 'strict') d.checks.config_check_after_deploy = true;
     this.touched();
   }
+
+  readonly featureGroups = computed(() => {
+    const all = this.features();
+    const known = new Set(FEATURE_GROUPS.flatMap((g) => g.ids));
+    const rest = all.filter((f) => !known.has(f.id));
+    return [...FEATURE_GROUPS.map((g) => ({ label: g.label, about: g.about, list: g.ids.map((id) => all.find((f) => f.id === id)).filter((f): f is FeatureInfo => !!f) })),
+      ...(rest.length ? [{ label: 'Other', about: '', list: rest }] : [])].filter((g) => g.list.length);
+  });
+
+  /** Every unsaved change in words: what, where, and from what to what. */
+  readonly unsaved = computed(() => {
+    const v = this.view();
+    const d = this.draft();
+    if (!v || !d) return [];
+    const now = this.toSave(d, this.envRows());
+    return this.changes().map((path) => {
+      const section = SECTION_OF.find(([p]) => path === p || path.startsWith(`${p}.`))?.[1] ?? '';
+      return { path, section, where: this.sections.find((x) => x.id === section)?.label ?? 'Settings', what: this.changeLabel(path), from: said(at(v.settings, path)), to: said(at(now, path)) };
+    });
+  });
+
+  private changeLabel(path: string): string {
+    const feature = /^extras\.features\.(.+)$/.exec(path)?.[1];
+    if (feature) return this.features().find((f) => f.id === feature)?.label ?? feature;
+    if (CHANGE_LABELS[path]) return CHANGE_LABELS[path];
+    const parts = path.split('.').filter((x) => x !== 'extras');
+    const words = (parts.length > 1 ? parts.slice(1) : parts).map((x) => (/^\d+$/.test(x) ? `no. ${Number(x) + 1}` : x.replace(/_/g, ' '))).join(', ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+
   readonly safetyResults = signal<SafetyView['results']>({});
   readonly safetyRows = computed(() => Object.entries(this.safetyResults()).flatMap(([tenant, byType]) =>
     Object.entries(byType).map(([type, result]) => ({ tenant, type, result }))));

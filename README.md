@@ -28,7 +28,7 @@ Nothing in these steps changes a tenant.
 5. **Plan one small thing.** Tick one transform, give it a ticket and a title, **Make the plan**. The plan shows
    every field that would change, who would be affected, and what the sign-ins can and can't see.
 6. **When you are ready to deploy,** give the target connection the rights to change what you deploy, switch
-   Read-only mode off, and choose a preset under Settings › Features.
+   Read-only mode off, and choose how strict approvals should be under Settings › People and approvals.
 
 The Getting started panel on the Deployments page follows the same steps and ticks them off.
 

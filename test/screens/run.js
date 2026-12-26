@@ -396,7 +396,21 @@ async function main() {
       await admin.waitForTimeout(80);
       const heading = await admin.locator('.shown section.panel:visible h2').allInnerTexts();
       check(`settings, ${name}: shown alone`, heading.length === 1 && heading[0] === name, heading.join('|'));
-      if (name === 'Features') await admin.click('.advanced > summary');
+      if (name === 'People and approvals') {
+        const pick = (t) => admin.locator('.choices label', { hasText: t });
+        const featuresBefore = await admin.locator('#s-features input:checked').count();
+        await pick('No approval').click();
+        await admin.waitForTimeout(150);
+        check('approval strictness fills in the rules', await admin.inputValue('#p-min') === '0', await admin.inputValue('#p-min'));
+        await pick('Strict').click();
+        await admin.waitForTimeout(150);
+        check('strict asks for a second person and a ticket, and changes no feature', await admin.inputValue('#p-min') === '1' && await pick('Strict').locator('input').isChecked() && await admin.locator('#s-features input:checked').count() === featuresBefore);
+        await admin.click('.change-list summary');
+        const text = await admin.locator('.change-list').innerText();
+        check('unsaved changes are listed in words, with the old and new value', /A change ticket is needed|Full configuration check after deploy/.test(text) && /Off/.test(text) && /On/.test(text), text);
+        await look(admin, 'Settings, unsaved list', 'settings-unsaved');
+        await admin.click('.change-list summary');
+      }
       if (name === 'Features') check('a feature that is off is marked in red, one that is on in green', await admin.locator('#s-features .badge.bad:has-text("Off")').count() > 0 && await admin.locator('#s-features .check:has(input:checked) .badge.bad').count() === 0);
       if (name === 'Values per tenant' || name === 'Git') check(`settings, ${name}: says so when its feature is off, and only then`, await admin.locator('.shown .callout.bad.off').count() === (name === 'Git' ? 0 : 1));
       if (name === 'Values per tenant') { await admin.click('#s-env button:has-text("Value")'); }
