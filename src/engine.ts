@@ -185,7 +185,7 @@ function openRun(o: EngineOptions, id: string): Run | null {
 
 function mustRun(o: EngineOptions, id: string): Run {
   const r = openRun(o, id);
-  if (!r) throw new EngineError('Not found', 404);
+  if (!r) throw new EngineError('This deployment is not in this app\'s list. It may have been made on another computer or on the team server: open it there, or use the link from that app.', 404);
   return r;
 }
 

@@ -5150,7 +5150,7 @@ index 0000000..7a61d0f
 +}
 diff --git a/projects/sailpoint-components/src/lib/deployments/deployments.component.html b/projects/sailpoint-components/src/lib/deployments/deployments.component.html
 new file mode 100644
-index 0000000..eaf96f8
+index 0000000..915b535
 --- /dev/null
 +++ b/projects/sailpoint-components/src/lib/deployments/deployments.component.html
 @@ -0,0 +1,241 @@
@@ -5333,7 +5333,7 @@ index 0000000..eaf96f8
 +      @if (filtered().length === 0) {
 +        <p class="pa-empty">
 +          @if (rows().length === 0) {
-+            No deployments yet. Run <code>iscdm plan</code> or the <strong>isc-deploy</strong> workflow to create one.
++            No deployments yet. Choose <strong>New deployment</strong> to compare the tenants and plan the first one.
 +          } @else {
 +            Nothing matches "{{ query() }}".
 +          }
@@ -6497,10 +6497,10 @@ index 61e2357..97a8578 100644
      success: true,
 diff --git a/server/controllers/deployments.controller.ts b/server/controllers/deployments.controller.ts
 new file mode 100644
-index 0000000..306e092
+index 0000000..ae20b57
 --- /dev/null
 +++ b/server/controllers/deployments.controller.ts
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,250 @@
 +/**
 + * ISC Deployment Manager screens: runs the deployment engine in this server process.
 + *
@@ -6533,7 +6533,7 @@ index 0000000..306e092
 +  'startDeploy' | 'startRollback' | 'jobStatus' | 'reportHtml', Fn> &
 +  Partial<Record<'estimate' | 'startNextStage' | 'exportEvidenceNow' | 'startWatchScheduler' | 'dependencies' | 'driftStatus'
 +    | 'startDriftCheck' | 'acceptDriftNow' | 'buildDigest' | 'listTemplates' | 'saveTemplate' | 'deleteTemplate' | 'templateFromDeployment'
-+    | 'getSettings' | 'saveSettings' | 'saveConnectionSettings' | 'testConnection' | 'getPlatform' | 'changePlatform' | 'withdraw' | 'startDeployHeldBack'
++    | 'getSettings' | 'saveSettings' | 'saveConnectionSettings' | 'testConnection' | 'getPlatform' | 'changePlatform' | 'withdraw' | 'startDeployHeldBack' | 'startRetryCleanup'
 +    | 'attachFile' | 'safetyCheck' | 'safetyResults' | 'gitPreview' | 'gitSave' | 'findOwners' | 'rememberedOwners' | 'forgetOwner' | 'mustOpen' | 'mustMatchLock' | 'evidenceZipNow' | 'supportBundle', Fn>>;
 +
 +let engine: EngineModule | null | undefined;
@@ -6614,7 +6614,7 @@ index 0000000..306e092
 +
 +type Optional = 'estimate' | 'startNextStage' | 'exportEvidenceNow' | 'dependencies' | 'driftStatus' | 'startDriftCheck' | 'acceptDriftNow'
 +  | 'buildDigest' | 'listTemplates' | 'saveTemplate' | 'deleteTemplate' | 'templateFromDeployment' | 'getSettings' | 'saveSettings'
-+  | 'saveConnectionSettings' | 'testConnection' | 'getPlatform' | 'changePlatform' | 'withdraw' | 'startDeployHeldBack'
++  | 'saveConnectionSettings' | 'testConnection' | 'getPlatform' | 'changePlatform' | 'withdraw' | 'startDeployHeldBack' | 'startRetryCleanup'
 +  | 'attachFile' | 'safetyCheck' | 'safetyResults' | 'gitPreview' | 'gitSave' | 'findOwners' | 'rememberedOwners' | 'forgetOwner' | 'evidenceZipNow' | 'supportBundle';
 +
 +function need(e: EngineModule, name: Optional): Fn {
@@ -6673,6 +6673,8 @@ index 0000000..306e092
 +  handle(req, res, (e, v) => need(e, 'gitSave')(options(), v, { id: text(body(req).id), confirmRemote: text(body(req).confirmRemote), branch: text(body(req).branch) }));
 +export const deployHeldBack = (req: Request, res: Response) =>
 +  handle(req, res, (e, v) => need(e, 'startDeployHeldBack')(options(), id(req), v), 202);
++export const retryCleanup = (req: Request, res: Response) =>
++  handle(req, res, (e, v) => need(e, 'startRetryCleanup')(options(), id(req), v), 202);
 +export const withdraw = (req: Request, res: Response) =>
 +  handle(req, res, (e, v) => need(e, 'withdraw')(options(), id(req), v, text(body(req).reason)));
 +export const rollback = (req: Request, res: Response) =>
@@ -6750,7 +6752,7 @@ index 0000000..306e092
 +export const forgetOwner = (req: Request, res: Response) =>
 +  handle(req, res, (e, v) => need(e, 'forgetOwner')(options(), v, { tenant: text(body(req).tenant), from: text(body(req).from) }));
 diff --git a/server/web-api.ts b/server/web-api.ts
-index 62e201f..7b39080 100644
+index 62e201f..edb15c9 100644
 --- a/server/web-api.ts
 +++ b/server/web-api.ts
 @@ -15,6 +15,7 @@ import { csrfProtection, sessionIdMiddleware } from './middleware/auth.middlewar
@@ -6772,7 +6774,7 @@ index 62e201f..7b39080 100644
  app.use(cookieParser());
  
  // CORS configuration - only enable in development or Lambda environments
-@@ -94,6 +97,51 @@ app.post('/api/sdk/:methodName', rateLimiter, csrfProtection, sdkController.sdkP
+@@ -94,6 +97,52 @@ app.post('/api/sdk/:methodName', rateLimiter, csrfProtection, sdkController.sdkP
  // Config routes
  app.get('/api/config', rateLimiter, configController.getConfig);
  
@@ -6816,6 +6818,7 @@ index 62e201f..7b39080 100644
 +app.post('/api/deployments/:id/withdraw', rateLimiter, csrfProtection, deploymentsController.withdraw);
 +app.post('/api/deployments/:id/held-back', rateLimiter, csrfProtection, deploymentsController.deployHeldBack);
 +app.post('/api/deployments/:id/rollback', rateLimiter, csrfProtection, deploymentsController.rollback);
++app.post('/api/deployments/:id/cleanup', rateLimiter, csrfProtection, deploymentsController.retryCleanup);
 +app.post('/api/deployments/:id/next-stage', rateLimiter, csrfProtection, deploymentsController.deployToNextStage);
 +app.post('/api/deployments/:id/evidence', rateLimiter, csrfProtection, deploymentsController.evidence);
 +app.post('/api/deployments/:id/template', rateLimiter, csrfProtection, deploymentsController.templateFrom);
@@ -6953,6 +6956,59 @@ index a8f2868..0b3819d 100644
  
    {
      path: 'saas-connectivity-creator',
+diff --git a/src/app/web-auth/web-auth.component.ts b/src/app/web-auth/web-auth.component.ts
+index cf92854..4b3a319 100644
+--- a/src/app/web-auth/web-auth.component.ts
++++ b/src/app/web-auth/web-auth.component.ts
+@@ -13,6 +13,30 @@ import { environment } from '../../environments/environment';
+ // navigation to /home drops the query string before this component initializes.
+ let oauthCallbackParams: URLSearchParams | null = new URLSearchParams(window.location.hash.split('?')[1] || '');
+ 
++// The page a person asked for before signing in (a link from an email or a chat message). The app shows Home to
++// someone who is signed out, so the address is kept here and opened again once sign-in is complete.
++const RETURN_KEY = 'iscdm-return-to';
++(() => {
++  try {
++    const hash = window.location.hash.replace(/^#/, '');
++    const page = hash.split('?')[0];
++    const callback = !!oauthCallbackParams && (oauthCallbackParams.has('success') || oauthCallbackParams.has('error'));
++    if (!callback && /^\/[a-z][a-z0-9-]*$/.test(page) && page !== '/home' && hash.length < 300) sessionStorage.setItem(RETURN_KEY, hash);
++  } catch {
++    // No session storage: sign-in then ends on Home, as before.
++  }
++})();
++
++function takeReturnTo(): string {
++  try {
++    const to = sessionStorage.getItem(RETURN_KEY) || '';
++    sessionStorage.removeItem(RETURN_KEY);
++    return to;
++  } catch {
++    return '';
++  }
++}
++
+ export type AuthEvent = {
+   success: boolean;
+   message?: string;
+@@ -112,6 +136,8 @@ export class WebAuthComponent implements OnInit {
+     }
+ 
+     await this.checkLoginStatus(true);
++    const to = takeReturnTo();
++    if (to && this.isAuthenticated) window.location.hash = to;
+   }
+ 
+   private generateSessionId(): string {
+@@ -205,6 +231,8 @@ export class WebAuthComponent implements OnInit {
+       }).toPromise();
+       
+       if (status.isLoggedIn) {
++        // Already signed in: the page asked for opens by itself, so nothing is kept for later.
++        if (!showSuccessMessage) takeReturnTo();
+         this.isAuthenticated = true;
+         this.username = status.username || status.environment || 'User';
+         this.authEvent.emit({
 diff --git a/src/index.html b/src/index.html
 index 6651ced..77be214 100644
 --- a/src/index.html

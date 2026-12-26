@@ -49,8 +49,9 @@ const TITLES: Record<NotifyEvent, string> = {
  * The web version's address, when other people can open it: empty when unset, not http(s), or this computer's
  * own address (localhost), which would only open on the computer that sent the message.
  */
-export function webAddress(policy: Policy): string {
-  const u = String(policy.app_url ?? '').trim().replace(/\/+$/, '');
+export function webAddress(policy: Policy, env: NodeJS.ProcessEnv = process.env): string {
+  // On the team server the address people use is known already (WEBSITE_URL), so links work without a setting.
+  const u = String(policy.app_url || (env.ISCDM_WEB === '1' ? env.WEBSITE_URL : '') || '').trim().replace(/\/+$/, '');
   if (!u) return '';
   try {
     const url = new URL(u);
@@ -102,10 +103,12 @@ export function openTarget(input: string): { id?: string; home?: boolean } | nul
  *  - "Open in the browser": the web version, when it has an address other people can reach.
  * The deployment id goes after # in the link page's address, so it isn't sent to the page's host.
  */
-export function linksFor(policy: Policy, runId?: string): Link[] {
+export function linksFor(policy: Policy, runId?: string, env: NodeJS.ProcessEnv = process.env): Link[] {
   const out: Link[] = [];
   const l = policy.links ?? { desktop: false, port: 0, page: '' };
-  if (l.desktop && l.port > 0) {
+  // The team server has no desktop app to open: a link to this computer's own address would open nothing, or
+  // another copy of the app that doesn't have the deployment.
+  if (l.desktop && l.port > 0 && env.ISCDM_WEB !== '1') {
     const page = String(l.page ?? '').trim();
     const target = runId ? `id=${encodeURIComponent(runId)}` : 'home=1';
     out.push({
@@ -113,7 +116,7 @@ export function linksFor(policy: Policy, runId?: string): Link[] {
       url: page ? `${page.replace(/#.*$/, '')}#${target}&port=${l.port}` : `http://127.0.0.1:${l.port}/open?${target}`,
     });
   }
-  const web = webAddress(policy);
+  const web = webAddress(policy, env);
   if (web) out.push({ label: 'Open in the browser', url: runId ? `${web}/#/deployment?id=${encodeURIComponent(runId)}` : `${web}/#/deployments` });
   return out;
 }
@@ -136,7 +139,7 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
 export const sentEmails: any[] = [];
 
 async function sendEmail(to: string[], subject: string, text: string, env: NodeJS.ProcessEnv): Promise<void> {
-  if (!to.length) return;
+  if (!to.length) throw new Error('nobody to send to. Add addresses under Settings, Notifications, or name an approver group whose members have an email address.');
   const transport = env.ISCDM_EMAIL_TRANSPORT === 'json'
     ? nodemailer.createTransport({ jsonTransport: true })
     : nodemailer.createTransport({
@@ -158,7 +161,7 @@ export interface NotifyResult {
 export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
   if (!policy.notifications.events.includes(ctx.event)) return [];
   const title = ctx.ticket || ctx.runId ? `${TITLES[ctx.event]}: ${ctx.ticket || ctx.runId}` : TITLES[ctx.event];
-  const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId);
+  const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
   const text = [...(ctx.title ? [`${ctx.title}${ctx.target ? ` → ${ctx.target}` : ''}`] : []), ctx.summary, ...(ctx.details ?? []), ...(ctx.actor ? [`By ${ctx.actor}`] : [])];
   const lines = [...text, ...links.map((l) => `${l.label}: ${l.url}`)];
   const tasks: [string, () => Promise<void>][] = [];

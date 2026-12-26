@@ -10,7 +10,7 @@ import {
   LifecycleStatesApi, NotificationsApi, PasswordPoliciesApi, RolesApi, SODPoliciesApi, SourcesApi,
   TransformsApi, TriggersApi, WorkflowsApi,
 } from 'sailpoint-api-client';
-import { IscClient, IscError } from './client';
+import { IscClient, IscError, sleep } from './client';
 import { deleteObject } from './deletes';
 import { JSON_PATCH, callNamed, listNamed } from './endpoints';
 import { readExtras } from './extratypes';
@@ -39,6 +39,13 @@ export interface CleanupResult {
   deleted: string[];
   failed: { key: string; reason: string }[];
 }
+
+/** Seconds between tries when a source is still held by an identity profile that is being removed. */
+let sourceRetrySeconds = 5;
+export const useSourceRetrySeconds = (n: number): void => { sourceRetrySeconds = n; };
+
+/** Identity profile ids in the target by name, for lifecycle states whose export names their profile only. */
+let profileIds = new Map<string, string>();
 
 /** Launchers deleted along with their workflows during the current cleanup. */
 let launchersGone: string[] = [];
@@ -80,7 +87,7 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
       }));
       return;
     case 'LIFECYCLE_STATE': {
-      const profileId = o.identityProfileId ?? o.identityProfile?.id;
+      const profileId = o.identityProfileId ?? o.identityProfile?.id ?? o.identityProfileRef?.id ?? profileIds.get(String(o.identityProfileRef?.name ?? ''));
       if (!profileId) throw new Error('the export does not say which identity profile it belongs to');
       await client.call(what, () => client.api(LifecycleStatesApi).deleteLifecycleStateV1({ identityProfileId: profileId, lifecycleStateId: id }));
       return;
@@ -106,9 +113,12 @@ export async function deleteAdded(client: IscClient, keys: string[]): Promise<Cl
   // These are not in Configuration Hub exports, so they are read through their own APIs.
   const own = types.filter((t) => OWN_READER.has(t));
   const spTypes = types.filter((t) => !OWN_READER.has(t));
+  // A lifecycle state is deleted through its identity profile, so the profiles are read too.
+  if (spTypes.includes('LIFECYCLE_STATE') && !spTypes.includes('IDENTITY_PROFILE')) spTypes.push('IDENTITY_PROFILE');
   const live: ExportDoc = spTypes.length ? await exportConfig(client, spTypes, 'iscdm rollback cleanup') : { objects: [] } as any;
   const extra = own.length ? await readExtras(client, own) : [];
   const byKey = new Map([...live.objects, ...extra].map((o) => [keyOf(o), o]));
+  profileIds = new Map(live.objects.filter((o) => o.self?.type === 'IDENTITY_PROFILE').map((o) => [String(o.self?.name), String(o.self?.id ?? o.object?.id ?? '')]));
   const order = (k: string) => {
     const i = DELETE_ORDER.indexOf(k.split('::')[0]);
     return i < 0 ? DELETE_ORDER.length : i;
@@ -127,7 +137,18 @@ export async function deleteAdded(client: IscClient, keys: string[]): Promise<Cl
     }
     try {
       launchersGone = [];
-      await deleteOne(client, it);
+      // SailPoint removes an identity profile in the background, and for a short while still counts it as
+      // using its source. A source refused for that reason, after a profile was deleted here, is tried again.
+      const profileJustDeleted = key.startsWith('SOURCE::') && out.deleted.some((k) => k.startsWith('IDENTITY_PROFILE::'));
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await deleteOne(client, it);
+          break;
+        } catch (e) {
+          if (!profileJustDeleted || attempt >= 8 || !/in use by/i.test((e as Error).message)) throw e;
+          await sleep(sourceRetrySeconds);
+        }
+      }
       out.deleted.push(...launchersGone, key);
     } catch (e) {
       if (isRateLimitWait(e)) waitReason = `Not deleted yet: ${e.message}`;

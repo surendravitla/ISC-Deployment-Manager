@@ -12,8 +12,8 @@
 
 Nothing in these steps changes a tenant.
 
-1. **Get it.** From the Releases page take the Windows installer, or run the team server:
-   `docker run -p 3000:3000 --env-file app/.env -v iscdm-data:/data ghcr.io/surendravitla/isc-deployment-manager:latest`.
+1. **Get it.** From the Releases page take the Windows installer, or run the team server from the published
+   image ([Install the app: team server](#install-the-app-team-server-docker) has the few settings it needs).
    Check the download first ([Check a download](#check-a-download)).
 2. **Look around with demo data.** Open Deployments and choose **Try with demo data** (desktop app). You get four
    sample deployments from made-up tenants: one waiting for approval, one approved, one deployed and one
@@ -97,13 +97,13 @@ The rest of this page is the full reference.
 | App screens | `app/uidk-deployments.patch` | Deployments, New deployment and plan review screens added to SailPoint's open-source UI Development Kit |
 | Container | `app/Dockerfile`, `app/docker-compose.yml` | The kit and the engine in one Node.js container |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 251 tests against simulated ISC tenants (with role rules, entitlements and search) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 254 tests against simulated ISC tenants (with role rules, entitlements and search) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
 Nobody edits code or settings files. The only thing needed before the app starts is the SailPoint OAuth client people sign in with. Everything else is set up on the app's **Settings** page.
 
-**Before you start:** in the tenant people sign in to, create an OAuth client (**Admin › Global › Security Settings › API Management › New**). Use grant type **Authorization Code** and redirect URL `http://localhost:3000/api/oauth/callback`, or your server's address. Keep its client ID and secret to hand. Later, on the Settings page, you'll also need an API client in the sandbox (read-only, `sp:config:read`) and one in the target; "Access needed" below lists their rights.
+**Before you start:** in the tenant people sign in to, create an OAuth client (**Admin › Global › Security Settings › API Management › New**). Use grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all` (a person never gets more than their own user level allows), and redirect URL `http://localhost:3000/api/oauth/callback`, or your server's address. Keep its client ID and secret to hand. Later, on the Settings page, you'll also need an API client in the sandbox (read-only, `sp:config:read`) and one in the target; "Access needed" below lists their rights.
 
 ### On a Windows computer (no Docker)
 
@@ -144,11 +144,54 @@ in SailPoint to the server's connection only.
 
 ## Install the app: team server (Docker)
 
-1. Create the sign-in OAuth client as above, with redirect `https://<your host>/api/oauth/callback`.
-2. Copy `app/.env.example` to `app/.env` and fill in `TENANT_URL`, `CLIENT_ID` and `CLIENT_SECRET`. Recommended: set `ISCDM_SECRETS_KEY` from your secret manager (`openssl rand -base64 32`), so the key that encrypts the secrets entered on the Settings page isn't stored beside the data.
-3. `docker compose -f app/docker-compose.yml up -d --build`. Open the app, sign in as a SailPoint tenant admin, and continue from step 3 above.
+Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installing.
 
-The session secrets are made on first start and kept in the data volume. Deployments, settings, the encrypted connections and their key all live in `app/data/` on the host. Back it up: it is your evidence. Without the key, saved secrets have to be entered again.
+1. Create the sign-in OAuth client as above, with redirect `https://<your host>/api/oauth/callback`.
+2. Make a settings file on the server, for example `/opt/iscdm/.env`, readable only by the account that runs
+   Docker:
+
+   ```
+   TENANT_URL=https://acme.identitynow.com
+   CLIENT_ID=<the sign-in client's ID>
+   CLIENT_SECRET=<its secret>
+   REDIRECT_URI=https://<your host>/api/oauth/callback
+   WEBSITE_URL=https://<your host>
+   ```
+
+   `WEBSITE_URL` is the address people type; links in emails and chat messages use it. Recommended as well:
+   `ISCDM_SECRETS_KEY` from your secret manager (`openssl rand -base64 32`), so the key that encrypts the
+   secrets entered on the Settings page isn't stored beside the data.
+3. Start it from the published image. Use the version you checked, for example `1.1.0`; `latest` follows full
+   releases only, never a pre-release.
+
+   ```
+   docker run -d --name iscdm --restart unless-stopped -p 127.0.0.1:3000:3000 \
+     --env-file /opt/iscdm/.env -v iscdm-data:/data \
+     ghcr.io/surendravitla/isc-deployment-manager:v<version>
+   ```
+
+4. Put HTTPS in front of port 3000 with the reverse proxy you already use. One line with Caddy, which gets and
+   renews the certificate itself (the host name must resolve to the server, and port 80 or 443 must be
+   reachable for the certificate):
+
+   ```
+   docker run -d --name caddy --restart unless-stopped --network host -v caddy-data:/data \
+     caddy caddy reverse-proxy --from <your host> --to 127.0.0.1:3000
+   ```
+
+5. Open `https://<your host>`, sign in as a SailPoint tenant admin, and continue from step 3 of the quick start.
+
+Building from this repository instead: copy `app/.env.example` to `app/.env`, fill it in, and run
+`docker compose -f app/docker-compose.yml up -d --build`.
+
+Sign-in uses the tenant's normal sign-in page. Where that page sends everyone to single sign-on and an account
+isn't set up for it, sign in to the tenant first at `https://<tenant>/login/login?prompt=true` in the same
+browser, then open the app.
+
+To upgrade, pull the new version and start the container again with the same `-v iscdm-data:/data`; settings,
+deployments and saved connections are kept. Deployments, settings, the encrypted connections and their key all
+live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
+secrets have to be entered again.
 
 ## Desktop app (single-user)
 
@@ -888,6 +931,8 @@ Set up the channels under **Settings › Connections** and choose the events und
 Events: planned, approved, rejected, deployed, verify passed/failed, rolled back, failed, watch passed/failed, drift found, digest.
 `npx iscdm notify-test` sends a test message to every channel.
 
+Email needs someone to send to: addresses under **Settings › Notifications**, or an approver group whose members have an email address. With neither, the deployment's activity says the email had nobody to send to. On the team server, the button in a message opens the server's own address (`WEBSITE_URL`); the desktop app's messages open the desktop app.
+
 **Links in messages** (Settings › Limits and links). Each message can carry two buttons:
 
 | Button | When | Opens |
@@ -1056,7 +1101,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 20 or later: `npm ci`, `npm test` (251 tests), `npm run build`, `npx iscdm demo --out runs`.
+Node.js 20 or later: `npm ci`, `npm test` (254 tests), `npm run build`, `npx iscdm demo --out runs`.
 
 ## License
 

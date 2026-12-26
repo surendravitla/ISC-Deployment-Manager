@@ -307,6 +307,29 @@ test('a new workflow whose later step fails is deleted again with its launcher',
   assert.match(audit, /deleted again, so nothing of it is left/);
 });
 
+test('rollback deletes a lifecycle state named only by its profile, and a source its profile still holds for a moment', async () => {
+  const { deleteAdded, useSourceRetrySeconds } = await import('../src/cleanup');
+  const { IscClient } = await import('../src/client');
+  const { prd } = env;
+  prd.add(item('SOURCE', 'Acme Held', { name: 'Acme Held' }, 'SRC-HELD'));
+  prd.add(item('IDENTITY_PROFILE', 'Acme Held Profile', { name: 'Acme Held Profile', authoritativeSource: { type: 'SOURCE', id: 'SRC-HELD', name: 'Acme Held' } }, 'IP-HELD'));
+  prd.add(item('LIFECYCLE_STATE', 'Acme Held State', { name: 'Acme Held State', technicalName: 'acmeheld', identityProfileRef: { type: 'IDENTITY_PROFILE', name: 'Acme Held Profile' } }, 'LS-HELD'));
+  prd.sourceBusy = 2;
+  useSourceRetrySeconds(0);
+  const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE::Acme Held', 'IDENTITY_PROFILE::Acme Held Profile', 'LIFECYCLE_STATE::Acme Held State']);
+  useSourceRetrySeconds(5);
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual(r.deleted, ['LIFECYCLE_STATE::Acme Held State', 'IDENTITY_PROFILE::Acme Held Profile', 'SOURCE::Acme Held']);
+  assert.equal(prd.objects['SOURCE::Acme Held'], undefined);
+  // A source refused for another reason is not tried again.
+  prd.add(item('SOURCE', 'Acme Busy', { name: 'Acme Busy' }, 'SRC-BUSY'));
+  prd.sourceBusy = 1;
+  const r2 = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE::Acme Busy']);
+  assert.equal(r2.failed.length, 1);
+  prd.sourceBusy = 0;
+  delete prd.objects['SOURCE::Acme Busy'];
+});
+
 test('deleting an added workflow first deletes launchers that start it, even ones nothing recorded', async () => {
   const { deleteAdded } = await import('../src/cleanup');
   const { IscClient } = await import('../src/client');

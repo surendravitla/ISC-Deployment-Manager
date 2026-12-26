@@ -57,3 +57,21 @@ test('a link to the app only ever names a deployment or the Deployments page', (
     assert.equal(openTarget(bad), null, bad);
   }
 });
+
+test('the team server links to its own address and never to a desktop app', () => {
+  const web = { ISCDM_WEB: '1', WEBSITE_URL: 'https://deployments.acme.example' } as NodeJS.ProcessEnv;
+  // As installed: no setting needed, and no link to this computer's own address.
+  assert.deepEqual(linksFor(policy(), 'CHG1', web), [{ label: 'Open in the browser', url: 'https://deployments.acme.example/#/deployment?id=CHG1' }]);
+  // The setting wins when someone gives one.
+  assert.deepEqual(linksFor(policy({ app_url: 'https://other.acme.example' }), 'CHG1', web).map((l) => l.url), ['https://other.acme.example/#/deployment?id=CHG1']);
+  // The desktop app is unchanged by a WEBSITE_URL left in its environment.
+  assert.deepEqual(linksFor(policy(), 'CHG1', { WEBSITE_URL: 'https://deployments.acme.example' } as NodeJS.ProcessEnv).map((l) => l.label), ['Open in the app']);
+});
+
+test('an email with nobody to send to is reported, not counted as sent', async () => {
+  const r = await notify(policy(), { event: 'planned', runId: 'CHG1', ticket: 'CHG1', summary: 'Planned.' } as any, null, { ISCDM_EMAIL_TRANSPORT: 'json' } as NodeJS.ProcessEnv);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].channel, 'Email');
+  assert.equal(r[0].ok, false);
+  assert.match(String(r[0].error), /nobody to send to/);
+});

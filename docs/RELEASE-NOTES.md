@@ -19,6 +19,27 @@ Check a download:
 
 ## Version 1.1.0
 
+### Fixed after the first install from a published release
+
+Found by installing the pre-release on a new server from the README alone and running it against two tenants.
+
+- Team server: "Try the deletes again" after a rollback did nothing (the server had no address for it).
+- Team server: the button in an email, Slack or Teams message opened the desktop app's address on the reader's own
+  computer. It now opens the server's address (`WEBSITE_URL`), with no setting needed.
+- Team server: after signing in from a link, the app opened Home. It now opens the page the link asked for.
+- Rollback: a lifecycle state added by a deployment could not be deleted ("the export does not say which identity
+  profile it belongs to"). It is now found through its identity profile.
+- Rollback: a source was refused as still in use straight after its identity profile was deleted, because SailPoint
+  removes the profile in the background. The delete is tried again for a short while.
+- Email: with no addresses and no approver group, the activity said the email was sent. It now says there was
+  nobody to send to.
+- A link to a deployment that isn't in this app's list said "Not found". It now says where the deployment may be.
+- The empty Deployments page told people to run a command. It now points to New deployment.
+- README: installing the team server from the published image, the sign-in client's scope and grant types, HTTPS,
+  upgrading, and signing in where the tenant sends everyone to single sign-on.
+- The release workflow can be started by hand, the container image builds, and the kit patch applies on Windows
+  checkouts.
+
 ### Not yet tried on a real tenant
 
 Everything in this list is built and covered by the automated tests against simulated tenants, but has not been

@@ -86,6 +86,8 @@ export class FakeTenant {
   /** Types the import API skips (as SailPoint documents: everything but these seven). */
   notImportable = new Set<string>(['ACCESS_PROFILE', 'ACCESS_REQUEST_CONFIG', 'ATTR_SYNC_SOURCE_CONFIG', 'AUTH_ORG', 'CAMPAIGN_FILTER', 'FORM_DEFINITION', 'GOVERNANCE_GROUP', 'LIFECYCLE_STATE', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'PASSWORD_SYNC_GROUP', 'PUBLIC_IDENTITIES_CONFIG', 'ROLE', 'SEGMENT', 'SERVICE_DESK_INTEGRATION', 'SOD_POLICY', 'TAG', 'WORKFLOW']);
   deleted: string[] = [];
+  /** How many times a source delete is refused as still in use by an identity profile. */
+  sourceBusy = 0;
   /** Writes through the per-object APIs: what was created, patched or replaced, with the body sent. */
   writes: { op: 'create' | 'patch' | 'put'; key: string; body: any }[] = [];
   /** Object names whose per-object create or update fails (to test a deploy that stops part-way). */
@@ -519,12 +521,24 @@ export class FakeTenant {
       [/^\/identity-profiles\/v1\/([^/]+)$/, 'IDENTITY_PROFILE'], [/^\/workgroups\/v1\/([^/]+)$/, 'GOVERNANCE_GROUP'],
       [/^\/sources\/v1\/([^/]+)$/, 'SOURCE'], [/^\/trigger-subscriptions\/v1\/([^/]+)$/, 'TRIGGER_SUBSCRIPTION'],
     ];
+    if (m === 'DELETE' && lc && lc[2]) {
+      const key = Object.keys(this.objects).find((k) => k.startsWith('LIFECYCLE_STATE::') && this.objects[k].self!.id === lc[2]);
+      if (!key) return this.send(res, 404, { error: 'not found' });
+      delete this.objects[key];
+      this.deleted.push(key);
+      res.writeHead(204);
+      return void res.end();
+    }
     if (m === 'DELETE') {
       for (const [re, type] of DELETES) {
         const hit = path.match(re);
         if (!hit) continue;
         const key = Object.keys(this.objects).find((k) => k.startsWith(`${type}::`) && this.objects[k].self!.id === hit[1]);
         if (!key) return this.send(res, 404, { error: 'not found' });
+        if (type === 'SOURCE' && this.sourceBusy > 0) {
+          this.sourceBusy--;
+          return this.send(res, 400, { detailCode: '400.2.0.3 Object in use by activity', messages: [{ text: `Unable to delete Source because it is in use by [identityProfiles].` }] });
+        }
         if (type === 'WORKFLOW' && this.objects[key].object?.enabled) return this.send(res, 400, { messages: [{ text: 'not allowed: cannot delete a workflow when it is enabled' }] });
         delete this.objects[key];
         this.deleted.push(key);
