@@ -40,8 +40,8 @@ export interface CleanupResult {
   failed: { key: string; reason: string }[];
 }
 
-/** Seconds between tries when a source is still held by an identity profile that is being removed. */
-let sourceRetrySeconds = 5;
+/** Seconds between tries when SailPoint is still busy with an identity profile or the source it used. */
+let sourceRetrySeconds = 10;
 export const useSourceRetrySeconds = (n: number): void => { sourceRetrySeconds = n; };
 
 /** Identity profile ids in the target by name, for lifecycle states whose export names their profile only. */
@@ -137,15 +137,17 @@ export async function deleteAdded(client: IscClient, keys: string[]): Promise<Cl
     }
     try {
       launchersGone = [];
-      // SailPoint removes an identity profile in the background, and for a short while still counts it as
-      // using its source. A source refused for that reason, after a profile was deleted here, is tried again.
+      // Two refusals pass by themselves. SailPoint won't delete an identity profile while it is still processing
+      // identities for it (a profile made moments ago), and it removes a profile in the background, for a short
+      // while still counting it as using its source. Both are tried again; anything else is reported at once.
       const profileJustDeleted = key.startsWith('SOURCE::') && out.deleted.some((k) => k.startsWith('IDENTITY_PROFILE::'));
+      const passes = (m: string) => (key.startsWith('IDENTITY_PROFILE::') && /tasks? (is|are) in progress/i.test(m)) || (profileJustDeleted && /in use by/i.test(m));
       for (let attempt = 0; ; attempt++) {
         try {
           await deleteOne(client, it);
           break;
         } catch (e) {
-          if (!profileJustDeleted || attempt >= 8 || !/in use by/i.test((e as Error).message)) throw e;
+          if (attempt >= 12 || !passes((e as Error).message)) throw e;
           await sleep(sourceRetrySeconds);
         }
       }

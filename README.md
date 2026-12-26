@@ -189,7 +189,7 @@ isn't set up for it, sign in to the tenant first at `https://<tenant>/login/logi
 browser, then open the app.
 
 To upgrade, pull the new version and start the container again with the same `-v iscdm-data:/data`; settings,
-deployments and saved connections are kept. Deployments, settings, the encrypted connections and their key all
+deployments and saved connections are kept, and people sign in again after the restart. Deployments, settings, the encrypted connections and their key all
 live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
 secrets have to be entered again.
 

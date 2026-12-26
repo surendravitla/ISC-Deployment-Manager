@@ -29,12 +29,12 @@ Configuration Hub approvals when they are switched on.
 | Password policies | Tested | A new policy |
 | Tenant settings (session, lockout, password settings, public identities) | Tested | Session settings; the others use the same route |
 | Custom connector packages and connector files | Tested | A finished .zip or file is attached by hand; the app never builds connectors |
-| Identity profiles | Planned only | |
-| Identity attributes | Planned only | |
-| Roles | Planned only | |
-| Governance groups | Planned only | |
-| Lifecycle states | Planned only | |
-| SoD policies | Planned only | |
+| Identity profiles | Tested | Created with its source and removed again by rollback |
+| Identity attributes | Planned only | One shared object per tenant: a plan between two unlike tenants was blocked, as it should be |
+| Roles | Tested | |
+| Governance groups | Tested | |
+| Lifecycle states | Tested | |
+| SoD policies | Planned only | The test sandbox refused to create one to deploy |
 | Cloud rules | Planned only | A missing cloud rule is found and reported; SailPoint installs cloud rules itself after review |
 | Password instructions | Untested | Needs custom instructions switched on in both tenants |
 | Workflow parameters on deploy | Untested | A missing parameter is found when planning (tested) |
@@ -65,15 +65,19 @@ Configuration Hub approvals when they are switched on.
 | Links that open a deployment in the app | Tested | `http://127.0.0.1` links; the `iscdm://` link: untested |
 | Close warning, computer and account in the activity | Tested | |
 | Change tickets: ServiceNow | Untested | |
-| Notifications: Slack, email, webhook | Untested | |
+| Notifications: Slack | Tested | |
+| Notifications: email, webhook | Untested | |
 | Evidence to Amazon S3 | Untested | |
 | Read-only mode, who can open Deployments, warning for settings edited outside the app, activity checksum chain | Tested | Who can open: with one sign-in |
+| Approval by a second person, owners chosen in the target | Tested | |
 | Presets, demo data in the app, evidence as a zip, problem report | Tested | |
-| Settings lock in the tenant, Getting started panel on a new install, newer-release notice | Untested | New in this version |
-| Team server (web version, Docker) | Untested | In this version's test round; the desktop app is what was run |
+| Settings lock in the tenant, Getting started panel on a new install | Tested | |
+| Newer-release notice | Untested | Needs a full release newer than the one installed |
+| Team server (web version, Docker) | Tested | Installed from the published image on a new Linux server, behind HTTPS |
 | Several computers sharing one data folder | Untested | |
 | Pipeline templates (GitHub, GitLab, Azure DevOps, Jenkins) | Untested | Not run in a real pipeline |
-| Clean install, upgrade from an earlier release | Untested | |
+| Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
+| Clean install and upgrade, Windows desktop app | Untested | |
 | macOS and Linux desktop builds | Untested | Experimental |
 | Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest compare: about 1,000 objects |
 | Plan or deploy from a Git branch | Not built | The app plans from the sandbox tenant; Git is an export |

@@ -9,7 +9,8 @@ if [ "$#" -gt 0 ]; then
   exec node /app/node_modules/isc-deployment-manager/dist/cli.js "$@"
 fi
 
-# Session secrets: made once and kept in the data volume, so restarts don't sign everyone out.
+# Session secrets: made once and kept in the data volume. Sign-ins themselves are kept in memory, so people sign
+# in again after a restart.
 if [ -z "$JWT_SECRET" ] || [ -z "$SESSION_SECRET" ]; then
   f=/data/.app-secrets
   if [ ! -f "$f" ]; then

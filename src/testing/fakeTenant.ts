@@ -88,6 +88,8 @@ export class FakeTenant {
   deleted: string[] = [];
   /** How many times a source delete is refused as still in use by an identity profile. */
   sourceBusy = 0;
+  /** How many times an identity profile delete is refused while identity tasks run. */
+  profileBusy = 0;
   /** Writes through the per-object APIs: what was created, patched or replaced, with the body sent. */
   writes: { op: 'create' | 'patch' | 'put'; key: string; body: any }[] = [];
   /** Object names whose per-object create or update fails (to test a deploy that stops part-way). */
@@ -535,6 +537,10 @@ export class FakeTenant {
         if (!hit) continue;
         const key = Object.keys(this.objects).find((k) => k.startsWith(`${type}::`) && this.objects[k].self!.id === hit[1]);
         if (!key) return this.send(res, 404, { error: 'not found' });
+        if (type === 'IDENTITY_PROFILE' && this.profileBusy > 0) {
+          this.profileBusy--;
+          return this.send(res, 400, { detailCode: '400.2 Invalid request in current state', messages: [{ text: 'The system cannot "Delete Identity Profile" while Identity Tasks are in progress.' }] });
+        }
         if (type === 'SOURCE' && this.sourceBusy > 0) {
           this.sourceBusy--;
           return this.send(res, 400, { detailCode: '400.2.0.3 Object in use by activity', messages: [{ text: `Unable to delete Source because it is in use by [identityProfiles].` }] });

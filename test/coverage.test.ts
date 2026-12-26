@@ -307,7 +307,7 @@ test('a new workflow whose later step fails is deleted again with its launcher',
   assert.match(audit, /deleted again, so nothing of it is left/);
 });
 
-test('rollback deletes a lifecycle state named only by its profile, and a source its profile still holds for a moment', async () => {
+test('rollback deletes a lifecycle state named only by its profile, and waits out a busy identity profile and its source', async () => {
   const { deleteAdded, useSourceRetrySeconds } = await import('../src/cleanup');
   const { IscClient } = await import('../src/client');
   const { prd } = env;
@@ -315,9 +315,10 @@ test('rollback deletes a lifecycle state named only by its profile, and a source
   prd.add(item('IDENTITY_PROFILE', 'Acme Held Profile', { name: 'Acme Held Profile', authoritativeSource: { type: 'SOURCE', id: 'SRC-HELD', name: 'Acme Held' } }, 'IP-HELD'));
   prd.add(item('LIFECYCLE_STATE', 'Acme Held State', { name: 'Acme Held State', technicalName: 'acmeheld', identityProfileRef: { type: 'IDENTITY_PROFILE', name: 'Acme Held Profile' } }, 'LS-HELD'));
   prd.sourceBusy = 2;
+  prd.profileBusy = 2;
   useSourceRetrySeconds(0);
   const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE::Acme Held', 'IDENTITY_PROFILE::Acme Held Profile', 'LIFECYCLE_STATE::Acme Held State']);
-  useSourceRetrySeconds(5);
+  useSourceRetrySeconds(10);
   assert.deepEqual(r.failed, []);
   assert.deepEqual(r.deleted, ['LIFECYCLE_STATE::Acme Held State', 'IDENTITY_PROFILE::Acme Held Profile', 'SOURCE::Acme Held']);
   assert.equal(prd.objects['SOURCE::Acme Held'], undefined);

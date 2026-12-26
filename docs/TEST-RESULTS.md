@@ -109,6 +109,31 @@ Run on a real sandbox and QA tenant pair. Tenant, person and object names here a
 | - | Settings lock in the target tenant, Dec 25 | Tests only | Not yet run on a tenant |
 | - | Test suite | Pass | 254 tests, including crash, sealing, large-plan search and plan-resume tests |
 
+## Team server, installed from the published pre-release
+
+A new Linux server with only Docker, the image from the release, HTTPS in front, following the README. Sandbox
+acme-sb, target a second tenant (acme-partner). Every object written was a test object and was removed again.
+
+| # | Check | Result | Notes |
+|---|---|---|---|
+| S1 | Image downloads without a sign-in, starts healthy, runs as a non-root user | Pass | |
+| S2 | Sign-in, Getting started panel on a new install, connections from the environment | Pass | Both connections tested from the app |
+| S3 | Compare two real tenants | Pass | About 1,000 objects against about 400, under a minute |
+| S4 | Settings lock in the target tenant | Pass | Set, changed by a tenant admin, hand edit refused every action, removed |
+| S5 | Warning for settings edited outside the app | Pass | |
+| S6 | Owner missing in the target | Pass | Blocked with the reason; planned again with an owner chosen in the target |
+| S7 | Approval by a second person; author cannot approve | Pass | |
+| S8 | Governance group and role: deploy, verify, roll back | Pass | First real deploy of both types |
+| S9 | Source, identity profile, lifecycle state: deploy, verify, roll back | Pass after fixes | Three rollback faults found and fixed, then run again |
+| S10 | Identity attributes, plan only | Blocked correctly | One shared object; the plan named the sources it would need |
+| S11 | Read-only mode | Pass | Plan made, deploy refused with the reason |
+| S12 | Slack message on each step | Pass | The button opened the wrong address: fixed |
+| S13 | Email on each step | Not confirmed | Reported as sent with nobody to send to: fixed; awaiting a received message |
+| S14 | Upgrade to the next pre-release, same data volume | Pass | Settings, deployments and connections kept; people sign in again |
+| S15 | Link opened while signed out returns to the page after sign-in | Pass | Fixed in this round |
+| S16 | Evidence as a zip, problem report, change report, activity chain | Pass | |
+| S17 | SoD policy | Not run | The sandbox refused to create one |
+
 ## Still to run
 
 | What | Why not yet |

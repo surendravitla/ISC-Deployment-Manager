@@ -29,8 +29,10 @@ Found by installing the pre-release on a new server from the README alone and ru
 - Team server: after signing in from a link, the app opened Home. It now opens the page the link asked for.
 - Rollback: a lifecycle state added by a deployment could not be deleted ("the export does not say which identity
   profile it belongs to"). It is now found through its identity profile.
-- Rollback: a source was refused as still in use straight after its identity profile was deleted, because SailPoint
-  removes the profile in the background. The delete is tried again for a short while.
+- Rollback: an identity profile made moments ago was refused while SailPoint was still processing it, and its
+  source was refused as still in use straight after the profile was deleted. Both deletes are tried again for a
+  short while.
+- A deployment that was still writing showed as "Deploy stopped part-way" in the list. It shows "Deploying".
 - Email: with no addresses and no approver group, the activity said the email was sent. It now says there was
   nobody to send to.
 - A link to a deployment that isn't in this app's list said "Not found". It now says where the deployment may be.
@@ -47,12 +49,12 @@ run on a real tenant or a real service. Each is switched off until an admin swit
 
 | Area | Not yet tried |
 |---|---|
-| Object types deployed | Roles, identity profiles, identity attributes, governance groups, lifecycle states and SoD policies have been planned on a real tenant but deployed only against simulated tenants. Cloud rules are found and reported, never installed |
+| Object types deployed | Identity attributes and SoD policies have been planned on a real tenant but deployed only against simulated tenants (roles, identity profiles, governance groups and lifecycle states have now been deployed and rolled back on one). Cloud rules are found and reported, never installed |
 | Object types | Password instructions (needs custom instructions switched on in both tenants); workflow parameters on deploy (needs a stored parameter of the same name in both tenants); machine identity classification; sign-in provider and network settings |
-| Access to the app | The settings lock in the target tenant; "Who can open Deployments" with a second, unlisted person (tried with one sign-in); the Getting started panel on a new install; the newer-release notice |
-| Services | ServiceNow change tickets, Slack, email, evidence to Amazon S3 |
+| Access to the app | "Who can open Deployments" with a second, unlisted person (tried with one sign-in); the newer-release notice |
+| Services | ServiceNow change tickets, email, evidence to Amazon S3 |
 | Teams | Several computers sharing one data folder; roles from real governance groups with different people |
-| Installing | A clean install on a fresh computer; an upgrade from an earlier release with its data; the `iscdm://` link |
+| Installing | The Windows desktop app on a fresh computer and its upgrade with data (the team server has been installed and upgraded on a new server); the `iscdm://` link |
 | Platforms | macOS and Linux desktop builds are experimental: they are built by the release workflow and have not been run. Windows is the tested platform |
 | Size | Tenants with thousands of objects and identities: the largest real plan so far had 272 new objects, and the largest compare about 1,000 objects |
 

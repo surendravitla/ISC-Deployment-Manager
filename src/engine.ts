@@ -294,12 +294,15 @@ export interface DeploymentSummary {
 
 function summary(run: Run, dataDir?: string): DeploymentSummary {
   const p = run.load<Plan>('plan.json');
-  const [label, tone] = status(run);
+  const busy = isBusy(run.id, dataDir);
+  let [label, tone] = status(run);
+  // While the deploy is still writing, its unfinished record reads like a stopped one. It hasn't stopped.
+  if (busy && label === 'Deploy stopped part-way') [label, tone] = ['Deploying', 'info'];
   const events = run.events();
   return {
     id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: p.target,
     adds: p.adds.length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
-    status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy: isBusy(run.id, dataDir),
+    status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
   };
 }
