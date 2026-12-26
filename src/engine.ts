@@ -33,6 +33,7 @@ import { RequirementState, partsIn, requirementGroups, requirementStates, window
 import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed } from './tenantdrift';
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
+import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
@@ -299,6 +300,8 @@ export interface DeploymentSummary {
   problems: number;
   /** A step running right now, in its own words. */
   doing: string | null;
+  /** Another deployment changes the same objects: why this one can't be deployed yet. */
+  held: string | null;
 }
 
 function summary(run: Run, dataDir?: string): DeploymentSummary {
@@ -317,7 +320,7 @@ function summary(run: Run, dataDir?: string): DeploymentSummary {
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
     planned: p.created, problems: (p.blockers ?? []).length,
     approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve').map((a) => a.approver),
-    ...lastDone(events),
+    ...lastDone(events), held: null,
     doing: running?.step ?? null,
   };
 }
@@ -376,6 +379,40 @@ function waitingOf(events: ReturnType<Run['events']>): DeploymentSummary['waitin
 const MOVED_ON = new Set(['deployed', 'rolled-back', 'uploaded', 'imported', 'draft-ready', 'deploy-failed', 'deploy-paused',
   'deploy-resumed', 'restored-objects', 'cleanup-retried', 'resumed-automatically', 'planned', 'needs-fixing', 'plan-failed']);
 
+const OPEN_LABELS = new Set(['Waiting for approval', 'Approved, not deployed']);
+const WRITING_LABELS = new Set(['Deploying', 'Rolling back', 'Deploy paused part-way', 'Deploy stopped part-way']);
+
+/** What a deployment writes and where it stands, for comparing it with the others (see overlaps.ts). */
+function openPlan(run: Run, s: DeploymentSummary): OpenPlan {
+  const p = run.load<Plan>('plan.json');
+  const state = OPEN_LABELS.has(s.status) ? 'open' : WRITING_LABELS.has(s.status) ? 'writing' : run.has('deploy.json') && !run.has('rollback.json') ? 'deployed' : 'closed';
+  return { id: s.id, ticket: s.ticket, target: s.target, planned: p.created, state, deployedAt: s.deployedAt, keys: [...p.adds, ...Object.keys(p.modifies)] };
+}
+
+function openPlans(o: EngineOptions): OpenPlan[] {
+  if (!existsSync(o.runsDir)) return [];
+  return readdirSync(o.runsDir).flatMap((d) => {
+    try {
+      const r = openRun(o, d);
+      return r ? [openPlan(r, summary(r, dataDirOf(o)))] : [];
+    } catch { return []; }
+  });
+}
+
+function overlapsWith(o: EngineOptions, run: Run): Overlap[] {
+  const all = openPlans(o);
+  const me = all.find((x) => x.id === run.id);
+  return me ? overlapsOf(me, all) : [];
+}
+
+/** Before planning: which of these objects are already in a deployment that has not finished. */
+export function overlapsForKeys(o: EngineOptions, keys: string[], stage?: string): { id: string; ticket: string; keys: string[] }[] {
+  const target = stageClient(stageNamed(o, stage))?.tenantName;
+  if (!target || !keys.length) return [];
+  return openPlans(o).filter((x) => x.state === 'open' || x.state === 'writing')
+    .map((x) => ({ id: x.id, ticket: x.ticket || x.id, keys: sharedKeys({ target, keys }, x) })).filter((x) => x.keys.length);
+}
+
 export function listDeployments(o: EngineOptions): DeploymentSummary[] {
   if (!existsSync(o.runsDir)) return [];
   return readdirSync(o.runsDir)
@@ -383,7 +420,13 @@ export function listDeployments(o: EngineOptions): DeploymentSummary[] {
     .map((d) => openRun(o, d))
     .filter((r): r is Run => r !== null)
     // One deployment whose files can't be read never hides the others; opening it says what is wrong.
-    .flatMap((r) => { try { return [summary(r, dataDirOf(o))]; } catch { return []; } })
+    .flatMap((r) => { try { return [{ r, s: summary(r, dataDirOf(o)) }]; } catch { return []; } })
+    .map(({ r, s }, _i, all) => {
+      // Plans are only compared when there is one that could be held.
+      if (!OPEN_LABELS.has(s.status)) return s;
+      const plans = all.filter((x) => x.s.target === s.target).map((x) => openPlan(x.r, x.s));
+      return { ...s, held: overlapHold(overlapsOf(openPlan(r, s), plans)) };
+    })
     .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
 }
 
@@ -521,6 +564,8 @@ export interface ApprovalState {
 }
 
 export interface ActionState {
+  /** Other deployments that change the same objects in the same tenant. */
+  overlaps: Overlap[];
   canDeploy: boolean;
   cannotDeployReason: string | null;
   canRollback: boolean;
@@ -689,6 +734,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   const busyText = runningJob && runningJob.status === 'running'
     ? `${runningJob.actor} is ${runningJob.step.charAt(0).toLowerCase()}${runningJob.step.slice(1)}${runningJob.host && runningJob.host !== HOST ? ` on ${runningJob.host}` : ''}. Wait for it to finish.`
     : 'Another step is running. Wait for it to finish.';
+  const overlaps = overlapsWith(o, run);
   let deployReason: string | null = null;
   const pausedJ = pausedJournal(run);
   if (busy) deployReason = busyText;
@@ -700,6 +746,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   else if (pausedJ && Date.now() > resumeByOf(pausedJ).getTime()) deployReason = `Paused more than ${resumeLimitHours()} hours ago. Roll back, then plan again.`;
   else if (!viewer) deployReason = 'Sign in first.';
   else if (replanningReason(run.load<Plan>('plan.json'))) deployReason = replanningReason(run.load<Plan>('plan.json'));
+  // One already part-way goes on: what waits for it is held, not the other way round.
+  else if (!pausedJ && overlapHold(overlaps)) deployReason = overlapHold(overlaps);
   else {
     const plan = run.load<Plan>('plan.json');
     const problems = checkApply(policy, plan, run.load<Approval[]>('approvals.json', []), viewer.name, canonicalHash(run.load('bundle.json')));
@@ -718,6 +766,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   // A deploy that failed part-way has a journal but no deploy record: what it wrote can still be rolled back.
   else if (!run.has('deploy.json') && !run.has('deploy-journal.json')) rollbackReason = 'Nothing deployed yet.';
   else if (run.has('rollback.json')) rollbackReason = 'Already rolled back.';
+  else if (rollbackHeldReason(overlaps)) rollbackReason = rollbackHeldReason(overlaps);
   else if (!viewer) rollbackReason = 'Sign in first.';
   else {
     const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
@@ -776,7 +825,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     heldReason = READ_ONLY;
   }
   return {
-    canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, cannotRollbackReason: rollbackReason, busy, addedObjects, paused,
+    canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, cannotRollbackReason: rollbackReason, busy, addedObjects, paused, overlaps,
     leftToDelete, canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
     heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
     canChange: changeReason === null, cannotChangeReason: changeReason,
@@ -850,6 +899,8 @@ function nextStageOf(o: EngineOptions, run: Run, p: Plan): DeploymentDetail['nex
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
 export interface ApprovalItem {
+  /** Another deployment changes the same objects: why this one can't be deployed yet. */
+  held: string | null;
   id: string;
   ticket: string;
   title: string;
@@ -894,6 +945,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       warnings: p.warnings, cautions: (p.cautions ?? []).map((c) => c.text),
       review: (p.analysis?.findings ?? []).filter((f) => f.level === 'high').map((f) => `${f.key}: ${f.message}`),
       requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
+      held: s.held,
       notYours: state.cannotDecideReason,
       openFirst: deletes.length ? 'It deletes objects. Open it to type the name of each one.' : null,
     });

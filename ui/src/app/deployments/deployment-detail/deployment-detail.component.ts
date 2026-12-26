@@ -170,6 +170,20 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     return `Waiting for ${missing === 1 ? 'one approver' : `${missing} approvers`}`;
   });
 
+  /** The same objects in another deployment: what that means for this one. */
+  readonly overlapTitle = computed(() => {
+    const d = this.data();
+    const kinds = new Set((d?.actions.overlaps ?? []).map((x) => x.kind));
+    if (d?.deploy) return kinds.has('newer') ? 'A newer deployment changed some of the same objects.' : 'Other deployments wait for this one.';
+    return kinds.has('newer') || kinds.has('first') ? 'Held: another deployment changes some of the same objects.' : 'Another deployment waits for this one.';
+  });
+  overlapText(kind: 'first' | 'newer' | 'later'): string {
+    if (kind === 'later') return 'changes some of the same objects. It is held until this one is deployed or withdrawn, and then has to be planned again if this one was deployed.';
+    if (kind === 'first') return 'changes some of the same objects and goes first. Deploy or withdraw it, then come back to this one.';
+    return this.data()?.deploy ? 'changed some of the same objects after this was deployed. Roll that one back first, or rolling this one back would undo both.'
+      : 'changed some of the same objects after this was planned. Plan this one again, so it starts from what is there now.';
+  }
+
   eventTone(e: string): string {
     return /fail|lost|blocked|refused|reject|needs-fixing/.test(e) ? 'bad' : /waiting|paused|held-back$|rolled|closed|withdrawn|running|left-off|to-enter/.test(e) ? 'warn' : '';
   }
@@ -335,7 +349,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** "Access profile: Acme Users" for an object key. */
-  objectName(key: string): string {
+  objectName(full: string): string {
+    const key = full.replace(/^DELETE::/, '');
     const [, ...rest] = key.split('::');
     return `${this.typeLabel(key)}: ${rest.join('::')}`;
   }

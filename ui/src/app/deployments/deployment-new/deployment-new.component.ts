@@ -54,6 +54,7 @@ export class DeploymentNewComponent implements OnInit {
     if (on) s.add(key);
     else s.delete(key);
     this.deletes.set(s);
+    this.refreshEstimate();
   }
 
   async attach(input: HTMLInputElement, kind: Attachment['kind'], owner: string): Promise<void> {
@@ -163,6 +164,8 @@ export class DeploymentNewComponent implements OnInit {
   readonly needed = computed(() => typeWords(this.depsMissing().map((d) => d.key)));
   readonly plural = plural;
   /** Another deployment writing to the same tenant right now, or null when none is, or undefined when that is not known. */
+  /** Deployments that already hold some of the chosen objects. */
+  readonly overlaps = signal<{ id: string; ticket: string; keys: string[] }[]>([]);
   readonly other = signal<string | null | undefined>(undefined);
   readonly targetName = computed(() => {
     const st = (this.caps()?.stages ?? []).find((x) => x.name === this.stage());
@@ -210,6 +213,8 @@ export class DeploymentNewComponent implements OnInit {
       } catch {
         this.deps.set(null);
       }
+      const keys = [...this.selected(), ...this.deletes()];
+      this.overlaps.set(keys.length ? (await this.api.overlaps(keys, this.stage() || undefined).catch(() => [])).filter((x) => x.id !== this.replacing()) : []);
     }, 300);
   }
 

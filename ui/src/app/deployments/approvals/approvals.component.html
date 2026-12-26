@@ -18,7 +18,7 @@
       <div>
         <section class="panel" aria-labelledby="yours">
           <div class="panel-head"><h2 id="yours">Waiting for you</h2>
-            @if (easy().length > 1) { <button class="btn" type="button" (click)="toggleAll()" [disabled]="!!deciding()">{{ allEasy() ? 'Clear all' : 'Select all' }}{{ easy().length < mine().length ? ' (not high risk)' : '' }}</button> }</div>
+            @if (easy().length > 1) { <button class="btn" type="button" (click)="toggleAll()" [disabled]="!!deciding()">{{ allEasy() ? 'Clear all' : 'Select all' }}{{ easy().length < mine().length ? ' (not high risk or held)' : '' }}</button> }</div>
           @for (a of mine(); track a.id) {
             <article class="item" [class.on]="chosen().has(a.id)" [attr.aria-labelledby]="'t-' + a.id">
               <label class="hit"><input type="checkbox" [disabled]="!!a.openFirst || !!deciding()" [checked]="chosen().has(a.id)" (change)="toggle(a.id, $any($event.target).checked)"><span class="sr">Select {{ a.ticket || a.id }}</span></label>
@@ -37,6 +37,7 @@
                 @for (w of a.warnings; track $index) { <p class="warn-text"><app-icon name="alert" /> {{ w }}</p> }
                 @for (r of a.review; track $index) { <p class="warn-text"><app-icon name="eye" /> <strong>Review:</strong> {{ r }}</p> }
                 @for (r of a.requirements; track r.name) { @if (r.count > 1 || a.requirements.length > 1) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
+                @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held }}</p> }
                 @if (a.openFirst) { <p class="bad-text"><app-icon name="lock" /> {{ a.openFirst }}</p> }
                 @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why }}</p> }
                 <details><summary>Show the objects</summary>

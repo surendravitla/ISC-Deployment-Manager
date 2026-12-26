@@ -134,6 +134,14 @@ async function main() {
     check('strip names the sandbox, green', await admin.locator('.strip.sandbox').innerText().then((t) => /sandbox/i.test(t) && t.includes('acme-sandbox')));
     await look(admin, 'Deployments, first time', 'list-first');
 
+    for (const width of [1440, 1360, 1280, 1264, 1180, 1100, 1060]) {
+      await admin.setViewportSize({ width, height: 900 });
+      await admin.waitForTimeout(80);
+      const h = await admin.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const w = r('.who'); return { row: Math.abs(w.top - r('.brand').top) < 4 && r('.bar').height < 70, right: r('.bar-in').right - w.right }; });
+      check(`header at ${width} px: one row, name and Sign out on the right`, h.row && h.right < 30, JSON.stringify(h));
+    }
+    await admin.setViewportSize({ width: 1360, height: 900 });
+
     // ------------------------------------------------------------------ settings, set through the screen's own route
     const setSettings = (change) => admin.evaluate(async (c) => {
       const me = await (await fetch('/api/auth/me')).json();
@@ -201,6 +209,29 @@ async function main() {
     await second.click('.box button:has-text("Approve")');
     await second.waitForSelector('text=1 of 1');
     check('a second person approves', await second.locator('.steps .done').count() === 2);
+
+    // ------------------------------------------------------------------ the same object in two deployments
+    await admin.goto(`${w.url}/#/deployment-new`);
+    await settle(admin);
+    await admin.getByRole('checkbox', { name: 'Display Name' }).check();
+    check('choosing an object that is in another deployment is said before planning', await admin.waitForSelector('text=already in CHG-1042', { timeout: 8000 }).then(() => true, () => false));
+    await admin.getByLabel('Change ticket').fill('CHG-1060');
+    await admin.getByLabel('Title', { exact: true }).fill('Display name again');
+    await admin.click('button:has-text("Make the plan")');
+    await admin.waitForURL(/CHG-1060/, { timeout: 60_000 });
+    await admin.waitForSelector('.callout:has-text("Held: another deployment")');
+    check('the later deployment is held and names the first', (await admin.locator('.callout:has-text("Held:")').innerText()).includes('CHG-1042') && await admin.locator('button:has-text("Deploy to acme-qa")').count() === 0);
+    await look(admin, 'Held deployment', 'held');
+    await admin.goto(link);
+    await settle(admin);
+    check('the first one says who waits for it', await admin.locator('.callout:has-text("CHG-1060")').count() === 1);
+    await admin.goto(`${w.url}/#/deployments`);
+    await admin.waitForSelector('.table .badge:has-text("Held")');
+    check('the list marks it as held', await admin.locator('.table .badge:text-is("Held")').count() === 1);
+    await admin.goto(`${w.url}/#/deployment?id=CHG-1060-Test`);
+    await admin.click('button:has-text("Withdraw")');
+    await admin.click('button:has-text("Withdraw this deployment")');
+    await admin.waitForSelector('.callout:has-text("Withdrawn")');
 
     // ------------------------------------------------------------------ several approvals on one page
     const planned = await admin.evaluate(async () => {
@@ -335,6 +366,8 @@ async function main() {
       const heading = await admin.locator('.shown section.panel:visible h2').allInnerTexts();
       check(`settings, ${name}: shown alone`, heading.length === 1 && heading[0] === name, heading.join('|'));
       if (name === 'Features') await admin.click('.advanced > summary');
+      if (name === 'Features') check('a feature that is off is marked in red, one that is on in green', await admin.locator('#s-features .badge.bad:has-text("Off")').count() > 0 && await admin.locator('#s-features .check:has(input:checked) .badge.bad').count() === 0);
+      if (name === 'Values per tenant' || name === 'Git') check(`settings, ${name}: says so when its feature is off, and only then`, await admin.locator('.shown .callout.bad.off').count() === (name === 'Git' ? 0 : 1));
       if (name === 'Values per tenant') { await admin.click('#s-env button:has-text("Value")'); }
       if (name === 'Risky-change approvals') await admin.click('button:has-text("Add rule")');
       if (name === 'Deploy windows') { await admin.click('button:has-text("Change window")'); await admin.click('button:has-text("Freeze")'); }
@@ -392,6 +425,18 @@ async function main() {
     await admin.click('#alex-morgan');
     await admin.waitForURL(link);
     check('after a server restart, signing in again returns to the same page', true);
+
+    // An upgrade replaces the files of the pages: a page left open loads the app again instead of doing nothing.
+    const before = consoleErrors.length;
+    await admin.goto(`${w.url}/#/deployments`);
+    await admin.reload();
+    await settle(admin);
+    let gone = 0;
+    await admin.route('**/chunk-*.js', (r) => (gone++ ? r.continue() : r.fulfill({ status: 404, body: '' })));
+    await admin.click('.links a:has-text("Export to Git")');
+    check('after an upgrade, a link on a page left open still opens its page', gone > 0 && await admin.waitForSelector('h1:has-text("Export to Git")', { timeout: 15_000 }).then(() => true, () => false), `${gone}`);
+    await admin.unroute('**/chunk-*.js');
+    consoleErrors.length = before;
 
     check('nothing is loaded from outside', outside.size === 0, [...outside].join(' '));
     check('no errors in the browser console', consoleErrors.length === 0, [...new Set(consoleErrors)].slice(0, 5).join(' | '));

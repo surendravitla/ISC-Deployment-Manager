@@ -151,6 +151,8 @@ export class FakeTenant {
   dropBackupActions = false;
   /** Answers every request this much later (to test steps that take a while). */
   delayMs = 0;
+  /** How many imports of an identity profile are refused because identity tasks are still running. */
+  identityTasksFor = 0;
   /** Identity ids SailPoint reports as tenant admins (ORG_ADMIN). */
   orgAdmins = new Set<string>();
   /** Names given to Configuration Hub uploads, by upload id. */
@@ -574,6 +576,12 @@ export class FakeTenant {
         const t = it.self!.type!;
         if (this.notImportable.has(t)) continue;
         const r = (results[t] ??= { infos: [], warnings: [], errors: [], importedObjects: [] });
+        if (!preview && t === 'IDENTITY_PROFILE' && this.identityTasksFor > 0) {
+          this.identityTasksFor--;
+          r.errors.push({ key: 'IDENTITY_PROFILE_IMPORT_FAILED', text: `An error occurred while importing Identity Profile with name '${it.self!.name}'`, detail: { exceptionMessage: 'The system cannot "Create Identity Profile" while Identity Tasks are in progress.' } });
+          stopped = true;
+          continue;
+        }
         if (badTypes.has(t)) {
           if (!r.errors.length) r.errors.push({ key: 'IMPORT_FAILED', text: `Exception communicating with target service. action=import type=${t} status=400`, details: {} });
           stopped = true;

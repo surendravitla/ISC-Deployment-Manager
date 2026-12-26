@@ -50,6 +50,10 @@ export class DeploymentsApiService {
     return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/next-stage`, { canaries });
   }
 
+  overlaps(keys: string[], stage?: string): Promise<{ id: string; ticket: string; keys: string[] }[]> {
+    return this.post('deployments/overlaps', { keys, stage: stage ?? '' });
+  }
+
   dependencies(keys: string[]): Promise<DependencyResult> {
     return this.post<DependencyResult>('deployments/dependencies', { keys });
   }

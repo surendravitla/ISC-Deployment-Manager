@@ -38,8 +38,8 @@ export class ApprovalsComponent implements OnInit {
   readonly refused = signal<Record<string, string>>({});
 
   readonly picked = computed(() => this.mine().filter((a) => this.chosen().has(a.id)));
-  /** High-risk ones are left out of "Select all": they are ticked one by one. */
-  readonly easy = computed(() => this.mine().filter((a) => !a.openFirst && a.risk?.level !== 'high'));
+  /** High-risk and held ones are left out of "Select all": they are ticked one by one. */
+  readonly easy = computed(() => this.mine().filter((a) => !a.openFirst && !a.held && a.risk?.level !== 'high'));
   readonly allEasy = computed(() => this.easy().length > 0 && this.easy().every((a) => this.chosen().has(a.id)));
   readonly acknowledged = computed(() => this.picked().reduce((n, a) => n + a.cautions.length, 0));
 

@@ -28,10 +28,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   people affected and its evidence on four tabs. Every page works at phone width and with a keyboard, in light and dark.
 - **Approvals on one page.** Everything waiting for an approver, with its risk, what changes and who is affected; several
   can be approved or rejected together. Each is still checked and recorded on its own.
+- **The same object in two deployments.** The one planned first goes first; the later one is held, with a warning from
+  before it is planned until the first is deployed or withdrawn. A rollback waits for a newer deployment of the same objects.
 - **A running deploy shows what it has written,** with a live log. When a tenant asks the app to slow down, the page says
   so and for how long. The page can be closed; the work goes on.
 - **Settings shows one section at a time.** Unsaved changes are kept while moving between sections, and the app asks
   before leaving with some. New section: where deployments are kept.
+- **What is switched off stands out.** A page or a settings section whose feature is off says so in light red and opens
+  the switch, and each feature is marked On in green or Off in red.
 - **Sign-in.** Two buttons, single sign-on or user name and password, both on SailPoint's own pages. SailPoint's tokens
   stay on the server, and the browser holds a session number that scripts can't read. A link to a deployment opens it
   after signing in. Being signed out while a page is open is said on the page, without losing what was typed.
@@ -43,6 +47,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: objects that share a name.** Lifecycle states of the same name in several identity profiles were taken for one
   another, so a plan could compare with, or change, the state of the wrong profile. They can no longer be chosen, and a
   plan that holds one is blocked with the reason.
+- **Fixed: a new identity profile right after a large deploy.** SailPoint refuses it while it works through identities. The
+  deploy now waits and tries again. If a profile is held back, its lifecycle states are held back with it and the rest
+  is deployed; before, the deploy stopped part-way.
 - **Fixed: "left for a later deployment"** was not kept with a plan made on the team server.
 
 Changed:
@@ -52,8 +59,8 @@ Changed:
 - The sample deployments are gone. Until signing in is set up, the app shows how to do that.
 - `JWT_SECRET` and `SESSION_SECRET` are no longer used.
 
-Not yet tried on a tenant: this version's own web server and screens. They have been run in a browser against
-simulated tenants only. The Windows zip has not been used with a tenant from a person's own computer. See
+This version's own web server and screens have been run on two real tenants; see [TEST-RESULTS.md](TEST-RESULTS.md).
+Not yet tried on a tenant: the hold on two deployments of the same object. The Windows zip has not been used with a tenant from a person's own computer. See
 [SUPPORTED.md](../SUPPORTED.md) and the list under version 1.1.0 below.
 
 ## Version 1.1.0

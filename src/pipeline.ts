@@ -1215,6 +1215,7 @@ ${message}`, reason, until);
       onWriting: (key, action) => { j.writing = { key, action, at: now() }; run.save('deploy-journal.json', j); },
       onWritten: (c) => { j.written.push(c); delete j.writing; run.save('deploy-journal.json', j); },
       holdBack: holdBackReason,
+      heldBefore: [...(j.heldBack ?? [])],
       onHeldBack: (h) => { (j.heldBack ??= []).push(h); run.save('deploy-journal.json', j); },
       handlers,
       preHold: preHoldOf(inputs),
@@ -1346,7 +1347,9 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
     else refusedAgain.push({ key: keyOf(it), via: 'import', reason: `SailPoint's import refused it${res.errors.length ? `: ${res.errors.map((m) => m.text).join(' ').slice(0, 400)}` : ` (the import ended with ${res.status}).`}` });
   }
   const rest = items.filter((x) => !viaImport.has(keyOf(x)));
-  const out = rest.length ? await applyObjects(target, rest, current, source, say, { holdBack: holdBackReason }) : { changes: [], heldBack: [] as HeldBack[], error: undefined as string | undefined };
+  // What was just imported is in the target now, and the others may refer to it.
+  const latest = rest.length && reimported.length ? await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`) : current;
+  const out = rest.length ? await applyObjects(target, rest, latest, source, say, { holdBack: holdBackReason, heldBefore: refusedAgain }) : { changes: [], heldBack: [] as HeldBack[], error: undefined as string | undefined };
   const at = now();
   const deployed = [...reimported, ...out.changes.map((c) => c.key)];
   record.objects = [...(record.objects ?? []), ...out.changes];

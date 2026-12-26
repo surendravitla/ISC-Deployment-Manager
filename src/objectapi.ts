@@ -410,6 +410,8 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     resolverOpts?: Resolver['opts'];
     /** Before writing an object: a reason to hold it back without touching it (null: go ahead). */
     preHold?: (key: string) => string | null;
+    /** Held back earlier in this deploy (by an import, say): what needs one of these is held back too. */
+    heldBefore?: HeldBack[];
   } = {}): Promise<{ changes: ObjectChange[]; heldBack: HeldBack[]; error?: string; cause?: unknown }> {
   const r = new Resolver(client, target, source);
   r.opts = o.resolverOpts ?? {};
@@ -422,8 +424,15 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
   }
   const sorted = [...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b)));
   await r.prefetch(items);
-  const problems = (await Promise.all(sorted.map(async (it) => (await translate(it, r, true)).problems))).flat();
-  if (problems.length) return { changes: [], heldBack: [], error: `Nothing was written. These references couldn't be found in ${client.tenantName}:\n  - ${problems.join('\n  - ')}` };
+  const heldKeys = new Set((o.heldBefore ?? []).map((h) => h.key.toLowerCase()));
+  // What needs a held-back object, directly or through another one, is held back below; its missing reference is no problem.
+  for (let more = heldKeys.size > 0; more;) {
+    const next = sorted.filter((it) => !heldKeys.has(keyOf(it).toLowerCase()) && refsTo(it).some((ref) => heldKeys.has(ref.toLowerCase())));
+    for (const it of next) heldKeys.add(keyOf(it).toLowerCase());
+    more = next.length > 0;
+  }
+  const problems = (await Promise.all(sorted.filter((it) => !heldKeys.has(keyOf(it).toLowerCase())).map(async (it) => (await translate(it, r, true)).problems))).flat();
+  if (problems.length) return { changes: [], heldBack: [], error: `These references couldn't be found in ${client.tenantName}, so this step wrote nothing:\n  - ${problems.join('\n  - ')}` };
 
   const changes: ObjectChange[] = [];
   const heldBack: HeldBack[] = [];
@@ -434,7 +443,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     // Written by an earlier attempt of this deploy (it was paused): already done.
     if (o.skip?.has(key.toLowerCase())) continue;
     // Something it needs was held back: hold it back too, so nothing points at a version that isn't there.
-    const needs = refsTo(it).find((ref) => heldBack.some((h) => h.key.toLowerCase() === ref.toLowerCase()));
+    const needs = refsTo(it).find((ref) => [...(o.heldBefore ?? []), ...heldBack].some((h) => h.key.toLowerCase() === ref.toLowerCase()));
     if (needs) {
       say(`Holding back ${key}: it needs ${needs}, which was held back`);
       hold({ key, reason: `It needs ${needs}, which was held back.`, because: needs });

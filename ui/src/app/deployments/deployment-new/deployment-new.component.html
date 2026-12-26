@@ -126,7 +126,7 @@
                 <input class="mono" type="text" placeholder="CHG0012345" [ngModel]="ticket()" (ngModelChange)="ticket.set($event)" [readonly]="!!replacing()"></label>
               @if (startStages().length > 1) {
                 <label class="field"><span>Deploy to</span>
-                  <select [ngModel]="stage()" (ngModelChange)="stage.set($event)">
+                  <select [ngModel]="stage()" (ngModelChange)="stage.set($event); refreshEstimate()">
                     @for (st of startStages(); track st.name) { <option [value]="st.name">{{ st.name }}{{ st.tenant ? ' (' + st.tenant + ')' : '' }}</option> }
                   </select></label>
               } @else {
@@ -251,6 +251,7 @@
           <ul class="lines">
             @if (caps()?.deployWindow) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>Deploy window</strong><span class="sub">{{ caps()!.deployWindow }} You can plan and approve now; deploy waits for the window.</span></div></li> }
             @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>No deploy window in the way</strong><span class="sub">{{ targetName() }} accepts deployments now.</span></div></li> }
+            @for (x of overlaps(); track x.id) { <li><span class="mark warn"><app-icon name="pause" [size]="14" /></span><div><strong>{{ x.keys.length }} chosen {{ plural('object', x.keys.length) }} {{ x.keys.length === 1 ? 'is' : 'are' }} already in {{ x.ticket }}</strong><span class="sub">This one will be held until that one is deployed or withdrawn. If it is deployed, plan this again.</span><a routerLink="/deployment" [queryParams]="{ id: x.id }">Open {{ x.id }}</a></div></li> }
             @if (other()) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ other() }} is being worked on in {{ targetName() }}</strong><span class="sub">One deployment per tenant at a time. You can still make the plan.</span></div></li> }
             @else if (other() === null) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Nothing else is deploying to {{ targetName() }}</strong><span class="sub">One deployment per tenant at a time.</span></div></li> }
           </ul>

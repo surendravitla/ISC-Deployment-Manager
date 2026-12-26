@@ -2,7 +2,7 @@
   <div class="band-top">
     <div class="band-title">
       <div class="eyebrow">{{ tenants() }} tenant{{ tenants() === 1 ? '' : 's' }} connected</div>
-      <h1>Deployments @if (caps()?.readOnly) { <span class="badge" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }</h1>
+      <h1>Deployments @if (caps()?.readOnly) { <span class="badge bad" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }</h1>
       <p>Every change from the sandbox to your other tenants, with its plan, approvals and evidence.</p>
     </div>
     <div class="actions">
@@ -88,7 +88,7 @@
                   <td><strong class="t">{{ r.title || 'No title' }}</strong><span class="sub">{{ about(r) }}</span></td>
                   <td><span class="tenant" [class]="'tenant ' + kindOf(r)"><span><span class="mono">{{ r.target }}</span>@if (r.stage && r.stage !== 'target') { <span class="sub">{{ r.stage }}</span> }</span></span></td>
                   <td class="num"><span class="objects" [title]="r.adds + ' new, ' + r.modifies + ' changed'"><span class="meter" aria-hidden="true"><i [style.flex]="r.adds"></i><i [style.flex]="r.modifies"></i></span><strong>{{ r.adds + r.modifies }}</strong><span class="sr">objects, {{ r.adds }} new and {{ r.modifies }} changed</span></span></td>
-                  <td><span class="badge" [class]="'badge ' + (r.status === 'Rolled back' ? '' : r.tone)">{{ r.status }}</span></td>
+                  <td><span class="badge" [class]="'badge ' + (r.status === 'Rolled back' ? '' : r.tone)">{{ r.status }}</span>@if (r.held) {&ngsp;<span class="badge warn">Held</span> }</td>
                   <td class="quiet">{{ when(r.updated) }}</td>
                 </tr>
               }

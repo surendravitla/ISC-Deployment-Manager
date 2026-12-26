@@ -169,6 +169,9 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N17 | Evidence zip and change report of a 150-object deployment; a deployment that is not in the list | Pass | |
 | N18 | Upgrade to 1.2.0-rc.5 while signed in | Pass | Everyone signed out, all deployments kept; after signing in the same deployment opened |
 | N19 | Objects that share a type and name | Fault found and fixed | 15 names on the sandbox (lifecycle states, one workflow). They could be planned as one another; now they can't be chosen, and such a plan is blocked |
+| N20 | 31 transforms, 150 roles, and 100 access profiles with 50 roles, approved together by a second person | Pass | Deployed and verified in 22, 32 and 52 seconds |
+| N21 | Change 30 roles, then roll back | Pass | Deployed and verified in 31 seconds; all 30 restored in 18 seconds |
+| N22 | Governance group, role, source, identity profile and lifecycle state together, right after N20 | Fault found and fixed | SailPoint refused the profile while identity tasks were in progress, and the deploy stopped part-way. Rolled back in 18 seconds, 4 objects deleted, none left. The deploy now waits and tries again (run against simulated tenants; not yet repeated on a tenant) |
 
 | Run against simulated tenants | Result |
 |---|---|

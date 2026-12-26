@@ -27,6 +27,8 @@ export interface DeploymentSummary {
   rolledBackBy?: string | null;
   problems?: number;
   doing?: string | null;
+  /** Another deployment changes the same objects: why this one can't be deployed yet. */
+  held?: string | null;
 }
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
@@ -36,6 +38,8 @@ export interface ApprovalItem {
   adds: string[];
   modifies: { key: string; fields: string[] }[];
   deletes: string[];
+  /** Another deployment changes the same objects: why this one can't be deployed yet. */
+  held: string | null;
   gained: number;
   lost: number;
   warnings: string[];
@@ -454,6 +458,8 @@ export interface JobRecord {
 }
 
 export interface ActionState {
+  /** Other deployments that change the same objects in the same tenant. */
+  overlaps?: { id: string; ticket: string; kind: 'first' | 'newer' | 'later'; keys: string[] }[];
   canDeploy: boolean;
   cannotDeployReason: string | null;
   canRollback: boolean;

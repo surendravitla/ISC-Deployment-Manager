@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
@@ -318,6 +318,18 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly features = signal<FeatureInfo[]>([]);
   readonly featureList = computed(() => this.features());
   readonly presetNote = signal<string | null>(null);
+  private readonly featureDetails = viewChild<ElementRef<HTMLDetailsElement>>('featureDetails');
+  /** The feature the open section depends on, while that feature is off. */
+  offHere(): FeatureInfo | null {
+    const id = ({ env: 'tenant_values', owners: 'owner_choice', git: 'git_export' } as Record<string, string>)[this.current()];
+    return id && !this.draft()?.extras.features[id] ? this.features().find((f) => f.id === id) ?? null : null;
+  }
+  openFeatures(): void {
+    this.jump('features');
+    const el = this.featureDetails()?.nativeElement;
+    if (el) el.open = true;
+  }
+
   /** Counted on each look: the draft is changed in place, which a computed value would not notice. */
   featuresOn(): number {
     return Object.values(this.draft()?.extras.features ?? {}).filter(Boolean).length;

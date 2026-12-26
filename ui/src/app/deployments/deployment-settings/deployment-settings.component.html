@@ -42,6 +42,10 @@
       </nav>
 
       <div class="shown">
+      @if (offHere(); as f) {
+        <div class="callout bad off" role="status"><app-icon name="block" [size]="20" /><div><p><strong>{{ f.label }} is off.</strong> What is set here isn't used until it is switched on.</p>
+          <div class="actions"><button class="btn" type="button" (click)="openFeatures()">Open Features</button></div></div></div>
+      }
       <fieldset [disabled]="!canEdit() || saving()">
         <legend class="sr">Deployment settings</legend>
 
@@ -422,13 +426,13 @@
             </div>
             @if (presetNote()) { <p class="quiet" role="status">{{ presetNote() }}</p> }
           </div>
-          <details class="advanced">
-            <summary>Advanced: each feature on its own ({{ featuresOn() }} on)</summary>
+          <details class="advanced" #featureDetails>
+            <summary>Advanced: each feature on its own ({{ featuresOn() }} on, {{ featureList().length - featuresOn() }} off)</summary>
           <div class="rows">
             @for (f of featureList(); track f.id) {
               <div class="row"><span class="row-label">{{ f.label }}
                 <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }</span></span>
-                <span><label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"> On</label>
+                <span class="actions"><label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"><span class="badge" [class.ok]="d.extras.features[f.id]" [class.bad]="!d.extras.features[f.id]">{{ d.extras.features[f.id] ? 'On' : 'Off' }}</span></label>
                   @if (!f.tried) { <span class="badge warn">Not yet tried on a tenant</span> }</span></div>
             }
           </div>

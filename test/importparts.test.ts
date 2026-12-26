@@ -111,3 +111,46 @@ test('stopped while finding the refused object: it shows as stopped part-way, an
     await env.stop();
   }
 });
+
+async function withProfile() {
+  const env = await setup();
+  const ref = { type: 'IDENTITY_PROFILE', name: 'Acme Vendors' };
+  env.sbx.add(item('IDENTITY_PROFILE', 'Acme Vendors', { authoritativeSource: { type: 'SOURCE', name: 'HR' }, identityAttributeConfig: { enabled: true, attributeTransforms: [] } }));
+  env.sbx.add(item('LIFECYCLE_STATE', 'Vendor Leaver', { technicalName: 'vendorleaver', enabled: true, identityProfileRef: ref }));
+  env.sbx.add(item('GOVERNANCE_GROUP', 'Acme Vendor Owners', { description: 'x' }));
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 } }));
+  writeFileSync('select.txt', 'IDENTITY_PROFILE::Acme Vendors\nLIFECYCLE_STATE::Vendor Leaver\nGOVERNANCE_GROUP::Acme Vendor Owners\n');
+  assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/P1', '--ticket', 'P1', '--author', 'test-author'), 0);
+  assert.equal(await cli('approve', '--run', 'runs/P1', '--approver', 'test-approver'), 0);
+  return env;
+}
+
+test('SailPoint takes no identity profile while identity tasks run: the import waits and is sent again', async () => {
+  const env = await withProfile();
+  try {
+    env.prd.identityTasksFor = 3;
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 0);
+    assert.ok('IDENTITY_PROFILE::Acme Vendors' in env.prd.objects && 'LIFECYCLE_STATE::Vendor Leaver' in env.prd.objects);
+    const d = new Run('runs/P1').load('deploy.json');
+    assert.equal(d.deploy.status, 'COMPLETE');
+    assert.equal((d.heldBack ?? []).length, 0);
+  } finally { await env.stop(); }
+});
+
+test('an identity profile that is refused for good is held back with SailPoint\'s reason, and so is its lifecycle state', async () => {
+  const env = await withProfile();
+  try {
+    env.prd.refusedOnImport.add('IDENTITY_PROFILE::Acme Vendors');
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 0);
+    const run = new Run('runs/P1');
+    const d = run.load('deploy.json');
+    assert.equal(d.deploy.status, 'COMPLETE');
+    assert.deepEqual(d.heldBack.map((h: { key: string; because?: string }) => [h.key, h.because]), [['IDENTITY_PROFILE::Acme Vendors', undefined], ['LIFECYCLE_STATE::Vendor Leaver', 'IDENTITY_PROFILE::Acme Vendors']]);
+    assert.ok('GOVERNANCE_GROUP::Acme Vendor Owners' in env.prd.objects, 'what does not need it is written');
+    // Both go in together once SailPoint takes the profile.
+    env.prd.refusedOnImport.clear();
+    const out = await deployHeldBack(run, IscClient.fromEnv('ISC_DST'), null, 'test-deployer');
+    assert.deepEqual(out.deployed.sort(), ['IDENTITY_PROFILE::Acme Vendors', 'LIFECYCLE_STATE::Vendor Leaver']);
+  } finally { await env.stop(); }
+});

@@ -101,7 +101,7 @@ The rest of this page is the full reference.
 | App screens | `ui/` | Deployments, Approvals, New deployment, plan review, Settings and Export to Git (Angular) |
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 287 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 291 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -495,6 +495,10 @@ or every object of that type in it, without saying which object it is. The app r
 rest again in halves until each refused object stands alone (at most 16 more import jobs), and holds those back
 with SailPoint's reason. If nothing of the deploy went in, the deploy fails and there is nothing to roll back.
 
+SailPoint takes no new or changed identity profile while it is still working through identities, for example just after a
+deploy of many roles. That passes by itself, so the deploy says so, waits and tries again, for about ten minutes, before
+holding the profile back.
+
 When SailPoint allows it again, **Deploy held-back objects** on the deployment page deploys them under the same
 approval, after checking that they haven't changed in the sandbox and that the target hasn't changed since the plan.
 If either has, plan them again in a new deployment. The app never retries by itself: every try is a write to the tenant.
@@ -541,6 +545,22 @@ deployments, add a comment and approve or reject them together. Each one is stil
 the same rules, and recorded with the person, the time and the comment. "Select all" leaves high-risk ones out; they are
 ticked one by one. A deployment that deletes objects has to be opened, because the approver types the name of each one.
 If a plan was made again after the page was opened, its approval is refused until the new plan has been read.
+
+## The same object in two deployments
+
+Several deployments can be planned and approved at the same time. When two of them change the same object on the same
+tenant, the app keeps them in order, so neither overwrites the other:
+
+- **New deployment** warns before planning, naming the object, the other deployment and who made it.
+- **The one planned first goes first.** The later one is marked **Held** in the list, on its own page and on the
+  Approvals page, with the objects they share. It can't be deployed until the first is deployed, withdrawn or rolled back.
+- **Once the first is deployed, the later one has to be planned again,** because its plan was made against a tenant
+  that has changed since. The new plan compares with what is there now and needs approving again.
+- **Rolling back an older deployment** is held while a newer one that changed the same objects is still in place.
+  Roll back the newer one first.
+
+Deployments with no object in common, or for different tenants, don't wait for each other. Apart from this, every
+deploy still checks that nothing it changes was edited in the target since the plan, whoever edited it.
 
 ## Fixing, re-approving and withdrawing a deployment
 
@@ -1113,7 +1133,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (287 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (291 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

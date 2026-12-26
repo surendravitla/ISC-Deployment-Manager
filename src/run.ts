@@ -20,7 +20,7 @@ import { HOST, writeAtomic } from './shared';
 import { userInfo } from 'node:os';
 import { stable } from './spconfig';
 
-export const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+export const now = (): string => new Date().toISOString();
 
 export const canonicalHash = (doc: unknown): string => createHash('sha256').update(stable(doc)).digest('hex');
 

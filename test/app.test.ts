@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
   EngineError, capabilities, decide, getDeployment, getScan, listDeployments, reportHtml, startDeploy, startPlan,
-  approvalQueue, deployProgress, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
+  approvalQueue, deployProgress, overlapsForKeys, withdraw, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
 } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
@@ -277,4 +277,55 @@ test('approvals on one page: what each person may decide, and never a plan that 
   assert.equal((await approvalQueue(o(), approver)).length, 1);
   await decide(o(), id, approver, 'approve', 'Agreed', {}, mine.planned);
   assert.equal((await approvalQueue(o(), approver)).length, 0);
+});
+
+test('two deployments of the same object: the later one is held, then planned again; the older one is not rolled back over it', async () => {
+  const plan = async (ticket: string, keys: string[], replace?: string) => {
+    const job = await startPlan(o(), author, { ticket, title: ticket, keys, canaries: [], replace });
+    const done = await waitForJob(o().dataDir, job.id);
+    assert.equal(done.status, 'succeeded', done.error);
+    return job.deploymentId;
+  };
+  const run = async (job: Promise<{ id: string }>) => { const d = await waitForJob(o().dataDir, (await job).id); assert.equal(d.status, 'succeeded', d.error); };
+  const first = await plan('CHG-A', ['SOURCE::HR']);
+  const second = await plan('CHG-B', ['SOURCE::HR', 'TRANSFORM::New Transform']);
+  const apart = await plan('CHG-C', ['IDENTITY_PROFILE::Employees']);
+  for (const id of [first, second, apart]) await decide(o(), id, approver, 'approve');
+
+  // Held for everyone, in the list, on its page and at the deploy itself; the others are free.
+  let d = await getDeployment(o(), second, deployer);
+  assert.equal(d.actions.canDeploy, false);
+  assert.match(d.actions.cannotDeployReason!, /^Held: CHG-A changes the same object \(HR\) and goes first/);
+  await expectError(startDeploy(o(), second, deployer), 409, /^Held: CHG-A/);
+  assert.match(listDeployments(o()).find((x) => x.id === second)!.held!, /CHG-A/);
+  assert.equal(listDeployments(o()).filter((x) => x.held).length, 1);
+  assert.deepEqual((await getDeployment(o(), first, deployer)).actions.overlaps.map((x) => [x.id, x.kind]), [[second, 'later']]);
+  assert.ok((await getDeployment(o(), apart, deployer)).actions.canDeploy);
+  assert.deepEqual(overlapsForKeys(o(), ['SOURCE::HR']).map((x) => x.id).sort(), [first, second].sort());
+
+  // Once the first is deployed, the second has to start from what is there now.
+  await run(startDeploy(o(), first, deployer));
+  await expectError(startDeploy(o(), second, deployer), 409, /CHG-A has changed the same object .* Plan this again/);
+  env.sbx.objects['SOURCE::HR'].object!.connectorAttributes.pageSize = 700;
+  await plan('CHG-B', ['SOURCE::HR', 'TRANSFORM::New Transform'], second);
+  await decide(o(), second, approver, 'approve');
+  await run(startDeploy(o(), second, deployer));
+  assert.equal(env.prd.objects['SOURCE::HR'].object!.connectorAttributes.pageSize, 700);
+
+  // The older one is not rolled back over the newer one; newest first works.
+  await expectError(startRollback(o(), first, deployer, 'no longer wanted'), 409, /CHG-B changed the same object .* Roll back CHG-B first/);
+  await run(startRollback(o(), second, deployer, 'newest first'));
+  assert.equal(env.prd.objects['SOURCE::HR'].object!.connectorAttributes.pageSize, 500);
+  await run(startRollback(o(), first, deployer, 'then this one'));
+  assert.equal(env.prd.objects['SOURCE::HR'].object!.connectorAttributes.pageSize, 100);
+});
+
+test('withdrawing the first deployment frees the one that waited for it', async () => {
+  const first = await createCHG1();
+  const job = await startPlan(o(), author, { ticket: 'CHG2', title: 'x', keys: ['TRANSFORM::New Transform'], canaries: [] });
+  await waitForJob(o().dataDir, job.id);
+  await decide(o(), job.deploymentId, approver, 'approve');
+  assert.match((await getDeployment(o(), job.deploymentId, deployer)).actions.cannotDeployReason!, /^Held/);
+  await withdraw(o(), first, author, 'not now');
+  assert.ok((await getDeployment(o(), job.deploymentId, deployer)).actions.canDeploy);
 });

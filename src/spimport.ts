@@ -8,7 +8,8 @@
 import { File as NodeFile } from 'node:buffer';
 import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
-import { ExportDoc, withoutRunState } from './spconfig';
+import { noteWait } from './slowdown';
+import { ExportDoc, keyOf, withoutRunState } from './spconfig';
 
 export interface ImportMessage {
   type: string;
@@ -41,11 +42,43 @@ const FINISHED = new Set(['COMPLETE', 'FAILED', 'CANCELLED']);
 export const SPCONFIG_IMPORTABLE = new Set(['CONNECTOR_RULE', 'IDENTITY_OBJECT_CONFIG', 'IDENTITY_PROFILE', 'RULE', 'SOURCE', 'TRANSFORM', 'TRIGGER_SUBSCRIPTION']);
 
 function messageText(m: any): string {
-  const details = m?.details && Object.keys(m.details).length ? ` (${JSON.stringify(m.details).slice(0, 300)})` : '';
+  // The reason is often only in the detail: "An error occurred while importing ..." says nothing by itself.
+  const more = m?.details ?? m?.detail;
+  const said = typeof more?.exceptionMessage === 'string' ? more.exceptionMessage : typeof more === 'string' ? more : more && Object.keys(more).length ? JSON.stringify(more) : '';
+  const details = said ? ` (${said.slice(0, 300)})` : '';
   return `${m?.text ?? m?.key ?? JSON.stringify(m)}${details}`;
 }
 
-export async function importConfig(client: IscClient, doc: ExportDoc, o: {
+/**
+ * SailPoint takes no new or changed identity profile while it is still working through identities, for example just
+ * after a deploy of many roles: "The system cannot "Create Identity Profile" while Identity Tasks are in progress".
+ * That passes by itself, so the import waits and is sent again, without what already went in.
+ */
+const BUSY = /while identity tasks? (is|are) in progress/i;
+const BUSY_TRIES = 20;
+
+export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportOptions = {}): Promise<ImportOutcome> {
+  let out = await importOnce(client, doc, o);
+  const imported = new Set(out.imported);
+  for (let i = 0; i < BUSY_TRIES && !out.preview && out.errors.length && out.errors.every((e) => BUSY.test(e.text)); i++) {
+    const seconds = Math.min(30, getPollSeconds() * 10);
+    o.say?.(`${client.tenantName} is working through identities and takes no identity profile until that is done; trying again in ${seconds} seconds`);
+    noteWait({ seconds, tenant: client.tenantName, what: 'identity tasks in progress' });
+    await sleep(seconds);
+    const rest = doc.objects.filter((it) => !imported.has(keyOf(it)));
+    out = await importOnce(client, { ...doc, objects: rest }, { ...o, followJobId: undefined });
+    for (const k of out.imported) imported.add(k);
+  }
+  out.imported = [...imported];
+  return out;
+}
+
+interface ImportOptions {
+  preview?: boolean; name?: string; timeoutSeconds?: number;
+  say?: (s: string) => void; onStarted?: (jobId: string) => void; followJobId?: string;
+}
+
+async function importOnce(client: IscClient, doc: ExportDoc, o: {
   preview?: boolean; name?: string; timeoutSeconds?: number;
   say?: (s: string) => void; onStarted?: (jobId: string) => void; followJobId?: string;
 } = {}): Promise<ImportOutcome> {

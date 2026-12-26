@@ -39,6 +39,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/scan', (o) => E.getScan(o)),
   route('POST', '/deployments/scan', (o, v) => E.startScan(o, v), 202),
   route('POST', '/deployments/estimate', (o, _v, _p, b) => E.estimate(o, { checks: obj(b.checks) as any, objects: Number(b.objects) || 1, canaries: Number(b.canaries) || 0 })),
+  route('POST', '/deployments/overlaps', (o, _v, _p, b) => E.overlapsForKeys(o, strings(b.keys), text(b.stage) || undefined)),
   route('POST', '/deployments/dependencies', (o, v, _p, b) => E.dependencies(o, v, strings(b.keys))),
   route('GET', '/deployments/drift', (o, v) => E.driftStatus(o, v)),
   route('POST', '/deployments/drift/check', (o, v, _p, b) => E.startDriftCheck(o, v, text(b.stage) || undefined), 202),

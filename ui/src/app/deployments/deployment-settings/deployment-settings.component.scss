@@ -37,3 +37,4 @@
   .rows { padding-inline: 16px; } .row, .row:has(> .lock), .conn-row { grid-template-columns: minmax(0, 1fr); } .card { padding-inline: 16px; } .row .check.lock { margin-top: -6px; }
   .savebar.float .actions { flex: 1 1 100%; } .savebar.float .btn { flex: 1 1 0; } .actions.suggest .btn { flex: none; }
 }
+.shown > .callout.off { margin-bottom: 16px; }

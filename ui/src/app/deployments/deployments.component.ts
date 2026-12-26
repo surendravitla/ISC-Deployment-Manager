@@ -112,6 +112,7 @@ export class DeploymentsComponent implements OnInit {
   /** One line on who did what last. */
   about(r: DeploymentSummary): string {
     if (r.busy) return r.doing || 'Working...';
+    if (r.held) return r.held;
     if (r.waiting) return r.waiting.message;
     if (r.rolledBackAt) return `Rolled back by ${r.rolledBackBy}`;
     if (r.deployedAt) return `Deployed by ${r.deployedBy}`;
@@ -148,6 +149,7 @@ export class DeploymentsComponent implements OnInit {
     const w = this.waiting();
     if (w.length) out.push({ icon: 'person', tone: 'warn', title: w.length === 1 ? '1 deployment waits for an approver' : `${w.length} deployments wait for an approver`,
       text: `${w.slice(0, 3).map((r) => r.ticket || r.id).join(', ')}${w.length > 3 ? ' and more' : ''}`, ...(this.frame.toApprove() ? { link: 'Open Approvals', page: '/approvals' } : { link: 'Open the oldest', id: w[0].id }) });
+    for (const r of this.rows().filter((x) => x.held)) out.push({ icon: 'pause', tone: 'warn', title: `${r.ticket || r.id} is held`, text: r.held!.replace(/^Held: /, ''), link: 'Open it', id: r.id });
     for (const r of this.rows().filter((x) => !x.busy && (x.tone === 'bad' || x.status === 'Deployed, not verified')).slice(0, 5)) {
       out.push({ icon: 'alert', tone: 'bad', title: `${r.title || r.ticket || r.id}`, text: r.problems && !r.deployedAt ? `${r.status}. ${this.about(r)}.` : `${r.status}.`, link: 'Open it', id: r.id });
     }

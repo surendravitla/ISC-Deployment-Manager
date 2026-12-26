@@ -52,7 +52,7 @@
         <p>From <strong>{{ source() }}</strong> to <strong>{{ d.target }}</strong>@if (d.plan.stage && d.plan.stage !== 'target') {&ngsp;({{ d.plan.stage }})}.
           {{ d.rolledBackAt ? 'Rolled back by ' + d.rolledBackBy + ', ' + when(d.rolledBackAt) : d.deployedAt ? 'Deployed by ' + d.deployedBy + ', ' + when(d.deployedAt) : 'Planned by ' + d.author + ', ' + when(d.plan.created) }}.</p>
         <div class="actions pills"><span class="badge" [class]="'badge ' + (deploying() ? 'info' : d.status === 'Rolled back' ? '' : d.tone)">{{ deploying() ? 'Deploying' : d.status }}</span>
-          @if (d.actions.cannotDeployReason?.startsWith('Read-only mode')) { <span class="badge" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }
+          @if (d.actions.cannotDeployReason?.startsWith('Read-only mode')) { <span class="badge bad" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }
           @if (d.plan.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="rk.reasons.join('; ')">Risk {{ rk.level }}</span> }</div>
       </div>
       <div class="actions">
@@ -86,6 +86,14 @@
       <div class="callout" [class.bad]="!!r.failed" role="status"><app-icon [name]="r.failed ? 'error' : 'refresh'" [size]="20" /><div>
         @if (r.failed) { <p><strong>Planning again failed.</strong> {{ r.failed }} The plan below is the earlier one; choose "Plan again" to try once more.</p> }
         @else { <p><strong>Being planned again</strong> by {{ r.by }}. The plan below is the earlier one, shown until the new plan replaces it; it can't be approved or deployed.</p> }</div></div>
+    }
+    @if (!running() && d.actions.overlaps?.length && !d.rolledBackAt) {
+      <div class="callout warn" role="status"><app-icon name="pause" [size]="20" /><div>
+        <p><strong>{{ overlapTitle() }}</strong></p>
+        @for (x of d.actions.overlaps!; track x.id) {
+          <p><a routerLink="/deployment" [queryParams]="{ id: x.id }">{{ x.ticket }}{{ x.ticket === x.id ? '' : ' (' + x.id + ')' }}</a> {{ overlapText(x.kind) }}</p>
+          <details><summary>Show the {{ x.keys.length === 1 ? 'object' : x.keys.length + ' objects' }}</summary><ul>@for (k of x.keys; track k) { <li>{{ objectName(k) }}</li> }</ul></details>
+        }</div></div>
     }
     @if (d.leftForLater?.length) {
       <div class="callout info" role="status"><app-icon name="calendar" [size]="20" /><div>
@@ -666,6 +674,7 @@
             }
           }
 
+          @if (d.deploy && !d.actions.canRollback && d.actions.cannotRollbackReason?.startsWith('Held')) { <p class="quiet">{{ d.actions.cannotRollbackReason }}</p> }
           @if (d.actions.canRollback) {
             @if (!rollbackOpen()) { <button class="btn btn-bad" type="button" (click)="rollbackOpen.set(true)" [disabled]="running()"><app-icon name="undo" />Roll back</button> }
             @else {
