@@ -125,7 +125,7 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
 
 // ---- tables scroll inside their own box
 .table .badge { white-space: nowrap; }
-.scroll { overflow-x: auto; position: relative; }
+.scroll { overflow: auto; max-height: 620px; position: relative; } .scroll thead th { position: sticky; top: 0; z-index: 1; }
 .table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
 .table th, .table td { padding: 12px 20px; border-bottom: 1px solid var(--hair); vertical-align: middle; font-weight: 400; }
 .table thead th { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--quiet); border-bottom-color: var(--line); white-space: nowrap; background: var(--surface); }

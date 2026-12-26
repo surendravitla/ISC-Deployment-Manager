@@ -142,8 +142,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         : d.rolledBackAt ? { tone: '', text: 'Rolled back' }
         : d.deployedAt ? wrongHere ? { tone: 'bad', text: `${wrongHere} not as planned` } : cc ? { tone: 'ok', text: 'Read back and matched' } : { tone: '', text: 'Not read back' }
         : blocked ? { tone: 'bad', text: `${blocked} need${blocked === 1 ? 's' : ''} fixing` } : toReview ? { tone: 'warn', text: `${toReview} to review` } : { tone: 'ok', text: 'No problems found' };
+      const kinds = [...new Set(st.keys.map((k) => (k.startsWith('DELETE::') ? 'Deletes' : plural(this.typeLabel(k), 2))))];
+      const title = kinds.map((k, i) => (i ? k.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : k)).join(', ').replace(/, ([^,]*)$/, ' and $1');
       const names = st.keys.map((k) => splitKey(k.replace(/^DELETE::/, '')).name);
-      return { ...st, about: names.length > 3 ? typeWords(st.keys) : names.join(', '), added: n((k) => adds.has(k) && !k.startsWith('DELETE::')), changed: n((k) => !adds.has(k)), deleted: n((k) => k.startsWith('DELETE::')), state };
+      return { ...st, title, about: names.length > 3 ? typeWords(st.keys) : names.join(', '), added: n((k) => adds.has(k) && !k.startsWith('DELETE::')), changed: n((k) => !adds.has(k)), deleted: n((k) => k.startsWith('DELETE::')), state };
     });
   });
 

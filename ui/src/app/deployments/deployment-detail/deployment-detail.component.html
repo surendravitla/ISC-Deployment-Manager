@@ -233,7 +233,7 @@
                   <thead><tr><th scope="col">Wave</th><th scope="col">Object type</th><th scope="col" class="num">New</th><th scope="col" class="num">Changed</th><th scope="col">{{ d.deployedAt ? 'Verification' : 'Checks' }}</th></tr></thead>
                   <tbody>
                     @for (st of order(); track st.step; let i = $index) {
-                      <tr><td><span class="wave">{{ i + 1 }}</span></td><th scope="row">{{ st.label }}<span class="sub">{{ st.about }}</span></th>
+                      <tr><td><span class="wave">{{ i + 1 }}</span></td><th scope="row">{{ st.title }}<span class="sub">{{ st.about }}</span></th>
                         <td class="num ok-text"><strong>{{ st.added }}</strong></td><td class="num warn-text"><strong>{{ st.changed }}</strong>@if (st.deleted) { <span class="sub bad-text">{{ st.deleted }} deleted</span> }</td>
                         <td><span class="badge" [class]="'badge ' + st.state.tone">{{ st.state.text }}</span></td></tr>
                     }
