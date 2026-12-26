@@ -65,8 +65,8 @@ Configuration Hub approvals when they are switched on.
 | Links that open a deployment in the app | Tested | `http://127.0.0.1` links; the `iscdm://` link: untested |
 | Close warning, computer and account in the activity | Tested | |
 | Change tickets: ServiceNow | Untested | |
-| Notifications: Slack | Tested | |
-| Notifications: email, webhook | Untested | |
+| Notifications: Slack, email | Tested | |
+| Notifications: webhook | Untested | |
 | Evidence to Amazon S3 | Untested | |
 | Read-only mode, who can open Deployments, warning for settings edited outside the app, activity checksum chain | Tested | Who can open: with one sign-in |
 | Approval by a second person, owners chosen in the target | Tested | |
@@ -79,7 +79,7 @@ Configuration Hub approvals when they are switched on.
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
 | Clean install and upgrade, Windows desktop app | Untested | |
 | macOS and Linux desktop builds | Untested | Experimental |
-| Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest compare: about 1,000 objects |
+| Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest single deploy: 150 roles; largest compare: about 1,200 objects |
 | Plan or deploy from a Git branch | Not built | The app plans from the sandbox tenant; Git is an export |
 | Branding logo images | Not built | |
 | Building connectors from source | Not built | By design |

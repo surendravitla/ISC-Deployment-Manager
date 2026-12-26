@@ -128,11 +128,18 @@ acme-sb, target a second tenant (acme-partner). Every object written was a test 
 | S10 | Identity attributes, plan only | Blocked correctly | One shared object; the plan named the sources it would need |
 | S11 | Read-only mode | Pass | Plan made, deploy refused with the reason |
 | S12 | Slack message on each step | Pass | The button opened the wrong address: fixed |
-| S13 | Email on each step | Not confirmed | Reported as sent with nobody to send to: fixed; awaiting a received message |
+| S13 | Email with nobody to send to | Fixed | It was reported as sent; it now says there was nobody to send to |
 | S14 | Upgrade to the next pre-release, same data volume | Pass | Settings, deployments and connections kept; people sign in again |
 | S15 | Link opened while signed out returns to the page after sign-in | Pass | Fixed in this round |
 | S16 | Evidence as a zip, problem report, change report, activity chain | Pass | |
 | S17 | SoD policy | Not run | The sandbox refused to create one |
+| S18 | 40 transforms in one deployment | Pass | Planned in under a minute, deployed and verified in 18 seconds |
+| S19 | 150 roles in one deployment | Pass | Planned in about a minute, deployed one by one and verified in 35 seconds, no rate-limit wait |
+| S20 | Change 30 roles already in the target, then roll back | Pass | 30 updated (description only), 30 restored |
+| S21 | Compare straight after a deploy | Pass after fixes | Owner chosen in the target and empty fields no longer show as changes |
+| S22 | Server restart | Pass | Both containers came back by themselves with all data |
+| S23 | Second sign-in button (user name and password) | Pass with an open tenant session | First-time use in a new browser still to confirm |
+| S24 | Email on each step | Pass | Received, with a link that opens the deployment |
 
 ## Still to run
 
