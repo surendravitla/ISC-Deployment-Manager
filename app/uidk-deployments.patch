@@ -6957,7 +6957,7 @@ index a8f2868..0b3819d 100644
    {
      path: 'saas-connectivity-creator',
 diff --git a/src/app/web-auth/web-auth.component.ts b/src/app/web-auth/web-auth.component.ts
-index cf92854..4b3a319 100644
+index cf92854..75afef4 100644
 --- a/src/app/web-auth/web-auth.component.ts
 +++ b/src/app/web-auth/web-auth.component.ts
 @@ -13,6 +13,30 @@ import { environment } from '../../environments/environment';
@@ -6991,24 +6991,17 @@ index cf92854..4b3a319 100644
  export type AuthEvent = {
    success: boolean;
    message?: string;
-@@ -112,6 +136,8 @@ export class WebAuthComponent implements OnInit {
-     }
- 
-     await this.checkLoginStatus(true);
-+    const to = takeReturnTo();
-+    if (to && this.isAuthenticated) window.location.hash = to;
-   }
- 
-   private generateSessionId(): string {
-@@ -205,6 +231,8 @@ export class WebAuthComponent implements OnInit {
-       }).toPromise();
-       
-       if (status.isLoggedIn) {
-+        // Already signed in: the page asked for opens by itself, so nothing is kept for later.
-+        if (!showSuccessMessage) takeReturnTo();
-         this.isAuthenticated = true;
-         this.username = status.username || status.environment || 'User';
-         this.authEvent.emit({
+@@ -214,6 +238,10 @@ export class WebAuthComponent implements OnInit {
+         if (showSuccessMessage) {
+           this.showSuccess(`Successfully authenticated as ${this.username}`);
+         }
++        // Signed in, whether just now or already: open the page that was asked for. The app shows Home first
++        // while it finds out, so a link opened by someone already signed in would otherwise stop there.
++        const to = takeReturnTo();
++        if (to) setTimeout(() => { window.location.hash = to; }, 0);
+       } else {
+         this.isAuthenticated = false;
+         this.username = '';
 diff --git a/src/index.html b/src/index.html
 index 6651ced..77be214 100644
 --- a/src/index.html

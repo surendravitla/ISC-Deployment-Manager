@@ -26,7 +26,8 @@ Found by installing the pre-release on a new server from the README alone and ru
 - Team server: "Try the deletes again" after a rollback did nothing (the server had no address for it).
 - Team server: the button in an email, Slack or Teams message opened the desktop app's address on the reader's own
   computer. It now opens the server's address (`WEBSITE_URL`), with no setting needed.
-- Team server: after signing in from a link, the app opened Home. It now opens the page the link asked for.
+- Team server: a link opened Home, both after signing in and for someone already signed in. It now opens the
+  page the link asked for.
 - Rollback: a lifecycle state added by a deployment could not be deleted ("the export does not say which identity
   profile it belongs to"). It is now found through its identity profile.
 - Rollback: an identity profile made moments ago was refused while SailPoint was still processing it, and its
