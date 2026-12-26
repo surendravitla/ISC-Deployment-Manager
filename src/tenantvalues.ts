@@ -47,7 +47,7 @@ export const valueFor = (v: TenantValue, names: string[]): string | undefined =>
 const applies = (v: TenantValue, type: string) => !v.types.length || v.types.includes(type);
 
 /** Walks every string of an object, calling fn with its path; fn may return a new value. */
-function rewrite(obj: unknown, fn: (value: string, p: Path) => string | undefined, p: Path = []): unknown {
+export function rewrite(obj: unknown, fn: (value: string, p: Path) => string | undefined, p: Path = []): unknown {
   if (typeof obj === 'string') { const r = fn(obj, p); return r === undefined ? obj : r; }
   if (Array.isArray(obj)) return obj.map((x, i) => rewrite(x, fn, [...p, i]));
   if (obj && typeof obj === 'object') return Object.fromEntries(Object.entries(obj).map(([k, x]) => [k, rewrite(x, fn, [...p, k])]));

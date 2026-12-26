@@ -1,4 +1,5 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
+import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
@@ -93,6 +94,10 @@ export interface Plan {
   coverage?: Coverage;
   /** Objects left out because Settings says never to deploy them to this tenant. */
   neverDeployed?: string[];
+  /** The repository and commit the objects came from, when not from the sandbox. */
+  git?: GitOrigin;
+  /** The author asked to replace secrets the target already has. */
+  replaceSecrets?: boolean;
 }
 
 export function bundleWarnings(bundle: ExportDoc): string[] {
@@ -212,6 +217,7 @@ export function withSourceIdsOf(it: SpItem, targetIds: Record<string, string>): 
     Object.values(n).forEach(walk);
   };
   walk(it.object);
+  walk((it as GitItem).references);
   if (!ids.size) return it;
   let text = JSON.stringify(it.object);
   for (const [from, to] of ids) text = text.split(from).join(to);
@@ -233,11 +239,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   run.save('bundle-source.json', sourceBundle);
   const tenantNames = [o.stage ?? '', target.tenantName].filter(Boolean);
   const nd = o.policy ? neverDeployFilter(sourceBundle, o.policy.extras, tenantNames) : { bundle: sourceBundle, left: [] as string[] };
-  const sub0 = substitute(nd.bundle, o.substitutions ?? []);
+  const origin = originOf(sourceBundle);
+  const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames)
+    : { bundle: nd.bundle, applied: [], missing: [] as string[] };
+  const sub0 = substitute(filled.bundle, o.substitutions ?? []);
   const tv = o.policy && featureOn(o.policy.extras, 'tenant_values') && o.policy.extras.tenant_values.length
     ? applyTenantValues(sub0.bundle, o.policy.extras.tenant_values, tenantNames) : { bundle: sub0.bundle, applied: [], missing: [] as string[] };
   const ow = applyOwners(tv.bundle, o.owners ?? []);
-  const sub = { bundle: ow.bundle, applied: [...sub0.applied, ...tv.applied, ...ow.applied] };
+  const sub = { bundle: ow.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied] };
   const bundle = sub.bundle;
   if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'} never deployed to ${tenantNames[0]}`);
   if (sub.applied.length) say(`Replaced ${sub.applied.length} environment-specific value${sub.applied.length === 1 ? '' : 's'} for ${o.stage ?? target.tenantName}`);
@@ -265,6 +274,15 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
+  }
+  const replaceSecrets = !!(sourceBundle as { replaceSecrets?: boolean }).replaceSecrets;
+  if (replaceSecrets) {
+    // A secret to replace is a change of its own, also when nothing else in the source differs.
+    for (const it of bundle.objects) {
+      const k = keyOf(it);
+      const given = k.startsWith('SOURCE::') && (Object.keys((it as GitItem).secretVars ?? {}).length || o.policy?.extras.secret_env.some((e) => e.key === k && tenantNames.some((n) => n.toLowerCase() === e.tenant.toLowerCase())));
+      if (given && !modifies[k] && !res.onlyLeft.includes(k)) modifies[k] = [{ path: 'secrets', target: '(set)', bundle: '(replaced on deploy)' }];
+    }
   }
   const touched = new Set([...res.onlyLeft, ...Object.keys(modifies)]);
   let autoPicked: PickedIdentity[] = [];
@@ -296,7 +314,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
   }) : null;
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
-  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...tv.missing];
+  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...filled.missing, ...tv.missing];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
@@ -391,14 +409,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
     ] : undefined,
-    coverage: cv?.coverage, neverDeployed: nd.left,
+    coverage: cv?.coverage, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}),
     estimateSeconds: estimateSeconds(checks, bundle.objects.length, o.canaryIds.length, related.length),
   };
   run.save('plan.json', p);
   run.save('plan.md', planMarkdown(p));
   run.audit('planned', o.author, {
     ticket: o.ticket, bundleHash: p.bundleHash, adds: p.adds.length, modifies: Object.keys(modifies).length,
-    stage, risk: risk.level, checks, checksChosen: o.checksChosen ?? null, substitutions: sub.applied.length,
+    stage, risk: risk.level, checks, checksChosen: o.checksChosen ?? null, substitutions: sub.applied.length, ...(origin ? { git: origin } : {}),
   });
   return p;
 }
@@ -413,6 +431,7 @@ export function planMarkdown(p: Plan): string {
     `Ticket **${p.ticket || '-'}** · author **${p.author}** · bundle \`${p.bundleHash.slice(0, 12)}\``, '',
     `**Adds:** ${p.adds.length} · **Modifies:** ${Object.keys(p.modifies).length} · **Left untouched in target:** ${p.notInBundle}`, ''];
   if (p.stage && p.stage !== 'target') L.push(`Stage **${p.stage}**${p.previousRun ? ` · continues ${p.previousRun}` : ''}`, '');
+  if (p.git) L.push(`From Git: \`${p.git.repository}\`, ${p.git.ref}, commit \`${p.git.commit}\`${p.git.folder ? `, folder ${p.git.folder}` : ''}`, '');
   if (p.risk) L.push(`Risk **${p.risk.level}** (score ${p.risk.score})${p.risk.reasons.length ? `: ${p.risk.reasons.join('; ')}` : ''}`, '');
   if (p.approvalRequirements?.length) {
     L.push('## Approvals needed', '', ...p.approvalRequirements.map((r) => `- ${r.name}: ${r.count} from ${[...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ') || 'any approver'}`), '');

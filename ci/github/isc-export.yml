@@ -1,0 +1,47 @@
+# Writes the sandbox's configuration to config/ and opens a pull request with what changed. Reads the sandbox only.
+#
+# Actions secrets: ISC_SRC_TENANT / ISC_SRC_CLIENT_ID / ISC_SRC_CLIENT_SECRET (read access is enough).
+# Repository setting: Actions, General, "Allow GitHub Actions to create and approve pull requests". Pull requests opened
+# by a workflow don't start others, so close and reopen it, or push to its branch, to get the plan.
+name: isc-export
+on:
+  workflow_dispatch:
+    inputs:
+      objects:
+        description: "Objects to export, one TYPE::name after another, separated by commas. Empty: everything"
+        default: ""
+permissions:
+  contents: write
+  pull-requests: write
+env:
+  APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
+  APP_VERSION: v1.2.0-rc.8
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    env:
+      ISC_SRC_TENANT: ${{ secrets.ISC_SRC_TENANT }}
+      ISC_SRC_CLIENT_ID: ${{ secrets.ISC_SRC_CLIENT_ID }}
+      ISC_SRC_CLIENT_SECRET: ${{ secrets.ISC_SRC_CLIENT_SECRET }}
+      OBJECTS: ${{ inputs.objects }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
+      - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - run: |
+          if [ -n "$OBJECTS" ]; then printf '%s\n' "$OBJECTS" | tr ',' '\n' > select.txt; set -- --select select.txt; fi
+          node .iscdm/dist/cli.js files --out config "$@"
+      - run: |
+          git add config
+          git diff --cached --quiet && { echo "Nothing changed since the last export." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          branch="export/$(date -u +%Y-%m-%d)-$GITHUB_RUN_NUMBER"
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "Export from the sandbox"
+          git push origin "$branch"
+          gh pr create --title "Export from the sandbox" --body "Started by $GITHUB_ACTOR." --head "$branch"

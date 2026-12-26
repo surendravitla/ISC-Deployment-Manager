@@ -582,18 +582,22 @@
 
         <section class="panel" id="s-git" [hidden]="current() !== 'git'" aria-labelledby="h-git">
           <div class="panel-head"><h2 tabindex="-1" id="h-git">Git</h2></div>
-          <p class="panel-note">Where Export to Git writes files. Values per tenant are saved as placeholders, and secrets are never written. Needs "Export to Git" under Features.</p>
+          <p class="panel-note">The repository's address and access token are under Connections. Values per tenant are saved as placeholders, and secrets are never written. Needs "Export to Git" or "Deploy from Git" under Features.</p>
           <div class="rows">
-            <div class="row"><label for="git-folder">Folder<span class="sub">A folder on the computer that runs the app, inside a Git working copy if you push.</span></label>
+            <div class="row"><label for="git-ref">Branch to deploy from<span class="sub">Offered first on New deployment. Any branch, tag or commit can be chosen there.</span></label>
+              <input id="git-ref" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.read_branch" (ngModelChange)="d.extras.git.read_branch = $event; touched()"></div>
+            <div class="row"><label for="git-sub">Folder in the repository<span class="sub">Where the object files are, one folder per type. Empty: at the top.</span></label>
+              <input id="git-sub" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.subfolder" (ngModelChange)="d.extras.git.subfolder = $event; touched()"></div>
+            <div class="row"><label for="git-folder">Folder on this computer<span class="sub">Optional. Export to a working copy on the computer that runs the app, not to the repository under Connections.</span></label>
               <input id="git-folder" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.folder" (ngModelChange)="d.extras.git.folder = $event; touched()"></div>
-            <div class="row"><span class="row-label">Push to the repository<span class="sub">Pushes to the folder's own remote, which is shown on the export screen for you to confirm. Never to the default branch.</span></span>
+            <div class="row"><span class="row-label">Push to the repository<span class="sub">Pushes to the repository under Connections, or to the folder's own remote. The address is shown on the export screen for you to confirm. Never to the default branch.</span></span>
               <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.push" (ngModelChange)="d.extras.git.push = $event; touched()"> Push after exporting</label></div>
             @if (d.extras.git.push) {
               <div class="row"><label for="git-branch">New branch<span class="sub">{{ '{' }}date{{ '}' }} and {{ '{' }}ticket{{ '}' }} are filled in.</span></label>
                 <input id="git-branch" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.branch" (ngModelChange)="d.extras.git.branch = $event; touched()"></div>
               <div class="row"><span class="row-label">Pull request<span class="sub">GitLab opens a merge request with the push. On GitHub the GitHub command line opens one if it is installed; otherwise you get the link to open it.</span></span>
                 <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.pull_request" (ngModelChange)="d.extras.git.pull_request = $event; touched()"> Open one for review</label></div>
-              <div class="row"><span class="row-label">Signing in to Git<span class="sub">Uses the Git sign-in of the computer that runs the app. The app holds no Git token.</span></span><span class="quiet">The server's Git sign-in</span></div>
+              <div class="row"><span class="row-label">Signing in to Git<span class="sub">The repository under Connections uses its access token, kept encrypted. A folder on this computer uses that computer's own Git sign-in.</span></span><span class="quiet">{{ d.extras.git.folder ? "This computer's Git sign-in" : 'The access token' }}</span></div>
             }
           </div>
         </section>

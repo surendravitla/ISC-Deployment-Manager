@@ -7,6 +7,9 @@
  *   scan/             latest sandbox-vs-target comparison used by "New deployment"
  *   jobs/             background job records
  */
+import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
+import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
+import { secretNames } from './sourceroute';
 import { readText } from './text';
 import { readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
@@ -16,7 +19,7 @@ import { featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
-import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport } from './gitexport';
+import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
 import { compare } from './drift';
@@ -438,6 +441,8 @@ export interface Capabilities {
   cannotAuthorReason: string | null;
   /** Feature switches from Settings, Features (all off by default). */
   features: Record<string, boolean>;
+  /** Deploy from Git, when on: the repository in Settings (empty when none is set) and the branch offered first. */
+  git: { repository: string; ref: string } | null;
   canDeploy: boolean;
   roles: { authors: string; approvers: string; deployers: string };
   notifications: string[];
@@ -512,6 +517,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     update: await updateCheck(o).catch(() => null),
     setup: setupState(o, p),
     features: { ...p.extras.features },
+    git: p.extras.features.git_deploy ? { repository: (repoAccess()?.url ?? '').replace(/^https:\/\/([^@/]*@)?/, ''), ref: p.extras.git.read_branch } : null,
   };
 }
 
@@ -1007,6 +1013,8 @@ export interface ScanResult {
   at: string;
   by: string;
   source: string;
+  /** Set when the comparison is with files in Git. */
+  git?: GitOrigin;
   target: string;
   objects: ScanObject[];
   onlyInTarget: number;
@@ -1014,16 +1022,32 @@ export interface ScanResult {
   targetOnly?: { key: string; type: string; name: string; deletable: boolean; reason: string }[];
 }
 
-const scanDir = (o: EngineOptions) => join(dataDirOf(o), 'scan');
+/** The last comparison with the sandbox, and beside it the last one with Git. */
+const scanDir = (o: EngineOptions, git = false) => join(dataDirOf(o), git ? 'scan-git' : 'scan');
 
-export function getScan(o: EngineOptions): ScanResult | null {
-  const f = join(scanDir(o), 'result.json');
+export function getScan(o: EngineOptions, git = false): ScanResult | null {
+  const f = join(scanDir(o, git), 'result.json');
   return existsSync(f) ? (JSON.parse(readText(f)) as ScanResult) : null;
 }
 
-export async function startScan(o: EngineOptions, viewer: Viewer | null): Promise<JobRecord> {
+/** The object files of the repository in Settings, at one branch, tag or commit. */
+async function fromGit(o: EngineOptions, ref: string): Promise<ExportDoc> {
+  const x = policyOf(o).extras;
+  if (!featureOn(x, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
+  const access = repoAccess();
+  if (!access) throw new EngineError('No Git repository is set. An admin adds its address and access token under Settings, Connections.', 409);
+  return readRepository(access, ref || x.git.read_branch, x.git.subfolder, join(dataDirOf(o), 'git-work'), secretNames(dataDirOf(o)));
+}
+
+const short = (g: GitOrigin) => `${g.repository.replace(/^https:\/\//, '')} at ${g.commit.slice(0, 8)}`;
+
+export async function startScan(o: EngineOptions, viewer: Viewer | null, from: { git?: boolean; ref?: string } = {}): Promise<JobRecord> {
   const who = await mustHaveRole(o, 'authors', viewer);
-  const src = needClient(o, 'source');
+  if (from.git) {
+    if (!featureOn(policyOf(o).extras, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
+    if (from.ref) checkRef(from.ref);
+  }
+  const src = from.git ? null : needClient(o, 'source');
   const dst = needClient(o, 'target');
   // Reading the policy applies Features, so the types an admin switched on are compared too.
   const policy = policyOf(o);
@@ -1031,8 +1055,11 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null): Promis
   // Owners chosen for this target earlier are not differences: the compare uses them as a plan would.
   const owners = featureOn(policy.extras, 'owner_choice') ? readRemembered(dataDirOf(o))[dst.tenantName] ?? [] : [];
   return startJob(dataDirOf(o), 'scan', null, who.name, async (step) => {
-    step(`Reading ${src.tenantName}`);
-    const sandbox = await exportConfig(src, types, 'iscdm compare (sandbox)');
+    step(src ? `Reading ${src.tenantName}` : 'Reading the Git repository');
+    const raw = src ? await exportConfig(src, types, 'iscdm compare (sandbox)') : await fromGit(o, from.ref ?? '');
+    const git = originOf(raw);
+    // Placeholders become the target's values, as a plan would fill them, so they don't count as differences.
+    const sandbox = git ? fillPlaceholders(raw, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [stages(o)[0].name, dst.tenantName]).bundle : raw;
     step(`Reading ${dst.tenantName}`);
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
@@ -1052,12 +1079,13 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null): Promis
       const [type, ...rest] = key.split('::');
       return { key, type, name: rest.join('::'), deletable: DELETABLE.has(type), reason: DELETABLE.has(type) ? '' : notDeletedReason(type) };
     });
-    const result: ScanResult = { at: now(), by: who.name, source: src.tenantName, target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
-    mkdirSync(scanDir(o), { recursive: true });
+    const result: ScanResult = { at: now(), by: who.name, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
+    const dir = scanDir(o, !!git);
+    mkdirSync(dir, { recursive: true });
     // Kept so dependency suggestions on the New deployment page need no further tenant reads.
-    writeSealed(dataDirOf(o), join(scanDir(o), 'sandbox.json'), sandbox);
-    writeSealed(dataDirOf(o), join(scanDir(o), 'target.json'), target);
-    writeFileSync(join(scanDir(o), 'result.json'), JSON.stringify(result, null, 2));
+    writeSealed(dataDirOf(o), join(dir, 'sandbox.json'), sandbox);
+    writeSealed(dataDirOf(o), join(dir, 'target.json'), target);
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2));
     return { objects: objects.length, new: objects.filter((x) => x.status === 'new').length, changed: objects.filter((x) => x.status === 'changed').length };
   });
 }
@@ -1092,6 +1120,10 @@ export interface NewDeployment {
    * waits for. Kept with the deployment so the next wave can be planned from the list.
    */
   leftForLater?: LeftForLater[];
+  /** Take the objects from the Git repository at this commit, branch or tag; empty: from the sandbox. Left out when planning again: as before. */
+  gitRef?: string;
+  /** Replace secrets the target's sources already have with the ones the deploy is given. */
+  replaceSecrets?: boolean;
 }
 
 export interface LeftForLater {
@@ -1113,14 +1145,14 @@ function cleanLeftForLater(v: unknown): LeftForLater[] | undefined {
 }
 
 /** Objects the chosen ones need, from the last comparison (no tenant reads). */
-export async function dependencies(o: EngineOptions, viewer: Viewer | null, keys: string[]): Promise<DependencyResult & { comparedAt: string | null }> {
+export async function dependencies(o: EngineOptions, viewer: Viewer | null, keys: string[], git = false): Promise<DependencyResult & { comparedAt: string | null }> {
   await mustHaveRole(o, 'authors', viewer);
-  const sb = join(scanDir(o), 'sandbox.json');
-  const tg = join(scanDir(o), 'target.json');
+  const sb = join(scanDir(o, git), 'sandbox.json');
+  const tg = join(scanDir(o, git), 'target.json');
   if (!existsSync(sb) || !existsSync(tg)) return { required: [], optional: [], unresolved: [], comparedAt: null };
   const clean = [...new Set((keys || []).filter((k) => typeof k === 'string' && k.includes('::')))].slice(0, 2000);
   const r = findDependencies(readSealed(dataDirOf(o), sb), readSealed(dataDirOf(o), tg), clean);
-  return { ...r, comparedAt: getScan(o)?.at ?? null };
+  return { ...r, comparedAt: getScan(o, git)?.at ?? null };
 }
 
 /** Keeps only known check names with values of the right kind. */
@@ -1192,6 +1224,9 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (!a.canChange) throw new EngineError(a.cannotChangeReason ?? "This deployment can't be planned again.", 409);
     req.ticket = fixing.load<Plan>('plan.json').ticket;
     req.stage = req.stage ?? fixing.load<Plan>('plan.json').stage;
+    const before = fixing.load<Plan>('plan.json');
+    req.gitRef = req.gitRef ?? before.git?.commit;
+    req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
   }
   const policy = policyOf(o);
   const ticket = (req.ticket || '').trim();
@@ -1215,7 +1250,13 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   const canaries = (req.canaries || []).map((c) => String(c).trim()).filter(Boolean).slice(0, 250);
   const chosen = resolveChecks(policy, cleanChecks(req.checks));
   const inc = req.includeDependencies === 'all' ? 'all' : req.includeDependencies === 'required' ? 'required' : false;
-  const src = prevBundle ? null : needClient(o, 'source');
+  const gitRef = prevBundle ? '' : String(req.gitRef ?? '').trim();
+  if (gitRef) {
+    checkRef(gitRef);
+    if (!featureOn(policy.extras, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
+  }
+  if (req.replaceSecrets && !featureOn(policy.extras, 'secret_replace')) throw new EngineError(featureOffText('secret_replace'), 409);
+  const src = prevBundle || gitRef ? null : needClient(o, 'source');
   const dst = needStageClient(stage);
   const subs = policy.environments?.[stage.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? [];
   const given = cleanOwnerChoices(req.owners);
@@ -1253,6 +1294,17 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (prevBundle) {
       step(`Reusing the bundle verified in ${previous!.stage} (${previous!.runId})`);
       bundle = prevBundle;
+    } else if (gitRef) {
+      step('Reading the chosen objects from Git');
+      const files = await fromGit(o, gitRef);
+      const wanted = keys;
+      if (inc && keys.length) {
+        const target = await exportConfig(dst, DEFAULT_TYPES, `iscdm dependencies ${id}`);
+        const r = withDependencies(files, target, wanted, inc);
+        included = r.added;
+        if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
+        bundle = select(files, r.keys);
+      } else bundle = select(files, wanted);
     } else if (inc) {
       step(`Reading ${src!.tenantName} and ${dst.tenantName} to find what the chosen objects need`);
       const sandbox = await exportConfig(src!, DEFAULT_TYPES, `iscdm bundle ${id}`);
@@ -1275,6 +1327,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       bundle = select(sandbox, keys);
     }
     if (!prevBundle) bundle = withPseudoItems(bundle, attachments, cleanDeletes(req.deletes));
+    if (!prevBundle && req.replaceSecrets) bundle = { ...bundle, replaceSecrets: true };
     keepAttachmentsWithRun(run, dataDirOf(o), bundle);
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
@@ -1283,7 +1336,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
-      includedDependencies: included, source: src ?? client(o, 'source'), sourceCounts, sourceNames,
+      includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
   };
@@ -1321,6 +1374,9 @@ export async function startNextStage(o: EngineOptions, id: string, viewer: Viewe
 
 // ---------------------------------------------------------------------------- deploy, rollback
 
+/** The sandbox a deployment reads from while deploying; none for one made from Git, which has all it needs in its files. */
+const sourceOf = (o: EngineOptions, run: Run): IscClient | null => (run.load<Plan>('plan.json').git ? null : client(o, 'source'));
+
 export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer | null, given: DeployInputs = {}): Promise<JobRecord> {
   const run = mustRun(o, id);
   const who = await mustHaveRole(o, 'deployers', viewer);
@@ -1336,7 +1392,7 @@ export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer |
   const policy = policyOf(o);
   return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
     step(policy.deploy_via === 'confighub' ? 'Deploying through Configuration Hub' : `Deploying to ${dst.tenantName}`);
-    const out = await deployRun(run, dst, policy, who.name, { verify: false, progress: step, source: client(o, 'source') });
+    const out = await deployRun(run, dst, policy, who.name, { verify: false, progress: step, source: sourceOf(o, run) });
     const planned = run.load<Plan>('plan.json');
     markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
     step('Verifying (sources, test identities and the chosen checks)');
@@ -1404,7 +1460,7 @@ export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: 
   const dst = runTarget(o, run.load<Plan>('plan.json'));
   return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
     step(`Deploying the held-back objects to ${dst.tenantName}`);
-    const r = await deployHeldBackRun(run, dst, client(o, 'source'), who.name, step);
+    const r = await deployHeldBackRun(run, dst, sourceOf(o, run), who.name, step);
     run.save('report.html', render(run));
     return { deployed: r.deployed.length, stillHeld: r.stillHeld.length };
   }, undefined, dst.tenantName);
@@ -1961,6 +2017,15 @@ export async function saveConnectionSettings(o: EngineOptions, viewer: Viewer | 
 export async function testConnection(o: EngineOptions, viewer: Viewer | null, prefix: string): Promise<{ ok: boolean; message: string }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   await mustHaveRole(o, 'admins', viewer);
+  if (prefix === 'ISCDM_GIT') {
+    const access = repoAccess();
+    if (!access) return { ok: false, message: 'Enter the address of the repository and save it first.' };
+    const g = policyOf(o).extras.git;
+    try {
+      const commit = await branchCommit(access, g.read_branch);
+      return { ok: true, message: `Read ${g.read_branch} at commit ${commit.slice(0, 12)}.` };
+    } catch (e) { return { ok: false, message: (e as Error).message.slice(0, 300) }; }
+  }
   const policy = policyOf(o);
   const known = connectionGroups(policy.stages).some((g) => g.fields.some((f) => f.key === `${prefix}_CLIENT_ID`));
   if (!known) throw new EngineError('Unknown connection.', 400);
@@ -2187,12 +2252,14 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   const g = policy.extras.git;
   const c = needClient(o, body?.side === 'target' ? 'target' : 'source');
   const keys = Array.isArray(body?.keys) ? body.keys.map(String) : [];
-  const types = keys.length ? [...new Set(keys.map((k) => k.split('::')[0]))] : undefined;
-  const doc = await exportConfig(c, types, 'iscdm git export');
+  // Everything is read, also for a few objects: the files name the ids they hold, which can point at any of them.
+  const doc = await exportConfig(c, undefined, 'iscdm git export');
   const items = keys.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects;
+  const extras = await exportExtras(c, doc.objects, items, dataDirOf(o));
   const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
-  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder);
-  const info = g.folder ? await repoInfo(g.folder) : { isRepo: false, remote: '', defaultBranch: '' };
+  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder, extras);
+  const access = g.folder ? null : repoAccess();
+  const info = g.folder ? await repoInfo(g.folder) : access ? { isRepo: true, remote: checkUrl(access.url), defaultBranch: g.read_branch } : { isRepo: false, remote: '', defaultBranch: '' };
   writeFileSync(join(pv.staged, '..', `${pv.id}.json`), JSON.stringify(pv));
   return { ...pv, remote: info.remote, defaultBranch: info.defaultBranch, isRepo: info.isRepo, branch: branchName(g.branch), push: g.push };
 }
@@ -2219,7 +2286,11 @@ export async function gitSave(o: EngineOptions, viewer: Viewer | null, body: { i
   const who = await mustHaveRole(o, 'authors', viewer);
   const policy = policyOf(o);
   const pv = stagedExport(o, body?.id);
-  const r = await saveExport(pv, { push: policy.extras.git.push, branch: String(body?.branch || branchName(policy.extras.git.branch)), pullRequest: policy.extras.git.pull_request, confirmRemote: String(body?.confirmRemote ?? ''), message: `Export from ISC Deployment Manager by ${who.name}` });
+  const access = policy.extras.git.folder ? null : repoAccess();
+  if (access && !policy.extras.git.push) throw new EngineError('Pushing is switched off. An admin switches it on under Settings, Git. Or download the files as a zip.', 409);
+  const r = await saveExport(pv, {
+    repository: access ? { access: { ...access, url: checkUrl(access.url) }, workDir: join(dataDirOf(o), 'git-work', 'push'), subfolder: checkFolder(policy.extras.git.subfolder), author: who.name } : null,
+    push: policy.extras.git.push, branch: String(body?.branch || branchName(policy.extras.git.branch)), pullRequest: policy.extras.git.pull_request, confirmRemote: String(body?.confirmRemote ?? ''), message: `Export from ISC Deployment Manager by ${who.name}` });
   return r;
 }
 

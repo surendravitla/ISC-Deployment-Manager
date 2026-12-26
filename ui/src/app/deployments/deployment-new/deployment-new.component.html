@@ -2,7 +2,7 @@
 <div class="band"><div class="wrap band-title">
   <div class="eyebrow">Step 1 of 5</div>
   <h1>New deployment</h1>
-  <p>Choose what to move from <strong>{{ caps()?.tenants?.source || 'the sandbox' }}</strong> to <strong>{{ targetName() }}</strong>, describe the change, then make the plan. Nothing changes until it's approved and deployed.</p>
+  <p>Choose what to move from <strong>{{ sourceName() }}</strong> to <strong>{{ targetName() }}</strong>, describe the change, then make the plan. Nothing changes until it's approved and deployed.</p>
 </div></div>
 
 <main class="wrap page">
@@ -21,12 +21,25 @@
             <h2 id="step1">1. Choose objects</h2>
             <div class="actions">
               @if (scan()) { <span class="quiet"><strong>{{ selected().size | number }}</strong> of {{ counts().all | number }} chosen</span> }
-              <button class="btn" type="button" (click)="compare()" [disabled]="scanning() || planning()"><app-icon name="compare" />{{ scan() ? 'Compare again' : 'Compare sandbox with ' + (caps()?.tenants?.target || 'the target') }}</button>
+              <button class="btn" type="button" (click)="compare()" [disabled]="scanning() || planning()"><app-icon name="compare" />{{ from() === 'git' ? (scan() ? 'Read Git again' : 'Compare Git with ' + (caps()?.tenants?.target || 'the target')) : scan() ? 'Compare again' : 'Compare sandbox with ' + (caps()?.tenants?.target || 'the target') }}</button>
             </div>
           </div>
+          @if (caps()?.git; as g) {
+            <div class="filters">
+              <label class="field"><span>Take the objects from</span>
+                <select id="n-from" [ngModel]="from()" (ngModelChange)="chooseFrom($event)" [disabled]="scanning() || planning()">
+                  <option value="sandbox">{{ caps()?.tenants?.source || 'The sandbox' }}</option><option value="git">Git</option>
+                </select></label>
+              @if (from() === 'git' && g.repository) {
+                <label class="field"><span>Branch, tag or commit</span><input id="n-ref" class="mono" type="text" [ngModel]="gitRef()" (ngModelChange)="gitRef.set($event)" [disabled]="scanning()"></label>
+                <div class="field"><span class="label">Repository</span><div class="mono fixed break">{{ g.repository }}</div></div>
+              }
+            </div>
+            @if (from() === 'git' && !g.repository) { <div class="callout bad off" role="status"><app-icon name="block" [size]="20" /><div><p><strong>No Git repository is set.</strong> An admin adds its address and access token under Settings, Connections.</p></div></div> }
+          }
           @if (scanning()) { <div class="panel-note busy" role="status"><span class="spin"></span>{{ scanStep() || 'Starting' }}...</div> }
           @if (scan(); as s) {
-            <p class="panel-note">Compared {{ when(s.at) }} by {{ s.by }}: <strong>{{ counts().new | number }} new</strong> and <strong>{{ counts().changed | number }} changed</strong> in {{ s.source }}.
+            <p class="panel-note">Compared {{ when(s.at) }} by {{ s.by }}: <strong>{{ counts().new | number }} new</strong> and <strong>{{ counts().changed | number }} changed</strong> in {{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }}.
               {{ s.onlyInTarget | number }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>
             <div class="filters">
               <label class="field"><span>Search by name or type</span><input type="search" [ngModel]="query()" (ngModelChange)="query.set($event)"></label>
@@ -50,7 +63,7 @@
               }
             </div>
             @if (visible().length === 0) {
-              <p class="panel-note edge">Nothing to show. {{ filter() === 'changes' && !query() ? 'The sandbox matches ' + s.target + '.' : '' }}</p>
+              <p class="panel-note edge">Nothing to show. {{ filter() === 'changes' && !query() ? (s.git ? 'The files match ' : 'The sandbox matches ') + s.target + '.' : '' }}</p>
             } @else {
               <div class="scroll objects" tabindex="0" role="region" aria-label="Objects">
                 <table class="table w600">
@@ -114,7 +127,7 @@
               }
             </div>
           } @else if (!scanning()) {
-            <p class="panel-note">Start by comparing the sandbox with {{ caps()?.tenants?.target || 'the target' }}. It reads both tenants and usually takes a minute or two.</p>
+            <p class="panel-note">Start by comparing {{ from() === 'git' ? 'the files in Git' : 'the sandbox' }} with {{ caps()?.tenants?.target || 'the target' }}. It {{ from() === 'git' ? 'reads one commit and the target' : 'reads both tenants' }} and usually takes a minute or two.</p>
           }
         </section>
 
@@ -160,6 +173,10 @@
                     <button type="button" class="linklike" (click)="removeAttachment(i)" [attr.aria-label]="'Remove ' + a.name">Remove</button></li>
                 }
               </ul>
+            }
+            @if (features()['secret_replace'] && selectedSources().length) {
+              <label class="tick"><input type="checkbox" [ngModel]="replaceSecrets()" (ngModelChange)="replaceSecrets.set($event)">
+                <span><strong>Replace secrets already set in {{ targetName() }}</strong>&ngsp;<span class="sub">Only those of the chosen sources that have a variable to read from. High risk: the old ones can't be read, so a rollback can't put them back.</span></span></label>
             }
             @if (attachNote()) { <p class="quiet" role="status">{{ attachNote() }}</p> }
           </div>

@@ -795,7 +795,7 @@
     "NOTIFICATION_TEMPLATE": ["description"]
   },
   "features_tried": {
-    "about": "Features listed in ids have been run on a real tenant, so Settings and plans stop marking them \"Not yet tried on a tenant\". Feature ids: source_route, source_details, machine_classification, connector_files, custom_connectors, workflow_route, workflow_launchers, workflow_parameters, trigger_subscriptions, service_desk, org_settings, org_network, org_sign_in, branding, access_request_settings, password_instructions, notification_templates, password_policies, deletes, tenant_values, git_export, owner_choice, owner_alias, entitlement_values, safety_check, deprecation_notes.",
+    "about": "Features listed in ids have been run on a real tenant, so Settings and plans stop marking them \"Not yet tried on a tenant\". Feature ids: source_route, source_details, machine_classification, connector_files, custom_connectors, workflow_route, workflow_launchers, workflow_parameters, trigger_subscriptions, service_desk, org_settings, org_network, org_sign_in, branding, access_request_settings, password_instructions, notification_templates, password_policies, deletes, tenant_values, git_export, git_deploy, secret_replace, owner_choice, owner_alias, entitlement_values, safety_check, deprecation_notes.",
     "ids": []
   },
   "password_instruction_pages": [

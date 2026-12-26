@@ -84,6 +84,12 @@ export function connectionGroups(stages: { name: string; target_prefix: string }
       ],
     },
     {
+      id: 'git', label: 'Git repository', hint: 'Where deployments from Git are read from and exports are pushed to. The token needs to read the repository, and to write to it only if exports are pushed.', fields: [
+        { key: 'ISCDM_GIT_URL', label: 'Address', secret: false, hint: 'e.g. https://github.com/acme/isc-config' },
+        { key: 'ISCDM_GIT_TOKEN', label: 'Access token', secret: true, hint: 'A token for this one repository' },
+      ],
+    },
+    {
       id: 'evidence', label: 'Evidence storage', fields: [
         { key: 'EVIDENCE_AZURE_SAS_URL', label: 'Azure container SAS address', secret: true },
         { key: 'AWS_ACCESS_KEY_ID', label: 'AWS access key ID', secret: false },

@@ -46,6 +46,11 @@ bodies can be signed (HMAC-SHA256 in `X-ISCDM-Signature`).
   SailPoint refuses to renew the sign-in. Rights are read again from each renewed token.
 - **Optional integrations** read their secrets from environment variables (`SMTP_PASSWORD`, `SN_PASSWORD` or
   `SN_TOKEN`, `JIRA_TOKEN` or `JIRA_PAT`, `WEBHOOK_SECRET`, `EVIDENCE_AZURE_SAS_URL`, `AWS_*`).
+- **The Git repository** (optional) has an access token, entered under Settings, Connections and kept encrypted. It is
+  handed to git in its environment, never on a command line, and taken out of any message. Use a token for that one
+  repository, read only unless exports are pushed with it.
+- **Secrets for deployments from Git** are read at deploy time from variables that start with `ISCDM_SECRET_`. Files,
+  plans, records and logs hold the variable's name only.
 - The app never asks users for passwords; it signs them in through SailPoint.
 
 ## Permissions needed in SailPoint
@@ -111,6 +116,9 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 | Changes made outside the app go unnoticed | Drift checks per stage with alerts | Changes to an object between its deploy and the next drift check are taken into the baseline without an alert |
 | Spoofed or altered notifications | Messages carry text and one link to the app; optional HMAC signature on webhooks; you choose the endpoints | Endpoints are only as trustworthy as their configuration |
 | Cross-site request forgery or session theft | CSRF token on every change; `HttpOnly`, `SameSite` cookie; new session number at each sign-in; `state` bound to the browser; put it behind HTTPS, and your VPN if exposed | Someone with control of a signed-in person's browser can act as them |
+| A change in the Git repository that nobody meant to deploy | The approval covers one commit; https only, no redirects, hooks or symbolic links; files are size limited and checked; a token is accepted only as the whole value of a secret field | Someone who may write to the repository can propose anything: the approver reads the plan |
+| A file in Git asking for the app's own credentials | Only variables named `ISCDM_SECRET_...` can be read | Those secrets can be named by any file: the plan shows which field gets which |
+| A pipeline that reads its secrets for someone else | Forks get none; the rules come from the target branch; see `ci/github/README.md` | In a private repository without environments, everyone with write access can reach the pipeline's secrets |
 | Vulnerable dependency | Release stops on any high or critical runtime vulnerability; SBOM per release; versions pinned in `package-lock.json` | New vulnerabilities after release: re-run `npm audit` |
 | Tampered download | `SHA256SUMS`, optional cosign or GPG signature, GitHub build-provenance attestation | Users must verify |
 
@@ -127,7 +135,7 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 
 ## Testing
 
-There are 291 automated tests, and a run of the screens in a real browser, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
+There are 298 automated tests, and a run of the screens in a real browser, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
 foreign states), sessions, the CSRF check, who may open the app, that tokens are in no answer, export, compare, plan,
 approvals and separation of duties, both deploy routes, verify, rollback (including deleting added objects),
 impact analysis, the optional checks, environment values, the deployment path, approvals by risk, windows and

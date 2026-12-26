@@ -1,6 +1,7 @@
 // Three simulated tenants, SailPoint's sign-in pages for them, and the real server in front, for the screen checks.
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const { mkdtempSync, mkdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -81,6 +82,11 @@ async function world() {
   const t = await tenants();
   const pages = await signInPages();
   const data = mkdtempSync(join(tmpdir(), 'iscdm-screens-'));
+  // The Git repository in Settings: a folder on this computer in place of a host.
+  const repo = `${data}-repo.git`;
+  const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@acme.example', ...a], { cwd, encoding: 'utf8' }).trim();
+  git(tmpdir(), 'init', '--quiet', '--bare', '-b', 'main', repo);
+  git(repo, 'update-ref', 'refs/heads/main', git(repo, 'commit-tree', '-m', 'start', git(repo, 'hash-object', '-t', 'tree', '-w', '/dev/null')));
   mkdirSync(join(data, 'runs'));
   const probe = http.createServer().listen(0, '127.0.0.1');
   await new Promise((r) => probe.once('listening', r));
@@ -88,7 +94,7 @@ async function world() {
   await new Promise((r) => probe.close(r));
   const pair = (prefix, tenant) => ({ [`${prefix}_TENANT`]: tenant.name, [`${prefix}_BASE_URL`]: tenant.baseUrl, [`${prefix}_CLIENT_ID`]: 'x', [`${prefix}_CLIENT_SECRET`]: 'y' });
   const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(AWS|ISC|ISCDM|SMTP|SLACK|TEAMS|WEBHOOK|SN|JIRA|EVIDENCE)_/.test(k))), HOST: '127.0.0.1', PORT: String(port), WEBSITE_URL: `http://localhost:${port}`,
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(AWS|ISC|ISCDM|SMTP|SLACK|TEAMS|WEBHOOK|SN|JIRA|EVIDENCE)_/.test(k))), ISCDM_GIT_LOCAL: 'yes', ISCDM_GIT_URL: repo, HOST: '127.0.0.1', PORT: String(port), WEBSITE_URL: `http://localhost:${port}`,
     ISCDM_DATA: data, ISCDM_RUNS: join(data, 'runs'), ISCDM_POLICY: join(data, 'policy.json'), ISCDM_PUBLIC: join(root, 'ui', 'dist'),
     TENANT_URL: `http://127.0.0.1:${pages.address().port}`, CLIENT_ID: 'c', CLIENT_SECRET: 's',
     ...pair('ISC_SRC', t.sbx), ...pair('ISC_DST', t.qa), ...pair('ISC_PRD', t.prd),
@@ -107,7 +113,7 @@ async function world() {
   const stop = () => new Promise((r) => { child.once('exit', r); child.kill('SIGKILL'); });
   await start();
   return {
-    url, signIn: `http://127.0.0.1:${pages.address().port}`, ...t, data, start, stop,
+    url, signIn: `http://127.0.0.1:${pages.address().port}`, ...t, data, repo, git, start, stop,
     async close() { await stop(); pages.close(); await Promise.all([t.sbx.stop(), t.qa.stop(), t.prd.stop()]); rmSync(data, { recursive: true, force: true }); },
   };
 }

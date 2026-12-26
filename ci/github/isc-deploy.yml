@@ -1,0 +1,132 @@
+# Deploys from Git by pull request.
+#
+#   Pull request that changes config/   makes the plan and shows it on the pull request. Writes nothing to a tenant.
+#   Review                              an approving review of the last commit is the approval.
+#   Merge                               deploys exactly the plan that was reviewed, verifies it and keeps the evidence.
+#
+# One-time setup (see ci/github/README.md): copy this folder's .yml files to .github/workflows/ in the repository that
+# holds the configuration, add policy.json, and add these Actions secrets:
+#   ISC_DST_TENANT / ISC_DST_CLIENT_ID / ISC_DST_CLIENT_SECRET     the tenant deployments go to
+#   one ISCDM_SECRET_<NAME> for each ${secret:NAME} in the files   listed in the deploy job below
+name: isc-deploy
+on:
+  pull_request:
+    paths: ['config/**']
+  push:
+    branches: [main]
+    paths: ['config/**']
+permissions:
+  contents: read
+  pull-requests: write     # the plan is posted as a comment
+  actions: read            # the deploy fetches the reviewed plan
+env:
+  APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
+  APP_VERSION: v1.2.0-rc.8          # pin a version; the plan and the deploy must use the same one
+  ISCDM: node .iscdm/dist/cli.js
+  ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+  ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
+  ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  plan:
+    # A fork gets no secrets, so its pull request can't be planned.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    concurrency: { group: "isc-plan-${{ github.event.pull_request.number }}", cancel-in-progress: true }
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      BASE: ${{ github.event.pull_request.base.ref }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+      TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.pull_request.head.sha }}", fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
+      - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - name: Plan what this pull request changes
+        run: |
+          # The rules come from the branch it will be merged to, so a pull request can't loosen them for itself.
+          git show "origin/$BASE:policy.json" > policy.json
+          git -c core.quotePath=false diff --name-only "origin/$BASE...$HEAD" -- config > changed.txt
+          $ISCDM bundle --folder config --changed changed.txt --commit "$HEAD" --ref "PR $PR" \
+            --repository "https://github.com/$GITHUB_REPOSITORY" --out bundle.json
+          $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$AUTHOR"
+      - name: Show the plan on the pull request
+        if: always()
+        run: |
+          f="runs/PR-$PR/plan.md"
+          [ -f "$f" ] || exit 0
+          cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          { echo "Plan for commit \`${HEAD:0:12}\`. Approving this commit approves this plan."; echo; head -c 60000 "$f"; } > comment.md
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
+      - uses: actions/upload-artifact@v4
+        with: { name: "plan-${{ github.event.pull_request.head.sha }}", path: runs/, include-hidden-files: true, retention-days: 90 }
+
+  deploy:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # Where your GitHub plan offers it, limit this environment to the main branch and keep the secrets in it.
+    environment: production
+    # One at a time: a deploy checks that the tenant is still as it was when planned.
+    concurrency: { group: isc-deploy, cancel-in-progress: false }
+    env:
+      ISCDM_DATA_DIR: runs
+      # One line for each ${secret:NAME} the files use:
+      # ISCDM_SECRET_HR_PASSWORD: ${{ secrets.ISCDM_SECRET_HR_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
+      - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - name: Find the pull request and the plan that was reviewed
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')
+          [ -n "$pr" ] || { echo "::error::This commit wasn't merged from a pull request, so nobody reviewed a plan for it. Nothing is deployed."; exit 1; }
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)
+          git fetch --quiet origin "refs/pull/$pr/head"
+          # What was merged must be what was planned, also when main moved on in between.
+          git -c core.quotePath=false diff --name-only "$(git merge-base "$GITHUB_SHA^" "$head")" "$head" -- config > changed.txt
+          while IFS= read -r f; do
+            [ "$(git rev-parse -q --verify "$GITHUB_SHA:$f")" = "$(git rev-parse -q --verify "$head:$f")" ] ||
+              { echo "::error::$f is not the same after the merge as in the plan. Open a new pull request with it."; exit 1; }
+          done < changed.txt
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=plan-$head" --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_sha == \"$head\")] | sort_by(.created_at) | last | .workflow_run.id // empty")
+          [ -n "$run" ] || { echo "::error::There is no plan for commit $head. Nothing is deployed."; exit 1; }
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "plan-$head" --dir runs
+          echo "PR=$pr" >> "$GITHUB_ENV"
+          echo "HEAD=$head" >> "$GITHUB_ENV"
+      - name: Record who approved it
+        run: |
+          # Each person's last word on the last commit, leaving out everyone who wrote part of the change.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '.[] | .author.login // empty, .committer.login // empty' > wrote.txt
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .user.login >> wrote.txt
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq '.[]' | jq -s -r --arg head "$HEAD" --rawfile wrote wrote.txt '
+            [ .[] | select(.state != "COMMENTED") ] | group_by(.user.login) | map(sort_by(.submitted_at) | last) | .[]
+            | select(.state == "APPROVED" and .commit_id == $head) | select(.user.login as $u | ($wrote | split("\n") | index($u)) | not) | .user.login' > approvers.txt
+          [ -s approvers.txt ] || { echo "::error::Nobody but its authors approved the last commit of pull request $PR. Nothing is deployed."; exit 1; }
+          while IFS= read -r who; do $ISCDM approve --run "runs/PR-$PR" --approver "$who" --comment "Review of pull request $PR, commit $HEAD"; done < approvers.txt
+      - name: Deploy
+        run: |
+          # Exit code 75: SailPoint's allowance is used up for now and nothing more was written. Try again, twice at most.
+          set +e
+          for attempt in 1 2 3; do
+            $ISCDM apply --run "runs/PR-$PR" --actor "$GITHUB_ACTOR"
+            rc=$?
+            [ "$rc" -ne 75 ] && exit "$rc"
+            [ "$attempt" -lt 3 ] && { echo "Waiting 10 minutes for SailPoint's allowance."; sleep 600; }
+          done
+          exit 75
+      - run: $ISCDM verify --run "runs/PR-$PR" --actor "$GITHUB_ACTOR"
+      - if: always()
+        run: '[ -f "runs/PR-$PR/plan.json" ] && $ISCDM report --run "runs/PR-$PR"'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "evidence-${{ github.sha }}", path: runs/, include-hidden-files: true, retention-days: 90 }

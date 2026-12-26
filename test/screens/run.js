@@ -29,7 +29,7 @@ async function browser() {
 /** Controls that are too small to touch, and controls that cover each other. Runs in the page. */
 function layoutProblems() {
   const out = [];
-  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && e.checkVisibility(); };
   const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
   if (wide > 0) out.push(`the page is ${wide} px wider than the screen`);
   const hits = [];
@@ -353,6 +353,37 @@ async function main() {
     const [z] = await Promise.all([admin.waitForEvent('download'), admin.click('button:has-text("Download as a zip")')]);
     check('exported files download whole', readFileSync(await z.path()).subarray(0, 2).toString() === 'PK');
     await look(admin, 'Export to Git', 'export');
+
+    // ------------------------------------------------------------------ to Git and back: a deployment from one commit
+    check('git switched on', await setSettings({ 'extras.features.git_deploy': true, 'extras.features.secret_replace': true, 'extras.git.push': true, 'extras.git.branch': 'export/screens' }) === '');
+    await admin.reload();
+    await settle(admin);
+    await admin.click('button:has-text("Prepare the files")');
+    await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
+    check('pushing waits until the repository is confirmed', await admin.locator('button:has-text("and push")').isDisabled());
+    await look(admin, 'Export to Git, push', 'export-push');
+    await admin.locator('label.tick', { hasText: 'Push to' }).click();
+    await admin.click('button:has-text("and push")');
+    await admin.waitForSelector('text=Pushed to branch');
+    w.git(w.repo, 'update-ref', 'refs/heads/main', w.git(w.repo, 'rev-parse', 'export/screens'));
+    await admin.click('.links a:has-text("New deployment")');
+    await admin.waitForSelector('#n-from');
+    await admin.selectOption('#n-from', 'git');
+    check('the branch from Settings is offered', await admin.inputValue('#n-ref') === 'main');
+    await admin.click('button:has-text("Compare Git with")');
+    await admin.waitForSelector('.panel-note:has-text("(main)")', { timeout: 60_000 });
+    await admin.locator('.table label.pick input:not([disabled])').first().check();
+    await look(admin, 'New deployment from Git', 'new-git');
+    await admin.getByLabel('Change ticket').fill('CHG-1070');
+    await admin.getByLabel('Title', { exact: true }).fill('From the repository');
+    await admin.click('button:has-text("Make the plan")');
+    await admin.waitForURL(/CHG-1070/, { timeout: 60_000 });
+    await admin.waitForSelector('.steps');
+    check('the deployment names the commit it came from', (await admin.locator('.band-title p').innerText()).includes(w.git(w.repo, 'rev-parse', '--short=12', 'main')), await admin.locator('.band-title p').innerText());
+    await look(admin, 'Deployment from Git', 'detail-git');
+    await admin.click('button:has-text("Withdraw")');
+    await admin.click('button:has-text("Withdraw this deployment")');
+    await admin.waitForSelector('.callout:has-text("Withdrawn")');
 
     // ------------------------------------------------------------------ settings, one section at a time
     await admin.click('.links a:has-text("Settings")');

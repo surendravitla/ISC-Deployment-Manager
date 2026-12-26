@@ -1,0 +1,47 @@
+# Rolls back one deployment made by isc-deploy: puts changed objects back as they were, and can delete added ones.
+name: isc-rollback
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request: { description: "Number of the pull request that was deployed", required: true }
+      reason:       { description: "Why", required: true }
+      delete_added: { description: "Also delete what it added. This can't be undone", type: boolean, default: false }
+permissions:
+  contents: read
+  actions: read
+concurrency: { group: isc-deploy, cancel-in-progress: false }
+env:
+  APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
+  APP_VERSION: v1.2.0-rc.8
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+      ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
+      ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+      ISCDM_DATA_DIR: runs
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ inputs.pull_request }}
+      REASON: ${{ inputs.reason }}
+      DELETE_ADDED: ${{ inputs.delete_added }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
+      - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - run: |
+          case "$PR" in ''|*[!0-9]*) echo "::error::Give the number of the pull request."; exit 1;; esac
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.merge_commit_sha // empty')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=evidence-$sha" --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          [ -n "$run" ] || { echo "::error::There is no record of a deployment of pull request $PR."; exit 1; }
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "evidence-$sha" --dir runs
+          [ "$DELETE_ADDED" = true ] && set -- --delete-added
+          node .iscdm/dist/cli.js rollback --run "runs/PR-$PR" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
+          node .iscdm/dist/cli.js report --run "runs/PR-$PR"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "rollback-PR-${{ inputs.pull_request }}", path: runs/, include-hidden-files: true, retention-days: 90 }

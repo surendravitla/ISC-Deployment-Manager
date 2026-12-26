@@ -12,6 +12,18 @@ template runs the same `iscdm` commands, so the plan, the safety rules and the r
 | Jenkins | `ci/jenkins/Jenkinsfile` | `input` steps limited to `deployment-approvers` and `deployment-deployers` | Whoever answers each step |
 | Anything else | Call `npx iscdm ...` from any script | Run `iscdm approve --approver <name>` where your tool records approval | The name you pass |
 
+**Deploying from files in Git** instead of straight from the sandbox: see [github/README.md](github/README.md) for ready
+workflows. In another tool, use the same commands:
+
+```sh
+npx iscdm files  --out config                                    # the sandbox's objects as files
+npx iscdm bundle --folder config --commit "$COMMIT" --changed changed.txt --out bundle.json
+npx iscdm plan   --bundle bundle.json --run "$RUN_DIR" ...       # then approve, apply and verify as usual
+```
+
+`changed.txt` is what `git diff --name-only` prints; leave `--changed` out to take the whole folder. Secrets are read by
+the `apply` step from variables named `ISCDM_SECRET_<NAME>`, set from the tool's own secret store.
+
 In every case `iscdm` still refuses an author approving, an approver deploying, or a bundle that changed
 after approval. Notifications and change-ticket checks (see the main README) work the same in pipelines.
 

@@ -24,6 +24,23 @@ export class DeploymentNewComponent implements OnInit {
 
   readonly caps = this.frame.caps;
   readonly scan = signal<ScanResult | null>(null);
+  /** Where the objects come from: the sandbox, or one commit of the Git repository. */
+  readonly from = signal<'sandbox' | 'git'>('sandbox');
+  readonly gitRef = signal('');
+  readonly replaceSecrets = signal(false);
+  readonly sourceName = computed(() => (this.from() === 'git' ? 'Git' : this.caps()?.tenants?.source || 'the sandbox'));
+
+  async chooseFrom(from: 'sandbox' | 'git'): Promise<void> {
+    if (from === this.from()) return;
+    this.from.set(from);
+    this.selected.set(new Set());
+    this.deletes.set(new Set());
+    this.error.set(null);
+    if (from === 'git' && !this.gitRef()) this.gitRef.set(this.caps()?.git?.ref ?? 'main');
+    this.scan.set(await this.api.scan(from === 'git').catch(() => null));
+    this.refreshEstimate();
+  }
+
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
   readonly scanning = signal(false);
@@ -209,7 +226,7 @@ export class DeploymentNewComponent implements OnInit {
         this.estimate.set(null);
       }
       try {
-        this.deps.set(this.selected().size ? await this.api.dependencies([...this.selected()]) : null);
+        this.deps.set(this.selected().size ? await this.api.dependencies([...this.selected()], this.from() === 'git') : null);
       } catch {
         this.deps.set(null);
       }
@@ -264,9 +281,17 @@ export class DeploymentNewComponent implements OnInit {
       this.templates.set(await this.api.templates().catch(() => []));
       // "Plan again without it" on a deployment: the same objects, ticket and title, less what was left out.
       const replan = (typeof history !== 'undefined' ? history.state?.replan : null) as {
-        keys?: string[]; ticket?: string; title?: string; without?: string[]; replace?: string; canaries?: string[]; checks?: Partial<Checks>;
+        keys?: string[]; ticket?: string; title?: string; without?: string[]; replace?: string; canaries?: string[]; checks?: Partial<Checks>; git?: string; replaceSecrets?: boolean;
       } | null;
       if (replan?.keys?.length) {
+        let scan = this.scan();
+        if (replan.git) {
+          this.from.set('git');
+          this.gitRef.set(replan.git);
+          this.replaceSecrets.set(!!replan.replaceSecrets);
+          scan = await this.api.scan(true);
+          this.scan.set(scan);
+        }
         const known = new Set((scan?.objects ?? []).map((o) => o.key));
         this.selected.set(new Set(replan.keys.filter((k) => known.has(k))));
         this.ticket.set(replan.ticket ?? '');
@@ -295,10 +320,10 @@ export class DeploymentNewComponent implements OnInit {
     this.scanning.set(true);
     this.error.set(null);
     try {
-      const job = await this.api.startScan();
+      const job = await this.api.startScan(this.from() === 'git' ? this.gitRef().trim() : undefined);
       const done = await this.api.waitForJob(job.id, (j) => this.scanStep.set(j.step));
       if (done.status === 'failed') throw new Error(done.error || 'The comparison failed.');
-      this.scan.set(await this.api.scan());
+      this.scan.set(await this.api.scan(this.from() === 'git'));
       const keep = new Set([...this.selected()].filter((k) => this.scan()?.objects.some((o) => o.key === k)));
       this.selected.set(keep);
     } catch (e) {
@@ -337,6 +362,9 @@ export class DeploymentNewComponent implements OnInit {
         checks: this.changed(), stage: this.stage() || undefined, includeDependencies: this.includeDeps(),
         attachments: this.attachments().filter((a) => a.kind === 'custom-connector' || this.selectedSources().includes(a.source ?? '')),
         deletes: [...this.deletes()],
+        // The commit that was compared, not the branch, which may have moved since.
+        gitRef: this.from() === 'git' ? this.scan()?.git?.commit ?? this.gitRef().trim() : '',
+        replaceSecrets: this.replaceSecrets() && !!this.features()['secret_replace'],
       });
       const done = await this.api.waitForJob(job.id, (j) => this.planStep.set(j.step));
       if (done.status === 'failed') throw new Error(done.error || 'Planning failed.');

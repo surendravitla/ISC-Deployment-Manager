@@ -12,9 +12,14 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { TenantValue } from './extras';
-import { IscError } from './client';
-import { VOLATILE, canon, looksSecret, pathText } from './secrets';
-import { SpItem, isRunState, keyOf } from './spconfig';
+import { IscClient, IscError } from './client';
+import { getNamed } from './endpoints';
+import { Reference, SECRET_PREFIX, idIndex, isSecretToken, mustBlank, referencesIn, tokenize, withoutVolatile } from './gitfiles';
+import { RepoAccess, gitWith, workingCopy } from './gitsource';
+import { canon, pathText } from './secrets';
+import { secretNames } from './sourceroute';
+import { SpItem, keyOf } from './spconfig';
+import { parameters } from './workflowroute';
 import { leftoverValues, toPlaceholders } from './tenantvalues';
 import { zip } from './zip';
 
@@ -31,17 +36,12 @@ export interface ExportPreview { id: string; files: ExportFile[]; findings: Find
 
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'unnamed';
 
-/** Drops ids, dates, aggregation bookmarks and other fields SailPoint changes by itself, at any depth. */
-export function withoutVolatile(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(withoutVolatile);
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => !VOLATILE.has(k) && !isRunState(k)).map(([k, x]) => [k, withoutVolatile(x)]));
-  return v;
-}
-
 function scan(obj: unknown, file: string, values: TenantValue[], type?: string): Finding[] {
   const out: Finding[] = [];
   const walk = (v: unknown, p: (string | number)[]) => {
-    if (typeof v === 'string') { if (looksSecret(String(p[p.length - 1] ?? ''), v)) out.push({ file, path: pathText(p), kind: 'secret', text: 'Looks like a secret: removed from the file.' }); }
+    if (typeof v === 'string') {
+      if (isSecretToken(v)) out.push({ file, path: pathText(p), kind: 'secret', text: `Not written. A deploy from Git reads it from the variable ${SECRET_PREFIX}${v.slice(9, -1)}.` });
+      else if (mustBlank(String(p[p.length - 1] ?? ''), v)) out.push({ file, path: pathText(p), kind: 'secret', text: 'Looks like a secret: removed from the file.' }); }
     else if (Array.isArray(v)) v.forEach((x, i) => walk(x, [...p, i]));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, [...p, k]);
   };
@@ -52,7 +52,7 @@ function scan(obj: unknown, file: string, values: TenantValue[], type?: string):
 
 /** Blanks secret-looking values, so nothing that looks like a secret ever reaches a file. */
 function blankSecrets(v: unknown, key = ''): unknown {
-  if (typeof v === 'string') return looksSecret(key, v) ? '' : v;
+  if (typeof v === 'string') return mustBlank(key, v) ? '' : v;
   if (Array.isArray(v)) return v.map((x) => blankSecrets(x, key));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blankSecrets(x, k)]));
   return v;
@@ -77,8 +77,34 @@ function mustBeClean(preview: ExportPreview): void {
   if (blocking.length) throw new IscError(`Not saved: ${blocking.length} file${blocking.length === 1 ? ' still holds' : 's still hold'} sandbox values (${blocking.slice(0, 3).map((f) => `${f.file} ${f.path}`).join(', ')}). Add the values to Values per tenant or change their path.`);
 }
 
+/** What the files need besides the exported objects. */
+export interface ExportExtras {
+  /** Everything read from the tenant, to put names to the ids the files hold. */
+  all?: SpItem[];
+  /** More names for ids: forms, workflow parameters. */
+  names?: Reference[];
+  /** Sources as SailPoint's API returns them, by name. */
+  sources?: Map<string, any>;
+  /** Field names that hold secrets (rules file). */
+  secretNames?: Set<string>;
+}
+
+/** Reads what the files hold beyond the export: each source as the API returns it, and names for parameter ids. */
+export async function exportExtras(client: IscClient, all: SpItem[], items: SpItem[], dataDir: string | null): Promise<ExportExtras> {
+  const sources = new Map<string, any>();
+  const queue = items.filter((x) => x.self?.type === 'SOURCE' && x.self.id);
+  const next = async (): Promise<void> => {
+    for (let it = queue.shift(); it; it = queue.shift()) sources.set(String(it.self!.name), await getNamed(client, `Read source ${it.self!.name}`, 'source', { id: String(it.self!.id) }));
+  };
+  await Promise.all(Array.from({ length: 4 }, next));
+  const uses = items.some((x) => x.self?.type === 'WORKFLOW' && JSON.stringify(x.object ?? {}).includes('"paramID"'));
+  const names: Reference[] = uses ? [...(await parameters(client)).byId].map(([id, name]) => ({ id, type: 'WORKFLOW_PARAMETER', name })) : [];
+  return { all, names, sources, secretNames: secretNames(dataDir) };
+}
+
 /** Writes the files to a staging folder (never the repository) and scans them. */
-export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot: string, repoFolder: string): ExportPreview {
+export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot: string, repoFolder: string, x: ExportExtras = {}): ExportPreview {
+  const index = idIndex(x.all ?? items, x.names);
   const id = `export-${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 17)}`;
   const staged = join(stagingRoot, id);
   mkdirSync(staged, { recursive: true });
@@ -90,16 +116,24 @@ export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot:
   for (const it of items) {
     const key = keyOf(it);
     const type = key.split('::')[0];
-    const { object, replaced } = toPlaceholders({ ...it, object: withoutVolatile(it.object) as any }, values);
+    const secretNames = x.secretNames ?? new Set<string>();
+    const own = String(it.self?.name);
+    const { object, replaced } = toPlaceholders({ ...it, object: tokenize(withoutVolatile(it.object), type, own, secretNames) as any }, values);
+    const full = type === 'SOURCE' ? x.sources?.get(own) : undefined;
+    const api = full ? toPlaceholders({ ...it, object: tokenize(withoutVolatile(full), type, own, secretNames) as any }, values).object : undefined;
+    const references = referencesIn([object, api], String(it.self?.id ?? ''), index);
     const dir = type.toLowerCase().replace(/_/g, '-');
     const base = safeName(key.split('::').slice(1).join('::'));
     let rel = `${dir}/${base}.json`;
     for (let n = 2; used.has(rel.toLowerCase()); n++) rel = `${dir}/${base}-${String(it.self?.id ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || n}${n > 2 ? `-${n}` : ''}.json`;
     used.add(rel.toLowerCase());
-    findings.push(...scan(object, rel, values, type));
+    findings.push(...scan(object, rel, values, type), ...(api ? scan(api, rel, values, type) : []));
     const clean = blankSecrets(object);
     mkdirSync(join(staged, rel, '..'), { recursive: true });
-    const text = JSON.stringify(canon({ type, name: it.self?.name, object: clean }), null, 2) + '\n';
+    const text = JSON.stringify(canon({
+      type, name: it.self?.name, ...(it.self?.id ? { id: it.self.id } : {}), object: clean, ...(api ? { api: blankSecrets(api) } : {}), ...(references.length ? { references } : {}),
+      ...(it.jwsHeader ? { jwsHeader: it.jwsHeader } : {}), ...(it.jwsSignature ? { jwsSignature: it.jwsSignature } : {}),
+    }), null, 2) + '\n';
     writeFileSync(join(staged, rel), text);
     files.push({ path: rel, key, replaced, since: sinceLast(repoFolder, rel, text) });
   }
@@ -150,8 +184,13 @@ export interface PushResult { saved: number; branch?: string; commit?: string; p
  * Copies the staged files into the repository folder and, when asked, commits them to a new branch and pushes it.
  * confirmRemote must equal the repository's remote address, as shown to the person. Never the default branch.
  */
-export async function saveExport(preview: ExportPreview, o: { push: boolean; branch: string; pullRequest: boolean; confirmRemote: string; message: string }): Promise<PushResult> {
+export async function saveExport(preview: ExportPreview, o: {
+  push: boolean; branch: string; pullRequest: boolean; confirmRemote: string; message: string;
+  /** The repository from Settings, Connections, used when no folder is set: a fresh copy is made in workDir and pushed. */
+  repository?: { access: RepoAccess; workDir: string; subfolder: string; author: string } | null;
+}): Promise<PushResult> {
   mustBeClean(preview);
+  if (!preview.folder && o.repository) return pushToRepository(preview, o, o.repository);
   if (!preview.folder) throw new IscError('Set the Git folder under Settings, Git, first. Or download the files as a zip.');
   const folder = resolve(preview.folder);
   if (!folder || !existsSync(folder)) throw new IscError(`The Git folder ${preview.folder} doesn't exist.`);
@@ -182,4 +221,32 @@ export async function saveExport(preview: ExportPreview, o: { push: boolean; bra
   }
   rmSync(preview.staged, { recursive: true, force: true });
   return r;
+}
+
+/** Commits the staged files to a new branch of the repository in Settings, and pushes it. */
+async function pushToRepository(preview: ExportPreview, o: { branch: string; confirmRemote: string; message: string; pullRequest: boolean },
+  r: { access: RepoAccess; workDir: string; subfolder: string; author: string }): Promise<PushResult> {
+  const say = (args: string[]) => gitWith(r.access, r.workDir, args);
+  try {
+    if (o.confirmRemote !== r.access.url) throw new IscError(`Confirm the remote address first: this pushes to ${r.access.url}.`);
+    await workingCopy(r.access, r.workDir);
+    const base = (await say(['symbolic-ref', '--short', 'HEAD']).catch(() => 'main')) || 'main';
+    if (!o.branch || o.branch.startsWith('-') || o.branch === base) throw new IscError(`Pushing to ${base}, the default branch, isn't allowed. Use a new branch.`);
+    if (await say(['ls-remote', '--heads', 'origin', `refs/heads/${o.branch}`])) throw new IscError(`The branch ${o.branch} is already in the repository. Choose another name.`);
+    await say(['switch', '--quiet', '-c', o.branch]);
+    const to = join(r.workDir, r.subfolder);
+    mkdirSync(to, { recursive: true });
+    for (const entry of readdirSync(preview.staged)) cpSync(join(preview.staged, entry), join(to, entry), { recursive: true });
+    await say(['add', '--all']);
+    if (!await say(['status', '--porcelain'])) throw new IscError(`Nothing to save: every file is the same as in ${base}.`);
+    const name = r.author.replace(/[<>\n\r]/g, '').slice(0, 80) || 'ISC Deployment Manager';
+    await say(['-c', `user.name=${name}`, '-c', 'user.email=isc-deployment-manager@localhost', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', o.message]);
+    const commit = await say(['rev-parse', 'HEAD']);
+    await say(['push', '--quiet', 'origin', `HEAD:refs/heads/${o.branch}`]);
+    const url = o.pullRequest ? compareUrl(r.access.url, base, o.branch) ?? undefined : undefined;
+    rmSync(preview.staged, { recursive: true, force: true });
+    return { saved: preview.files.length, branch: o.branch, commit, pushed: true, ...(url ? { pullRequest: { how: 'compare page' as const, url } } : {}) };
+  } finally {
+    rmSync(r.workDir, { recursive: true, force: true });
+  }
 }

@@ -1,0 +1,47 @@
+# Deploying from Git with GitHub Actions
+
+Three workflows for a repository that holds your SailPoint configuration as files:
+
+| File | Starts when | What it does |
+|---|---|---|
+| `isc-export.yml` | You run it | Writes the sandbox's objects to `config/` and opens a pull request with what changed |
+| `isc-deploy.yml` | A pull request changes `config/` | Makes the plan and posts it on the pull request. Nothing is written to a tenant |
+| | The pull request is merged | Checks who approved, deploys the plan that was reviewed, verifies it and keeps the evidence for 90 days |
+| `isc-rollback.yml` | You run it | Rolls one deployment back |
+
+## Setting it up
+
+1. **Make a private repository.** The files describe your tenant: names, rules, addresses. Never use a public one.
+2. Copy the three `.yml` files to `.github/workflows/` and put a `policy.json` at the top. The smallest one:
+
+   ```json
+   { "extras": { "features": { "git_deploy": true, "git_export": true, "source_route": true, "workflow_route": true } } }
+   ```
+
+   An author can't approve their own change and an approver can't deploy, unless the policy says otherwise.
+3. Under **Settings, Secrets and variables, Actions**, add:
+   - `ISC_SRC_TENANT`, `ISC_SRC_CLIENT_ID`, `ISC_SRC_CLIENT_SECRET`: the sandbox. Read access is enough.
+   - `ISC_DST_TENANT`, `ISC_DST_CLIENT_ID`, `ISC_DST_CLIENT_SECRET`: the tenant deployments go to.
+   - one `ISCDM_SECRET_<NAME>` for each `${secret:NAME}` in the files, and a line for it in the deploy job of
+     `isc-deploy.yml`. Only variables that start with `ISCDM_SECRET_` can be read by a file.
+4. Under **Settings, Actions, General**, allow GitHub Actions to create pull requests, if you use the export.
+
+## Who approves
+
+The approval is an approving review of the pull request's **last commit**, by someone who wrote no part of it. The
+deploy checks this itself, so it also holds where the GitHub plan has no required reviewers for private repositories.
+A review of an earlier commit, or one taken back, doesn't count. The person who merges is recorded as the deployer and
+can't be the approver.
+
+## What to know
+
+- **Protect the main branch** where your GitHub plan allows it. Without that, someone with write access can push to it;
+  such a push is refused by the deploy, because no pull request was reviewed.
+- **Anyone who can write to the repository can change a workflow file, and a workflow can read the secrets.** Keep write
+  access to the people you would trust with the target tenant. Where your GitHub plan has environments for private
+  repositories, keep the target's secrets in the `production` environment and limit it to the main branch; the plan
+  then needs its own, read-only API client.
+- **Only what the pull request changed is deployed,** not the whole folder. Deleting a file doesn't delete the object.
+- If the tenant changed after the plan, or the merge isn't what was planned, nothing is deployed. Push to the branch, or
+  open a new pull request, to plan again.
+- The plan and evidence files hold configuration of both tenants. Whoever can read the repository can download them.

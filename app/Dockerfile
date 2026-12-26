@@ -18,7 +18,7 @@ RUN npm --prefix ui run build
 
 # ---- Runtime
 FROM node:22-alpine
-RUN apk add --no-cache tini
+RUN apk add --no-cache tini git
 WORKDIR /app
 COPY package.json package-lock.json LICENSE THIRD-PARTY-NOTICES.md ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force

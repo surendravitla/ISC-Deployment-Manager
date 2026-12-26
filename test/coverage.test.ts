@@ -376,7 +376,7 @@ test('a very short sandbox value is only reported where a field of its own types
 });
 
 test('aggregation bookmarks (delta tokens) are left out of Git files and of source updates', async () => {
-  const { withoutVolatile } = await import('../src/gitexport');
+  const { withoutVolatile } = await import('../src/gitfiles');
   const { diffPatch } = await import('../src/secrets');
   const src = { connectorAttributes: { userDeltaToken: 'sb-token', groupsDeltaToken: 'sb-g', directoryRolesDeltaToken: 'sb-r', pageSize: 100 } };
   assert.deepEqual(withoutVolatile(src), { connectorAttributes: { pageSize: 100 } });

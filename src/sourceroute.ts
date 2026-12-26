@@ -25,9 +25,11 @@ import { SpItem } from './spconfig';
 export interface SecretLine {
   key: string;
   field: string;
-  /** kept: the target's own, left alone. supplied: given at deploy. enter: someone enters it in SailPoint after. */
-  state: 'kept' | 'supplied' | 'enter';
+  /** kept: the target's own, left alone. supplied: given at deploy. replaced: the target's own, replaced at deploy. enter: someone enters it in SailPoint after. */
+  state: 'kept' | 'supplied' | 'replaced' | 'enter';
   how?: 'typed' | 'environment';
+  /** The environment variable it is read from (its name only). */
+  env?: string;
 }
 
 export interface ConnectorFilePlan { name: string; bytes: number; sha256: string; inTarget: boolean; upload: boolean; note: string }
@@ -45,7 +47,7 @@ export interface SourcePlan {
   strippedLists: string[];
   secrets: SecretLine[];
   /** Secret fields a new source or new list entry needs (by path), and the environment variable for each, if set. */
-  needed: { path: string; env?: string }[];
+  needed: { path: string; env?: string; replace?: boolean }[];
   problems: string[];
   notes: string[];
   sql: string[];
@@ -174,6 +176,8 @@ export interface SourcePlanInput {
   viaConfigHub: boolean;
   /** Environment variable names for secrets of new objects, by field path. */
   envNames: Record<string, string>;
+  /** The author chose to replace secrets the target already has with the ones the deploy is given. */
+  replaceSecrets?: boolean;
   /** Connector files attached for this source. */
   attachments?: { name: string; bytes: number; sha256: string; reupload?: boolean }[];
   /** Checksums this app uploaded before, by file name, on this tenant. */
@@ -215,7 +219,13 @@ export function planSource(i: SourcePlanInput): SourcePlan {
   }
 
   if (i.targetFull) {
-    for (const s of secretPaths(i.targetFull, names)) p.secrets.push({ key, field: pathText(s), state: 'kept' });
+    for (const s of secretPaths(i.targetFull, names)) {
+      const t = pathText(s);
+      // Entries of a list can stand in another order in the target, so a secret inside one is never replaced by its place.
+      const env = i.replaceSecrets && i.routeOn && !t.includes('[') ? i.envNames[t] : undefined;
+      p.secrets.push(env ? { key, field: t, state: 'replaced', how: 'environment', env } : { key, field: t, state: 'kept' });
+      if (env) p.needed.push({ path: t, env, replace: true });
+    }
     const plan = diffPatch(sbx, i.targetFull, { names, identity: identityFields(i.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)), ref: (v) => v });
     p.changes = plan.changes;
     p.keptLists = plan.keptLists;
@@ -226,7 +236,7 @@ export function planSource(i: SourcePlanInput): SourcePlan {
     for (const np of plan.newSecrets) {
       const t = pathText(np);
       p.needed.push({ path: t, env: i.envNames[t] });
-      p.secrets.push({ key, field: t, state: i.envNames[t] ? 'supplied' : 'enter', how: i.envNames[t] ? 'environment' : undefined });
+      p.secrets.push({ key, field: t, state: i.envNames[t] ? 'supplied' : 'enter', how: i.envNames[t] ? 'environment' : undefined, env: i.envNames[t] });
     }
   } else {
     for (const s of secretPaths(sbx, names)) {
@@ -234,7 +244,7 @@ export function planSource(i: SourcePlanInput): SourcePlan {
       // SailPoint's import can't take a secret: with the safe route off, a new source's secrets are entered in SailPoint.
       if (!i.routeOn) { p.secrets.push({ key, field: t, state: 'enter' }); continue; }
       p.needed.push({ path: t, env: i.envNames[t] });
-      p.secrets.push({ key, field: t, state: i.envNames[t] ? 'supplied' : 'enter', how: i.envNames[t] ? 'environment' : undefined });
+      p.secrets.push({ key, field: t, state: i.envNames[t] ? 'supplied' : 'enter', how: i.envNames[t] ? 'environment' : undefined, env: i.envNames[t] });
     }
     if (!i.routeOn && p.secrets.length) p.notes.push(`New source: SailPoint's import creates it without its ${p.secrets.length === 1 ? 'secret' : `${p.secrets.length} secrets`}; enter ${p.secrets.length === 1 ? 'it' : 'them'} in SailPoint after the deploy. To type them on the deploy screen instead, switch on "Sources: partial updates and secret checks".`);
     if (p.needed.length) p.notes.push(`New source: ${p.needed.length === 1 ? 'its secret' : `its ${p.needed.length} secrets`} can be typed on the deploy screen or read from an environment variable set in Settings; otherwise it is created without ${p.needed.length === 1 ? 'it' : 'them'}. Its connection is tested once they are in, and its aggregation schedule waits for that test to pass.`);
@@ -297,6 +307,8 @@ async function translateRefs(obj: any, resolve: SourceWriteOptions['resolve']): 
   return problems;
 }
 
+const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+
 /** Writes one source through its own API with partial updates; reads it back after every write. */
 export async function writeSource(target: IscClient, sandboxFull: any, plan: SourcePlan, o: SourceWriteOptions): Promise<SourceWriteResult> {
   const names = new Set([...secretNames(o.dataDir), ...declaredSecretNames(sandboxFull)]);
@@ -309,7 +321,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig']) delete body[k];
     const problems = await translateRefs(body, o.resolve);
     if (problems.length) throw new IscError(`${plan.key}: ${problems.join(' ')}`);
-    const needed = plan.needed.map((n) => n.path.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x)) as Path);
+    const needed = plan.needed.map((n) => toPath(n.path));
     const sup = suppliedSecretOps(needed, o.typed, envNames);
     for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
     o.say?.(`Creating source ${plan.name}`);
@@ -345,6 +357,18 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
         for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
       }
       res.enterAfter = sup.missing;
+    }
+    const replace = plan.needed.filter((n) => n.replace);
+    if (replace.length) {
+      const sup = suppliedSecretOps(replace.map((n) => toPath(n.path)), o.typed, envNames);
+      if (sup.missing.length) throw new IscError(`${plan.key}: no value was given for ${sup.missing.join(', ')}, so the secret in the target was left as it is.`);
+      o.say?.(`Replacing ${replace.length === 1 ? 'a secret' : `${replace.length} secrets`} of source ${plan.name}`);
+      await callNamed(target, `Replace secrets of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: sup.ops.map((x) => ({ ...x, op: 'replace' })), headers: JSON_PATCH });
+      for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
+      res.action = 'update';
+      res.changed = [...res.changed, ...replace.map((n) => n.path)];
+      const lost = lostSecrets(before, await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id }));
+      if (lost.length) throw new SecretLost(plan.key, lost);
     }
   }
 

@@ -15,6 +15,7 @@ import {
 import { EXPORT_REF_TYPES, Ref, collectRefs, knownIdentities } from './analysis';
 import { IscClient, IscError } from './client';
 import { getNamed, listNamed } from './endpoints';
+import { GitItem, isRefType as isGitRef } from './gitfiles';
 import { ExportDoc, SpItem, keyOf, stable } from './spconfig';
 
 /** Types this route writes, in the order they are written (what's used before what uses it). */
@@ -297,10 +298,20 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
   };
   await walk(body, '');
 
+  // Objects from Git say what the ids they hold as plain text are called.
+  const known = new Set<string>();
+  for (const ref of (it as GitItem).references ?? []) {
+    if (r.ids.has(ref.id) || !isGitRef(ref.type)) { known.add(ref.id); continue; }
+    const id = await r.resolve(ref.type, ref.name, ref.type === 'ENTITLEMENT' ? sourceOf : undefined);
+    if (!id) problems.push(`${key}: uses ${ref.type.toLowerCase().replace(/_/g, ' ')} "${ref.name}", which wasn't found in the target.`);
+    else if (id !== 'pending') r.map(ref.id, id);
+    known.add(ref.id);
+  }
+
   // Approval schemes name governance groups by sandbox id only.
   const schemes = [...(body.accessRequestConfig?.approvalSchemes ?? []), ...(body.revocationRequestConfig?.approvalSchemes ?? [])];
   for (const s of schemes) {
-    if (String(s?.approverType ?? '').toUpperCase() !== 'GOVERNANCE_GROUP' || !s.approverId || r.ids.has(String(s.approverId))) continue;
+    if (String(s?.approverType ?? '').toUpperCase() !== 'GOVERNANCE_GROUP' || !s.approverId || known.has(String(s.approverId)) || r.ids.has(String(s.approverId))) continue;
     const name = await r.sandboxGroupName(String(s.approverId));
     const id = name ? await r.resolve('GOVERNANCE_GROUP', name) : null;
     if (!id) problems.push(`${key}: an approval step uses governance group ${name ? `"${name}"` : String(s.approverId)}, which wasn't found in the target.`);

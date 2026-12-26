@@ -34,6 +34,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   so and for how long. The page can be closed; the work goes on.
 - **Settings shows one section at a time.** Unsaved changes are kept while moving between sections, and the app asks
   before leaving with some. New section: where deployments are kept.
+- **Deploy from Git.** A deployment can take its objects from one commit of a repository instead of the sandbox, on the
+  server or in a pipeline that plans on a pull request, takes its review as the approval and deploys on merge. Switched
+  off until tried on a tenant.
+- **Secrets by name.** Files in Git hold `${secret:NAME}`; the deploy reads the value from `ISCDM_SECRET_NAME` and stops
+  before writing anything when it isn't set. Replacing a secret the target already has is a choice of its own, switched off.
+- **Export to Git** can push to a repository set under Connections, with no working copy on the server. Its files now hold
+  all a deploy needs. Export again before deploying from files an earlier version wrote.
 - **What is switched off stands out.** A page or a settings section whose feature is off says so in light red and opens
   the switch, and each feature is marked On in green or Off in red.
 - **Sign-in.** Two buttons, single sign-on or user name and password, both on SailPoint's own pages. SailPoint's tokens
@@ -50,6 +57,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a new identity profile right after a large deploy.** SailPoint refuses it while it works through identities. The
   deploy now waits and tries again. If a profile is held back, its lifecycle states are held back with it and the rest
   is deployed; before, the deploy stopped part-way.
+- **Fixed: ids in exported files.** Ids inside a form's fields were left out of the files, which broke the form. Only ids of
+  tenant objects are left out now.
+- **A page left open during an upgrade** loads the new version at the next click instead of doing nothing.
 - **Fixed: "left for a later deployment"** was not kept with a plan made on the team server.
 
 Changed:

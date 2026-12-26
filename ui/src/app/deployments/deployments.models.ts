@@ -143,7 +143,12 @@ export interface WatchState {
   error?: string;
 }
 
+export interface GitOrigin { repository: string; ref: string; commit: string; folder: string }
+
 export interface Plan {
+  /** The commit the objects came from, when not from the sandbox. */
+  git?: GitOrigin;
+  replaceSecrets?: boolean;
   runId: string;
   /** Set on the earlier plan while the deployment is planned again; `failed` when the new plan didn't finish. */
   replanning?: { at: string; by: string; failed?: string };
@@ -210,7 +215,7 @@ export interface PlanCoverage {
   shownRoutes?: Record<string, 'import' | 'object' | 'confighub'>;
   sources: SourceRoute[];
   workflows: WorkflowRoute[];
-  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'enter'; how?: string }[];
+  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'replaced' | 'enter'; how?: string; env?: string }[];
   deletes: { key: string; usedBy: string[]; limits: string; effect?: string }[];
   targetOnly: { key: string; deletable: boolean; reason: string }[];
   network?: { address: string; ranges: string[]; allowed: boolean };
@@ -259,7 +264,7 @@ export interface Extras {
   tenant_values: TenantValue[];
   never_deploy: { key: string; tenants: string[] }[];
   secret_env: { key: string; field: string; tenant: string; env: string }[];
-  git: { folder: string; push: boolean; branch: string; pull_request: boolean };
+  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string };
   network_address: string;
   owner_match: 'name' | 'alias';
   connector_file_approval: boolean;
@@ -388,6 +393,7 @@ export interface ImpactRow {
 }
 
 export interface Capabilities {
+  git?: { repository: string; ref: string } | null;
   viewer: string | null;
   canAuthor: boolean;
   cannotAuthorReason: string | null;
@@ -432,6 +438,7 @@ export interface ScanObject {
 }
 
 export interface ScanResult {
+  git?: GitOrigin;
   at: string;
   by: string;
   source: string;

@@ -101,7 +101,7 @@ The rest of this page is the full reference.
 | App screens | `ui/` | Deployments, Approvals, New deployment, plan review, Settings and Export to Git (Angular) |
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 291 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 298 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -741,13 +741,57 @@ They are left out of every plan for the tenants listed, and the plan says so.
 
 With "Export to Git" switched on and a folder set under Settings › Git, the Export to Git page writes the
 sandbox's (or the target's) objects as one JSON file each. Ids, dates and values SailPoint sets itself are left
-out, values per tenant become placeholders, and secret fields are left empty. The files are prepared in a
+out, values per tenant become placeholders, and secrets are never written: a name stands in their place. The files are prepared in a
 staging folder and checked first: nothing is written to the Git folder while a file still holds a sandbox value.
 If pushing is on, the page shows the folder's own remote, and the person confirms it; the app makes a new branch
 (never the default branch), commits and pushes with that person's own Git sign-in. GitLab opens a merge request
 with the push; on GitHub the GitHub command line opens a pull request if it is installed, otherwise the page links
 to one. Plans are not exported. **Download as a zip** gives the same files to someone who commits from their own computer; it
 needs no folder and no push. With a folder set, each file is marked new, changed or the same against what is there.
+
+The files hold all a deploy needs later: names for the ids inside an object, and for a source also the copy SailPoint's
+API returns, which has fields an export leaves out. Change `object` in a file; leave `api`, `id` and `references` alone.
+With no folder set, the export goes to the repository under Settings, Connections, with its access token: a new branch
+is pushed, never the default one, and the page links to where you open the pull request.
+
+## Deploy from Git
+
+Switched off until tried on a tenant (Settings, Features, "Deploy from Git"). A deployment then takes its objects from
+one commit of a repository instead of the sandbox. The rest is the same: plan, approval, deploy, verification, rollback
+and evidence.
+
+1. An admin enters the repository's https address and an access token under Settings, Connections, "Git repository",
+   and presses Test connection. Reading is enough for the token, unless exports are pushed with it too. The branch
+   offered first and the folder the files are in are under Settings, Git.
+2. On New deployment choose **Git**, a branch, tag or commit, and **Compare Git with** the target.
+3. Choose objects and make the plan.
+
+- **The plan holds the commit that was compared,** not the branch. An approval covers that commit only, and the commit is
+  on the deployment's page, in its report and in its evidence.
+- **The sandbox isn't read at all.** References are found in the target by name.
+- **Values per tenant:** a `%%NAME%%` placeholder becomes the target's value. One without a value blocks the plan.
+- **A file that was deleted deletes nothing.** Choose a delete under "Only in" the target, as before.
+- The address must be https without a redirect. The token is kept encrypted with the other connections and is never put
+  on a command line, in a message or in a plan. Symbolic links, hooks and files over 20 MB are refused.
+
+A pipeline can do the same by pull request, with no server: see [ci/github/README.md](ci/github/README.md).
+
+### Secrets for a deployment from Git
+
+A secret is never in a file. Where one belongs, the file says `${secret:NAME}`, for example `${secret:HR_PASSWORD}`, and
+the deploy reads it from the variable `ISCDM_SECRET_HR_PASSWORD`, on the server or in the pipeline that deploys. An export
+writes these names by itself; you may change them.
+
+- Only variables that start with `ISCDM_SECRET_` can be read, so a file can't ask for the app's own credentials, and only
+  a field that holds a secret can have a token.
+- The plan shows each secret's name and field, never its value. If a variable isn't set when the deploy starts, the deploy
+  stops before writing anything. On the deploy screen it can be typed instead.
+- Sources, service desk integrations and event trigger subscriptions can be given a secret. A new secret in a workflow is
+  entered in SailPoint.
+- **A secret already set in the target is left alone.** To change one, for example after a password change, an admin
+  switches on "Replace secrets already set in the target" under Features and the author ticks it on the deployment. It
+  works for sources, not for secrets inside a list. The plan is then high risk and says which are replaced, because
+  the old ones can't be read and a rollback can't put them back.
 
 ## Approvals by risk
 
@@ -1076,7 +1120,8 @@ client limited to exactly these scopes.
   | Password policies, password instructions, custom connectors | a user with ORG_ADMIN (no scope names them) |
 
   The plan's visibility check warns when the target's sign-in has none of a type's scopes.
-- **Export to Git** uses the Git sign-in already on the computer (or the server's). The app holds no Git token.
+- **Export to Git** with a folder set uses the Git sign-in already on the computer (or the server's). The repository under
+  Settings, Connections has an access token of its own, kept encrypted like the other connections.
 - **Identity processing** (used to refresh canaries in verification) is marked experimental in the SDK; it is
   switched on automatically and the SDK prints a warning when it runs.
 
@@ -1133,7 +1178,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (291 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (298 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

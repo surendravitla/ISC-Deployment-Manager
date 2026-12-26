@@ -4,6 +4,7 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
+import { GitItem, originOf, secretEnvOf } from './gitfiles';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IscClient, IscError } from './client';
@@ -96,7 +97,7 @@ export interface Coverage {
   shownRoutes: Record<string, 'import' | 'object' | 'confighub'>;
   sources: SourcePlan[];
   workflows: WorkflowPlan[];
-  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'enter'; how?: string }[];
+  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'replaced' | 'enter'; how?: string; env?: string }[];
   deletes: { key: string; usedBy: string[]; limits: string; effect?: string }[];
   /** Objects only in the target (of this deployment's types): what can happen to them. */
   targetOnly: { key: string; deletable: boolean; reason: string }[];
@@ -115,6 +116,9 @@ export interface Coverage {
 }
 
 export interface CoverageResult { coverage: Coverage; blockers: string[]; cautions: Caution[]; notes: string[]; highRisk: string[] }
+
+/** The name of a form a workflow from Git shows. */
+const formNameOf = (it: SpItem, id: string): string | undefined => (it as GitItem).references?.find((r) => r.type === 'FORM_DEFINITION' && r.id === id)?.name;
 
 /** Form definitions by id (sandbox: id to name) and by name (target: name to id). */
 async function formNames(source: IscClient | null | undefined, target: IscClient): Promise<{ sandbox: Map<string, string>; target: Map<string, string> }> {
@@ -218,10 +222,13 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const it of items.filter((o) => o.self?.type === 'SOURCE' && (i.touched.has(keyOf(o)) || att.some((a) => a.source === o.self?.name)))) {
     const name = String(it.self?.name);
     const targetFull = current.has(`source::${name.toLowerCase()}`) ? await readSource(i.target, name, i.dataDir).catch(() => null) : null;
-    const fromSandbox = i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null;
+    const fromSandbox = (it as GitItem).api ?? (i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null);
     const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names) : null;
-    const envNames = Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env]));
+    const envNames = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
+    const replaceSecrets = !!(i.bundle as { replaceSecrets?: boolean }).replaceSecrets;
+    if (replaceSecrets && targetFull && Object.keys(envNames).length) useFeature('secret_replace', keyOf(it));
     const sp = planSource({
+      replaceSecrets: replaceSecrets && featureOn(x, 'secret_replace'),
       item: it, sandboxFull, targetFull, tenant: i.target.tenantName, dataDir: i.dataDir, routeOn: featureOn(x, 'source_route'), viaConfigHub: viaHub, envNames,
       attachments: att.filter((a) => a.source === name), uploadedBefore: uploadedFiles(i.dataDir, i.target.tenantName, name),
     });
@@ -242,6 +249,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     }
     if (sp.files.length) cov.files.push({ source: name, files: sp.files });
     cov.secrets.push(...sp.secrets);
+    const replaced = sp.secrets.filter((s) => s.state === 'replaced');
+    if (replaced.length) highRisk.push(`${sp.key}: ${replaced.map((s) => s.field).join(', ')} already set in ${i.target.tenantName} ${replaced.length === 1 ? 'is' : 'are'} replaced. The old ${replaced.length === 1 ? 'value' : 'values'} can't be read, so a rollback can't put ${replaced.length === 1 ? 'it' : 'them'} back.`);
     if (!cov.safety.some((s) => s.connectorType === sp.connectorType)) cov.safety.push({ connectorType: sp.connectorType, status: safetyStatus(i.dataDir, i.target.tenantName, sp.connectorType) });
     if (sp.route === 'object' && featureOn(x, 'source_route') && !sp.create) {
       cautions.push({ id: `source-route:${sp.key}`, key: sp.key, text: `${sp.key} is written with partial updates only. ${sp.routeReason}` });
@@ -255,7 +264,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   const wfItems = items.filter((o) => o.self?.type === 'WORKFLOW' && i.touched.has(keyOf(o)));
   if (wfItems.length) {
     const usesParams = wfItems.some((o) => JSON.stringify(o.object ?? {}).includes('"paramID"'));
-    const sp = usesParams && i.source && featureOn(x, 'workflow_parameters') ? await parameters(i.source) : { byId: new Map<string, string>(), byName: new Map<string, string>() };
+    const named = new Map(wfItems.flatMap((o) => ((o as GitItem).references ?? []).filter((r) => r.type === 'WORKFLOW_PARAMETER').map((r) => [r.id, r.name] as [string, string])));
+    const sp = usesParams && named.size ? { byId: named, byName: new Map<string, string>() } : usesParams && i.source && featureOn(x, 'workflow_parameters') ? await parameters(i.source) : { byId: new Map<string, string>(), byName: new Map<string, string>() };
     const tp = usesParams && featureOn(x, 'workflow_parameters') ? await parameters(i.target) : { byId: new Map<string, string>(), byName: new Map<string, string>() };
     const pause = featureOff(observationsOf(i.target.tenantName), 'workflow-http-action');
     let forms: { sandbox: Map<string, string>; target: Map<string, string> } | null = null;
@@ -275,8 +285,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (fids.length) {
         forms = forms ?? await formNames(i.source, i.target);
         for (const fid of fids) {
-          const name = forms.sandbox.get(fid);
-          if (!name) blockers.push(`${key} shows a form (id ${fid}) that isn't in the sandbox any more. Fix the workflow in the sandbox first.`);
+          const name = formNameOf(it, fid) ?? forms.sandbox.get(fid);
+          if (!name) blockers.push(originOf(i.bundle) ? `${key} shows a form (id ${fid}) its file doesn't name under "references". Export the workflow to Git again.` : `${key} shows a form (id ${fid}) that isn't in the sandbox any more. Fix the workflow in the sandbox first.`);
           else if (!forms.target.has(name) && !i.touched.has(`FORM_DEFINITION::${name}`)) {
             blockers.push(`${key} shows the form "${name}", which isn't in ${i.target.tenantName}. Add the form to this deployment.`);
           }
@@ -299,11 +309,12 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const { secretPaths, pathText } = await import('./secrets');
     if (cur) for (const p of secretPaths(cur, names)) cov.secrets.push({ key, field: pathText(p), state: 'kept' });
     else {
-      const env = x.secret_env.filter((e) => e.key === key && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase()));
+      const env = [...x.secret_env.filter((e) => e.key === key && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())),
+        ...Object.entries(secretEnvOf(it)).map(([field, name]) => ({ field, env: name }))];
       for (const p of secretPaths(it.object ?? {}, names)) {
         const f = pathText(p);
         const e = env.find((y) => y.field === f);
-        cov.secrets.push({ key, field: f, state: e ? 'supplied' : 'enter', how: e ? 'environment' : undefined });
+        cov.secrets.push({ key, field: f, state: e ? 'supplied' : 'enter', how: e ? 'environment' : undefined, env: e?.env });
       }
     }
     if (it.self?.type === 'TRIGGER_SUBSCRIPTION') cautions.push({ id: `trigger:${key}`, key, text: `${key}: event trigger subscriptions are "not checked" for secrets, so it is written with partial updates only and read back after the write.` });
@@ -423,6 +434,9 @@ export function deployChecks(cov: Coverage | null, target: string, i: DeployInpu
   if (!cov) return out;
   if (cov.network && !i.confirmAddress) out.push(`Confirm that ${cov.network.address || 'the address in Settings'} is still this computer's address before deploying network settings.`);
   if (cov.signIn && i.signInAck !== target) out.push(`Type the target's name (${target}) to confirm the sign-in provider change.`);
+  // Said before anything is written, so a source isn't made without the password the plan promised.
+  const unset = cov.secrets.filter((s) => (s.state === 'supplied' || s.state === 'replaced') && s.env && !process.env[s.env] && !i.typed?.[s.key]?.[s.field]);
+  if (unset.length) out.push(`Set ${[...new Set(unset.map((s) => s.env))].join(', ')} where the deploy runs: ${unset.map((s) => `${s.key} ${s.field}`).join(', ')} ${unset.length === 1 ? 'is' : 'are'} read from ${unset.length === 1 ? 'it' : 'them'}. Or type ${unset.length === 1 ? 'it' : 'them'} on the deploy screen.`);
   const bad = (i.leaveOut ?? []).filter((k) => !cov.mayLeaveOut.includes(k));
   if (bad.length) out.push(`Only workflows that get a new secret while on can be left out at deploy time (${bad.join(', ')} can't).`);
   return out;
@@ -508,6 +522,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   const envByKey: Record<string, Record<string, string>> = {};
   const stage = String(c.run.load<{ stage?: string } | null>('plan.json', null)?.stage ?? '');
   const here = [stage, c.target.tenantName].filter(Boolean).map((n) => n.toLowerCase());
+  for (const it of c.bundle.objects) if ((it as GitItem).secretVars) envByKey[keyOf(it)] = secretEnvOf(it);
   for (const e of x.secret_env) if (here.includes(e.tenant.toLowerCase())) (envByKey[e.key] ??= {})[e.field] = e.env;
   const extra = extraHandlers({
     dataDir: c.dataDir, neverCopy: x.never_copy, typed: c.inputs.typed, envNames: envByKey, onSecret, sourceId,
@@ -526,7 +541,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const key = keyOf(w.item);
     const plan = cov?.sources.find((s) => s.key === key);
     if (!plan) throw new IscError(`${key}: no source plan; plan again.`);
-    const fromSandbox = c.rollback || !c.source ? null : await readSource(c.source, plan.name, c.dataDir);
+    const fromSandbox = c.rollback ? null : (w.item as GitItem).api ?? (c.source ? await readSource(c.source, plan.name, c.dataDir) : null);
     // A rollback writes back the copy saved at plan time (export format) over the source as the API returns it
     // now, so fields only the export has are never sent; the saved lists win, so changed lists are restored.
     const nowInTarget = c.rollback ? await readSource(c.target, plan.name, c.dataDir).catch(() => null) : null;
@@ -554,7 +569,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       const pause = featureOff(observationsOf(c.target.tenantName), 'workflow-http-action');
       if (plan.hasHttpAction && pause) throw new IscError(`${key} has an HTTP action and SailPoint has paused them on ${c.target.tenantName}; held back before anything was switched off.`);
       const params = featureOn(x, 'workflow_parameters') && JSON.stringify(w.body).includes('"paramID"')
-        ? { s: c.source ? await parameters(c.source) : null, t: await parameters(c.target) } : null;
+        ? { s: (w.item as GitItem).references ? { byId: new Map((w.item as GitItem).references!.filter((r) => r.type === 'WORKFLOW_PARAMETER').map((r) => [r.id, r.name])) } : c.source ? await parameters(c.source) : null, t: await parameters(c.target) } : null;
       // Forms shown by its steps: sandbox ids replaced by the target's ids for the same names (created earlier in this deploy).
       // Ids of forms created earlier in this deploy are already translated; the others still hold the sandbox id.
       const bodyText = JSON.stringify((w.body as any)?.definition ?? {});
@@ -564,7 +579,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
         const f = await formNames(c.source, c.target);
         formMap = new Map();
         for (const fid of fids) {
-          const name = f.sandbox.get(fid);
+          const name = formNameOf(w.item, fid) ?? f.sandbox.get(fid);
           const to = name ? f.target.get(name) : undefined;
           if (!to) throw new IscError(`${key} shows ${name ? `the form "${name}"` : `a form (id ${fid})`}, which isn't in ${c.target.tenantName}; nothing of it was written.`);
           formMap.set(fid, to);
@@ -686,8 +701,8 @@ export function coverageSections(cov: Coverage | null | undefined): { title: str
     });
   }
   if (cov.secrets.length) {
-    const word = { kept: 'kept as in the target', supplied: 'supplied on deploy', enter: 'to enter (on the deploy screen or in SailPoint afterwards)' };
-    out.push({ title: 'Secrets', lines: cov.secrets.map((s) => `${s.key} ${s.field}: ${word[s.state]}${s.how ? ` (${s.how === 'environment' ? 'environment variable' : 'typed'})` : ''}`) });
+    const word = { kept: 'kept as in the target', supplied: 'supplied on deploy', replaced: "the target's own is replaced on deploy", enter: 'to enter (on the deploy screen or in SailPoint afterwards)' };
+    out.push({ title: 'Secrets', lines: cov.secrets.map((s) => `${s.key} ${s.field}: ${word[s.state]}${s.how ? ` (${s.how === 'environment' ? (s.env ? `from ${s.env}` : 'environment variable') : 'typed'})` : ''}`) });
   }
   if (cov.safety.length) out.push({ title: 'Secret safety check', lines: cov.safety.map((s) => `${s.connectorType}: ${s.status}`) });
   if (cov.workflows.length) {

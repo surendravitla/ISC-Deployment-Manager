@@ -4,6 +4,9 @@
  *
  * Deployment lifecycle (one folder per change under runs/):
  *   export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
+ *   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
+ *   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
+ *             [--replace-secrets]                                         a bundle from those files, for plan
  *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis]
             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
  *             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
@@ -26,8 +29,13 @@
  */
 import { configureExtras, untypedDeletes } from './coverage';
 import { readText } from './text';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { featureOffText } from './extras';
+import { exportExtras, saveExport, stageExport } from './gitexport';
+import { fromFile, originOf, readFolder } from './gitfiles';
+import { secretNames } from './sourceroute';
 import { IscClient, IscError } from './client';
 import { compare, hasDrift, toMarkdown } from './drift';
 import { configuredChannels, notify, ticketStatus } from './integrations';
@@ -43,7 +51,7 @@ import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
 import { useRulesFrom } from './platform';
 import { configureRateLimits, isRateLimitWait } from './ratelimit';
-import { exportConfig, normalize, select } from './spconfig';
+import { exportConfig, keyOf, normalize, select } from './spconfig';
 
 export interface Args {
   _: string[];
@@ -54,6 +62,9 @@ const HELP = String.raw`iscdm - ISC Deployment Manager.
 
 Deployment lifecycle (one folder per change under runs/):
   export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
+  files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
+  bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
+            [--replace-secrets]                                         a bundle from those files, for plan
   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis]
   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
@@ -68,7 +79,7 @@ Operations:
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
 Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
 
-const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'help']);
+const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { _: [] };
@@ -182,6 +193,45 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         log(`Exported ${doc.objects.length} objects -> ${out}`);
         return 0;
       }
+      case 'files': {
+        // Writes a tenant's objects as the files Export to Git makes, into a folder of a repository.
+        const client = IscClient.fromEnv(str(a, 'prefix', 'ISC_SRC'));
+        const doc = await exportConfig(client, str(a, 'types') ? str(a, 'types').split(',') : undefined);
+        const items = str(a, 'select') ? select(doc, lines(str(a, 'select'))).objects : doc.objects;
+        const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
+        const out = need(a, 'out');
+        const staging = mkdtempSync(join(tmpdir(), 'iscdm-files-'));
+        try {
+          const pv = stageExport(items, values, staging, out, await exportExtras(client, doc.objects, items, process.env.ISCDM_DATA_DIR || null));
+          mkdirSync(out, { recursive: true });
+          const r = await saveExport({ ...pv, folder: out }, { push: false, branch: '', pullRequest: false, confirmRemote: '', message: '' });
+          const n = (s: string) => pv.files.filter((f) => f.since === s).length;
+          log(`${r.saved} files -> ${out} (${n('new')} new, ${n('changed')} changed, ${n('same')} the same)`);
+        } finally { rmSync(staging, { recursive: true, force: true }); }
+        return 0;
+      }
+      case 'bundle': {
+        // The other way: a bundle from the files of one commit, for plan.
+        const doc = readFolder(need(a, 'folder'), secretNames(process.env.ISCDM_DATA_DIR || null));
+        let keys = str(a, 'select') ? lines(str(a, 'select')) : [];
+        if (str(a, 'changed')) {
+          // Paths of changed files, one per line, as "git diff --name-only" prints them.
+          const root = `${need(a, 'folder').replace(/^\.\//, '').replace(/\/+$/, '')}/`;
+          for (const f of lines(str(a, 'changed'))) {
+            if (!f.startsWith(root) || !f.endsWith('.json')) continue;
+            if (existsSync(f)) keys.push(keyOf(fromFile(readText(f), f)));
+            else log(`NOTE: ${f} was deleted. Deployments from Git don't delete objects in the target.`);
+          }
+          if (!keys.length) throw new IscError('No object file was changed, so there is nothing to deploy.');
+        }
+        const commit = need(a, 'commit');
+        const git = { repository: str(a, 'repository') || 'local folder', ref: str(a, 'ref') || commit, commit, folder: need(a, 'folder') };
+        const chosen = keys.length ? select(doc, [...new Set(keys)]) : doc;
+        if (a['replace-secrets'] && !policy.extras.features.secret_replace) throw new IscError(featureOffText('secret_replace'));
+        write(need(a, 'out'), { ...chosen, git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}) });
+        log(`${chosen.objects.length} object${chosen.objects.length === 1 ? '' : 's'} from ${git.commit.slice(0, 12)} -> ${need(a, 'out')}`);
+        return 0;
+      }
       case 'plan': {
         const run = new Run(need(a, 'run'));
         const requested = parseChecks(str(a, 'checks'));
@@ -201,13 +251,14 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           previous = { runId: prev.id, sourceBundleHash: pp.sourceBundleHash ?? canonicalHash(prev.load('bundle.json')), problem };
           bundle = bundle ?? (prev.has('bundle-source.json') ? prev.load('bundle-source.json') : prev.load('bundle.json'));
         }
+        if (originOf(bundle) && !policy.extras.features.git_deploy) throw new IscError(featureOffText('git_deploy'));
         if (!bundle) throw new IscError('--bundle is required (or --previous to continue a verified deployment).');
         const subs = policy.environments?.[stageName]?.substitutions ?? policy.environments?.[target.tenantName]?.substitutions ?? [];
         const p = await planRun(run, bundle, target, {
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-          policy, stage: stageName, substitutions: subs, previous, source: optionalClient('ISC_SRC'),
+          policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
         }, policy);
         log(readText(`${run.dir}/plan.md`));
         const problems = checkPlan(policy, p);
@@ -230,7 +281,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       case 'apply': {
         const run = new Run(need(a, 'run'));
         const { deploy: rec } = await deployRun(run, targetOf(a, policy, run), policy, actor(a, 'actor'),
-          { draftId: str(a, 'draft-id') || undefined, verify: false, source: optionalClient('ISC_SRC') });
+          { draftId: str(a, 'draft-id') || undefined, verify: false, source: run.load<Plan>('plan.json').git ? null : optionalClient('ISC_SRC') });
         if (rec.method === 'auto') {
           log(`Deployed: ${rec.imported?.length ?? 0} imported${rec.deploy.jobId ? ` (SP-Config job ${rec.deploy.jobId})` : ''}, ${(rec.objects ?? []).filter((c) => c.action !== 'unchanged').length} written through SailPoint's APIs`);
           for (const c of rec.objects ?? []) log(`  ${c.action} ${c.key}${c.fields?.length ? ` (${c.fields.join(', ')})` : ''}`);

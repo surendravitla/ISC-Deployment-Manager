@@ -322,6 +322,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   /** The feature the open section depends on, while that feature is off. */
   offHere(): FeatureInfo | null {
     const id = ({ env: 'tenant_values', owners: 'owner_choice', git: 'git_export' } as Record<string, string>)[this.current()];
+    if (id === 'git_export' && this.draft()?.extras.features['git_deploy']) return null;
     return id && !this.draft()?.extras.features[id] ? this.features().find((f) => f.id === id) ?? null : null;
   }
   openFeatures(): void {
@@ -540,6 +541,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
 
   /** SailPoint groups can be tested; the prefix is the part before _CLIENT_ID. */
   testPrefix(g: ConnectionGroup): string | null {
+    if (g.id === 'git') return 'ISCDM_GIT';
     const f = g.fields.find((x) => x.key.endsWith('_CLIENT_ID'));
     return f ? f.key.replace(/_CLIENT_ID$/, '') : null;
   }

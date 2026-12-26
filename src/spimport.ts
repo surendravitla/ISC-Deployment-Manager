@@ -8,6 +8,7 @@
 import { File as NodeFile } from 'node:buffer';
 import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
+import { plainItem } from './gitfiles';
 import { noteWait } from './slowdown';
 import { ExportDoc, keyOf, withoutRunState } from './spconfig';
 
@@ -85,7 +86,8 @@ async function importOnce(client: IscClient, doc: ExportDoc, o: {
   const api = client.api(SPConfigApi);
   const preview = o.preview === true;
   // Never carry one tenant's aggregation bookmarks or counts into another (see isRunState).
-  const body = JSON.stringify({ ...doc, objects: doc.objects.map((it) => (it.object ? { ...it, object: withoutRunState(it.object) } : it)) });
+  const { git: _origin, replaceSecrets: _replace, ...sent } = doc as ExportDoc & { git?: unknown; replaceSecrets?: unknown };
+  const body = JSON.stringify({ ...sent, objects: doc.objects.map((x) => { const it = plainItem(x); return it.object ? { ...it, object: withoutRunState(it.object) } : it; }) });
   const file = new NodeFile([body], `${o.name ?? 'iscdm-import'}.json`, { type: 'application/json' }) as unknown as File;
   // An earlier attempt started this import and stopped following it: follow the same job, don't import again.
   const started: any = o.followJobId ? { jobId: o.followJobId } : await client.call(`SP-Config import${preview ? ' preview' : ''}`, () =>

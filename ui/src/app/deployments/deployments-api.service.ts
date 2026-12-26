@@ -30,15 +30,15 @@ export class DeploymentsApiService {
     return this.get<DeployProgress>(`deployments/${encodeURIComponent(id)}/progress`);
   }
 
-  scan(): Promise<ScanResult | null> {
-    return this.get<ScanResult | null>('deployments/scan');
+  scan(git = false): Promise<ScanResult | null> {
+    return this.get<ScanResult | null>(git ? 'deployments/scan/git' : 'deployments/scan');
   }
 
-  startScan(): Promise<JobRecord> {
-    return this.post<JobRecord>('deployments/scan', {});
+  startScan(gitRef?: string): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/scan', gitRef === undefined ? {} : { from: 'git', ref: gitRef });
   }
 
-  create(req: { ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
+  create(req: { gitRef?: string; replaceSecrets?: boolean; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
     return this.post<JobRecord>('deployments', req);
   }
 
@@ -54,8 +54,8 @@ export class DeploymentsApiService {
     return this.post('deployments/overlaps', { keys, stage: stage ?? '' });
   }
 
-  dependencies(keys: string[]): Promise<DependencyResult> {
-    return this.post<DependencyResult>('deployments/dependencies', { keys });
+  dependencies(keys: string[], git = false): Promise<DependencyResult> {
+    return this.post<DependencyResult>('deployments/dependencies', { keys, from: git ? 'git' : 'sandbox' });
   }
 
   drift(): Promise<DriftStage[]> {

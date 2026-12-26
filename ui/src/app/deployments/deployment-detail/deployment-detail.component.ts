@@ -27,7 +27,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   ] as const;
   readonly tab = signal<'plan' | 'changes' | 'people' | 'evidence'>('plan');
   readonly plural = plural;
-  readonly source = computed(() => this.frame.caps()?.tenants.source ?? 'the sandbox');
+  readonly source = computed(() => (this.data()?.plan.git ? 'Git' : this.frame.caps()?.tenants.source ?? 'the sandbox'));
   readonly viewOnly = computed(() => !!this.frame.caps()?.viewOnly);
 
   /** Left and right arrow keys move between the tabs, as a screen reader's user expects. */
@@ -327,6 +327,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const keys = [...new Set([...d.plan.adds, ...Object.keys(d.plan.modifies)])];
     await this.router.navigate(['/deployment-new'], { state: { replan: {
       replace: this.id, keys, ticket: d.plan.ticket, title: d.plan.title ?? '', canaries: d.plan.requestedTestIdentities ?? [], checks: d.plan.checks,
+      git: d.plan.git ? d.plan.git.ref : undefined, replaceSecrets: d.plan.replaceSecrets,
     } } });
   }
 

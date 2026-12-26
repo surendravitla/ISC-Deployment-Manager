@@ -4,6 +4,7 @@
  * deletions. Every feature that hasn't been run on a real tenant starts switched off.
  */
 
+import { checkFolder, checkRef } from './gitsource';
 import { loadRules } from './platform';
 
 /** A switchable feature. `tried` comes from the rules file (featureList): true only once run on a real tenant. */
@@ -31,6 +32,8 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'deletes', label: 'Delete in the target', detail: 'Planned deletes of transforms, connector rules, workflows, forms, notification templates and password instructions.', tried: false },
   { id: 'tenant_values', label: 'Values per tenant', detail: 'Placeholders with a value for each tenant, filled in on deploy and kept in Git exports.', tried: false },
   { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.', tried: false },
+  { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.', tried: false },
+  { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.', tried: false },
   { id: 'owner_choice', label: 'Choose owners in the target', detail: "When a sandbox owner isn't in the target, pick a person there (or a stand-in) on the plan; admins can remember the choice per tenant.", tried: false },
   { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.', tried: false },
   { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.', tried: false },
@@ -58,6 +61,9 @@ export interface GitSettings {
   push: boolean;
   branch: string;
   pull_request: boolean;
+  /** Deploy from Git, and pushes to the repository in Connections: the branch offered first, and where the files are in it. */
+  read_branch: string;
+  subfolder: string;
 }
 
 export interface Extras {
@@ -80,7 +86,7 @@ export const DEFAULT_EXTRAS: Extras = {
   tenant_values: [],
   never_deploy: [],
   secret_env: [],
-  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true },
+  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config' },
   network_address: '',
   owner_match: 'name',
   connector_file_approval: true,
@@ -130,7 +136,10 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     push: g.push === true,
     branch: String(g.branch ?? DEFAULT_EXTRAS.git.branch).trim() || DEFAULT_EXTRAS.git.branch,
     pull_request: g.pull_request !== false,
+    read_branch: String(g.read_branch ?? 'main').trim() || 'main',
+    subfolder: String(g.subfolder ?? 'config').trim().replace(/^\/+|\/+$/g, ''),
   };
+  try { checkRef(git.read_branch); checkFolder(git.subfolder); } catch (e) { problems.push(`Git: ${(e as Error).message}`); }
   if (/^(main|master|trunk|develop)$/i.test(git.branch)) problems.push('Git: the export branch must be a new branch, not the default one.');
 
   const network_address = String(r.network_address ?? '').trim();

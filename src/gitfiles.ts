@@ -1,0 +1,271 @@
+/**
+ * One object as a file in Git, and back. The file holds what SailPoint exports, plus what an export leaves out and a
+ * deploy needs later, so a deployment can be made from the files alone:
+ *
+ * - `id`: the object's id in the tenant it was exported from. Never sent as the target's id.
+ * - `references`: names for the ids the object holds as plain text (a workflow's form, a role's approval group), since
+ *   an id means nothing in another tenant.
+ * - `api`: for a source, the copy SailPoint's API returns, which holds fields the export leaves out. To change a
+ *   source, change `object`: it is laid over this copy.
+ *
+ * A secret is never written. In its place stands ${secret:NAME}, and the deploy reads NAME from the environment
+ * variable ISCDM_SECRET_NAME. Only variables with that prefix can be read, so a file in the repository can't ask for
+ * the app's own credentials.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { EXPORT_REF_TYPES } from './analysis';
+import { IscError } from './client';
+import { AppliedSubstitution } from './governance';
+import { TenantValue } from './extras';
+import { Path, VOLATILE, declaredSecretNames, deleteAt, getAt, looksSecret, pathText, secretPaths, setAt } from './secrets';
+import { ExportDoc, SpItem, isRunState, keyOf } from './spconfig';
+import { rewrite, valueFor } from './tenantvalues';
+
+export const SECRET_PREFIX = 'ISCDM_SECRET_';
+const MASK = '********';
+const TOKEN = /^\$\{secret:([A-Z][A-Z0-9_]{0,99})\}$/;
+const ANY_TOKEN = /\$\{secret:/;
+const PLACEHOLDER = /^%%([A-Z][A-Z0-9_]*)%%$/;
+const ID_TEXT = /[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+export interface Reference { id: string; type: string; name: string }
+
+/** Where a bundle's files came from. Part of the bundle, so an approval covers one commit. */
+export interface GitOrigin { repository: string; ref: string; commit: string; folder: string }
+
+/** What an object read from Git carries besides the export's own fields. */
+export interface GitItem extends SpItem {
+  references?: Reference[];
+  /** A source as SailPoint's API returned it, secrets masked. */
+  api?: Record<string, any>;
+  /** Secret field (path in the object) to the name of the variable that holds it. */
+  secretVars?: Record<string, string>;
+}
+
+export const isRefType = (t: unknown): t is string => typeof t === 'string' && (!!EXPORT_REF_TYPES[t] || ['IDENTITY', 'ENTITLEMENT', 'CLUSTER'].includes(t));
+
+const plainId = (id: string) => id.replace(/-/g, '').toLowerCase();
+
+/** The names of the ids in a tenant's configuration: its objects, and everything they point to by id and name. */
+export function idIndex(objects: SpItem[], more: Reference[] = []): Map<string, Reference> {
+  const out = new Map<string, Reference>();
+  const add = (r: Reference) => { if (r.id && r.name && !out.has(plainId(r.id))) out.set(plainId(r.id), r); };
+  for (const o of objects) if (isRefType(o.self?.type) && o.self?.id && o.self.name) add({ id: String(o.self.id), type: o.self.type, name: String(o.self.name) });
+  more.forEach(add);
+  const walk = (n: any): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!n || typeof n !== 'object') return;
+    if (isRefType(n.type) && typeof n.id === 'string' && typeof n.name === 'string') add({ id: n.id, type: n.type, name: n.name });
+    Object.values(n).forEach(walk);
+  };
+  objects.forEach((o) => walk(o.object));
+  return out;
+}
+
+/**
+ * Leaves out what a tenant changes by itself: ids, dates and status of the object and of what it points to, and a
+ * source's aggregation bookmarks. An id anywhere else is part of the configuration (a form's fields have them) and stays.
+ */
+export function withoutVolatile(v: unknown): unknown {
+  const walk = (n: any, top: boolean): unknown => {
+    if (Array.isArray(n)) return n.map((x) => walk(x, false));
+    if (!n || typeof n !== 'object') return n;
+    const ref = isRefType(n.type) && typeof n.name === 'string';
+    return Object.fromEntries(Object.entries(n)
+      .filter(([k]) => !isRunState(k) && !(top && VOLATILE.has(k)) && !(ref && k === 'id'))
+      .map(([k, x]) => [k, walk(x, top && k === 'connectorAttributes')]));
+  };
+  return walk(v, true);
+}
+
+const varName = (name: string, p: Path): string => {
+  const parts = [name, ...p.filter((k) => k !== 'connectorAttributes')].map((x) => String(x).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+  const n = parts.filter(Boolean).join('_').slice(0, 100).replace(/_+$/, '');
+  return /^[A-Z]/.test(n) ? n : `S_${n}`.slice(0, 100);
+};
+
+/** The types a deploy can hand a secret to. A new secret in a workflow step is entered in SailPoint. */
+const TAKES_SECRETS = new Set(['SOURCE', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION']);
+
+/** Puts a token where every secret is (masked, or a field the object names as secret). */
+export function tokenize(obj: unknown, type: string, name: string, extraNames: Set<string>): unknown {
+  if (!TAKES_SECRETS.has(type)) return obj;
+  const copy = structuredClone(obj);
+  for (const p of secretPaths(copy, new Set([...declaredSecretNames(copy), ...extraNames]))) {
+    const v = getAt(copy, p);
+    if (typeof v === 'string' && !TOKEN.test(v) && !PLACEHOLDER.test(v)) setAt(copy, p, `\${secret:${varName(name, p)}}`);
+  }
+  return copy;
+}
+
+export const isSecretToken = (v: unknown): boolean => typeof v === 'string' && TOKEN.test(v);
+
+/** The ids an object holds as plain text, with the names they have in the tenant. */
+export function referencesIn(parts: unknown[], own: string, index: Map<string, Reference>): Reference[] {
+  const out = new Map<string, Reference>();
+  const look = (id: string) => {
+    const r = index.get(plainId(id));
+    if (r && plainId(id) !== plainId(own)) out.set(plainId(id), r);
+  };
+  const walk = (n: unknown): void => {
+    if (typeof n === 'string') { look(n); for (const m of n.matchAll(ID_TEXT)) look(m[0]); }
+    else if (n && typeof n === 'object') Object.values(n).forEach(walk);
+  };
+  walk(parts);
+  return [...out.values()].sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+}
+
+// -------------------------------------------------------------------------------------------- reading
+
+/** An id for an object written by hand, the same each time. */
+function madeUpId(key: string): string {
+  const h = createHash('sha256').update(key.toLowerCase()).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+const MAY_BE_SECRET = /pass|secret|token|key|credential|authorization/i;
+
+/** Takes the tokens out of an object: a mask in their place, and which variable each one is read from. */
+function readTokens(obj: any, names: Set<string>, where: string, vars: Record<string, string>): void {
+  const declared = new Set([...names].map((n) => n.split('.').pop()!));
+  const walk = (n: any, p: Path): void => {
+    if (typeof n === 'string') {
+      const m = TOKEN.exec(n);
+      if (!m) {
+        if (ANY_TOKEN.test(n)) throw new IscError(`${where}: ${pathText(p)} holds a secret token inside other text. A token must be the whole value, as \${secret:NAME} with capitals, digits and underscores.`);
+        return;
+      }
+      const leaf = String([...p].reverse().find((k) => typeof k === 'string') ?? '');
+      if (!declared.has(leaf) && !MAY_BE_SECRET.test(leaf)) throw new IscError(`${where}: ${pathText(p)} is not a secret field, so a secret can't be put there.`);
+      vars[pathText(p)] = m[1];
+      setAt(obj, p, MASK);
+    } else if (Array.isArray(n)) n.forEach((x, i) => walk(x, [...p, i]));
+    else if (n && typeof n === 'object') for (const [k, x] of Object.entries(n)) walk(x, [...p, k]);
+  };
+  walk(obj, []);
+}
+
+const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+
+/** One file back into an object. `where` names the file in messages. */
+export function fromFile(text: string, where: string, extraNames: Set<string> = new Set()): GitItem {
+  let f: any;
+  try { f = JSON.parse(text); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
+  if (!f || typeof f !== 'object' || !/^[A-Z][A-Z_]{1,60}$/.test(String(f.type ?? '')) || typeof f.name !== 'string' || !f.name.trim() || !f.object || typeof f.object !== 'object' || Array.isArray(f.object)) {
+    throw new IscError(`${where} needs "type", "name" and "object".`);
+  }
+  const key = `${f.type}::${f.name}`;
+  const id = typeof f.id === 'string' && f.id ? f.id : madeUpId(key);
+  const references: Reference[] = (Array.isArray(f.references) ? f.references : [])
+    .filter((r: any) => typeof r?.id === 'string' && r.id && typeof r?.type === 'string' && typeof r?.name === 'string')
+    .map((r: any) => ({ id: r.id, type: r.type, name: r.name }));
+  const object = structuredClone(f.object);
+  let api = f.api && typeof f.api === 'object' ? structuredClone(f.api) : undefined;
+  const vars: Record<string, string> = {};
+  if (!TAKES_SECRETS.has(f.type) && ANY_TOKEN.test(JSON.stringify([object, api]))) throw new IscError(`${where} holds a secret token. Only sources, service desk integrations and event trigger subscriptions can be given a secret by a deploy; for a workflow, enter it in SailPoint.`);
+  const names = new Set([...extraNames, ...declaredSecretNames(object), ...declaredSecretNames(api)]);
+  if (api) readTokens(api, names, where, vars);
+  const typed: Record<string, string> = {};
+  readTokens(object, names, where, typed);
+  if (f.type === 'SOURCE') {
+    // Exports hold no secrets, so a token written into `object` belongs to the API's copy; there it wins.
+    if (!api && Object.keys(typed).length) api = structuredClone(object);
+    for (const p of Object.keys(typed)) {
+      deleteAt(object, toPath(p));
+      setAt(api, toPath(p), MASK);
+    }
+  }
+  Object.assign(vars, typed);
+  // Every reference gets an id, as SailPoint's import expects; it resolves them by name.
+  const walk = (n: any): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!n || typeof n !== 'object') return;
+    if (isRefType(n.type) && typeof n.name === 'string' && n.name && n.id === undefined && n !== object) {
+      n.id = references.find((r) => r.type === n.type && r.name === n.name)?.id ?? madeUpId(`${n.type}::${n.name}`);
+    }
+    Object.values(n).forEach(walk);
+  };
+  walk(object);
+  object.id ??= id;
+  object.name ??= f.name;
+  return {
+    version: 1, self: { type: f.type, id, name: f.name }, object,
+    ...(f.jwsHeader ? { jwsHeader: f.jwsHeader } : {}), ...(f.jwsSignature ? { jwsSignature: f.jwsSignature } : {}),
+    ...(references.length ? { references } : {}), ...(api ? { api } : {}), ...(Object.keys(vars).length ? { secretVars: vars } : {}),
+  };
+}
+
+const MAX_FILES = 20_000;
+const MAX_BYTES = 20 * 1024 * 1024;
+
+/** Every object file under a folder (one folder per type), as one bundle. */
+export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc {
+  if (!existsSync(folder) || !lstatSync(folder).isDirectory()) throw new IscError('There is no such folder in the repository at that commit.');
+  const objects: GitItem[] = [];
+  const from = new Map<string, string>();
+  for (const dir of readdirSync(folder).sort()) {
+    if (dir.startsWith('.') || !lstatSync(join(folder, dir)).isDirectory()) continue;
+    for (const name of readdirSync(join(folder, dir)).sort()) {
+      if (!name.toLowerCase().endsWith('.json')) continue;
+      const rel = `${dir}/${name}`;
+      const st = lstatSync(join(folder, dir, name));
+      if (!st.isFile()) throw new IscError(`${rel} isn't an ordinary file.`);
+      if (st.size > MAX_BYTES) throw new IscError(`${rel} is larger than 20 MB.`);
+      if (objects.length >= MAX_FILES) throw new IscError(`The folder holds more than ${MAX_FILES} files.`);
+      const it = fromFile(readFileSync(join(folder, dir, name), 'utf8'), rel, extraNames);
+      const other = from.get(keyOf(it).toLowerCase());
+      if (other) throw new IscError(`${rel} and ${other} hold the same object, ${keyOf(it)}. Keep one of them.`);
+      from.set(keyOf(it).toLowerCase(), rel);
+      objects.push(it);
+    }
+  }
+  if (!objects.length) throw new IscError('There are no object files in that folder. Each is <type>/<name>.json, as Export to Git writes them.');
+  return { version: 1, objects } as unknown as ExportDoc;
+}
+
+export const originOf = (b: ExportDoc | null | undefined): GitOrigin | null => ((b as any)?.git as GitOrigin | undefined) ?? null;
+
+/** Fills the %%NAME%% placeholders of a bundle read from Git with the target's values. */
+export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], target: string[]): { bundle: ExportDoc; applied: AppliedSubstitution[]; missing: string[] } {
+  const applied: AppliedSubstitution[] = [];
+  const missing = new Set<string>();
+  const objects = bundle.objects.map((it) => {
+    const key = keyOf(it);
+    const fill = (s: string, p: Path): string | undefined => {
+      const name = PLACEHOLDER.exec(s)?.[1];
+      if (!name) return undefined;
+      const v = values.find((x) => x.name === name);
+      const to = v ? valueFor(v, target) : undefined;
+      if (to === undefined) {
+        missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${target[target.length - 1]}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v ? '' : ', and switch on "Values per tenant" under Features'}.`);
+        return undefined;
+      }
+      applied.push({ key, path: pathText(p), from: s, to, value: name });
+      return to;
+    };
+    const g = it as GitItem;
+    const object = rewrite(it.object, fill) as Record<string, any>;
+    const seen = applied.length;
+    const api = g.api ? rewrite(g.api, fill) as Record<string, any> : undefined;
+    applied.length = seen; // the API's copy holds the same values again
+    return { ...it, object, ...(api ? { api } : {}) } as SpItem;
+  });
+  return { bundle: { ...bundle, objects }, applied, missing: [...missing] };
+}
+
+/** The environment variables that supply an object's secrets, by field. */
+export function secretEnvOf(it: SpItem): Record<string, string> {
+  return Object.fromEntries(Object.entries((it as GitItem).secretVars ?? {}).map(([p, n]) => [p, `${SECRET_PREFIX}${n}`]));
+}
+
+/** What SailPoint is sent: the export's own fields only. */
+export function plainItem(it: SpItem): SpItem {
+  const { references, api, secretVars, ...rest } = it as GitItem;
+  void references; void api; void secretVars;
+  return rest;
+}
+
+/** A value that must not reach a file: looks like a secret, and isn't a token or an empty field. */
+export const mustBlank = (key: string, v: string): boolean => !TOKEN.test(v) && looksSecret(key, v);
