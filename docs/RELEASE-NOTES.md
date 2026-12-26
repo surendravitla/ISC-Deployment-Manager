@@ -56,7 +56,7 @@ run on a real tenant or a real service. Each is switched off until an admin swit
 |---|---|
 | Object types deployed | Identity attributes and SoD policies have been planned on a real tenant but deployed only against simulated tenants (roles, identity profiles, governance groups and lifecycle states have now been deployed and rolled back on one). Cloud rules are found and reported, never installed |
 | Object types | Password instructions (needs custom instructions switched on in both tenants); workflow parameters on deploy (needs a stored parameter of the same name in both tenants); machine identity classification; sign-in provider and network settings |
-| Access to the app | "Who can open Deployments" with a second, unlisted person (tried with one sign-in); the newer-release notice |
+| Access to the app | The newer-release notice |
 | Services | ServiceNow change tickets, evidence to Amazon S3 |
 | Teams | Several computers sharing one data folder; roles from real governance groups with different people |
 | Installing | The Windows desktop app on a fresh computer and its upgrade with data (the team server has been installed and upgraded on a new server); the `iscdm://` link |

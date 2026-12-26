@@ -68,7 +68,7 @@ Configuration Hub approvals when they are switched on.
 | Notifications: Slack, email | Tested | |
 | Notifications: webhook | Untested | |
 | Evidence to Amazon S3 | Untested | |
-| Read-only mode, who can open Deployments, warning for settings edited outside the app, activity checksum chain | Tested | Who can open: with one sign-in |
+| Read-only mode, who can open Deployments, warning for settings edited outside the app, activity checksum chain | Tested | |
 | Approval by a second person, owners chosen in the target | Tested | |
 | Presets, demo data in the app, evidence as a zip, problem report | Tested | |
 | Settings lock in the tenant, Getting started panel on a new install | Tested | |

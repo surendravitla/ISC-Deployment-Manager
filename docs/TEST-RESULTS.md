@@ -141,6 +141,7 @@ acme-sb, target a second tenant (acme-partner). Every object written was a test 
 | S23 | Second sign-in button (user name and password) | Pass with an open tenant session | First-time use in a new browser still to confirm |
 | S24 | Email on each step | Pass | Received, with a link that opens the deployment |
 | S25 | 100 access profiles on 200 entitlements, and 50 roles that use them, in one deployment | Pass | Planned in about a minute with nothing blocked, deployed in dependency order and verified in 57 seconds. The entitlements have to exist in the target first (loaded there by an aggregation) |
+| S26 | Who can open Deployments, with a second person | Pass | With one person listed, a second signed-in person was told they don't have access and whom to ask |
 
 ## Still to run
 
