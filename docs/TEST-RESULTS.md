@@ -140,6 +140,7 @@ acme-sb, target a second tenant (acme-partner). Every object written was a test 
 | S22 | Server restart | Pass | Both containers came back by themselves with all data |
 | S23 | Second sign-in button (user name and password) | Pass with an open tenant session | First-time use in a new browser still to confirm |
 | S24 | Email on each step | Pass | Received, with a link that opens the deployment |
+| S25 | Access profiles and roles on 200 entitlements | Not run | The entitlement file loaded in the target but produced nothing in the sandbox's hand-made test source, so there was nothing to build access profiles on |
 
 ## Still to run
 
