@@ -1,0 +1,210 @@
+/** Every feature that deploys a kind of object: off it blocks the plan, on it is planned, deployed, verified and rolled back. */
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { setDeployInputs } from '../src/coverage';
+import { FEATURES } from '../src/extras';
+import { FakeTenant, item } from '../src/testing/fakeTenant';
+import { main } from '../src/cli';
+import { Env, setup } from './helpers';
+
+let said: string[] = [];
+const cli = (...a: string[]) => { said = []; return main(a, (t) => said.push(t), (t) => said.push(t)); };
+
+let env: Env;
+beforeEach(async () => { env = await setup(); });
+afterEach(async () => { await env.stop(); });
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+const x = (t: FakeTenant) => (t as any).ext;
+
+interface Case {
+  feature: string; key: string; name: string;
+  /** Puts it in the sandbox (and in the target, when it is changed rather than added). */
+  prepare: () => void;
+  /** What the target holds that this case is about. */
+  read: () => unknown;
+  inputs?: object;
+  highRisk?: boolean;
+  /** A setting the plan needs besides the switch. */
+  more?: object;
+  /** What a rollback leaves when it can't take an addition away. */
+  stays?: boolean;
+}
+const single = (name: string, change: object) => ({ prepare: () => { Object.assign(x(env.sbx).singletons[name], change); }, read: () => x(env.prd).singletons[name] });
+const pair = (type: string, name: string, sbx: any, prd: any) => ({
+  prepare: () => { env.sbx.add(item(type, name, sbx, 'SBX-1')); if (prd) env.prd.add(item(type, name, prd, 'PRD-1')); },
+  read: () => { const o = env.prd.objects[`${type}::${name}`]?.object; if (!o) return null; const c: any = { ...o }; delete c.id; return c; },
+});
+const detail = (where: 'attrSync' | 'ncd' | 'machineClassification', sbx: object, prd: object) => ({
+  prepare: () => { x(env.sbx)[where]['SBX-HR'] = sbx; x(env.prd)[where]['PRD-HR'] = prd; },
+  read: () => { const c: any = { ...x(env.prd)[where]['PRD-HR'] }; delete c.source; return c; },
+});
+
+const template = (subject: string) => ({ key: 'access_request', medium: 'EMAIL', locale: 'en', name: 'Access request', subject, body: 'Hello' });
+const CASES: Case[] = [
+  { feature: 'org_settings', name: 'session settings', key: 'ORG_CONFIG::Session', ...single('session-config', { maxIdleTime: 30 }) },
+  { feature: 'org_settings', name: 'lockout settings', key: 'ORG_CONFIG::Lockout', ...single('lockout-config', { maximumAttempts: 9 }) },
+  { feature: 'org_settings', name: 'password settings', key: 'ORG_CONFIG::Password settings', ...single('password-org-config', { digitTokenLength: 8 }) },
+  { feature: 'org_settings', name: 'public identities', key: 'ORG_CONFIG::Public identities', ...single('public-identities-config', { attributes: [{ key: 'department', name: 'Department' }] }) },
+  { feature: 'org_sign_in', name: 'sign-in provider', key: 'ORG_CONFIG::Sign-in provider', ...single('service-provider-config', { enabled: true }), inputs: { signInAck: 'acme' }, highRisk: true },
+  { feature: 'org_network', name: 'network allow list', key: 'ORG_CONFIG::Network', ...single('network-config', { range: ['203.0.113.0/24'], whitelisted: true }), inputs: { confirmAddress: true }, highRisk: true, more: { network_address: '203.0.113.7' } },
+  { feature: 'access_request_settings', name: 'access request settings', key: 'ACCESS_REQUEST_CONFIG::Access request settings', ...single('access-request-config', { autoApprovalEnabled: true }) },
+  { feature: 'branding', name: 'branding, changed', key: 'BRANDING_CONFIG::Acme', ...pair('BRANDING_CONFIG', 'Acme', { name: 'Acme', productName: 'Acme One', navigationColor: '011E64' }, { name: 'Acme', productName: 'Acme Access', navigationColor: '222222' }) },
+  { feature: 'notification_templates', name: 'notification template, changed', key: 'NOTIFICATION_TEMPLATE::access_request (EMAIL, en)', ...pair('NOTIFICATION_TEMPLATE', 'access_request (EMAIL, en)', template('New'), template('Old')) },
+  { feature: 'notification_templates', name: 'notification template, new', key: 'NOTIFICATION_TEMPLATE::access_request (EMAIL, en)', ...pair('NOTIFICATION_TEMPLATE', 'access_request (EMAIL, en)', template('New'), null) },
+  { feature: 'password_policies', name: 'password policy, changed', key: 'PASSWORD_POLICY::Acme Policy', ...pair('PASSWORD_POLICY', 'Acme Policy', { name: 'Acme Policy', minLength: 14 }, { name: 'Acme Policy', minLength: 8 }) },
+  { feature: 'password_policies', name: 'password policy, new', key: 'PASSWORD_POLICY::Acme Policy', ...pair('PASSWORD_POLICY', 'Acme Policy', { name: 'Acme Policy', minLength: 14 }, null) },
+  { feature: 'source_details', name: 'attribute sync', key: 'SOURCE_ATTR_SYNC::HR', ...detail('attrSync', { attributes: [{ name: 'email', displayName: 'Email', enabled: true, target: 'mail' }] }, { attributes: [{ name: 'email', displayName: 'Email', enabled: false, target: 'mail' }] }) },
+  { feature: 'source_details', name: 'native change detection', key: 'SOURCE_NCD::HR', ...detail('ncd', { enabled: true, operations: ['ACCOUNT_CREATED'] }, { enabled: false, operations: [] }) },
+  { feature: 'source_details', name: 'schedule, changed', key: 'SOURCE_SCHEDULE::HR / ACCOUNT_AGGREGATION',
+    prepare: () => { x(env.sbx).schedules['SBX-HR'] = [{ type: 'ACCOUNT_AGGREGATION', cronExpression: '0 0 2 * * ?' }]; x(env.prd).schedules['PRD-HR'] = [{ type: 'ACCOUNT_AGGREGATION', cronExpression: '0 0 5 * * ?' }]; },
+    read: () => structuredClone(x(env.prd).schedules['PRD-HR']) },
+  { feature: 'source_details', name: 'schedule, new', key: 'SOURCE_SCHEDULE::HR / ACCOUNT_AGGREGATION',
+    prepare: () => { x(env.sbx).schedules['SBX-HR'] = [{ type: 'ACCOUNT_AGGREGATION', cronExpression: '0 0 2 * * ?' }]; },
+    read: () => structuredClone(x(env.prd).schedules['PRD-HR'] ?? []) },
+  { feature: 'machine_classification', name: 'machine classification', key: 'MACHINE_CLASSIFICATION::HR', ...detail('machineClassification', { enabled: true, classificationMethod: 'SOURCE' }, { enabled: false, classificationMethod: 'SOURCE' }) },
+];
+
+const policyOf = (c: Case, on: boolean) => ({ checks: { verify_wait_seconds: 0 }, extras: { features: { [c.feature]: on }, ...(c.more ?? {}) } });
+async function plan(c: Case, ticket: string, on: boolean): Promise<number> {
+  writeFileSync('policy.json', JSON.stringify(policyOf(c, on)));
+  process.env.ISCDM_POLICY = 'policy.json';
+  return cli('plan', '--bundle', 'bundle.json', '--run', `runs/${ticket}`, '--ticket', ticket, '--author', 'test-author', '--canaries', 'canaries.txt');
+}
+
+for (const c of CASES) {
+  test(`${c.feature}, ${c.name}: off, on, deploy, verify, roll back`, async () => {
+    try {
+      c.prepare();
+      writeFileSync('policy.json', JSON.stringify(policyOf(c, true)));
+      process.env.ISCDM_POLICY = 'policy.json';
+      writeFileSync('select.txt', `${c.key}\n`);
+      assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+      assert.equal(json('bundle.json').objects.length, 1);
+      const before = structuredClone(c.read());
+
+      assert.equal(await plan(c, 'OFF', false), 1);
+      const off = json('runs/OFF/plan.json');
+      const label = FEATURES.find((f) => f.id === c.feature)!.label;
+      assert.ok(off.blockers.some((b: string) => b.includes(c.key) && b.includes(label)), off.blockers.join(' | '));
+      assert.equal(await cli('approve', '--run', 'runs/OFF', '--approver', 'test-approver').then((n) => n || cli('apply', '--run', 'runs/OFF', '--actor', 'test-deployer')), 1);
+      assert.deepEqual(c.read(), before, 'nothing is written while it is off');
+
+      assert.equal(await plan(c, 'ON', true), 0, json('runs/ON/plan.json').blockers.join(' | '));
+      const p = json('runs/ON/plan.json');
+      assert.deepEqual([...p.adds, ...Object.keys(p.modifies)], [c.key]);
+      if (c.highRisk) assert.equal(p.risk.level, 'high');
+      assert.equal(await cli('approve', '--run', 'runs/ON', '--approver', 'test-approver'), 0);
+      if (c.inputs) {
+        assert.equal(await cli('apply', '--run', 'runs/ON', '--actor', 'test-deployer'), 1, 'needs the confirmation');
+        assert.deepEqual(c.read(), before);
+        setDeployInputs('ON', c.inputs as any);
+      }
+      assert.equal(await cli('apply', '--run', 'runs/ON', '--actor', 'test-deployer'), 0, said.join(' | '));
+      assert.notDeepEqual(c.read(), before, 'it is written');
+      assert.equal(await cli('verify', '--run', 'runs/ON', '--actor', 'test-deployer'), 0, said.join(' | '));
+      // Planned again, there is nothing left to do.
+      await plan(c, 'AGAIN', true);
+      const again = json('runs/AGAIN/plan.json');
+      assert.deepEqual([...again.adds, ...Object.keys(again.modifies)], [], 'nothing left to deploy');
+
+      if (c.inputs) setDeployInputs('ON', c.inputs as any);
+      assert.equal(await cli('rollback', '--run', 'runs/ON', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0, said.join(' | '));
+      if (!c.stays) assert.deepEqual(c.read(), before, 'the rollback puts it back');
+    } finally { delete process.env.ISCDM_POLICY; }
+  });
+}
+
+test('fields that belong to a tenant stay the target\'s own, also deep inside a setting, and are no change on a plan', async () => {
+  const details = (who: string, bind: string) => [{ role: 'SAASIDPCONNECTOR', entityId: `https://${who}.acme.example`, cert: `${who}-cert`, loginUrlPost: 'x', binding: bind }, { role: 'SAASLOGIN', entityId: `sp-${who}`, alias: bind }];
+  Object.assign(x(env.sbx).singletons['service-provider-config'], { federationProtocolDetails: details('sandbox', 'new') });
+  Object.assign(x(env.prd).singletons['service-provider-config'], { federationProtocolDetails: details('target', 'old').reverse() });
+  Object.assign(x(env.sbx).singletons['access-request-config'], { approvalReminderAndEscalationConfig: { daysUntilEscalation: 5, fallbackApproverRef: { type: 'IDENTITY', id: 'SBX-U', name: 'Sandbox Person' } } });
+  Object.assign(x(env.prd).singletons['access-request-config'], { approvalReminderAndEscalationConfig: { daysUntilEscalation: 9, fallbackApproverRef: { type: 'IDENTITY', id: 'PRD-U', name: 'Target Person' } } });
+  const pol = JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { org_sign_in: true, access_request_settings: true } } });
+  writeFileSync('policy.json', pol);
+  process.env.ISCDM_POLICY = 'policy.json';
+  const run = async (t: string) => cli('plan', '--bundle', 'bundle.json', '--run', `runs/${t}`, '--ticket', t, '--author', 'test-author', '--canaries', 'canaries.txt');
+  try {
+    writeFileSync('select.txt', 'ORG_CONFIG::Sign-in provider\nACCESS_REQUEST_CONFIG::Access request settings\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await run('N1'), 0, json('runs/N1/plan.json').blockers.join(' | '));
+    const shown = JSON.stringify(json('runs/N1/plan.json').modifies);
+    assert.ok(!shown.includes('sandbox-cert') && !shown.includes('Sandbox Person'), shown);
+    assert.equal(await cli('approve', '--run', 'runs/N1', '--approver', 'test-approver'), 0);
+    setDeployInputs('N1', { signInAck: 'acme' } as any);
+    assert.equal(await cli('apply', '--run', 'runs/N1', '--actor', 'test-deployer'), 0, said.join(' | '));
+    const got = x(env.prd).singletons['service-provider-config'].federationProtocolDetails;
+    const idp = got.find((d: any) => d.role === 'SAASIDPCONNECTOR');
+    assert.deepEqual([idp.entityId, idp.cert, idp.binding], ['https://target.acme.example', 'target-cert', 'new']);
+    assert.equal(got.find((d: any) => d.role === 'SAASLOGIN').entityId, 'sp-target');
+    const esc = x(env.prd).singletons['access-request-config'].approvalReminderAndEscalationConfig;
+    assert.deepEqual([esc.daysUntilEscalation, esc.fallbackApproverRef.name], [5, 'Target Person']);
+    assert.equal(await cli('verify', '--run', 'runs/N1', '--actor', 'test-deployer'), 0, said.join(' | '));
+    await run('N2');
+    assert.deepEqual(json('runs/N2/plan.json').modifies, {});
+  } finally { delete process.env.ISCDM_POLICY; }
+});
+
+const features = (f: object, more: object = {}) => { writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: f, ...more } })); process.env.ISCDM_POLICY = 'policy.json'; };
+async function planned(ticket: string, keys: string[]): Promise<{ code: number; p: any }> {
+  writeFileSync('select.txt', keys.join('\n') + '\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  const code = await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${ticket}`, '--ticket', ticket, '--author', 'test-author');
+  return { code, p: json(`runs/${ticket}/plan.json`) };
+}
+
+test('owner_alias and entitlement_values: people and entitlements with another name in the target', async () => {
+  const { sbx, prd } = env;
+  sbx.add(item('SOURCE', 'AD', {}, 'SBX-AD'));
+  sbx.addIdentity('SBX-P', 'Pat Lee (test)', 'Employees', {}); sbx.aliases['SBX-P'] = 'plee';
+  prd.addIdentity('PRD-P', 'Patricia Lee', 'Employees', {}); prd.aliases['PRD-P'] = 'plee';
+  sbx.entitlements.push({ id: 'SBX-E', name: 'Readers', source: 'AD', attribute: 'memberOf', value: 'CN=Readers' });
+  prd.entitlements.push({ id: 'PRD-E', name: 'Reader group', source: 'AD', attribute: 'memberOf', value: 'CN=Readers' }, { id: 'PRD-X', name: 'Readers', source: 'AD', attribute: 'memberOf', value: 'CN=Other' });
+  sbx.add(item('ACCESS_PROFILE', 'Acme Read', { description: 'a', enabled: true, requestable: true, owner: { type: 'IDENTITY', id: 'SBX-P', name: 'Pat Lee (test)' },
+    source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' }, entitlements: [{ type: 'ENTITLEMENT', id: 'SBX-E', name: 'Readers' }] }));
+  try {
+    features({});
+    const off = await planned('A1', ['ACCESS_PROFILE::Acme Read']);
+    assert.equal(off.code, 1);
+    assert.match(off.p.blockers.join(' '), /Pat Lee \(test\)/);
+
+    features({ owner_alias: true, entitlement_values: true });
+    const on = await planned('A2', ['ACCESS_PROFILE::Acme Read']);
+    assert.equal(on.code, 0, on.p.blockers.join(' | '));
+    assert.deepEqual(on.p.substitutions.map((s: any) => [s.path, s.from, s.to, s.value]).sort(), [
+      ['entitlements[0]', 'Readers', 'Reader group', 'Matched by source, attribute and value'], ['owner', 'Pat Lee (test)', 'Patricia Lee', 'Matched by alias']]);
+    assert.equal(await cli('approve', '--run', 'runs/A2', '--approver', 'test-approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/A2', '--actor', 'test-deployer'), 0, said.join(' | '));
+    const made = prd.objects['ACCESS_PROFILE::Acme Read'].object!;
+    assert.deepEqual([made.owner.id, made.entitlements[0].id], ['PRD-P', 'PRD-E']);
+    const again = await planned('A3', ['ACCESS_PROFILE::Acme Read']);
+    assert.deepEqual([...again.p.adds, ...Object.keys(again.p.modifies)], []);
+
+    // Two people with the same alias: never guessed.
+    prd.addIdentity('PRD-P2', 'P. Lee', 'Employees', {}); prd.aliases['PRD-P2'] = 'plee';
+    delete prd.objects['ACCESS_PROFILE::Acme Read'];
+    const two = await planned('A4', ['ACCESS_PROFILE::Acme Read']);
+    assert.equal(two.code, 1);
+    assert.match(two.p.blockers.join(' '), /2 people in acme have the alias "plee"/);
+  } finally { delete process.env.ISCDM_POLICY; }
+});
+
+test('workflow_parameters: found by name in the target, and one that is missing blocks', async () => {
+  const wf = (id: string, body: string) => ({ name: 'Acme Call', enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } },
+    definition: { start: 'Call', steps: { Call: { actionId: 'sp:http', attributes: { url: 'https://hooks.acme.example', body, auth: { paramID: id } } }, End: { type: 'success' } } } });
+  env.sbx.add(item('WORKFLOW', 'Acme Call', wf('sbx-param', 'new'), 'SBX-W')); env.prd.add(item('WORKFLOW', 'Acme Call', wf('prd-param', 'old'), 'PRD-W'));
+  x(env.sbx).parameters.push({ id: 'sbx-param', name: 'Hook key', type: 'SECRET' });
+  try {
+    features({ workflow_route: true, workflow_parameters: true });
+    const none = await planned('W1', ['WORKFLOW::Acme Call']);
+    assert.match(none.p.blockers.join(' '), /workflow parameter "Hook key", which isn't in acme/);
+    x(env.prd).parameters.push({ id: 'prd-param', name: 'Hook key', type: 'SECRET' });
+    const { code, p } = await planned('W2', ['WORKFLOW::Acme Call']);
+    assert.equal(code, 0, p.blockers.join(' | '));
+    assert.equal(await cli('approve', '--run', 'runs/W2', '--approver', 'test-approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/W2', '--actor', 'test-deployer'), 0, said.join(' | '));
+    const got = env.prd.objects['WORKFLOW::Acme Call'].object!.definition.steps.Call.attributes;
+    assert.deepEqual([got.auth.paramID, got.body], ['prd-param', 'new']);
+  } finally { delete process.env.ISCDM_POLICY; }
+});

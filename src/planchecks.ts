@@ -83,18 +83,18 @@ export function sharedNames(bundle: ExportDoc, targetExport: ExportDoc, target: 
   return out;
 }
 
-function ownersOf(bundle: ExportDoc): Map<string, string[]> {
+function ownersOf(bundle: ExportDoc, matched: Set<string>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const it of bundle.objects) {
     const o = it.object?.owner;
-    if (o?.type === 'IDENTITY' && o.name) out.set(String(o.name), [...(out.get(String(o.name)) ?? []), keyOf(it)]);
+    if (o?.type === 'IDENTITY' && o.name && !matched.has(String(o.id))) out.set(String(o.name), [...(out.get(String(o.name)) ?? []), keyOf(it)]);
   }
   return out;
 }
 
 const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null } = {}): Promise<PlanCheckResult> {
+export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null; matched?: string[] } = {}): Promise<PlanCheckResult> {
   const out: PlanCheckResult = { cautions: [], blockers: [], notes: [] };
   const tenant = target.tenantName;
   const sizeWarn = loadRules(o.dataDir).plan_checks?.workflow_size_warn_bytes ?? 1_500_000;
@@ -141,7 +141,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
 
   // Owners are looked up together, 40 names a search, instead of one search each.
   type Hit = { name?: string; inactive?: boolean; attributes?: Record<string, unknown> };
-  const owners = [...ownersOf(bundle)].slice(0, MAX_OWNER_LOOKUPS);
+  const owners = [...ownersOf(bundle, new Set(o.matched ?? []))].slice(0, MAX_OWNER_LOOKUPS);
   const found = new Map<string, Hit[]>();
   const failed = new Map<string, string>();
   const find = async (names: string[], limit: number) => (await target.request<Hit[]>('Find owner', 'POST', '/search/v1',

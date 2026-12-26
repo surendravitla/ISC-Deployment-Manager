@@ -140,18 +140,16 @@ test('a source update never adds an empty field the target lacks', async () => {
 });
 
 test('an entitlement matched by value says which value it looked for when there is no match', async () => {
-  const { Resolver, translate } = await import('../src/objectapi');
+  const { matchReferences } = await import('../src/matchrefs');
   const target = { objects: [{ version: 1, self: { type: 'SOURCE', id: 'q1', name: 'Acme AD' }, object: { name: 'Acme AD' } }] } as any;
   const answer = (data: unknown) => ({ data, status: 200, headers: {} });
   const sandbox = { tenantName: 'acme-sb', request: async () => answer({ id: 'e1', source: { name: 'Acme AD' }, attribute: 'memberOf', value: 'CN=Readers,DC=sb,DC=acme' }) } as any;
   const qa = { tenantName: 'acme-qa', request: async () => answer([]) } as any;
-  const r = new Resolver(qa, target, sandbox);
-  r.opts = { entitlementValues: true };
   const it = { version: 1, self: { type: 'ACCESS_PROFILE', id: 'a1', name: 'acme-test-access' },
     object: { name: 'acme-test-access', source: { type: 'SOURCE', id: 's1', name: 'Acme AD' }, entitlements: [{ type: 'ENTITLEMENT', id: 'e1', name: 'Readers' }] } } as any;
-  const { problems } = await translate(it, r, true);
+  const { problems } = await matchReferences({ version: 1, objects: [it] } as any, sandbox, qa, target, { alias: false, value: true });
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /no entitlement on "Acme AD" with memberOf = "CN=Readers,DC=sb,DC=acme"/);
+  assert.match(problems[0], /no entitlement on "Acme AD" in acme-qa with memberOf = "CN=Readers,DC=sb,DC=acme"/);
 });
 
 test('a new interactive workflow\'s trigger filter is pointed at the new workflow, not the sandbox one', async () => {

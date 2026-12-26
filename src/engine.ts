@@ -10,6 +10,7 @@
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
+import { asWritten } from './extratypes';
 import { secretNames, uploadedFiles } from './sourceroute';
 import { readText } from './text';
 import { readSealed, sealExisting, writeSealed } from './sealed';
@@ -1073,7 +1074,8 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     step(`Reading ${dst.tenantName}`);
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
-    const res = compare(normalize(owners.length ? applyOwners(sandbox, owners).bundle : sandbox), normalize(target));
+    const mine = owners.length ? applyOwners(sandbox, owners).bundle : sandbox;
+    const res = compare(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize(target));
     const many = new Map<string, number>();
     for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
     const inTarget = new Map<string, number>();
@@ -1488,7 +1490,7 @@ export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: 
   const dst = runTarget(o, run.load<Plan>('plan.json'));
   return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
     step(`Deploying the held-back objects to ${dst.tenantName}`);
-    const r = await deployHeldBackRun(run, dst, sourceOf(o, run), who.name, step);
+    const r = await deployHeldBackRun(run, dst, sourceOf(o, run), who.name, step, policyOf(o));
     run.save('report.html', render(run));
     return { deployed: r.deployed.length, stillHeld: r.stillHeld.length };
   }, undefined, dst.tenantName);

@@ -139,6 +139,8 @@ export interface AnalysisInput {
   sourcesBefore: SourceCheck[];
   previewedProfiles: string[];
   options?: AnalysisOptions;
+  /** Ids planning already matched in the target. */
+  matched?: string[];
 }
 
 /** Who newly gets which access, as a search query (for tenant-wide SoD estimates). */
@@ -314,6 +316,8 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
   const newSources = new Set(inp.adds.filter((k) => typeOf(k) === 'SOURCE').map(nameOf));
   const refs: Ref[] = [];
   for (const it of inp.bundle.objects) if (touched.has(keyOf(it))) collectRefs(keyOf(it), it.object ?? {}, '', refs);
+  const matched = new Set(inp.matched ?? []);
+  for (let i = refs.length - 1; i >= 0; i--) if (refs[i].id && matched.has(refs[i].id!)) refs.splice(i, 1);
 
   const stats = { checked: 0, missing: 0, idOnly: 0, ambiguous: 0 };
   // Owners and entitlements are looked up in production together, a few searches for all of them.

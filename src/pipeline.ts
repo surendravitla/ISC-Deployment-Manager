@@ -17,8 +17,9 @@ import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, c
 import { Run, canonicalHash, now } from './run';
 import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
-import { EXTRA_TYPES } from './extratypes';
+import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
+import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
 import { SecretLost, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
 import { secretPaths } from './secrets';
@@ -248,7 +249,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     ? applyTenantValues(sub0.bundle, o.policy.extras.tenant_values, tenantNames) : { bundle: sub0.bundle, applied: [], missing: [] as string[] };
   const ow = applyOwners(tv.bundle, o.owners ?? []);
   const sub = { bundle: ow.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied] };
-  const bundle = sub.bundle;
+  let bundle = sub.bundle;
   if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'} never deployed to ${tenantNames[0]}`);
   if (sub.applied.length) say(`Replaced ${sub.applied.length} environment-specific value${sub.applied.length === 1 ? '' : 's'} for ${o.stage ?? target.tenantName}`);
   run.save('bundle.json', bundle);
@@ -258,6 +259,17 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`);
   run.save('target-before.json', targetExport);
+  const matchOn = { alias: !!o.policy && featureOn(o.policy.extras, 'owner_alias'), value: !!o.policy && featureOn(o.policy.extras, 'entitlement_values') };
+  let matched: Matched | null = null;
+  if (o.source && (matchOn.alias || matchOn.value)) {
+    say(`Matching ${[matchOn.alias ? 'people by alias' : '', matchOn.value ? 'entitlements by value' : ''].filter(Boolean).join(' and ')} in ${target.tenantName}`);
+    // An owner the author or an admin chose stays the chosen one.
+    matched = await matchReferences(bundle, o.source, target, targetExport, { ...matchOn, skipNames: ow.used.map((c) => c.to) });
+    bundle = matched.bundle;
+    sub.applied.push(...matched.applied);
+    run.save('bundle.json', bundle);
+    run.save('matched-ids.json', matched.ids);
+  }
 
   say('Checking that the sign-ins can see all of each tenant');
   const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
@@ -266,11 +278,13 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // Counts cover every type read from the target; scopes only the types this deployment changes.
   visibility.push(await checkVisibility(target, 'target', types, countByType(targetExport, types), { names: namesByType(targetExport, types), scopeTypes: bundleTypes, readOnly }));
   say('Checking workflows and owners');
-  const pc = await planChecks(target, bundle);
+  const pc = await planChecks(target, bundle, { matched: matched?.ids });
 
   // A service desk integration names its sources by id inside its settings: compared with the target's ids.
   const targetSourceIds = idByName(targetExport, 'SOURCE');
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
+  // Fields that belong to a tenant are never written, so they are no change either.
+  compared.objects = asWritten(compared.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run));
   const res = compare(normalize(compared), normalize(targetExport));
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
@@ -315,7 +329,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
   }) : null;
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
-  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...filled.missing, ...tv.missing];
+  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...filled.missing, ...tv.missing, ...(matched?.problems ?? [])];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
@@ -324,7 +338,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     const objs = bundle.objects.filter((it) => OBJECT_ROUTE_ORDER.includes(keyOf(it).split('::')[0]));
     if (objs.length) {
       say(`Checking that ${objs.length} object${objs.length === 1 ? '' : 's'} can be written through SailPoint's APIs (references found in ${target.tenantName})`);
-      for (const p of await preflightObjects(target, objs, targetExport, o.source ?? null, bundle.objects.map(keyOf))) routeBlockers.push(`Deploy check: ${p}`);
+      for (const p of await preflightObjects(target, objs, targetExport, o.source ?? null, bundle.objects.map(keyOf), matched?.ids)) routeBlockers.push(`Deploy check: ${p}`);
     }
   }
   const importable: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !PSEUDO_TYPES.has(keyOf(it).split('::')[0]) && routeOf(keyOf(it)) !== 'object'
@@ -361,8 +375,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   }
   if (o.analyze !== false) say('Working out the impact (dependencies, access, SoD, workflows, lifecycle)');
   const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
-    bundle, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
-    previewedProfiles: Object.keys(impact.profiles),
+    bundle: { ...bundle, objects: asWritten(bundle.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run)) }, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
+    matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles),
     options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 60 },
   });
   for (const [id, acc] of Object.entries(analysis.expectedAccess)) impact.expected[id] = { ...(impact.expected[id] ?? {}), [ACCESS_KEY]: acc };
@@ -839,7 +853,7 @@ async function writeRouted(run: Run, target: IscClient, policy: Policy, actor: s
     inputs, audit: (event, data) => run.audit(event, actor, data),
   });
   say(`Writing ${items.length} object${items.length === 1 ? '' : 's'} through their own API (they can hold a secret, or are files or deletes)`);
-  const out = await applyObjects(target, items, current, source, say, { handlers, preHold: preHoldOf(inputs) });
+  const out = await applyObjects(target, items, current, source, say, { handlers, preHold: preHoldOf(inputs), matched: run.load<string[]>('matched-ids.json', []) });
   clearDeployInputs(run.id);
   if (out.error) {
     record.deploy = { ...record.deploy, status: 'PARTIAL' };
@@ -1040,7 +1054,8 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     return cov?.routes[keyOf(it)] ?? (OBJECT_ROUTE_TYPES.has(type) || !SPCONFIG_IMPORTABLE.has(type) ? 'object' : 'import');
   };
   const importable = bundle.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]) && routeOf(it) === 'import');
-  const objs = bundle.objects.filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import');
+  // References in fields that stay the target's own aren't looked up: those fields are never written.
+  const objs = asWritten(bundle.objects, run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects, policy.extras.never_copy, dataDirOfRun(run)).filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import');
   const paused = pausedJournal(run);
   const j: DeployJournal = paused ?? { startedAt: now(), actor, bundleHash: canonicalHash(bundle), written: [], resumes: [], alerts: [] };
   const record: DeployRecord = (paused ? run.load<DeployRecord | null>('deploy.json', null) : null)
@@ -1243,7 +1258,7 @@ ${message}`, reason, until);
       onHeldBack: (h) => { (j.heldBack ??= []).push(h); run.save('deploy-journal.json', j); },
       handlers,
       preHold: preHoldOf(inputs),
-      resolverOpts: { ownerAlias: featureOn(policy0.extras, 'owner_alias') && policy0.extras.owner_match === 'alias', entitlementValues: featureOn(policy0.extras, 'entitlement_values') },
+      matched: run.load<string[]>('matched-ids.json', []),
     });
     record.objects = j.written;
     if (j.heldBack?.length) {
@@ -1328,8 +1343,8 @@ export function stillHeld(run: Run): HeldBack[] {
  * the sandbox since it was planned, and the target is as it was planned. SailPoint may still refuse it; then it
  * stays held back.
  */
-export async function deployHeldBack(run: Run, target: IscClient, source: IscClient | null, actor: string, say: (s: string) => void = () => undefined):
-  Promise<{ deployed: string[]; stillHeld: HeldBack[] }> {
+export async function deployHeldBack(run: Run, target: IscClient, source: IscClient | null, actor: string, say: (s: string) => void = () => undefined,
+  policy?: Policy): Promise<{ deployed: string[]; stillHeld: HeldBack[] }> {
   const record = run.load<DeployRecord>('deploy.json');
   const held = stillHeld(run);
   if (!held.length) throw new IscError('Nothing is held back.');
@@ -1373,7 +1388,15 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   const rest = items.filter((x) => !viaImport.has(keyOf(x)));
   // What was just imported is in the target now, and the others may refer to it.
   const latest = rest.length && reimported.length ? await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`) : current;
-  const out = rest.length ? await applyObjects(target, rest, latest, source, say, { holdBack: holdBackReason, heldBefore: refusedAgain }) : { changes: [], heldBack: [] as HeldBack[], error: undefined as string | undefined };
+  // Written by the same rules as in the deploy: a workflow is switched off first and keeps its own secrets, a source is updated in parts.
+  if (policy) configureExtras(policy);
+  const handlers = policy ? deployHandlers({
+    run, target, source, policy, dataDir: dataDirOfRun(run), bundle, before: run.load<ExportDoc>('target-before.json'), inputs: deployInputsOf(run.id), rollback: false,
+    audit: (event, data) => run.audit(event, actor, data),
+  }) : undefined;
+  const out = rest.length ? await applyObjects(target, asWritten(rest, latest.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)), latest, source, say, {
+    holdBack: holdBackReason, heldBefore: refusedAgain, matched: run.load<string[]>('matched-ids.json', []), ...(handlers ? { handlers } : {}),
+  }) : { changes: [], heldBack: [] as HeldBack[], error: undefined as string | undefined };
   const at = now();
   const deployed = [...reimported, ...out.changes.map((c) => c.key)];
   record.objects = [...(record.objects ?? []), ...out.changes];
@@ -1386,7 +1409,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   return { deployed, stillHeld: stillHeld(run) };
 }
 
-export async function configCheck(run: Run, target: IscClient): Promise<ConfigCheck> {
+export async function configCheck(run: Run, target: IscClient, policy?: Policy): Promise<ConfigCheck> {
   const p = run.load<Plan>('plan.json');
   const bundle = run.load<ExportDoc>('bundle.json');
   const before = run.load<ExportDoc>('target-before.json');
@@ -1397,7 +1420,7 @@ export async function configCheck(run: Run, target: IscClient): Promise<ConfigCh
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
-  const mine = compare(normalize(pick(bundle, true)), normalize(pick(after, true)));
+  const mine = compare(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }), normalize(pick(after, true)));
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
   const others = compare(normalize(notHeld(pick(after, false))), normalize(notHeld(pick(before, false))));
   return {
@@ -1443,7 +1466,7 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
   const after = ids.length ? await snapshotIdentities(target, ids) : {};
   run.save('canaries-after.json', after);
   const cls = classify(before, after, p.impact.expected ?? {});
-  const cfg = checks.config_check_after_deploy ? await configCheck(run, target) : undefined;
+  const cfg = checks.config_check_after_deploy ? await configCheck(run, target, policy) : undefined;
   const cfgOk = !cfg || (cfg.missing.length === 0 && Object.keys(cfg.mismatched).length === 0);
   const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk;
   const out: VerifyResult = {

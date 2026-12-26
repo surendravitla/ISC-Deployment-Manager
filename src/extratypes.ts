@@ -62,6 +62,54 @@ const blocked = (path: (string | number)[], never: string[]) => {
   return never.some((n) => t === n || t.startsWith(`${n}.`) || t.startsWith(`${n}[`));
 };
 
+/** The entry of the target's list that stands for the same thing: by role, type, key, name or alias, else by its place. */
+function counterpart(entry: any, i: number, mine: any[], theirs: any[]): any {
+  for (const k of ['role', 'type', 'key', 'name']) {
+    const v = entry?.[k];
+    if (typeof v !== 'string' || !v || mine.filter((x) => x?.[k] === v).length !== 1) continue;
+    const hit = theirs.filter((x) => x?.[k] === v);
+    if (hit.length === 1) return hit[0];
+    if (theirs.every((x) => typeof x?.[k] === 'string')) return undefined; // the target has no such entry
+  }
+  return mine.length === theirs.length ? theirs[i] : undefined;
+}
+
+/**
+ * The sandbox's setting with every never-copied field, however deep, as the target has it. Where the target has none,
+ * the field is left out: a value of the sandbox's own is never written.
+ */
+export function withTargetsOwn(sandbox: any, target: any, never: string[]): any {
+  if (!never.length) return sandbox;
+  const out = structuredClone(sandbox ?? {});
+  const put = (mine: any, theirs: any, path: string[]): void => {
+    if (!mine || typeof mine !== 'object') return;
+    const [head, ...rest] = path;
+    if (head === '[*]') {
+      if (Array.isArray(mine)) { const all = structuredClone(mine); mine.forEach((x, i) => put(x, Array.isArray(theirs) ? counterpart(all[i], i, all, theirs) : undefined, rest)); }
+      return;
+    }
+    if (rest.length) { put(mine[head], theirs?.[head], rest); return; }
+    if (theirs && typeof theirs === 'object' && theirs[head] !== undefined) mine[head] = structuredClone(theirs[head]);
+    else delete mine[head];
+  };
+  for (const n of never) put(out, target, n.replace(/\[\*\]/g, '.[*]').split('.').filter(Boolean));
+  return out;
+}
+
+const OWN_FIELDS = new Set(['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG']);
+
+/** A deployment's settings and branding as they would be written: the fields that belong to a tenant are the target's. */
+export function asWritten(items: SpItem[], target: SpItem[], extra: Record<string, string[]>, dataDir?: string | null): SpItem[] {
+  if (!items.some((it) => OWN_FIELDS.has(String(it.self?.type)))) return items;
+  const there = new Map(target.map((o) => [`${o.self?.type}::${o.self?.name}`.toLowerCase(), o]));
+  return items.map((it) => {
+    if (!OWN_FIELDS.has(String(it.self?.type))) return it;
+    const key = `${it.self?.type}::${it.self?.name}`;
+    const cur = there.get(key.toLowerCase());
+    return cur ? { ...it, object: withTargetsOwn(it.object, cur.object, neverCopy(key, extra, dataDir)) } : it;
+  });
+}
+
 // ------------------------------------------------------------------------------------------------- reading
 
 async function safe<T>(f: () => Promise<T>, fallback: T): Promise<T> {
@@ -109,7 +157,8 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
     for (const t of await safe(() => listNamed<any>(client, 'List notification templates', 'notification_templates'), [])) {
       const name = `${t.key} (${t.medium}, ${t.locale})`;
       const kept = Object.fromEntries(Object.entries(t).filter(([k]) => !fixed.includes(k)));
-      out.push(item('NOTIFICATION_TEMPLATE', name, { ...kept, name }, t.id));
+      // The template's own name is kept beside the name the app shows, so a save sends it back.
+      out.push(item('NOTIFICATION_TEMPLATE', name, { ...kept, name, ...(t.name ? { templateName: String(t.name) } : {}) }, t.id));
     }
   }
   if (want.has('PASSWORD_POLICY')) for (const p of await safe(() => listNamed<any>(client, 'List password policies', 'password_policies'), [])) out.push(item('PASSWORD_POLICY', String(p.name), p, p.id));
@@ -152,6 +201,8 @@ export interface ExtraWriteOptions {
   confirmedAddress?: string;
   /** Sign-in provider: the acknowledgement typed for this deploy. */
   signInAck?: string;
+  /** Putting back what was there: no confirmation is asked again, and every field is the target's own. */
+  rollback?: boolean;
   /** New sources whose connection test passed (their schedules may be applied). */
   testedSources?: Set<string>;
 }
@@ -176,12 +227,13 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       if (!s) throw new IscError(`Unknown tenant setting ${name}`);
       const key = `ORG_CONFIG::${name}`;
       const current = await getNamed<any>(c.client, `Read ${name} settings`, s.endpoint);
-      const sbx = { ...c.body };
+      const never = neverCopy(key, o.neverCopy, o.dataDir);
+      const sbx = o.rollback ? { ...c.body } : withTargetsOwn(c.body, current, never);
       delete sbx.name;
-      const fields = changedFields(sbx, current, neverCopy(key, o.neverCopy, o.dataDir));
+      const fields = changedFields(sbx, current, o.rollback ? [] : never);
       if (!Object.keys(fields).length) return { ...none, id: name };
-      if (name === 'Sign-in provider' && o.signInAck !== c.client.tenantName) throw new IscError(`${key}: the deployer must type the target's name (${c.client.tenantName}) to change the sign-in provider.`);
-      if (name === 'Network') checkNetwork({ ...current, ...fields }, o.confirmedAddress);
+      if (!o.rollback && name === 'Sign-in provider' && o.signInAck !== c.client.tenantName) throw new IscError(`${key}: the deployer must type the target's name (${c.client.tenantName}) to change the sign-in provider.`);
+      if (!o.rollback && name === 'Network') checkNetwork({ ...current, ...fields }, o.confirmedAddress);
       if (s.patch) {
         await callNamed(c.client, `Update ${name} settings`, 'PATCH', s.endpoint, {}, { data: Object.entries(fields).map(([f, v]) => ({ op: 'replace', path: `/${f}`, value: v })), headers: JSON_PATCH });
       } else {
@@ -193,9 +245,10 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
     ACCESS_REQUEST_CONFIG: async (c) => {
       const key = 'ACCESS_REQUEST_CONFIG::Access request settings';
       const current = await getNamed<any>(c.client, 'Read access request settings', 'access_request_config');
-      const sbx = { ...c.body };
+      const never = neverCopy(key, o.neverCopy, o.dataDir);
+      const sbx = o.rollback ? { ...c.body } : withTargetsOwn(c.body, current, never);
       delete sbx.name;
-      const fields = changedFields(sbx, current, neverCopy(key, o.neverCopy, o.dataDir));
+      const fields = changedFields(sbx, current, o.rollback ? [] : never);
       if (!Object.keys(fields).length) return { ...none, id: 'access-request-config' };
       await callNamed(c.client, 'Update access request settings', 'PUT', 'access_request_config', {}, { data: { ...current, ...fields } });
       return { action: 'updated', id: 'access-request-config', fields: Object.keys(fields) };
@@ -209,7 +262,8 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       if (c.current) {
         const changed = Object.keys(fields).filter((k) => fields[k] !== (c.current!.object as any)?.[k]);
         if (!changed.length) return { ...none, id: name };
-        const keep = textFields(c.current.object);
+        // The request replaces all texts: the ones that stay are sent as the target has them, or they would be cleared.
+        const keep = Object.fromEntries(Object.entries(c.current.object ?? {}).filter(([k, x]) => typeof x === 'string' && x !== '' && !/logo|url/i.test(k) && !['id', 'name'].includes(k)) as [string, string][]);
         const body = multipart('', '', Buffer.alloc(0), { ...keep, ...fields, name });
         await callNamed(c.client, `Update branding ${name}`, 'PUT', 'branding', { name }, { data: body.data, headers: body.headers });
         return { action: 'updated', id: name, fields: changed };

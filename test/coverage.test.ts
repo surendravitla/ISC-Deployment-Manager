@@ -362,7 +362,7 @@ test('a source setting counts as deleted when its source is gone, and is left wh
   const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE_ATTR_SYNC::Acme Gone', 'SOURCE_NCD::HR']);
   assert.deepEqual(r.deleted, ['SOURCE_ATTR_SYNC::Acme Gone']);
   assert.equal(r.failed.length, 1);
-  assert.match(r.failed[0].reason, /goes when the source is deleted/);
+  assert.match(r.failed[0].reason, /no call that removes this setting/);
 });
 
 test('a very short sandbox value is only reported where a field of its own types equals it', async () => {

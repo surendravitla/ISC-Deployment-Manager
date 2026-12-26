@@ -67,7 +67,9 @@ export class FakeTenant {
   draftApprovalStatus: string | null = null;
   breakOnDeploy: string | null = null;
   groups: Record<string, { id: string; members: { id: string; name: string; email?: string }[] }> = {};
-  entitlements: { id: string; name: string; source: string }[] = [];
+  entitlements: { id: string; name: string; source: string; attribute?: string; value?: string }[] = [];
+  /** Aliases of identities, by id. */
+  aliases: Record<string, string> = {};
   clusters: string[] = ['Production VA'];
   /** Set to leave the cluster out of exported sources, as some tenants do; the source's own API still has it. */
   exportDropsCluster = false;
@@ -416,6 +418,19 @@ export class FakeTenant {
         return names(c.leftCriteria?.criteriaList).some((n: string) => have.has(n)) && names(c.rightCriteria?.criteriaList).some((n: string) => have.has(n));
       }).map((o) => ({ policy: { type: 'SOD_POLICY', name: o.self!.name } }));
       return this.send(res, 200, { violationContexts: contexts });
+    }
+    const eq = (field: string) => new RegExp(`${field.replace('.', '\\.')} eq "([^"]*)"`).exec(url.searchParams.get('filters') ?? '')?.[1];
+    if (m === 'GET' && path === '/identities/v1') return this.send(res, 200, Object.keys(this.identities).filter((id) => this.aliases[id] === eq('alias')).map((id) => ({ id, name: this.identities[id].name, alias: this.aliases[id] })));
+    if (m === 'GET' && path.startsWith('/identities/v1/')) {
+      const id = path.split('/')[3];
+      return this.identities[id] ? this.send(res, 200, { id, name: this.identities[id].name, alias: this.aliases[id] }) : this.send(res, 404, {});
+    }
+    if (m === 'GET' && path === '/entitlements/v1') {
+      return this.send(res, 200, this.entitlements.filter((e) => e.attribute === eq('attribute') && e.value === eq('value') && this.objects[`SOURCE::${e.source}`]?.self?.id === eq('source.id')).map((e) => ({ ...e, source: { name: e.source } })));
+    }
+    if (m === 'GET' && path.startsWith('/entitlements/v1/')) {
+      const e = this.entitlements.find((y) => y.id === path.split('/')[3]);
+      return e ? this.send(res, 200, { ...e, source: { name: e.source } }) : this.send(res, 404, {});
     }
     if (m === 'GET' && path === '/managed-clusters/v1') return this.send(res, 200, this.clusters.map((name, i) => ({ id: `c${i}`, name })));
     if (m === 'POST' && path === '/identities/v1/process') {

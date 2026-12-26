@@ -302,6 +302,15 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     return true;
   }
 
+  if (m === 'POST' && path === '/notification-templates/v1/bulk-delete') {
+    for (const t of body() as any[]) {
+      const it = ofType('NOTIFICATION_TEMPLATE').find((i) => (i.object as any).key === t.key && (i.object as any).medium === t.medium && (i.object as any).locale === t.locale);
+      if (it) { delete f.objects[`NOTIFICATION_TEMPLATE::${it.self!.name}`]; f.deleted.push(`NOTIFICATION_TEMPLATE::${it.self!.name}`); }
+    }
+    send(204, {});
+    return true;
+  }
+
   // Collections read and written whole: branding, password instructions, notification templates, password policies.
   const COLL: [RegExp, string, string][] = [
     [/^\/brandings\/v1(?:\/([^/]+))?$/, 'BRANDING_CONFIG', 'name'],
@@ -333,14 +342,6 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     store(type, name, obj);
     f.writes.push({ op: existing ? 'put' : 'create', key: `${type}::${name}`, body: b });
     send(existing ? 200 : 201, obj);
-    return true;
-  }
-  if (m === 'POST' && path === '/notification-templates/v1/bulk-delete') {
-    for (const t of body() as any[]) {
-      const it = ofType('NOTIFICATION_TEMPLATE').find((i) => (i.object as any).key === t.key && (i.object as any).medium === t.medium && (i.object as any).locale === t.locale);
-      if (it) { delete f.objects[`NOTIFICATION_TEMPLATE::${it.self!.name}`]; f.deleted.push(`NOTIFICATION_TEMPLATE::${it.self!.name}`); }
-    }
-    send(204, {});
     return true;
   }
   return false;

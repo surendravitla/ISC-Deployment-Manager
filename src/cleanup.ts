@@ -105,8 +105,8 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
 export async function deleteAdded(client: IscClient, keys: string[]): Promise<CleanupResult> {
   const out: CleanupResult = { deleted: [], failed: [] };
   if (!keys.length) return out;
-  // A source's own settings (schedules, attribute sync, change detection, classification) have no delete of
-  // their own: they go with their source.
+  // A source's own settings (schedules, attribute sync, change detection, classification) go with their source. A schedule can also
+  // be deleted by itself; the others can't.
   const settings = keys.filter((k) => SOURCE_SETTINGS.has(k.split('::')[0]));
   keys = keys.filter((k) => !SOURCE_SETTINGS.has(k.split('::')[0]));
   const types = [...new Set([...keys.map((k) => k.split('::')[0]), ...(settings.length ? ['SOURCE'] : [])])];
@@ -157,13 +157,23 @@ export async function deleteAdded(client: IscClient, keys: string[]): Promise<Cl
       out.failed.push({ key, reason: (isRateLimitWait(e) ? `Not deleted yet: ${e.message}` : (e as Error).message).slice(0, 300) });
     }
   }
+  const sourceIds = new Map(live.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => [String(o.self?.name), String(o.self?.id ?? o.object?.id ?? '')]));
   if (settings.length) {
     const sourcesLeft = new Set(live.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => String(o.self?.name)));
     const gone = async (src: string) => out.deleted.includes(`SOURCE::${src}`) || !sourcesLeft.has(src);
     for (const key of settings) {
       const src = key.split('::').slice(1).join('::').split(' / ')[0];
-      if (await gone(src)) out.deleted.push(key);
-      else out.failed.push({ key, reason: `A setting of source ${src}, which is still there: it goes when the source is deleted.` });
+      if (await gone(src)) { out.deleted.push(key); continue; }
+      if (key.startsWith('SOURCE_SCHEDULE::')) {
+        // A schedule left behind would go on running.
+        try {
+          await callNamed(client, `Delete ${key}`, 'DELETE', 'source_schedule', { id: sourceIds.get(src) ?? '', type: key.split(' / ').pop()! });
+          out.deleted.push(key);
+        } catch (e) {
+          if ((e as IscError).status === 404) out.deleted.push(key); else out.failed.push({ key, reason: (e as Error).message.slice(0, 300) });
+        }
+      }
+      else out.failed.push({ key, reason: `SailPoint has no call that removes this setting of source ${src}. Change it in SailPoint if it shouldn't stay.` });
     }
   }
   return out;

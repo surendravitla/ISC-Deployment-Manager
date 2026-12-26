@@ -25,6 +25,7 @@ export const DEFAULT_TYPES = [
 
 /** Keys that differ between tenants by nature and never count as drift. */
 const VOLATILE_KEYS = new Set([
+  'templateName',
   'id', 'created', 'modified', 'lastUpdated', 'lastModified', 'createdAt', 'updatedAt', 'cloudExternalId',
   'connectorId', 'healthy', 'status', 'since', 'lastAggregationDate', 'jwsHeader', 'jwsSignature',
   'sourceConnected', 'cloudCacheUpdate', 'hasFullAggregationCompleted', 'connectorFileUploadHistory', 'modifiedBy',

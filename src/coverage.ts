@@ -11,7 +11,8 @@ import { IscClient, IscError } from './client';
 import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed } from './extras';
-import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras } from './extratypes';
+import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
+import { canon } from './secrets';
 import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
@@ -377,10 +378,11 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const key = keyOf(it);
     const cur: any = current.get(key.toLowerCase())?.object ?? {};
     const never = neverCopy(key, x.never_copy, i.dataDir);
+    const written: any = withTargetsOwn(it.object ?? {}, cur, never);
     for (const [f, v] of Object.entries(it.object ?? {})) {
       if (['id', 'name', 'created', 'modified', 'modifiedBy'].includes(f)) continue;
       if (JSON.stringify(v) === JSON.stringify(cur[f])) continue;
-      cov.settings.push({ key, field: f, before: cur[f], after: v, neverCopied: never.some((n) => n === f || n.startsWith(`${f}.`) || n.startsWith(`${f}[`)) });
+      cov.settings.push({ key, field: f, before: cur[f], after: written[f], neverCopied: JSON.stringify(canon(written[f])) === JSON.stringify(canon(cur[f])) });
     }
     if (key === 'ORG_CONFIG::Network') {
       const ranges: string[] = Array.isArray((it.object as any)?.range) ? (it.object as any).range : [];
@@ -577,7 +579,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   for (const it of c.bundle.objects) if ((it as GitItem).secretVars) envByKey[keyOf(it)] = secretEnvOf(it);
   for (const e of x.secret_env) if (here.includes(e.tenant.toLowerCase())) (envByKey[e.key] ??= {})[e.field] = e.env;
   const extra = extraHandlers({
-    dataDir: c.dataDir, neverCopy: x.never_copy, typed: c.inputs.typed, envNames: envByKey, onSecret, sourceId,
+    dataDir: c.dataDir, rollback: c.rollback === true, neverCopy: x.never_copy, typed: c.inputs.typed, envNames: envByKey, onSecret, sourceId,
     confirmedAddress: c.inputs.confirmAddress ? cov?.network?.address : undefined, signInAck: c.inputs.signInAck,
     testedSources: new Set([...testedFailed].map((n) => `!${n}`)),
   });

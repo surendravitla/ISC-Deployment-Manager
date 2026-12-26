@@ -92,7 +92,8 @@ export class Resolver {
   private readonly identities: Map<string, string>;
 
   /** Owners matched by alias, entitlements by source, attribute and value (Settings, Features). */
-  opts: { ownerAlias?: boolean; entitlementValues?: boolean } = {};
+  /** Ids already matched to the target's when planning (matchrefs.ts): used as they are. */
+  matched = new Set<string>();
 
   constructor(private readonly client: IscClient, target: ExportDoc, private readonly source: IscClient | null = null) {
     this.identities = knownIdentities(target.objects);
@@ -140,8 +141,8 @@ export class Resolver {
     const walk = (node: any, sourceOf?: string): void => {
       if (Array.isArray(node)) { for (const x of node) walk(x, sourceOf); return; }
       if (!node || typeof node !== 'object') return;
-      if (node.type === 'IDENTITY' && node.name && !this.identities.has(String(node.name)) && !this.opts.ownerAlias) people.add(String(node.name));
-      if (node.type === 'ENTITLEMENT' && node.name && !this.opts.entitlementValues) {
+      if (node.type === 'IDENTITY' && node.name && !this.identities.has(String(node.name)) && !this.matched.has(String(node.id))) people.add(String(node.name));
+      if (node.type === 'ENTITLEMENT' && node.name && !this.matched.has(String(node.id))) {
         const source = node.sourceName ? String(node.sourceName) : sourceOf;
         ents.set(`${node.name}|${source ?? ''}`, { name: String(node.name), source });
       }
@@ -178,8 +179,9 @@ export class Resolver {
 
   /** Target id for a reference, "pending" for an object of this deployment not created yet, or null. */
   async resolve(type: string, name: string, sourceName?: string, sandboxId?: string): Promise<string | null> {
+    if (sandboxId && this.matched.has(sandboxId)) return sandboxId;
     // A person is found by name alone, whatever source the object that names them belongs to.
-    const sig = `${type}|${name}|${type === 'IDENTITY' ? '' : sourceName ?? ''}|${sandboxId && (this.opts.ownerAlias || this.opts.entitlementValues) ? sandboxId : ''}`;
+    const sig = `${type}|${name}|${type === 'IDENTITY' ? '' : sourceName ?? ''}|`;
     if (this.cache.has(sig) && this.cache.get(sig) !== null) return this.cache.get(sig)!;
     // Prefetch already searched for it and found none, or several: searching again one by one finds the same.
     if (this.settled.has(sig)) return null;
@@ -191,10 +193,6 @@ export class Resolver {
         id = this.config.get(k.toLowerCase()) ?? null;
         if (id) break;
       }
-    } else if (type === 'IDENTITY' && this.opts.ownerAlias && sandboxId && this.source) {
-      id = await this.byAlias(sandboxId);
-    } else if (type === 'ENTITLEMENT' && this.opts.entitlementValues && sandboxId && this.source) {
-      id = await this.byValue(sandboxId);
     } else if (type === 'CLUSTER') {
       const all = await listNamed<any>(this.client, 'List clusters', 'clusters').catch(() => [] as any[]);
       const hits = all.filter((c) => c.name === name);
@@ -214,41 +212,6 @@ export class Resolver {
     this.cache.set(sig, id);
     return id;
   }
-
-  /** The target identity with the same alias as the sandbox identity (exactly one), or null. */
-  private async byAlias(sandboxId: string): Promise<string | null> {
-    try {
-      const s: any = await getNamed(this.source!, 'Read sandbox identity', 'identity', { id: sandboxId });
-      const alias = String(s?.alias ?? '');
-      if (!alias) return null;
-      const hits = await listNamed<any>(this.client, `Find identity ${alias}`, 'identities', {}, { filters: `alias eq "${alias.replace(/"/g, '\\"')}"` });
-      return hits.length === 1 ? String(hits[0].id) : null;
-    } catch { return null; }
-  }
-
-  /** The target entitlement with the same source, attribute and value as the sandbox one (exactly one), or null. */
-  private async byValue(sandboxId: string): Promise<string | null> {
-    try {
-      const e: any = await getNamed(this.source!, 'Read sandbox entitlement', 'entitlement', { id: sandboxId });
-      const src = e?.source?.name ? String(e.source.name) : '';
-      const sid = src ? await this.resolve('SOURCE', src) : null;
-      if (!sid || sid === 'pending') {
-        this.why.set(sandboxId, src ? `source "${src}" isn't in the target yet` : 'the sandbox entitlement has no source');
-        return null;
-      }
-      const q = (s: unknown) => String(s ?? '').replace(/"/g, '\\"');
-      const hits = await listNamed<any>(this.client, 'Find entitlement', 'entitlements', {}, { filters: `source.id eq "${sid}" and attribute eq "${q(e.attribute)}" and value eq "${q(e.value)}"` });
-      if (hits.length === 1) return String(hits[0].id);
-      this.why.set(sandboxId, `${hits.length ? `${hits.length} entitlements` : 'no entitlement'} on "${src}" with ${e.attribute} = "${e.value}"`);
-      return null;
-    } catch (err) {
-      this.why.set(sandboxId, `the lookup failed: ${(err as Error).message}`.slice(0, 200));
-      return null;
-    }
-  }
-
-  /** Why a reference looked up by alias or value wasn't found, when known. */
-  readonly why = new Map<string, string>();
 
   /** The name of a sandbox governance group known only by id (approval schemes), from the sandbox tenant. */
   async sandboxGroupName(id: string): Promise<string | null> {
@@ -279,8 +242,7 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
     if (path && isRefType(t) && node.name) {
       const id = await r.resolve(t, String(node.name), node.sourceName ? String(node.sourceName) : sourceOf, node.id ? String(node.id) : undefined);
       if (!id) {
-        const why = node.id ? r.why.get(String(node.id)) : undefined;
-        problems.push(`${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", which wasn't found in the target${why ? ` (matched by value: ${why})` : t === 'ENTITLEMENT' ? ' (aggregate its source first)' : ''}.`);
+        problems.push(`${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", which wasn't found in the target${t === 'ENTITLEMENT' ? ' (aggregate its source first)' : ''}.`);
       }
       else if (id !== 'pending') {
         if (node.id) r.map(String(node.id), id);
@@ -380,8 +342,9 @@ const orderOf = (k: string) => {
 
 /** Checks, without writing, that every object can be written: all references resolve. */
 export async function preflightObjects(client: IscClient, items: SpItem[], target: ExportDoc, source: IscClient | null = null,
-  alsoNew: string[] = []): Promise<string[]> {
+  alsoNew: string[] = [], matched: string[] = []): Promise<string[]> {
   const r = new Resolver(client, target, source);
+  r.matched = new Set(matched);
   const existing = new Set(target.objects.map((o) => keyOf(o).toLowerCase()));
   // New objects of this deployment (including ones imported before these are written) count as found.
   for (const k of [...items.map(keyOf), ...alsoNew]) if (!existing.has(k.toLowerCase())) r.pending.add(k);
@@ -418,14 +381,15 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     onHeldBack?: (h: HeldBack) => void;
     /** Types written by their own handler instead of the built-in create and update. */
     handlers?: Record<string, ObjectHandler>;
-    resolverOpts?: Resolver['opts'];
+    /** Ids of the target's that planning matched people and entitlements to. */
+    matched?: string[];
     /** Before writing an object: a reason to hold it back without touching it (null: go ahead). */
     preHold?: (key: string) => string | null;
     /** Held back earlier in this deploy (by an import, say): what needs one of these is held back too. */
     heldBefore?: HeldBack[];
   } = {}): Promise<{ changes: ObjectChange[]; heldBack: HeldBack[]; error?: string; cause?: unknown }> {
   const r = new Resolver(client, target, source);
-  r.opts = o.resolverOpts ?? {};
+  r.matched = new Set(o.matched ?? []);
   const current = new Map(target.objects.map((o) => [keyOf(o).toLowerCase(), o]));
   for (const it of items) if (!current.has(keyOf(it).toLowerCase())) r.pending.add(keyOf(it));
   // Objects of this deployment that exist: map their sandbox ids to the target's.
