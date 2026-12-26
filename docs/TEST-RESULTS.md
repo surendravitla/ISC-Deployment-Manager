@@ -174,6 +174,9 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N22 | Governance group, role, source, identity profile and lifecycle state together, right after N20 | Fault found and fixed | SailPoint refused the profile while identity tasks were in progress, and the deploy stopped part-way. Rolled back in 18 seconds, 4 objects deleted, none left. The deploy now waits and tries again (run against simulated tenants; not yet repeated on a tenant) |
 | N23 | Upgrade to 1.2.0-rc.7 | Pass | All 17 deployments kept, healthy after 12 seconds |
 | N24 | Plan the same governance group in two deployments | Pass | Said before planning; the later one is held in the list and on its page. Deploying the first, then planning the held one again: not yet run |
+| N25 | GitHub: export five objects from the sandbox by workflow | Pass | Pull request opened; no secret value in the files |
+| N26 | GitHub: plan the pull request against the target, from the files alone | Pass, after two fixes | 5 objects, the same as the app's own plan of them; SailPoint's import check has 0 errors. Fixed: a target on another API address couldn't be set; a new source written through its own API was reported missing by the import check |
+| N27 | GitHub: review, merge, deploy, verify, roll back | Not yet run | Needs a second GitHub account to approve |
 
 | Run against simulated tenants | Result |
 |---|---|

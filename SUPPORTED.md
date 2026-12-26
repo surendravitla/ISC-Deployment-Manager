@@ -56,7 +56,7 @@ Configuration Hub approvals when they are switched on.
 | Values per tenant, Never deploy to a tenant | Tested | |
 | Export to Git with placeholders | Tested | Against a local repository |
 | Deploy from Git, on the server | Not yet tried | Run against simulated tenants and a local repository |
-| Deploy from Git, by pull request on GitHub | Not yet tried | `ci/github/` |
+| Deploy from Git, by pull request on GitHub | Partly tried | Export and plan run on two tenants; the deploy not yet. `ci/github/` |
 | Secrets from `ISCDM_SECRET_` variables; replacing one already set | Not yet tried | Run against simulated tenants |
 | Planned deletes | Tested | Forms; other types use the same route |
 | Owners chosen or matched in the target | Tested | |
