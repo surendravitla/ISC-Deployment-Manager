@@ -20,3 +20,9 @@ project and is not a SailPoint product.
 
 The engine's own dependencies and their licences are listed in the bill of materials that every release
 includes (`sbom.cdx.json`). A packaged desktop build also carries the kit's own list of third-party licences.
+
+## Node.js
+
+The signed edition for Windows (`ISC-Deployment-Manager-windows-signed.zip`) includes `node.exe` from
+https://nodejs.org, unchanged, with its licence as `NODE-LICENSE.txt`. Node.js is distributed under the MIT
+License; that file lists the licences of the parts it includes.

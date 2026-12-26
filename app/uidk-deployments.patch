@@ -6762,7 +6762,7 @@ index 0000000..ae20b57
 +export const forgetOwner = (req: Request, res: Response) =>
 +  handle(req, res, (e, v) => need(e, 'forgetOwner')(options(), v, { tenant: text(body(req).tenant), from: text(body(req).from) }));
 diff --git a/server/web-api.ts b/server/web-api.ts
-index 62e201f..edb15c9 100644
+index 62e201f..f614fff 100644
 --- a/server/web-api.ts
 +++ b/server/web-api.ts
 @@ -15,6 +15,7 @@ import { csrfProtection, sessionIdMiddleware } from './middleware/auth.middlewar
@@ -6837,6 +6837,22 @@ index 62e201f..edb15c9 100644
  // Serve static files from Angular build (for Docker/production deployment)
  // Only serve static files if not in Lambda environment
  if (!process.env.AWS_LAMBDA_FUNCTION_NAME) {
+@@ -131,9 +180,12 @@ export default app;
+ 
+ // Start server only if running directly (not when imported)
+ if (require.main === module) {
+-  app.listen(PORT, () => {
++  // HOST limits who can reach the server: 127.0.0.1 for a copy that runs on one person's computer.
++  const onListening = () => {
+     console.log(`Web API server running on port ${PORT}`);
+     console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+     console.log(`OAuth configured for tenant: ${process.env.TENANT_URL || 'localhost'}`);
+-  });
++  };
++  if (process.env.HOST) app.listen(Number(PORT), process.env.HOST, onListening);
++  else app.listen(PORT, onListening);
+ }
+\ No newline at end of file
 diff --git a/src/app/app.component.html b/src/app/app.component.html
 index 2558dfb..8e1a881 100644
 --- a/src/app/app.component.html

@@ -141,12 +141,37 @@ patch and before building the kit.
 
 | Setup | For | What enforces the rules |
 |---|---|---|
-| **Team server** (recommended for teams) | Two or more people, approvals that must hold | The server. It alone holds the connection that can change the target tenant; people sign in with their own SailPoint identity and need no write rights of their own. Settings, approvals and the record live on the server, where users can't edit them |
-| **Desktop app** | One person, or trying the product | The person's own SailPoint rights. Roles and approvals in a desktop copy guide an honest user; someone who can edit the app's files on their own computer, and holds a token that can change the tenant, can go around them. Treat it as single-user |
+| **Team server** (the main product) | Two or more people, approvals that must hold | The server. It alone holds the connection that can change the target tenant; people sign in with their own SailPoint identity and need no write rights of their own. Settings, approvals and the record live on the server, where users can't edit them |
+| **On one Windows computer, signed edition** | One person, or trying the product, where unsigned programs are refused | The same team server, started on that computer by a signed `node.exe` and used in the browser. Only that computer can reach it |
+| **Desktop app** (optional) | One person who prefers a window of its own and may run unsigned programs | The person's own SailPoint rights. Roles and approvals in a desktop copy guide an honest user; someone who can edit the app's files on their own computer, and holds a token that can change the tenant, can go around them. Treat it as single-user |
 | **Read-only mode** (either setup) | A first look, and security reviews | Nothing can be changed. With Settings › Deploy › Read-only mode on, the app plans, shows impact and checks drift, and deploy and roll back are off for everyone, so connections with read rights are enough. Plans leave out source connection tests and SailPoint's import preview, which need rights to change the target |
 
 A team that needs approvals nobody can go around runs the team server (the next section) and gives deploy rights
 in SailPoint to the server's connection only.
+
+## On one Windows computer: the signed edition
+
+`ISC-Deployment-Manager-windows-signed.zip` is the Windows download to start with. It holds `node.exe` exactly as
+the Node.js project publishes it, signed by the OpenJS Foundation, with the app as readable files beside it.
+Windows starts a signed program from a known publisher, so there is no "Windows protected your PC" screen, and
+nothing is installed. This project signs nothing in the zip and does not change `node.exe` by a single byte.
+Not yet tried on a Windows computer: the same files run in the tested container image, and the start script is
+tested on Linux.
+
+1. In the tenant you sign in to, an admin creates an OAuth client (**Admin › Global › Security Settings ›
+   API Management › New**): grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all`,
+   redirect URL `http://localhost:3000/api/oauth/callback`.
+2. Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. The first start creates `settings.env`
+   and stops.
+3. Open `settings.env` in Notepad, fill in `TENANT_URL`, `CLIENT_ID` and `CLIENT_SECRET`, and save.
+4. Double-click **ISC-Deployment-Manager.cmd** again. Your browser opens `http://localhost:3000`. Keep the
+   black window open while you use the app; closing it stops the app.
+
+`START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›
+Properties › Digital Signatures shows the signature. Deployments and settings are kept in
+`%LOCALAPPDATA%\isc-deployment-manager-server`, apart from the unzipped folder, so a newer zip finds them again.
+To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
+programs from an approved list will refuse this too.
 
 ## Install the app: team server (Docker)
 
@@ -199,9 +224,9 @@ deployments and saved connections are kept, and people sign in again after the r
 live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
 secrets have to be entered again.
 
-## Desktop app (single-user)
+## Desktop app (optional, not code-signed)
 
-For one person, or for trying the product without running a server (see "Which setup to use" above for what a desktop copy can and can't enforce). Each person runs the UI Development Kit's desktop app with Deployments inside and signs in to SailPoint there as usual.
+The installer and the other desktop files are not code-signed, so Windows warns about them and computers that refuse unsigned programs won't run them; use the signed edition above there. For one person, or for trying the product without running a server (see "Which setup to use" above for what a desktop copy can and can't enforce). Each person runs the UI Development Kit's desktop app with Deployments inside and signs in to SailPoint there as usual.
 
 1. Download it from the project's GitHub **Releases** page. Each release has the desktop app for Windows, macOS (`.dmg`) and Linux (`.AppImage`), built on GitHub with a build record you can check (`gh attestation verify <file> --repo surendravitla/ISC-Deployment-Manager`). For Windows there are three files; most people want the first:
    - `ISC-Deployment-Manager-Setup-windows.exe`: the installer. It asks whether to install for you only (no admin rights needed) or for everyone on the computer, lets you choose the folder, and adds Start menu and desktop shortcuts and an entry under Settings › Apps for uninstalling. Installed for everyone it goes to `C:\Program Files\isc-deployment-manager`; installed for you only, to a folder under your own profile. Uninstalling keeps your settings and deployments, and installing a newer version over an older one keeps them too. They are kept apart from the program, in the app's own folder under `%APPDATA%`; **Deployments › Settings › Where deployments are kept** shows the exact folder. Delete that folder after uninstalling to remove them as well.

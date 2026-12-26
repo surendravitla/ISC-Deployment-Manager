@@ -1,0 +1,36 @@
+ISC Deployment Manager @VERSION@, signed edition for Windows
+
+The Windows download to start with. It runs on computers that refuse programs without a known publisher's
+signature, and nothing is installed. It is the team server, started on this computer and used in your browser.
+
+Start
+  1. In the tenant people sign in to, an admin creates an OAuth client:
+       Admin > Global > Security Settings > API Management > New
+       Grant types: Authorization Code and Refresh Token. Scope: sp:scopes:all.
+       Redirect URL: http://localhost:3000/api/oauth/callback
+  2. Double-click ISC-Deployment-Manager.cmd. The first start creates settings.env and stops.
+  3. Open settings.env in Notepad, fill in TENANT_URL, CLIENT_ID and CLIENT_SECRET, and save.
+  4. Double-click ISC-Deployment-Manager.cmd again. Your browser opens http://localhost:3000.
+     Keep the black window open while you use the app. Closing it stops the app.
+
+What is in this folder
+  node.exe                    Node.js @NODE_VERSION@, exactly as published on nodejs.org. Signed by the OpenJS Foundation.
+                              Right-click > Properties > Digital Signatures shows the signature.
+                              SHA-256: @NODE_SHA@
+  start.cjs                   A short, readable script that reads settings.env and starts the app. Not signed.
+  app\                        The app itself: the same files as in the published container image. Not signed.
+  ISC-Deployment-Manager.cmd  Starts node.exe with start.cjs.
+  settings.example.env        The settings to fill in.
+  NODE-LICENSE.txt            The licence of Node.js.
+
+Where things are kept
+  settings.env holds the OAuth client's secret. Keep this folder to yourself.
+  Deployments, settings made in the app and saved connections are kept in
+  %LOCALAPPDATA%\isc-deployment-manager-server, apart from this folder, so a newer copy finds them again.
+  To remove everything: delete this folder and that one.
+
+Only this computer can reach the app: it listens on localhost. For a team, run the container image on a
+server instead (README, "Install the app: team server").
+
+If your company only allows programs from an approved list, this will be refused too. The README's section
+for security teams is written for the people who decide on such a request.

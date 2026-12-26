@@ -3,3 +3,4 @@
 *.patch text eol=lf
 *.sh text eol=lf
 app/UIDK_COMMIT text eol=lf
+app/windows/ISC-Deployment-Manager.cmd -text

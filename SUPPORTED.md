@@ -77,7 +77,8 @@ Configuration Hub approvals when they are switched on.
 | Several computers sharing one data folder | Untested | |
 | Pipeline templates (GitHub, GitLab, Azure DevOps, Jenkins) | Untested | Not run in a real pipeline |
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
-| Clean install and upgrade, Windows desktop app | Untested | |
+| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Untested | The same files run in the tested container image |
+| Clean install, Windows desktop app | Tested in part | Download, checksum and install on a new computer; the demo, upgrade and uninstall not yet |
 | macOS and Linux desktop builds | Untested | Experimental |
 | Tenants with thousands of objects and identities | Untested | Largest real plan: 272 new objects; largest single deploys: 150 roles, and 100 access profiles with 50 roles that use them; largest compare: about 1,200 objects |
 | Plan or deploy from a Git branch | Not built | The app plans from the sandbox tenant; Git is an export |

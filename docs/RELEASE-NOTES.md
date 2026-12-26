@@ -44,6 +44,10 @@ Found by installing the pre-release on a new server from the README alone and ru
   (the desktop app shows Deployments only once connected), describes the first screen, and says where the app
   keeps its data and what uninstalling leaves. A release has one checksum file, and a pre-release shows its
   full version in the installer.
+- New download for Windows, `ISC-Deployment-Manager-windows-signed.zip`: the team server started on one
+  computer by an unchanged, signed `node.exe` and used in the browser, for computers that refuse unsigned
+  programs. Not yet tried on a Windows computer. The team server is the main product; the desktop app is
+  optional and not code-signed.
 - Someone who may not open Deployments no longer sees its Settings, Export and Report a problem buttons.
 - A link to a deployment that isn't in this app's list said "Not found". It now says where the deployment may be.
 - The empty Deployments page told people to run a command. It now points to New deployment.
@@ -64,7 +68,7 @@ run on a real tenant or a real service. Each is switched off until an admin swit
 | Access to the app | The newer-release notice |
 | Services | ServiceNow change tickets, evidence to Amazon S3 |
 | Teams | Several computers sharing one data folder; roles from real governance groups with different people |
-| Installing | The Windows desktop app on a fresh computer and its upgrade with data (the team server has been installed and upgraded on a new server); the `iscdm://` link |
+| Installing | The signed edition for Windows (`...-windows-signed.zip`) on a Windows computer; the Windows desktop app on a fresh computer and its upgrade with data (the team server has been installed and upgraded on a new server); the `iscdm://` link |
 | Platforms | macOS and Linux desktop builds are experimental: they are built by the release workflow and have not been run. Windows is the tested platform |
 | Size | Tenants with thousands of objects and identities: the largest real plan so far had 272 new objects, and the largest compare about 1,000 objects |
 

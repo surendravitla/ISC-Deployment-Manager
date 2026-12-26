@@ -174,9 +174,67 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+  # The signed edition for Windows: the app's files taken from the published image, started by node.exe exactly
+  # as the Node.js project publishes it (signed by the OpenJS Foundation). Nothing here is signed by this project,
+  # and node.exe is not changed by a single byte. For computers that refuse programs without a known signature.
+  windows-signed:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take the app out of the published image
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull -q "$name"
+          id="$(docker create "$name")"
+          mkdir -p out/ISC-Deployment-Manager
+          docker cp "$id:/app" out/ISC-Deployment-Manager/app
+          docker rm "$id" > /dev/null
+          test -f out/ISC-Deployment-Manager/app/dist/web-api.js
+      - name: Fetch Node.js for Windows and check it
+        run: |
+          mkdir work && cd work
+          BASE="https://nodejs.org/dist/latest-v20.x"
+          curl -fsSLO "$BASE/SHASUMS256.txt"
+          curl -fsSL -o node.exe "$BASE/win-x64/node.exe"
+          WANT="$(grep ' win-x64/node.exe$' SHASUMS256.txt | cut -d' ' -f1)"
+          GOT="$(sha256sum node.exe | cut -d' ' -f1)"
+          test -n "$WANT" && test "$WANT" = "$GOT" || { echo "node.exe does not match the published checksum"; exit 1; }
+          V="$(grep -o 'node-v[0-9.]*-win-x64\.zip' SHASUMS256.txt | head -1 | sed 's/^node-v//; s/-win-x64\.zip$//')"
+          test -n "$V"
+          curl -fsSL -o NODE-LICENSE.txt "https://raw.githubusercontent.com/nodejs/node/v$V/LICENSE"
+          # node.exe must carry a signature block (its presence is checked; Windows checks the signature itself).
+          node -e "const b=require('fs').readFileSync('node.exe');const pe=b.readUInt32LE(0x3c);const o=pe+24;const d=o+(b.readUInt16LE(o)===0x20b?112:96);if(!(b.readUInt32LE(d+36)>0)){console.error('node.exe carries no signature');process.exit(1)}"
+          echo "NODE_WIN_VERSION=$V" >> "$GITHUB_ENV"
+          echo "NODE_WIN_SHA=$GOT" >> "$GITHUB_ENV"
+      - name: Put the folder together
+        run: |
+          d=out/ISC-Deployment-Manager
+          cp work/node.exe work/NODE-LICENSE.txt "$d/"
+          cp app/windows/start.cjs app/windows/ISC-Deployment-Manager.cmd app/windows/settings.example.env "$d/"
+          cp LICENSE README.md THIRD-PARTY-NOTICES.md "$d/"
+          sed -e "s/@VERSION@/${TAG#v}/" -e "s/@NODE_VERSION@/$NODE_WIN_VERSION/" -e "s/@NODE_SHA@/$NODE_WIN_SHA/" app/windows/START-HERE.txt | sed 's/$/\r/' > "$d/START-HERE.txt"
+          sed -i 's/$/\r/' "$d/settings.example.env"
+          test "$(sha256sum "$d/node.exe" | cut -d' ' -f1)" = "$NODE_WIN_SHA"
+          (cd out && zip -qr -X ../ISC-Deployment-Manager-windows-signed.zip ISC-Deployment-Manager)
+          ls -l ISC-Deployment-Manager-windows-signed.zip
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ISC-Deployment-Manager-windows-signed.zip
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" ISC-Deployment-Manager-windows-signed.zip --repo "$GITHUB_REPOSITORY" --clobber
+
   # One list of hashes for every file of the release, the desktop files included, made after they are all there.
   checksums:
-    needs: desktop
+    needs: [release, desktop, windows-signed]
     if: always() && needs.release.result == 'success'
     runs-on: ubuntu-latest
     steps:
