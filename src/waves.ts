@@ -5,7 +5,7 @@
  * and deployed first and the rest in a later wave.
  */
 
-export type BlockerKind = 'people' | 'entitlements' | 'files' | 'features' | 'objects' | 'other';
+export type BlockerKind = 'people' | 'entitlements' | 'files' | 'features' | 'objects' | 'names' | 'other';
 
 export interface BlockerGroup {
   kind: BlockerKind;
@@ -26,6 +26,8 @@ export interface BlockerSummary {
 }
 
 const KINDS: { kind: BlockerKind; test: RegExp; label: string; next: string }[] = [
+  { kind: 'names', test: /can't tell them apart/i, label: 'Names used more than once',
+    next: 'Rename one of them in the sandbox and compare again, or make the change in SailPoint.' },
   { kind: 'files', test: /connector file|Attach it when planning/i, label: 'Connector files to attach',
     next: 'Attach each file when planning (Change and plan again).' },
   { kind: 'features', test: /is switched off/i, label: 'Features that are switched off',

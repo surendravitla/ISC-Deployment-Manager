@@ -24,7 +24,7 @@ import { secretPaths } from './secrets';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
-import { Caution, httpSteps, planChecks } from './planchecks';
+import { Caution, httpSteps, planChecks, sharedNames } from './planchecks';
 import { classify as classifyAnswer } from './platform';
 import { DeprecationNotes, deprecationLines, deprecationNotes } from './deprecations';
 
@@ -296,7 +296,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
   }) : null;
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
-  const routeBlockers: string[] = [...(cv?.blockers ?? []), ...tv.missing];
+  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...tv.missing];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);

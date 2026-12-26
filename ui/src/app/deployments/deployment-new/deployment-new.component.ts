@@ -247,7 +247,7 @@ export class DeploymentNewComponent implements OnInit {
     const objs = this.scan()?.objects ?? [];
     return { new: objs.filter((o) => o.status === 'new').length, changed: objs.filter((o) => o.status === 'changed').length, all: objs.length };
   });
-  readonly allVisibleSelected = computed(() => this.visible().length > 0 && this.visible().every((o) => this.selected().has(o.key)));
+  readonly allVisibleSelected = computed(() => this.visible().some((o) => !o.shared) && this.visible().every((o) => o.shared || this.selected().has(o.key)));
 
   async ngOnInit(): Promise<void> {
     try {
@@ -313,7 +313,7 @@ export class DeploymentNewComponent implements OnInit {
 
   toggleAllVisible(on: boolean): void {
     const s = new Set(this.selected());
-    this.visible().forEach((o) => (on ? s.add(o.key) : s.delete(o.key)));
+    this.visible().filter((o) => !o.shared).forEach((o) => (on ? s.add(o.key) : s.delete(o.key)));
     this.selected.set(s);
     this.refreshEstimate();
   }

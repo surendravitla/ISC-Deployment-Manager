@@ -889,6 +889,8 @@ export interface ScanObject {
   name: string;
   status: 'new' | 'changed' | 'same';
   changedFields: number;
+  /** This many objects share the type and name, so none of them can be chosen (see sharedNames). */
+  shared?: number;
 }
 export interface ScanResult {
   at: string;
@@ -924,12 +926,16 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null): Promis
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
     const res = compare(normalize(owners.length ? applyOwners(sandbox, owners).bundle : sandbox), normalize(target));
-    const objects: ScanObject[] = sandbox.objects.map((it) => {
-      const key = keyOf(it);
+    const many = new Map<string, number>();
+    for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
+    const inTarget = new Map<string, number>();
+    for (const it of target.objects) inTarget.set(keyOf(it), (inTarget.get(keyOf(it)) ?? 0) + 1);
+    const objects: ScanObject[] = [...many.keys()].map((key) => {
+      const shared = Math.max(many.get(key)!, inTarget.get(key) ?? 0);
       const [type, ...rest] = key.split('::');
       const changed = res.changed[key];
       const st: ScanObject['status'] = res.onlyLeft.includes(key) ? 'new' : changed ? 'changed' : 'same';
-      return { key, type, name: rest.join('::'), status: st, changedFields: changed?.length ?? 0 };
+      return { key, type, name: rest.join('::'), status: st, changedFields: changed?.length ?? 0, ...(shared > 1 ? { shared } : {}) };
     }).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
     const targetOnly = res.onlyRight.map((key) => {
       const [type, ...rest] = key.split('::');

@@ -224,3 +224,18 @@ test('optional checks: auto-picked test identities, tenant-wide SoD, SailPoint S
   assert.equal(role.gained, undefined);
   assert.match(role.note, /switched off/);
 });
+
+test('objects that share a name are never planned as each other', async () => {
+  const { sharedNames } = await import('../src/planchecks');
+  const { blockerSummary } = await import('../src/waves');
+  const state = (profile: string, name = 'Active') => item('LIFECYCLE_STATE', name, { technicalName: name.toLowerCase(), identityProfileRef: { type: 'IDENTITY_PROFILE', name: profile } }, `${profile}-${name}`);
+  const doc = (...objects: ReturnType<typeof state>[]) => ({ objects }) as any;
+  // Two in the change, two in the target, and one in the target that belongs to another profile.
+  assert.match(sharedNames(doc(state('Staff'), state('Vendors')), doc(), 'acme')[0], /^LIFECYCLE_STATE::Active: 2 objects .* can't tell them apart/);
+  assert.match(sharedNames(doc(state('Staff')), doc(state('Staff'), state('Vendors')), 'acme')[0], /2 objects of this type share this name in acme/);
+  const other = sharedNames(doc(state('Staff')), doc(state('Vendors')), 'acme');
+  assert.match(other[0], /belongs to "Vendors" in acme, not to "Staff"/);
+  assert.equal(blockerSummary(['LIFECYCLE_STATE::Active'], other).groups[0].kind, 'names');
+  // The same profile, a new name, and other types are fine.
+  assert.deepEqual(sharedNames(doc(state('Staff'), state('Staff', 'Leaver')), doc(state('Staff')), 'acme'), []);
+});

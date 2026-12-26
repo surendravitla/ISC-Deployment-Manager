@@ -404,6 +404,8 @@ export interface ScanObject {
   name: string;
   status: 'new' | 'changed' | 'same';
   changedFields: number;
+  /** This many objects share the type and name, so none can be chosen. */
+  shared?: number;
 }
 
 export interface ScanResult {

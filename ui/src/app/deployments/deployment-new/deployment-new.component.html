@@ -58,8 +58,8 @@
                   <tbody>
                     @for (o of visible(); track o.key) {
                       <tr>
-                        <th scope="row"><label class="pick"><input type="checkbox" [checked]="selected().has(o.key)" (change)="toggle(o.key, $any($event.target).checked)">
-                          <span class="break">{{ o.name }}@if (isTenantSetting(o.type) && o.status !== 'new') { <span class="sub">One per tenant: replaces {{ s.target }}'s setting</span> }</span></label></th>
+                        <th scope="row"><label class="pick"><input type="checkbox" [disabled]="!!o.shared" [checked]="selected().has(o.key)" (change)="toggle(o.key, $any($event.target).checked)">
+                          <span class="break">{{ o.name }}@if (isTenantSetting(o.type) && o.status !== 'new') { <span class="sub">One per tenant: replaces {{ s.target }}'s setting</span> }@if (o.shared) { <span class="sub">{{ o.shared }} share this name, so the app can't tell them apart and none can be chosen</span> }</span></label></th>
                         <td class="quiet">{{ typeLabel(o.type) }}</td>
                         <td>@if (o.status === 'new') { <span class="badge ok">New</span> }
                           @else if (o.status === 'changed') { <span class="badge warn">Changed</span><span class="sub">{{ o.changedFields }} {{ o.changedFields === 1 ? 'field differs' : 'fields differ' }}</span> }

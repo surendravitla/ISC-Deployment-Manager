@@ -56,6 +56,33 @@ export function secretFields(value: unknown, path = ''): string[] {
   return out;
 }
 
+const profileOf = (it: SpItem): string => String(it.object?.identityProfileRef?.name ?? '');
+
+/**
+ * Objects are told apart by type and name. Lifecycle states can share one ("Active" in every identity profile), so a
+ * plan could compare with, or change, another profile's state. Until they can be told apart, such a plan is blocked.
+ */
+export function sharedNames(bundle: ExportDoc, targetExport: ExportDoc, target: string): string[] {
+  const group = (items: SpItem[]) => {
+    const m = new Map<string, SpItem[]>();
+    for (const it of items) m.set(keyOf(it).toLowerCase(), [...(m.get(keyOf(it).toLowerCase()) ?? []), it]);
+    return m;
+  };
+  const there = group(targetExport.objects);
+  const out: string[] = [];
+  for (const [k, items] of group(bundle.objects)) {
+    const key = keyOf(items[0]);
+    const same = there.get(k.replace(/^delete::/, '')) ?? [];
+    const own = profileOf(items[0]);
+    const n = Math.max(items.length, same.length);
+    if (n > 1) out.push(`${key}: ${n} objects of this type share this name${items.length > 1 ? '' : ` in ${target}`}, and the app goes by the name, so it can't tell them apart. Rename one, or make this change in SailPoint.`);
+    else if (same.length && own && profileOf(same[0]) && profileOf(same[0]) !== own) {
+      out.push(`${key}: this name belongs to "${profileOf(same[0])}" in ${target}, not to "${own}", and the app goes by the name, so it can't tell them apart. Make this change in SailPoint.`);
+    }
+  }
+  return out;
+}
+
 function ownersOf(bundle: ExportDoc): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const it of bundle.objects) {

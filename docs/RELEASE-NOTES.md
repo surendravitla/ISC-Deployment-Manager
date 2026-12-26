@@ -38,6 +38,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Smaller and simpler to install.** The first start from the source takes a few minutes, with Node.js alone.
 - **Signed Windows edition.** Each release starts the zip on a Windows machine and checks the signature there.
 - **Node.js 22.** The image, the Windows edition and the pipeline templates use it; Node.js 20 no longer gets fixes.
+- **Fixed: objects that share a name.** Lifecycle states of the same name in several identity profiles were taken for one
+  another, so a plan could compare with, or change, the state of the wrong profile. They can no longer be chosen, and a
+  plan that holds one is blocked with the reason.
 - **Fixed: "left for a later deployment"** was not kept with a plan made on the team server.
 
 Changed:
