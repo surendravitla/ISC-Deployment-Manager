@@ -15,8 +15,6 @@ export interface Viewer { name: string; identityId: string | null; authorities?:
 /** What the server needs of the engine (src/): one function that answers every screen request. */
 export interface Engine {
   handleRequest(o: EngineOptions, viewer: Viewer | null, method: string, path: string, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
-  /** Where Settings let deployments come from. A pipeline asks this without signing in; it says nothing else. */
-  deployFrom?(o: EngineOptions): string | null;
 }
 
 export interface AppParts {
@@ -256,7 +254,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     } catch {
       throw new HttpError(400, 'The request could not be read.');
     }
-    if (path === '/api/config') return json(res, 200, { name: 'ISC Deployment Manager', version, ok: true, deployFrom: engine.deployFrom?.(options) ?? null });
+    if (path === '/api/config') return json(res, 200, { name: 'ISC Deployment Manager', version, ok: true });
     limited(callerLimit.hit(callerOf(req)));
     const is = (m: string, p: string) => req.method === m && path === p;
     if (is('GET', '/api/auth/login')) return startSignIn(req, res, url);

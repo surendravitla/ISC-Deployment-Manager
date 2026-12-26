@@ -51,8 +51,6 @@ bodies can be signed (HMAC-SHA256 in `X-ISCDM-Signature`).
   repository, read only unless exports are pushed with it.
 - **Secrets for deployments from Git** are read at deploy time from variables that start with `ISCDM_SECRET_`. Files,
   plans, records and logs hold the variable's name only.
-- `GET /api/config` answers without a sign-in. It gives the app's name, version and which way deployments may come from,
-  so a pipeline can ask; nothing about tenants, people or deployments.
 - The app never asks users for passwords; it signs them in through SailPoint.
 
 ## Permissions needed in SailPoint

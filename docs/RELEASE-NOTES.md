@@ -38,7 +38,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   server or in a pipeline that plans on a pull request, takes its review as the approval and deploys on merge. Switched
   off until tried on a tenant.
 - **Deployments from one place only.** Settings, Git can limit deployments to the sandbox, to Git or to the pipeline.
-  A pipeline that knows the app's address follows the same setting.
+  A pipeline follows the same setting: the app leaves a marker for it in the target tenant.
+- **Fixed: the header on one row** at every zoom level, also with a long name.
 - **Fixed: a new identity profile together with its new source,** with "Sources: partial updates" on, was reported by the
   import check as pointing to nothing.
 - **Fixed: pipelines with separate machines for plan and deploy** couldn't open the plan's sealed files. The templates now

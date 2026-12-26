@@ -134,13 +134,17 @@ async function main() {
     check('strip names the sandbox, green', await admin.locator('.strip.sandbox').innerText().then((t) => /sandbox/i.test(t) && t.includes('acme-sandbox')));
     await look(admin, 'Deployments, first time', 'list-first');
 
-    for (const width of [1440, 1360, 1280, 1264, 1180, 1100, 1060]) {
+    // Also zoomed out, with a long name and something to approve.
+    await admin.evaluate(() => { document.querySelector('.name').textContent = 'alexandria.montgomery-smith'; document.querySelector('.links a:nth-child(2)').insertAdjacentHTML('beforeend', '<span class="count">12</span>'); });
+    for (const width of [2560, 1920, 1440, 1360, 1280, 1264, 1180, 1100, 1060]) {
       await admin.setViewportSize({ width, height: 900 });
       await admin.waitForTimeout(80);
-      const h = await admin.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const w = r('.who'); return { row: Math.abs(w.top - r('.brand').top) < 4 && r('.bar').height < 70, right: r('.bar-in').right - w.right }; });
+      const h = await admin.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const w = r('.who'); return { row: Math.abs(w.top - r('.brand').top) < 4 && r('.bar').height < 70 && r('.links a:last-child').top === r('.links a').top, right: r('.bar-in').right - w.right }; });
       check(`header at ${width} px: one row, name and Sign out on the right`, h.row && h.right < 30, JSON.stringify(h));
     }
     await admin.setViewportSize({ width: 1360, height: 900 });
+    await admin.reload();
+    await settle(admin);
 
     // ------------------------------------------------------------------ settings, set through the screen's own route
     const setSettings = (change) => admin.evaluate(async (c) => {

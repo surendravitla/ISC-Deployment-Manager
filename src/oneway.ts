@@ -1,27 +1,35 @@
 /**
- * One switch for the app and a pipeline: "Deployments may come from" in the app's Settings, Git. A pipeline that is told
- * where the app is (ISCDM_APP_URL) asks it before it plans and again before it deploys. No answer means no deployment.
+ * One switch for the app and a pipeline: "Deployments may come from" in the app's Settings, Git. The pipeline often can't
+ * reach the app (a firewall, a private network), but both reach the target tenant. So when deployments are made in the app
+ * only, the app keeps a marker there: one transform that nothing uses. A pipeline looks for it before it plans and again
+ * before it deploys. Rolling back never looks.
  */
-import { IscError } from './client';
+import { IscClient, IscError } from './client';
+import { callNamed, listNamed } from './endpoints';
+import { APP_ONLY_NAME } from './spconfig';
 
-export async function askApp(url: string | undefined = process.env.ISCDM_APP_URL): Promise<void> {
-  if (!url) return;
-  let u: URL;
-  try { u = new URL('/api/config', url); } catch { throw new IscError(`ISCDM_APP_URL "${url.slice(0, 80)}" isn't an address.`); }
-  if (u.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(u.hostname)) throw new IscError('ISCDM_APP_URL must start with https://.');
-  let from: unknown;
-  for (let i = 0; ; i++) {
-    try {
-      const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
-      if (!r.ok) throw new Error(`it answered ${r.status}`);
-      from = ((await r.json()) as { deployFrom?: unknown }).deployFrom;
-      break;
-    } catch (e) {
-      if (i >= 2) throw new IscError(`The app at ${u.host} couldn't be asked whether the pipeline may deploy (${(e as Error).message}), so nothing is planned or deployed.`);
-      await new Promise((ok) => setTimeout(ok, 1000));
-    }
+async function find(client: IscClient): Promise<{ id: string; by: string } | null> {
+  const all = await listNamed<any>(client, 'Read where deployments may come from', 'transforms', {}, { filters: `name eq "${APP_ONLY_NAME}"` });
+  const t = all.find((x) => x?.name === APP_ONLY_NAME);
+  if (!t) return null;
+  let by = '';
+  try { by = String(JSON.parse(String(t.attributes?.value ?? '')).by ?? ''); } catch { /* the marker counts, whatever it holds */ }
+  return { id: String(t.id), by };
+}
+
+/** Puts the marker in the tenant, or takes it away. */
+export async function markAppOnly(client: IscClient, on: boolean, by: string): Promise<void> {
+  const f = await find(client);
+  if (on && !f) {
+    await callNamed(client, 'Note that only the app deploys', 'POST', 'transforms', {}, { data: { name: APP_ONLY_NAME, type: 'static', attributes: { value: JSON.stringify({ by, at: new Date().toISOString() }) } } });
+  } else if (!on && f) await callNamed(client, 'Let a pipeline deploy again', 'DELETE', 'transform', { id: f.id });
+}
+
+/** Stops a pipeline when the target says that only the app deploys to it. */
+export async function pipelineMayDeploy(client: IscClient): Promise<void> {
+  let f: Awaited<ReturnType<typeof find>>;
+  try { f = await find(client); } catch (e) {
+    throw new IscError(`${client.tenantName} couldn't be asked whether a pipeline may deploy to it, so nothing is planned or deployed: ${(e as Error).message}`);
   }
-  if (from === 'either' || from === 'pipeline') return;
-  if (from === 'sandbox' || from === 'git') throw new IscError(`Settings in the app at ${u.host} say deployments are made in the app only, so the pipeline plans and deploys nothing. An admin changes it under Settings, Git, "Deployments may come from".`);
-  throw new IscError(`The app at ${u.host} didn't say where deployments may come from, so nothing is planned or deployed. It needs version 1.2.0-rc.11 or later and settings it can read.`);
+  if (f) throw new IscError(`Deployments to ${client.tenantName} are made in the app only${f.by ? ` (set by ${f.by})` : ''}, so the pipeline plans and deploys nothing. An admin changes it in the app under Settings, Git, "Deployments may come from".`);
 }

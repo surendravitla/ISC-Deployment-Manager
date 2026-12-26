@@ -775,8 +775,9 @@ and evidence.
   on a command line, in a message or in a plan. Symbolic links, hooks and files over 20 MB are refused.
 
 **From one place only.** Under Settings, Git, "Deployments may come from" can be limited to the sandbox, to Git, or to the Git
-pipeline. With the last one this app plans and deploys nothing, and can still roll back what it deployed. A pipeline that has the
-app's address in `ISCDM_APP_URL` asks before each plan and deploy, and does nothing when the setting names the app. A plan made
+pipeline. With the last one this app plans and deploys nothing, and can still roll back what it deployed. For the
+first two the app keeps a marker in each target tenant (a transform that nothing uses, never compared or deployed), and a
+pipeline that finds it plans and deploys nothing. A plan made
 before the setting changed can't be deployed against it.
 
 A pipeline can do the same by pull request, with no server: see [ci/github/README.md](ci/github/README.md).

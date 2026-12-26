@@ -64,6 +64,8 @@ export function withoutRunState(value: any): any {
 
 /** The transform that holds the settings lock (settingslock.ts): the app's own, never compared or deployed. */
 export const LOCK_NAME = 'ISC Deployment Manager settings lock';
+/** The transform that tells a pipeline to leave this tenant to the app. */
+export const APP_ONLY_NAME = 'ISC Deployment Manager deploys from the app only';
 
 export async function exportConfig(client: IscClient, types?: string[], description = 'iscdm export', timeoutSeconds = 1800,
   objectOptions?: Record<string, { includedNames?: string[] }>): Promise<ExportDoc> {
@@ -72,7 +74,7 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   // Planned deletes and attached files are this app's own entries, not SailPoint types: never asked of SP-Config.
   const spTypes = asked.filter((t) => !extra.includes(t) && !SOURCE_DETAIL_TYPES.has(t) && !NOT_SP_CONFIG.has(t));
   const doc = spTypes.length ? await spConfigExport(client, spTypes, description, timeoutSeconds, objectOptions) : { objects: [] as SpItem[] };
-  doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && it.self?.name === LOCK_NAME));
+  doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && (it.self?.name === LOCK_NAME || it.self?.name === APP_ONLY_NAME)));
   if (extra.length && extraReader) {
     const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => [String(o.self!.name), String(o.self!.id)]));
     doc.objects.push(...await extraReader.read(client, extra, sources));

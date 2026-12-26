@@ -8,6 +8,7 @@
  *   jobs/             background job records
  */
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
+import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
 import { secretNames } from './sourceroute';
 import { readText } from './text';
@@ -1222,11 +1223,6 @@ function newRunId(o: EngineOptions, ticket: string): string {
   for (let i = 2; ; i++) if (take(`${base}-${i}`)) return `${base}-${i}`;
 }
 
-/** Where Settings let deployments come from, for a pipeline that asks; null when the settings can't be read. */
-export function deployFrom(o: EngineOptions): DeployFrom | null {
-  try { return policyOf(o).extras.git.deploy_from; } catch { return null; }
-}
-
 /** Why Settings doesn't allow a deployment from this place, or null. */
 function sourceRefused(policy: Policy, git: boolean): string | null {
   switch (policy.extras.git.deploy_from) {
@@ -2098,6 +2094,22 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
       throw new EngineError(`Not saved: the settings are locked in ${target.tenantName}. Only a SailPoint tenant admin can change them or the lock.`, 403);
     }
   }
+  // The marker for pipelines goes in before the settings change and comes out after, so a pipeline is never let in too early.
+  const appOnly = (from: DeployFrom) => from === 'sandbox' || from === 'git';
+  const was = appOnly(policyOf(o).extras.git.deploy_from);
+  const wanted = appOnly(settings.extras.git.deploy_from);
+  const mark = async (on: boolean): Promise<void> => {
+    for (const st of stages(o)) {
+      const c = stageClient(st);
+      if (!c) continue;
+      try { await markAppOnly(c, on, viewer.name); } catch (e) {
+        throw new EngineError(on
+          ? `Not saved: a pipeline is told through ${c.tenantName} that only the app deploys, and that couldn't be written there: ${(e as Error).message}`
+          : `The settings were saved here, but ${c.tenantName} still tells pipelines that only the app deploys: ${(e as Error).message}`, 502);
+      }
+    }
+  };
+  if (wanted) await mark(true);
   const policyPath = o.policyPath;
   const changed = await withLock(dataDirOf(o), 'settings', 'Settings', () => {
     // Checked again under the lock: another computer may have saved in between.
@@ -2109,6 +2121,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     confirmSettings(policyPath, viewer.name);
     return sections;
   });
+  if (was && !wanted) await mark(false);
   if (target && (lock.on || wantLock)) {
     try {
       if (wantLock) await writeLock(target, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name });
