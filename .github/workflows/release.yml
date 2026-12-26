@@ -31,11 +31,13 @@ jobs:
       - run: npm run release
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: 'release/*.tar.gz, release/SHA256SUMS, release/sbom.cdx.json'
+          subject-path: 'release/*.tar.gz, release/sbom.cdx.json'
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A tag with a hyphen (v1.2.0-rc.1) is published as a pre-release.
+          # One checksum file per release: SHA256SUMS.txt, made by the checksums job from every published file.
+          rm -f release/SHA256SUMS
           case "$TAG" in v[0-9]*) ;; *) echo "The tag must look like v1.2.3: $TAG"; exit 1 ;; esac
           pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" release/* --title "$TAG" --notes-file docs/RELEASE-NOTES.md --target "$GITHUB_SHA" $pre
@@ -109,10 +111,11 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           # Its own name and identity (app/desktop-builder.json), so it runs next to the plain UI Development Kit
-          # desktop app and keeps its own settings folder. The version is the engine's.
+          # desktop app and keeps its own settings folder. The version is the release tag's, so a pre-release
+          # (1.2.0-rc.1) shows as one in the installer and under Settings, Apps.
           cp ../app/desktop-builder.json .
           npx electron-builder build ${{ matrix.targets }} --publish never --config desktop-builder.json \
-            -c.extraMetadata.version="$(node -p "require('../package.json').version")"
+            -c.extraMetadata.version="${TAG#v}"
       - name: Collect the files
         run: |
           mkdir -p out

@@ -5150,10 +5150,10 @@ index 0000000..7a61d0f
 +}
 diff --git a/projects/sailpoint-components/src/lib/deployments/deployments.component.html b/projects/sailpoint-components/src/lib/deployments/deployments.component.html
 new file mode 100644
-index 0000000..915b535
+index 0000000..3bdd694
 --- /dev/null
 +++ b/projects/sailpoint-components/src/lib/deployments/deployments.component.html
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,244 @@
 +<main class="pa-page">
 +  <header class="pa-header">
 +    <div class="pa-heading">
@@ -5161,13 +5161,16 @@ index 0000000..915b535
 +      <p>Every change from the sandbox to your other tenants, with its plan, approvals and evidence.</p>
 +    </div>
 +    <div class="pa-header-actions">
-+      <a mat-stroked-button routerLink="/deployment-settings"><mat-icon>settings</mat-icon> Settings</a>
-+      <a mat-stroked-button routerLink="/deployment-export"><mat-icon>upload</mat-icon> Export to Git</a>
++      <!-- Nothing but Refresh for someone who may not open Deployments: the rest would only refuse them. -->
++      @if (caps()) {
++        <a mat-stroked-button routerLink="/deployment-settings"><mat-icon>settings</mat-icon> Settings</a>
++        <a mat-stroked-button routerLink="/deployment-export"><mat-icon>upload</mat-icon> Export to Git</a>
++      }
 +      <button mat-stroked-button type="button" (click)="load()" [disabled]="loading() || !available">
 +        <mat-icon>refresh</mat-icon> Refresh
 +      </button>
 +      @if (caps()?.singleUser && !caps()?.demo) { <button mat-stroked-button type="button" (click)="demo(true)" [disabled]="!available" title="Shows sample deployments from made-up tenants in place of your own, until you leave the demo. Nothing touches a real tenant."><mat-icon>science</mat-icon> Demo data</button> }
-+      <button mat-stroked-button type="button" (click)="reportProblem()" [disabled]="!available" title="Saves a file to attach to a problem report. It holds no names, addresses or secrets."><mat-icon>bug_report</mat-icon> Report a problem</button>
++      @if (caps()) { <button mat-stroked-button type="button" (click)="reportProblem()" [disabled]="!available" title="Saves a file to attach to a problem report. It holds no names, addresses or secrets."><mat-icon>bug_report</mat-icon> Report a problem</button> }
 +      @if (caps()?.canAuthor && !caps()?.demo) {
 +        <a mat-flat-button color="primary" routerLink="/deployment-new"><mat-icon>add</mat-icon> New deployment</a>
 +      }

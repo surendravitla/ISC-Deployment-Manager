@@ -4,7 +4,7 @@ Moves configuration between SailPoint Identity Security Cloud tenants with a pla
 verification, rollback and evidence. See README.md for setup and docs/SECURITY-REVIEW.md for the security review.
 
 Each release contains the product (`.tar.gz`), a CycloneDX bill of materials (`sbom.cdx.json`), the runtime
-vulnerability check (`npm-audit.json`), the test run (`test-results.txt`) and `SHA256SUMS`.
+vulnerability check (`npm-audit.json`), the test run (`test-results.txt`) and `SHA256SUMS.txt`.
 
 It also has the desktop app (the UI Development Kit with Deployments inside). For Windows:
 `ISC-Deployment-Manager-Setup-windows.exe` (the installer; silent install with `/S`, add `/allusers` for everyone),
@@ -14,7 +14,7 @@ the release was built with a signing certificate; each has a GitHub build attest
 
 Check a download:
 
-    sha256sum -c SHA256SUMS                      (Windows: Get-FileHash <file> -Algorithm SHA256)
+    sha256sum -c SHA256SUMS.txt --ignore-missing (Windows: Get-FileHash <file> -Algorithm SHA256)
     gh attestation verify <file> --repo <owner>/<repo>
 
 ## Version 1.1.0
@@ -40,6 +40,11 @@ Found by installing the pre-release on a new server from the README alone and ru
   to single sign-on.
 - Compare: objects deployed with an owner chosen in the target showed as changed straight afterwards, and a field
   left out on one side and empty on the other counted as a difference. Neither does now.
+- Clean install on a new Windows computer, from the README alone: the quick start now signs in before the demo
+  (the desktop app shows Deployments only once connected), describes the first screen, and says where the app
+  keeps its data and what uninstalling leaves. A release has one checksum file, and a pre-release shows its
+  full version in the installer.
+- Someone who may not open Deployments no longer sees its Settings, Export and Report a problem buttons.
 - A link to a deployment that isn't in this app's list said "Not found". It now says where the deployment may be.
 - The empty Deployments page told people to run a command. It now points to New deployment.
 - README: installing the team server from the published image, the sign-in client's scope and grant types, HTTPS,

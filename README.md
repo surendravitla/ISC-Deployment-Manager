@@ -12,19 +12,25 @@
 
 Nothing in these steps changes a tenant.
 
-1. **Get it.** From the Releases page take the Windows installer, or run the team server from the published
-   image ([Install the app: team server](#install-the-app-team-server-docker) has the few settings it needs).
+1. **Get it.** From the Releases page take the newest release (while the page shows only pre-releases, the
+   newest of those) and its Windows installer, or run the team server from the published image
+   ([Install the app: team server](#install-the-app-team-server-docker) has the few settings it needs).
    Check the download first ([Check a download](#check-a-download)).
-2. **Look around with demo data.** Open Deployments and choose **Try with demo data** (desktop app). You get four
+2. **Open it and sign in to a tenant.** The desktop app opens on the UI Development Kit's welcome page with an
+   **Environment & Connection** form below it (make the window larger if you don't see the form). Choose
+   **+ Create New Environment** and fill in the environment name, tenant name, tenant URL and API base URL; the
+   sign-in method is already set to the browser sign-in. Connect. **Deployments** then appears in the menu on
+   the left; it isn't there before you connect. Signing in changes nothing in the tenant.
+3. **Look around with demo data.** Open Deployments and choose **Try with demo data** (desktop app). You get four
    sample deployments from made-up tenants: one waiting for approval, one approved, one deployed and one
    rolled back. Open each, read the plan and the change report. **Leave the demo** takes you back.
-3. **Connect your tenants, read-only.** Settings › Connections: add the sandbox and the target, each with a
+4. **Connect your tenants, read-only.** Settings › Connections: add the sandbox and the target, each with a
    connection that may only read ([Least privilege](#least-privilege)). Press **Test** on each. Under
    Settings › Deploy switch on **Read-only mode**.
-4. **Compare.** New deployment reads both tenants and lists what is new or changed.
-5. **Plan one small thing.** Tick one transform, give it a ticket and a title, **Create plan**. The plan shows
+5. **Compare.** New deployment reads both tenants and lists what is new or changed.
+6. **Plan one small thing.** Tick one transform, give it a ticket and a title, **Create plan**. The plan shows
    every field that would change, who would be affected, and what the sign-ins can and can't see.
-6. **When you are ready to deploy,** give the target connection the rights to change what you deploy, switch
+7. **When you are ready to deploy,** give the target connection the rights to change what you deploy, switch
    Read-only mode off, and choose a preset under Settings › Features.
 
 The Getting started panel on the Deployments page follows the same steps and ticks them off.
@@ -179,7 +185,7 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
      caddy caddy reverse-proxy --from <your host> --to 127.0.0.1:3000
    ```
 
-5. Open `https://<your host>`, sign in as a SailPoint tenant admin, and continue from step 3 of the quick start.
+5. Open `https://<your host>`, sign in as a SailPoint tenant admin, and continue from step 4 of the quick start.
 
 Building from this repository instead: copy `app/.env.example` to `app/.env`, fill it in, and run
 `docker compose -f app/docker-compose.yml up -d --build`.
@@ -198,14 +204,14 @@ secrets have to be entered again.
 For one person, or for trying the product without running a server (see "Which setup to use" above for what a desktop copy can and can't enforce). Each person runs the UI Development Kit's desktop app with Deployments inside and signs in to SailPoint there as usual.
 
 1. Download it from the project's GitHub **Releases** page. Each release has the desktop app for Windows, macOS (`.dmg`) and Linux (`.AppImage`), built on GitHub with a build record you can check (`gh attestation verify <file> --repo surendravitla/ISC-Deployment-Manager`). For Windows there are three files; most people want the first:
-   - `ISC-Deployment-Manager-Setup-windows.exe`: the installer. It asks whether to install for you only (no admin rights needed) or for everyone on the computer, lets you choose the folder, and adds Start menu and desktop shortcuts and an entry under Settings › Apps for uninstalling. Uninstalling keeps your settings and deployments. Installing a newer version over an older one keeps them too.
+   - `ISC-Deployment-Manager-Setup-windows.exe`: the installer. It asks whether to install for you only (no admin rights needed) or for everyone on the computer, lets you choose the folder, and adds Start menu and desktop shortcuts and an entry under Settings › Apps for uninstalling. Installed for everyone it goes to `C:\Program Files\isc-deployment-manager`; installed for you only, to a folder under your own profile. Uninstalling keeps your settings and deployments, and installing a newer version over an older one keeps them too. They are kept apart from the program, in the app's own folder under `%APPDATA%`; **Deployments › Settings › Where deployments are kept** shows the exact folder. Delete that folder after uninstalling to remove them as well.
    - `ISC-Deployment-Manager-Portable-windows.exe`: runs without installing. It unpacks itself on every start, so it takes longer to open, and some antivirus tools stop it.
    - `ISC-Deployment-Manager-windows.zip`: the unpacked program, for computers where installers aren't allowed. Unzip it and run `isc-deployment-manager.exe`.
    - Only one copy runs at a time: opening it again brings the open window to the front.
    - For IT teams: install silently with `ISC-Deployment-Manager-Setup-windows.exe /S` (for you only) or `/S /allusers` (for everyone, run as administrator). Choose the folder with `/D=C:\Path\To\Folder` as the last option.
    - Signing: unless the release was built with a code-signing certificate, Windows SmartScreen shows "Windows protected your PC" the first time (More info › Run anyway), and macOS may ask you to open it from System Settings › Privacy & Security. To sign the Windows files, add the repository secrets `WINDOWS_CERTIFICATE` (the `.pfx` file, base64) and `WINDOWS_CERTIFICATE_PASSWORD` before tagging a release; to sign a build made on your own computer, set `CSC_LINK` (path to the `.pfx`) and `CSC_KEY_PASSWORD` before running `Build-Desktop.cmd`. An organization-wide certificate (for example from the company's own certificate authority, trusted by its computers) also removes the warning inside that organization.
    - To build it yourself instead (for example with your own kit components), double-click `Build-Desktop.cmd` (needs Node.js 20+ and Git; 15-25 minutes). The three Windows files go to `release\desktop\`. The packaging settings are in `app/desktop-builder.json`, and the version shown in the installer and under Settings › Apps comes from `package.json`.
-2. In the app, choose your tenant, click the gear to set the sign-in method (OAuth is the browser sign-in), and connect. No `.env` or sign-in client of the app's own is needed: Deployments uses the person's own SailPoint sign-in in the desktop app.
+2. In the app, choose your tenant, or on a new install **+ Create New Environment** and fill in the form (environment name, tenant name, tenant URL, API base URL; the sign-in method is on the same form, and OAuth is the browser sign-in), and connect. Deployments appears in the left menu once you are connected. No `.env` or sign-in client of the app's own is needed: Deployments uses the person's own SailPoint sign-in in the desktop app.
 3. In **Deployments › Settings › Where deployments are kept**, choose:
    - **This computer** (the default): deployments, settings and evidence stay on that computer. Good for one person.
    - **A shared folder**: a network share (for example `\\fileserver\iam\deployments`) that everyone on the team chooses. Everyone then sees the same deployments, approvals, settings and evidence.
@@ -839,7 +845,8 @@ or critical runtime vulnerabilities. It contains:
 - the product as `.tar.gz`;
 - a CycloneDX bill of materials;
 - the vulnerability check and the test run;
-- `SHA256SUMS`, signed with cosign (`COSIGN_KEY`) or GPG (`RELEASE_GPG_KEY`) when one is set up.
+- `SHA256SUMS`, signed with cosign (`COSIGN_KEY`) or GPG (`RELEASE_GPG_KEY`) when one is set up. This is the
+  local build's file. A release on GitHub has one checksum file, `SHA256SUMS.txt`, covering every file there.
 
 Pushing a version tag (`v1.0.1`) runs the same on GitHub, adds a signed build-provenance attestation, and
 publishes a GitHub release. The security review is
