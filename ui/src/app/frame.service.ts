@@ -34,12 +34,21 @@ export class FrameService {
     return source ? { kind: 'sandbox', label: 'Source: Sandbox', tenant: source } : { kind: 'none', label: 'No sandbox connected yet', tenant: '' };
   });
 
+  /** How many deployments wait for this person, for the number in the header. */
+  readonly toApprove = signal(0);
+  async countApprovals(): Promise<void> {
+    if (!this.caps()?.canApprove) { this.toApprove.set(0); return; }
+    const all = await this.api.approvals().catch(() => []);
+    this.toApprove.set(all.filter((a) => !a.notYours).length);
+  }
+
   /** Read again by each page as it opens, so a change of rights shows at the next page. */
   async load(): Promise<Capabilities> {
     try {
       const c = await this.api.capabilities();
       this.caps.set(c);
       this.noAccess.set(null);
+      void this.countApprovals();
       return c;
     } catch (e) {
       const m = e instanceof Error ? e.message : '';

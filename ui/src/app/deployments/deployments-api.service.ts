@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch } from './deployments.models';
+import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -20,6 +20,10 @@ export class DeploymentsApiService {
 
   detail(id: string): Promise<DeploymentDetail> {
     return this.get<DeploymentDetail>(`deployments/${encodeURIComponent(id)}`);
+  }
+
+  approvals(): Promise<ApprovalItem[]> {
+    return this.get<ApprovalItem[]>('deployments/approvals');
   }
 
   progress(id: string): Promise<DeployProgress> {
@@ -125,8 +129,8 @@ export class DeploymentsApiService {
   }
 
   /** deleteNames: for each planned delete, the object's name as the approver typed it. */
-  decide(id: string, decision: 'approve' | 'reject', comment: string, deleteNames: Record<string, string> = {}): Promise<DeploymentDetail> {
-    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, deleteNames });
+  decide(id: string, decision: 'approve' | 'reject', comment: string, deleteNames: Record<string, string> = {}, seen = ''): Promise<DeploymentDetail> {
+    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, deleteNames, seen });
   }
 
   /** Typed secrets go with this one request only; nothing here keeps them. */

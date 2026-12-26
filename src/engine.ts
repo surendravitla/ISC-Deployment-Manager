@@ -848,10 +848,68 @@ function nextStageOf(o: EngineOptions, run: Run, p: Plan): DeploymentDetail['nex
   return { name: next.name, tenant: stageClient(next)?.tenantName ?? null, canDeployNext: problem === null, reason: problem };
 }
 
-export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', deleteNames: Record<string, string> = {}): Promise<DeploymentDetail> {
+/** One deployment waiting for approval, with what an approver reads before deciding. */
+export interface ApprovalItem {
+  id: string;
+  ticket: string;
+  title: string;
+  author: string;
+  target: string;
+  stage: string;
+  /** When it was planned. Sent back with the decision, so a plan made again since can't be decided unread. */
+  planned: string;
+  risk: Plan['risk'] | null;
+  adds: string[];
+  modifies: { key: string; fields: string[] }[];
+  deletes: string[];
+  gained: number;
+  lost: number;
+  warnings: string[];
+  cautions: string[];
+  /** Points of the impact analysis marked for review. */
+  review: string[];
+  requirements: { name: string; have: number; count: number }[];
+  /** Null when this person may decide it now; otherwise why not. */
+  notYours: string | null;
+  /** Set when it can only be decided on its own page, and why. */
+  openFirst: string | null;
+}
+
+/** Everything waiting for approval: what this person can decide first, oldest first. */
+export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Promise<ApprovalItem[]> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const out: ApprovalItem[] = [];
+  for (const s of listDeployments(o).filter((x) => x.status === 'Waiting for approval')) {
+    const run = openRun(o, s.id);
+    if (!run) continue;
+    const p = run.load<Plan>('plan.json');
+    const state = await approvalState(o, run, viewer);
+    const deletes = p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length));
+    const access = p.analysis?.access ?? [];
+    out.push({
+      id: s.id, ticket: p.ticket, title: p.title || p.ticket || s.id, author: p.author, target: p.target, stage: s.stage, planned: p.created,
+      risk: p.risk ?? null, adds: p.adds.filter((k) => !k.startsWith('DELETE::')), deletes,
+      modifies: Object.entries(p.modifies).map(([key, changes]) => ({ key, fields: [...new Set(changes.map((c) => c.path))] })),
+      gained: access.reduce((n, r) => n + (r.gained ?? 0), 0), lost: access.reduce((n, r) => n + (r.lost ?? 0), 0),
+      warnings: p.warnings, cautions: (p.cautions ?? []).map((c) => c.text),
+      review: (p.analysis?.findings ?? []).filter((f) => f.level === 'high').map((f) => `${f.key}: ${f.message}`),
+      requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
+      notYours: state.cannotDecideReason,
+      openFirst: deletes.length ? 'It deletes objects. Open it to type the name of each one.' : null,
+    });
+  }
+  return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));
+}
+
+export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', deleteNames: Record<string, string> = {}, seen = ''): Promise<DeploymentDetail> {
   const run = mustRun(o, id);
+  // What was read is what is decided: a plan made again since then has to be read again.
+  const asSeen = () => {
+    if (seen && mustRun(o, id).load<Plan>('plan.json').created !== seen) throw new EngineError('This was planned again after you opened the page. Read the new plan, then decide.', 409);
+  };
   if (!viewer) throw new EngineError('Sign in to approve.', 401);
   if (decision !== 'approve' && decision !== 'reject') throw new EngineError('decision must be approve or reject', 400);
+  asSeen();
   if (decision === 'approve') {
     // Each planned delete is approved by typing the object's name.
     const wrong = untypedDeletes(run.load<Plan>('plan.json').coverage, deleteNames);
@@ -864,6 +922,7 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
   const inGroups = await viewerGroups(requirementGroups(policy), viewer, client(o, 'target'));
   // One decision at a time per deployment, across computers sharing the data folder.
   await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
+    asSeen();
     const fresh = await approvalState(o, mustRun(o, id), viewer);
     if (!fresh.canDecide) throw new EngineError(fresh.cannotDecideReason ?? 'Not allowed.', 409);
     await recordDecision(run, policy, client(o, 'target'), viewer.name, decision, comment.slice(0, 2000), inGroups);

@@ -130,7 +130,7 @@ async function main() {
 
     const admin = await signIn('alex-morgan');
     check('signing in with SSO opens Deployments', await admin.locator('h1').innerText().then((t) => t.startsWith('Deployments')));
-    check('header has the four links', (await admin.locator('.links a').allInnerTexts()).join('|') === 'Deployments|New deployment|Export to Git|Settings', (await admin.locator('.links a').allInnerTexts()).join('|'));
+    check('header has the links', (await admin.locator('.links a').allInnerTexts()).join('|') === 'Deployments|Approvals|New deployment|Export to Git|Settings', (await admin.locator('.links a').allInnerTexts()).join('|'));
     check('strip names the sandbox, green', await admin.locator('.strip.sandbox').innerText().then((t) => /sandbox/i.test(t) && t.includes('acme-sandbox')));
     await look(admin, 'Deployments, first time', 'list-first');
 
@@ -202,6 +202,54 @@ async function main() {
     await second.waitForSelector('text=1 of 1');
     check('a second person approves', await second.locator('.steps .done').count() === 2);
 
+    // ------------------------------------------------------------------ several approvals on one page
+    const planned = await admin.evaluate(async () => {
+      const me = await (await fetch('/api/auth/me')).json();
+      const out = [];
+      for (const [ticket, keys] of [['CHG-1050', ['TRANSFORM::Cost Center 05']], ['CHG-1051', ['TRANSFORM::Cost Center 06', 'TRANSFORM::Cost Center 07']], ['CHG-1052', ['TRANSFORM::Cost Center 08']]]) {
+        const j = await (await fetch('/api/deployments', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ ticket, title: `Cost centers ${ticket}`, keys, canaries: [], stage: 'Test' }) })).json();
+        for (let i = 0; i < 200; i++) { const s = await (await fetch(`/api/deployments/jobs/${j.id}`)).json(); if (s.status !== 'running') { out.push(s.status); break; } await new Promise((r) => setTimeout(r, 100)); }
+      }
+      return out.join('|');
+    });
+    check('three more planned', planned === 'succeeded|succeeded|succeeded', planned);
+    await second.goto(`${w.url}/#/deployments`);
+    await second.reload();
+    await settle(second);
+    check('the header counts what waits for this person', await second.locator('nav.links .count').innerText().then((t) => t.startsWith('3')), await second.locator('nav.links').innerText());
+    await second.click('nav.links a:has-text("Approvals")');
+    await second.waitForSelector('.item >> nth=2');
+    check('nothing is ticked to begin with', await second.locator('.item input:checked').count() === 0 && await second.locator('.btn-primary').isDisabled());
+    await second.click('button:has-text("Select all")');
+    await look(second, 'Approvals', 'approvals');
+    await second.getByRole('checkbox', { name: 'Select CHG-1052' }).uncheck();
+    await second.getByLabel('Comment').fill('Agreed for all.');
+    // One of the two is planned again after the page was opened: that one must not be approved unread.
+    const replanned = await admin.evaluate(async () => {
+      const me = await (await fetch('/api/auth/me')).json();
+      const list = await (await fetch('/api/deployments')).json();
+      const id = list.find((d) => d.ticket === 'CHG-1051').id;
+      const j = await (await fetch('/api/deployments', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ ticket: 'CHG-1051', title: 'Cost centers CHG-1051', keys: ['TRANSFORM::Cost Center 06'], canaries: [], stage: 'Test', replace: id }) })).json();
+      for (let i = 0; i < 200; i++) { const s = await (await fetch(`/api/deployments/jobs/${j.id}`)).json(); if (s.status !== 'running') return s.status; await new Promise((r) => setTimeout(r, 100)); }
+      return 'slow';
+    });
+    check('one planned again meanwhile', replanned === 'succeeded', replanned);
+    await second.click('button:has-text("Approve 2 deployments")');
+    await second.waitForSelector('.callout:has-text("Approved")');
+    await second.waitForSelector('text=planned again after you opened the page');
+    check('approved together, except the plan that had changed', await second.locator('.callout:has-text("Approved")').innerText().then((t) => t.includes('CHG-1050') && !t.includes('CHG-1051')) && await second.locator('.item').count() === 2);
+    check('what was refused is no longer ticked, and the comment is gone', await second.locator('.item input:checked').count() === 0 && await second.getByLabel('Comment').inputValue() === '');
+    for (const t of ['CHG-1051', 'CHG-1052']) await second.getByRole('checkbox', { name: `Select ${t}` }).check();
+    await second.click('.box button:has-text("Reject")');
+    check('rejecting several asks why', (await second.locator('.box [role=alert]').innerText()).includes('Say why'));
+    await second.getByLabel('Comment').fill('Not needed.');
+    await second.click('.box button:has-text("Reject 2 deployments")');
+    await second.waitForSelector('.callout:has-text("Rejected")');
+    check('rejected together, and nothing waits any more', await second.locator('text=Nothing waits for you').count() === 1);
+    await admin.goto(`${w.url}/#/approvals`);
+    await settle(admin);
+    check('the author has nothing to approve there', await admin.locator('.item').count() === 0);
+
     // ------------------------------------------------------------------ deploying, with the tenant asking to slow down once
     w.qa.delayMs = 120;
     w.qa.rateLimit.set('GET /sp-config/v1/import/*', { retryAfter: '5', times: 1 });
@@ -217,7 +265,7 @@ async function main() {
     if (slowed) { await picture(admin, 'deploying'); await size(admin, 'Deploying', 390); await admin.setViewportSize({ width: 1360, height: 900 }); }
     await second.goto(`${w.url}/#/deployments`);
     await second.waitForSelector('text=Recent deployments');
-    check('the list says Deploying while it runs', await second.locator('.table .badge').first().innerText() === 'Deploying', await second.locator('.table .badge').first().innerText());
+    check('the list says Deploying while it runs', (await second.locator('.table .badge').allInnerTexts()).includes('Deploying'), (await second.locator('.table .badge').allInnerTexts()).join('|'));
     await admin.waitForSelector('h2:has-text("Verification after deploy")', { timeout: 120_000 });
     w.qa.delayMs = 0;
     await settle(admin);

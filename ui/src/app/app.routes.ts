@@ -15,6 +15,7 @@ export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: '/deployments' },
   { path: 'sign-in', component: SignInComponent, title: `Sign in - ${NAME}` },
   { path: 'deployments', canActivate: [signedIn], title: `Deployments - ${NAME}`, loadComponent: () => import('./deployments/deployments.component').then((m) => m.DeploymentsComponent) },
+  { path: 'approvals', canActivate: [signedIn], title: `Approvals - ${NAME}`, loadComponent: () => import('./deployments/approvals/approvals.component').then((m) => m.ApprovalsComponent) },
   { path: 'deployment', canActivate: [signedIn], title: `Deployment - ${NAME}`, loadComponent: () => import('./deployments/deployment-detail/deployment-detail.component').then((m) => m.DeploymentDetailComponent) },
   { path: 'deployment-new', canActivate: [signedIn], title: `New deployment - ${NAME}`, loadComponent: () => import('./deployments/deployment-new/deployment-new.component').then((m) => m.DeploymentNewComponent) },
   { path: 'deployment-settings', canActivate: [signedIn], canDeactivate: [(page: { mayLeave(): boolean }) => page.mayLeave()], title: `Settings - ${NAME}`, loadComponent: () => import('./deployments/deployment-settings/deployment-settings.component').then((m) => m.DeploymentSettingsComponent) },

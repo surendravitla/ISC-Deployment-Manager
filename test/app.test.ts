@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
   EngineError, capabilities, decide, getDeployment, getScan, listDeployments, reportHtml, startDeploy, startPlan,
-  deployProgress, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
+  approvalQueue, deployProgress, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
 } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
@@ -261,4 +261,20 @@ test('an export can be taken as a zip, without a Git folder, by authors only', a
   await gitSave(o(), author, { id: (await gitPreview(o(), author, { keys: ['TRANSFORM::Email Lower'] })).id });
   const next = await gitPreview(o(), author, { keys: ['TRANSFORM::New Transform', 'TRANSFORM::Email Lower'] });
   assert.deepEqual(Object.fromEntries(next.files.map((f) => [f.key, f.since])), { 'TRANSFORM::Email Lower': 'same', 'TRANSFORM::New Transform': 'new' });
+});
+
+test('approvals on one page: what each person may decide, and never a plan that changed since it was read', async () => {
+  const id = await createCHG1();
+  const [mine] = await approvalQueue(o(), approver);
+  assert.equal(mine.id, id);
+  assert.equal(mine.notYours, null);
+  assert.equal(mine.openFirst, null);
+  assert.equal(mine.adds.length + mine.modifies.length, 3);
+  assert.match((await approvalQueue(o(), author))[0].notYours!, /You wrote this change/);
+  assert.match((await approvalQueue(o(), mallory))[0].notYours!, /Deployment Approvers/);
+  await expectError(approvalQueue(o(), null), 401);
+  await expectError(decide(o(), id, approver, 'approve', '', {}, '2020-01-01T00:00:00Z'), 409, /planned again after you opened the page/);
+  assert.equal((await approvalQueue(o(), approver)).length, 1);
+  await decide(o(), id, approver, 'approve', 'Agreed', {}, mine.planned);
+  assert.equal((await approvalQueue(o(), approver)).length, 0);
 });

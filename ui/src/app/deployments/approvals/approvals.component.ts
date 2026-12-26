@@ -1,0 +1,103 @@
+import { CommonModule } from '@angular/common';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { RouterModule } from '@angular/router';
+import { FrameService, stageKind } from '../../frame.service';
+import { IconComponent } from '../../ui/icon.component';
+import { DeploymentsApiService } from '../deployments-api.service';
+import { ApprovalItem } from '../deployments.models';
+import { plural, splitKey, typeWords, when } from '../deployments.utils';
+
+/** Every deployment waiting for approval on one page. Each one ticked is still decided, and recorded, on its own. */
+@Component({
+  selector: 'app-approvals',
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  templateUrl: './approvals.component.html',
+  styleUrl: './approvals.component.scss',
+})
+export class ApprovalsComponent implements OnInit {
+  private readonly api = inject(DeploymentsApiService);
+  readonly frame = inject(FrameService);
+  readonly when = when;
+  readonly plural = plural;
+  readonly splitKey = splitKey;
+  readonly typeWords = typeWords;
+
+  readonly loading = signal(true);
+  readonly error = signal<string | null>(null);
+  readonly items = signal<ApprovalItem[]>([]);
+  readonly mine = computed(() => this.items().filter((a) => !a.notYours));
+  readonly others = computed(() => this.items().filter((a) => a.notYours));
+  readonly chosen = signal<Set<string>>(new Set());
+  readonly comment = signal('');
+  /** The deployment being decided right now, by its ticket. */
+  readonly deciding = signal<string | null>(null);
+  readonly formError = signal<string | null>(null);
+  readonly done = signal<{ decision: 'approve' | 'reject'; names: string[] } | null>(null);
+  /** Why a decision was refused, by deployment. */
+  readonly refused = signal<Record<string, string>>({});
+
+  readonly picked = computed(() => this.mine().filter((a) => this.chosen().has(a.id)));
+  /** High-risk ones are left out of "Select all": they are ticked one by one. */
+  readonly easy = computed(() => this.mine().filter((a) => !a.openFirst && a.risk?.level !== 'high'));
+  readonly allEasy = computed(() => this.easy().length > 0 && this.easy().every((a) => this.chosen().has(a.id)));
+  readonly acknowledged = computed(() => this.picked().reduce((n, a) => n + a.cautions.length, 0));
+
+  keys(a: ApprovalItem): string[] { return a.modifies.map((m) => m.key); }
+  kindOf(a: ApprovalItem): string { return stageKind(this.frame.caps(), a.stage, a.target); }
+
+  ngOnInit(): void { void this.load(); }
+
+  async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set(null);
+    try {
+      const [items] = await Promise.all([this.api.approvals(), this.frame.load()]);
+      this.items.set(items);
+      this.chosen.update((s) => new Set([...s].filter((id) => items.some((a) => a.id === id && !a.notYours && !a.openFirst))));
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'Could not load the approvals.');
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  toggle(id: string, on: boolean): void {
+    this.chosen.update((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  }
+
+  toggleAll(): void {
+    const on = !this.allEasy();
+    for (const a of this.easy()) this.toggle(a.id, on);
+  }
+
+  async decide(decision: 'approve' | 'reject'): Promise<void> {
+    const list = this.picked();
+    this.formError.set(null);
+    this.done.set(null);
+    if (!list.length) return;
+    if (decision === 'reject' && !this.comment().trim()) {
+      this.formError.set('Say why you are rejecting, so the author knows what to fix.');
+      return;
+    }
+    const names: string[] = [];
+    const refused: Record<string, string> = {};
+    for (const a of list) {
+      this.deciding.set(a.ticket || a.id);
+      try {
+        await this.api.decide(a.id, decision, this.comment().trim(), {}, a.planned);
+        names.push(a.ticket || a.id);
+      } catch (e) {
+        refused[a.id] = e instanceof Error ? e.message : 'That did not work. Try again.';
+      }
+      // Also when refused: what it says now has to be read before it is ticked again.
+      this.toggle(a.id, false);
+    }
+    this.deciding.set(null);
+    this.refused.set(refused);
+    if (names.length) this.done.set({ decision, names });
+    // A comment never carries over to the next decision.
+    this.comment.set('');
+    await this.load();
+  }
+}

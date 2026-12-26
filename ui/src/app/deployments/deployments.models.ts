@@ -29,6 +29,25 @@ export interface DeploymentSummary {
   doing?: string | null;
 }
 
+/** One deployment waiting for approval, with what an approver reads before deciding. */
+export interface ApprovalItem {
+  id: string; ticket: string; title: string; author: string; target: string; stage: string; planned: string;
+  risk: { score: number; level: 'low' | 'medium' | 'high'; reasons: string[] } | null;
+  adds: string[];
+  modifies: { key: string; fields: string[] }[];
+  deletes: string[];
+  gained: number;
+  lost: number;
+  warnings: string[];
+  cautions: string[];
+  review: string[];
+  requirements: { name: string; have: number; count: number }[];
+  /** Null when this person may decide it now; otherwise why not. */
+  notYours: string | null;
+  /** Set when it can only be decided on its own page, and why. */
+  openFirst: string | null;
+}
+
 /** How far a deploy is, counted by the server from its own journal. */
 export interface DeployProgress {
   steps: { step: number; label: string; total: number; done: number }[];

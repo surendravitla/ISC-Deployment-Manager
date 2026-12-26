@@ -9,7 +9,7 @@
     <a class="brand" routerLink="/deployments" [attr.title]="me().version ? 'Version ' + me().version : null"><img src="icon.svg" alt="" width="32" height="32"> ISC Deployment Manager</a>
     <nav class="links" aria-label="Pages">
       @for (l of links(); track l.to) {
-        <a [routerLink]="l.to" [class.here]="l.here.test(page())" [attr.aria-current]="l.here.test(page()) ? 'page' : null"><app-icon [name]="l.icon" />{{ l.label }}</a>
+        <a [routerLink]="l.to" [class.here]="l.here.test(page())" [attr.aria-current]="l.here.test(page()) ? 'page' : null"><app-icon [name]="l.icon" />{{ l.label }}@if (l.to === '/approvals' && frame.toApprove()) { <span class="count">{{ frame.toApprove() }}<span class="sr"> waiting for you</span></span> }</a>
       }
     </nav>
     <div class="who">

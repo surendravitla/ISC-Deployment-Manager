@@ -1,0 +1,81 @@
+<div class="band"><div class="wrap band-top">
+  <div class="band-title">
+    <div class="eyebrow">{{ mine().length }} waiting for you</div>
+    <h1>Approvals</h1>
+    <p>Everything waiting for approval on one page. Tick what you agree with and approve it together; each deployment is still checked and recorded on its own.</p>
+  </div>
+  <div class="actions"><button class="btn" type="button" (click)="load()" [disabled]="loading() || !!deciding()"><app-icon name="refresh" />Refresh</button></div>
+</div></div>
+
+<main class="wrap page">
+  @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
+  @if (done(); as d) { <div class="callout info" role="status"><app-icon name="check-circle" [size]="20" /><div><p><strong>{{ d.decision === 'approve' ? 'Approved' : 'Rejected' }}:</strong> {{ d.names.join(', ') }}.</p></div></div> }
+
+  @if (loading() && !items().length) {
+    <div class="loading" role="status"><span class="spin"></span> Loading what waits for approval</div>
+  } @else if (!error()) {
+    <div class="cols">
+      <div>
+        <section class="panel" aria-labelledby="yours">
+          <div class="panel-head"><h2 id="yours">Waiting for you</h2>
+            @if (easy().length > 1) { <button class="btn" type="button" (click)="toggleAll()" [disabled]="!!deciding()">{{ allEasy() ? 'Clear all' : 'Select all' }}{{ easy().length < mine().length ? ' (not high risk)' : '' }}</button> }</div>
+          @for (a of mine(); track a.id) {
+            <article class="item" [class.on]="chosen().has(a.id)" [attr.aria-labelledby]="'t-' + a.id">
+              <label class="hit"><input type="checkbox" [disabled]="!!a.openFirst || !!deciding()" [checked]="chosen().has(a.id)" (change)="toggle(a.id, $any($event.target).checked)"><span class="sr">Select {{ a.ticket || a.id }}</span></label>
+              <div class="body">
+                <div class="top"><h3 [id]="'t-' + a.id"><a routerLink="/deployment" [queryParams]="{ id: a.id }"><span class="mono">{{ a.ticket || a.id }}</span> {{ a.title }}</a></h3>
+                  @if (a.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')">Risk {{ rk.level }}</span> }</div>
+                <p class="quiet">Planned by {{ a.author }}, {{ when(a.planned) }}, for <span class="tenant" [class]="'tenant ' + kindOf(a)"><span class="mono">{{ a.target }}</span></span>@if (a.stage && a.stage !== 'target') {&ngsp;({{ a.stage }})}.</p>
+                <ul class="sums">
+                  @if (a.adds.length) { <li><span class="badge ok">{{ a.adds.length | number }} new</span> {{ typeWords(a.adds) }}</li> }
+                  @if (a.modifies.length) { <li><span class="badge warn">{{ a.modifies.length | number }} changed</span> {{ typeWords(keys(a)) }}</li> }
+                  @if (a.deletes.length) { <li><span class="badge bad">{{ a.deletes.length | number }} deleted</span> {{ typeWords(a.deletes) }}</li> }
+                  @if (a.gained || a.lost) { <li><span class="badge" [class.bad]="a.lost">Access</span> {{ a.gained | number }} gained, {{ a.lost | number }} lost</li> }
+                </ul>
+                @if (a.risk?.reasons?.length) { <p class="quiet small">Why this risk: {{ a.risk!.reasons.join('; ') }}.</p> }
+                @for (c of a.cautions; track $index) { <p class="warn-text"><app-icon name="flag" /> <strong>You acknowledge:</strong> {{ c }}</p> }
+                @for (w of a.warnings; track $index) { <p class="warn-text"><app-icon name="alert" /> {{ w }}</p> }
+                @for (r of a.review; track $index) { <p class="warn-text"><app-icon name="eye" /> <strong>Review:</strong> {{ r }}</p> }
+                @for (r of a.requirements; track r.name) { @if (r.count > 1 || a.requirements.length > 1) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
+                @if (a.openFirst) { <p class="bad-text"><app-icon name="lock" /> {{ a.openFirst }}</p> }
+                @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why }}</p> }
+                <details><summary>Show the objects</summary>
+                  <ul class="plain small objects">
+                    @for (k of a.deletes; track k) { <li><strong class="bad-text">Deleted</strong> {{ splitKey(k).name }} <span class="quiet">({{ splitKey(k).type }})</span></li> }
+                    @for (m of a.modifies; track m.key) { <li><strong class="warn-text">Changed</strong> {{ splitKey(m.key).name }} <span class="quiet">({{ splitKey(m.key).type }}): {{ m.fields.slice(0, 6).join(', ') }}{{ m.fields.length > 6 ? ' and ' + (m.fields.length - 6) + ' more' : '' }}</span></li> }
+                    @for (k of a.adds; track k) { <li><strong class="ok-text">New</strong> {{ splitKey(k).name }} <span class="quiet">({{ splitKey(k).type }})</span></li> }
+                  </ul></details>
+                <a class="go" routerLink="/deployment" [queryParams]="{ id: a.id }" [attr.aria-label]="'Read the full plan of ' + (a.ticket || a.id)">Read the full plan</a>
+              </div>
+            </article>
+          } @empty { <p class="panel-note">Nothing waits for you.</p> }
+        </section>
+
+        @if (others().length) {
+          <section class="panel" aria-labelledby="others">
+            <div class="panel-head"><h2 id="others">Waiting for someone else</h2></div>
+            <ul class="lines">
+              @for (a of others(); track a.id) { <li><span class="mark"><app-icon name="clock" [size]="14" /></span><div><a routerLink="/deployment" [queryParams]="{ id: a.id }">{{ a.ticket || a.id }}: {{ a.title }}</a><span class="sub">{{ a.notYours }}</span></div></li> }
+            </ul>
+          </section>
+        }
+      </div>
+
+      <aside>
+        @if (mine().length) {
+          <section class="box stay" aria-labelledby="decide">
+            <h2 id="decide" class="eyebrow">Your decision</h2>
+            <div class="big"><strong>{{ picked().length }}</strong><span class="quiet">of {{ mine().length }} selected</span></div>
+            <label class="field"><span>Comment</span><textarea rows="3" placeholder="Saved with each deployment. Required to reject." [ngModel]="comment()" (ngModelChange)="comment.set($event)" [disabled]="!!deciding()"></textarea></label>
+            @if (acknowledged()) { <p class="quiet small">Approving acknowledges the {{ acknowledged() === 1 ? 'caution' : acknowledged() + ' cautions' }} shown on the selected deployments.</p> }
+            @if (formError()) { <p class="error" role="alert">{{ formError() }}</p> }
+            @if (deciding()) { <div class="busy" role="status"><span class="spin"></span>Saving your decision on {{ deciding() }}</div> }
+            <button class="btn btn-primary" type="button" (click)="decide('approve')" [disabled]="!picked().length || !!deciding()"><app-icon name="check" />Approve {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
+            <button class="btn btn-bad" type="button" (click)="decide('reject')" [disabled]="!picked().length || !!deciding()">Reject {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
+            <p class="quiet small">Approving deploys nothing. If a plan is made again, it needs approving again.</p>
+          </section>
+        }
+      </aside>
+    </div>
+  }
+</main>

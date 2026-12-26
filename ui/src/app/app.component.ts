@@ -28,6 +28,7 @@ export class AppComponent {
     const c = this.frame.caps();
     const all = [{ to: '/deployments', icon: 'list', label: 'Deployments', here: /^\/deployments?(\?|$)/ }];
     if (!c || this.frame.noAccess()) return this.frame.noAccess() ? [] : all;
+    if (c.canApprove) all.push({ to: '/approvals', icon: 'check-circle', label: 'Approvals', here: /^\/approvals/ });
     if (c.canAuthor) all.push({ to: '/deployment-new', icon: 'plus', label: 'New deployment', here: /^\/deployment-new/ });
     if (!c.viewOnly) {
       all.push({ to: '/deployment-export', icon: 'branch', label: 'Export to Git', here: /^\/deployment-export/ });

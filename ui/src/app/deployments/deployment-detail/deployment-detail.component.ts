@@ -806,8 +806,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.saving.set(true);
     this.decisionError.set(null);
     try {
-      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), decision === 'approve' ? this.deleteNames() : {}));
+      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), decision === 'approve' ? this.deleteNames() : {}, this.data()?.plan.created));
       this.comment.set('');
+      void this.frame.countApprovals();
     } catch (e) {
       this.decisionError.set(e instanceof Error ? e.message : 'That did not work. Try again.');
     } finally {

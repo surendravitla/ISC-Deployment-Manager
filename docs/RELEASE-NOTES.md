@@ -26,6 +26,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the
   people affected and its evidence on four tabs. Every page works at phone width and with a keyboard, in light and dark.
+- **Approvals on one page.** Everything waiting for an approver, with its risk, what changes and who is affected; several
+  can be approved or rejected together. Each is still checked and recorded on its own.
 - **A running deploy shows what it has written,** with a live log. When a tenant asks the app to slow down, the page says
   so and for how long. The page can be closed; the work goes on.
 - **Settings shows one section at a time.** Unsaved changes are kept while moving between sections, and the app asks

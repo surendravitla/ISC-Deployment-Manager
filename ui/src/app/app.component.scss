@@ -15,6 +15,7 @@
 .links a { display: inline-flex; align-items: center; gap: 8px; min-height: 56px; box-sizing: border-box; padding: 0 14px; font-weight: 500; color: #b8c9dd; border: solid transparent; border-width: 3px 0; text-decoration: none; }
 .links a:hover { color: #fff; }
 .links a.here { color: #fff; font-weight: 700; border-bottom-color: #fff; }
+.count { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #ffc95c; color: #1f2933; font-size: 12px; line-height: 20px; font-weight: 700; text-align: center; }
 .who { display: flex; align-items: center; gap: 12px; min-height: 56px; font-size: 13px; min-width: 0; }
 .face { width: 32px; height: 32px; flex: none; border-radius: 999px; background: #24375a; border: 1px solid #3a5078; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
@@ -26,10 +27,10 @@
 .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 24px; background: var(--bad-soft); color: var(--bad-text); font-weight: 600; }
 .main { flex: 1; outline: none; }
 @media (max-width: 640px) {
-  .strip { padding: 6px 16px; }
+  .strip { padding: 6px 16px; } .bar-in { gap: 0 4px; }
   .links { order: 3; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid #24375a; margin: 0 -16px; }
   .links a { min-height: 48px; padding: 0 16px; }
-  .who { margin-left: auto; gap: 6px; }
+  .who { margin-left: auto; gap: 0; }
   .brand { font-size: 15px; gap: 8px; }
   .name, .face { display: none; }
 }

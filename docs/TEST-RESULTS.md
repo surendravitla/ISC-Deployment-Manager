@@ -182,6 +182,7 @@ is signed in; the second was run in a browser against simulated tenants before t
 | Settings: 19 sections, one shown at a time; changes kept while switching; saved from another section | Pass |
 | Both sign-in buttons; a link to a deployment through sign-in, and when already signed in | Pass |
 | Someone who may only look: no Settings, Export or New deployment, also by typing the address | Pass |
+| Approvals page: three ticked together, one planned again meanwhile and refused, the rest approved or rejected | Pass |
 | Someone not listed: the no-access page | Pass |
 | The tenant asks the app to slow down during a deploy: shown on the page, carried on, nothing sent twice | Pass |
 | Nothing loaded from outside, no errors in the browser console | Pass |

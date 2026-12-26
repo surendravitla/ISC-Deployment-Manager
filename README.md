@@ -61,7 +61,8 @@ install or upgrade ISC itself. People sign in with their ISC account and:
 
 1. **Create** a deployment: compare sandbox with production, pick objects, enter the change ticket.
 2. **Review** the plan: every field that changes in production, and what changes for real identities.
-3. **Approve**: someone other than the author, from your approver group.
+3. **Approve**: someone other than the author, from your approver group. The **Approvals** page lists everything waiting
+   for that person, with the risk, what changes and who gains or loses access, and approves or rejects several at once.
 4. **Deploy**: someone other than the approver. Each object is written through SailPoint's own APIs
    (or through Configuration Hub, if you prefer); sources and canary identities are checked straight after.
 5. **Roll back** with one click if needed, and download the change report for the change board.
@@ -97,10 +98,10 @@ The rest of this page is the full reference.
 |---|---|---|
 | Engine and `iscdm` command | `src/` | TypeScript, on SailPoint's official SDK (`sailpoint-api-client`) |
 | Web server | `server/` | Sign-in, sessions and the way in to the engine. Plain Node.js, no web framework |
-| App screens | `ui/` | Deployments, New deployment, plan review, Settings and Export to Git (Angular) |
+| App screens | `ui/` | Deployments, Approvals, New deployment, plan review, Settings and Export to Git (Angular) |
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 286 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 287 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -532,6 +533,14 @@ acknowledging and never changes the risk.
 
 The patterns and dates are in `rules/platform-rules.json` under `deprecations`, so a new retirement is a change to
 that file. If the sign-in can't read the workflow library, the plan says so and still checks the rest.
+
+## Approving several deployments at once
+
+The **Approvals** page is in the header for everyone who may approve, with the number that waits for them. Tick the
+deployments, add a comment and approve or reject them together. Each one is still decided on its own on the server, with
+the same rules, and recorded with the person, the time and the comment. "Select all" leaves high-risk ones out; they are
+ticked one by one. A deployment that deletes objects has to be opened, because the approver types the name of each one.
+If a plan was made again after the page was opened, its approval is refused until the new plan has been read.
 
 ## Fixing, re-approving and withdrawing a deployment
 
@@ -1104,7 +1113,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (286 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (287 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License
@@ -1118,4 +1127,4 @@ MIT. See [LICENSE](LICENSE).
 | ![Signing in: single sign-on, or user name and password](docs/screen-welcome.png) | ![Deployments, with what is waiting](docs/screen-dashboard.png) |
 | ![A plan waiting for approval: what is written in which order, and the checks](docs/screen-plan.png) | ![Rolled back, with the reason](docs/screen-rolled-back.png) |
 | ![New deployment, in dark colours: compare, choose objects, describe the change](docs/screen-new-deployment.png) | ![Settings, in dark colours: people and approvals](docs/screen-settings.png) |
-| ![Who is affected: who gains or loses access through this deployment](docs/screen-coverage.png) | |
+| ![Who is affected: who gains or loses access through this deployment](docs/screen-coverage.png) | ![Approvals: everything waiting, approved together](docs/screen-approvals.png) |

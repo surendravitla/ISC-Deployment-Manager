@@ -83,6 +83,8 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 - **Separation of duties:** authors can't approve their own change, and approvers can't deploy what they
   approved.
 - **Approvals** are bound to the bundle's SHA-256. Any change after approval needs a new approval.
+- **Several approvals at once** on the Approvals page are separate decisions, each checked and recorded on its own. A
+  decision names the plan that was read; if the plan was made again since, it is refused.
 - **Approvals by risk** add required approver groups (for example, security for rules and workflows).
 - **Deploys are refused** outside change windows and during freezes.
 - **Deployment path:** production only accepts a bundle that was verified in QA, by identical hash.
@@ -125,7 +127,7 @@ immutability (S3 Object Lock, Azure immutable blobs) for audit retention.
 
 ## Testing
 
-There are 286 automated tests, and a run of the screens in a real browser, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
+There are 287 automated tests, and a run of the screens in a real browser, run against simulated SailPoint tenants. They cover sign-in (wrong, used, old and
 foreign states), sessions, the CSRF check, who may open the app, that tokens are in no answer, export, compare, plan,
 approvals and separation of duties, both deploy routes, verify, rollback (including deleting added objects),
 impact analysis, the optional checks, environment values, the deployment path, approvals by risk, windows and

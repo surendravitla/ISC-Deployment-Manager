@@ -125,7 +125,7 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
 
 // ---- tables scroll inside their own box
 .table .badge { white-space: nowrap; }
-.scroll { overflow: auto; max-height: 620px; position: relative; } .scroll thead th { position: sticky; top: 0; z-index: 1; }
+.scroll { overflow: auto; max-height: 620px; position: relative; } .scroll.whole { max-height: none; } .scroll thead th { position: sticky; top: 0; z-index: 1; }
 .table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
 .table th, .table td { padding: 12px 20px; border-bottom: 1px solid var(--hair); vertical-align: middle; font-weight: 400; }
 .table thead th { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--quiet); border-bottom-color: var(--line); white-space: nowrap; background: var(--surface); }
@@ -134,7 +134,7 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
 .w600 { min-width: 600px; } .w760 { min-width: 760px; } .w860 { min-width: 800px; }
 .table .has-note > * { border-bottom: 0; padding-bottom: 4px; } .table .note-row td { padding-top: 0; font-size: 13px; color: var(--quiet); }
 .was, .will { display: inline-block; padding: 2px 8px; border-radius: 4px; font: 13px/20px var(--mono); overflow-wrap: anywhere; } .was { background: var(--bad-soft); color: var(--bad-text); } .will { background: var(--ok-soft); color: var(--ok-text); }
-.tenant { display: inline-flex; align-items: center; gap: 8px; } .tenant::before { content: ''; width: 4px; height: 18px; border-radius: 2px; background: var(--edge); flex: none; }
+.tenant { vertical-align: middle; display: inline-flex; align-items: center; gap: 8px; } .tenant::before { content: ''; width: 4px; height: 18px; border-radius: 2px; background: var(--edge); flex: none; }
 .tenant.test::before { background: #c98a00; } .tenant.production::before { background: #b42318; } .tenant.sandbox::before { background: #1e7b45; }
 .meter { display: flex; overflow: hidden; width: 84px; height: 8px; border-radius: 999px; background: var(--hair); } .meter.full { width: auto; flex: 1 1 120px; }
 .meter i { background: var(--ok); } .meter i + i { background: var(--warn); } .meter i.doing { background: var(--blue); } .meter i.gone { background: var(--bad); }

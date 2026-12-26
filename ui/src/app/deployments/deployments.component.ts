@@ -144,10 +144,10 @@ export class DeploymentsComponent implements OnInit {
 
   /** What someone should look at next, only ever from the deployments and tenant checks shown on this page. */
   readonly attention = computed(() => {
-    const out: { icon: string; tone: string; title: string; text: string; link?: string; id?: string; go?: string }[] = [];
+    const out: { icon: string; tone: string; title: string; text: string; link?: string; id?: string; go?: string; page?: string }[] = [];
     const w = this.waiting();
     if (w.length) out.push({ icon: 'person', tone: 'warn', title: w.length === 1 ? '1 deployment waits for an approver' : `${w.length} deployments wait for an approver`,
-      text: `${w.slice(0, 3).map((r) => r.ticket || r.id).join(', ')}${w.length > 3 ? ' and more' : ''}`, link: 'Open the oldest', id: w[0].id });
+      text: `${w.slice(0, 3).map((r) => r.ticket || r.id).join(', ')}${w.length > 3 ? ' and more' : ''}`, ...(this.frame.toApprove() ? { link: 'Open Approvals', page: '/approvals' } : { link: 'Open the oldest', id: w[0].id }) });
     for (const r of this.rows().filter((x) => !x.busy && (x.tone === 'bad' || x.status === 'Deployed, not verified')).slice(0, 5)) {
       out.push({ icon: 'alert', tone: 'bad', title: `${r.title || r.ticket || r.id}`, text: r.problems && !r.deployedAt ? `${r.status}. ${this.about(r)}.` : `${r.status}.`, link: 'Open it', id: r.id });
     }
