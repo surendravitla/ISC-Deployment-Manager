@@ -158,7 +158,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
   const [cmd, ...rest] = a._;
   if (!cmd || a.help) {
     log(HELP);
-    return cmd ? 0 : 1;
+    return a.help ? 0 : 1;
   }
   const policy = loadPolicy(str(a, 'policy', process.env.ISCDM_POLICY || 'policy.json'));
   // ISCDM_DATA_DIR shares the per-tenant rate-limit record with the app (and other runs) on this machine or share.
