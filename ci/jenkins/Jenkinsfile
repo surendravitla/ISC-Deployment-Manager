@@ -22,6 +22,7 @@ pipeline {
     ISC_SRC_CLIENT_SECRET = credentials('isc-src-client-secret')
     ISC_DST_CLIENT_ID = credentials('isc-dst-client-id')
     ISC_DST_CLIENT_SECRET = credentials('isc-dst-client-secret')
+    ISCDM_SECRETS_KEY     = credentials('iscdm-secrets-key')   // openssl rand -base64 32
   }
   stages {
     stage('Plan') {

@@ -13,6 +13,7 @@ env:
   ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
   ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
   ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+  ISCDM_SECRETS_KEY: ${{ secrets.ISCDM_SECRETS_KEY }}   # seals the run files; every job needs the same one (openssl rand -base64 32)
   RUN_DIR: runs/${{ inputs.ticket }}
 jobs:
   rollback:

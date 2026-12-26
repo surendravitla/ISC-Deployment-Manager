@@ -7,7 +7,7 @@
 #   - Restrict who can click them with protected environments: "deployment-approval" (allowed: your
 #     approvers) and "production" (allowed: your deployers). Settings > CI/CD > Protected environments.
 # CI/CD variables (masked): ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET,
-#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, plus any notification/ticket settings.
+#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY (openssl rand -base64 32), plus any notification/ticket settings.
 
 variables:
   TICKET: ""

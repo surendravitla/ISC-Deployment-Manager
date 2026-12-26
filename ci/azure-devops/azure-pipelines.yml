@@ -6,7 +6,7 @@
 # records that person in iscdm, which refuses an author approving or an approver deploying.
 # Pipeline > Settings: allow scripts to access the OAuth token (System.AccessToken).
 # Variable group "isc-deployment" (secrets): ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET,
-#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET.
+#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY (openssl rand -base64 32).
 
 trigger: none
 parameters:
@@ -37,7 +37,7 @@ stages:
           - script: npx iscdm export --prefix ISC_SRC --select "${{ parameters.selection }}" --out bundle.json
             env: { ISC_SRC_CLIENT_SECRET: $(ISC_SRC_CLIENT_SECRET) }
           - script: npx iscdm plan --bundle bundle.json --run "$(RUN_DIR)" --ticket "${{ parameters.ticket }}" --title "${{ parameters.title }}" --author "$(Build.RequestedForEmail)" --canaries canaries.txt
-            env: { ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET) }
+            env: { ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET), ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY) }
           - publish: runs
             artifact: runs-plan
 
@@ -82,7 +82,7 @@ stages:
                     DEPLOYER=$(node ci/azure-devops/record-approver.js production)
                     npx iscdm apply --run "$(RUN_DIR)" --actor "$DEPLOYER"
                     npx iscdm verify --run "$(RUN_DIR)" --actor "$DEPLOYER"
-                  env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET) }
+                  env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET), ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY) }
                 - script: npx iscdm report --run "$(RUN_DIR)"
                   condition: always()
                 - publish: runs

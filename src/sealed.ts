@@ -38,7 +38,7 @@ export function open<T = any>(dataDir: string, text: string): T {
   try {
     return JSON.parse(Buffer.concat([d.update(Buffer.from(v.data, 'base64')), d.final()]).toString('utf8')) as T;
   } catch {
-    throw new Error('This file was sealed with another key. Use the data folder it was made in, or the same ISCDM_SECRETS_KEY.');
+    throw new Error('This file was sealed with another key. Use the data folder it was made in, or the same ISCDM_SECRETS_KEY. In a pipeline, every job needs that variable with the same value.');
   }
 }
 

@@ -49,6 +49,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
       - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - name: Set the key that seals the run files
+        run: |
+          # The plan, the deploy and a rollback run on different machines and have to open each other's files, which are
+          # sealed. The key is worked out from the target's client secret. After that secret changes, files made before
+          # can't be opened; to avoid that, add a secret ISCDM_SECRETS_KEY (openssl rand -base64 32) and set it here.
+          key=$(node -e 'const s=process.env.ISC_DST_CLIENT_SECRET; if(!s) throw new Error("ISC_DST_CLIENT_SECRET is not set"); process.stdout.write(require("crypto").createHmac("sha256",s).update("iscdm run files").digest("base64"))')
+          echo "::add-mask::$key"
+          echo "ISCDM_SECRETS_KEY=$key" >> "$GITHUB_ENV"
       - name: Plan what this pull request changes
         run: |
           # The rules come from the branch it will be merged to, so a pull request can't loosen them for itself.
@@ -90,6 +98,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
       - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - name: Set the key that seals the run files
+        run: |
+          # The plan, the deploy and a rollback run on different machines and have to open each other's files, which are
+          # sealed. The key is worked out from the target's client secret. After that secret changes, files made before
+          # can't be opened; to avoid that, add a secret ISCDM_SECRETS_KEY (openssl rand -base64 32) and set it here.
+          key=$(node -e 'const s=process.env.ISC_DST_CLIENT_SECRET; if(!s) throw new Error("ISC_DST_CLIENT_SECRET is not set"); process.stdout.write(require("crypto").createHmac("sha256",s).update("iscdm run files").digest("base64"))')
+          echo "::add-mask::$key"
+          echo "ISCDM_SECRETS_KEY=$key" >> "$GITHUB_ENV"
       - name: Find the pull request and the plan that was reviewed
         run: |
           pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')

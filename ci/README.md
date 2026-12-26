@@ -12,6 +12,10 @@ template runs the same `iscdm` commands, so the plan, the safety rules and the r
 | Jenkins | `ci/jenkins/Jenkinsfile` | `input` steps limited to `deployment-approvers` and `deployment-deployers` | Whoever answers each step |
 | Anything else | Call `npx iscdm ...` from any script | Run `iscdm approve --approver <name>` where your tool records approval | The name you pass |
 
+**One key for every job.** The run files are sealed. Where the plan and the deploy run on different machines, give every
+job the same `ISCDM_SECRETS_KEY` (`openssl rand -base64 32`, kept in the tool's secret store), or the deploy stops before
+writing anything because it can't open the plan. The GitHub workflows in `ci/github/` work it out themselves.
+
 **Deploying from files in Git** instead of straight from the sandbox: see [github/README.md](github/README.md) for ready
 workflows. In another tool, use the same commands:
 

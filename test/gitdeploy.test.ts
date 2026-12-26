@@ -1,7 +1,7 @@
 /** Deploying from Git: files that hold everything a deploy needs, one commit read safely, secrets by variable name only. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, getScan, gitPreview, gitSave, startDeploy, startNextStage, startPlan, startRollback, startScan } from '../src/engine';
@@ -252,4 +252,52 @@ test('the import preview is told of a source that goes in first, and the command
     const p = JSON.parse(readFileSync('runs/P3/plan.json', 'utf8'));
     assert.ok(p.substitutions.some((x: any) => x.from === 'Gone Person' && x.to === someone.name), JSON.stringify(p.substitutions));
   } finally { delete process.env.ISCDM_POLICY; }
+});
+
+test('a pipeline: plan, deploy and rollback on different machines, with the same key', async () => {
+  const saved = { cwd: process.cwd(), key: process.env.ISCDM_SECRETS_KEY };
+  const machine = (name: string, from?: string) => {
+    const dir = join(env.dir, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features } }));
+    if (from) cpSync(join(env.dir, from, 'runs'), join(dir, 'runs'), { recursive: true });
+    process.chdir(dir);
+  };
+  process.env.ISCDM_POLICY = 'policy.json';
+  process.env.ISCDM_SECRET_ACME_LEDGER_PASSWORD = 'pw';
+  const errors: string[] = [];
+  const real = console.error;
+  console.error = (...a: unknown[]) => { errors.push(a.join(' ')); };
+  try {
+    delete process.env.ISCDM_SECRETS_KEY;
+    machine('plan-1');
+    assert.equal(await cli('files', '--out', 'config'), 0);
+    writeFileSync('s.txt', 'SOURCE::Acme Ledger\nGOVERNANCE_GROUP::Acme Reviewers\n');
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--select', 's.txt', '--out', 'b.json'), 0);
+    const plan1 = (run: string) => cli('plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'test-author');
+    assert.equal(await plan1('PR-1'), 0);
+    machine('deploy-1', 'plan-1');
+    assert.equal(await cli('approve', '--run', 'runs/PR-1', '--approver', 'test-approver'), 0);
+    await cli('apply', '--run', 'runs/PR-1', '--actor', 'test-deployer').catch((e) => errors.push(e.message));
+    assert.match(errors.join(' '), /every job needs that variable with the same value/);
+    assert.ok(!('SOURCE::Acme Ledger' in env.prd.objects), 'nothing is written');
+
+    process.env.ISCDM_SECRETS_KEY = Buffer.alloc(32, 7).toString('base64');
+    process.chdir(join(env.dir, 'plan-1'));
+    assert.equal(await plan1('PR-2'), 0);
+    machine('deploy-2', 'plan-1');
+    assert.equal(await cli('approve', '--run', 'runs/PR-2', '--approver', 'test-approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/PR-2', '--actor', 'test-deployer'), 0);
+    assert.equal(await cli('verify', '--run', 'runs/PR-2', '--actor', 'test-deployer'), 0);
+    assert.equal(await cli('report', '--run', 'runs/PR-2'), 0);
+    assert.ok('SOURCE::Acme Ledger' in env.prd.objects);
+    machine('rollback', 'deploy-2');
+    assert.equal(await cli('rollback', '--run', 'runs/PR-2', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+    assert.ok(!('SOURCE::Acme Ledger' in env.prd.objects) && !('GOVERNANCE_GROUP::Acme Reviewers' in env.prd.objects));
+  } finally {
+    console.error = real;
+    process.chdir(saved.cwd);
+    delete process.env.ISCDM_POLICY;
+    if (saved.key === undefined) delete process.env.ISCDM_SECRETS_KEY; else process.env.ISCDM_SECRETS_KEY = saved.key;
+  }
 });

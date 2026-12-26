@@ -176,7 +176,8 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N24 | Plan the same governance group in two deployments | Pass | Said before planning; the later one is held in the list and on its page. Deploying the first, then planning the held one again: not yet run |
 | N25 | GitHub: export five objects from the sandbox by workflow | Pass | Pull request opened; no secret value in the files |
 | N26 | GitHub: plan the pull request against the target, from the files alone | Pass, after two fixes | 5 objects, the same as the app's own plan of them; SailPoint's import check has 0 errors. Fixed: a target on another API address couldn't be set; a new source written through its own API was reported missing by the import check |
-| N27 | GitHub: review, merge, deploy, verify, roll back | Not yet run | Needs a second GitHub account to approve |
+| N27 | GitHub: review and merge | Pass | The approving review of the last commit was found and recorded |
+| N28 | GitHub: deploy after the merge | Fault found and fixed | The deploy ran on another machine than the plan and couldn't open its sealed files. It stopped before writing anything |
 
 | Run against simulated tenants | Result |
 |---|---|
