@@ -6444,7 +6444,7 @@ index 9736917..60e2c76 100644
  
  
 diff --git a/server/controllers/auth.controller.ts b/server/controllers/auth.controller.ts
-index 61e2357..97a8578 100644
+index 61e2357..b830bfd 100644
 --- a/server/controllers/auth.controller.ts
 +++ b/server/controllers/auth.controller.ts
 @@ -26,6 +26,34 @@ const tokens = new Tokens();
@@ -6482,7 +6482,7 @@ index 61e2357..97a8578 100644
  export const webLogin = async (req: Request, res: Response): Promise<void> => {
    if (!req.sessionId) {
      res.status(400).json({ error: 'No session ID found' });
-@@ -41,9 +69,9 @@ export const webLogin = async (req: Request, res: Response): Promise<void> => {
+@@ -41,9 +69,16 @@ export const webLogin = async (req: Request, res: Response): Promise<void> => {
    const state = generateStateParam(stateData);
    await storage.setOAuthState(state, stateData, 10);
  
@@ -6491,7 +6491,14 @@ index 61e2357..97a8578 100644
 -  const authUrl = `${loginBaseUrl}/oauth/authorize?client_id=${SERVER_CONFIG.clientId}&response_type=code&redirect_uri=${encodeURIComponent(SERVER_CONFIG.redirectUri)}&scope=${encodeURIComponent(SERVER_CONFIG.scopes)}&state=${encodeURIComponent(state)}`;
 +  // Build the OAuth URL from the tenant's own authorize endpoint (as the desktop app does)
 +  const authorizeEndpoint = await resolveAuthorizeEndpoint();
-+  const authUrl = `${authorizeEndpoint}?client_id=${SERVER_CONFIG.clientId}&response_type=code&redirect_uri=${encodeURIComponent(SERVER_CONFIG.redirectUri)}&scope=${encodeURIComponent(SERVER_CONFIG.scopes)}&state=${encodeURIComponent(state)}`;
++  let authUrl = `${authorizeEndpoint}?client_id=${SERVER_CONFIG.clientId}&response_type=code&redirect_uri=${encodeURIComponent(SERVER_CONFIG.redirectUri)}&scope=${encodeURIComponent(SERVER_CONFIG.scopes)}&state=${encodeURIComponent(state)}`;
++
++  // "Sign in with a user name and password": the tenant's own sign-in page with its prompt, which shows the
++  // user name and password boxes where the tenant would otherwise send everyone to single sign-on. The page
++  // then carries on to the same authorize address.
++  if ((req.body as { password?: unknown } | undefined)?.password === true) {
++    authUrl = `${SERVER_CONFIG.tenantUrl.replace(/\/+$/, '')}/login/login?prompt=true&goto=${encodeURIComponent(authUrl)}`;
++  }
  
    const response: AuthResponse = {
      success: true,
@@ -6956,8 +6963,33 @@ index a8f2868..0b3819d 100644
  
    {
      path: 'saas-connectivity-creator',
+diff --git a/src/app/web-auth/web-auth.component.html b/src/app/web-auth/web-auth.component.html
+index a060d5d..1969e8a 100644
+--- a/src/app/web-auth/web-auth.component.html
++++ b/src/app/web-auth/web-auth.component.html
+@@ -39,6 +39,20 @@
+               <span>Authenticate with SailPoint</span>
+             </div>
+           </button>
++          <button
++            mat-stroked-button
++            class="auth-button"
++            (click)="authenticate(true)"
++            [disabled]="isLoading">
++            <div class="button-content">
++              <mat-icon>password</mat-icon>
++              <span>Sign in with a user name and password</span>
++            </div>
++          </button>
++          <p class="info-text">
++            The first button uses your tenant's usual sign-in, including single sign-on. Use the second when your
++            account signs in to the tenant with its own user name and password.
++          </p>
+         </div>
+       }
+ 
 diff --git a/src/app/web-auth/web-auth.component.ts b/src/app/web-auth/web-auth.component.ts
-index cf92854..75afef4 100644
+index cf92854..035a9bc 100644
 --- a/src/app/web-auth/web-auth.component.ts
 +++ b/src/app/web-auth/web-auth.component.ts
 @@ -13,6 +13,30 @@ import { environment } from '../../environments/environment';
@@ -6991,6 +7023,24 @@ index cf92854..75afef4 100644
  export type AuthEvent = {
    success: boolean;
    message?: string;
+@@ -158,7 +182,7 @@ export class WebAuthComponent implements OnInit {
+     }
+   }
+ 
+-  async authenticate(): Promise<void> {
++  async authenticate(password = false): Promise<void> {
+     this.isLoading = true;
+     this.errorMessage = '';
+ 
+@@ -175,7 +199,7 @@ export class WebAuthComponent implements OnInit {
+         authUrl?: string;
+       }
+ 
+-      const result = await this.http.post<AuthResponse>(`${apiUrl}/auth/web-login`, {}, {
++      const result = await this.http.post<AuthResponse>(`${apiUrl}/auth/web-login`, password ? { password: true } : {}, {
+         headers: this.getRequestHeaders(),
+         withCredentials: true
+       }).toPromise();
 @@ -214,6 +238,10 @@ export class WebAuthComponent implements OnInit {
          if (showSuccessMessage) {
            this.showSuccess(`Successfully authenticated as ${this.username}`);

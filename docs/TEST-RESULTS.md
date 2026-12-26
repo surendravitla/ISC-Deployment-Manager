@@ -107,7 +107,7 @@ Run on a real sandbox and QA tenant pair. Tenant, person and object names here a
 | - | Evidence as a zip, problem report, Dec 25 | Pass | Both saved from the desktop app and opened as ordinary zip files. The problem report held no tenant, person or object names |
 | - | Presets, demo data, Dec 25 | Pass, with three findings fixed | "Team with approvals" switched on only features already tried and left the others off. Demo data showed four sample deployments and "Leave the demo" brought the real ones back. Found and fixed: the count beside Advanced did not update; demo data could only be reached before a first deployment existed; the setup notice and New deployment showed while in the demo |
 | - | Settings lock in the target tenant, Dec 25 | Tests only | Not yet run on a tenant |
-| - | Test suite | Pass | 254 tests, including crash, sealing, large-plan search and plan-resume tests |
+| - | Test suite | Pass | 255 tests, including crash, sealing, large-plan search and plan-resume tests |
 
 ## Team server, installed from the published pre-release
 

@@ -36,6 +36,10 @@ Found by installing the pre-release on a new server from the README alone and ru
 - A deployment that was still writing showed as "Deploy stopped part-way" in the list. It shows "Deploying".
 - Email: with no addresses and no approver group, the activity said the email was sent. It now says there was
   nobody to send to.
+- Team server: a second sign-in button, "Sign in with a user name and password", for tenants that send everyone
+  to single sign-on.
+- Compare: objects deployed with an owner chosen in the target showed as changed straight afterwards, and a field
+  left out on one side and empty on the other counted as a difference. Neither does now.
 - A link to a deployment that isn't in this app's list said "Not found". It now says where the deployment may be.
 - The empty Deployments page told people to run a command. It now points to New deployment.
 - README: installing the team server from the published image, the sign-in client's scope and grant types, HTTPS,

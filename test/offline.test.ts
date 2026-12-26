@@ -76,3 +76,13 @@ test('files saved with a byte order mark (Windows Notepad, PowerShell 5) still l
   writeFileSync(f, '﻿{ "min_approvals": 2 }');
   assert.equal(loadPolicy(f).min_approvals, 2);
 });
+
+test('a field left out on one side and empty on the other is not a difference', () => {
+  const left = { 'GOVERNANCE_GROUP::Acme Group': { name: 'Acme Group', owner: { name: 'acme.owner' } } } as any;
+  const right = { 'GOVERNANCE_GROUP::Acme Group': { name: 'Acme Group', owner: { name: 'acme.owner', displayName: null, emailAddress: null } } } as any;
+  assert.deepEqual(compare(left, right).changed, {});
+  assert.deepEqual(compare(right, left).changed, {});
+  // A field that holds something on one side still is.
+  right['GOVERNANCE_GROUP::Acme Group'].owner.emailAddress = 'owner@acme.test';
+  assert.deepEqual(compare(left, right).changed['GOVERNANCE_GROUP::Acme Group'].map((c) => c.path), ['owner.emailAddress']);
+});

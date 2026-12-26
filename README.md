@@ -97,7 +97,7 @@ The rest of this page is the full reference.
 | App screens | `app/uidk-deployments.patch` | Deployments, New deployment and plan review screens added to SailPoint's open-source UI Development Kit |
 | Container | `app/Dockerfile`, `app/docker-compose.yml` | The kit and the engine in one Node.js container |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
-| Tests | `test/` | 254 tests against simulated ISC tenants (with role rules, entitlements and search) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 255 tests against simulated ISC tenants (with role rules, entitlements and search) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -184,9 +184,9 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
 Building from this repository instead: copy `app/.env.example` to `app/.env`, fill it in, and run
 `docker compose -f app/docker-compose.yml up -d --build`.
 
-Sign-in uses the tenant's normal sign-in page. Where that page sends everyone to single sign-on and an account
-isn't set up for it, sign in to the tenant first at `https://<tenant>/login/login?prompt=true` in the same
-browser, then open the app.
+The sign-in page has two buttons. **Authenticate with SailPoint** uses the tenant's usual sign-in, including
+single sign-on. **Sign in with a user name and password** opens the tenant's own user name and password page,
+for accounts that aren't set up for single sign-on.
 
 To upgrade, pull the new version and start the container again with the same `-v iscdm-data:/data`; settings,
 deployments and saved connections are kept, and people sign in again after the restart. Deployments, settings, the encrypted connections and their key all
@@ -1101,7 +1101,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 20 or later: `npm ci`, `npm test` (254 tests), `npm run build`, `npx iscdm demo --out runs`.
+Node.js 20 or later: `npm ci`, `npm test` (255 tests), `npm run build`, `npx iscdm demo --out runs`.
 
 ## License
 

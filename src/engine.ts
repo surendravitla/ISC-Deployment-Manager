@@ -40,7 +40,7 @@ import { render, status, Tone } from './report';
 import { Viewer, checkRole, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
-import { OwnerChoice, Person, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
+import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
 import { AuditEvent, Run, canonicalHash, now } from './run';
@@ -856,15 +856,17 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null): Promis
   const src = needClient(o, 'source');
   const dst = needClient(o, 'target');
   // Reading the policy applies Features, so the types an admin switched on are compared too.
-  policyOf(o);
+  const policy = policyOf(o);
   const types = undefined;
+  // Owners chosen for this target earlier are not differences: the compare uses them as a plan would.
+  const owners = featureOn(policy.extras, 'owner_choice') ? readRemembered(dataDirOf(o))[dst.tenantName] ?? [] : [];
   return startJob(dataDirOf(o), 'scan', null, who.name, async (step) => {
     step(`Reading ${src.tenantName}`);
     const sandbox = await exportConfig(src, types, 'iscdm compare (sandbox)');
     step(`Reading ${dst.tenantName}`);
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
-    const res = compare(normalize(sandbox), normalize(target));
+    const res = compare(normalize(owners.length ? applyOwners(sandbox, owners).bundle : sandbox), normalize(target));
     const objects: ScanObject[] = sandbox.objects.map((it) => {
       const key = keyOf(it);
       const [type, ...rest] = key.split('::');

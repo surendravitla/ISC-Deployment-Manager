@@ -55,8 +55,9 @@ function diff(a: unknown, b: unknown, path = ''): Change[] {
     const out: Change[] = [];
     for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
       const p = path ? `${path}.${k}` : k;
-      if (!(k in a)) out.push({ path: p, left: null, right: b[k] });
-      else if (!(k in b)) out.push({ path: p, left: a[k], right: null });
+      // A field one side leaves out and the other holds as empty is the same thing: nothing there.
+      if (!(k in a)) { if (b[k] !== null && b[k] !== undefined) out.push({ path: p, left: null, right: b[k] }); }
+      else if (!(k in b)) { if (a[k] !== null && a[k] !== undefined) out.push({ path: p, left: a[k], right: null }); }
       else out.push(...diff(a[k], b[k], p));
     }
     return out;
