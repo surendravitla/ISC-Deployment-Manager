@@ -1,0 +1,78 @@
+/** Diff, report and regression logic, without any tenant. */
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { main } from '../src/cli';
+import { compare, toMarkdown } from '../src/drift';
+import { compareSnapshots } from '../src/sanity';
+import { ExportDoc, normalize } from '../src/spconfig';
+
+const SANDBOX: ExportDoc = { objects: [
+  { self: { type: 'TRANSFORM', id: 't1', name: 'Email Lower' }, object: { id: 't1', name: 'Email Lower', type: 'lower', attributes: { input: 'email' } } },
+  { self: { type: 'SOURCE', id: 's1', name: 'HR' }, object: { id: 's1', name: 'HR', owner: { type: 'IDENTITY', id: 'abc', name: 'acme.owner' }, modified: '2026-12-01', connectorAttributes: { pageSize: 500 } } },
+  { self: { type: 'SOURCE', id: 's9', name: 'Contractors' }, object: { id: 's9', name: 'Contractors', type: 'Non-Employee' } },
+] };
+const PROD: ExportDoc = { objects: [
+  { self: { type: 'TRANSFORM', id: 'T-OTHER', name: 'Email Lower' }, object: { id: 'T-OTHER', name: 'Email Lower', type: 'lower', attributes: { input: 'email' } } },
+  { self: { type: 'SOURCE', id: 's2', name: 'HR' }, object: { id: 's2', name: 'HR', owner: { type: 'IDENTITY', id: 'zzz', name: 'acme.owner' }, modified: '2025-01-01', connectorAttributes: { pageSize: 100 } } },
+  { self: { type: 'ROLE', id: 'r1', name: 'Legacy Admin' }, object: { id: 'r1', name: 'Legacy Admin' } },
+] };
+
+test('ids and timestamps do not count as drift', () => {
+  const res = compare(normalize(SANDBOX), normalize(PROD));
+  assert.ok(!('TRANSFORM::Email Lower' in res.changed));
+  assert.deepEqual(res.changed['SOURCE::HR'].map((c) => c.path), ['connectorAttributes.pageSize']);
+  assert.deepEqual(res.onlyLeft, ['SOURCE::Contractors']);
+  assert.deepEqual(res.onlyRight, ['ROLE::Legacy Admin']);
+  assert.ok(res.warnings.some((w) => w.includes('Non-Employee')));
+});
+
+test('markdown report says deploys do not delete', () => {
+  const md = toMarkdown(compare(normalize(SANDBOX), normalize(PROD)), 'sandbox', 'production');
+  assert.match(md, /will NOT delete/);
+  assert.match(md, /pageSize/);
+});
+
+test('regression diff of canary identities', () => {
+  const rep = compareSnapshots(
+    { 1: { name: 'Acme User', attributes: { email: 'a@x.com', dept: 'IT' }, lifecycleState: 'active', access: ['ROLE:Base'] } },
+    { 1: { name: 'Acme User', attributes: { email: 'A@X.COM', dept: 'IT' }, lifecycleState: 'active', access: ['ROLE:Base', 'ROLE:Admin'] } });
+  const diffs = rep['1 (Acme User)'];
+  assert.ok(diffs.some((d) => d.startsWith('attr email')));
+  assert.ok(diffs.includes('access gained: ROLE:Admin'));
+});
+
+test('drift command exit codes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'iscdm-off-'));
+  const l = join(dir, 'l.json');
+  const r = join(dir, 'r.json');
+  writeFileSync(l, JSON.stringify(normalize(SANDBOX)));
+  writeFileSync(r, JSON.stringify(normalize(PROD)));
+  const quiet = () => undefined;
+  assert.equal(await main(['drift', l, r, '--report', join(dir, 'd.md')], quiet, quiet), 2);
+  assert.equal(await main(['drift', l, l, '--report', join(dir, 's.md')], quiet, quiet), 0);
+});
+
+test('list items are matched by name, so the real field shows', () => {
+  const left = { 'P::x': { identityAttributeConfig: { attributeTransforms: [
+    { identityAttributeName: 'email', transformDefinition: { type: 'lower' } },
+    { identityAttributeName: 'displayName', transformDefinition: { type: 'upper' } }] } } };
+  const right = { 'P::x': { identityAttributeConfig: { attributeTransforms: [
+    { identityAttributeName: 'displayName', transformDefinition: { type: 'lower' } },
+    { identityAttributeName: 'email', transformDefinition: { type: 'lower' } }] } } };
+  assert.deepEqual(compare(left, right).changed['P::x'].map((c) => [c.path, c.left, c.right]),
+    [['identityAttributeConfig.attributeTransforms[displayName].transformDefinition.type', 'upper', 'lower']]);
+});
+
+test('files saved with a byte order mark (Windows Notepad, PowerShell 5) still load', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { loadPolicy } = await import('../src/policy');
+  const dir = mkdtempSync(join(tmpdir(), 'bom-'));
+  const f = join(dir, 'policy.json');
+  writeFileSync(f, '﻿{ "min_approvals": 2 }');
+  assert.equal(loadPolicy(f).min_approvals, 2);
+});

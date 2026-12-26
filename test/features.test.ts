@@ -1,0 +1,268 @@
+/**
+ * Deployment path, environment-specific values, approvals by risk, change windows and freezes, deep source
+ * checks, config check after deploy, watch after deploy, and evidence export.
+ */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { AddressInfo } from 'node:net';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import {
+  EngineError, capabilities, decide, estimate, exportEvidenceNow, getDeployment, runDueWatches, startDeploy, startPlan, startNextStage,
+} from '../src/engine';
+import { riskOf, substitute, windowProblem } from '../src/governance';
+import { waitForJob } from '../src/jobs';
+import { loadPolicy } from '../src/policy';
+import { clearGroupCache } from '../src/roles';
+import { FakeTenant, item } from '../src/testing/fakeTenant';
+import { Env, setup } from './helpers';
+
+let env: Env;
+let prod: FakeTenant;
+const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
+const author = { name: 'test-author', identityId: 'id-test-author' };
+const approver = { name: 'test-approver', identityId: 'id-test-approver' };
+const deployer = { name: 'test-deployer', identityId: 'id-test-deployer' };
+const dave = { name: 'dave', identityId: 'id-dave' };
+
+function policy(extra: object): void {
+  writeFileSync(o().policyPath, JSON.stringify({
+    verify_wait_seconds: 0, checks: { verify_wait_seconds: 0, import_preview: false },
+    roles: { approvers: { groups: ['Deployment Approvers'] }, deployers: { groups: ['Deployment Operators'] }, authors: { users: ['test-author'] } },
+    ...extra,
+  }));
+}
+
+beforeEach(async () => {
+  env = await setup();
+  clearGroupCache();
+  env.sbx.add(item('SOURCE', 'HR', { connectorAttributes: { pageSize: 500, url: 'https://hr-sandbox.acme.test/api' } }, 'SBX-HR'));
+  for (const t of [env.prd]) {
+    t.groups['Deployment Approvers'] = { id: 'wg1', members: [{ id: 'id-test-approver', name: 'Acme Approver' }] };
+    t.groups['Deployment Operators'] = { id: 'wg2', members: [{ id: 'id-test-deployer', name: 'Acme Deployer' }] };
+    t.groups['Security Approvers'] = { id: 'wg3', members: [{ id: 'id-dave', name: 'Dave Sec' }] };
+  }
+  prod = new FakeTenant('acme-prod');
+  prod.add(item('SOURCE', 'HR', { connectorAttributes: { pageSize: 100 } }, 'PROD-HR'));
+  prod.add(item('IDENTITY_PROFILE', 'Employees', { identityAttributeConfig: {} }));
+  await prod.start();
+  Object.assign(process.env, { ISC_PRD_TENANT: prod.name, ISC_PRD_BASE_URL: prod.baseUrl, ISC_PRD_CLIENT_ID: 'x', ISC_PRD_CLIENT_SECRET: 'y' });
+  mkdirSync(join(env.dir, 'data'), { recursive: true });
+});
+afterEach(async () => { await env.stop(); await prod.stop(); });
+
+async function create(req: Partial<Parameters<typeof startPlan>[2]> = {}): Promise<string> {
+  const job = await startPlan(o(), author, { ticket: 'CHG9', title: 'HR url', keys: ['SOURCE::HR', 'TRANSFORM::New Transform'], canaries: ['u1'], ...req });
+  const done = await waitForJob(o().dataDir, job.id);
+  assert.equal(done.status, 'succeeded', done.error);
+  return job.deploymentId;
+}
+
+async function deploy(id: string, who = deployer): Promise<void> {
+  const j = await startDeploy(o(), id, who);
+  const done = await waitForJob(o().dataDir, j.id);
+  assert.equal(done.status, 'succeeded', done.error);
+}
+
+test('deployment path: QA first, then prod reuses the verified bundle with prod values', async () => {
+  policy({
+    stages: [{ name: 'qa', target_prefix: 'ISC_DST' }, { name: 'prod', target_prefix: 'ISC_PRD', requires_previous: true }],
+    environments: {
+      qa: { substitutions: [{ find: 'hr-sandbox.acme.test', replace: 'hr-qa.acme.test', types: ['SOURCE'] }] },
+      prod: { substitutions: [{ find: 'hr-sandbox.acme.test', replace: 'hr.acme.test', path: 'connectorAttributes.url' }] },
+    },
+  });
+  const caps = await capabilities(o(), author);
+  assert.deepEqual(caps.stages.map((s) => [s.name, s.tenant, s.requiresPrevious]), [['qa', 'acme', false], ['prod', 'acme-prod', true]]);
+  // Prod won't take a deployment straight from the sandbox.
+  await assert.rejects(startPlan(o(), author, { ticket: 'X', title: '', keys: ['SOURCE::HR'], canaries: [], stage: 'prod' }), (e: any) => e.status === 400 && /only accepts deployments verified in qa/.test(e.message));
+
+  const qa = await create();
+  let d = await getDeployment(o(), qa, deployer);
+  assert.equal(d.plan.stage, 'qa');
+  assert.deepEqual(d.plan.substitutions!.map((s) => s.to), ['https://hr-qa.acme.test/api']);
+  assert.equal(d.nextStage!.name, 'prod');
+  assert.equal(d.nextStage!.canDeployNext, false);
+  await assert.rejects(startNextStage(o(), qa, author), (e: any) => e.status === 409 && /hasn't been deployed/.test(e.message));
+
+  await decide(o(), qa, approver, 'approve');
+  await deploy(qa);
+  assert.equal(env.prd.objects['SOURCE::HR'].object!.connectorAttributes.url, 'https://hr-qa.acme.test/api');
+  d = await getDeployment(o(), qa, deployer);
+  assert.ok(d.nextStage!.canDeployNext, d.nextStage!.reason ?? '');
+
+  const job = await startNextStage(o(), qa, author, { canaries: [] });
+  assert.equal((await waitForJob(o().dataDir, job.id)).status, 'succeeded');
+  const pd = await getDeployment(o(), job.deploymentId, deployer);
+  assert.equal(pd.plan.stage, 'prod');
+  assert.equal(pd.plan.previousRun, qa);
+  assert.equal(pd.plan.sourceBundleHash, d.plan.sourceBundleHash);
+  assert.deepEqual(pd.plan.blockers, []);
+  assert.equal(pd.plan.target, 'acme-prod');
+  assert.deepEqual(pd.plan.substitutions!.map((s) => s.to), ['https://hr.acme.test/api']);
+  assert.ok((await getDeployment(o(), qa, deployer)).laterStages.some((x) => x.id === job.deploymentId));
+  // Only one live continuation per stage.
+  assert.match((await getDeployment(o(), qa, deployer)).nextStage!.reason!, /Already continued in prod/);
+  await assert.rejects(startNextStage(o(), qa, author), (e: any) => e.status === 409);
+});
+
+test('a prod deployment stops if the QA one is rolled back meanwhile', async () => {
+  policy({ stages: [{ name: 'qa', target_prefix: 'ISC_DST' }, { name: 'prod', target_prefix: 'ISC_PRD' }] });
+  const qa = await create();
+  await decide(o(), qa, approver, 'approve');
+  await deploy(qa);
+  const job = await startNextStage(o(), qa, author);
+  await waitForJob(o().dataDir, job.id);
+  writeFileSync(join(o().runsDir, qa, 'rollback.json'), '{}');
+  await decide(o(), job.deploymentId, approver, 'approve');
+  const d = await getDeployment(o(), job.deploymentId, deployer);
+  assert.match(d.actions.cannotDeployReason!, /Deployment path: .*rolled back/);
+});
+
+test('approvals by risk: source changes also need a security approver', async () => {
+  policy({ approval_rules: [{ name: 'Security review', when: { types: ['SOURCE', 'RULE', 'WORKFLOW'] }, require: { count: 1, groups: ['Security Approvers'] } }] });
+  const id = await create();
+  let d = await decide(o(), id, approver, 'approve');
+  assert.deepEqual(d.approval.requirements.map((r) => [r.name, r.met]), [['Independent approval', true], ['Security review', false]]);
+  d = await getDeployment(o(), id, deployer);
+  assert.match(d.actions.cannotDeployReason!, /Security review: needs 1 approval\(s\) from group "Security Approvers"; has 0/);
+  // Dave isn't an approver, but the security rule names his group.
+  d = await decide(o(), id, dave, 'approve');
+  assert.ok(d.approval.requirements.every((r) => r.met));
+  assert.ok((await getDeployment(o(), id, deployer)).actions.canDeploy);
+});
+
+test('change windows and freezes', async () => {
+  const p = loadPolicy(null);
+  p.change_windows = [{ days: [6], start: '22:00', end: '02:00', time_zone: 'UTC' }];
+  assert.equal(windowProblem(p, 'target', new Date('2026-12-12T23:00:00Z')), null); // Saturday night
+  assert.equal(windowProblem(p, 'target', new Date('2026-12-13T01:30:00Z')), null); // after midnight, Saturday's window
+  assert.match(windowProblem(p, 'target', new Date('2026-12-13T03:00:00Z'))!, /Outside the change window/);
+  p.change_windows = [];
+  p.freeze_periods = [{ from: '2026-12-20', to: '2027-01-02', reason: 'year-end', stages: ['prod'] }];
+  assert.equal(windowProblem(p, 'qa', new Date('2026-12-24T12:00:00Z')), null);
+  assert.match(windowProblem(p, 'prod', new Date('2026-12-24T12:00:00Z'))!, /frozen .*year-end/);
+
+  const today = new Date().toISOString().slice(0, 10);
+  policy({ freeze_periods: [{ from: today, to: today, reason: 'audit week' }] });
+  const id = await create();
+  await decide(o(), id, approver, 'approve');
+  assert.match((await getDeployment(o(), id, deployer)).actions.cannotDeployReason!, /frozen .*audit week/);
+  assert.match((await capabilities(o(), author)).deployWindow!, /audit week/);
+});
+
+test('checks panel: locked checks, author choices and the time estimate', async () => {
+  policy({ checks: { verify_wait_seconds: 0, sod: 'test_identities' }, locked_checks: ['source_checks'] });
+  const caps = await capabilities(o(), author);
+  assert.equal(caps.checks.defaults.source_checks, 'related');
+  assert.deepEqual(caps.checks.locked, ['source_checks']);
+  const cheap = estimate(o(), { checks: { import_preview: false, access_impact: false }, objects: 10 });
+  const full = estimate(o(), { checks: { sod: 'tenant', source_check_depth: 'deep', test_identities: 'auto', source_checks: 'all' }, objects: 10 });
+  assert.ok(full.planSeconds > cheap.planSeconds);
+  assert.deepEqual(full.refused, ['source_checks']);
+  assert.equal(full.checks.source_checks, 'related');
+  await assert.rejects(startPlan(o(), author, { ticket: 'X', title: '', keys: ['SOURCE::HR'], canaries: [], checks: { sod: 'everyone' as any } }), (e: any) => e instanceof EngineError && e.status === 400);
+});
+
+test('deep source check, config check after deploy, watch after deploy', async () => {
+  policy({ checks: { verify_wait_seconds: 0, import_preview: false, source_check_depth: 'deep', config_check_after_deploy: true, watch_after_hours: 2 } });
+  env.prd.misconfiguredSources.add('AD');
+  const id = await create({ checks: {} });
+  let d = await getDeployment(o(), id, deployer);
+  const hr = d.plan.sourcesBefore.find((s) => s.name === 'HR')!;
+  assert.ok(hr.config && hr.cluster, 'deep checks ran');
+  await decide(o(), id, approver, 'approve');
+  await deploy(id);
+  d = await getDeployment(o(), id, deployer);
+  const v: any = d.verify;
+  assert.equal(v.passed, true);
+  assert.deepEqual(v.configCheck.mismatched, {});
+  assert.deepEqual(v.configCheck.missing, []);
+  assert.equal(d.watch!.status, 'scheduled');
+  // Not due yet; then due and healthy; a later failure is found by the next watch.
+  assert.deepEqual(await runDueWatches(o()), []);
+  const later = new Date(Date.now() + 3 * 3600_000);
+  assert.deepEqual(await runDueWatches(o(), later), [{ id, status: 'passed' }]);
+  writeFileSync(join(o().runsDir, id, 'watch.json'), JSON.stringify({ dueAt: new Date().toISOString(), status: 'scheduled' }));
+  env.prd.misconfiguredSources.add('HR');
+  assert.deepEqual(await runDueWatches(o(), later), [{ id, status: 'failed' }]);
+  d = await getDeployment(o(), id, deployer);
+  assert.deepEqual(d.watch!.newlyFailingSources!.map((s) => s.name), ['HR']);
+  assert.ok(d.events.some((e) => e.event === 'watched'));
+});
+
+test('config check notices someone else changed the target, and a deployed object that differs', async () => {
+  policy({ checks: { verify_wait_seconds: 0, import_preview: false, config_check_after_deploy: true } });
+  const id = await create();
+  await decide(o(), id, approver, 'approve');
+  env.prd.add(item('TRANSFORM', 'Someone Else', { type: 'lower' }));
+  env.prd.notImportable.add('TRANSFORM');
+  const j = await startDeploy(o(), id, deployer);
+  await waitForJob(o().dataDir, j.id);
+  const v: any = (await getDeployment(o(), id, deployer)).verify;
+  assert.equal(v.passed, false);
+  assert.deepEqual(v.configCheck.missing, ['TRANSFORM::New Transform']);
+  assert.deepEqual(v.configCheck.otherChanges, ['TRANSFORM::Someone Else']);
+  assert.equal(v.onFailure, 'report');
+});
+
+test('environment values: exact, contains, by type and by path', () => {
+  const doc: any = { version: 1, objects: [
+    { self: { type: 'SOURCE', name: 'AD' }, object: { connectorAttributes: { url: 'ldap://dev-dc', host: 'dev-dc' }, description: 'dev-dc' } },
+    { self: { type: 'TRANSFORM', name: 'T' }, object: { attributes: { value: 'dev-dc' } } },
+  ] };
+  const r = substitute(doc, [{ find: 'dev-dc', replace: 'prod-dc', types: ['SOURCE'], path: 'connectorAttributes' }, { find: 'dev-dc', replace: 'X', mode: 'exact', types: ['TRANSFORM'] }]);
+  assert.equal(r.bundle.objects[0].object!.connectorAttributes.url, 'ldap://prod-dc');
+  assert.equal(r.bundle.objects[0].object!.description, 'dev-dc');
+  assert.equal(r.bundle.objects[1].object!.attributes.value, 'X');
+  assert.equal(doc.objects[0].object.connectorAttributes.url, 'ldap://dev-dc', 'original untouched');
+  assert.equal(r.applied.length, 3);
+  assert.equal(riskOf(['SOURCE::AD', 'RULE::x', 'WORKFLOW::y', 'ROLE::z'], undefined).level, 'high');
+  assert.equal(riskOf(['ACCESS_PROFILE::a'], undefined).level, 'low');
+});
+
+test('evidence goes to a folder, Azure Blob and S3 with a SHA-256 manifest', async () => {
+  const puts: { url: string; headers: any; body: Buffer }[] = [];
+  const store = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => { puts.push({ url: req.url!, headers: req.headers, body: Buffer.concat(chunks) }); res.writeHead(201); res.end(); });
+  });
+  await new Promise<void>((r) => store.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(store.address() as AddressInfo).port}`;
+  Object.assign(process.env, {
+    EVIDENCE_AZURE_SAS_URL: `${base}/evidence?sv=2021&sig=abc`, EVIDENCE_S3_ENDPOINT: `${base}/s3`,
+    AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE', AWS_SECRET_ACCESS_KEY: 'secret',
+  });
+  try {
+    const folder = join(env.dir, 'evidence-share');
+    policy({ evidence: { folder, azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'eu-west-1' } } });
+    const id = await create();
+    await decide(o(), id, approver, 'approve');
+    await deploy(id);
+    const d = await getDeployment(o(), id, deployer);
+    assert.equal(d.evidence.length, 1);
+    assert.deepEqual(d.evidence[0].results.map((r) => [r.destination, r.ok]), [['folder', true], ['azure_blob', true], ['s3', true]]);
+    const manifest = JSON.parse(readFileSync(join(folder, id, 'evidence-manifest.json'), 'utf8'));
+    for (const f of manifest.files) {
+      assert.equal(createHash('sha256').update(readFileSync(join(folder, id, f.name))).digest('hex'), f.sha256, f.name);
+    }
+    for (const name of ['plan.json', 'approvals.json', 'deploy.json', 'verify.json', 'audit.jsonl', 'report.html']) assert.ok(existsSync(join(folder, id, name)), name);
+    const az = puts.filter((p) => p.url.startsWith('/evidence/'));
+    assert.ok(az.some((p) => p.url === `/evidence/${id}/plan.json?sv=2021&sig=abc` && p.headers['x-ms-blob-type'] === 'BlockBlob'));
+    const s3 = puts.filter((p) => p.url.startsWith('/s3/'));
+    assert.ok(s3.some((p) => p.url === `/s3/isc/${id}/evidence-manifest.json`));
+    assert.ok(s3.every((p) => /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/eu-west-1\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/.test(p.headers.authorization)));
+    assert.deepEqual(d.evidenceChanged, []);
+    // On request too; tampering with an exported file shows up.
+    writeFileSync(join(o().runsDir, id, 'approvals.json'), '[]');
+    assert.deepEqual((await getDeployment(o(), id, deployer)).evidenceChanged, ['approvals.json (changed)']);
+    const rec = await exportEvidenceNow(o(), id, approver);
+    assert.ok(rec.results.every((r) => r.ok));
+  } finally {
+    for (const k of ['EVIDENCE_AZURE_SAS_URL', 'EVIDENCE_S3_ENDPOINT', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']) delete process.env[k];
+    store.close();
+  }
+});

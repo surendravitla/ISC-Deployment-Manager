@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build-test/
+*.tgz
+runs/
+snap/
+bundle.json
+app/.env
+app/data/
+app/.local/
+release/

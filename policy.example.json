@@ -1,0 +1,218 @@
+{
+  "min_approvals": 1,
+  "forbid_self_approval": true,
+  "forbid_approver_as_deployer": true,
+  "require_ticket": true,
+  "confighub_approval": "auto",
+  "blocked_types": [],
+  "max_objects": 5000,
+  "allow_warnings": false,
+  "deploy_via": "auto",
+  "respect_confighub_approvals": false,
+  "backup_after_deploy": false,
+  "record_in_confighub": false,
+  "confighub_records_keep": 5,
+  "roles": {
+    "admins": {
+      "groups": [
+        "Deployment Admins"
+      ],
+      "users": []
+    },
+    "authors": {
+      "groups": [],
+      "users": []
+    },
+    "approvers": {
+      "groups": [
+        "Deployment Approvers"
+      ],
+      "users": []
+    },
+    "deployers": {
+      "groups": [
+        "Deployment Operators"
+      ],
+      "users": []
+    },
+    "viewers": {
+      "groups": [],
+      "users": []
+    }
+  },
+  "notifications": {
+    "events": [
+      "planned",
+      "approved",
+      "rejected",
+      "deployed",
+      "verify_passed",
+      "verify_failed",
+      "rolled_back",
+      "failed",
+      "watch_failed",
+      "drift_found",
+      "digest"
+    ],
+    "email": {
+      "to": [
+        "iam-team@example.com"
+      ],
+      "approver_group": true
+    }
+  },
+  "ticket": {
+    "system": "none",
+    "require_approved": false,
+    "post_updates": true,
+    "approved_values": []
+  },
+  "app_url": "https://deployments.example.com",
+  "default_canaries": [],
+  "checks": {
+    "source_checks": "related",
+    "source_check_depth": "connection",
+    "sod": "test_identities",
+    "access_impact": true,
+    "test_identities": "manual",
+    "auto_test_identities_per_group": 2,
+    "import_preview": true,
+    "config_check_after_deploy": false,
+    "verify_wait_seconds": 120,
+    "on_verify_failure": "rollback",
+    "watch_after_hours": 24
+  },
+  "locked_checks": [
+    "on_verify_failure"
+  ],
+  "stages": [
+    {
+      "name": "qa",
+      "target_prefix": "ISC_DST"
+    },
+    {
+      "name": "prod",
+      "target_prefix": "ISC_PRD",
+      "requires_previous": true
+    }
+  ],
+  "environments": {
+    "prod": {
+      "substitutions": [
+        {
+          "find": "hr-sandbox.example.com",
+          "replace": "hr.example.com",
+          "types": [
+            "SOURCE"
+          ],
+          "path": "connectorAttributes"
+        }
+      ]
+    }
+  },
+  "change_windows": [
+    {
+      "days": [
+        6,
+        7
+      ],
+      "start": "22:00",
+      "end": "04:00",
+      "time_zone": "America/New_York",
+      "stages": [
+        "prod"
+      ]
+    }
+  ],
+  "freeze_periods": [
+    {
+      "from": "2026-12-20",
+      "to": "2027-01-02",
+      "reason": "Year-end freeze",
+      "stages": [
+        "prod"
+      ]
+    }
+  ],
+  "approval_rules": [
+    {
+      "name": "Security review",
+      "when": {
+        "types": [
+          "RULE",
+          "CONNECTOR_RULE",
+          "WORKFLOW",
+          "SOD_POLICY"
+        ]
+      },
+      "require": {
+        "count": 1,
+        "groups": [
+          "Security Approvers"
+        ]
+      }
+    },
+    {
+      "name": "Second approver",
+      "when": {
+        "people_over": 500
+      },
+      "require": {
+        "count": 2
+      }
+    }
+  ],
+  "evidence": {
+    "folder": ""
+  },
+  "drift": {
+    "every_hours": 6,
+    "stages": [
+      "qa",
+      "prod"
+    ]
+  },
+  "digest": {
+    "at": "08:00",
+    "time_zone": "America/New_York",
+    "days": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "templates": [
+    {
+      "name": "Onboard an application",
+      "keys": [
+        "SOURCE::Example App"
+      ],
+      "include_dependencies": "required",
+      "checks": {
+        "test_identities": "auto"
+      }
+    }
+  ],
+  "rate_limits": {
+    "confighub_deploys": {
+      "per": 5,
+      "minutes": 10
+    },
+    "confighub_uploads": {
+      "per": 10,
+      "minutes": 20
+    },
+    "connector_rule_deletes": {
+      "per": 10,
+      "minutes": 20
+    }
+  },
+  "network": {
+    "proxy": "",
+    "no_proxy": "",
+    "ca_file": ""
+  },
+  "open_listed_only": false
+}

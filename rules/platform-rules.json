@@ -1,0 +1,832 @@
+{
+  "version": "2026-12-18.5",
+  "product": {
+    "about": "The GitHub repository whose releases the app looks at for a newer version (owner/name). Empty: no check.",
+    "repository": "surendravitla/ISC-Deployment-Manager"
+  },
+  "about": "How the app reads SailPoint's answers. Each rule matches an HTTP status and, optionally, words in the message, the method and the path; the first match wins. A new SailPoint message is handled by adding a rule here, without a new release. Rules are checked in order; put specific ones first.",
+  "rules": [
+    {
+      "id": "workflow-http-action-disabled",
+      "status": [
+        400,
+        403
+      ],
+      "message": "(external )?http (request )?action is disabled|http actions? (are|is) (temporarily )?(blocked|disabled)",
+      "category": "feature_disabled",
+      "feature": "workflow-http-action",
+      "plain": "SailPoint has switched off creating or changing workflows that contain an HTTP action on {tenant}. Existing workflows keep running.",
+      "next": "Leave the workflow out of this deployment, or ask SailPoint Support to enable Workflow HTTP action editing for this tenant, then mark it fixed under Settings \u203a Platform."
+    },
+    {
+      "id": "feature-not-licensed",
+      "status": [
+        403
+      ],
+      "message": "not licensed|license (is )?required|does not have (a )?licen[cs]e|feature is not enabled",
+      "category": "feature_disabled",
+      "feature": "licence:{path}",
+      "plain": "{tenant} isn't licensed for this feature ({call}).",
+      "next": "Leave these objects out, or ask your SailPoint account team about the licence."
+    },
+    {
+      "id": "ip-not-allowed",
+      "status": [
+        401,
+        403
+      ],
+      "message": "ip address|not allowed from|network (access )?policy|ip (is )?not (in the )?(allow|white)list|origin not allowed",
+      "category": "network_blocked",
+      "plain": "{tenant} doesn't accept API calls from this computer's network address.",
+      "next": "Run the app from an address the tenant allows, or ask a tenant admin to add this one."
+    },
+    {
+      "id": "experimental-header-required",
+      "status": [
+        400,
+        403
+      ],
+      "message": "x-sailpoint-experimental|experimental (api|header|endpoint)",
+      "category": "header_required",
+      "plain": "SailPoint now wants a different request header for {call} on {tenant}.",
+      "next": "This needs an update of the app's rules or SDK. The step stopped before changing anything."
+    },
+    {
+      "id": "required-header",
+      "status": [
+        400
+      ],
+      "message": "missing (required )?header|header .* (is )?required",
+      "category": "header_required",
+      "plain": "SailPoint now requires a request header the app doesn't send, for {call} on {tenant}.",
+      "next": "This needs an update of the app's rules or SDK. The step stopped before changing anything."
+    },
+    {
+      "id": "cloud-rule-review",
+      "status": [
+        400,
+        403
+      ],
+      "message": "(cloud )?rules? .*(must be|needs to be|requires) (reviewed|approved)|rule.*review",
+      "category": "feature_disabled",
+      "feature": "cloud-rule-write",
+      "plain": "SailPoint must review cloud rules before they can be created or changed on {tenant}.",
+      "next": "Submit the rule to SailPoint for review, then deploy the rest without it."
+    },
+    {
+      "id": "job-already-running",
+      "status": [
+        409,
+        423,
+        429
+      ],
+      "message": "already (in progress|running)|another .* (is )?(in progress|running)|concurrent",
+      "category": "busy",
+      "plain": "SailPoint is already running a job of this kind on {tenant} ({call}).",
+      "next": "Wait for it to finish, then start the step again. Nothing was changed by this call; a deploy that was part-way through is paused, not failed."
+    },
+    {
+      "id": "missing-scope",
+      "status": [
+        403
+      ],
+      "message": "scope|insufficient|not authori[sz]ed|access denied|forbidden",
+      "category": "permission",
+      "plain": "The sign-in for {tenant} isn't allowed to call {call}.",
+      "next": "Give the sign-in client the scope or user level this needs (an org admin covers most), then try again."
+    },
+    {
+      "id": "rate-limited",
+      "status": [
+        429
+      ],
+      "category": "rate_limited",
+      "plain": "SailPoint limited {call} on {tenant}.",
+      "next": "The step waits; nothing more is sent before the time given."
+    },
+    {
+      "id": "sign-in-rejected",
+      "status": [
+        401
+      ],
+      "category": "auth",
+      "plain": "{tenant} no longer accepts the app's sign-in.",
+      "next": "Check the connection under Settings \u203a Connections: the client may have been removed, its secret rotated or its owner removed."
+    },
+    {
+      "id": "removed",
+      "status": [
+        410
+      ],
+      "category": "removed",
+      "plain": "SailPoint has removed {call}.",
+      "next": "This needs an update of the app. The step stopped before changing anything."
+    },
+    {
+      "id": "redirected",
+      "status": [
+        301,
+        302,
+        307,
+        308
+      ],
+      "category": "moved",
+      "plain": "{tenant} answered from a different address.",
+      "next": "Check the tenant's address under Settings \u203a Connections. Writes never follow a redirect."
+    },
+    {
+      "id": "server-error",
+      "status": [
+        500,
+        502,
+        503,
+        504
+      ],
+      "category": "server",
+      "plain": "SailPoint had a problem answering {call} on {tenant}.",
+      "next": "Reads are tried again; a deploy pauses and can be resumed."
+    }
+  ],
+  "limits": {
+    "about": "SailPoint's published per-tenant limits. Used as the starting allowance and to set the floor (half, never below one deploy plus its rollback).",
+    "published": {
+      "POST /configuration-hub/v1/deploys": {
+        "per": 5,
+        "minutes": 10
+      },
+      "POST /configuration-hub/v1/backups/uploads": {
+        "per": 10,
+        "minutes": 20
+      },
+      "POST /transforms/v1": {
+        "per": 5,
+        "minutes": 5
+      },
+      "PUT /transforms/v1/{id}": {
+        "per": 5,
+        "minutes": 5
+      },
+      "POST /connector-rules/v1": {
+        "per": 10,
+        "minutes": 20
+      },
+      "PUT /connector-rules/v1/{id}": {
+        "per": 15,
+        "minutes": 10
+      },
+      "DELETE /connector-rules/v1/{id}": {
+        "per": 10,
+        "minutes": 20
+      },
+      "POST /connector-rules/v1/import": {
+        "per": 5,
+        "minutes": 20
+      },
+      "POST /connector-customizers/v1/{id}/versions": {
+        "per": 5,
+        "minutes": 20
+      },
+      "POST /platform-connectors/v1/{id}/versions": {
+        "per": 5,
+        "minutes": 20
+      },
+      "POST /sources/v1/{id}/upload-connector-file": {
+        "per": 20,
+        "minutes": 10
+      },
+      "POST /ui-plugins/v1/{id}/asset-bundles": {
+        "per": 5,
+        "minutes": 20
+      },
+      "POST /beta/platform-connectors/{id}/versions": {
+        "per": 5,
+        "minutes": 20
+      },
+      "POST /v3/sources/{id}/upload-connector-file": {
+        "per": 20,
+        "minutes": 10
+      }
+    },
+    "reads_per_client": {
+      "per": 100,
+      "seconds": 10,
+      "pace_at": 0.8
+    }
+  },
+  "plan_checks": {
+    "workflow_size_warn_bytes": 1500000
+  },
+  "visibility": {
+    "about": "What the sign-in must be allowed to see before a plan is made, and where a second count of each type comes from. Scope names are read from the PAT or API client itself (SailPoint's tokens carry them encoded). 'read' scopes let the sandbox be read; the target needs one of the 'write' scopes for each type deployed.",
+    "full_levels": [
+      "ORG_ADMIN"
+    ],
+    "all_scopes": [
+      "sp:scopes:all"
+    ],
+    "types": {
+      "SOURCE": {
+        "count": {
+          "list": "/sources/v1"
+        },
+        "read": [
+          "idn:sources:read",
+          "idn:sources:manage"
+        ],
+        "write": [
+          "idn:sources:manage"
+        ]
+      },
+      "TRANSFORM": {
+        "count": {
+          "list": "/transforms/v1"
+        },
+        "read": [
+          "idn:transform:read",
+          "idn:transform:manage"
+        ],
+        "write": [
+          "idn:transform:manage"
+        ]
+      },
+      "IDENTITY_PROFILE": {
+        "count": {
+          "list": "/identity-profiles/v1"
+        },
+        "read": [
+          "idn:identity-profile:read",
+          "idn:identity-profile:manage"
+        ],
+        "write": [
+          "idn:identity-profile:manage"
+        ]
+      },
+      "ROLE": {
+        "count": {
+          "search": "roles"
+        },
+        "read": [
+          "idn:role-unchecked:read",
+          "idn:role-checked:read",
+          "idn:role-unchecked:manage",
+          "idn:role-checked:manage"
+        ],
+        "write": [
+          "idn:role-unchecked:manage",
+          "idn:role-checked:manage"
+        ]
+      },
+      "ACCESS_PROFILE": {
+        "count": {
+          "search": "accessprofiles"
+        },
+        "read": [
+          "idn:access-profile:read",
+          "idn:access-profile:manage"
+        ],
+        "write": [
+          "idn:access-profile:manage"
+        ]
+      },
+      "WORKFLOW": {
+        "read": [
+          "sp:workflow:read",
+          "sp:workflow:manage"
+        ],
+        "write": [
+          "sp:workflow:manage"
+        ]
+      },
+      "GOVERNANCE_GROUP": {
+        "read": [
+          "idn:workgroup:read",
+          "idn:workgroup:write"
+        ],
+        "write": [
+          "idn:workgroup:write"
+        ]
+      },
+      "CONNECTOR_RULE": {
+        "read": [
+          "idn:rule-management-connector:read",
+          "idn:rule-management-connector:manage"
+        ],
+        "write": [
+          "idn:rule-management-connector:manage"
+        ]
+      },
+      "FORM_DEFINITION": {
+        "read": [
+          "sp:forms:read",
+          "sp:forms:manage"
+        ],
+        "write": [
+          "sp:forms:manage"
+        ]
+      },
+      "TRIGGER_SUBSCRIPTION": {
+        "read": [
+          "sp:trigger-service-subscriptions:read",
+          "sp:trigger-service-subscriptions:manage"
+        ],
+        "write": [
+          "sp:trigger-service-subscriptions:manage"
+        ]
+      },
+      "SERVICE_DESK_INTEGRATION": {
+        "read": [
+          "idn:service-desk-integration:read",
+          "idn:service-desk-integration:manage"
+        ],
+        "write": [
+          "idn:service-desk-integration:manage"
+        ]
+      },
+      "ORG_CONFIG": {
+        "read": [
+          "sp:auth-org:read",
+          "sp:auth-org:manage",
+          "sp:auth-org:update",
+          "idn:public-identity-config:read",
+          "idn:public-identity-config:manage"
+        ],
+        "write": [
+          "sp:auth-org:manage",
+          "sp:auth-org:update",
+          "idn:public-identity-config:manage"
+        ]
+      },
+      "BRANDING_CONFIG": {
+        "read": [
+          "idn:branding:read",
+          "idn:branding:manage"
+        ],
+        "write": [
+          "idn:branding:manage"
+        ]
+      },
+      "ACCESS_REQUEST_CONFIG": {
+        "read": [
+          "idn:access-request-config:read",
+          "idn:access-request-config:manage"
+        ],
+        "write": [
+          "idn:access-request-config:manage"
+        ]
+      },
+      "NOTIFICATION_TEMPLATE": {
+        "read": [
+          "idn:notification-templates:read",
+          "idn:notification-templates:create"
+        ],
+        "write": [
+          "idn:notification-templates:create"
+        ]
+      },
+      "SOURCE_SCHEDULE": {
+        "read": [
+          "idn:sources:read",
+          "idn:sources:manage"
+        ],
+        "write": [
+          "idn:sources:manage"
+        ]
+      },
+      "SOURCE_NCD": {
+        "read": [
+          "idn:sources:read",
+          "idn:sources:manage",
+          "idn:sources:update"
+        ],
+        "write": [
+          "idn:sources:manage",
+          "idn:sources:update"
+        ]
+      },
+      "MACHINE_CLASSIFICATION": {
+        "read": [
+          "idn:sources:read",
+          "idn:sources:manage"
+        ],
+        "write": [
+          "idn:sources:manage"
+        ]
+      },
+      "SOURCE_ATTR_SYNC": {
+        "read": [
+          "idn:attr-sync-source-config:read",
+          "idn:attr-sync-source-config:manage"
+        ],
+        "write": [
+          "idn:attr-sync-source-config:manage"
+        ]
+      },
+      "CONNECTOR_FILE": {
+        "read": [],
+        "write": [
+          "idn:sources-admin:manage"
+        ]
+      },
+      "LAUNCHER": {
+        "read": [
+          "sp:launcher-admin:read",
+          "sp:launcher-admin:write"
+        ],
+        "write": [
+          "sp:launcher-admin:write"
+        ]
+      },
+      "PARAMETER": {
+        "read": [
+          "sp:parameter-storage:read",
+          "sp:parameter-storage:manage"
+        ],
+        "write": [
+          "sp:parameter-storage:read",
+          "sp:parameter-storage:manage"
+        ]
+      }
+    },
+    "recount_seconds": [
+      2,
+      5,
+      10
+    ],
+    "scopes_note": "sp:scopes:default is not treated as all scopes: its meaning differs between PATs and API clients, so it is checked by name.",
+    "admin_only": {
+      "about": "Types SailPoint lets only an ORG_ADMIN change (no scope names them): password policies, password instructions and custom connector versions.",
+      "types": [
+        "PASSWORD_POLICY",
+        "PASSWORD_INSTRUCTION",
+        "CUSTOM_CONNECTOR"
+      ]
+    }
+  },
+  "endpoints": {
+    "about": "Paths for calls SailPoint documents in more than one version. Tried in order; a 404 moves to the next. Admins can update this file without a new release.",
+    "source": [
+      "/sources/v1/{id}",
+      "/v3/sources/{id}"
+    ],
+    "sources": [
+      "/sources/v1",
+      "/v3/sources"
+    ],
+    "source_test": [
+      "/sources/v1/{id}/connector/test-configuration",
+      "/v3/sources/{id}/connector/test-configuration"
+    ],
+    "source_schedules": [
+      "/sources/v1/{id}/schedules",
+      "/beta/sources/{id}/schedules"
+    ],
+    "source_schedule": [
+      "/sources/v1/{id}/schedules/{type}",
+      "/beta/sources/{id}/schedules/{type}"
+    ],
+    "source_attr_sync": [
+      "/sources/v1/{id}/attribute-sync-config",
+      "/beta/sources/{id}/attribute-sync-config"
+    ],
+    "source_ncd": [
+      "/sources/v1/{id}/native-change-detection-config",
+      "/beta/sources/{id}/native-change-detection-config"
+    ],
+    "source_machine_classification": [
+      "/sources/v1/{id}/machine-classification-config",
+      "/beta/sources/{id}/machine-classification-config"
+    ],
+    "source_schemas": [
+      "/sources/v1/{id}/schemas",
+      "/v3/sources/{id}/schemas"
+    ],
+    "source_schema": [
+      "/sources/v1/{id}/schemas/{schemaId}",
+      "/v3/sources/{id}/schemas/{schemaId}"
+    ],
+    "source_policies": [
+      "/sources/v1/{id}/provisioning-policies",
+      "/v3/sources/{id}/provisioning-policies"
+    ],
+    "source_policy": [
+      "/sources/v1/{id}/provisioning-policies/{usageType}",
+      "/v3/sources/{id}/provisioning-policies/{usageType}"
+    ],
+    "source_correlation": [
+      "/sources/v1/{id}/correlation-config",
+      "/beta/sources/{id}/correlation-config"
+    ],
+    "connector_file": [
+      "/sources/v1/{id}/upload-connector-file",
+      "/v3/sources/{id}/upload-connector-file"
+    ],
+    "custom_connectors": [
+      "/platform-connectors/v1",
+      "/beta/platform-connectors"
+    ],
+    "custom_connector": [
+      "/platform-connectors/v1/{id}",
+      "/beta/platform-connectors/{id}"
+    ],
+    "custom_connector_version": [
+      "/platform-connectors/v1/{id}/versions",
+      "/beta/platform-connectors/{id}/versions"
+    ],
+    "workflow": [
+      "/workflows/v1/{id}",
+      "/v3/workflows/{id}"
+    ],
+    "workflows": [
+      "/workflows/v1",
+      "/v3/workflows"
+    ],
+    "launchers": [
+      "/launchers/v1",
+      "/beta/launchers"
+    ],
+    "parameters": [
+      "/parameter-storage/v1/parameters",
+      "/v2025/parameter-storage/parameters"
+    ],
+    "trigger_subscriptions": [
+      "/trigger-subscriptions/v1",
+      "/beta/trigger-subscriptions"
+    ],
+    "trigger_subscription": [
+      "/trigger-subscriptions/v1/{id}",
+      "/beta/trigger-subscriptions/{id}"
+    ],
+    "service_desks": [
+      "/service-desk-integrations/v1",
+      "/v3/service-desk-integrations"
+    ],
+    "service_desk": [
+      "/service-desk-integrations/v1/{id}",
+      "/v3/service-desk-integrations/{id}"
+    ],
+    "network_config": [
+      "/auth-org/v1/network-config",
+      "/beta/auth-org/network-config"
+    ],
+    "session_config": [
+      "/auth-org/v1/session-config",
+      "/beta/auth-org/session-config"
+    ],
+    "lockout_config": [
+      "/auth-org/v1/lockout-config",
+      "/beta/auth-org/lockout-config"
+    ],
+    "sign_in_config": [
+      "/auth-org/v1/service-provider-config",
+      "/beta/auth-org/service-provider-config"
+    ],
+    "password_org_config": [
+      "/password-org-config/v1",
+      "/beta/password-org-config"
+    ],
+    "public_identities_config": [
+      "/public-identities-config/v1",
+      "/v3/public-identities-config"
+    ],
+    "access_request_config": [
+      "/access-request-config/v1",
+      "/v3/access-request-config"
+    ],
+    "brandings": [
+      "/brandings/v1",
+      "/v3/brandings"
+    ],
+    "branding": [
+      "/brandings/v1/{name}",
+      "/v3/brandings/{name}"
+    ],
+    "password_instructions": [
+      "/custom-password-instructions/v1",
+      "/beta/custom-password-instructions"
+    ],
+    "password_instruction": [
+      "/custom-password-instructions/v1/{id}",
+      "/beta/custom-password-instructions/{id}"
+    ],
+    "notification_templates": [
+      "/notification-templates/v1",
+      "/beta/notification-templates"
+    ],
+    "notification_templates_delete": [
+      "/notification-templates/v1/bulk-delete",
+      "/beta/notification-templates/bulk-delete"
+    ],
+    "password_policies": [
+      "/password-policies/v1",
+      "/beta/password-policies"
+    ],
+    "password_policy": [
+      "/password-policies/v1/{id}",
+      "/beta/password-policies/{id}"
+    ],
+    "transforms": [
+      "/transforms/v1",
+      "/v3/transforms"
+    ],
+    "transform": [
+      "/transforms/v1/{id}",
+      "/v3/transforms/{id}"
+    ],
+    "connector_rule": [
+      "/connector-rules/v1/{id}",
+      "/beta/connector-rules/{id}"
+    ],
+    "form": [
+      "/form-definitions/v1/{id}",
+      "/beta/form-definitions/{id}"
+    ],
+    "identities": [
+      "/identities/v1",
+      "/v2025/identities"
+    ],
+    "identity": [
+      "/identities/v1/{id}",
+      "/v2025/identities/{id}"
+    ],
+    "entitlements": [
+      "/entitlements/v1",
+      "/beta/entitlements"
+    ],
+    "entitlement": [
+      "/entitlements/v1/{id}",
+      "/beta/entitlements/{id}"
+    ],
+    "clusters": [
+      "/managed-clusters/v1",
+      "/beta/managed-clusters"
+    ],
+    "launcher": [
+      "/launchers/v1/{id}",
+      "/beta/launchers/{id}"
+    ],
+    "workflow_library_actions": [
+      "/workflow-library/v1/actions",
+      "/v3/workflow-library/actions"
+    ],
+    "workflow_library_triggers": [
+      "/workflow-library/v1/triggers",
+      "/v3/workflow-library/triggers"
+    ]
+  },
+  "endpoint_headers": {
+    "parameters": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "source_attr_sync": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "source_ncd": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "source_machine_classification": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "custom_connectors": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "custom_connector": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "custom_connector_version": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "password_instructions": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "password_instruction": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "password_policies": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "password_policy": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "launchers": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "notification_templates": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "notification_templates_delete": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "brandings": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "branding": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "access_request_config": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "service_desks": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "service_desk": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "launcher": {
+      "X-SailPoint-Experimental": "true"
+    }
+  },
+  "secrets": {
+    "about": "How secrets are told apart. A value reading back as mask is a secret wherever it sits; names add to the object's own encrypted list.",
+    "mask": "********",
+    "extra_names": [
+      "password",
+      "clientSecret",
+      "privateKey",
+      "bearerToken",
+      "passwordHash",
+      "secret"
+    ],
+    "list_identity_fields": [
+      "domainDN",
+      "forestName",
+      "name",
+      "technicalName",
+      "key",
+      "host",
+      "url",
+      "id"
+    ],
+    "volatile_fields": [
+      "healthy",
+      "status",
+      "since",
+      "sourceConnected",
+      "cloudCacheUpdate",
+      "hasFullAggregationCompleted",
+      "connectorFileUploadHistory",
+      "created",
+      "modified",
+      "accountsFile"
+    ]
+  },
+  "never_copy": {
+    "about": "Tenant setting fields never copied between tenants unless an admin removes them here or in Settings.",
+    "ORG_CONFIG::Network": [],
+    "ORG_CONFIG::Sign-in provider": [
+      "federationProtocolDetails[*].entityId",
+      "federationProtocolDetails[*].cert",
+      "federationProtocolDetails[*].signingCert",
+      "federationProtocolDetails[*].loginUrl",
+      "federationProtocolDetails[*].logoutUrl"
+    ],
+    "ORG_CONFIG::Session": [],
+    "ORG_CONFIG::Lockout": [],
+    "ORG_CONFIG::Password settings": [],
+    "ORG_CONFIG::Public identities": [],
+    "ACCESS_REQUEST_CONFIG::Access request settings": [
+      "approvalReminderAndEscalationConfig.fallbackApproverRef"
+    ],
+    "BRANDING_CONFIG": [
+      "standardLogoURL",
+      "productName",
+      "emailFromAddress",
+      "loginInformationalMessage"
+    ],
+    "NOTIFICATION_TEMPLATE": ["description"]
+  },
+  "features_tried": {
+    "about": "Features listed in ids have been run on a real tenant, so Settings and plans stop marking them \"Not yet tried on a tenant\". Feature ids: source_route, source_details, machine_classification, connector_files, custom_connectors, workflow_route, workflow_launchers, workflow_parameters, trigger_subscriptions, service_desk, org_settings, org_network, org_sign_in, branding, access_request_settings, password_instructions, notification_templates, password_policies, deletes, tenant_values, git_export, owner_choice, owner_alias, entitlement_values, safety_check, deprecation_notes.",
+    "ids": []
+  },
+  "password_instruction_pages": [
+    "change-password:enter-password",
+    "change-password:finish",
+    "flow-selection:select",
+    "forget-username:user-email",
+    "mfa:enter-code",
+    "mfa:enter-kba",
+    "mfa:select",
+    "reset-password:enter-password",
+    "reset-password:enter-username",
+    "reset-password:finish",
+    "unlock-account:enter-username",
+    "unlock-account:finish"
+  ],
+  "deprecations": {
+    "about": "What the plan's deprecation notes look for. api_paths: a regular expression for the start of a SailPoint API path, looked for in the text of every object after a SailPoint API host or a {{...}} value, and in the paths the app calls itself. text: other patterns, each for the listed object types (all types when the list is empty). Add to these lists as SailPoint announces retirements; nothing here stops a deployment.",
+    "host": "(?:\\.api\\.[a-z0-9.-]+|\\}\\})",
+    "api_paths": [
+      {
+        "pattern": "/(?:cc/api|api/v2|api)/",
+        "name": "a non-public API",
+        "note": "SailPoint switched the non-public APIs (/cc/api, /api, /api/v2) off in 2024."
+      },
+      {
+        "pattern": "/(?:beta|v3|v20[0-9]{2})/",
+        "name": "the Beta, V3 or a yearly API",
+        "note": "SailPoint ends support for the Beta, V3 and yearly API collections in the second quarter of 2028 and switches them off in the first quarter of 2029; the replacement is the path of the service, for example /workflows/v1."
+      }
+    ],
+    "text": []
+  }
+}

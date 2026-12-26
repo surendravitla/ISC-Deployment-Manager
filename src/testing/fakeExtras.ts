@@ -1,0 +1,361 @@
+/**
+ * The fake tenant's answers for the wider object coverage, behaving as the partner tenant was seen to behave
+ * (2026-12-17): secrets read back as eight asterisks and are left out of exports; a partial update keeps them; a
+ * full update without them wipes them; SP-Config import keeps a missing field but replaces a list; a workflow that
+ * is switched on can't be updated; a workflow secret can't be passed through the API; a service desk integration
+ * refuses a full update without its password.
+ */
+import { SpItem } from '../spconfig';
+
+export const MASK = '********';
+/** Source fields SailPoint's export adds that its source API doesn't take. */
+export const EXPORT_ONLY_SOURCE_FIELDS = new Set(['provisionAsCsv', 'crossTenantConnectorAttributes', 'correlationConfigDetails', 'provisioningPolicies', 'connectorScriptName']);
+export const FAKE_SECRET_NAMES = ['password', 'forestAdminPassword', 'IQServicePassword', 'clientSecret', 'privateKey', 'bearerToken'];
+
+type Fake = {
+  objects: Record<string, SpItem>;
+  add(it: SpItem): SpItem;
+  writes: { op: 'create' | 'patch' | 'put'; key: string; body: any }[];
+  deleted: string[];
+  failWrites: Set<string>;
+  failStatus: number;
+};
+
+export interface FakeExtraState {
+  secretNames: Set<string>;
+  schedules: Record<string, any[]>;
+  attrSync: Record<string, any>;
+  ncd: Record<string, any>;
+  machineClassification: Record<string, any>;
+  uploads: Record<string, { fileName: string; bytes: number; at: string }[]>;
+  connectorVersions: { connector: string; bytes: number; contentType: string }[];
+  connectors: { id: string; alias: string }[];
+  /** The Content-Type of the request being answered. */
+  lastContentType: string;
+  testFails: Set<string>;
+  /** Workflows answer PUT with "enabled: not allowed" while on (as the partner tenant did). */
+  refuseEnabledUpdate: boolean;
+  /** Source ids whose next import or update loses list secrets (to prove the read-back catches it). */
+  dropSecretsOnPatch: Set<string>;
+  /** Lets a firewall refuse import files that contain SQL. */
+  edgeRefusesSql: boolean;
+  launchers: any[];
+  /** Refuse switching any workflow on (as SailPoint does when a step's form is missing). */
+  refuseSwitchOn?: boolean;
+  parameters: { id: string; name: string; type: string }[];
+  singletons: Record<string, any>;
+  nextId: number;
+}
+
+export function newExtraState(): FakeExtraState {
+  return {
+    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectors: [], lastContentType: '',
+    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
+    singletons: {
+      'network-config': { range: [], geolocation: [], whitelisted: false },
+      'session-config': { maxIdleTime: 15, maxSessionTime: 480, rememberMe: false },
+      'lockout-config': { maximumAttempts: 5, lockoutDuration: 15, lockoutWindow: 5 },
+      'service-provider-config': { enabled: false, bypassIdp: false, federationProtocolDetails: [] },
+      'password-org-config': { customInstructionsEnabled: false, digitTokenLength: 6 },
+      'public-identities-config': { attributes: [] },
+      'access-request-config': { approvalsMustBeExternal: false, autoApprovalEnabled: false, reauthorizationEnabled: false },
+    },
+    nextId: 1,
+  };
+}
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** A copy with secret fields masked (what a GET returns). */
+export function masked(v: unknown, names: Set<string>): any {
+  if (Array.isArray(v)) return v.map((x) => masked(x, names));
+  if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, names.has(k) && typeof x === 'string' && x ? MASK : masked(x, names)]));
+  return v;
+}
+
+/** A copy without secret fields (what an export contains). */
+export function stripped(v: unknown, names: Set<string>): any {
+  if (Array.isArray(v)) return v.map((x) => stripped(x, names));
+  if (isObj(v)) return Object.fromEntries(Object.entries(v).filter(([k]) => !names.has(k)).map(([k, x]) => [k, stripped(x, names)]));
+  return v;
+}
+
+/** SP-Config import into an existing object: a field missing from the file is kept, a list in the file replaces. */
+export function importMerge(target: any, file: any): any {
+  if (!isObj(target) || !isObj(file)) return structuredClone(file);
+  const out: Record<string, any> = { ...target };
+  for (const [k, v] of Object.entries(file)) out[k] = isObj(v) && isObj(target[k]) ? importMerge(target[k], v) : structuredClone(v);
+  return out;
+}
+
+/** Applies a JSON Patch (add, replace, remove; nested paths; "-" appends). */
+export function applyPatch(obj: any, ops: { op: string; path: string; value?: unknown }[]): void {
+  for (const o of ops) {
+    const parts = String(o.path).split('/').slice(1).map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+    let v = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const k = Array.isArray(v) ? Number(parts[i]) : parts[i];
+      if (v[k] === undefined) v[k] = /^\d+$/.test(parts[i + 1]) || parts[i + 1] === '-' ? [] : {};
+      v = v[k];
+    }
+    const last = parts[parts.length - 1];
+    if (o.op === 'remove') { if (Array.isArray(v)) v.splice(Number(last), 1); else delete v[last]; continue; }
+    if (Array.isArray(v) && last === '-') v.push(structuredClone(o.value));
+    else if (Array.isArray(v) && o.op === 'add') v.splice(Number(last), 0, structuredClone(o.value));
+    else v[Array.isArray(v) ? Number(last) : last] = structuredClone(o.value);
+  }
+}
+
+const SQLISH = /\b(select\s+[\s\S]+\s+from|insert\s+into)\b|jdbc:/i;
+
+/**
+ * Handles the calls added for the wider coverage. Returns true when it answered.
+ */
+export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string, url: URL, body: () => any, raw: Buffer,
+  send: (status: number, body: unknown, headers?: Record<string, string>) => void): boolean {
+  let mm: RegExpMatchArray | null;
+  const id = () => `x${x.nextId++}`;
+  const byId = (type: string, oid: string) => Object.values(f.objects).find((i) => i.self!.type === type && i.self!.id === oid);
+  const ofType = (type: string) => Object.values(f.objects).filter((i) => i.self!.type === type);
+  const store = (type: string, name: string, obj: any) => f.add({ version: 1, self: { type, id: obj.id, name }, object: obj });
+
+  // Firewall in front of SailPoint: refuses import files that contain SQL with a web page.
+  if (m === 'POST' && path === '/sp-config/v1/import' && x.edgeRefusesSql && SQLISH.test(raw.toString('utf8'))) {
+    send(403, '<!DOCTYPE html><html><body>Sorry, you have been blocked</body></html>', { 'Content-Type': 'text/html; charset=UTF-8' });
+    return true;
+  }
+
+  // Sources: one source, create, partial and full update, test, schedules and other details, connector files.
+  if ((mm = path.match(/^\/sources\/v1\/([^/]+)$/)) && ['GET', 'PATCH', 'PUT'].includes(m)) {
+    const it = byId('SOURCE', mm[1]);
+    if (!it) { send(404, { error: 'not found' }); return true; }
+    if (m === 'GET') { send(200, masked({ ...it.object, connectorFileUploadHistory: x.uploads[mm[1]] ?? [] }, x.secretNames)); return true; }
+    if (f.failWrites.has(it.self!.name!)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
+    const b = body();
+    if (m === 'PATCH') {
+      // As SailPoint does: fields that only the export format has are refused in an update of the source.
+      if (Array.isArray(b) && b.some((op: any) => EXPORT_ONLY_SOURCE_FIELDS.has(String(op?.path ?? '').split('/')[1]))) {
+        send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'The request was syntactically correct but its content is semantically invalid.' }] });
+        return true;
+      }
+      applyPatch(it.object, b);
+      if (x.dropSecretsOnPatch.has(mm[1])) { it.object = stripped(it.object, x.secretNames); x.dropSecretsOnPatch.delete(mm[1]); }
+      f.writes.push({ op: 'patch', key: `SOURCE::${it.self!.name}`, body: b });
+    } else {
+      // A full update without the secrets wipes them (masks are stored as they are: not a real value).
+      it.object = { ...b, id: it.self!.id };
+      f.writes.push({ op: 'put', key: `SOURCE::${it.self!.name}`, body: b });
+    }
+    send(200, masked(it.object, x.secretNames));
+    return true;
+  }
+  if (m === 'POST' && path === '/sources/v1') {
+    const b = body();
+    if (f.failWrites.has(b.name)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
+    if (f.objects[`SOURCE::${b.name}`]) { send(400, { error: 'exists' }); return true; }
+    const obj = { ...b, id: id() };
+    store('SOURCE', b.name, obj);
+    f.writes.push({ op: 'create', key: `SOURCE::${b.name}`, body: masked(b, x.secretNames) });
+    send(201, masked(obj, x.secretNames));
+    return true;
+  }
+  if (m === 'POST' && (mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/test-configuration$/))) {
+    const it = byId('SOURCE', mm[1]);
+    if (!it) { send(404, {}); return true; }
+    const declared = String(it.object?.connectorAttributes?.encrypted ?? '').split(',').filter(Boolean);
+    const missing = declared.filter((n) => !it.object?.connectorAttributes?.[n]);
+    const ok = !missing.length && !x.testFails.has(it.self!.name!) && !(f as any).misconfiguredSources?.has(it.self!.name!);
+    send(200, { status: ok ? 'SUCCESS' : 'FAILURE', details: ok ? 'Test connection succeeded' : `Missing ${missing.join(', ') || 'connection'}` });
+    return true;
+  }
+  if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/schedules(?:\/([^/]+))?$/))) {
+    const sid = mm[1];
+    const list = (x.schedules[sid] ??= []);
+    if (m === 'GET' && !mm[2]) { send(200, list); return true; }
+    const b = body();
+    if (m === 'POST') { list.push(b); f.writes.push({ op: 'create', key: `SOURCE_SCHEDULE::${sid}/${b.type}`, body: b }); send(201, b); return true; }
+    if (m === 'PUT' || m === 'PATCH') {
+      const i = list.findIndex((s) => s.type === mm![2]);
+      if (i < 0) { send(404, {}); return true; }
+      if (m === 'PUT') list[i] = b; else applyPatch(list[i], b);
+      f.writes.push({ op: m === 'PUT' ? 'put' : 'patch', key: `SOURCE_SCHEDULE::${sid}/${mm[2]}`, body: b });
+      send(200, list[i]);
+      return true;
+    }
+    if (m === 'DELETE') { x.schedules[sid] = list.filter((s) => s.type !== mm![2]); send(204, {}); return true; }
+  }
+  for (const [seg, storeOf] of [['attribute-sync-config', x.attrSync], ['native-change-detection-config', x.ncd], ['machine-classification-config', x.machineClassification]] as [string, Record<string, any>][]) {
+    if ((mm = path.match(new RegExp(`^/sources/v1/([^/]+)/${seg}$`)))) {
+      if (m === 'GET') { send(storeOf[mm[1]] ? 200 : 404, storeOf[mm[1]] ?? {}); return true; }
+      // Like SailPoint: an attribute sync with an empty list is refused.
+      if (m === 'PUT' && seg === 'attribute-sync-config' && Array.isArray(body()?.attributes) && body().attributes.length === 0) { send(400, { messages: [{ text: 'Required field "attributes" was missing or empty.' }] }); return true; }
+      if (m === 'PUT') { storeOf[mm[1]] = body(); f.writes.push({ op: 'put', key: `${seg}::${mm[1]}`, body: storeOf[mm[1]] }); send(200, storeOf[mm[1]]); return true; }
+    }
+  }
+  if (m === 'POST' && (mm = path.match(/^\/sources\/v1\/([^/]+)\/upload-connector-file$/))) {
+    const name = /filename="([^"]+)"/.exec(raw.toString('latin1'))?.[1] ?? 'file';
+    (x.uploads[mm[1]] ??= []).push({ fileName: name, bytes: raw.length, at: new Date().toISOString() });
+    f.writes.push({ op: 'create', key: `CONNECTOR_FILE::${mm[1]}/${name}`, body: { bytes: raw.length } });
+    send(200, { id: mm[1] });
+    return true;
+  }
+  // Custom SaaS connectors: listed, created by alias, deleted; a version goes to an existing connector (id or alias).
+  if (path === '/platform-connectors/v1' && m === 'GET') { send(200, x.connectors); return true; }
+  if (path === '/platform-connectors/v1' && m === 'POST') {
+    const c = { id: id(), alias: String(body()?.alias ?? '') };
+    x.connectors.push(c);
+    send(200, c);
+    return true;
+  }
+  if ((mm = path.match(/^\/platform-connectors\/v1\/([^/]+)$/)) && m === 'DELETE') {
+    const n = x.connectors.findIndex((c) => c.id === mm![1]);
+    if (n < 0) { send(404, {}); return true; }
+    x.connectors.splice(n, 1);
+    send(204, null);
+    return true;
+  }
+  if (m === 'POST' && (mm = path.match(/^\/platform-connectors\/v1\/([^/]+)\/versions$/))) {
+    const c = x.connectors.find((y) => y.id === mm![1] || y.alias === mm![1]);
+    if (!c) { send(404, { error: 'connector not found' }); return true; }
+    x.connectorVersions.push({ connector: c.id, bytes: raw.length, contentType: x.lastContentType });
+    send(200, { version: x.connectorVersions.filter((v) => v.connector === c.id).length });
+    return true;
+  }
+
+  // Workflows: one workflow, switching on and off, and updates refused while on.
+  if ((mm = path.match(/^\/workflows\/v1\/([^/]+)$/)) && ['GET', 'PUT', 'PATCH'].includes(m)) {
+    const it = byId('WORKFLOW', mm[1]);
+    if (!it) { send(404, {}); return true; }
+    if (m === 'GET') { send(200, it.object); return true; }
+    if (f.failWrites.has(it.self!.name!)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
+    const b = body();
+    if (m === 'PATCH') {
+      // Like SailPoint: a workflow is only switched on when every form its steps show exists.
+      const on = Array.isArray(b) && b.some((op: any) => op.path === '/enabled' && op.value === true);
+      const formIds = new Set(ofType('FORM_DEFINITION').map((fd) => String(fd.self!.id)));
+      const missing = on ? (JSON.stringify(it.object?.definition ?? {}).match(/"formDefinitionId":"([^"]+)"/g) ?? []).map((t) => t.split('"')[3]).filter((x2) => !formIds.has(x2)) : [];
+      if (on && x.refuseSwitchOn) missing.push('refused-by-test');
+      if (missing.length) { send(400, { message: 'Please fix the following validation errors before updating your workflow', details: { 'Error 1': `unable to find form definition by ID '${missing[0]}'` } }); return true; }
+      applyPatch(it.object, b); f.writes.push({ op: 'patch', key: `WORKFLOW::${it.self!.name}`, body: b }); send(200, it.object); return true;
+    }
+    if (x.refuseEnabledUpdate && it.object!.enabled) { send(400, { detailCode: '400.0 Bad request', messages: [{ text: 'failed to update workflow because it is enabled: not allowed' }] }); return true; }
+    it.object = { ...noPlainSecrets(b), id: it.self!.id };
+    f.writes.push({ op: 'put', key: `WORKFLOW::${it.self!.name}`, body: b });
+    send(200, it.object);
+    return true;
+  }
+
+  // Event trigger subscriptions and service desk integrations: lists, create, partial update; secrets masked.
+  for (const [seg, type] of [['trigger-subscriptions', 'TRIGGER_SUBSCRIPTION'], ['service-desk-integrations', 'SERVICE_DESK_INTEGRATION']] as [string, string][]) {
+    if (path === `/${seg}/v1`) {
+      if (m === 'GET') { send(200, ofType(type).map((i) => masked(i.object, x.secretNames))); return true; }
+      if (m === 'POST') {
+        const b = body();
+        const obj = { ...b, id: id() };
+        store(type, b.name, obj);
+        f.writes.push({ op: 'create', key: `${type}::${b.name}`, body: masked(b, x.secretNames) });
+        send(201, masked(obj, x.secretNames));
+        return true;
+      }
+    }
+    if ((mm = path.match(new RegExp(`^/${seg}/v1/([^/]+)$`)))) {
+      const it = byId(type, mm[1]);
+      if (!it) { send(404, {}); return true; }
+      if (m === 'GET') { send(200, masked(it.object, x.secretNames)); return true; }
+      const b = body();
+      if (m === 'PATCH') { applyPatch(it.object, b); f.writes.push({ op: 'patch', key: `${type}::${it.self!.name}`, body: b }); send(200, masked(it.object, x.secretNames)); return true; }
+      if (m === 'PUT') {
+        if (type === 'SERVICE_DESK_INTEGRATION' && !b?.attributes?.password) { send(400, { messages: [{ text: "The 'password' attribute must be included with 'Basic' authentication" }] }); return true; }
+        it.object = { ...b, id: it.self!.id };
+        f.writes.push({ op: 'put', key: `${type}::${it.self!.name}`, body: b });
+        send(200, masked(it.object, x.secretNames));
+        return true;
+      }
+      if (m === 'DELETE') { delete f.objects[`${type}::${it.self!.name}`]; f.deleted.push(`${type}::${it.self!.name}`); send(204, {}); return true; }
+    }
+  }
+
+  // Workflow parameters (secret values are never returned) and launchers.
+  if (m === 'GET' && path === '/parameter-storage/v1/parameters') { send(200, x.parameters.map((p) => ({ ...p, hasReferences: false }))); return true; }
+  if ((mm = path.match(/^\/launchers\/v1\/([^/]+)$/)) && m === 'DELETE') {
+    const n = x.launchers.findIndex((l) => l.id === mm![1]);
+    if (n < 0) { send(404, {}); return true; }
+    const [gone] = x.launchers.splice(n, 1);
+    f.deleted.push(`LAUNCHER::${gone.name}`);
+    send(204, {});
+    return true;
+  }
+    if (path === '/launchers/v1') {
+    if (m === 'GET') { send(200, { items: x.launchers }); return true; }
+    if (m === 'POST') { const b = { ...body(), id: id() }; x.launchers.push(b); f.writes.push({ op: 'create', key: `LAUNCHER::${b.name}`, body: b }); send(201, b); return true; }
+  }
+
+  // Tenant-wide settings: one object each.
+  if ((mm = path.match(/^\/auth-org\/v1\/(network-config|session-config|lockout-config|service-provider-config)$/))
+    || (mm = path.match(/^\/(password-org-config|public-identities-config|access-request-config)\/v1$/))) {
+    const k = mm[1];
+    if (m === 'GET') { send(200, x.singletons[k]); return true; }
+    const b = body();
+    if (m === 'PATCH') applyPatch(x.singletons[k], b); else x.singletons[k] = b;
+    f.writes.push({ op: m === 'PATCH' ? 'patch' : 'put', key: `SETTING::${k}`, body: b });
+    send(200, x.singletons[k]);
+    return true;
+  }
+
+  // Collections read and written whole: branding, password instructions, notification templates, password policies.
+  const COLL: [RegExp, string, string][] = [
+    [/^\/brandings\/v1(?:\/([^/]+))?$/, 'BRANDING_CONFIG', 'name'],
+    [/^\/custom-password-instructions\/v1(?:\/([^/]+))?$/, 'PASSWORD_INSTRUCTION', 'pageId'],
+    [/^\/notification-templates\/v1(?:\/([^/]+))?$/, 'NOTIFICATION_TEMPLATE', 'id'],
+    [/^\/password-policies\/v1(?:\/([^/]+))?$/, 'PASSWORD_POLICY', 'id'],
+  ];
+  for (const [re, type, keyField] of COLL) {
+    if (!(mm = path.match(re))) continue;
+    const which = mm[1];
+    const find = (v: string) => ofType(type).find((i) => String((i.object as any)[keyField]) === v || i.self!.id === v);
+    // SailPoint has no list call for password instructions; they are read one page at a time.
+    if (m === 'GET' && !which && type === 'PASSWORD_INSTRUCTION') { send(405, { errorName: 'NotAllowedException' }); return true; }
+    if (m === 'GET' && !which) { send(200, ofType(type).map((i) => i.object)); return true; }
+    if (m === 'GET') { const it = find(decodeURIComponent(which)); send(it ? 200 : 404, it?.object ?? {}); return true; }
+    if (m === 'DELETE') {
+      const it = find(decodeURIComponent(which));
+      if (!it) { send(404, {}); return true; }
+      delete f.objects[`${type}::${it.self!.name}`];
+      f.deleted.push(`${type}::${it.self!.name}`);
+      send(204, {});
+      return true;
+    }
+    const b = type === 'BRANDING_CONFIG' ? formFields(raw) : body();
+    const name = type === 'NOTIFICATION_TEMPLATE' ? `${b.key} (${b.medium}, ${b.locale})` : type === 'PASSWORD_INSTRUCTION' ? `${b.pageId}${b.locale ? ` (${b.locale})` : ''}` : String(b.name);
+    const existing = which ? find(decodeURIComponent(which)) : f.objects[`${type}::${name}`];
+    const obj = { ...(existing?.object ?? {}), ...b, id: existing?.self?.id ?? id() };
+    if (existing) delete f.objects[`${type}::${existing.self!.name}`];
+    store(type, name, obj);
+    f.writes.push({ op: existing ? 'put' : 'create', key: `${type}::${name}`, body: b });
+    send(existing ? 200 : 201, obj);
+    return true;
+  }
+  if (m === 'POST' && path === '/notification-templates/v1/bulk-delete') {
+    for (const t of body() as any[]) {
+      const it = ofType('NOTIFICATION_TEMPLATE').find((i) => (i.object as any).key === t.key && (i.object as any).medium === t.medium && (i.object as any).locale === t.locale);
+      if (it) { delete f.objects[`NOTIFICATION_TEMPLATE::${it.self!.name}`]; f.deleted.push(`NOTIFICATION_TEMPLATE::${it.self!.name}`); }
+    }
+    send(204, {});
+    return true;
+  }
+  return false;
+}
+
+/** Workflow secrets can't be passed through the API: plain values sent in a step come back empty. */
+function noPlainSecrets(v: any): any {
+  if (Array.isArray(v)) return v.map(noPlainSecrets);
+  if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /secret|password/i.test(k) && typeof x === 'string' && !x.startsWith('$.secrets.') ? '' : noPlainSecrets(x)]));
+  return v;
+}
+
+function formFields(raw: Buffer): Record<string, string> {
+  const out: Record<string, string> = {};
+  const text = raw.toString('utf8');
+  for (const m of text.matchAll(/name="([^"]+)"\r\n(?:Content-Type:[^\r\n]*\r\n)?\r\n([\s\S]*?)\r\n--/g)) out[m[1]] = m[2];
+  return out;
+}

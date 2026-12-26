@@ -1,0 +1,265 @@
+/** Self-contained HTML change report for the change board and auditors. */
+import { coverageSections } from './coverage';
+import { accessLabel } from './analysis';
+import { Plan, RollbackRecord, VerifyResult, DeployRecord, WatchState } from './pipeline';
+import { EvidenceRecord } from './evidence';
+import { Approval } from './policy';
+import { Run } from './run';
+
+export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
+
+const CSS = `body{font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:980px;margin:32px auto;padding:0 16px;color:#1d2433}
+h1{font-size:24px;margin-bottom:4px}h2{font-size:18px;margin-top:32px;border-bottom:1px solid #e3e6ec;padding-bottom:4px}
+.meta{color:#5b6475}.pill{display:inline-block;padding:2px 10px;border-radius:12px;font-weight:600;font-size:13px}
+.ok{background:#e3f6ea;color:#17663a}.info{background:#e8eefc;color:#163c9e}.bad{background:#fde7e7;color:#a01d1d}.warn{background:#fff4dc;color:#7a5600}.off{background:#eef0f3;color:#4b5565}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid #e3e6ec;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#f6f7f9}code{background:#f1f3f6;padding:1px 4px;border-radius:4px;font-size:12.5px}ul{padding-left:20px}`;
+
+const e = (x: unknown): string =>
+  String(typeof x === 'string' ? x : JSON.stringify(x ?? null))
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+
+/** Audit events in plain words (the same as on the deployment page). */
+const EVENTS: Record<string, string> = {
+  requested: 'Plan requested', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
+  're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', withdrawn: 'Withdrawn',
+  'apply-blocked': 'Deploy stopped by a check', 'tasks-running': 'SailPoint tasks were running', imported: 'Imported',
+  deployed: 'Deployed', 'deploy-failed': 'Deploy failed', 'deploy-waiting': 'Deploy waiting for ISC rate limit',
+  'deploy-paused': 'Deploy paused part-way', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
+  'paused-reminder': 'Reminder: deploy still paused', 'still-running': 'Still running at SailPoint',
+  'held-back': 'Held back (refused by the target)', 'ticket-checked': 'Change ticket checked', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated', 'ticket-update-failed': 'Change ticket not updated', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'app-closed-while-running': 'App closed while a step was running',
+  'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified',
+  'rolled-back': 'Rolled back', 'rollback-waiting': 'Rollback waiting for ISC rate limit', 'restored-objects': 'Objects restored',
+  'evidence-exported': 'Evidence copied', 'draft-waiting': 'Waiting for a Configuration Hub draft',
+};
+
+export function status(run: Run): [string, Tone] {
+  if (run.has('rollback.json')) return ['Rolled back', 'warn'];
+  if (run.has('withdrawn.json') && !run.has('deploy.json')) return ['Withdrawn', 'off'];
+  const w = run.load<WatchState | null>('watch.json', null);
+  if (w && (w.status === 'failed' || w.status === 'error')) return ['Needs attention after deploy', 'bad'];
+  const held = (run.load<{ heldBack?: { deployedAt?: string }[] } | null>('deploy.json', null)?.heldBack ?? []).filter((h) => !h.deployedAt).length;
+  const heldText = held ? `, ${held} held back` : '';
+  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Verification failed', 'bad'];
+  if (run.has('deploy.json')) {
+    const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;
+    if (st === 'PAUSED') return ['Deploy paused part-way', 'bad'];
+    if (st === 'PARTIAL') return ['Deploy stopped part-way', 'bad'];
+    return [`Deployed, not verified${heldText}`, 'warn'];
+  }
+  // The app stopped while deploying and left no record: something of the deploy may be in the target.
+  const jr = run.load<{ written?: unknown[]; importDone?: unknown; writing?: unknown; importing?: { stillRunning?: boolean } } | null>('deploy-journal.json', null);
+  if (jr && ((jr.written ?? []).length || jr.importDone || jr.writing || (jr.importing && !jr.importing.stillRunning))) return ['Deploy stopped part-way', 'bad'];
+  const replanning = run.load<{ replanning?: { failed?: string } } | null>('plan.json', null)?.replanning;
+  if (replanning) return replanning.failed ? ['Planning again failed', 'bad'] : ['Being planned again', 'info'];
+  const decisions = new Set(run.load<Approval[]>('approvals.json', []).map((a) => a.decision));
+  if (decisions.has('reject')) return ['Rejected', 'bad'];
+  if (!decisions.has('approve') && run.has('plan.json')) {
+    const p = run.load<{ blockers?: string[]; adds?: string[]; modifies?: Record<string, unknown> }>('plan.json');
+    // A plan with nothing to deploy can't be approved either, so it shows as needing fixing like one with blockers.
+    if ((p.blockers ?? []).length || !((p.adds ?? []).length + Object.keys(p.modifies ?? {}).length)) return ['Needs fixing', 'bad'];
+  }
+  if (decisions.has('approve')) return ['Approved, not deployed', 'info'];
+  return ['Waiting for approval', 'warn'];
+}
+
+export function render(run: Run): string {
+  const p = run.load<Plan>('plan.json');
+  const [label, tone] = status(run);
+  const o: string[] = [
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Change report ${e(run.id)}</title><style>${CSS}</style></head><body>`,
+    '<h1>Configuration change report</h1>',
+    `<div class="meta">Run <code>${e(run.id)}</code>${p.stage && p.stage !== 'target' ? ` · stage <b>${e(p.stage)}</b>` : ''}${p.previousRun ? ` · continues <code>${e(p.previousRun)}</code>` : ''} · target <b>${e(p.target)}</b> · ticket <b>${e(p.ticket || '-')}</b> · author <b>${e(p.author)}</b> · bundle <code>${e(p.bundleHash.slice(0, 16))}</code></div>`,
+    `<p><span class="pill ${tone}">${e(label)}</span></p>`,
+    ...(p.risk ? [`<p>Risk <span class="pill ${p.risk.level === 'high' ? 'bad' : p.risk.level === 'medium' ? 'warn' : 'ok'}">${e(p.risk.level)}</span> score ${p.risk.score}${p.risk.reasons.length ? ` - ${e(p.risk.reasons.join('; '))}` : ''}</p>`] : []),
+    '<h2>Scope</h2>',
+    `<p>${p.adds.length} added · ${Object.keys(p.modifies).length} modified · ${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
+  ];
+  if (p.checks) {
+    const by = (k: string) => {
+      const c = p.checksChosen?.[k as keyof typeof p.checks] ?? 'default';
+      return c === 'author' ? `author (${e(p.checksChosenBy ?? '')})` : c === 'locked' ? 'admin, locked' : 'admin default';
+    };
+    o.push('<h2>Checks chosen</h2><table><tr><th>Check</th><th>Setting</th><th>Chosen by</th></tr>',
+      ...Object.entries(p.checks).map(([k, v]) => `<tr><td>${e(k)}</td><td>${e(v)}</td><td>${by(k)}</td></tr>`), '</table>');
+    if (p.checksRefused?.length) o.push(`<p class="meta">Locked by the admin, so the author's change was ignored: ${e(p.checksRefused.join(', '))}.</p>`);
+  }
+  if (p.approvalRequirements?.length) {
+    o.push('<h2>Approvals needed</h2><ul>', ...p.approvalRequirements.map((r) => `<li>${e(r.name)}: ${r.count} from ${e([...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ') || 'any approver')}</li>`), '</ul>');
+  }
+  if (p.substitutions?.length) {
+    o.push('<h2>Environment-specific values replaced</h2><table><tr><th>Object</th><th>Field</th><th>Sandbox value</th><th>Deployed value</th></tr>',
+      ...p.substitutions.map((x) => `<tr><td><code>${e(x.key)}</code></td><td><code>${e(x.path)}</code></td><td>${e(x.from)}</td><td>${e(x.to)}</td></tr>`), '</table>');
+  }
+  if (p.autoTestIdentities?.length) o.push('<h2>Test identities picked automatically</h2><ul>', ...p.autoTestIdentities.map((x) => `<li>${e(x.name)}: ${e(x.reason)}</li>`), '</ul>');
+  if (p.importCheck) {
+    o.push(`<p>SailPoint import check (preview, nothing changed): <b>${e(p.importCheck.status)}</b>, ${p.importCheck.errors.length} errors, ${p.importCheck.warnings.length} warnings.</p>`);
+    if (p.importCheck.warnings.length) o.push('<ul>', ...p.importCheck.warnings.map((w) => `<li>${e(w)}</li>`), '</ul>');
+  }
+  for (const sec of coverageSections(p.coverage)) o.push(`<h2>${e(sec.title)}</h2><ul>`, ...sec.lines.map((l) => `<li>${e(l)}</li>`), '</ul>');
+  if (p.cautions?.length) o.push('<h2>Acknowledged by approving</h2><ul>', ...p.cautions.map((c) => `<li>${e(c.text)}</li>`), '</ul>');
+  if (p.visibility?.length) {
+    o.push('<h2>What the sign-ins could see</h2><ul>');
+    for (const v of p.visibility) {
+      const counts = v.counts.map((c) => `${e(c.type.toLowerCase())} ${c.exported}${c.second === null ? '' : c.agrees ? ' (agrees)' : ` vs ${c.second}`}`).join(', ');
+      o.push(`<li>${e(v.tenant)} (${v.side}): user level ${e(v.level?.join(', ') ?? 'not given')}${counts ? `; counts ${counts}` : ''}`
+        + (v.warnings.length || v.notes.length ? `<ul>${v.warnings.map((w) => `<li>Warning: ${e(w)}</li>`).join('')}${v.notes.map((n) => `<li>Not checked: ${e(n)}</li>`).join('')}</ul>` : '') + '</li>');
+    }
+    o.push('</ul>');
+  }
+  if (p.blockers?.length) o.push('<h2>Blockers</h2><ul>', ...p.blockers.map((w) => `<li class="bad">${e(w)}</li>`), '</ul>');
+  const high = (p.analysis?.findings ?? []).filter((f) => f.level === 'high');
+  if (high.length) o.push('<h2>Reviewed before approval</h2><ul>', ...high.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.message)}</li>`), '</ul>');
+  if (p.warnings.length) o.push('<h2>Warnings</h2><ul>', ...p.warnings.map((w) => `<li>${e(w)}</li>`), '</ul>');
+  const realAdds = p.adds.filter((k) => !['DELETE', 'CONNECTOR_FILE', 'CUSTOM_CONNECTOR'].includes(k.split('::')[0]));
+  if (realAdds.length) o.push('<h3>Added</h3><ul>', ...realAdds.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+  const mods = Object.entries(p.modifies);
+  if (mods.length) {
+    o.push('<h3>Modified</h3><table><tr><th>Object</th><th>Field</th><th>Production now</th><th>After deploy</th></tr>');
+    for (const [k, ch] of mods) {
+      for (const c of ch.slice(0, 25)) o.push(`<tr><td><code>${e(k)}</code></td><td><code>${e(c.path)}</code></td><td>${e(c.target)}</td><td>${e(c.bundle)}</td></tr>`);
+    }
+    o.push('</table>');
+  }
+  o.push('<h2>Predicted identity impact</h2>');
+  const profiles = Object.entries(p.impact.profiles);
+  if (!profiles.length) o.push('<p>No identity profiles change in this bundle (or no test identities were chosen).</p>');
+  for (const [name, entry] of profiles) {
+    o.push(`<p><b>${e(name)}</b>: ${Object.keys(entry.identities).length} of ${entry.canariesInProfile} test identities change.</p><ul>`);
+    for (const [id, info] of Object.entries(entry.identities)) {
+      for (const [a, v] of Object.entries(info.changes)) o.push(`<li>${e(info.name ?? id)} · <code>${e(a)}</code>: ${e(v.from)} → ${e(v.to)}</li>`);
+    }
+    o.push(...entry.notPreviewable.map((x) => `<li class="meta">Not previewable: ${e(x)}</li>`), '</ul>');
+  }
+  const a = p.analysis;
+  if (a?.access.length) {
+    o.push('<h2>Who gains or loses access</h2><table><tr><th>Role or access profile</th><th>Gain</th><th>Lose</th><th>Has it now</th><th>What it gives</th><th>Test identities</th></tr>');
+    for (const r of a.access) {
+      const n = (x?: number) => (x === undefined ? 'not counted' : String(x));
+      const nobody = r.change === 'new' && r.gained === 0 && r.lost === 0 ? '<br><span class="meta">nobody yet</span>' : '';
+      const access = [...r.accessAdded.map((x) => `+ ${accessLabel(x, r.sources)}`), ...r.accessRemoved.map((x) => `- ${accessLabel(x, r.sources)}`)];
+      o.push(`<tr><td><b>${e(nameOf(r.key))}</b><br><span class="meta">${e(typeLabel(r.key))} (${e(r.change)})</span></td><td>${n(r.gained)}${nobody}${r.sample.gained.length ? `<br><span class="meta">e.g. ${e(r.sample.gained.join(', '))}</span>` : ''}</td><td>${n(r.lost)}${r.sample.lost.length ? `<br><span class="meta">e.g. ${e(r.sample.lost.join(', '))}</span>` : ''}</td><td>${n(r.holders)}</td><td>${access.map(e).join('<br>') || 'No change'}</td><td>${e([r.canaries.gained.length ? `gain: ${r.canaries.gained.join(', ')}` : '', r.canaries.lost.length ? `lose: ${r.canaries.lost.join(', ')}` : ''].filter(Boolean).join('; ') || 'None affected')}</td></tr>`);
+      if (r.note) o.push(`<tr><td colspan="6" class="meta">${e(r.note)}</td></tr>`);
+    }
+    o.push('</table>');
+  }
+  if (a?.sod.length) {
+    o.push('<h2>Separation of duties</h2><ul>', ...a.sod.map((r) => `<li><b>${e(r.policy)}</b> (${e(r.change)})${r.newlyViolating !== undefined ? `: ${r.estimated ? 'about ' : ''}${r.newlyViolating} newly violating in ${e(p.target)}` : ''}${r.canaries.length ? `; test identities: ${e(r.canaries.join(', '))}` : ''}</li>`), '</ul>');
+  }
+  if (a?.sodPredictions?.length) {
+    o.push("<h2>SailPoint's SoD prediction for test identities</h2><ul>", ...a.sodPredictions.map((r) => `<li>${e(r.identity)}: ${r.policies.length ? `<b>would violate</b> ${e(r.policies.join(', '))}` : 'no violations predicted'}${r.skipped.length ? ` <span class="meta">(not predicted: ${e(r.skipped.join(', '))})</span>` : ''}</li>`), '</ul>');
+  }
+  if (a?.workflows.length) {
+    o.push('<h2>Workflows</h2>');
+    for (const w of a.workflows) {
+      o.push(`<p><code>${e(w.key)}</code> (${e(w.change)}, ${w.enabledAfter ? 'on' : 'off'} after deploy): ${e(w.trigger)}</p><ol>`,
+        ...w.steps.map((st) => `<li>${st.risky ? '<span class="pill warn">changes production</span> ' : ''}${e(st.name)}: ${e(st.action)}</li>`), '</ol>');
+    }
+  }
+  if (a?.lifecycle.length) {
+    o.push('<h2>Lifecycle states</h2><ul>', ...a.lifecycle.map((r) => `<li><b>${e(r.state)}</b> (${e(r.change)}, ${r.peopleInState ?? '?'} people in it): ${e(r.changes.join('; ') || 'no change in what it does')}</li>`), '</ul>');
+  }
+  if (a?.sources.length) {
+    o.push('<h2>Sources</h2><ul>', ...a.sources.map((r) => `<li><code>${e(r.key)}</code> (${e(r.change)}, connection before deploy: ${e(r.connectionBefore)}): ${e(r.areas.join(', ') || 'new source')}${r.notes.length ? `<ul>${r.notes.map((n) => `<li>${e(n)}</li>`).join('')}</ul>` : ''}</li>`), '</ul>');
+  }
+  if (a?.coverage.length) {
+    o.push('<h2>What was checked</h2><table><tr><th>Object</th><th>Checked</th><th>Not checked</th></tr>',
+      ...a.coverage.map((c) => `<tr><td><code>${e(c.key)}</code></td><td>${e(c.checks.join('; '))}</td><td>${e(c.gaps.join('; ') || '-')}</td></tr>`), '</table>');
+  }
+  const approvals = run.load<Approval[]>('approvals.json', []);
+  const tested = run.events().filter((x: any) => x.event === 'source-tested');
+  if (tested.length) o.push('<h2>Source connection tests after deploy</h2><ul>', ...tested.map((x: any) => `<li><code>${e(String(x.key))}</code>: ${e(String(x.status))}</li>`), '</ul>');
+  o.push('<h2>Approvals</h2>');
+  if (approvals.length) {
+    o.push('<table><tr><th>When</th><th>Who</th><th>Decision</th><th>Comment</th><th>Bundle</th></tr>');
+    for (const a of approvals) {
+      o.push(`<tr><td>${e(a.at)}</td><td>${e(a.approver)}</td><td>${e(a.decision)}</td><td>${e(a.comment ?? '')}</td><td>${a.bundleHash === p.bundleHash ? 'matches' : 'DIFFERENT'}</td></tr>`);
+    }
+    o.push('</table>');
+  } else {
+    o.push('<p>None recorded.</p>');
+  }
+  if (run.has('deploy.json')) {
+    const d = run.load<DeployRecord>('deploy.json');
+    if (d.method === 'auto') {
+      o.push(`<h2>Deployment</h2><p>By <b>${e(d.actor)}</b> at ${e(d.at)} · status <b>${e(d.deploy.status)}</b>${d.deploy.jobId ? ` · SP-Config import job <code>${e(d.deploy.jobId)}</code>` : ''}${d.backupJobId ? ` · SailPoint backup before import: export job <code>${e(d.backupJobId)}</code>` : ''}</p>`);
+      if (d.imported?.length) o.push(`<p>Imported: ${e(d.imported.join(', '))}</p>`);
+      if (d.objects?.length) o.push('<p>Written through SailPoint\'s APIs:</p><ul>', ...d.objects.map((c) => `<li>${e(c.action)} <code>${e(c.key)}</code>${c.fields?.length ? ` (${e(c.fields.join(', '))})` : ''}</li>`), '</ul>');
+      if (d.warnings?.length) o.push(`<ul>${d.warnings.map((w) => `<li>${e(w)}</li>`).join('')}</ul>`);
+    } else o.push(d.method === 'spconfig'
+      ? `<h2>Deployment</h2><p>By <b>${e(d.actor)}</b> at ${e(d.at)} · SP-Config import job <code>${e(d.deploy.jobId)}</code> · status <b>${e(d.deploy.status)}</b>${d.backupJobId ? ` · SailPoint backup before import: export job <code>${e(d.backupJobId)}</code>` : ''}</p>`
+        + (d.warnings?.length ? `<ul>${d.warnings.map((w) => `<li>${e(w)}</li>`).join('')}</ul>` : '')
+      : `<h2>Deployment</h2><p>By <b>${e(d.actor)}</b> at ${e(d.at)} · draft <code>${e(d.draftId ?? '')}</code> · Config Hub job <code>${e(d.deploy.jobId)}</code> · status <b>${e(d.deploy.status)}</b></p>`);
+    const hubLines: string[] = [];
+    if (d.confighubRecord) {
+      hubLines.push(d.confighubRecord.status === 'COMPLETE'
+        ? `<li>Recorded in Uploads as "${e(d.confighubRecord.name)}" (<code>${e(d.confighubRecord.id ?? '')}</code>)${d.confighubRecord.removedOlder?.length ? `; older records removed: ${e(d.confighubRecord.removedOlder.join(', '))}` : ''}${d.confighubRecord.message ? ` (${e(d.confighubRecord.message)})` : ''}</li>`
+        : d.confighubRecord.status === 'SKIPPED'
+          ? `<li>Not recorded in Uploads (waiting for ISC's allowance, not an error): ${e(d.confighubRecord.message ?? '')}</li>`
+          : `<li>Recording in Uploads failed: ${e(d.confighubRecord.message ?? '')}</li>`);
+    }
+    if (d.confighubBackup) {
+      hubLines.push(d.confighubBackup.status === 'COMPLETE'
+        ? `<li>Backup after deploy: "${e(d.confighubBackup.name)}" (<code>${e(d.confighubBackup.id ?? '')}</code>)</li>`
+        : `<li>Backup after deploy "${e(d.confighubBackup.name)}": ${e(d.confighubBackup.status.toLowerCase())}${d.confighubBackup.message ? ` (${e(d.confighubBackup.message)})` : ''}</li>`);
+    }
+    if (hubLines.length) o.push('<p>In Configuration Hub:</p><ul>', ...hubLines, '</ul>');
+  }
+  if (run.has('verify.json')) {
+    const v = run.load<VerifyResult>('verify.json');
+    o.push(`<h2>Verification</h2><p><span class="pill ${v.passed ? 'ok' : 'bad'}">${v.passed ? 'Passed' : 'Failed'}</span></p>`);
+    if (v.newlyFailingSources.length) o.push('<p>Sources failing after the deploy:</p><ul>', ...v.newlyFailingSources.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
+    if (v.waitingForSecrets?.length) o.push('<p>New sources waiting for their secrets (their connection test fails until the secrets are entered in SailPoint):</p><ul>', ...v.waitingForSecrets.map((s) => `<li>${e(s.name)}</li>`), '</ul>');
+    if (v.configCheck) {
+      const c = v.configCheck;
+      const bad = Object.entries(c.mismatched);
+      o.push(`<h3>Configuration check after deploy</h3><p>${bad.length || c.missing.length ? '' : 'Every deployed object matches the plan. '}${c.otherChanges.length} other object(s) changed in the target since planning.</p>`);
+      if (c.missing.length) o.push('<p>Missing after deploy:</p><ul>', ...c.missing.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+      if (bad.length) o.push('<p>Not as planned:</p><ul>', ...bad.map(([k, f]) => `<li><code>${e(k)}</code>: ${e(f.join(', '))}</li>`), '</ul>');
+      if (c.otherChanges.length) o.push('<p class="meta">Changed by someone else:</p><ul>', ...c.otherChanges.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    }
+    if (!v.passed && v.onFailure) o.push(`<p>On failure the checks said: <b>${e({ report: 'report only', rollback: 'roll back', rollback_delete: 'roll back and delete added objects' }[v.onFailure])}</b>.</p>`);
+    for (const [title, group] of [['Unexpected changes', v.unexpectedChanges], ['Expected changes (predicted by plan)', v.expectedChanges]] as const) {
+      const rows = Object.entries(group);
+      if (!rows.length) continue;
+      o.push(`<h3>${title}</h3><ul>`);
+      for (const [who, diffs] of rows) o.push(`<li><b>${e(who)}</b><ul>${diffs.map((d) => `<li>${e(d)}</li>`).join('')}</ul></li>`);
+      o.push('</ul>');
+    }
+  }
+  if (run.has('rollback.json')) {
+    const r = run.load<RollbackRecord>('rollback.json');
+    o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}. Restored ${r.restored.length} object(s).</p>`);
+    if (r.deleted?.length) o.push('<p>Deleted again (added by the deployment):</p><ul>', ...r.deleted.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    if (r.deleteFailed?.length) o.push("<p>Couldn't delete:</p><ul>", ...r.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    if (r.manualCleanup.length) {
+      o.push("<p><b>Delete these by hand</b> (added by the deployment and not deleted by the rollback):</p><ul>",
+        ...r.manualCleanup.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    }
+  }
+  const w = run.load<WatchState | null>('watch.json', null);
+  if (w) {
+    o.push(`<h2>Re-check after deploy</h2><p><span class="pill ${w.status === 'passed' ? 'ok' : w.status === 'scheduled' ? 'info' : 'bad'}">${e(w.status)}</span> ${w.checkedAt ? `checked ${e(w.checkedAt)}` : `due ${e(w.dueAt)}`}${w.error ? ` - ${e(w.error)}` : ''}</p>`);
+    if (w.newlyFailingSources?.length) o.push('<ul>', ...w.newlyFailingSources.map((s) => `<li>Source failing: ${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
+    const drift = Object.entries(w.driftedIdentities ?? {});
+    if (drift.length) o.push('<ul>', ...drift.map(([who, d]) => `<li>${e(who)} changed since verification: ${e(d.join('; '))}</li>`), '</ul>');
+  }
+  const ev = run.load<EvidenceRecord[]>('evidence.json', []);
+  if (ev.length) {
+    o.push('<h2>Evidence copies</h2><table><tr><th>When</th><th>Why</th><th>Manifest SHA-256</th><th>Where</th></tr>',
+      ...ev.map((r) => `<tr><td>${e(r.at)}</td><td>${e(r.reason)}</td><td><code>${e(r.manifestHash.slice(0, 16))}...</code></td><td>${r.results.map((x) => `${e(x.destination)}: ${x.ok ? e(x.location ?? 'ok') : `<span class="bad">${e(x.error ?? 'failed')}</span>`}`).join('<br>')}</td></tr>`), '</table>');
+  }
+  const waits = run.events().filter((x) => /-waiting$/.test(x.event)) as unknown as { at: string; event: string; actor: string; message: string; until: string }[];
+  if (waits.length) {
+    // Rate-limit waits are part of the record, and are not errors: nothing was sent for the step that waited.
+    o.push('<h2>Waits for ISC rate limits</h2><table><tr><th>When</th><th>Step</th><th>Who</th><th>What ISC allows, and when it could start</th></tr>',
+      ...waits.map((w) => `<tr><td>${e(w.at)}</td><td>${e(w.event === 'deploy-waiting' ? 'Deploy' : 'Rollback')}</td><td>${e(w.actor)}</td><td>${e(w.message)} (${e(w.until)})</td></tr>`), '</table>');
+  }
+  o.push('<h2>Audit trail</h2><table><tr><th>When</th><th>Event</th><th>Who</th></tr>');
+  for (const ev of run.events()) o.push(`<tr><td>${e(ev.at)}</td><td>${e(EVENTS[ev.event] ?? ev.event)}</td><td>${e(ev.actor)}</td></tr>`);
+  o.push('</table></body></html>');
+  return o.join('\n');
+}
+
+const nameOf = (key: string): string => key.split('::').slice(1).join('::');
+const typeLabel = (key: string): string => (key.startsWith('ACCESS_PROFILE::') ? 'Access profile' : key.startsWith('ROLE::') ? 'Role' : key.split('::')[0]);

@@ -1,0 +1,305 @@
+/** Sources with secrets, through the real CLI against two simulated tenants. */
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { item } from '../src/testing/fakeTenant';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+beforeEach(async () => { env = await setup(); });
+afterEach(async () => { await env.stop(); });
+
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+
+const ad = (desc: string, pw: string, domainPw: string, id: string) => item('SOURCE', 'Acme AD', {
+  description: desc, connectorName: 'Active Directory - Direct', type: 'Active Directory - Direct',
+  connectorAttributes: {
+    encrypted: 'password,domainSettings.password',
+    password: pw,
+    pageSize: 100,
+    domainSettings: [{ domainDN: 'DC=acme,DC=example', user: 'svc-acme', password: domainPw, servers: ['dc1.acme.example'] }],
+  },
+}, id);
+
+async function plan(ticket: string, features: Record<string, boolean>, extra: object = {}): Promise<number> {
+  writeFileSync('policy.json', JSON.stringify({ extras: { features }, ...extra }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  writeFileSync('select.txt', 'SOURCE::Acme AD\n');
+  if ((await cli('export', '--out', 'bundle.json', '--select', 'select.txt')) !== 0) throw new Error('export failed');
+  return cli('plan', '--bundle', 'bundle.json', '--run', `runs/${ticket}`, '--ticket', ticket, '--title', 'Acme AD', '--author', 'test-author', '--canaries', 'canaries.txt');
+}
+
+const deploy = async (ticket: string) => {
+  assert.equal(await cli('approve', '--run', `runs/${ticket}`, '--approver', 'test-approver'), 0);
+  return cli('apply', '--run', `runs/${ticket}`, '--actor', 'test-deployer');
+};
+
+test('an AD source keeps its domain password through deploy and rollback', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  prd.add(ad('Old text', 'prd-top', 'prd-domain', 'PRD-AD'));
+  assert.equal(await plan('CHG10', { source_route: true }), 0);
+  const p = json('runs/CHG10/plan.json');
+  const src = p.coverage.sources.find((s: any) => s.key === 'SOURCE::Acme AD');
+  assert.equal(src.route, 'object');
+  assert.equal(await deploy('CHG10'), 0);
+  const o = prd.objects['SOURCE::Acme AD'].object!;
+  assert.equal(o.description, 'New text');
+  assert.equal(o.connectorAttributes.password, 'prd-top');
+  assert.equal(o.connectorAttributes.domainSettings[0].password, 'prd-domain');
+  assert.ok(!prd.writes.some((w) => JSON.stringify(w.body).includes('sbx-')), 'no sandbox secret is sent');
+  assert.ok(!prd.writes.some((w) => JSON.stringify(w.body).includes('********')), 'no mask is sent');
+
+  assert.equal(await cli('rollback', '--run', 'runs/CHG10', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  const r = prd.objects['SOURCE::Acme AD'].object!;
+  assert.equal(r.description, 'Old text');
+  assert.equal(r.connectorAttributes.domainSettings[0].password, 'prd-domain');
+  assert.equal(r.connectorAttributes.password, 'prd-top');
+});
+
+test('with the feature off, a secret inside a list blocks the plan', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  prd.add(ad('Old text', 'prd-top', 'prd-domain', 'PRD-AD'));
+  await plan('CHG11', {});
+  const p = json('runs/CHG11/plan.json');
+  assert.ok(p.blockers.some((b: string) => /holds a secret/i.test(b)), p.blockers.join(' | '));
+});
+
+test('a write that loses a secret stops the deploy', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  prd.add(ad('Old text', 'prd-top', 'prd-domain', 'PRD-AD'));
+  prd.ext.dropSecretsOnPatch.add('PRD-AD');
+  assert.equal(await plan('CHG12', { source_route: true }), 0);
+  assert.notEqual(await deploy('CHG12'), 0);
+  const audit = readFileSync('runs/CHG12/audit.jsonl', 'utf8');
+  assert.match(audit, /secret/i);
+});
+
+test('a new source needs its secrets; supplied by environment variable they are sent and not saved', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  process.env.ACME_AD_PW = 'from-env-top';
+  process.env.ACME_AD_DOMAIN_PW = 'from-env-domain';
+  await plan('CHG13', { source_route: true }, { extras: { features: { source_route: true }, secret_env: [
+    { key: 'SOURCE::Acme AD', field: 'connectorAttributes.password', tenant: 'acme', env: 'ACME_AD_PW' },
+    { key: 'SOURCE::Acme AD', field: 'connectorAttributes.domainSettings[0].password', tenant: 'acme', env: 'ACME_AD_DOMAIN_PW' },
+  ] } });
+  const p = json('runs/CHG13/plan.json');
+  const s = p.coverage.sources.find((x: any) => x.key === 'SOURCE::Acme AD');
+  assert.ok(s, 'the new source is planned on the object route');
+  assert.equal(await deploy('CHG13'), 0);
+  const o = prd.objects['SOURCE::Acme AD'].object!;
+  assert.equal(o.connectorAttributes.password, 'from-env-top');
+  assert.equal(o.connectorAttributes.domainSettings[0].password, 'from-env-domain');
+  for (const f of ['plan.json', 'audit.jsonl']) assert.ok(!readFileSync(`runs/CHG13/${f}`, 'utf8').includes('from-env'), `${f} holds no secret`);
+  delete process.env.ACME_AD_PW; delete process.env.ACME_AD_DOMAIN_PW;
+});
+
+test('a firewall page on import is explained and the source moves to the object route', async () => {
+  const { sbx, prd } = env;
+  sbx.add(item('SOURCE', 'Acme DB', { connectorName: 'JDBC', type: 'JDBC', connectorAttributes: { getObjectSQL: 'SELECT * FROM users WHERE id = 1', password: 'x', encrypted: 'password' } }, 'SBX-DB'));
+  prd.add(item('SOURCE', 'Acme DB', { connectorName: 'JDBC', type: 'JDBC', connectorAttributes: { getObjectSQL: 'SELECT 1', password: 'y', encrypted: 'password' } }, 'PRD-DB'));
+  prd.ext.edgeRefusesSql = true;
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { source_route: true } } }));
+  writeFileSync('select.txt', 'SOURCE::Acme DB\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG14', '--ticket', 'CHG14', '--title', 'db', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  const p = json('runs/CHG14/plan.json');
+  assert.equal(p.coverage.sources[0].route, 'object');
+  assert.equal(await deploy('CHG14'), 0);
+  assert.equal(prd.objects['SOURCE::Acme DB'].object!.connectorAttributes.getObjectSQL, 'SELECT * FROM users WHERE id = 1');
+  assert.equal(prd.objects['SOURCE::Acme DB'].object!.connectorAttributes.password, 'y');
+});
+
+test('the Secret safety check runs on the sandbox, deletes its copy, and lets that connector type use the import', async () => {
+  const { sbx, prd } = env;
+  const { runSafetyCheck, safetyStatus } = await import('../src/sourceroute');
+  const { IscClient } = await import('../src/client');
+  const { exportConfig } = await import('../src/spconfig');
+  const { importConfig } = await import('../src/spimport');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  sbx.add(item('SOURCE', 'Acme LDAP', { connectorName: 'LDAP', type: 'LDAP', connectorAttributes: { encrypted: 'password', password: 'sbx-pw', host: 'ldap.acme.example' } }, 'SBX-LDAP'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'iscdm-safety-'));
+  const c = IscClient.fromEnv('ISC_SRC');
+  const before = Object.keys(sbx.objects).length;
+  const r = await runSafetyCheck(c, 'Acme LDAP', dataDir,
+    async (doc) => { const res = await importConfig(c, doc as any, { name: 'iscdm-safety' }); assert.equal(res.status, 'COMPLETE'); },
+    async (name) => (await exportConfig(c, ['SOURCE'], 'check', 60, { SOURCE: { includedNames: [name] } })).objects.find((x) => x.self?.name === name) ?? null);
+  assert.equal(r.status, 'checked', r.detail);
+  assert.equal(Object.keys(sbx.objects).length, before, 'the copy is deleted');
+  assert.equal(sbx.objects['SOURCE::Acme LDAP'].object!.connectorAttributes.password, 'sbx-pw', 'the original is untouched');
+  assert.equal(safetyStatus(dataDir, prd.name, 'LDAP'), 'checked');
+  assert.equal(safetyStatus(dataDir, prd.name, 'Active Directory - Direct'), 'not checked');
+});
+
+test('Configuration Hub: a source with a secret in a list is never sent through it', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  prd.add(ad('Old text', 'prd-top', 'prd-domain', 'PRD-AD'));
+  await plan('CHG15', {}, { deploy_via: 'confighub' });
+  assert.ok(json('runs/CHG15/plan.json').blockers.some((b: string) => /Configuration Hub/.test(b)));
+  assert.equal(await plan('CHG16', { source_route: true }, { deploy_via: 'confighub' }), 0);
+  const p = json('runs/CHG16/plan.json');
+  assert.equal(p.coverage.routes['SOURCE::Acme AD'], 'object');
+});
+
+test('service desk integrations: partial updates, the password is never sent', async () => {
+  const { sbx, prd } = env;
+  const sd = (desc: string, pw: string, id: string) => item('SERVICE_DESK_INTEGRATION', 'Acme Desk', {
+    name: 'Acme Desk', type: 'ServiceNowSDIM', description: desc, ownerRef: null,
+    attributes: { url: 'https://desk.acme.example', username: 'svc', password: pw, authType: 'Basic' },
+  }, id);
+  sbx.add(sd('new', 'sbx-pw', 'SBX-SD'));
+  prd.add(sd('old', 'prd-pw', 'PRD-SD'));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { service_desk: true } } }));
+  writeFileSync('select.txt', 'SERVICE_DESK_INTEGRATION::Acme Desk\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG17', '--ticket', 'CHG17', '--title', 'sd', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  assert.equal(await deploy('CHG17'), 0);
+  const o = prd.objects['SERVICE_DESK_INTEGRATION::Acme Desk'].object!;
+  assert.equal(o.description, 'new');
+  assert.equal(o.attributes.password, 'prd-pw');
+  const mine = prd.writes.filter((w) => w.key === 'SERVICE_DESK_INTEGRATION::Acme Desk');
+  assert.ok(mine.length && mine.every((w) => w.op === 'patch') && !JSON.stringify(mine).includes('sbx-pw'));
+});
+
+test('service desk update: source ids inside its settings and an unset field written two ways are not changes', async () => {
+  const { sbx, prd } = env;
+  sbx.add(item('SOURCE', 'Acme Desk Source', { connectorName: 'Delimited File', type: 'DelimitedFile' }, 'aaaa1111aaaa1111aaaa1111aaaa1111'));
+  prd.add(item('SOURCE', 'Acme Desk Source', { connectorName: 'Delimited File', type: 'DelimitedFile' }, 'bbbb2222bbbb2222bbbb2222bbbb2222'));
+  const sd = (desc: string, pw: string, id: string, src: string, script: unknown) => item('SERVICE_DESK_INTEGRATION', 'Acme Desk', {
+    name: 'Acme Desk', type: 'ServiceNowSDIM', description: desc, ownerRef: null,
+    managedSources: [{ type: 'SOURCE', id: src, name: 'Acme Desk Source' }],
+    provisioningConfig: { planInitializerScript: script },
+    attributes: { url: 'https://desk.acme.example', username: 'svc', password: pw, serviceRequest: { provision: { catalogItem: { [src]: 'test' } } } },
+  }, id);
+  sbx.add(sd('new', 'sbx-pw', 'SBX-SD', 'aaaa1111aaaa1111aaaa1111aaaa1111', { source: null }));
+  prd.add(sd('old', 'prd-pw', 'PRD-SD', 'bbbb2222bbbb2222bbbb2222bbbb2222', null));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { service_desk: true } } }));
+  writeFileSync('select.txt', 'SERVICE_DESK_INTEGRATION::Acme Desk\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG18', '--ticket', 'CHG18', '--title', 'sd', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  const changed = json('runs/CHG18/plan.json').modifies['SERVICE_DESK_INTEGRATION::Acme Desk'].map((c: { path: string }) => c.path);
+  assert.deepEqual(changed, ['description']);
+  assert.equal(await deploy('CHG18'), 0);
+  const o = prd.objects['SERVICE_DESK_INTEGRATION::Acme Desk'].object!;
+  assert.equal(o.description, 'new');
+  assert.equal(o.attributes.password, 'prd-pw');
+  assert.deepEqual(Object.keys(o.attributes.serviceRequest.provision.catalogItem), ['bbbb2222bbbb2222bbbb2222bbbb2222']);
+  const sent = JSON.stringify(prd.writes.filter((w) => w.key === 'SERVICE_DESK_INTEGRATION::Acme Desk'));
+  assert.ok(!sent.includes('aaaa1111') && !sent.includes('planInitializerScript') && !sent.includes('sbx-pw'), sent);
+});
+
+test('connector files: uploaded when new, with their checksum checked; not again when unchanged', async () => {
+  const { sbx, prd } = env;
+  const { saveAttachment, withPseudoItems } = await import('../src/coverage');
+  sbx.add(item('SOURCE', 'Acme DB', { connectorName: 'JDBC', type: 'JDBC', description: 'v2', connectorAttributes: { url: 'jdbc:acme' } }, 'SBX-DB'));
+  prd.add(item('SOURCE', 'Acme DB', { connectorName: 'JDBC', type: 'JDBC', description: 'v1', connectorAttributes: { url: 'jdbc:acme' } }, 'PRD-DB'));
+  const dataDir = process.cwd();
+  process.env.ISCDM_DATA_DIR = dataDir;
+  const a = saveAttachment(dataDir, 'acme-driver.jar', Buffer.from('driver bytes v1'));
+  const go = async (t: string) => {
+    writeFileSync('policy.json', JSON.stringify({ extras: { features: { source_route: true, connector_files: true }, connector_file_approval: false } }));
+    writeFileSync('select.txt', 'SOURCE::Acme DB\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    const b = withPseudoItems(json('bundle.json'), [{ kind: 'connector-file', source: 'Acme DB', name: a.name, bytes: a.bytes, sha256: a.sha256 }], []);
+    writeFileSync('bundle.json', JSON.stringify(b));
+    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${t}`, '--ticket', t, '--title', 'db', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+    return json(`runs/${t}/plan.json`);
+  };
+  const p1 = await go('CHG18');
+  assert.equal(p1.coverage.files[0].files[0].upload, true);
+  assert.equal(await deploy('CHG18'), 0);
+  assert.equal(prd.ext.uploads['PRD-DB']?.length, 1);
+  const journal = json('runs/CHG18/deploy-journal.json');
+  assert.equal(journal.written.find((x: any) => x.key.startsWith('CONNECTOR_FILE::'))?.action, 'created', 'the uploaded file is reported as uploaded');
+  const p2 = await go('CHG19');
+  assert.equal(p2.coverage.files[0].files[0].upload, false);
+  // A new version of the file for a source that is otherwise unchanged is still uploaded.
+  const b2 = saveAttachment(dataDir, 'acme-driver.jar', Buffer.from('driver bytes v2'));
+  Object.assign(a, b2);
+  const p3 = await go('CHG19b');
+  assert.equal(p3.coverage.files[0].files[0].upload, true);
+  assert.equal(await deploy('CHG19b'), 0);
+  assert.equal(prd.ext.uploads['PRD-DB']?.length, 2);
+  delete process.env.ISCDM_DATA_DIR;
+});
+
+test('a new source whose cluster the target lacks is blocked at plan; a value per tenant for the cluster lets it deploy', async () => {
+  const { sbx, prd } = env;
+  const src = ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD');
+  src.object!.cluster = { type: 'CLUSTER', id: 'sb-va', name: 'Acme Sandbox VA' };
+  sbx.add(src);
+  sbx.exportDropsCluster = true;
+  prd.clusters = ['Acme QA VA'];
+  await plan('CHG30', { source_route: true });
+  const p = json('runs/CHG30/plan.json');
+  assert.ok(p.blockers.some((b: string) => /cluster "Acme Sandbox VA"/.test(b) && /Acme QA VA/.test(b)), p.blockers.join(' | '));
+
+  const values = { extras: { features: { source_route: true, tenant_values: true }, tenant_values: [
+    { name: 'VA_CLUSTER', types: ['SOURCE'], path: '$.cluster.name', values: { Sandbox: 'Acme Sandbox VA', acme: 'Acme QA VA' } },
+    { name: 'AD_HOST', types: ['SOURCE'], path: '$..servers[*]', values: { Sandbox: 'dc1.acme.example', acme: 'dc1-qa.acme.example' } },
+  ] } };
+  assert.equal(await plan('CHG31', { source_route: true }, values), 0);
+  const q = json('runs/CHG31/plan.json');
+  assert.ok(!q.blockers.some((b: string) => /cluster/.test(b)), q.blockers.join(' | '));
+  assert.equal(await deploy('CHG31'), 0);
+  const o = prd.objects['SOURCE::Acme AD'].object!;
+  assert.equal(o.cluster.name, 'Acme QA VA');
+  assert.equal(o.connectorAttributes.domainSettings[0].servers[0], 'dc1-qa.acme.example', 'values per tenant reach a source written through its own API');
+});
+
+test('a custom connector the target lacks is created, its .zip uploaded as the CLI sends it, and deleted by a rollback that deletes what was added', async () => {
+  const { prd } = env;
+  const { saveAttachment, withPseudoItems } = await import('../src/coverage');
+  const dataDir = process.cwd();
+  process.env.ISCDM_DATA_DIR = dataDir;
+  const z = saveAttachment(dataDir, 'acme-test-connector-0.1.0.zip', Buffer.from('PK connector v1'));
+  const go = async (t: string) => {
+    writeFileSync('policy.json', JSON.stringify({ extras: { features: { custom_connectors: true }, connector_file_approval: false } }));
+    writeFileSync('select.txt', 'TRANSFORM::*\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    writeFileSync('bundle.json', JSON.stringify(withPseudoItems(json('bundle.json'), [{ kind: 'custom-connector', connector: 'acme-test-connector', name: z.name, bytes: z.bytes, sha256: z.sha256 }], [])));
+    await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${t}`, '--ticket', t, '--title', 'connector', '--author', 'test-author', '--canaries', 'canaries.txt');
+    return json(`runs/${t}/plan.json`);
+  };
+
+  const p = await go('CHG40');
+  assert.equal(p.coverage.connectors[0].inTarget, false);
+  assert.ok(p.cautions.some((c: any) => /is created there/.test(c.text)), JSON.stringify(p.cautions));
+  assert.equal(await deploy('CHG40'), 0);
+  assert.equal(prd.ext.connectors.length, 1);
+  assert.equal(prd.ext.connectors[0].alias, 'acme-test-connector');
+  assert.equal(prd.ext.connectorVersions.length, 1);
+  assert.equal(prd.ext.connectorVersions[0].contentType, 'application/zip');
+
+  // A second deployment finds it and only adds a version, with a caution that a version can't be rolled back.
+  const q = await go('CHG41');
+  assert.equal(q.coverage.connectors[0].inTarget, true);
+  assert.ok(q.cautions.some((c: any) => /can't remove a version/.test(c.text ?? c)), JSON.stringify(q.cautions));
+
+  assert.equal(await cli('rollback', '--run', 'runs/CHG40', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.equal(prd.ext.connectors.length, 0, 'the connector the deployment created is deleted');
+  assert.ok(json('runs/CHG40/rollback.json').deleted.includes('CUSTOM_CONNECTOR::acme-test-connector'));
+  delete process.env.ISCDM_DATA_DIR;
+});
+
+test('a source update and its rollback never send fields that only the export has', async () => {
+  const { sbx, prd } = env;
+  const exportOnly = { provisionAsCsv: true, crossTenantConnectorAttributes: {}, correlationConfigDetails: { id: null }, provisioningPolicies: [{ name: 'Create Policy' }] };
+  sbx.add(ad('New text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  prd.add(ad('Old text', 'prd-top', 'prd-domain', 'PRD-AD'));
+  sbx.exportOnlySourceFields = exportOnly;
+  prd.exportOnlySourceFields = exportOnly;
+  assert.equal(await plan('CHG32', { source_route: true }), 0);
+  assert.equal(await deploy('CHG32'), 0);
+  assert.equal(prd.objects['SOURCE::Acme AD'].object!.description, 'New text');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG32', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.equal(prd.objects['SOURCE::Acme AD'].object!.description, 'Old text', 'the rollback restored the field');
+  const sent = JSON.stringify(prd.writes.filter((w) => w.key === 'SOURCE::Acme AD'));
+  for (const k of Object.keys(exportOnly)) assert.ok(!sent.includes(k), `${k} was never sent`);
+});

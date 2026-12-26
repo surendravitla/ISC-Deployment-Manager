@@ -1,0 +1,133 @@
+/**
+ * Owners chosen in the target. When the sandbox owner of an object isn't in the target, the author picks a
+ * person who is (or the admin the app signs in as, as a stand-in). Admins can remember a choice for a tenant,
+ * so later deployments use it too. Choices are applied when planning, so the approval covers them.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { IscClient } from './client';
+import { AppliedSubstitution } from './governance';
+import { ExportDoc, SpItem, keyOf } from './spconfig';
+
+export interface OwnerChoice {
+  /** The owner's name in the sandbox. */
+  from: string;
+  /** The person in the target. */
+  to: string;
+  /** Their identity id in the target. */
+  id: string;
+  /** A temporary owner, to be changed after the deploy. */
+  standIn?: boolean;
+}
+
+export interface Person { id: string; name: string; displayName: string; email: string; state: string }
+
+const FILE = 'owner-choices.json';
+const MAX = 200;
+
+export function cleanOwnerChoices(x: unknown): OwnerChoice[] {
+  if (!Array.isArray(x)) return [];
+  const out: OwnerChoice[] = [];
+  for (const c of x.slice(0, MAX)) {
+    const from = String(c?.from ?? '').trim();
+    const to = String(c?.to ?? '').trim();
+    const id = String(c?.id ?? '').trim();
+    if (!from || !to || !/^[A-Za-z0-9-]{8,64}$/.test(id)) continue;
+    out.push({ from, to, id, ...(c?.standIn === true ? { standIn: true } : {}) });
+  }
+  return out;
+}
+
+/** Remembered choices, by target tenant. */
+export function readRemembered(dataDir: string): Record<string, OwnerChoice[]> {
+  const f = join(dataDir, FILE);
+  if (!existsSync(f)) return {};
+  try {
+    const raw = JSON.parse(readFileSync(f, 'utf8'));
+    return Object.fromEntries(Object.entries(raw ?? {}).map(([t, v]) => [t, cleanOwnerChoices(v)]));
+  } catch {
+    return {};
+  }
+}
+
+export function writeRemembered(dataDir: string, all: Record<string, OwnerChoice[]>): void {
+  const f = join(dataDir, FILE);
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify(all, null, 2));
+}
+
+/** Adds or replaces remembered choices for one tenant. */
+export function remember(dataDir: string, tenant: string, choices: OwnerChoice[]): OwnerChoice[] {
+  const all = readRemembered(dataDir);
+  const list = (all[tenant] ?? []).filter((c) => !choices.some((n) => n.from === c.from));
+  all[tenant] = [...list, ...choices].slice(-MAX);
+  writeRemembered(dataDir, all);
+  return all[tenant];
+}
+
+export function forget(dataDir: string, tenant: string, from: string): OwnerChoice[] {
+  const all = readRemembered(dataDir);
+  all[tenant] = (all[tenant] ?? []).filter((c) => c.from !== from);
+  if (!all[tenant].length) delete all[tenant];
+  writeRemembered(dataDir, all);
+  return all[tenant] ?? [];
+}
+
+/** This deployment's choices win over remembered ones for the same sandbox owner. */
+export function mergeChoices(remembered: OwnerChoice[], given: OwnerChoice[]): OwnerChoice[] {
+  return [...remembered.filter((r) => !given.some((g) => g.from === r.from)), ...given];
+}
+
+/** Puts the chosen owners into the objects. */
+export function applyOwners(bundle: ExportDoc, choices: OwnerChoice[]): { bundle: ExportDoc; applied: (AppliedSubstitution & { standIn?: boolean })[]; used: OwnerChoice[] } {
+  if (!choices.length) return { bundle, applied: [], used: [] };
+  const applied: (AppliedSubstitution & { standIn?: boolean })[] = [];
+  const used = new Set<OwnerChoice>();
+  const objects = bundle.objects.map((it: SpItem) => {
+    const o = it.object?.owner;
+    if (o?.type !== 'IDENTITY' || !o.name) return it;
+    const c = choices.find((x) => x.from === String(o.name));
+    if (!c || c.to === o.name) return it;
+    used.add(c);
+    applied.push({ key: keyOf(it), path: 'owner', from: String(o.name), to: c.to, value: c.standIn ? 'Stand-in owner' : 'Owner chosen', ...(c.standIn ? { standIn: true } : {}) });
+    return { ...it, object: { ...it.object, owner: { type: 'IDENTITY', id: c.id, name: c.to } } } as SpItem;
+  });
+  return { bundle: { ...bundle, objects }, applied, used: [...used] };
+}
+
+/** Escapes the search syntax's reserved characters so a typed name is matched as text. */
+const escape = (s: string) => s.replace(/[+\-=&|><!(){}\[\]^"~*?:\\/]/g, (c) => `\\${c}`);
+
+const quote = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+function person(h: any): Person {
+  return {
+    id: String(h?.id ?? ''), name: String(h?.name ?? ''), displayName: String(h?.displayName ?? h?.name ?? ''),
+    email: String(h?.email ?? ''), state: String(h?.attributes?.cloudLifecycleState ?? (h?.inactive ? 'inactive' : '')),
+  };
+}
+
+/** People in the target whose name, display name or email starts with the text. Reads only. */
+export async function searchPeople(target: IscClient, text: string, limit = 15): Promise<Person[]> {
+  const t = text.trim().replace(/[*?]/g, '');
+  if (t.length < 2) return [];
+  const words = t.split(/\s+/).filter(Boolean).slice(0, 4);
+  const one = (w: string) => { const e = escape(w.toLowerCase()); return `(name:${e}* OR displayName:${e}* OR email:${e}*)`; };
+  const r = await target.request<any[]>('Find people', 'POST', '/search/v1', {
+    params: { limit },
+    data: { indices: ['identities'], query: { query: words.map(one).join(' AND ') }, sort: ['displayName'] },
+  });
+  return (r.data ?? []).map(person).filter((p) => p.id);
+}
+
+/** The person the app signs in to the target as, when the sign-in belongs to one. */
+export async function signedInPerson(target: IscClient): Promise<Person | null> {
+  const claims = await target.tokenClaims();
+  const id = String(claims?.identity_id ?? '');
+  if (!id) return null;
+  const r = await target.request<any[]>('Find the sign-in person', 'POST', '/search/v1', {
+    params: { limit: 1 }, data: { indices: ['identities'], query: { query: `id:${quote(id)}` } },
+  });
+  const h = (r.data ?? [])[0];
+  return h ? person(h) : null;
+}

@@ -1,0 +1,66 @@
+# ISC Deployment Manager for GitLab CI/CD.
+# Copy to the repo root as .gitlab-ci.yml. Start it from Build > Pipelines > Run pipeline, with TICKET set.
+#
+# Separation of duties:
+#   - "approve" and "deploy" are manual jobs. GitLab records who clicked each one ($GITLAB_USER_LOGIN),
+#     and iscdm refuses an author approving or an approver deploying.
+#   - Restrict who can click them with protected environments: "deployment-approval" (allowed: your
+#     approvers) and "production" (allowed: your deployers). Settings > CI/CD > Protected environments.
+# CI/CD variables (masked): ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET,
+#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, plus any notification/ticket settings.
+
+variables:
+  TICKET: ""
+  TITLE: ""
+  SELECTION: "select.txt"
+  CANARIES: "canaries.txt"
+
+default:
+  image: node:20
+  before_script:
+    - npm ci && npm run build
+
+stages: [plan, approve, deploy]
+
+plan:
+  stage: plan
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != ""'
+  script:
+    - npx iscdm export --prefix ISC_SRC --select "$SELECTION" --out bundle.json
+    - npx iscdm plan --bundle bundle.json --run "runs/$TICKET" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$GITLAB_USER_LOGIN" --canaries "$CANARIES"
+  artifacts:
+    paths: [runs/]
+    expire_in: 90 days
+
+approve:
+  stage: approve
+  needs: [plan]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != ""'
+      when: manual
+  allow_failure: false
+  environment: { name: deployment-approval, action: prepare }
+  script:
+    - npx iscdm approve --run "runs/$TICKET" --approver "$GITLAB_USER_LOGIN" --comment "Approved in GitLab pipeline $CI_PIPELINE_ID"
+  artifacts:
+    paths: [runs/]
+    expire_in: 90 days
+
+deploy:
+  stage: deploy
+  needs: [approve]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != ""'
+      when: manual
+  allow_failure: false
+  environment: { name: production }
+  script:
+    - npx iscdm apply --run "runs/$TICKET" --actor "$GITLAB_USER_LOGIN"
+    - npx iscdm verify --run "runs/$TICKET" --actor "$GITLAB_USER_LOGIN"
+  after_script:
+    - npx iscdm report --run "runs/$TICKET" || true
+  artifacts:
+    when: always
+    paths: [runs/]
+    expire_in: 1 year

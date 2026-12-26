@@ -1,0 +1,306 @@
+/** The per-object deploy route: objects SailPoint's import API skips are written through their own APIs. */
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { item } from '../src/testing/fakeTenant';
+import { cli as run, setup } from './helpers';
+
+async function world() {
+  const env = await setup();
+  const { sbx, prd } = env;
+  sbx.add(item('SOURCE', 'AD', {}, 'SBX-AD'));
+  const prdAd = prd.objects['SOURCE::AD'].self!.id!;
+  prd.entitlements.push({ id: 'PRD-E1', name: 'VPN', source: 'AD' });
+  prd.addIdentity('own1', 'Acme Owner', 'Employees', { name: 'Acme Owner' });
+  const owner = { type: 'IDENTITY', id: 'SBX-OWNER', name: 'Acme Owner' };
+  const ap = sbx.add(item('ACCESS_PROFILE', 'ZZ VPN', {
+    description: 'new', enabled: true, requestable: true, owner,
+    source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' },
+    entitlements: [{ type: 'ENTITLEMENT', id: 'SBX-E1', name: 'VPN' }],
+  }));
+  sbx.add(item('ROLE', 'ZZ VPN Role', {
+    description: 'role', enabled: true, requestable: false, owner,
+    accessProfiles: [{ type: 'ACCESS_PROFILE', id: ap.self!.id, name: 'ZZ VPN' }], entitlements: [],
+  }));
+  const common = { enabled: true, requestable: true, owner, source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' }, entitlements: [] };
+  sbx.add(item('ACCESS_PROFILE', 'ZZ Changed', { ...common, description: 'new text' }));
+  prd.add(item('ACCESS_PROFILE', 'ZZ Changed', { ...common, owner: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' },
+    source: { type: 'SOURCE', id: prdAd, name: 'AD' }, description: 'old text' }));
+  return { env, prdAd };
+}
+
+async function planAndApprove(run_: string, keys: string[], extra: string[] = []): Promise<number> {
+  writeFileSync('select.txt', keys.join('\n') + '\n');
+  assert.equal(await run('export', '--out', `${run_}.json`, '--select', 'select.txt'), 0);
+  const rc = await run('plan', '--bundle', `${run_}.json`, '--run', `runs/${run_}`, '--ticket', run_, '--author', 'test-author', ...extra);
+  if (rc === 0) assert.equal(await run('approve', '--run', `runs/${run_}`, '--approver', 'test-approver'), 0);
+  return rc;
+}
+
+test('auto route: new and changed access profiles and roles are written with references translated, and roll back', async () => {
+  const { env, prdAd } = await world();
+  const { prd } = env;
+  try {
+    assert.equal(await planAndApprove('O1', ['ACCESS_PROFILE::ZZ VPN', 'ROLE::ZZ VPN Role', 'ACCESS_PROFILE::ZZ Changed']), 0);
+    const plan = JSON.parse(readFileSync('runs/O1/plan.json', 'utf8'));
+    assert.deepEqual(plan.blockers, []);
+    assert.equal(await run('apply', '--run', 'runs/O1', '--actor', 'test-deployer'), 0);
+    const dep = JSON.parse(readFileSync('runs/O1/deploy.json', 'utf8'));
+    assert.equal(dep.method, 'auto');
+    assert.equal(dep.deploy.status, 'COMPLETE');
+
+    // References now point at the target's own ids.
+    const ap = prd.objects['ACCESS_PROFILE::ZZ VPN'].object!;
+    assert.equal(ap.source.id, prdAd);
+    assert.equal(ap.entitlements[0].id, 'PRD-E1');
+    assert.equal(ap.owner.id, 'own1');
+    const role = prd.objects['ROLE::ZZ VPN Role'].object!;
+    assert.equal(role.accessProfiles[0].id, ap.id);
+    assert.ok(!JSON.stringify(role).includes('SBX-'), JSON.stringify(role));
+    // Access profile before role (dependency order); the changed one is patched, not recreated.
+    const order = prd.writes.map((w) => `${w.op} ${w.key}`);
+    assert.ok(order.indexOf('create ACCESS_PROFILE::ZZ VPN') < order.indexOf('create ROLE::ZZ VPN Role'), order.join('\n'));
+    const patch = prd.writes.find((w) => w.key === 'ACCESS_PROFILE::ZZ Changed')!;
+    assert.equal(patch.op, 'patch');
+    assert.deepEqual(patch.body, [{ op: 'replace', path: '/description', value: 'new text' }]);
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Changed'].object!.description, 'new text');
+
+    // Rollback puts the changed object back as it was.
+    assert.equal(await run('rollback', '--run', 'runs/O1', '--actor', 'test-deployer', '--reason', 'test'), 0);
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Changed'].object!.description, 'old text');
+  } finally {
+    await env.stop();
+  }
+});
+
+test('auto route: a reference missing in the target blocks the plan before anything is written', async () => {
+  const { env } = await world();
+  const { sbx, prd } = env;
+  try {
+    sbx.add(item('ACCESS_PROFILE', 'ZZ Bad', {
+      description: 'x', enabled: true, owner: { type: 'IDENTITY', id: 'SBX-OWNER', name: 'Acme Owner' },
+      source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' }, entitlements: [{ type: 'ENTITLEMENT', id: 'SBX-E9', name: 'Not There' }],
+    }));
+    assert.equal(await planAndApprove('O2', ['ACCESS_PROFILE::ZZ Bad'], ['--skip-analysis']), 1);
+    const plan = JSON.parse(readFileSync('runs/O2/plan.json', 'utf8'));
+    assert.ok(plan.blockers.some((b: string) => /Deploy check: ACCESS_PROFILE::ZZ Bad: .*Not There/.test(b)), plan.blockers.join('\n'));
+    assert.equal(prd.writes.length, 0);
+  } finally {
+    await env.stop();
+  }
+});
+
+test('auto route: a refused write part-way stops, records what was written, and rollback undoes it', async () => {
+  const { env } = await world();
+  const { prd } = env;
+  try {
+    assert.equal(await planAndApprove('O3', ['ACCESS_PROFILE::ZZ Changed', 'ROLE::ZZ VPN Role', 'ACCESS_PROFILE::ZZ VPN']), 0);
+    prd.failWrites.add('ZZ VPN Role');
+    prd.failStatus = 400;
+    assert.equal(await run('apply', '--run', 'runs/O3', '--actor', 'test-deployer'), 1);
+    const dep = JSON.parse(readFileSync('runs/O3/deploy.json', 'utf8'));
+    assert.equal(dep.deploy.status, 'PARTIAL');
+    assert.ok(!('ROLE::ZZ VPN Role' in prd.objects));
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Changed'].object!.description, 'new text');
+    prd.failWrites.clear();
+    assert.equal(await run('rollback', '--run', 'runs/O3', '--actor', 'test-deployer', '--reason', 'partial'), 0);
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Changed'].object!.description, 'old text');
+  } finally {
+    await env.stop();
+  }
+});
+
+test('auto route: governance groups, forms, workflows, SoD policies and lifecycle states use their own APIs', async () => {
+  const { env } = await world();
+  const { sbx, prd } = env;
+  try {
+    const owner = { type: 'IDENTITY', id: 'SBX-OWNER', name: 'Acme Owner' };
+    const prof = (t: typeof sbx) => t.objects['IDENTITY_PROFILE::Employees'];
+    const sbxProf = prof(sbx).self!;
+    sbx.add(item('GOVERNANCE_GROUP', 'ZZ Approvers', { description: 'g', owner }));
+    sbx.add(item('FORM_DEFINITION', 'ZZ Form', { description: 'new form', owner, formElements: [] }));
+    prd.add(item('FORM_DEFINITION', 'ZZ Form', { description: 'old form', owner: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' }, formElements: [] }));
+    sbx.add(item('WORKFLOW', 'ZZ Flow', { description: 'v2', owner, enabled: false, definition: { start: 'a', steps: {} }, trigger: null }));
+    prd.add(item('WORKFLOW', 'ZZ Flow', { description: 'v1', owner: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' }, enabled: false, definition: { start: 'a', steps: {} }, trigger: null }));
+    sbx.add(item('SOD_POLICY', 'ZZ SoD', { description: 's', ownerRef: owner, type: 'GENERAL', state: 'ENFORCED' }));
+    sbx.add(item('LIFECYCLE_STATE', 'ZZ Leave', {
+      technicalName: 'zzleave', enabled: true, description: 'l',
+      identityProfileRef: { type: 'IDENTITY_PROFILE', id: sbxProf.id, name: sbxProf.name },
+    }));
+    const keys = ['GOVERNANCE_GROUP::ZZ Approvers', 'FORM_DEFINITION::ZZ Form', 'WORKFLOW::ZZ Flow', 'SOD_POLICY::ZZ SoD', 'LIFECYCLE_STATE::ZZ Leave'];
+    assert.equal(await planAndApprove('O4', keys, ['--skip-analysis']), 0, JSON.stringify(JSON.parse(readFileSync('runs/O4/plan.json', 'utf8')).blockers));
+    assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 0);
+    const ops = Object.fromEntries(prd.writes.map((w) => [w.key, w.op]));
+    assert.deepEqual(ops, {
+      'GOVERNANCE_GROUP::ZZ Approvers': 'create', 'FORM_DEFINITION::ZZ Form': 'patch', 'WORKFLOW::ZZ Flow': 'put',
+      'SOD_POLICY::ZZ SoD': 'create', 'LIFECYCLE_STATE::ZZ Leave': 'create',
+    });
+    assert.equal(prd.objects['WORKFLOW::ZZ Flow'].object!.description, 'v2');
+    assert.equal(prd.objects['FORM_DEFINITION::ZZ Form'].object!.description, 'new form');
+    assert.equal(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.identityProfileRef.id, prof(prd).self!.id);
+    assert.equal(await run('rollback', '--run', 'runs/O4', '--actor', 'test-deployer', '--reason', 'test'), 0);
+    assert.equal(prd.objects['WORKFLOW::ZZ Flow'].object!.description, 'v1');
+    assert.equal(prd.objects['FORM_DEFINITION::ZZ Form'].object!.description, 'old form');
+  } finally {
+    await env.stop();
+  }
+});
+
+test('owners that identity search does not return are found from the target\'s own objects', async () => {
+  const { env } = await world();
+  const { sbx, prd } = env;
+  try {
+    // Like a real tenant: "Pat Owner" owns objects in the target but isn't in the identities search index.
+    prd.add(item('ACCESS_PROFILE', 'Existing Owned', { owner: { type: 'IDENTITY', id: 'PRD-OWNER', name: 'Pat Owner' }, entitlements: [] }));
+    sbx.add(item('ACCESS_PROFILE', 'ZZ Admin Owned', {
+      description: 'x', enabled: true, requestable: false, owner: { type: 'IDENTITY', id: 'SBX-OWNER', name: 'Pat Owner' },
+      source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' }, entitlements: [{ type: 'ENTITLEMENT', id: 'SBX-E1', name: 'VPN' }],
+    }));
+    assert.equal(await planAndApprove('O5', ['ACCESS_PROFILE::ZZ Admin Owned']), 0,
+      JSON.stringify(JSON.parse(readFileSync('runs/O5/plan.json', 'utf8')).blockers));
+    assert.equal(await run('apply', '--run', 'runs/O5', '--actor', 'test-deployer'), 0);
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Admin Owned'].object!.owner.id, 'PRD-OWNER');
+  } finally {
+    await env.stop();
+  }
+});
+
+// ------------------------------------------------------------------------------------------- pausing
+
+const O4 = ['ACCESS_PROFILE::ZZ Changed', 'ROLE::ZZ VPN Role', 'ACCESS_PROFILE::ZZ VPN'];
+const journal = () => JSON.parse(readFileSync('runs/O4/deploy-journal.json', 'utf8'));
+const deployStatus = () => JSON.parse(readFileSync('runs/O4/deploy.json', 'utf8')).deploy.status;
+
+test('a deploy that SailPoint stops answering part-way is paused, then resumed without writing anything twice', async () => {
+  const { env } = await world();
+  const { prd } = env;
+  try {
+    assert.equal(await planAndApprove('O4', O4), 0);
+    prd.failWrites.add('ZZ VPN Role');
+    assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 75, 'try again later');
+    assert.equal(deployStatus(), 'PAUSED');
+    assert.deepEqual(journal().written.map((c: { key: string }) => c.key).sort(), ['ACCESS_PROFILE::ZZ Changed', 'ACCESS_PROFILE::ZZ VPN']);
+    assert.equal(journal().pause.reason, 'unavailable');
+    prd.failWrites.clear();
+    const before = prd.calls.filter((c) => c.startsWith('POST') && /access-profiles/.test(c)).length;
+    assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 0);
+    assert.equal(deployStatus(), 'COMPLETE');
+    assert.equal(prd.calls.filter((c) => c.startsWith('POST') && /access-profiles/.test(c)).length, before, 'access profiles not created again');
+    assert.ok('ROLE::ZZ VPN Role' in prd.objects);
+    assert.equal(journal().resumes.length, 1);
+    const created = JSON.parse(readFileSync('runs/O4/deploy.json', 'utf8')).objects.filter((c: { action: string }) => c.action === 'created').map((c: { key: string }) => c.key).sort();
+    assert.deepEqual(created, ['ACCESS_PROFILE::ZZ VPN', 'ROLE::ZZ VPN Role'], 'rollback still knows what this deploy created');
+  } finally {
+    await env.stop();
+  }
+});
+
+test('a paused deploy is not resumed when the target changed since the plan; it can be rolled back', async () => {
+  const { env } = await world();
+  const { prd } = env;
+  try {
+    assert.equal(await planAndApprove('O4', O4), 0);
+    prd.failWrites.add('ZZ VPN Role');
+    assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 75);
+    prd.failWrites.clear();
+    prd.add(item('ROLE', 'ZZ VPN Role', { description: 'made by someone else' }));
+    assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 1);
+    assert.equal(prd.objects['ROLE::ZZ VPN Role'].object!.description, 'made by someone else', 'not overwritten');
+    assert.equal(deployStatus(), 'PAUSED');
+    delete prd.objects['ROLE::ZZ VPN Role'];
+    assert.equal(await run('rollback', '--run', 'runs/O4', '--actor', 'test-deployer', '--reason', 'target changed'), 0);
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Changed'].object!.description, 'old text');
+  } finally {
+    await env.stop();
+  }
+});
+
+test('a paused deploy can only be resumed within the limit, and reminders go out at 15 minutes, 1 hour and 4 hours', async () => {
+  const { env } = await world();
+  const { prd } = env;
+  try {
+    assert.equal(await planAndApprove('O4', O4), 0);
+    prd.failWrites.add('ZZ VPN Role');
+    assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 75);
+    const { runPausedReminders } = await import('../src/engine');
+    const o = { runsDir: 'runs', dataDir: '.', policyPath: null };
+    const since = Date.parse(journal().firstPausedAt);
+    assert.deepEqual(await runPausedReminders(o, new Date(since + 5 * 60_000)), []);
+    assert.deepEqual(await runPausedReminders(o, new Date(since + 20 * 60_000)), [{ id: 'O4', after: '15m' }]);
+    assert.deepEqual(await runPausedReminders(o, new Date(since + 25 * 60_000)), [], 'once each');
+    assert.deepEqual(await runPausedReminders(o, new Date(since + 5 * 3600_000)), [{ id: 'O4', after: '4h' }], 'only the latest one that is due');
+    assert.deepEqual(journal().alerts, ['15m', '1h', '4h']);
+    prd.failWrites.clear();
+    process.env.ISCDM_RESUME_LIMIT_HOURS = '0';
+    try {
+      assert.equal(await run('apply', '--run', 'runs/O4', '--actor', 'test-deployer'), 1);
+    } finally {
+      delete process.env.ISCDM_RESUME_LIMIT_HOURS;
+    }
+    assert.ok(!('ROLE::ZZ VPN Role' in prd.objects), 'nothing more written after the limit');
+  } finally {
+    await env.stop();
+  }
+});
+
+// ---------------------------------------------------------------------------------------- holding back
+
+test('an object refused for a switched-off feature is held back with what needs it; the rest deploys, and it can be deployed later', async () => {
+  const { env } = await world();
+  const { prd, sbx } = env;
+  try {
+    assert.equal(await planAndApprove('O5', ['ACCESS_PROFILE::ZZ Changed', 'ROLE::ZZ VPN Role', 'ACCESS_PROFILE::ZZ VPN']), 0);
+    const refusal = { status: 403, body: { messages: [{ text: 'Usage of the External HTTP Action is disabled for your tenant. Contact support to re-enable' }] } };
+    for (const p of ['POST /access-profiles/v1', 'POST /v3/access-profiles', 'POST /beta/access-profiles']) prd.answers.set(p, refusal);
+    assert.equal(await run('apply', '--run', 'runs/O5', '--actor', 'test-deployer'), 0, 'not a failure');
+    const dep = JSON.parse(readFileSync('runs/O5/deploy.json', 'utf8'));
+    assert.equal(dep.deploy.status, 'COMPLETE');
+    assert.deepEqual(dep.heldBack.map((h: { key: string }) => h.key), ['ACCESS_PROFILE::ZZ VPN', 'ROLE::ZZ VPN Role']);
+    assert.match(dep.heldBack[0].reason, /switched off creating or changing workflows that contain an HTTP action/);
+    assert.equal(dep.heldBack[1].because, 'ACCESS_PROFILE::ZZ VPN');
+    assert.equal(prd.objects['ACCESS_PROFILE::ZZ Changed'].object!.description, 'new text', 'the rest deployed');
+    assert.ok(!('ROLE::ZZ VPN Role' in prd.objects), 'nothing of the held-back objects written');
+    const { status } = await import('../src/report');
+    const { Run } = await import('../src/run');
+    const r = new Run('runs/O5');
+    assert.match(status(r)[0], /, 2 held back$/);
+
+    // SailPoint switches it back on: deploy the held-back objects under the same approval.
+    prd.answers.clear();
+    const { deployHeldBack } = await import('../src/pipeline');
+    const { IscClient } = await import('../src/client');
+    const target = new IscClient({ name: 'prd', baseUrl: prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+    const source = new IscClient({ name: 'sbx', baseUrl: sbx.baseUrl, clientId: 'x', clientSecret: 'y' });
+    const out = await deployHeldBack(r, target, source, 'test-deployer');
+    assert.deepEqual(out.deployed.sort(), ['ACCESS_PROFILE::ZZ VPN', 'ROLE::ZZ VPN Role']);
+    assert.deepEqual(out.stillHeld, []);
+    assert.ok('ROLE::ZZ VPN Role' in prd.objects);
+    assert.doesNotMatch(status(r)[0], /held back/);
+    // Rollback knows about everything now written.
+    assert.equal(await run('rollback', '--run', 'runs/O5', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+    assert.ok(!('ROLE::ZZ VPN Role' in prd.objects));
+  } finally {
+    await env.stop();
+  }
+});
+
+test('held-back objects are not deployed later if they changed in the sandbox since the plan', async () => {
+  const { env } = await world();
+  const { prd, sbx } = env;
+  try {
+    assert.equal(await planAndApprove('O6', ['ACCESS_PROFILE::ZZ VPN']), 0);
+    prd.answers.set('POST /access-profiles/v1', { status: 403, body: 'External HTTP action is disabled for this tenant' });
+    assert.equal(await run('apply', '--run', 'runs/O6', '--actor', 'test-deployer'), 0);
+    prd.answers.clear();
+    sbx.objects['ACCESS_PROFILE::ZZ VPN'].object!.description = 'changed later';
+    const { deployHeldBack } = await import('../src/pipeline');
+    const { IscClient } = await import('../src/client');
+    const { Run } = await import('../src/run');
+    const target = new IscClient({ name: 'prd', baseUrl: prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+    const source = new IscClient({ name: 'sbx', baseUrl: sbx.baseUrl, clientId: 'x', clientSecret: 'y' });
+    await assert.rejects(deployHeldBack(new Run('runs/O6'), target, source, 'test-deployer'), /ACCESS_PROFILE::ZZ VPN was changed in sbx after the plan/);
+    assert.ok(!('ACCESS_PROFILE::ZZ VPN' in prd.objects));
+  } finally {
+    await env.stop();
+  }
+});

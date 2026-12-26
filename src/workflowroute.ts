@@ -1,0 +1,242 @@
+/**
+ * Workflows, written without losing their secrets or their triggers' setup.
+ *
+ * SailPoint won't update a workflow that is switched on, and a full update without a step's secret reference
+ * removes the secret; a plain-text secret can't be passed through the API at all. So an update reads the target's
+ * own workflow, carries its `$.secrets.<id>` references over at the same step and field, switches it off for the
+ * update and puts its state back. A secret the target doesn't have yet can only be entered in SailPoint: the
+ * workflow is then left switched off until someone does.
+ */
+import { IscClient, IscError } from './client';
+import { JSON_PATCH, callNamed, getNamed, listNamed } from './endpoints';
+
+const SECRET_REF = /^\$\.secrets\.[A-Za-z0-9-]+$/;
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** Secret references by "step > field path" (the field path inside the step). */
+export function secretRefs(definition: any): Map<string, string> {
+  const out = new Map<string, string>();
+  const steps = definition?.steps ?? {};
+  for (const [step, body] of Object.entries(steps)) {
+    const walk = (v: unknown, p: string) => {
+      if (typeof v === 'string' && SECRET_REF.test(v)) out.set(`${step} > ${p}`, v);
+      else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${p}[${i}]`));
+      else if (isObj(v)) for (const [k, x] of Object.entries(v)) walk(x, p ? `${p}.${k}` : k);
+    };
+    walk(body, '');
+  }
+  return out;
+}
+
+/** Parameter storage references (paramID values) anywhere in a definition. */
+export function paramRefs(definition: unknown): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (k === 'paramID' && typeof x === 'string') out.add(x); else walk(x); }
+  };
+  walk(definition);
+  return [...out];
+}
+
+export interface WorkflowPlan {
+  key: string;
+  name: string;
+  create: boolean;
+  enabledInTarget: boolean;
+  enabledInSandbox: boolean;
+  /** On in the target: switched off for a few seconds while it updates; triggers in that time are lost. */
+  switchOff: boolean;
+  /** Left off after the deploy, because a secret it needs has to be entered in SailPoint first. */
+  staysOff: boolean;
+  /** Secret references carried over from the target, by step and field. */
+  kept: string[];
+  /** Secrets the target doesn't have at that step and field: entered in SailPoint after the deploy. */
+  enterAfter: string[];
+  /** A step with a new secret in a workflow that is on in the target: its own high-risk line. */
+  newSecretWhileOn: boolean;
+  /** Parameter names it uses that the target doesn't have (Needs fixing). */
+  missingParameters: string[];
+  interactive: boolean;
+  hasHttpAction: boolean;
+}
+
+export function planWorkflow(key: string, sandbox: any, target: any | null, targetParams: Set<string>, sandboxParams: Map<string, string>): WorkflowPlan {
+  const name = String(sandbox?.name ?? key.split('::')[1]);
+  const sRefs = secretRefs(sandbox?.definition);
+  const tRefs = target ? secretRefs(target.definition) : new Map<string, string>();
+  const kept = [...sRefs.keys()].filter((k) => tRefs.has(k));
+  const enterAfter = [...sRefs.keys()].filter((k) => !tRefs.has(k));
+  const enabledInTarget = !!target?.enabled;
+  const enabledInSandbox = !!sandbox?.enabled;
+  const missingParameters = paramRefs(sandbox?.definition).map((id) => sandboxParams.get(id) ?? id).filter((n) => !targetParams.has(n));
+  return {
+    key, name, create: !target, enabledInTarget, enabledInSandbox,
+    switchOff: !!target && enabledInTarget,
+    staysOff: enterAfter.length > 0 && enabledInSandbox,
+    kept, enterAfter,
+    newSecretWhileOn: enterAfter.length > 0 && enabledInTarget,
+    missingParameters,
+    interactive: sandbox?.trigger?.attributes?.id === 'idn:interactive-process-launched',
+    hasHttpAction: JSON.stringify(sandbox?.definition ?? {}).includes('sp:http'),
+  };
+}
+
+/** The sandbox's definition with the target's own secret references, and the unmatched secret fields left out. */
+export function withTargetSecrets(definition: any, target: any | null): any {
+  const def = structuredClone(definition ?? {});
+  const tRefs = target ? secretRefs(target.definition) : new Map<string, string>();
+  for (const [step, body] of Object.entries(def.steps ?? {})) {
+    const walk = (parent: any, k: string | number, p: string) => {
+      const v = parent[k];
+      if (typeof v === 'string' && SECRET_REF.test(v)) {
+        const mine = tRefs.get(`${step} > ${p}`);
+        if (mine) parent[k] = mine; else if (Array.isArray(parent)) parent[k as number] = ''; else delete parent[k];
+      } else if (Array.isArray(v)) v.forEach((_, i) => walk(v, i, `${p}[${i}]`));
+      else if (isObj(v)) for (const kk of Object.keys(v)) walk(v, kk, p ? `${p}.${kk}` : kk);
+    };
+    for (const kk of Object.keys(body as any)) walk(body, kk, kk);
+  }
+  return def;
+}
+
+/** Replaces parameter storage ids by the target's ids for the same names. */
+export function withTargetParameters(definition: any, sandboxParams: Map<string, string>, targetParams: Map<string, string>): any {
+  const def = structuredClone(definition ?? {});
+  const walk = (v: any) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (isObj(v)) for (const [k, x] of Object.entries(v)) {
+      if (k === 'paramID' && typeof x === 'string') { const n = sandboxParams.get(x); const id = n ? targetParams.get(n) : undefined; if (id) v[k] = id; }
+      else walk(x);
+    }
+  };
+  walk(def);
+  return def;
+}
+
+export async function parameters(client: IscClient): Promise<{ byId: Map<string, string>; byName: Map<string, string> }> {
+  const list = await listNamed<any>(client, 'List workflow parameters', 'parameters').catch(() => [] as any[]);
+  return { byId: new Map(list.map((p) => [String(p.id), String(p.name)])), byName: new Map(list.map((p) => [String(p.name), String(p.id)])) };
+}
+
+/** Form definition ids used by steps that show a form. */
+export function formRefs(definition: any): string[] {
+  const out = new Set<string>();
+  const walk = (v: any) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (k === 'formDefinitionId' && typeof x === 'string' && x) out.add(x); else walk(x); }
+  };
+  walk(definition);
+  return [...out];
+}
+
+/** A copy with every mention of the sandbox workflow's id (with or without dashes) replaced by the new id. */
+export function withOwnId(v: any, sandboxId: string, newId: string): any {
+  const plainOld = sandboxId.replace(/-/g, '');
+  const plainNew = newId.replace(/-/g, '');
+  const swap = (t: string) => t.split(sandboxId).join(newId).split(plainOld).join(plainNew);
+  if (typeof v === 'string') return swap(v);
+  if (Array.isArray(v)) return v.map((x) => withOwnId(x, sandboxId, newId));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withOwnId(x, sandboxId, newId)]));
+  return v;
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export interface WorkflowWriteResult { id: string; action: 'create' | 'update'; staysOff: boolean; restoredAfterFailure?: boolean; launcher?: string }
+
+/**
+ * Creates or updates one workflow. body: the sandbox workflow with references already translated for the target.
+ * Update: switch off if on, full update with the target's secret references, then on or off as the sandbox has it
+ * (off when a secret must be entered first). A failure while switched off puts the old state back.
+ */
+export async function writeWorkflow(client: IscClient, body: any, targetId: string | null, plan: WorkflowPlan,
+  o: {
+    pauseMs?: number; sandboxParams?: Map<string, string>; targetParams?: Map<string, string>; launchers?: boolean; say?: (s: string) => void;
+    /** Sandbox form id to target form id, for steps that show a form. */
+    forms?: Map<string, string>;
+    /** Called as soon as a launcher exists, so a rollback can find it. */
+    onLauncher?: (id: string, name: string) => void;
+  } = {}): Promise<WorkflowWriteResult> {
+  if (o.forms?.size) {
+    let def = body.definition;
+    for (const [from, to] of o.forms) def = withOwnId(def, from, to);
+    body = { ...body, definition: def };
+  }
+  const settle = o.pauseMs ?? 1000;
+  const fields = ['name', 'description', 'owner', 'definition', 'trigger'];
+  const wantOn = plan.enabledInSandbox && !plan.staysOff && !(plan.create && plan.enterAfter.length);
+  if (!targetId) {
+    const b: any = Object.fromEntries(fields.filter((f) => body[f] !== undefined).map((f) => [f, body[f]]));
+    b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), null);
+    b.enabled = false;
+    const made = (await callNamed<any>(client, `Create workflow ${plan.name}`, 'POST', 'workflows', {}, { data: b })).data;
+    const id = String(made.id);
+    let launcher: string | undefined;
+    // A new workflow is all or nothing: when a later step fails, what was just created is deleted again.
+    try {
+      // The trigger can name the workflow itself (an external trigger's URL, an interactive launcher's filter on
+      // workflowid). Those still hold the sandbox id: point them at the new workflow.
+      const sandboxId = String(body.id ?? '');
+      const attrs = made?.trigger?.attributes ?? b?.trigger?.attributes;
+      const pointed = sandboxId ? withOwnId(attrs, sandboxId, id) : attrs;
+      if (sandboxId && JSON.stringify(pointed) !== JSON.stringify(attrs)) {
+        await callNamed(client, `Point ${plan.name}'s trigger at itself`, 'PATCH', 'workflow', { id }, { data: [{ op: 'replace', path: '/trigger/attributes', value: pointed }], headers: JSON_PATCH });
+      }
+      if (o.launchers && plan.interactive) {
+        const l = (await callNamed<any>(client, `Create launcher for ${plan.name}`, 'POST', 'launchers', {}, {
+          data: { name: plan.name, description: String(body.description ?? ''), type: 'INTERACTIVE_PROCESS', disabled: true, reference: { type: 'WORKFLOW', id }, config: '{}' },
+        })).data;
+        launcher = String(l?.id ?? '');
+        if (launcher) o.onLauncher?.(launcher, plan.name);
+      }
+      if (wantOn) await setEnabled(client, id, plan.name, true);
+    } catch (e) {
+      const left: string[] = [];
+      if (launcher) {
+        try { await callNamed(client, `Delete launcher for ${plan.name}`, 'DELETE', 'launcher', { id: launcher }); } catch { left.push(`its launcher (${launcher})`); }
+      }
+      try { await callNamed(client, `Delete workflow ${plan.name}`, 'DELETE', 'workflow', { id }); } catch { left.push(`the workflow (${id})`); }
+      (e as Error).message += left.length
+        ? ` Could not delete again what was just created: ${left.join(' and ')}; delete it in ${client.tenantName}.`
+        : ` The new workflow${launcher ? ' and its launcher were' : ' was'} deleted again, so nothing of it is left in ${client.tenantName}.`;
+      throw e;
+    }
+    return { id, action: 'create', staysOff: !wantOn && plan.enabledInSandbox, launcher };
+  }
+
+  const current = await getNamed<any>(client, `Read workflow ${plan.name}`, 'workflow', { id: targetId });
+  const before = secretRefs(current.definition);
+  const b: any = Object.fromEntries(fields.map((f) => [f, body[f] ?? current[f]]));
+  // The trigger may name the sandbox workflow itself: point it at the target's own workflow.
+  if (body.id && b.trigger) b.trigger = withOwnId(b.trigger, String(body.id), targetId);
+  b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), current);
+  b.enabled = false;
+  const wasOn = !!current.enabled;
+  if (wasOn) {
+    o.say?.(`Switching ${plan.name} off for its update`);
+    await setEnabled(client, targetId, plan.name, false);
+    await pause(settle);
+  }
+  try {
+    await callNamed(client, `Update workflow ${plan.name}`, 'PUT', 'workflow', { id: targetId }, { data: b });
+  } catch (e) {
+    if (wasOn) {
+      try { await setEnabled(client, targetId, plan.name, true); } catch { /* reported below */ }
+      (e as Error).message += ` ${plan.name} was switched back on as it was.`;
+    }
+    throw e;
+  }
+  const after = await getNamed<any>(client, `Read back workflow ${plan.name}`, 'workflow', { id: targetId });
+  const afterRefs = secretRefs(after.definition);
+  const lost = plan.kept.filter((k) => before.get(k) && afterRefs.get(k) !== before.get(k));
+  if (lost.length) {
+    throw new IscError(`${plan.key}: the secret reference at ${lost.join(', ')} is gone after the update. The deploy stopped; enter the secret again in SailPoint, then roll back or continue. It was left switched off.`);
+  }
+  if (wantOn) await setEnabled(client, targetId, plan.name, true);
+  return { id: targetId, action: 'update', staysOff: !wantOn && plan.enabledInSandbox };
+}
+
+async function setEnabled(client: IscClient, id: string, name: string, on: boolean): Promise<void> {
+  await callNamed(client, `Switch ${name} ${on ? 'on' : 'off'}`, 'PATCH', 'workflow', { id }, { data: [{ op: 'replace', path: '/enabled', value: on }], headers: JSON_PATCH });
+}

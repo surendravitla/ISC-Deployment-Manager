@@ -1,0 +1,185 @@
+# Builds a release when a version tag (v1.2.3) is pushed: tests, SBOM, vulnerability check, checksums,
+# and a signed build-provenance attestation from GitHub, then publishes a GitHub release with the files.
+# Anyone can check a download with:  gh attestation verify <file> --repo <owner>/<repo>
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write        # create the GitHub release
+  id-token: write        # sign the provenance attestation
+  attestations: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run release
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release/*.tar.gz, release/SHA256SUMS, release/sbom.cdx.json'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A tag with a hyphen (v1.2.0-rc.1) is published as a pre-release.
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --notes-file docs/RELEASE-NOTES.md --verify-tag $pre
+
+  # The desktop app, built the way SailPoint builds the UI Development Kit's own desktop releases: on GitHub's
+  # Windows, macOS and Linux machines, with the packaging settings in app/desktop-builder.json (an installer, a
+  # single-file program and a zip on Windows, a .dmg on macOS, an AppImage on Linux). The files are added to the same
+  # GitHub release, so people download and run them; nobody builds anything on their own computer.
+  # Code signing is optional: add the repository secrets WINDOWS_CERTIFICATE (the .pfx, base64) and
+  # WINDOWS_CERTIFICATE_PASSWORD and the Windows files are signed; without them they are unsigned.
+  desktop:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows
+            targets: --win
+          - os: macos-latest
+            label: macos
+            targets: --mac
+          - os: ubuntu-22.04
+            label: linux
+            targets: --linux
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'   # the kit's own build version
+      - name: Allow long paths (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1
+      - name: Build the deployment engine
+        run: |
+          npm ci
+          npm run build
+      - name: Get the UI Development Kit and add the Deployments screens
+        run: |
+          git -c core.autocrlf=false clone https://github.com/sailpoint-oss/ui-development-kit.git uidk
+          git -C uidk checkout --quiet "$(tr -d '[:space:]' < app/UIDK_COMMIT)"
+          git -C uidk apply --whitespace=nowarn ../app/uidk-deployments.patch
+      - name: Put the engine inside the desktop app
+        run: |
+          mkdir -p uidk/resources/deployments-engine
+          cp -R dist package.json uidk/resources/deployments-engine/
+          cd uidk/resources/deployments-engine
+          npm install --omit=dev --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Install the kit
+        working-directory: uidk
+        env:
+          NPM_CONFIG_CACHE: ${{ github.workspace }}/.npm-cache
+        run: npm ci --no-audit --no-fund
+      - name: Build and package the desktop app
+        working-directory: uidk
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          npm run build:prod
+          npm run electron:tsc
+          if [ "${{ runner.os }}" = "Windows" ] && [ -n "$WINDOWS_CERTIFICATE" ]; then
+            export CSC_LINK="$WINDOWS_CERTIFICATE" CSC_KEY_PASSWORD="$WINDOWS_CERTIFICATE_PASSWORD"
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          # Its own name and identity (app/desktop-builder.json), so it runs next to the plain UI Development Kit
+          # desktop app and keeps its own settings folder. The version is the engine's.
+          cp ../app/desktop-builder.json .
+          npx electron-builder build ${{ matrix.targets }} --publish never --config desktop-builder.json \
+            -c.extraMetadata.version="$(node -p "require('../package.json').version")"
+      - name: Collect the files
+        run: |
+          mkdir -p out
+          for f in uidk/release/*.exe uidk/release/*.zip uidk/release/*.dmg uidk/release/*.AppImage; do
+            [ -f "$f" ] || continue
+            n=$(basename "$f")
+            case "$n" in
+              *-Setup-*.exe) cp "$f" "out/ISC-Deployment-Manager-Setup-windows.exe" ;;
+              *-Portable-*.exe) cp "$f" "out/ISC-Deployment-Manager-Portable-windows.exe" ;;
+              *) cp "$f" "out/ISC-Deployment-Manager-${{ matrix.label }}.${f##*.}" ;;
+            esac
+          done
+          ls out/* > /dev/null
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'out/*'
+      - name: Add the desktop app to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" out/* --clobber
+
+  # The team server as a container image on GitHub's container registry (public when the repository is).
+  # The image runs as a non-root user (see app/Dockerfile).
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          # "latest" moves only with a full release, never with a pre-release.
+          case "$GITHUB_REF_NAME" in *-*) echo "tags=$name:$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;; *) echo "tags=$name:$GITHUB_REF_NAME,$name:latest" >> "$GITHUB_OUTPUT" ;; esac
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: app/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.meta.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # One list of hashes for every file of the release, the desktop files included, made after they are all there.
+  checksums:
+    needs: desktop
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hash every file of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir files && cd files
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          rm -f SHA256SUMS.txt
+          sha256sum * > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: SHA256SUMS.txt
+      - name: Add the list to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

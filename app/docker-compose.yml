@@ -1,0 +1,68 @@
+# ISC Deployment Manager app. Only the sign-in client is needed here: put TENANT_URL, CLIENT_ID and
+# CLIENT_SECRET in app/.env (never commit it), then
+#   docker compose -f app/docker-compose.yml up -d --build
+# Everything else (SailPoint API clients, email, Teams, Slack, ServiceNow, Jira, evidence storage) is set up
+# by an admin on the app's Settings page. Values below are optional and only used when the screen has none.
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: app/Dockerfile
+    image: isc-deployment-manager
+    ports:
+      - "3000:3000"
+    environment:
+      # Sign-in for admins and approvers (UI Development Kit OAuth client in the target tenant)
+      TENANT_URL: ${TENANT_URL:?set TENANT_URL in app/.env (e.g. https://acme.identitynow.com)}
+      CLIENT_ID: ${CLIENT_ID:?set CLIENT_ID in app/.env (the sign-in OAuth client)}
+      CLIENT_SECRET: ${CLIENT_SECRET:?set CLIENT_SECRET in app/.env}
+      REDIRECT_URI: ${REDIRECT_URI:-http://localhost:3000/api/oauth/callback}
+      OAUTH_SCOPES: ${OAUTH_SCOPES:-sp:scopes:all}
+      WEBSITE_URL: ${WEBSITE_URL:-http://localhost:3000}
+      # Made once and kept in the data volume when not set
+      JWT_SECRET: ${JWT_SECRET:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # Encryption key for secrets entered on the Settings page (32 bytes, base64). Recommended: from your
+      # secret manager. When empty, a key file is made in the data volume; back it up with the data.
+      ISCDM_SECRETS_KEY: ${ISCDM_SECRETS_KEY:-}
+      # Optional here (normally entered on the Settings page): engine API clients (sandbox read-only; target)
+      ISC_SRC_TENANT: ${ISC_SRC_TENANT:-}
+      ISC_SRC_CLIENT_ID: ${ISC_SRC_CLIENT_ID:-}
+      ISC_SRC_CLIENT_SECRET: ${ISC_SRC_CLIENT_SECRET:-}
+      ISC_DST_TENANT: ${ISC_DST_TENANT:-}
+      ISC_DST_CLIENT_ID: ${ISC_DST_CLIENT_ID:-}
+      ISC_DST_CLIENT_SECRET: ${ISC_DST_CLIENT_SECRET:-}
+      # Optional extra stage of the deployment path (policy "stages", e.g. prod with target_prefix ISC_PRD)
+      ISC_PRD_TENANT: ${ISC_PRD_TENANT:-}
+      ISC_PRD_CLIENT_ID: ${ISC_PRD_CLIENT_ID:-}
+      ISC_PRD_CLIENT_SECRET: ${ISC_PRD_CLIENT_SECRET:-}
+      # Optional evidence storage (policy "evidence")
+      EVIDENCE_AZURE_SAS_URL: ${EVIDENCE_AZURE_SAS_URL:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_REGION: ${AWS_REGION:-}
+      # Optional notifications (any combination)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      # Optional change tickets (choose the system on the Settings page)
+      SN_INSTANCE: ${SN_INSTANCE:-}
+      SN_USER: ${SN_USER:-}
+      SN_PASSWORD: ${SN_PASSWORD:-}
+      SN_TOKEN: ${SN_TOKEN:-}
+      JIRA_BASE_URL: ${JIRA_BASE_URL:-}
+      JIRA_USER: ${JIRA_USER:-}
+      JIRA_TOKEN: ${JIRA_TOKEN:-}
+      JIRA_PAT: ${JIRA_PAT:-}
+    volumes:
+      # Deployments, settings, encrypted connections and their key live in app/data on your machine
+      - ./data:/data
+    restart: unless-stopped

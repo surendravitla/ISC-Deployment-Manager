@@ -1,0 +1,226 @@
+/**
+ * The impact and safety checks, against two simulated tenants over HTTP: dependencies, role and
+ * access-profile impact, SoD, workflows, lifecycle states, sources, coverage, Configuration Hub draft
+ * issues, and rollback deleting what a deployment added.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { criteriaToQuery } from '../src/analysis';
+import { FakeTenant, item } from '../src/testing/fakeTenant';
+import { compile } from '../src/testing/searchQuery';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+beforeEach(async () => { env = await setup(); });
+afterEach(async () => { await env.stop(); });
+
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+const dept = (v: string) => ({ operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: v });
+const ref = (type: string, name: string, id = `x-${name}`) => ({ type, id, name });
+const staffCfg = {
+  attributeTransforms: [
+    { identityAttributeName: 'department', transformDefinition: { type: 'none', attributes: { attributeName: 'dept' } } },
+    { identityAttributeName: 'cloudLifecycleState', transformDefinition: { type: 'none', attributes: { attributeName: 'lcs' } } },
+  ],
+};
+
+/** Production today, and a sandbox where Finance is added to the Sales role and leavers get stricter. */
+function scenario(sbx: FakeTenant, prd: FakeTenant): void {
+  for (const t of [sbx, prd]) {
+    t.add(item('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: staffCfg }));
+    t.add(item('ACCESS_PROFILE', 'CRM Users', { source: ref('SOURCE', 'HR'), entitlements: [ref('ENTITLEMENT', 'crm-user')] }));
+  }
+  prd.add(item('ROLE', 'Sales Access', { enabled: true, membership: { type: 'STANDARD', criteria: dept('Sales') }, accessProfiles: [ref('ACCESS_PROFILE', 'CRM Users')] }));
+  prd.add(item('LIFECYCLE_STATE', 'leaver', { technicalName: 'leaver', enabled: true, accountActions: [] }));
+  prd.add(item('SOD_POLICY', 'CRM admin vs GL posting', { conflictingAccessCriteria: {
+    leftCriteria: { name: 'CRM admin', criteriaList: [ref('ENTITLEMENT', 'crm-admin')] },
+    rightCriteria: { name: 'GL posting', criteriaList: [ref('ENTITLEMENT', 'gl-post')] },
+  } }));
+  prd.entitlements = [
+    { id: 'e1', name: 'crm-user', source: 'HR' }, { id: 'e2', name: 'crm-admin', source: 'HR' }, { id: 'e3', name: 'gl-post', source: 'AD' },
+    { id: 'e4', name: 'dup', source: 'HR' }, { id: 'e5', name: 'dup', source: 'AD' },
+  ];
+  prd.addIdentity('f1', 'Acme Finance Approver', 'Staff', { dept: 'Finance', lcs: 'active' }, [{ type: 'ENTITLEMENT', name: 'gl-post' }]);
+  prd.addIdentity('f2', 'Fred Finance', 'Staff', { dept: 'Finance', lcs: 'active' });
+  prd.addIdentity('s1', 'Acme Sales User', 'Staff', { dept: 'Sales', lcs: 'active' });
+  prd.addIdentity('s2', 'Sue Sales', 'Staff', { dept: 'Sales', lcs: 'active' });
+  prd.addIdentity('e1', 'Eve Eng', 'Staff', { dept: 'Engineering', lcs: 'active' });
+  prd.addIdentity('l1', 'Leo Leaver', 'Staff', { dept: 'Sales', lcs: 'leaver' });
+
+  sbx.add(item('ACCESS_PROFILE', 'CRM Admins', { source: ref('SOURCE', 'HR'), entitlements: [ref('ENTITLEMENT', 'crm-admin')] }));
+  sbx.add(item('ROLE', 'Sales Access', {
+    enabled: true, membership: { type: 'STANDARD', criteria: { operation: 'OR', children: [dept('Sales'), dept('Finance')] } },
+    accessProfiles: [ref('ACCESS_PROFILE', 'CRM Users'), ref('ACCESS_PROFILE', 'CRM Admins')],
+  }));
+  sbx.add(item('LIFECYCLE_STATE', 'leaver', { technicalName: 'leaver', enabled: true, accountActions: [{ action: 'DELETE', allSources: true }], emailNotificationOption: { notifyManagers: true } }));
+  sbx.add(item('WORKFLOW', 'Leaver Cleanup', {
+    enabled: true,
+    trigger: { type: 'EVENT', attributes: { id: 'idn:identity-attributes-changed', 'filter.$': '$.changes[?(@.attribute == "cloudLifecycleState")]' } },
+    definition: { start: 'disable', steps: {
+      disable: { actionId: 'sp:disable-account', displayName: 'Disable AD account', nextStep: 'mail' },
+      mail: { actionId: 'sp:send-email', displayName: 'Email manager', nextStep: 'end' },
+      end: { type: 'success' },
+    } },
+  }));
+  writeFileSync('select.txt', 'ROLE::Sales Access\nACCESS_PROFILE::CRM Admins\nLIFECYCLE_STATE::leaver\nWORKFLOW::Leaver Cleanup\n');
+  writeFileSync('canaries.txt', 'f1\ns1\ne1\n');
+}
+
+async function plan(run = 'runs/CHG2'): Promise<number> {
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  return cli('plan', '--bundle', 'bundle.json', '--run', run, '--ticket', 'CHG2', '--author', 'test-author', '--canaries', 'canaries.txt');
+}
+
+test('role rules become identity searches; complex rules are refused', () => {
+  assert.equal(criteriaToQuery({ operation: 'OR', children: [dept('Sales'), dept('Finance')] }),
+    '(attributes.department:"Sales" OR attributes.department:"Finance")');
+  assert.equal(criteriaToQuery({ operation: 'AND', children: [dept('Sales'), { operation: 'EQUALS', key: { type: 'ACCOUNT', property: 'x' }, stringValue: 'y' }] }), null);
+  const q = compile('(attributes.department:"Sales" AND NOT attributes.department:"Finance") AND @access(type:ROLE AND name:"R 1")');
+  assert.ok(q({ attributes: { department: 'Sales' }, access: [{ type: 'ROLE', name: 'R 1' }] }));
+  assert.ok(!q({ attributes: { department: 'Sales' }, access: [] }));
+});
+
+test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify accepts predicted access', async () => {
+  const { sbx, prd } = env;
+  scenario(sbx, prd);
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 1, deploy_via: 'confighub' })); // roles and access profiles: SailPoint's import API can't import them
+  assert.equal(await plan(), 0);
+  const p = json('runs/CHG2/plan.json');
+  const a = p.analysis;
+  assert.deepEqual(p.blockers, []);
+  // Only sources the deployment touches or refers to get a connection test.
+  assert.deepEqual(p.sourceCheckScope, ['HR']);
+  assert.ok(p.sourcesBefore.every((x: any) => x.name === 'HR'));
+
+  // Roles: Finance newly matches; Sales holders get the new access profile.
+  const role = a.access.find((r: any) => r.key === 'ROLE::Sales Access');
+  assert.equal(role.gained, 2);
+  assert.equal(role.lost, 0);
+  assert.equal(role.holders, 3); // s1, s2, l1 hold it today
+  assert.deepEqual(role.canaries.gained, ['Acme Finance Approver']);
+  assert.ok(role.canaries.holders.includes('Acme Sales User'));
+  assert.deepEqual(role.accessAdded, ['ACCESS_PROFILE:CRM Admins', 'ENTITLEMENT:crm-admin']);
+  const ap = a.access.find((r: any) => r.key === 'ACCESS_PROFILE::CRM Admins');
+  assert.ok(ap.note.includes('nobody has it'));
+  // A new access profile is counted as nobody, not left blank, and each entitlement names its source.
+  assert.deepEqual([ap.gained, ap.lost, ap.holders], [0, 0, 0]);
+  assert.deepEqual(ap.sources, { 'ENTITLEMENT:crm-admin': 'HR' });
+  assert.deepEqual(role.sources, { 'ENTITLEMENT:crm-admin': 'HR' });
+
+  // SoD: The finance user already posts to the GL and would get CRM admin.
+  assert.deepEqual(a.sod.map((s: any) => [s.policy, s.canaries]), [['CRM admin vs GL posting', ['Acme Finance Approver']]]);
+  assert.ok(a.findings.some((f: any) => f.level === 'high' && /newly violate/.test(f.message)));
+
+  // Workflow: described, switched on, risky step flagged.
+  const wf = a.workflows[0];
+  assert.match(wf.trigger, /attributes change/);
+  assert.deepEqual(wf.steps.filter((s: any) => s.risky).map((s: any) => s.name), ['Disable AD account']);
+  assert.ok(a.findings.some((f: any) => /switched on/.test(f.message)));
+
+  // Lifecycle: what it now does and who is in it.
+  assert.equal(a.lifecycle[0].peopleInState, 1);
+  assert.ok(a.lifecycle[0].changes.includes('Now: Delete accounts on all sources'));
+  assert.ok(a.findings.some((f: any) => /will now delete accounts/.test(f.message)));
+
+  // Coverage: every deployed object listed with what was and wasn't checked.
+  assert.deepEqual(a.coverage.map((c: any) => c.key).sort(), ['ACCESS_PROFILE::CRM Admins', 'LIFECYCLE_STATE::leaver', 'ROLE::Sales Access', 'WORKFLOW::Leaver Cleanup']);
+  assert.ok(a.coverage.find((c: any) => c.key === 'WORKFLOW::Leaver Cleanup').gaps.includes('ISC has no workflow dry run'));
+  assert.match(readFileSync('runs/CHG2/plan.md', 'utf8'), /Who gains or loses access/);
+
+  // Deploy and verify: the predicted access changes on the finance and sales users don't count as surprises.
+  assert.equal(await cli('approve', '--run', 'runs/CHG2', '--approver', 'test-approver'), 0);
+  assert.equal(await cli('apply', '--run', 'runs/CHG2', '--actor', 'test-deployer'), 0);
+  assert.equal(await cli('verify', '--run', 'runs/CHG2', '--actor', 'test-deployer', '--wait', '0'), 0);
+  const v = json('runs/CHG2/verify.json');
+  assert.ok(v.passed, JSON.stringify(v.unexpectedChanges));
+  assert.ok(Object.keys(v.expectedChanges).some((k) => k.startsWith('f1')));
+
+  // Full rollback: changed objects restored, added ones deleted.
+  assert.equal(await cli('rollback', '--run', 'runs/CHG2', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  const r = json('runs/CHG2/rollback.json');
+  assert.deepEqual(r.deleted.sort(), ['ACCESS_PROFILE::CRM Admins', 'WORKFLOW::Leaver Cleanup']);
+  assert.deepEqual(r.manualCleanup, []);
+  assert.deepEqual(prd.deleted, ['WORKFLOW::Leaver Cleanup', 'ACCESS_PROFILE::CRM Admins']); // users before what they use
+  assert.equal(prd.objects['ROLE::Sales Access'].object!.accessProfiles.length, 1);
+  assert.ok(!('ACCESS_PROFILE::CRM Admins' in prd.objects));
+});
+
+test('missing, id-only and ambiguous dependencies', async () => {
+  const { sbx, prd } = env;
+  scenario(sbx, prd);
+  sbx.add(item('ACCESS_PROFILE', 'Broken AP', { source: ref('SOURCE', 'HR'), owner: { type: 'IDENTITY', id: 'only-an-id' }, entitlements: [ref('ENTITLEMENT', 'missing-ent'), ref('ENTITLEMENT', 'dup')] }));
+  sbx.add(item('ROLE', 'Dangling', { owner: ref('IDENTITY', 'Nobody Here'), accessProfiles: [ref('ACCESS_PROFILE', 'Ghost AP')] }));
+  sbx.add(item('SOURCE', 'LDAP', { cluster: ref('CLUSTER', 'Missing VA'), connectorAttributes: { encrypted: 'password', password: 'x' } }));
+  writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+  writeFileSync('select.txt', 'ACCESS_PROFILE::Broken AP\nROLE::Dangling\nSOURCE::LDAP\n');
+  assert.equal(await plan('runs/CHG3'), 1); // blocked
+  const p = json('runs/CHG3/plan.json');
+  const text = p.blockers.join('\n');
+  assert.match(text, /entitlement "missing-ent"/);
+  assert.match(text, /ACCESS_PROFILE "Ghost AP"/);
+  assert.match(text, /identity "Nobody Here"/);
+  assert.match(text, /cluster "Missing VA"/);
+  assert.equal(p.blockers.length, 4);
+  const high = p.analysis.findings.filter((f: any) => f.level === 'high').map((f: any) => f.message).join('\n');
+  assert.match(high, /by id only/);
+  assert.match(high, /2 entitlements in acme are named "dup"/);
+  const src = p.analysis.sources[0];
+  assert.equal(src.connectionBefore, 'not yet created');
+  assert.ok(src.notes.some((n: string) => /secrets aren't deployed/.test(n)));
+  // A plan that needs fixing can't be approved, so it can't be deployed either.
+  assert.equal(await cli('approve', '--run', 'runs/CHG3', '--approver', 'test-approver'), 1);
+  assert.equal(await cli('apply', '--run', 'runs/CHG3', '--actor', 'test-deployer'), 1);
+});
+
+test("Configuration Hub's own draft issues stop the deploy", async () => {
+  const { sbx, prd } = env;
+  scenario(sbx, prd);
+  writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+  assert.equal(await plan(), 0);
+  assert.equal(await cli('approve', '--run', 'runs/CHG2', '--approver', 'test-approver'), 0);
+  prd.draftIssues = ['ROLE Sales Access: owner not found'];
+  assert.equal(await cli('apply', '--run', 'runs/CHG2', '--actor', 'test-deployer'), 1);
+  const audit = readFileSync('runs/CHG2/audit.jsonl', 'utf8');
+  assert.match(audit, /owner not found/);
+  assert.ok(!('ACCESS_PROFILE::CRM Admins' in prd.objects)); // nothing deployed
+});
+
+test('optional checks: auto-picked test identities, tenant-wide SoD, SailPoint SoD prediction, access counts off', async () => {
+  const { sbx, prd } = env;
+  scenario(sbx, prd);
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 1, locked_checks: ['import_preview'], deploy_via: 'confighub' }));
+  writeFileSync('canaries.txt', 'e1\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG3', '--ticket', 'CHG3', '--author', 'test-author', '--canaries', 'canaries.txt',
+    '--checks', 'sod=tenant,test_identities=auto,auto_test_identities_per_group=1,import_preview=false'), 0);
+  const p = json('runs/CHG3/plan.json');
+  // Who chose what is recorded; a locked check can't be changed.
+  assert.equal(p.checks.sod, 'tenant');
+  assert.equal(p.checksChosen.sod, 'author');
+  assert.equal(p.checksChosen.verify_wait_seconds, 'default');
+  assert.equal(p.checksChosen.import_preview, 'locked');
+  assert.equal(p.checks.import_preview, true);
+  assert.deepEqual(p.checksRefused, ['import_preview']);
+  // One person from each affected group, besides the author's own test identity.
+  const reasons = p.autoTestIdentities.map((x: any) => `${x.name}: ${x.reason}`);
+  assert.ok(reasons.includes('Acme Finance Approver: would get role Sales Access'), reasons.join('; '));
+  assert.ok(reasons.some((r: string) => /has role Sales Access/.test(r)));
+  assert.ok(reasons.includes('Leo Leaver: in lifecycle state leaver'));
+  assert.ok(Object.keys(json('runs/CHG3/canaries-before.json')).includes('f1'));
+  // Tenant-wide: the finance user gains CRM admin and already posts to the GL.
+  const sod = p.analysis.sod.find((s: any) => s.policy === 'CRM admin vs GL posting');
+  assert.equal(sod.newlyViolating, 1);
+  // SailPoint's own prediction agrees for the picked test identity.
+  const pr = p.analysis.sodPredictions.find((x: any) => x.identity === 'Acme Finance Approver');
+  assert.deepEqual(pr.policies, ['CRM admin vs GL posting']);
+  assert.match(readFileSync('runs/CHG3/plan.md', 'utf8'), /Checks chosen[\s\S]*sod \| tenant \| author \(test-author\)/);
+  assert.ok(p.risk.level === 'medium' || p.risk.level === 'high');
+
+  // With counting off, the access table keeps test identities but makes no tenant-wide searches.
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG4', '--ticket', 'CHG4', '--author', 'test-author', '--canaries', 'canaries.txt',
+    '--checks', 'access_impact=false'), 0);
+  const role = json('runs/CHG4/plan.json').analysis.access.find((r: any) => r.key === 'ROLE::Sales Access');
+  assert.equal(role.gained, undefined);
+  assert.match(role.note, /switched off/);
+});

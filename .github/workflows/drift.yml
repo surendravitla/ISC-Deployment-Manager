@@ -1,0 +1,47 @@
+# Nightly read-only drift check: sandbox vs production.
+# Secrets (Settings > Secrets and variables > Actions), from PATs / OAuth clients
+# that have ONLY the sp:config:read scope:
+#   ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET   (sandbox)
+#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET   (production)
+name: isc-drift
+on:
+  schedule: [{ cron: "17 6 * * 1-5" }]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  issues: write
+jobs:
+  drift:
+    # The schedule runs only where the repository variable ISC_DRIFT_SCHEDULE is set to on, so a copy of this
+    # repository without tenant secrets doesn't fail every morning. Running it by hand always works.
+    if: github.event_name == 'workflow_dispatch' || vars.ISC_DRIFT_SCHEDULE == 'on'
+    runs-on: ubuntu-latest
+    env:
+      ISC_SRC_TENANT: ${{ secrets.ISC_SRC_TENANT }}
+      ISC_SRC_CLIENT_ID: ${{ secrets.ISC_SRC_CLIENT_ID }}
+      ISC_SRC_CLIENT_SECRET: ${{ secrets.ISC_SRC_CLIENT_SECRET }}
+      ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+      ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
+      ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20", cache: npm }
+      - run: npm ci && npm run build
+      - run: npx iscdm export --prefix ISC_SRC --normalized --out snap/sandbox.json
+      - run: npx iscdm export --prefix ISC_DST --normalized --out snap/production.json
+      - id: diff
+        run: |
+          set +e
+          npx iscdm drift snap/sandbox.json snap/production.json --report drift.md
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drift-report
+          path: |
+            drift.md
+            snap/
+      - name: Open an issue when drift is found
+        if: steps.diff.outputs.code == '2'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh issue create --title "ISC drift $(date +%F)" --body-file drift.md --label drift || gh issue create --title "ISC drift $(date +%F)" --body-file drift.md

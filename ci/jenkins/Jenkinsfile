@@ -1,0 +1,71 @@
+// ISC Deployment Manager for Jenkins (Pipeline). "Build with Parameters", set TICKET.
+//
+// Separation of duties: the approval and deploy steps are `input` steps limited to Jenkins groups
+// (submitter). Jenkins records who answered each one, and iscdm refuses an author approving or an
+// approver deploying.
+// Credentials (Manage Jenkins > Credentials, "Secret text"): isc-src-client-id, isc-src-client-secret,
+// isc-dst-client-id, isc-dst-client-secret. Tenant names are set below.
+// Needs the NodeJS plugin with a "node20" installation, or Node.js 20 on the agent.
+
+pipeline {
+  agent any
+  tools { nodejs 'node20' }
+  parameters {
+    string(name: 'TICKET', description: 'Change ticket, e.g. CHG0012345')
+    string(name: 'TITLE', defaultValue: '', description: 'Short description')
+    string(name: 'SELECTION', defaultValue: 'select.txt', description: 'Objects to deploy (TYPE::name per line)')
+  }
+  environment {
+    ISC_SRC_TENANT = 'acme-sb'
+    ISC_DST_TENANT = 'acme'
+    ISC_SRC_CLIENT_ID = credentials('isc-src-client-id')
+    ISC_SRC_CLIENT_SECRET = credentials('isc-src-client-secret')
+    ISC_DST_CLIENT_ID = credentials('isc-dst-client-id')
+    ISC_DST_CLIENT_SECRET = credentials('isc-dst-client-secret')
+  }
+  stages {
+    stage('Plan') {
+      steps {
+        script {
+          if (!params.TICKET?.trim()) { error('Enter TICKET.') }
+          // The person who started the build is the author.
+          def cause = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause')
+          env.AUTHOR = cause ? cause[0].userId : 'jenkins'
+        }
+        sh 'npm ci && npm run build'
+        sh 'npx iscdm export --prefix ISC_SRC --select "$SELECTION" --out bundle.json'
+        sh 'npx iscdm plan --bundle bundle.json --run "runs/$TICKET" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR" --canaries canaries.txt'
+        archiveArtifacts artifacts: "runs/${params.TICKET}/plan.md", allowEmptyArchive: false
+      }
+    }
+    stage('Approve') {
+      steps {
+        script {
+          def approver = input(message: "Approve ${params.TICKET}? Read plan.md in this build's artifacts first.",
+                               ok: 'Approve', submitter: 'deployment-approvers', submitterParameter: 'APPROVER')
+          withEnv(["APPROVER=${approver}"]) {
+            sh 'npx iscdm approve --run "runs/$TICKET" --approver "$APPROVER" --comment "Approved in Jenkins build $BUILD_NUMBER"'
+          }
+        }
+      }
+    }
+    stage('Deploy and verify') {
+      steps {
+        script {
+          def deployer = input(message: "Deploy ${params.TICKET} to production?", ok: 'Deploy',
+                               submitter: 'deployment-deployers', submitterParameter: 'DEPLOYER')
+          withEnv(["DEPLOYER=${deployer}"]) {
+            sh 'npx iscdm apply --run "runs/$TICKET" --actor "$DEPLOYER"'
+            sh 'npx iscdm verify --run "runs/$TICKET" --actor "$DEPLOYER"'
+          }
+        }
+      }
+    }
+  }
+  post {
+    always {
+      sh 'npx iscdm report --run "runs/$TICKET" || true'
+      archiveArtifacts artifacts: 'runs/**', allowEmptyArchive: true
+    }
+  }
+}

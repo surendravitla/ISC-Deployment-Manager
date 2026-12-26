@@ -1,0 +1,1672 @@
+/** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
+import { IscClient, IscError, isStillRunning, sleep } from './client';
+import * as hub from './confighub';
+import * as rl from './ratelimit';
+import { Change, compare } from './drift';
+import { Analysis, PickedIdentity, accessLabel, analyze, emptyAnalysis, pickTestIdentities } from './analysis';
+import type { Dependency } from './dependencies';
+import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
+import { CleanupResult, deleteAdded } from './cleanup';
+import { callNamed } from './endpoints';
+import { Impact, preview } from './impact';
+import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
+import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects } from './objectapi';
+import { basename, dirname } from 'node:path';
+import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, checkApply, checkConfigHubApproval, policyChecks } from './policy';
+import { Run, canonicalHash, now } from './run';
+import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
+import { featureOn } from './extras';
+import { EXTRA_TYPES } from './extratypes';
+import { applyTenantValues } from './tenantvalues';
+import { OwnerChoice, applyOwners } from './owners';
+import { SecretLost, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
+import { secretPaths } from './secrets';
+import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
+import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize } from './spconfig';
+import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
+import { Caution, httpSteps, planChecks } from './planchecks';
+import { classify as classifyAnswer } from './platform';
+import { DeprecationNotes, deprecationLines, deprecationNotes } from './deprecations';
+
+export interface FieldChange {
+  path: string;
+  target: unknown;
+  bundle: unknown;
+}
+
+export interface Plan {
+  runId: string;
+  /** Set on the earlier plan while the deployment is planned again; `failed` when the new plan didn't finish. */
+  replanning?: { at: string; by: string; failed?: string };
+  created: string;
+  ticket: string;
+  title: string;
+  author: string;
+  target: string;
+  bundleHash: string;
+  objectCount: number;
+  adds: string[];
+  modifies: Record<string, FieldChange[]>;
+  notInBundle: number;
+  warnings: string[];
+  /** Problems that stop the deploy whatever the policy says (missing dependencies). */
+  blockers: string[];
+  impact: Impact;
+  sourcesBefore: SourceCheck[];
+  /** SailPoint's own preview of the import, run at planning time (changes nothing). */
+  importCheck?: { jobId: string; status: string; errors: string[]; warnings: string[] };
+  /** Sources whose connections are tested before and after: a list of names, 'all' or 'none'. */
+  sourceCheckScope?: string[] | 'all' | 'none';
+  analysis: Analysis;
+  /** The checks this deployment ran, and who chose each one (admin default, author, or locked by the admin). */
+  checks?: Checks;
+  checksChosen?: Record<keyof Checks, ChoiceSource>;
+  checksChosenBy?: string;
+  /** Changes the author asked for that the admin has locked (ignored). */
+  checksRefused?: string[];
+  /** Stage of the deployment path this plan deploys to. */
+  stage?: string;
+  /** The earlier-stage deployment this one continues, whose verified bundle it reuses. */
+  previousRun?: string;
+  /** Hash of the bundle before environment-specific values were replaced (the same in every stage). */
+  sourceBundleHash?: string;
+  substitutions?: AppliedSubstitution[];
+  /** Owners chosen in the target in place of sandbox owners it does not have. */
+  ownerChoices?: OwnerChoice[];
+  /** The objects chosen for this deployment, before any were left out (for planning again). */
+  requested?: string[];
+  autoTestIdentities?: PickedIdentity[];
+  /** Test identities as the author typed them (ids or names), for fixing and planning again. */
+  requestedTestIdentities?: string[];
+  risk?: Risk;
+  approvalRequirements?: ApprovalRequirement[];
+  estimateSeconds?: number;
+  /** Objects added because the chosen ones need them. */
+  includedDependencies?: Dependency[];
+  /** Whether the sign-ins could see all of each tenant (user level, scopes, and counts from two sources). */
+  visibility?: VisibilityCheck[];
+  /** Things approvers acknowledge by approving (HTTP actions, owners, secrets the export leaves out, size). */
+  cautions?: Caution[];
+  /** Things SailPoint is retiring that this deployment or the app's own calls use. Information only. */
+  deprecations?: DeprecationNotes;
+  /** Routes, secrets, deploy order, connector files, tenant settings and deletes (see coverage.ts). */
+  coverage?: Coverage;
+  /** Objects left out because Settings says never to deploy them to this tenant. */
+  neverDeployed?: string[];
+}
+
+export function bundleWarnings(bundle: ExportDoc): string[] {
+  const warnings: string[] = [];
+  for (const item of bundle.objects) {
+    const key = keyOf(item);
+    const obj = item.object ?? {};
+    const type = key.split('::')[0];
+    if (type === 'SOURCE') {
+      const blob = `${obj.type ?? ''} ${obj.connector ?? ''} ${obj.connectorName ?? ''}`.toLowerCase();
+      if (blob.includes('non-employee') || blob.replace(/\s/g, '').includes('nonemployee')) {
+        warnings.push(`${key}: Non-Employee source. Config Hub would create a standard source - remove it from the bundle and set it up by hand.`);
+      }
+    }
+    if (type === 'RULE' && !(obj.jwsSignature || item.jwsSignature)) {
+      warnings.push(`${key}: cloud rule without a SailPoint signature - it needs rule review first.`);
+    }
+  }
+  return warnings;
+}
+
+export interface PlanOptions {
+  ticket: string;
+  author: string;
+  title?: string;
+  canaryIds: string[];
+  checkSourceHealth?: boolean;
+  /** Which source connections to test: those the deployment touches or refers to (default), all, or none. */
+  sourceChecks?: 'related' | 'all' | 'none';
+  /** Dependency, access, SoD, workflow, lifecycle and source analysis (default on). */
+  analyze?: boolean;
+  /** Called with a short description of each stage, for progress display. */
+  progress?: (step: string) => void;
+  /** Ask SailPoint to preview the import (changes nothing) and report its reference problems (default on). */
+  importPreview?: boolean;
+  /** The deploy route the policy will use; the import preview runs for spconfig and auto. */
+  deployVia?: 'auto' | 'spconfig' | 'confighub';
+  /** Sandbox client, to name governance groups that approval steps reference by id (auto route). */
+  source?: IscClient | null;
+  /** The checks to run (resolved from policy defaults and the author's choices). Overrides the flags above. */
+  checks?: Checks;
+  checksChosen?: Record<keyof Checks, ChoiceSource>;
+  checksRefused?: string[];
+  /** Policy, for the risk score's approval rules. */
+  policy?: Policy;
+  /** Owners chosen in the target for sandbox owners it doesn't have (this deployment's and remembered ones). */
+  owners?: OwnerChoice[];
+  /** The app's data folder (attachments, Secret safety check results). */
+  dataDir?: string;
+  stage?: string;
+  /** Environment-specific values to replace for this stage. */
+  substitutions?: Substitution[];
+  /** The earlier-stage deployment this continues, and whether it may be continued. */
+  previous?: { runId: string; sourceBundleHash: string; problem: string | null };
+  includedDependencies?: Dependency[];
+  /** Count of each type in the full export of the sandbox the bundle was chosen from (null: not read this time). */
+  sourceCounts?: Record<string, number> | null;
+  /** Names of each type in that export, to compare with SailPoint's lists when the counts differ. */
+  sourceNames?: Record<string, string[]> | null;
+}
+
+/** Rough plan time in seconds, so authors can see what each check costs. */
+export function estimateSeconds(c: Checks, objects: number, testIdentities: number, relatedSources = 2): number {
+  let t = 25 + objects * 0.2;
+  const sources = c.source_checks === 'none' ? 0 : c.source_checks === 'all' ? 80 : relatedSources;
+  t += Math.ceil(sources / 6) * (c.source_check_depth === 'deep' ? 12 : 5);
+  if (c.import_preview) t += 20;
+  if (c.access_impact) t += Math.min(objects, 50) * 1.5;
+  if (c.sod === 'tenant') t += 15;
+  const ids = testIdentities + (c.test_identities === 'auto' ? c.auto_test_identities_per_group * 3 : 0);
+  t += ids * 0.5;
+  return Math.round(t);
+}
+
+/** Rough deploy-and-verify time in seconds. */
+export function estimateDeploySeconds(c: Checks, objects: number): number {
+  return Math.round(30 + objects * 0.3 + c.verify_wait_seconds + (c.config_check_after_deploy ? 30 : 0) + (c.source_checks === 'none' ? 0 : 10));
+}
+
+/** Names of sources a set of deployed objects are, or point to (owner sources, authoritative sources...). */
+export function relatedSources(bundle: ExportDoc, keys: Iterable<string>): string[] {
+  const want = new Set(keys);
+  const out = new Set<string>();
+  const walk = (n: any): void => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!n || typeof n !== 'object') return;
+    if (n.type === 'SOURCE' && typeof n.name === 'string') out.add(n.name);
+    if (typeof n.sourceName === 'string') out.add(n.sourceName);
+    for (const v of Object.values(n)) walk(v);
+  };
+  for (const it of bundle.objects) {
+    const k = keyOf(it);
+    if (!want.has(k)) continue;
+    if (k.startsWith('SOURCE::')) out.add(k.slice(8));
+    walk(it.object ?? {});
+  }
+  return [...out].sort();
+}
+
+/** Stand-in owners are deployed, but someone has to put the real owner in afterwards. */
+function standInCautions(used: OwnerChoice[], tenant: string): { id: string; key: string; text: string }[] {
+  return used.filter((c) => c.standIn).map((c) => ({ id: `owner-stand-in:${c.from}`, key: '',
+    text: `${c.to} is a stand-in owner in ${tenant} for "${c.from}". Change the owner to the right person after the deploy.` }));
+}
+
+/** A copy with each sandbox source id replaced by the id the source of that name has in the target. */
+export function withSourceIdsOf(it: SpItem, targetIds: Record<string, string>): SpItem {
+  const ids = new Map<string, string>();
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!n || typeof n !== 'object') return;
+    const r = n as { type?: unknown; id?: unknown; name?: unknown };
+    if (r.type === 'SOURCE' && typeof r.id === 'string' && typeof r.name === 'string') {
+      const to = targetIds[r.name];
+      if (to && to !== r.id) ids.set(r.id, to);
+    }
+    Object.values(n).forEach(walk);
+  };
+  walk(it.object);
+  if (!ids.size) return it;
+  let text = JSON.stringify(it.object);
+  for (const [from, to] of ids) text = text.split(from).join(to);
+  return { ...it, object: JSON.parse(text) };
+}
+
+export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient, o: PlanOptions): Promise<Plan> {
+  const say = o.progress ?? (() => undefined);
+  if (o.policy) configureExtras(o.policy);
+  const asked: Checks = o.checks ?? {
+    ...DEFAULT_CHECKS,
+    source_checks: o.checkSourceHealth === false ? 'none' : (o.sourceChecks ?? 'related'),
+    import_preview: o.importPreview !== false,
+    access_impact: true,
+  };
+  // Read-only mode: the two checks that need rights to change the target are left out, and the plan says so.
+  const readOnly = !!o.policy?.read_only;
+  const checks: Checks = readOnly ? { ...asked, source_checks: 'none', import_preview: false } : asked;
+  run.save('bundle-source.json', sourceBundle);
+  const tenantNames = [o.stage ?? '', target.tenantName].filter(Boolean);
+  const nd = o.policy ? neverDeployFilter(sourceBundle, o.policy.extras, tenantNames) : { bundle: sourceBundle, left: [] as string[] };
+  const sub0 = substitute(nd.bundle, o.substitutions ?? []);
+  const tv = o.policy && featureOn(o.policy.extras, 'tenant_values') && o.policy.extras.tenant_values.length
+    ? applyTenantValues(sub0.bundle, o.policy.extras.tenant_values, tenantNames) : { bundle: sub0.bundle, applied: [], missing: [] as string[] };
+  const ow = applyOwners(tv.bundle, o.owners ?? []);
+  const sub = { bundle: ow.bundle, applied: [...sub0.applied, ...tv.applied, ...ow.applied] };
+  const bundle = sub.bundle;
+  if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'} never deployed to ${tenantNames[0]}`);
+  if (sub.applied.length) say(`Replaced ${sub.applied.length} environment-specific value${sub.applied.length === 1 ? '' : 's'} for ${o.stage ?? target.tenantName}`);
+  run.save('bundle.json', bundle);
+  say(`Reading the current configuration of ${target.tenantName}`);
+  // A planned delete names the type it deletes (DELETE::TRANSFORM::name): that type is read from the target.
+  const typeOf = (k: string) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0]);
+  const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
+  const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`);
+  run.save('target-before.json', targetExport);
+
+  say('Checking that the sign-ins can see all of each tenant');
+  const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
+  const visibility: VisibilityCheck[] = [];
+  if (o.source) visibility.push(await checkVisibility(o.source, 'source', bundleTypes, o.sourceCounts ?? null, { names: o.sourceNames ?? undefined }));
+  // Counts cover every type read from the target; scopes only the types this deployment changes.
+  visibility.push(await checkVisibility(target, 'target', types, countByType(targetExport, types), { names: namesByType(targetExport, types), scopeTypes: bundleTypes, readOnly }));
+  say('Checking workflows and owners');
+  const pc = await planChecks(target, bundle);
+
+  // A service desk integration names its sources by id inside its settings: compared with the target's ids.
+  const targetSourceIds = idByName(targetExport, 'SOURCE');
+  const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
+  const res = compare(normalize(compared), normalize(targetExport));
+  const modifies: Record<string, FieldChange[]> = {};
+  for (const [k, changes] of Object.entries(res.changed)) {
+    modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
+  }
+  const touched = new Set([...res.onlyLeft, ...Object.keys(modifies)]);
+  let autoPicked: PickedIdentity[] = [];
+  if (checks.test_identities === 'auto' && o.analyze !== false) {
+    say('Picking test identities from each affected group');
+    autoPicked = (await pickTestIdentities(target, bundle, targetExport, touched, checks.auto_test_identities_per_group))
+      .filter((x) => !o.canaryIds.includes(x.id));
+  }
+  // Test identities can be typed as ids or as names: names are looked up; any not found exactly once blocks the plan.
+  const named = await resolveIdentities(target, o.canaryIds);
+  const canaryIds = [...named.ids, ...autoPicked.map((x) => x.id).filter((id) => !named.ids.includes(id))];
+  if (canaryIds.length) say(`Reading ${canaryIds.length} test identities`);
+  const canaries: Snapshot = canaryIds.length ? await snapshotIdentities(target, canaryIds) : {};
+  run.save('canaries-before.json', canaries);
+  const impact = Object.keys(canaries).length
+    ? await preview(target, bundle, targetExport, touched, canaries)
+    : { profiles: {}, expected: {} };
+  const scope = checks.source_checks;
+  const deep = checks.source_check_depth === 'deep';
+  const related = relatedSources(bundle, touched);
+  if (scope === 'all') say('Testing every source connection');
+  else if (scope === 'related' && related.length) say(`Testing ${related.length === 1 ? 'the connection of 1 related source' : `connections of ${related.length} related sources`}`);
+  const sourcesBefore = scope === 'none' ? [] : await checkSources(target, scope === 'all' ? undefined : related, 6, deep);
+  let importCheck: Plan['importCheck'];
+  const via = o.deployVia ?? 'auto';
+  say('Working out routes, secrets and the deploy order');
+  const cv = o.policy ? await planCoverage({
+    run, bundle, targetExport, target, source: o.source ?? null, policy: o.policy, dataDir: o.dataDir ?? dataDirOfRun(run),
+    names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
+  }) : null;
+  const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
+  const routeBlockers: string[] = [...(cv?.blockers ?? []), ...tv.missing];
+  if (via === 'auto') {
+    const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
+      && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
+    for (const k of other) routeBlockers.push(`${k}: neither SailPoint's import API nor a per-object route covers ${k.split('::')[0].toLowerCase().replace(/_/g, ' ')} objects yet. Deploy it with "deploy_via": "confighub".`);
+    // The built-in object route checks its own types; the types this app writes with its own rules are checked by the coverage plan.
+    const objs = bundle.objects.filter((it) => OBJECT_ROUTE_ORDER.includes(keyOf(it).split('::')[0]));
+    if (objs.length) {
+      say(`Checking that ${objs.length} object${objs.length === 1 ? '' : 's'} can be written through SailPoint's APIs (references found in ${target.tenantName})`);
+      for (const p of await preflightObjects(target, objs, targetExport, o.source ?? null, bundle.objects.map(keyOf))) routeBlockers.push(`Deploy check: ${p}`);
+    }
+  }
+  const importable: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !PSEUDO_TYPES.has(keyOf(it).split('::')[0]) && routeOf(keyOf(it)) !== 'object'
+    && (via !== 'auto' || SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]))) };
+  if (checks.import_preview && via !== 'confighub' && importable.objects.length) {
+    say(`Asking ${target.tenantName} to check the import (preview, changes nothing)`);
+    try {
+      const pv = await importConfig(target, importable, { preview: true, name: `iscdm-preview-${run.id}` });
+      const errors = pv.errors.map((m) => `${m.type}: ${m.text}`);
+      const warnings = pv.warnings.map((m) => `${m.type}: ${m.text}`);
+      const would = new Set(pv.wouldImport.map((k) => k.toLowerCase()));
+      let unconfirmed = false;
+      for (const k of importable.objects.map(keyOf)) {
+        const [type, ...rest] = k.split('::');
+        const name = rest.join('::');
+        if (!SPCONFIG_IMPORTABLE.has(type)) {
+          errors.push(`${k}: SailPoint's import API can't import ${type.toLowerCase().replace(/_/g, ' ')} objects (only ${[...SPCONFIG_IMPORTABLE].map((t) => t.toLowerCase().replace(/_/g, ' ')).join(', ')}). Deploy it with "deploy_via": "confighub".`);
+          continue;
+        }
+        if (pv.errors.some((m) => m.text.includes(name)) || would.has(k.toLowerCase())) continue;
+        // Importable, but the preview didn't name it: usually an update (the preview lists new objects only),
+        // or another error in the preview stops it (shown above).
+        if (res.onlyLeft.includes(k)) unconfirmed = true;
+      }
+      if (unconfirmed && pv.status === 'COMPLETE') warnings.push("SailPoint's preview didn't name every object it would import, so coverage couldn't be fully confirmed.");
+      importCheck = { jobId: pv.jobId, status: pv.status, errors, warnings };
+    } catch (e) {
+      importCheck = { jobId: '', status: 'UNAVAILABLE', errors: [], warnings: [`The import preview could not run: ${(e as Error).message.slice(0, 300)}`] };
+    }
+  }
+  if (o.analyze !== false) say('Working out the impact (dependencies, access, SoD, workflows, lifecycle)');
+  const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
+    bundle, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
+    previewedProfiles: Object.keys(impact.profiles),
+    options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 60 },
+  });
+  for (const [id, acc] of Object.entries(analysis.expectedAccess)) impact.expected[id] = { ...(impact.expected[id] ?? {}), [ACCESS_KEY]: acc };
+
+  let deprecations: DeprecationNotes | undefined;
+  if (o.policy && featureOn(o.policy.extras, 'deprecation_notes')) {
+    say('Looking for anything SailPoint is retiring');
+    // Never a reason for a plan to fail.
+    deprecations = await deprecationNotes(target, bundle, { dataDir: dataDirOfRun(run), source: o.source?.tenantName ?? null })
+      .catch((e) => ({ items: [], notChecked: [`Deprecation notes could not be worked out: ${(e as Error).message.slice(0, 200)}`] }));
+  }
+  const keys = [...touched];
+  const risk = riskOf(keys, analysis);
+  if (cv?.highRisk.length) {
+    risk.level = 'high';
+    risk.reasons.push(...cv.highRisk.map((r) => r.replace(/\.$/, '')));
+  }
+  const stage = o.stage ?? 'target';
+  const stageBlockers: string[] = [];
+  const sourceBundleHash = canonicalHash(sourceBundle);
+  if (o.previous) {
+    if (o.previous.problem) stageBlockers.push(`Deployment path: ${o.previous.problem}`);
+    else if (o.previous.sourceBundleHash !== sourceBundleHash) stageBlockers.push(`Deployment path: this bundle isn't the one verified in ${o.previous.runId}.`);
+  }
+  const p: Plan = {
+    runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author,
+    target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
+    adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
+    warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule')), ...(cv?.notes ?? [])],
+    blockers: [
+      ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
+      ...(importCheck?.errors ?? []).map((m) => `SailPoint import check: ${m}`),
+      ...stageBlockers,
+      ...routeBlockers,
+      ...visibility.flatMap((v) => v.problems.map((m) => `Visibility: ${m}`)),
+      ...pc.blockers,
+      ...named.problems,
+    ],
+    visibility,
+    cautions: [...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions, ...standInCautions(ow.used, target.tenantName), ...(cv?.cautions ?? []), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))],
+    importCheck,
+    ...(deprecations ? { deprecations } : {}),
+    impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,
+    checks, checksChosen: o.checksChosen, checksChosenBy: o.author, checksRefused: o.checksRefused ?? [],
+    stage, previousRun: o.previous?.runId, sourceBundleHash,
+    substitutions: sub.applied, ownerChoices: ow.used, requested: sourceBundle.objects.map(keyOf).filter((k) => !/^(DELETE|CONNECTOR_FILE|CUSTOM_CONNECTOR)::/.test(k)), autoTestIdentities: autoPicked, requestedTestIdentities: o.canaryIds, risk, includedDependencies: o.includedDependencies ?? [],
+    approvalRequirements: o.policy ? [
+      ...approvalRequirements(o.policy, keys, risk, analysis, stage),
+      ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
+        ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
+    ] : undefined,
+    coverage: cv?.coverage, neverDeployed: nd.left,
+    estimateSeconds: estimateSeconds(checks, bundle.objects.length, o.canaryIds.length, related.length),
+  };
+  run.save('plan.json', p);
+  run.save('plan.md', planMarkdown(p));
+  run.audit('planned', o.author, {
+    ticket: o.ticket, bundleHash: p.bundleHash, adds: p.adds.length, modifies: Object.keys(modifies).length,
+    stage, risk: risk.level, checks, checksChosen: o.checksChosen ?? null, substitutions: sub.applied.length,
+  });
+  return p;
+}
+
+/** Key under impact.expected[id] holding predicted access changes ("gained:ROLE:Sales"). */
+export const ACCESS_KEY = '__access';
+
+const show = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) : JSON.stringify(v ?? null));
+
+export function planMarkdown(p: Plan): string {
+  const L = [`# Deployment plan ${p.runId} → ${p.target}`, '',
+    `Ticket **${p.ticket || '-'}** · author **${p.author}** · bundle \`${p.bundleHash.slice(0, 12)}\``, '',
+    `**Adds:** ${p.adds.length} · **Modifies:** ${Object.keys(p.modifies).length} · **Left untouched in target:** ${p.notInBundle}`, ''];
+  if (p.stage && p.stage !== 'target') L.push(`Stage **${p.stage}**${p.previousRun ? ` · continues ${p.previousRun}` : ''}`, '');
+  if (p.risk) L.push(`Risk **${p.risk.level}** (score ${p.risk.score})${p.risk.reasons.length ? `: ${p.risk.reasons.join('; ')}` : ''}`, '');
+  if (p.approvalRequirements?.length) {
+    L.push('## Approvals needed', '', ...p.approvalRequirements.map((r) => `- ${r.name}: ${r.count} from ${[...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ') || 'any approver'}`), '');
+  }
+  if (p.checks) {
+    L.push('## Checks chosen', '', '| Check | Setting | Chosen by |', '|---|---|---|');
+    for (const [k, v] of Object.entries(p.checks)) {
+      const by = p.checksChosen?.[k as keyof Checks] ?? 'default';
+      L.push(`| ${k} | ${v} | ${by === 'author' ? `author (${p.checksChosenBy})` : by === 'locked' ? 'admin (locked)' : 'admin default'} |`);
+    }
+    if (p.checksRefused?.length) L.push('', `Locked by the admin, so the author's change was ignored: ${p.checksRefused.join(', ')}.`);
+    L.push('');
+  }
+  if (p.substitutions?.length) {
+    L.push('## Environment-specific values replaced', '', ...p.substitutions.map((x) => `- \`${x.key}\` ${x.path}: ${show(x.from)} → ${show(x.to)}`), '');
+  }
+  if (p.includedDependencies?.length) {
+    L.push('## Added because the chosen objects need them', '', ...p.includedDependencies.map((d) => `- \`${d.key}\` (${d.reason === 'missing' ? 'not in the target' : 'differs in the target'}), needed by ${d.neededBy.map((n) => `\`${n.key}\``).join(', ')}`), '');
+  }
+  if (p.autoTestIdentities?.length) L.push('## Test identities picked automatically', '', ...p.autoTestIdentities.map((x) => `- ${x.name}: ${x.reason}`), '');
+  if (p.importCheck) L.push(`SailPoint import check (preview, nothing changed): **${p.importCheck.status}**, ${p.importCheck.errors.length} errors, ${p.importCheck.warnings.length} warnings.`, '');
+  if (p.deprecations && (p.deprecations.items.length || p.deprecations.notChecked.length)) {
+    L.push('## Deprecation notes (information only)', '', ...deprecationLines(p.deprecations), '');
+  }
+  if (p.visibility?.length) {
+    L.push('## What the sign-ins can see', '');
+    for (const v of p.visibility) {
+      L.push(`- ${v.tenant} (${v.side}): user level ${v.level?.join(', ') ?? 'not given'}${v.counts.length ? `; counts ${v.counts.map((c) => `${c.type.toLowerCase()} ${c.exported}${c.second === null ? '' : c.agrees ? ' (agrees)' : ` vs ${c.second}`}`).join(', ')}` : ''}`);
+      for (const w of v.warnings) L.push(`  - Warning: ${w}`);
+      for (const n of v.notes) L.push(`  - Not checked: ${n}`);
+    }
+    L.push('');
+  }
+  for (const sec of coverageSections(p.coverage)) L.push(`## ${sec.title}`, '', ...sec.lines.map((l) => (/^\d+\. /.test(l) ? l : `- ${l}`)), '');
+  if (p.cautions?.length) L.push('## Approvers acknowledge these by approving', '', ...p.cautions.map((c) => `- ${c.text}`), '');
+  if (p.blockers?.length) L.push('## ⛔ Blockers', '', ...p.blockers.map((w) => `- ${w}`), '');
+  if (p.warnings.length) L.push('## ⚠️ Warnings', '', ...p.warnings.map((w) => `- ${w}`), '');
+  const high = (p.analysis?.findings ?? []).filter((f) => f.level === 'high');
+  if (high.length) L.push('## Review before approving', '', ...high.map((f) => `- \`${f.key}\`: ${f.message}`), '');
+  const realAdds = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]));
+  if (realAdds.length) L.push('## Adds', '', ...realAdds.map((k) => `- \`${k}\``), '');
+  const mods = Object.entries(p.modifies);
+  if (mods.length) {
+    L.push('## Modifies', '');
+    for (const [k, ch] of mods) {
+      L.push(`- \`${k}\`: ${ch.slice(0, 8).map((c) => `\`${c.path}\``).join(', ')}${ch.length > 8 ? ` +${ch.length - 8} more` : ''}`);
+    }
+    L.push('');
+  }
+  const profiles = Object.entries(p.impact.profiles);
+  if (profiles.length) {
+    L.push('## Identity impact (preview on test identities)', '');
+    for (const [name, e] of profiles) {
+      L.push(`**${name}** - ${Object.keys(e.identities).length} of ${e.canariesInProfile} test identities change`);
+      for (const [id, info] of Object.entries(e.identities)) {
+        L.push(`- ${info.name ?? id}: ${Object.entries(info.changes).map(([a, v]) => `${a}: ${show(v.from)} → ${show(v.to)}`).join('; ')}`);
+      }
+      L.push(...e.notPreviewable.map((x) => `- not previewable: ${x}`), '');
+    }
+  }
+  const a = p.analysis;
+  if (a?.access.length) {
+    L.push('## Who gains or loses access', '');
+    for (const r of a.access) {
+      const parts: string[] = [];
+      if (r.gained !== undefined) parts.push(`${r.gained} gain`);
+      if (r.lost !== undefined) parts.push(`${r.lost} lose`);
+      if (r.holders !== undefined) parts.push(`${r.holders} have it now`);
+      L.push(`- \`${r.key}\` (${r.change}): ${parts.join(', ') || (r.note ?? 'no change in who has it')}`);
+      if (r.accessAdded.length) L.push(`  - adds: ${r.accessAdded.map((x) => accessLabel(x, r.sources)).join(', ')}`);
+      if (r.accessRemoved.length) L.push(`  - removes: ${r.accessRemoved.map((x) => accessLabel(x, r.sources)).join(', ')}`);
+      if (r.sample.gained.length) L.push(`  - e.g. ${r.sample.gained.join(', ')}`);
+      if (r.canaries.gained.length || r.canaries.lost.length) L.push(`  - test identities: gain ${r.canaries.gained.join(', ') || 'none'}; lose ${r.canaries.lost.join(', ') || 'none'}`);
+      if (r.note && parts.length) L.push(`  - ${r.note}`);
+    }
+    L.push('');
+  }
+  if (a?.sod.length) {
+    L.push('## Separation of duties', '');
+    for (const r of a.sod) L.push(`- ${r.policy} (${r.change}): ${r.newlyViolating !== undefined ? `${r.estimated ? 'about ' : ''}${r.newlyViolating} newly violating in ${p.target}; ` : ''}test identities: ${r.canaries.join(', ') || 'none'}`);
+    L.push('');
+  }
+  if (a?.sodPredictions?.length) {
+    L.push("## SailPoint's SoD prediction for test identities", '');
+    for (const r of a.sodPredictions) L.push(`- ${r.identity}: ${r.policies.length ? `would violate ${r.policies.join(', ')}` : 'no violations predicted'}${r.skipped.length ? ` (not predicted: ${r.skipped.join(', ')})` : ''}`);
+    L.push('');
+  }
+  if (a?.workflows.length) {
+    L.push('## Workflows', '');
+    for (const w of a.workflows) {
+      L.push(`- \`${w.key}\` (${w.change}, ${w.enabledAfter ? 'on' : 'off'}): ${w.trigger}`);
+      for (const st of w.steps) L.push(`  - ${st.risky ? '⚠️ ' : ''}${st.name}: ${st.action}`);
+    }
+    L.push('');
+  }
+  if (a?.lifecycle.length) {
+    L.push('## Lifecycle states', '');
+    for (const r of a.lifecycle) L.push(`- ${r.state} (${r.change}, ${r.peopleInState ?? '?'} people in it): ${r.changes.join('; ') || 'no change in what it does'}`);
+    L.push('');
+  }
+  if (a?.sources.length) {
+    L.push('## Sources', '');
+    for (const r of a.sources) {
+      L.push(`- \`${r.key}\` (${r.change}, connection before: ${r.connectionBefore}): ${r.areas.join(', ') || 'new source'}`);
+      for (const n of r.notes) L.push(`  - ${n}`);
+    }
+    L.push('');
+  }
+  if (a?.coverage.length) {
+    L.push('## What was checked', '', '| Object | Checked | Not checked |', '|---|---|---|');
+    for (const c of a.coverage) L.push(`| \`${c.key}\` | ${c.checks.join('; ')} | ${c.gaps.join('; ') || '-'} |`);
+    L.push('');
+  }
+  const bad = p.sourcesBefore.filter((s) => !s.ok);
+  if (bad.length) L.push('## Sources already failing before deploy', '', ...bad.map((s) => `- ${s.name}: ${s.detail}`), '');
+  return `${L.join('\n')}\n`;
+}
+
+export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = []): Approval {
+  const p = run.load<Plan>('plan.json');
+  if (decision === 'approve' && p.blockers?.length) {
+    throw new IscError(`This plan needs fixing before anyone can approve it:\n  - ${p.blockers.join('\n  - ')}`);
+  }
+  if (decision === 'approve' && run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
+  const approvals = run.load<Approval[]>('approvals.json', []);
+  const acknowledged = decision === 'approve' ? (p.cautions ?? []).map((c) => c.id) : [];
+  const rec: Approval = { approver, decision, comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
+  approvals.push(rec);
+  run.save('approvals.json', approvals);
+  run.audit(decision, approver, { comment });
+  return rec;
+}
+
+export interface DeployRecord {
+  at: string;
+  actor: string;
+  /** auto: SP-Config import + per-object APIs. spconfig: SP-Config import. confighub: Configuration Hub draft and deploy. */
+  method?: 'auto' | 'spconfig' | 'confighub';
+  /** Objects written through their own APIs (auto route). */
+  objects?: ObjectChange[];
+  /** Objects the target refused for a reason outside them (a switched-off feature), and what needed them. */
+  heldBack?: HeldBack[];
+  draftId?: string;
+  /** The job that applied the change: the Configuration Hub deploy, or the SP-Config import. */
+  deploy: hub.Job;
+  /** SP-Config only: SailPoint's own backup of the target, made just before the import. */
+  backupJobId?: string;
+  imported?: string[];
+  warnings?: string[];
+  /** The Configuration Hub backup asked for after the deploy (backup_after_deploy). */
+  confighubBackup?: { name: string; status: 'COMPLETE' | 'REQUESTED' | 'FAILED'; id?: string; message?: string };
+  /** The record of this deploy in Configuration Hub's Uploads (record_in_confighub). */
+  confighubRecord?: { name: string; status: 'COMPLETE' | 'FAILED' | 'SKIPPED'; id?: string; message?: string; until?: string; removedOlder?: string[] };
+}
+
+/**
+ * The SailPoint job a step started, saved as soon as it starts. If the app stops following it (slower than the hard
+ * limit, or the app was closed), the next attempt of the same step follows that job instead of starting another.
+ */
+interface SailPointJob { step: string; jobId: string; startedAt: string }
+function sailpointJob(run: Run, step: string, say?: (s: string) => void) {
+  const saved = run.load<SailPointJob | null>('sailpoint-job.json', null);
+  const followJobId = saved?.step === step ? saved.jobId : undefined;
+  if (followJobId) say?.(`Following SailPoint job ${followJobId}, started by an earlier attempt`);
+  return {
+    followJobId,
+    say,
+    onStarted: (jobId: string) => run.save('sailpoint-job.json', { step, jobId, startedAt: now() } satisfies SailPointJob),
+    /** The job finished (well or not), or following it failed for another reason: the next attempt starts afresh. */
+    done: () => { if (run.has('sailpoint-job.json')) run.save('sailpoint-job.json', null); },
+  };
+}
+async function following<T>(job: ReturnType<typeof sailpointJob>, run: Run, actor: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    const out = await fn();
+    job.done();
+    return out;
+  } catch (e) {
+    if (isStillRunning(e)) {
+      run.audit('still-running', actor, { step: run.load<SailPointJob | null>('sailpoint-job.json', null)?.step ?? null, jobId: e.jobId, startedAt: e.startedAt.toISOString() });
+    } else {
+      job.done();
+    }
+    throw e;
+  }
+}
+
+/**
+ * An SP-Config import that ended FAILED, or COMPLETE with errors, may have imported part of the bundle. Anything
+ * it may have changed is recorded as a part-way deploy, so the page offers rollback instead of another deploy.
+ */
+/** Most extra import jobs one failed import may start to find the objects SailPoint refuses. */
+const MAX_PART_IMPORTS = 16;
+
+/**
+ * SailPoint fails a whole import job (or a whole type in it) when it refuses one object, without saying which.
+ * This finds out what did land, imports the rest again in halves until the refused objects stand alone, and
+ * returns them to be held back with SailPoint's reason. Everything else is imported.
+ */
+async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[], first: ImportOutcome, name: string,
+  say: (s: string) => void): Promise<{ imported: string[]; held: HeldBack[]; jobs: number; backupJobIds: string[] }> {
+  const types = [...new Set(file.map((it) => keyOf(it).split('::')[0]))];
+  const before = new Set(first.imported.map((k) => k.toLowerCase()));
+  // What the failed job did write: read the target instead of trusting a failed job's report.
+  const after = await exportConfig(target, types, `${name} check`);
+  const there = new Map(after.objects.map((it) => [keyOf(it).toLowerCase(), it]));
+  const same = (it: SpItem): boolean => {
+    const t = there.get(keyOf(it).toLowerCase());
+    if (!t) return false;
+    const a = normalize({ ...bundle, objects: [it] });
+    const b = normalize({ ...after, objects: [t] });
+    return canonicalHash(Object.values(a)[0]) === canonicalHash(Object.values(b)[0]);
+  };
+  const failedTypes = new Set(first.errors.map((e) => e.type));
+  const landed: string[] = [];
+  const left: SpItem[] = [];
+  for (const it of file) {
+    const key = keyOf(it);
+    const type = key.split('::')[0];
+    // A type the job reported no error for, and whose object is in the target, went in. A failed type is checked object by object.
+    if (before.has(key.toLowerCase()) || (!failedTypes.has(type) && there.has(key.toLowerCase())) || same(it)) landed.push(key);
+    else left.push(it);
+  }
+  const imported = [...landed];
+  const held: HeldBack[] = [];
+  const backupJobIds: string[] = [];
+  let jobs = 0;
+  const reasonOf = (res: ImportOutcome): string => {
+    const text = res.errors.map((m) => m.text).join(' ').slice(0, 400);
+    return `SailPoint's import refused it${text ? `: ${text}` : ` (the import ended with ${res.status}).`}`;
+  };
+  const tryPart = async (part: SpItem[], why: ImportOutcome): Promise<void> => {
+    if (!part.length) return;
+    if (part.length === 1 && why !== first) {
+      held.push({ key: keyOf(part[0]), reason: reasonOf(why), via: 'import' });
+      return;
+    }
+    const halves = part.length === 1 ? [part] : [part.slice(0, Math.ceil(part.length / 2)), part.slice(Math.ceil(part.length / 2))];
+    for (const half of halves) {
+      if (jobs >= MAX_PART_IMPORTS) {
+        for (const it of half) held.push({ key: keyOf(it), reason: `Not imported: SailPoint's import failed for a group that holds this object, and the app stopped after ${MAX_PART_IMPORTS} more tries to find which one it refuses. Deploy it again with "Deploy held-back objects", or alone.`, via: 'import' });
+        continue;
+      }
+      jobs += 1;
+      say(`Importing ${half.length === 1 ? keyOf(half[0]) : `${half.length} objects`} again to find what SailPoint refuses (try ${jobs})`);
+      const res = await importConfig(target, { ...bundle, objects: half }, { name: `${name}-part-${jobs}` });
+      if (res.backupJobId) backupJobIds.push(res.backupJobId);
+      if (res.status === 'COMPLETE' && !res.errors.length) imported.push(...half.map(keyOf));
+      else if (half.length === 1) held.push({ key: keyOf(half[0]), reason: reasonOf(res), via: 'import' });
+      else await tryPart(half, res);
+    }
+  };
+  await tryPart(left, first);
+  return { imported, held, jobs, backupJobIds };
+}
+
+function importStoppedPartWay(run: Run, actor: string, res: ImportOutcome, record: DeployRecord): never {
+  const changedSome = res.imported.length > 0 || res.status !== 'COMPLETE';
+  const errors = res.errors.map((m) => `${m.type}: ${m.text}`);
+  if (changedSome) {
+    record.deploy = { jobId: res.jobId, status: 'PARTIAL' };
+    record.imported = res.imported;
+    record.backupJobId = res.backupJobId;
+    record.warnings = [...(record.warnings ?? []), ...res.warnings.map((m) => `${m.type}: ${m.text}`)];
+    run.save('deploy.json', record);
+  }
+  run.audit('deploy-failed', actor, { method: record.method, importJob: res.jobId, status: res.status, imported: res.imported, errors: errors.slice(0, 50) });
+  throw new IscError(`SP-Config import ${res.jobId} ended with ${res.status}${errors.length ? `:\n  - ${errors.join('\n  - ')}` : ''}`
+    + (changedSome
+      ? `\n${res.imported.length ? `Imported before it stopped: ${res.imported.join(', ')}. ` : 'SailPoint may have imported part of it. '}Roll back to undo it, then plan again.`
+      : '\nNothing was imported.'));
+}
+
+export async function apply(run: Run, target: IscClient, policy: Policy, actor: string, draftId?: string,
+  progress?: (step: string) => void, source: IscClient | null = null): Promise<DeployRecord> {
+  const say = progress ?? (() => undefined);
+  const p = run.load<Plan>('plan.json');
+  const bundle = run.load<ExportDoc>('bundle.json');
+  const problems = checkApply(policy, p, run.load<Approval[]>('approvals.json', []), actor, canonicalHash(bundle));
+  if (problems.length) {
+    run.audit('apply-blocked', actor, { problems });
+    throw new IscError(`Apply blocked by policy:\n  - ${problems.join('\n  - ')}`);
+  }
+  if (run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
+  if (run.load<DeployRecord | null>('deploy.json', null)?.deploy.status === 'PARTIAL') {
+    throw new IscError('This deploy stopped part-way. Roll back what it changed, then plan again.');
+  }
+  const running = await runningTasks(target);
+  if (running.length) {
+    say(`SailPoint is running ${running.length} task${running.length === 1 ? '' : 's'} on ${target.tenantName} (${[...new Set(running)].join(', ')}). The deploy goes ahead; checks after it may see their effects.`);
+    run.audit('tasks-running', actor, { tasks: running });
+  }
+  if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') return applyAuto(run, target, actor, bundle, say, source, policy);
+  // Objects that can hold a secret (and attachments, deletes) go through their own API after SailPoint's import or draft.
+  const cov = run.load<Coverage | null>('coverage.json', null);
+  const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id));
+  if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
+  const routed = bundle.objects.filter((it) => PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object');
+  const sailpointPart: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !routed.includes(it)) };
+  if (!draftId && policy.deploy_via === 'spconfig') {
+    say(`Importing into ${target.tenantName} (SP-Config import)`);
+    const job = sailpointJob(run, 'deploy-import', say);
+    const res: ImportOutcome = sailpointPart.objects.length
+      ? await following(job, run, actor, () => importConfig(target, sailpointPart, { name: `iscdm-${run.id}`, ...job }))
+      : { jobId: '', status: 'COMPLETE', errors: [], warnings: [], imported: [], wouldImport: [] } as unknown as ImportOutcome;
+    run.audit('imported', actor, { importJob: res.jobId, status: res.status, backupJob: res.backupJobId ?? null, errors: res.errors.length, warnings: res.warnings.length });
+    if (res.status !== 'COMPLETE' || res.errors.length) {
+      importStoppedPartWay(run, actor, res, { at: now(), actor, method: 'spconfig', deploy: { jobId: res.jobId, status: res.status } });
+    }
+    const record: DeployRecord = {
+      at: now(), actor, method: 'spconfig', deploy: { jobId: res.jobId, status: res.status },
+      backupJobId: res.backupJobId, imported: res.imported, warnings: res.warnings.map((m) => `${m.type}: ${m.text}`),
+    };
+    run.save('deploy.json', record);
+    if (routed.length) record.objects = await writeRouted(run, target, policy, actor, routed, source, say, record);
+    run.audit('deployed', actor, { method: 'spconfig', importJob: res.jobId, status: res.status });
+    return record;
+  }
+  let draft: hub.Job;
+  // A draft prepared by an earlier attempt that had to wait for the deploy allowance is used again, which saves
+  // an upload; it is dropped if it no longer exists or belongs to a different bundle.
+  const saved = run.load<{ draftId: string; bundleHash: string } | null>('hub-draft.json', null);
+  if (!draftId && saved && saved.bundleHash === canonicalHash(bundle)) {
+    try {
+      await hub.getDraft(target, saved.draftId);
+      draftId = saved.draftId;
+      say('Using the draft prepared earlier');
+    } catch { /* gone: prepare a new one */ }
+  }
+  // Each deploy here costs one upload and one deploy from the tenant's allowance (two deploys when a failed
+  // verification rolls back by itself). Check there is room for all of it before changing anything.
+  const deploysNeeded = checksOf(p, policy).on_verify_failure === 'report' ? 1 : 2;
+  await rl.checkRoom(target.tenantName, 'confighub_deploys', deploysNeeded);
+  if (!draftId) {
+    const backupId = await hub.uploadBundle(target, sailpointPart, `iscdm-${run.id}`);
+    run.audit('uploaded', actor, { backupId });
+    say('Asking Configuration Hub to prepare a draft');
+    draft = await hub.createDraft(target, backupId, `iscdm-${run.id}`, undefined, 1800, () => {
+      run.audit('draft-waiting', actor, { backupId, upload: `iscdm-${run.id}` });
+      say(`Waiting for a draft. Configuration Hub hasn't prepared one through its API. In Configuration Hub on ${target.tenantName}, `
+        + `open Uploaded Configurations, choose "iscdm-${run.id}" and select Prepare Draft for Deployment. `
+        + 'This deploy continues by itself once the draft exists (it waits up to 30 minutes).');
+    });
+    say('Deploying the draft');
+    draftId = hub.jobIdOf(draft);
+  } else {
+    draft = await hub.getDraft(target, draftId);
+  }
+  run.audit('draft-ready', actor, { draftId, approvalStatus: draft.approvalStatus ?? null });
+  const issues = hub.draftIssues(draft);
+  if (issues.length) {
+    run.audit('apply-blocked', actor, { problems: issues });
+    throw new IscError(`Configuration Hub found problems in draft ${draftId}:\n  - ${issues.join('\n  - ')}\nFix them (or remove those objects) and plan again.`);
+  }
+  const hubProblem = checkConfigHubApproval(policy, draft);
+  if (hubProblem) {
+    run.audit('apply-blocked', actor, { problems: [hubProblem] });
+    throw new IscError(`${hubProblem} Approve draft ${draftId} in Configuration Hub, then re-run apply --draft-id ${draftId}.`);
+  }
+  let result: hub.Job;
+  const job = sailpointJob(run, 'deploy-confighub', say);
+  try {
+    result = await following(job, run, actor, () => hub.deploy(target, draftId!, 3600, deploysNeeded, job));
+  } catch (e) {
+    // Keep the draft so the next attempt deploys it without another upload.
+    if (rl.isRateLimitWait(e) || isStillRunning(e)) run.save('hub-draft.json', { draftId, bundleHash: canonicalHash(bundle) });
+    if (e instanceof hub.HubJobFailed) {
+      // Configuration Hub may have written part of the draft before it stopped: offer rollback, not another deploy.
+      const partial: DeployRecord = { at: now(), actor, method: 'confighub', draftId, deploy: { ...e.job, status: 'PARTIAL' } };
+      // A switched-off feature (HTTP actions in workflows): name the workflows it applies to.
+      const c = classifyAnswer({ status: 400, data: e.message, method: 'POST', url: '/configuration-hub/v1/deploys', tenant: target.tenantName });
+      if (c.category === 'feature_disabled') {
+        partial.heldBack = bundle.objects.filter((it) => keyOf(it).startsWith('WORKFLOW::') && httpSteps(it).length)
+          .map((it) => ({ key: keyOf(it), reason: `${c.plain} Configuration Hub deploys a draft as one job, so roll back, then plan again without this workflow.` }));
+      }
+      run.save('deploy.json', partial);
+      run.audit('deploy-failed', actor, { method: 'confighub', draftId, deployJob: e.job.jobId ?? null, status: e.state, error: e.message.slice(0, 500) });
+      throw new IscError(`${e.message}\nConfiguration Hub may have deployed part of the draft. Roll back to undo it, then plan again.`);
+    }
+    throw e;
+  }
+  if (run.has('hub-draft.json')) run.save('hub-draft.json', null);
+  const record: DeployRecord = { at: now(), actor, method: 'confighub', draftId, deploy: result };
+  run.save('deploy.json', record);
+  if (routed.length) record.objects = await writeRouted(run, target, policy, actor, routed, source, say, record);
+  run.audit('deployed', actor, { draftId, deployJob: result.jobId, status: result.status });
+  return record;
+}
+
+/**
+ * Writes objects through their own API after an SP-Config import or a Configuration Hub deploy: objects that can
+ * hold a secret, attached files and planned deletes. A failure marks the deploy part-way, with rollback offered.
+ */
+async function writeRouted(run: Run, target: IscClient, policy: Policy, actor: string, items: SpItem[], source: IscClient | null,
+  say: (s: string) => void, record: DeployRecord): Promise<ObjectChange[]> {
+  const inputs = deployInputsOf(run.id);
+  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...items.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])], `iscdm deploy ${run.id}`);
+  const handlers = deployHandlers({
+    run, target, source, policy, dataDir: dataDirOfRun(run), bundle: run.load<ExportDoc>('bundle.json'), before: run.load<ExportDoc>('target-before.json', { objects: [] } as any),
+    inputs, audit: (event, data) => run.audit(event, actor, data),
+  });
+  say(`Writing ${items.length} object${items.length === 1 ? '' : 's'} through their own API (they can hold a secret, or are files or deletes)`);
+  const out = await applyObjects(target, items, current, source, say, { handlers, preHold: preHoldOf(inputs) });
+  clearDeployInputs(run.id);
+  if (out.error) {
+    record.deploy = { ...record.deploy, status: 'PARTIAL' };
+    record.objects = out.changes;
+    run.save('deploy.json', record);
+    run.audit('deploy-failed', actor, { method: record.method, written: out.changes.map((c) => `${c.action} ${c.key}`), error: out.error.slice(0, 1000) });
+    throw new IscError(`${out.error}\nSailPoint's part was deployed. Roll back to undo it.`);
+  }
+  run.save('deploy.json', record);
+  return out.changes;
+}
+
+/** Test identities typed as ids or names, resolved to ids in the target. */
+export async function resolveIdentities(target: IscClient, entries: string[]): Promise<{ ids: string[]; problems: string[] }> {
+  const quote = (e: string) => `"${e.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const search = async (query: string, limit: number) =>
+    ((await target.request<{ id: string; name?: string; displayName?: string; identityProfile?: { name?: string } }[]>('Find test identities', 'POST', '/search/v1',
+      { params: { limit }, data: { indices: ['identities'], query: { query } } })).data ?? []);
+  const problems: string[] = [];
+  const found = new Set<string>();
+  // Ids first, a hundred to a search.
+  for (let i = 0; i < entries.length; i += 100) {
+    const chunk = entries.slice(i, i + 100);
+    try {
+      for (const h of await search(chunk.map((e) => `id:${quote(e)}`).join(' OR '), 250)) found.add(h.id);
+    } catch (err) {
+      problems.push(`Test identities couldn't be looked up in ${target.tenantName} (${(err as Error).message.slice(0, 120)}).`);
+      return { ids: [], problems };
+    }
+  }
+  const ids = entries.filter((e) => found.has(e));
+  // The rest are names.
+  for (const e of entries.filter((x) => !found.has(x))) {
+    let hits: { id: string; name?: string; displayName?: string; identityProfile?: { name?: string } }[];
+    try {
+      hits = await search(`name:${quote(e)} OR displayName:${quote(e)}`, 6);
+    } catch (err) {
+      problems.push(`Test identity "${e}" couldn't be looked up in ${target.tenantName} (${(err as Error).message.slice(0, 120)}).`);
+      continue;
+    }
+    if (hits.length === 1) ids.push(hits[0].id);
+    else if (!hits.length) problems.push(`Test identity "${e}" isn't in ${target.tenantName}. Enter an identity ID or the person's name exactly, one per line.`);
+    else {
+      const shown = hits.slice(0, 5).map((h) => `${h.displayName ?? h.name ?? '?'}${h.name && h.displayName && h.name !== h.displayName ? ` (${h.name})` : ''}`
+        + `${h.identityProfile?.name ? `, ${h.identityProfile.name}` : ''}: ${h.id}`);
+      problems.push(`More than one identity in ${target.tenantName} matches "${e}". Enter the ID of the right one: ${shown.join('; ')}${hits.length > 5 ? '; ...' : ''}.`);
+    }
+  }
+  return { ids: [...new Set(ids)], problems };
+}
+
+/** Tasks SailPoint is running on the tenant (refreshes, aggregations), by kind. Empty when they can't be listed. */
+export async function runningTasks(target: IscClient): Promise<string[]> {
+  try {
+    const r = await target.request<{ type?: string; uniqueName?: string }[]>('Running tasks', 'GET', '/task-status/v1', { params: { filters: 'completionStatus isnull', limit: 50 } });
+    return (r.data ?? []).map((t) => String(t.type ?? t.uniqueName ?? 'task').toLowerCase().replace(/^cloud_/, '').replace(/_/g, ' '));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What a deploy through the automatic route has written so far, saved after every object. A deploy that has to
+ * stop part-way for a reason that passes (the tenant's allowance, an expired sign-in, SailPoint unavailable) is
+ * paused, not failed: it can be resumed within RESUME_LIMIT_HOURS, inside the change window, after the same checks
+ * as the first attempt; or rolled back.
+ */
+export interface DeployJournal {
+  startedAt: string;
+  actor: string;
+  bundleHash: string;
+  importDone?: { jobId: string; status: string; backupJobId?: string; imported: string[]; warnings: string[] };
+  /** The second import (identity attribute config and identity profiles), after the sources written one by one. */
+  import2Done?: { jobId: string; status: string; backupJobId?: string; imported: string[]; warnings: string[] };
+  written: ObjectChange[];
+  /** The object being written when the journal was last saved: if the app stopped then, it may or may not be in the target. */
+  writing?: { key: string; action: 'created' | 'updated'; at: string };
+  /**
+   * An import was sent and its outcome isn't recorded yet: if the app stopped then, some or all of these objects may be
+   * in the target. stillRunning: SailPoint is still working on it and the next attempt follows the same job.
+   */
+  importing?: { keys: string[]; at: string; stillRunning?: boolean };
+  heldBack?: HeldBack[];
+  /** When the deploy first paused: the resume limit counts from here. */
+  firstPausedAt?: string;
+  pause?: { at: string; reason: PauseReason; message: string; until?: string; key?: string };
+  resumes: { at: string; actor: string }[];
+  /** Reminders already sent while paused ("15m", "1h", "4h"). */
+  alerts: string[];
+  finishedAt?: string;
+}
+/** stopped: the app or the computer stopped mid-deploy (closed, switched off), so nothing recorded why. */
+export type PauseReason = 'rate' | 'sign-in' | 'unavailable' | 'busy' | 'stopped';
+
+export const resumeLimitHours = (): number => Number(process.env.ISCDM_RESUME_LIMIT_HOURS ?? '24');
+
+/** The deploy stopped part-way and can be resumed (or rolled back). */
+export class DeployPaused extends IscError {
+  constructor(message: string, readonly reason: PauseReason, readonly until?: string) {
+    super(message, 409);
+    this.name = 'DeployPaused';
+  }
+}
+export const isDeployPaused = (e: unknown): e is DeployPaused => e instanceof DeployPaused;
+
+/** Why a write failed, if it is the kind of reason that passes by itself. */
+export function pauseReasonOf(e: unknown): PauseReason | null {
+  if (rl.isRateLimitWait(e)) return 'rate';
+  const status = (e as { status?: number })?.status;
+  if (status === 429) return 'rate';
+  if (status === 401) return 'sign-in';
+  // "Another job of this kind is running": it passes once that job ends.
+  if ((e as IscError)?.plain?.category === 'busy') return 'busy';
+  if (status !== undefined && status >= 500) return 'unavailable';
+  const code = String((e as { code?: string })?.code ?? '');
+  if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNABORTED|ERR_NETWORK/.test(code)) return 'unavailable';
+  if (/HTTP (ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNABORTED|ERR_NETWORK)/.test(String((e as Error)?.message ?? ''))) return 'unavailable';
+  return null;
+}
+
+/** Refusals that hold an object back instead of stopping the deploy: a feature SailPoint has switched off on the tenant. */
+export function holdBackReason(_key: string, e: unknown): string | null {
+  const p = (e as IscError)?.plain;
+  return p?.category === 'feature_disabled' ? p.text : null;
+}
+
+/** A paused deploy's journal, or null. */
+export function pausedJournal(run: Run): DeployJournal | null {
+  if (run.has('rollback.json')) return null;
+  const d = run.load<DeployRecord | null>('deploy.json', null);
+  if (d?.deploy.status === 'PAUSED') return run.load<DeployJournal | null>('deploy-journal.json', null);
+  // A deploy that wrote something and then left no record at all: the app or the computer stopped mid-deploy (a deploy
+  // that fails part-way always records PARTIAL). It is treated as paused, so it can be resumed or rolled back.
+  const j = d ? null : run.load<DeployJournal | null>('deploy-journal.json', null);
+  const sent = j?.importing && !j.importing.stillRunning ? j.importing : undefined;
+  if (!j || !(j.written.length || j.importDone || j.writing || sent)) return null;
+  const at = j.writing?.at ?? sent?.at ?? j.startedAt;
+  return { ...j, firstPausedAt: j.firstPausedAt ?? at, pause: j.pause ?? {
+    at, reason: 'stopped',
+    message: 'The app stopped while deploying (it was closed, or the computer was switched off or lost power).',
+    ...(j.writing ? { key: j.writing.key } : {}),
+  } };
+}
+
+/** When a paused deploy may no longer be resumed. */
+export const resumeByOf = (j: DeployJournal): Date => new Date(Date.parse(j.firstPausedAt ?? j.startedAt) + resumeLimitHours() * 3600_000);
+
+/**
+ * What in the target is not as it was when planned, for the objects of this deployment: changed or created by
+ * someone else, gone, or the same name with another id (the tenant may have been refreshed). Objects this deploy
+ * already wrote are only checked to still be there.
+ */
+export function targetChanges(tenant: string, planned: ExportDoc, current: ExportDoc, keys: string[], written: Set<string>): string[] {
+  const before = normalize(planned);
+  const now = normalize(current);
+  const lower = (n: Record<string, unknown>) => new Map(Object.entries(n).map(([k, v]) => [k.toLowerCase(), v]));
+  const b = lower(before);
+  const c = lower(now);
+  const idOf = (doc: ExportDoc) => new Map(doc.objects.map((x) => [keyOf(x).toLowerCase(), String(x.self?.id ?? x.object?.id ?? '')]));
+  const bid = idOf(planned);
+  const cid = idOf(current);
+  const out: string[] = [];
+  for (const key of keys) {
+    const k = key.toLowerCase();
+    if (written.has(k)) {
+      if (!c.has(k)) out.push(`${key} was written by this deploy but is no longer in ${tenant}.`);
+      continue;
+    }
+    if (b.has(k) && !c.has(k)) out.push(`${key} was in ${tenant} when planned and is gone now.`);
+    else if (!b.has(k) && c.has(k)) out.push(`${key} didn't exist in ${tenant} when planned and exists now.`);
+    else if (b.has(k) && c.has(k)) {
+      if (bid.get(k) && cid.get(k) && bid.get(k) !== cid.get(k)) out.push(`${key} has a different id in ${tenant} than when planned; the tenant may have been refreshed.`);
+      else if (canonicalHash(b.get(k)) !== canonicalHash(c.get(k))) out.push(`${key} was changed in ${tenant} after the plan.`);
+    }
+  }
+  return out;
+}
+
+/** SP-Config import for the types it supports, then each other object through its own API. */
+/** Types restored through their own API on rollback (they can hold a secret). */
+const SECRET_TYPES_ROLLBACK = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
+
+/** The app's data folder a deployment folder sits in (<data>/runs/<id>), for attachments and safety results. */
+export function dataDirOfRun(run: Run): string {
+  const parent = dirname(run.dir);
+  return basename(parent) === 'runs' ? dirname(parent) : parent;
+}
+
+async function applyAuto(run: Run, target: IscClient, actor: string, bundle: ExportDoc, say: (s: string) => void, source: IscClient | null, policy: Policy): Promise<DeployRecord> {
+  configureExtras(policy);
+  const p = run.load<Plan>('plan.json');
+  const cov = run.load<Coverage | null>('coverage.json', null);
+  const inputs = deployInputsOf(run.id);
+  const confirm = deployChecks(cov, target.tenantName, inputs);
+  if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
+  const routeOf = (it: SpItem) => {
+    const type = keyOf(it).split('::')[0];
+    return cov?.routes[keyOf(it)] ?? (OBJECT_ROUTE_TYPES.has(type) || !SPCONFIG_IMPORTABLE.has(type) ? 'object' : 'import');
+  };
+  const importable = bundle.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]) && routeOf(it) === 'import');
+  const objs = bundle.objects.filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import');
+  const paused = pausedJournal(run);
+  const j: DeployJournal = paused ?? { startedAt: now(), actor, bundleHash: canonicalHash(bundle), written: [], resumes: [], alerts: [] };
+  const record: DeployRecord = (paused ? run.load<DeployRecord | null>('deploy.json', null) : null)
+    ?? { at: now(), actor, method: 'auto', deploy: { jobId: '', status: 'COMPLETE' }, imported: [], objects: [], warnings: [] };
+
+  if (p.target && p.target !== target.tenantName) {
+    throw new IscError(`This deployment was planned for ${p.target}, not ${target.tenantName}.`);
+  }
+  if (paused) {
+    const by = resumeByOf(paused);
+    if (Date.now() > by.getTime()) {
+      run.audit('resume-refused', actor, { pausedSince: paused.firstPausedAt, limitHours: resumeLimitHours() });
+      throw new IscError(`This deploy paused more than ${resumeLimitHours()} hours ago, so it can't be resumed. `
+        + 'Roll back what it wrote, then plan the deployment again.');
+    }
+    if (paused.bundleHash !== canonicalHash(bundle)) throw new IscError('The bundle changed after this deploy paused. Roll back, then plan again.');
+  }
+
+  // Before anything is written (or written again): is the target still as it was when planned?
+  say(`Checking that ${target.tenantName} hasn't changed since the plan`);
+  const allTypes = [...new Set(bundle.objects.map((it) => keyOf(it).split('::')[0]))];
+  // An import an earlier attempt started (and may have finished since) counts as this deploy's own writing.
+  const importStarted = !!j.importDone || run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
+  // Sent before a stop, outcome unknown: each of these may or may not be in the target, and either is this deploy's own.
+  const maybeImported = new Set((j.importing?.keys ?? []).map((k) => k.toLowerCase()));
+  const now0 = allTypes.length && run.has('target-before.json') ? await exportConfig(target, allTypes, `iscdm deploy check ${run.id}`) : null;
+  // Stopped mid-write: the object being written may have reached the target. A create that did is this deploy's own
+  // (recorded, so it isn't created twice and rollback knows it); an update is simply written again.
+  const inFlight = paused ? j.writing : undefined;
+  if (inFlight) {
+    const found = now0?.objects.find((o) => keyOf(o).toLowerCase() === inFlight.key.toLowerCase());
+    // Made well before this deploy's call: someone else's, not this deploy's (the check before writing then reports it).
+    const made = Date.parse(String(found?.object?.created ?? ''));
+    const there = found && !(made < Date.parse(inFlight.at) - 120_000) ? found : undefined;
+    if (inFlight.action === 'created' && there) {
+      j.written.push({ key: inFlight.key, action: 'created', id: String(there.self?.id ?? there.object?.id ?? '') });
+      say(`${inFlight.key} reached ${target.tenantName} before the stop; it isn't created again`);
+    }
+    run.audit('found-after-stop', actor, { key: inFlight.key, action: inFlight.action, inTarget: !!there });
+    delete j.writing;
+    run.save('deploy-journal.json', j);
+  }
+  const writtenKeys = new Set([...j.written.map((c) => c.key.toLowerCase()), ...(importStarted ? importable.map((it) => keyOf(it).toLowerCase()) : []),
+    ...(inFlight?.action === 'updated' ? [inFlight.key.toLowerCase()] : [])]);
+  if (now0) {
+    const changed = targetChanges(target.tenantName, run.load<ExportDoc>('target-before.json'), now0, bundle.objects.map(keyOf).filter((k) => !maybeImported.has(k.toLowerCase()) || !!j.importDone), writtenKeys);
+    if (changed.length) {
+      run.audit('apply-blocked', actor, { problems: changed, resuming: !!paused });
+      throw new IscError(`${paused ? 'Resume' : 'Deploy'} stopped before writing anything${paused ? ' more' : ''}. ${target.tenantName} has changed since the plan:
+  - ${changed.join('\n  - ')}
+`
+        + (paused ? 'Roll back what this deploy wrote, then plan again.' : 'Plan again so the plan shows the tenant as it is now.'));
+    }
+  }
+  if (paused) {
+    j.resumes.push({ at: now(), actor });
+    delete j.pause;
+    run.save('deploy-journal.json', j);
+    run.audit('deploy-resumed', actor, { written: j.written.length, pausedSince: j.firstPausedAt });
+    say(`Resuming: ${j.written.length} object${j.written.length === 1 ? ' was' : 's were'} written before the pause`);
+  }
+
+  const pause = (e: unknown, reason: PauseReason, key?: string): never => {
+    forgetAnswered(e);
+    const message = (e as Error).message;
+    const until = rl.isRateLimitWait(e) ? e.until.toISOString() : undefined;
+    const at = now();
+    j.pause = { at, reason, message: message.slice(0, 1000), until, key };
+    j.firstPausedAt ??= at;
+    record.deploy = { jobId: record.deploy.jobId, status: 'PAUSED' };
+    record.objects = j.written;
+    run.save('deploy-journal.json', j);
+    run.save('deploy.json', record);
+    run.audit('deploy-paused', actor, { reason, message: message.slice(0, 500), until: until ?? null, written: j.written.map((c) => `${c.action} ${c.key}`), resumeBy: resumeByOf(j).toISOString() });
+    const why = reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
+      : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer";
+    throw new DeployPaused(`Deploy paused after ${j.written.length} of ${objs.length + importable.length} objects because ${why}. `
+      + `${until ? `It can resume from ${until}. ` : ''}Resume it by ${resumeByOf(j).toISOString()}, or roll back what was written.
+${message}`, reason, until);
+  };
+
+  // A write SailPoint answered with an error didn't happen; only one left without any answer may have.
+  const forgetAnswered = (e: unknown) => {
+    if (j.writing && (e as { status?: number })?.status !== undefined) { delete j.writing; run.save('deploy-journal.json', j); }
+  };
+  const dataDir = dataDirOfRun(run);
+  const handlers = deployHandlers({
+    run, target, source, policy, dataDir, bundle, before: run.load<ExportDoc>('target-before.json', { objects: [] } as any), inputs,
+    audit: (event, data) => run.audit(event, actor, data),
+  });
+  const names = secretNames(dataDir);
+  for (const phase of DEPLOY_ORDER) {
+    if (phase.phase === 'import1' || phase.phase === 'import2') {
+      // The second import takes every importable object the first one didn't, so nothing is left out.
+      const first = DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types;
+      const part = importable.filter((it) => (phase.phase === 'import1') === first.includes(keyOf(it).split('::')[0]));
+      const done = phase.phase === 'import1' ? j.importDone : j.import2Done;
+      if (!part.length || done) continue;
+      // Sources in the import: lists holding a target secret are taken out of the file; secrets are read before and after.
+      const srcs = part.filter((it) => it.self?.type === 'SOURCE');
+      const before = new Map<string, { full: any; paths: ReturnType<typeof secretPaths> }>();
+      const file = part.map((it) => {
+        if (it.self?.type !== 'SOURCE') return it;
+        return it;
+      });
+      for (const it of srcs) {
+        const full = await readSource(target, String(it.self?.name), dataDir).catch(() => null);
+        if (!full) continue;
+        before.set(keyOf(it), { full, paths: secretPaths(full, names) });
+        const prep = prepareImportItem(it, full, names);
+        file[file.indexOf(it)] = prep.item;
+        if (prep.stripped.length) say(`${keyOf(it)}: ${prep.stripped.join(', ')} kept as in ${target.tenantName} (they hold secrets)`);
+      }
+      say(`Importing ${part.length} object${part.length === 1 ? '' : 's'} into ${target.tenantName} (SP-Config import)`);
+      const job = sailpointJob(run, phase.phase === 'import1' ? 'deploy-import' : 'deploy-import-2', say);
+      let res: ImportOutcome;
+      j.importing = { keys: part.map(keyOf), at: now() };
+      run.save('deploy-journal.json', j);
+      try {
+        res = await following(job, run, actor, () => importConfig(target, { ...bundle, objects: file }, { name: `iscdm-${run.id}${phase.phase === 'import2' ? '-2' : ''}`, ...job }));
+      } catch (e) {
+        // Still running at SailPoint: the next attempt follows the same job. Any other answer: nothing was imported.
+        if (isStillRunning(e)) j.importing.stillRunning = true; else delete j.importing;
+        run.save('deploy-journal.json', j);
+        if ((e as IscError).edgeRefusal) {
+          run.audit('deploy-failed', actor, { method: 'auto', error: 'firewall refused the import file' });
+          throw new IscError(`${(e as Error).message} Nothing from this import was written. Plan again: the plan sends sources with SQL through their own API, which the firewall accepts.`);
+        }
+        throw e;
+      }
+      run.audit('imported', actor, { importJob: res.jobId, status: res.status, backupJob: res.backupJobId ?? null, errors: res.errors.length, warnings: res.warnings.length, part: phase.phase });
+      if (res.status !== 'COMPLETE' || res.errors.length) {
+        // Anything but a plain failure (cancelled, unknown state) stops here as before.
+        if (res.status !== 'FAILED' && res.status !== 'COMPLETE') importStoppedPartWay(run, actor, res, record);
+        say('SailPoint failed the import; finding the objects it refuses');
+        const parts = await importInParts(target, bundle, file, res, `iscdm-${run.id}${phase.phase === 'import2' ? '-2' : ''}`, say);
+        run.audit('import-in-parts', actor, { importJob: res.jobId, tries: parts.jobs, imported: parts.imported.length, heldBack: parts.held.map((h) => `${h.key}: ${h.reason}`.slice(0, 300)) });
+        if (!parts.imported.length && !j.written.length && !j.importDone && !(record.imported ?? []).length) {
+          // Nothing of this deploy went in: it failed, with nothing to roll back.
+          delete j.importing;
+          run.save('deploy-journal.json', j);
+          run.audit('deploy-failed', actor, { method: 'auto', importJob: res.jobId, status: res.status, imported: [], errors: res.errors.map((m) => `${m.type}: ${m.text}`).slice(0, 50) });
+          throw new IscError(`SailPoint's import refused ${parts.held.length === 1 ? parts.held[0].key : `all ${parts.held.length} objects`}:\n  - ${[...new Set(parts.held.map((h) => h.reason))].slice(0, 5).join('\n  - ')}\nNothing was imported, so there is nothing to roll back. Fix ${parts.held.length === 1 ? 'the object' : 'them'} in the sandbox and plan again.`);
+        }
+        res.imported = parts.imported;
+        res.status = 'COMPLETE';
+        for (const h of parts.held) (j.heldBack ??= []).push(h);
+      }
+      const doneRec = { jobId: res.jobId, status: res.status, backupJobId: res.backupJobId, imported: res.imported, warnings: res.warnings.map((m) => `${m.type}: ${m.text}`) };
+      if (phase.phase === 'import1') j.importDone = doneRec; else j.import2Done = doneRec;
+      delete j.importing;
+      run.save('deploy-journal.json', j);
+      Object.assign(record, { deploy: { jobId: res.jobId, status: res.status }, backupJobId: res.backupJobId, imported: [...(record.imported ?? []), ...res.imported], warnings: [...(record.warnings ?? []), ...doneRec.warnings] });
+      // Read back every imported source: a secret that was there before must still be there.
+      for (const it of srcs) {
+        const b = before.get(keyOf(it));
+        if (!b) continue;
+        const plan = cov?.sources.find((x) => x.key === keyOf(it));
+        try {
+          if (plan) await patchKeptLists(target, (source ? await readSource(source, plan.name, dataDir).catch(() => null) : null) ?? it.object, plan, b.paths, {
+            dataDir, resolve: async () => null, say,
+          });
+          else {
+            const after = await readSource(target, String(it.self?.name), dataDir);
+            const { lostSecrets } = await import('./secrets');
+            const lost = lostSecrets(b.paths, after);
+            if (lost.length) throw new SecretLost(keyOf(it), lost);
+          }
+        } catch (e) {
+          if (e instanceof SecretLost) {
+            record.deploy = { jobId: res.jobId, status: 'FAILED' };
+            run.save('deploy.json', record);
+            run.audit('secret-lost', actor, { key: e.key, fields: e.fields });
+          }
+          throw e;
+        }
+      }
+      continue;
+    }
+    const part = objs.filter((it) => phase.types.includes(keyOf(it).split('::')[0]));
+    if (!part.length) continue;
+    say(`Writing ${part.length} object${part.length === 1 ? '' : 's'} through SailPoint's APIs`);
+    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', ...part.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
+    let current: ExportDoc;
+    try {
+      current = await exportConfig(target, types, `iscdm deploy ${run.id}`);
+    } catch (e) {
+      const why = pauseReasonOf(e);
+      if (why && (j.importDone || j.written.length)) pause(e, why);
+      throw e;
+    }
+    run.save('deploy-journal.json', j);
+    const policy0 = policy;
+    const out = await applyObjects(target, part, current, source, say, {
+      skip: new Set([...j.written.map((c) => c.key.toLowerCase()), ...(j.heldBack ?? []).map((h) => h.key.toLowerCase())]),
+      onWriting: (key, action) => { j.writing = { key, action, at: now() }; run.save('deploy-journal.json', j); },
+      onWritten: (c) => { j.written.push(c); delete j.writing; run.save('deploy-journal.json', j); },
+      holdBack: holdBackReason,
+      onHeldBack: (h) => { (j.heldBack ??= []).push(h); run.save('deploy-journal.json', j); },
+      handlers,
+      preHold: preHoldOf(inputs),
+      resolverOpts: { ownerAlias: featureOn(policy0.extras, 'owner_alias') && policy0.extras.owner_match === 'alias', entitlementValues: featureOn(policy0.extras, 'entitlement_values') },
+    });
+    record.objects = j.written;
+    if (j.heldBack?.length) {
+      record.heldBack = j.heldBack;
+      run.audit('held-back', actor, { objects: j.heldBack.map((h) => `${h.key}: ${h.reason}`) });
+    }
+    if (out.error) {
+      forgetAnswered(out.cause);
+      if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
+      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause);
+      if (why) pause(out.cause, why, out.error.split(':')[0]);
+      const any = j.written.length || !!j.importDone;
+      record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
+      if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
+      run.audit('deploy-failed', actor, { method: 'auto', written: j.written.map((c) => `${c.action} ${c.key}`), error: out.error.slice(0, 1000) });
+      throw new IscError(`${out.error}${j.written.length ? `\nAlready written: ${j.written.map((c) => c.key).join(', ')}. Roll back to undo them.` : ''}`);
+    }
+  }
+  clearDeployInputs(run.id);
+  // Objects held back by the imports alone (no object phase ran to record them).
+  if (j.heldBack?.length && !record.heldBack?.length) {
+    record.heldBack = j.heldBack;
+    run.audit('held-back', actor, { objects: j.heldBack.map((h) => `${h.key}: ${h.reason}`.slice(0, 300)) });
+  }
+  record.deploy = { jobId: j.importDone?.jobId ?? record.deploy.jobId, status: 'COMPLETE' };
+  if (j.resumes.length || j.firstPausedAt) {
+    j.finishedAt = now();
+    run.save('deploy-journal.json', j);
+  }
+  run.save('deploy.json', record);
+  run.audit('deployed', actor, { method: 'auto', imported: record.imported?.length ?? 0, objects: (record.objects ?? []).map((c) => `${c.action} ${c.key}`), resumed: j.resumes.length, heldBack: (record.heldBack ?? []).map((h) => h.key) });
+  return record;
+}
+
+export interface ConfigCheck {
+  /** Deployed objects that don't match what was planned, with the differing fields. */
+  mismatched: Record<string, string[]>;
+  /** Deployed objects missing from the target after deploy. */
+  missing: string[];
+  /** Objects the deployment didn't touch that changed in the target since planning (someone else's change). */
+  otherChanges: string[];
+}
+
+export interface WatchState {
+  dueAt: string;
+  status: 'scheduled' | 'passed' | 'failed' | 'error';
+  checkedAt?: string;
+  newlyFailingSources?: SourceCheck[];
+  driftedIdentities?: Record<string, string[]>;
+  error?: string;
+}
+
+export interface VerifyResult {
+  at: string;
+  passed: boolean;
+  sourcesAfter: SourceCheck[];
+  newlyFailingSources: SourceCheck[];
+  /** New sources created without their secrets: their connection test fails until someone enters them in SailPoint. */
+  waitingForSecrets?: SourceCheck[];
+  expectedChanges: Record<string, string[]>;
+  unexpectedChanges: Record<string, string[]>;
+  configCheck?: ConfigCheck;
+  /** What the checks said to do on failure, and what was done. */
+  onFailure?: Checks['on_verify_failure'];
+  rollback?: RollbackRecord;
+  watch?: WatchState;
+  /** An automatic rollback that had to wait for the tenant's deploy allowance: when it can start, and why. */
+  rollbackWaiting?: rl.RateLimitWait['record'];
+}
+
+/** The checks a run uses: what was recorded in its plan, or the policy's defaults for older runs. */
+export const checksOf = (p: Plan, policy: Policy): Checks => p.checks ?? policyChecks(policy);
+
+/** Exports the target again and compares the deployed objects with the plan. */
+/** Objects held back by the deploy and not deployed since. */
+export function stillHeld(run: Run): HeldBack[] {
+  return (run.load<DeployRecord | null>('deploy.json', null)?.heldBack ?? []).filter((h) => !h.deployedAt);
+}
+
+/**
+ * Deploys what the first deploy held back, under the same approval: only if each held-back object is unchanged in
+ * the sandbox since it was planned, and the target is as it was planned. SailPoint may still refuse it; then it
+ * stays held back.
+ */
+export async function deployHeldBack(run: Run, target: IscClient, source: IscClient | null, actor: string, say: (s: string) => void = () => undefined):
+  Promise<{ deployed: string[]; stillHeld: HeldBack[] }> {
+  const record = run.load<DeployRecord>('deploy.json');
+  const held = stillHeld(run);
+  if (!held.length) throw new IscError('Nothing is held back.');
+  if (run.has('rollback.json')) throw new IscError('This deployment was rolled back. Plan again instead.');
+  if (record.method && record.method !== 'auto') throw new IscError('Held-back objects can only be deployed again on the default route. Roll back, then plan again without them.');
+  const bundle = run.load<ExportDoc>('bundle.json');
+  const keys = held.map((h) => h.key);
+  const items = bundle.objects.filter((it) => keys.includes(keyOf(it)));
+  const types = [...new Set(keys.map((k) => k.split('::')[0]))];
+  const problems: string[] = [];
+  if (source) {
+    say(`Checking that the held-back objects are unchanged in ${source.tenantName}`);
+    const planned = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : bundle;
+    const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`);
+    const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) });
+    const b = normalize({ ...now0, objects: now0.objects.filter((it) => keys.includes(keyOf(it))) });
+    for (const k of keys) {
+      const x = Object.entries(a).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
+      const y = Object.entries(b).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
+      if (!y) problems.push(`${k} is no longer in ${source.tenantName}.`);
+      else if (canonicalHash(x) !== canonicalHash(y)) problems.push(`${k} was changed in ${source.tenantName} after the plan.`);
+    }
+  }
+  say(`Checking that ${target.tenantName} hasn't changed since the plan`);
+  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`);
+  problems.push(...targetChanges(target.tenantName, run.load<ExportDoc>('target-before.json'), current, keys, new Set()));
+  if (problems.length) {
+    run.audit('held-back-refused', actor, { problems });
+    throw new IscError(`The held-back objects weren't deployed:\n  - ${problems.join('\n  - ')}\nPlan them again in a new deployment.`);
+  }
+  // Objects SailPoint's import refused are imported again, one job each; the others go through their own API.
+  const viaImport = new Set(held.filter((h) => h.via === 'import').map((h) => h.key));
+  const reimported: string[] = [];
+  const refusedAgain: HeldBack[] = [];
+  for (const it of items.filter((x) => viaImport.has(keyOf(x))).slice(0, MAX_PART_IMPORTS)) {
+    say(`Importing ${keyOf(it)} again`);
+    const res = await importConfig(target, { ...bundle, objects: [it] }, { name: `iscdm-${run.id}-held` });
+    if (res.status === 'COMPLETE' && !res.errors.length) reimported.push(keyOf(it));
+    else refusedAgain.push({ key: keyOf(it), via: 'import', reason: `SailPoint's import refused it${res.errors.length ? `: ${res.errors.map((m) => m.text).join(' ').slice(0, 400)}` : ` (the import ended with ${res.status}).`}` });
+  }
+  const rest = items.filter((x) => !viaImport.has(keyOf(x)));
+  const out = rest.length ? await applyObjects(target, rest, current, source, say, { holdBack: holdBackReason }) : { changes: [], heldBack: [] as HeldBack[], error: undefined as string | undefined };
+  const at = now();
+  const deployed = [...reimported, ...out.changes.map((c) => c.key)];
+  record.objects = [...(record.objects ?? []), ...out.changes];
+  record.imported = [...(record.imported ?? []), ...reimported];
+  const stillOut = [...refusedAgain, ...out.heldBack];
+  record.heldBack = (record.heldBack ?? []).map((h) => (deployed.includes(h.key) ? { ...h, deployedAt: at } : h.deployedAt ? h : { ...(stillOut.find((x) => x.key === h.key) ?? h), triedAgainAt: at }));
+  run.save('deploy.json', record);
+  run.audit(deployed.length ? 'held-back-deployed' : 'held-back-still-refused', actor, { deployed, stillHeld: stillOut.map((h) => h.key), error: out.error ?? null });
+  if (out.error) throw new IscError(`${out.error}${deployed.length ? `\nDeployed: ${deployed.join(', ')}.` : ''}`);
+  return { deployed, stillHeld: stillHeld(run) };
+}
+
+export async function configCheck(run: Run, target: IscClient): Promise<ConfigCheck> {
+  const p = run.load<Plan>('plan.json');
+  const bundle = run.load<ExportDoc>('bundle.json');
+  const before = run.load<ExportDoc>('target-before.json');
+  const types = [...new Set(before.objects.map((x) => keyOf(x).split('::')[0]))].sort();
+  const after = await exportConfig(target, types, `iscdm config check ${run.id}`);
+  run.save('target-after.json', after);
+  const held = new Set(stillHeld(run).map((h) => h.key));
+  // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
+  const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
+  const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
+  const mine = compare(normalize(pick(bundle, true)), normalize(pick(after, true)));
+  const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
+  const others = compare(normalize(notHeld(pick(after, false))), normalize(notHeld(pick(before, false))));
+  return {
+    mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
+    missing: mine.onlyLeft,
+    otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].sort(),
+  };
+}
+
+/**
+ * Sources failing after a deploy that count against it: one that worked before, and one this deploy created or
+ * changed that wasn't already failing. A new source whose secrets were left to enter in SailPoint is expected to
+ * fail its connection test until they are in, so it is listed apart instead of failing the deploy.
+ */
+export function failingSources(run: Run, p: Plan, after: SourceCheck[]): { failing: SourceCheck[]; waitingForSecrets: SourceCheck[] } {
+  const inDeploy = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice('SOURCE::'.length)));
+  const supplied = new Set(run.events().filter((e) => e.event === 'secret-supplied').map((e: any) => `${e.key}|${e.field}`));
+  const waiting = new Set((p.coverage?.secrets ?? []).filter((x) => x.state === 'enter' && !supplied.has(`${x.key}|${x.field}`)).map((x) => x.key));
+  const failing: SourceCheck[] = [];
+  const waitingForSecrets: SourceCheck[] = [];
+  for (const s of after) {
+    if (s.ok) continue;
+    const before = p.sourcesBefore.find((b) => b.name === s.name);
+    if (before?.ok) failing.push(s);
+    else if (!before && inDeploy.has(s.name)) (waiting.has(`SOURCE::${s.name}`) && p.adds.includes(`SOURCE::${s.name}`) ? waitingForSecrets : failing).push(s);
+  }
+  return { failing, waitingForSecrets };
+}
+
+export async function verify(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number): Promise<VerifyResult> {
+  const p = run.load<Plan>('plan.json');
+  const checks = checksOf(p, policy);
+  const wait = waitSeconds ?? checks.verify_wait_seconds;
+  const before = run.load<Snapshot>('canaries-before.json', {});
+  const ids = Object.keys(before);
+  const scope = p.sourceCheckScope ?? 'all';
+  const sourcesAfter = scope === 'none' ? [] : await checkSources(target, scope === 'all' ? undefined : scope, 6, checks.source_check_depth === 'deep');
+  const { failing: newlyFailing, waitingForSecrets } = failingSources(run, p, sourcesAfter);
+  if (ids.length) {
+    for (let i = 0; i < ids.length; i += 250) await processIdentities(target, ids.slice(i, i + 250));
+    await sleep(wait);
+  }
+  const after = ids.length ? await snapshotIdentities(target, ids) : {};
+  run.save('canaries-after.json', after);
+  const cls = classify(before, after, p.impact.expected ?? {});
+  const cfg = checks.config_check_after_deploy ? await configCheck(run, target) : undefined;
+  const cfgOk = !cfg || (cfg.missing.length === 0 && Object.keys(cfg.mismatched).length === 0);
+  const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk;
+  const out: VerifyResult = {
+    at: now(), passed, sourcesAfter, newlyFailingSources: newlyFailing,
+    ...(waitingForSecrets.length ? { waitingForSecrets } : {}),
+    expectedChanges: cls.expected, unexpectedChanges: cls.unexpected, configCheck: cfg,
+    onFailure: passed ? undefined : checks.on_verify_failure,
+  };
+  if (passed && checks.watch_after_hours > 0) {
+    out.watch = { dueAt: new Date(Date.now() + checks.watch_after_hours * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), status: 'scheduled' };
+    run.save('watch.json', out.watch);
+  }
+  run.save('verify.json', out);
+  run.audit('verified', actor, {
+    passed, unexpected: Object.keys(cls.unexpected).length, newlyFailing: newlyFailing.length,
+    configMismatched: cfg ? Object.keys(cfg.mismatched).length + cfg.missing.length : null, otherChanges: cfg?.otherChanges.length ?? null,
+    watchDue: out.watch?.dueAt ?? null,
+  });
+  if (!passed && checks.on_verify_failure !== 'report') {
+    try {
+      out.rollback = await rollback(run, target, actor, 'automatic: verify failed', undefined, {
+        deleteAdded: checks.on_verify_failure === 'rollback_delete', method: policy.deploy_via, policy,
+      });
+    } catch (e) {
+      if (!rl.isRateLimitWait(e)) throw e;
+      // Recorded as a wait: the rollback can be started from the deployment once the allowance frees up.
+      out.rollbackWaiting = e.record;
+      run.audit('rollback-waiting', actor, { automatic: true, ...e.record });
+    }
+    run.save('verify.json', out);
+  }
+  return out;
+}
+
+/** Re-checks a verified deployment some hours later: its sources, and its test identities against the post-deploy state. */
+export async function watch(run: Run, target: IscClient, policy: Policy, actor = 'watch'): Promise<WatchState> {
+  const p = run.load<Plan>('plan.json');
+  const checks = checksOf(p, policy);
+  const st = run.load<WatchState>('watch.json');
+  try {
+    const scope = p.sourceCheckScope ?? 'all';
+    const sources = scope === 'none' ? [] : await checkSources(target, scope === 'all' ? undefined : scope, 6, checks.source_check_depth === 'deep');
+    const v = run.load<VerifyResult>('verify.json');
+    const newly = sources.filter((s) => !s.ok && v.sourcesAfter.some((b) => b.name === s.name && b.ok));
+    const after = run.load<Snapshot>('canaries-after.json', {});
+    const ids = Object.keys(after);
+    const nowSnap = ids.length ? await snapshotIdentities(target, ids) : {};
+    run.save('canaries-watch.json', nowSnap);
+    const drift = classify(after, nowSnap, {}).unexpected;
+    Object.assign(st, { status: newly.length || Object.keys(drift).length ? 'failed' : 'passed', checkedAt: now(), newlyFailingSources: newly, driftedIdentities: drift });
+  } catch (e) {
+    Object.assign(st, { status: 'error', checkedAt: now(), error: (e as Error).message.slice(0, 300) });
+  }
+  run.save('watch.json', st);
+  run.audit('watched', actor, { status: st.status, newlyFailing: st.newlyFailingSources?.length ?? 0, drifted: Object.keys(st.driftedIdentities ?? {}).length });
+  return st;
+}
+
+export interface RollbackRecord {
+  at: string;
+  actor: string;
+  reason: string;
+  restored: string[];
+  deploy: hub.Job | null;
+  /** Objects the deployment added that were deleted again (only when asked). */
+  deleted: string[];
+  deleteFailed: CleanupResult['failed'];
+  manualCleanup: string[];
+}
+
+export interface RollbackOptions {
+  /** Also delete the objects this deployment added (Configuration Hub can't). */
+  deleteAdded?: boolean;
+  /** Settings, for restoring objects the app writes itself. */
+  policy?: Policy;
+  /** How to restore changed objects; defaults to the route the deploy used. */
+  method?: 'auto' | 'spconfig' | 'confighub';
+}
+
+export async function rollback(run: Run, target: IscClient, actor: string, reason = '', draftId?: string, o: RollbackOptions = {}): Promise<RollbackRecord> {
+  if (o.policy) configureExtras(o.policy);
+  const p = run.load<Plan>('plan.json');
+  const snapshot = run.load<ExportDoc>('target-before.json');
+  const touched = new Set([...p.adds, ...Object.keys(p.modifies)]);
+  // Objects a planned delete removed: created again from the saved copy.
+  const deletedKeys = new Set(p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
+  // Restore only what this deployment touched, so unrelated production changes made since aren't reverted.
+  const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase())) };
+  // Objects that can hold a secret, and types the app writes itself, are restored with the same rules as a deploy:
+  // partial updates, never an import that carries a secret-holding list, the target's own workflow secrets.
+  const own = (k: string) => SECRET_TYPES_ROLLBACK.has(k.split('::')[0]) || !!EXTRA_TYPES[k.split('::')[0]];
+  const ownItems = all.objects.filter((o) => own(keyOf(o)));
+  const restore: ExportDoc = { ...all, objects: all.objects.filter((o) => !own(keyOf(o))) };
+  let result: hub.Job | null = null;
+  const method = draftId ? 'confighub' : (o.method ?? run.load<DeployRecord | null>('deploy.json', null)?.method ?? (run.has('deploy-journal.json') ? 'auto' : 'confighub'));
+  if (restore.objects.length && method === 'auto') {
+    const imp = restore.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]));
+    const objs = restore.objects.filter((it) => OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]));
+    if (imp.length) {
+      const job = sailpointJob(run, 'rollback-import');
+      const res = await following(job, run, actor, () => importConfig(target, { ...restore, objects: imp }, { name: `iscdm-rollback-${run.id}`, ...job }));
+      run.audit('imported', actor, { rollback: true, importJob: res.jobId, status: res.status, errors: res.errors.length });
+      if (res.status !== 'COMPLETE' || res.errors.length) {
+        throw new IscError(`Rollback import ${res.jobId} ended with ${res.status}${res.errors.length ? `:\n  - ${res.errors.map((m) => `${m.type}: ${m.text}`).join('\n  - ')}` : ''}`);
+      }
+      result = { jobId: res.jobId, status: res.status };
+    }
+    if (objs.length) {
+      const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...objs.map((it) => keyOf(it).split('::')[0])])];
+      const current = await exportConfig(target, types, `iscdm rollback ${run.id}`);
+      const out = await applyObjects(target, objs, current);
+      run.audit('restored-objects', actor, { objects: out.changes.map((c) => `${c.action} ${c.key}`), error: out.error ?? null });
+      if (out.error) throw new IscError(`Rollback: ${out.error}`);
+      result = result ?? { jobId: '', status: 'COMPLETE' };
+    }
+  } else if (restore.objects.length && method === 'spconfig') {
+    const job = sailpointJob(run, 'rollback-import');
+    const res = await following(job, run, actor, () => importConfig(target, restore, { name: `iscdm-rollback-${run.id}`, ...job }));
+    run.audit('imported', actor, { rollback: true, importJob: res.jobId, status: res.status, errors: res.errors.length });
+    if (res.status !== 'COMPLETE' || res.errors.length) {
+      throw new IscError(`Rollback import ${res.jobId} ended with ${res.status}${res.errors.length ? `:\n  - ${res.errors.map((m) => `${m.type}: ${m.text}`).join('\n  - ')}` : ''}`);
+    }
+    result = { jobId: res.jobId, status: res.status };
+  } else if (restore.objects.length) {
+    // Room for the rollback's deploy is checked before its upload, so a waiting rollback leaves nothing half done.
+    await rl.checkRoom(target.tenantName, 'confighub_deploys', 1);
+    if (!draftId) {
+      const backupId = await hub.uploadBundle(target, restore, `iscdm-rollback-${run.id}`);
+      draftId = hub.jobIdOf(await hub.createDraft(target, backupId, `iscdm-rollback-${run.id}`, undefined, 1800, () => {
+        run.audit('draft-waiting', actor, { backupId, upload: `iscdm-rollback-${run.id}` });
+        console.warn(`Waiting for a draft: in Configuration Hub on ${target.tenantName}, open Uploaded Configurations, `
+          + `choose "iscdm-rollback-${run.id}" and select Prepare Draft for Deployment. The rollback continues once it exists.`);
+      }));
+    }
+    const job = sailpointJob(run, 'rollback-confighub');
+    result = await following(job, run, actor, () => hub.deploy(target, draftId!, 3600, 1, job));
+  }
+  if (ownItems.length) {
+    const policy = o.policy;
+    if (!policy) throw new IscError('Rollback needs the settings to restore sources, workflows and other objects that can hold a secret.');
+    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...ownItems.map((it) => keyOf(it).split('::')[0])])];
+    const current = await exportConfig(target, types, `iscdm rollback ${run.id}`);
+    const handlers = deployHandlers({
+      run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
+      audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
+    });
+    const out = await applyObjects(target, ownItems, current, null, () => undefined, { handlers });
+    run.audit('restored-objects', actor, { objects: out.changes.map((c) => `${c.action} ${c.key}`), error: out.error ?? null, own: true });
+    if (out.error) {
+ const lost = /secret/i.test(out.error);
+      throw new IscError(`Rollback: ${out.error}${lost ? ' A secret SailPoint dropped during the deploy can\'t be brought back by a rollback: enter it again in SailPoint.' : ''}`);
+    }
+    result = result ?? { jobId: '', status: 'COMPLETE' };
+  }
+  // Launchers the deploy created point at their workflows, so they go first.
+  const madeLaunchers = run.load<{ id: string; name: string }[]>('launchers-created.json', []);
+  const launchersDeleted: string[] = [];
+  const launchersFailed: CleanupResult['failed'] = [];
+  const launchersLeft: string[] = [];
+  for (const l of madeLaunchers) {
+    const key = `LAUNCHER::${l.name}`;
+    if (!o.deleteAdded) { launchersLeft.push(key); continue; }
+    const r = await deleteLauncher(target, l);
+    if (r === true) launchersDeleted.push(key);
+    else { launchersFailed.push({ key, reason: r }); launchersLeft.push(key); }
+  }
+  // Config Hub never deletes, so objects the deployment added stay unless deleting them was confirmed.
+  // Objects still held back were never written, so there is nothing of them to delete or to list.
+  const neverWritten = new Set(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []);
+  const addedHere = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !neverWritten.has(k));
+  const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere) : { deleted: [], failed: [] };
+  cleanup.deleted.unshift(...launchersDeleted);
+  cleanup.failed.unshift(...launchersFailed);
+  // Custom connectors this deployment created (a version uploaded to an existing one can't be taken back).
+  const madeConnectors = run.load<{ id: string; alias: string }[]>('connectors-created.json', []);
+  const connectorsLeft: string[] = [];
+  for (const k of madeConnectors) {
+    const key = `CUSTOM_CONNECTOR::${k.alias}`;
+    if (!o.deleteAdded) { connectorsLeft.push(key); continue; }
+    try {
+      await callNamed(target, `Delete connector ${k.alias}`, 'DELETE', 'custom_connector', { id: k.id });
+      cleanup.deleted.push(key);
+    } catch (e) {
+      cleanup.failed.push({ key, reason: (e as Error).message });
+      connectorsLeft.push(key);
+    }
+  }
+  const rec: RollbackRecord = {
+    at: now(), actor, reason,
+    restored: all.objects.map(keyOf).sort(),
+    deploy: result,
+    deleted: cleanup.deleted,
+    deleteFailed: cleanup.failed,
+    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k)), ...connectorsLeft],
+  };
+  run.save('rollback.json', rec);
+  run.audit('rolled-back', actor, { reason, restored: rec.restored.length, deleted: rec.deleted.length, manualCleanup: rec.manualCleanup.length });
+  return rec;
+}
+
+/**
+ * Tries again to delete what a rollback left for manual cleanup: only objects this deployment added, and only
+ * after someone confirmed it. A delete can fail for a reason that has passed (an object still in use by another one
+ * that has since been deleted, a rate limit), so this is safe to run more than once.
+ */
+export async function retryCleanup(run: Run, target: IscClient, actor: string): Promise<RollbackRecord> {
+  const rec = run.load<RollbackRecord | null>('rollback.json', null);
+  if (!rec) throw new IscError('This deployment hasn\'t been rolled back.');
+  const p = run.load<Plan>('plan.json');
+  const added = new Set(p.adds);
+  const made = run.load<{ id: string; alias: string }[]>('connectors-created.json', []);
+  const launchers = run.load<{ id: string; name: string }[]>('launchers-created.json', []);
+  const left = rec.manualCleanup.filter((k) => added.has(k) || made.some((m) => `CUSTOM_CONNECTOR::${m.alias}` === k) || launchers.some((l) => `LAUNCHER::${l.name}` === k));
+  if (!left.length) throw new IscError('Nothing is left to delete.');
+  const first: CleanupResult = { deleted: [], failed: [] };
+  for (const k of left.filter((x) => x.startsWith('LAUNCHER::'))) {
+    const r = await deleteLauncher(target, launchers.find((l) => `LAUNCHER::${l.name}` === k)!);
+    if (r === true) first.deleted.push(k); else first.failed.push({ key: k, reason: r });
+  }
+  const objects = left.filter((k) => !k.startsWith('CUSTOM_CONNECTOR::') && !k.startsWith('LAUNCHER::'));
+  const cleanup: CleanupResult = objects.length ? await deleteAdded(target, objects) : { deleted: [], failed: [] };
+  cleanup.deleted.unshift(...first.deleted);
+  cleanup.failed.unshift(...first.failed);
+  for (const k of left.filter((x) => x.startsWith('CUSTOM_CONNECTOR::'))) {
+    const m = made.find((c) => `CUSTOM_CONNECTOR::${c.alias}` === k)!;
+    try {
+      await callNamed(target, `Delete connector ${m.alias}`, 'DELETE', 'custom_connector', { id: m.id });
+      cleanup.deleted.push(k);
+    } catch (e) {
+      if ((e as IscError).status === 404) cleanup.deleted.push(k);
+      else cleanup.failed.push({ key: k, reason: (e as Error).message });
+    }
+  }
+  const next: RollbackRecord = {
+    ...rec,
+    deleted: [...rec.deleted, ...cleanup.deleted],
+    deleteFailed: cleanup.failed,
+    manualCleanup: rec.manualCleanup.filter((k) => !cleanup.deleted.includes(k)),
+  };
+  run.save('rollback.json', next);
+  run.audit('cleanup-retried', actor, { deleted: cleanup.deleted, failed: cleanup.failed.map((f) => f.key), left: next.manualCleanup.length });
+  return next;
+}
+
+/** Deletes a launcher the deploy created: true when it is gone (already gone counts), or why not. */
+async function deleteLauncher(target: IscClient, l: { id: string; name: string }): Promise<true | string> {
+  try {
+    await callNamed(target, `Delete launcher ${l.name}`, 'DELETE', 'launcher', { id: l.id });
+    return true;
+  } catch (e) {
+    return (e as IscError).status === 404 ? true : (e as Error).message.slice(0, 300);
+  }
+}

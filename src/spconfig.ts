@@ -1,0 +1,162 @@
+/** SPConfig export and normalization, so two tenants can be compared object by object. */
+import { SPConfigApi } from 'sailpoint-api-client';
+import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
+
+export interface SpItem {
+  version?: number;
+  self?: { type?: string; id?: string; name?: string };
+  object?: Record<string, any>;
+  jwsHeader?: string;
+  jwsSignature?: string;
+  [k: string]: unknown;
+}
+export interface ExportDoc {
+  objects: SpItem[];
+  [k: string]: unknown;
+}
+export type Normalized = Record<string, any>;
+
+/** Types worth watching for drift. Unsupported ones are ignored by the tenant. */
+export const DEFAULT_TYPES = [
+  'SOURCE', 'TRANSFORM', 'RULE', 'CONNECTOR_RULE', 'IDENTITY_PROFILE', 'IDENTITY_OBJECT_CONFIG',
+  'TRIGGER_SUBSCRIPTION', 'ROLE', 'ACCESS_PROFILE', 'WORKFLOW', 'LIFECYCLE_STATE', 'GOVERNANCE_GROUP',
+  'SOD_POLICY', 'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY',
+];
+
+/** Keys that differ between tenants by nature and never count as drift. */
+const VOLATILE_KEYS = new Set([
+  'id', 'created', 'modified', 'lastUpdated', 'lastModified', 'createdAt', 'updatedAt', 'cloudExternalId',
+  'connectorId', 'healthy', 'status', 'since', 'lastAggregationDate', 'jwsHeader', 'jwsSignature',
+  'sourceConnected', 'cloudCacheUpdate', 'hasFullAggregationCompleted', 'connectorFileUploadHistory', 'modifiedBy',
+  'accountsFile',
+]);
+
+/**
+ * Extra object types read through their own APIs (see extratypes.ts), set from the admin's feature switches. When
+ * an export asks for them, or asks for the usual types, they are read and added to the export.
+ */
+let extraReader: { types: string[]; read: (client: IscClient, types: string[], sources: Map<string, string>) => Promise<SpItem[]> } | null = null;
+export function useExtraTypes(r: typeof extraReader): void {
+  extraReader = r;
+}
+
+/**
+ * Values SailPoint keeps up to date by itself while a tenant runs: aggregation bookmarks on sources
+ * (cloudCacheUpdate, and delta tokens such as userDeltaToken or groupsDeltaToken) and the identity count of an
+ * identity profile. They change with no one touching the configuration, so they never count as a change, and
+ * they are never copied to another tenant: a sandbox's delta token on a target source would make the target's
+ * next delta aggregation start from the wrong point. Without one, the next aggregation reads everything again.
+ */
+export function isRunState(key: string): boolean {
+  return key === 'cloudCacheUpdate' || key === 'identityCount' || /deltatoken$/i.test(key);
+}
+
+/** A copy of an object without the values SailPoint maintains by itself (see isRunState). Order is kept. */
+export function withoutRunState(value: any): any {
+  if (Array.isArray(value)) return value.map(withoutRunState);
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) if (!isRunState(k)) out[k] = withoutRunState(v);
+    return out;
+  }
+  return value;
+}
+
+/** The transform that holds the settings lock (settingslock.ts): the app's own, never compared or deployed. */
+export const LOCK_NAME = 'ISC Deployment Manager settings lock';
+
+export async function exportConfig(client: IscClient, types?: string[], description = 'iscdm export', timeoutSeconds = 1800,
+  objectOptions?: Record<string, { includedNames?: string[] }>): Promise<ExportDoc> {
+  const asked = types ?? [...DEFAULT_TYPES, ...(extraReader?.types ?? [])];
+  const extra = extraReader ? asked.filter((t) => extraReader!.types.includes(t)) : [];
+  // Planned deletes and attached files are this app's own entries, not SailPoint types: never asked of SP-Config.
+  const spTypes = asked.filter((t) => !extra.includes(t) && !SOURCE_DETAIL_TYPES.has(t) && !NOT_SP_CONFIG.has(t));
+  const doc = spTypes.length ? await spConfigExport(client, spTypes, description, timeoutSeconds, objectOptions) : { objects: [] as SpItem[] };
+  doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && it.self?.name === LOCK_NAME));
+  if (extra.length && extraReader) {
+    const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => [String(o.self!.name), String(o.self!.id)]));
+    doc.objects.push(...await extraReader.read(client, extra, sources));
+  }
+  return doc;
+}
+
+const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE']);
+
+/** Per-source details: read with the sources, never asked of SP-Config. */
+const SOURCE_DETAIL_TYPES = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'CUSTOM_CONNECTOR']);
+
+async function spConfigExport(client: IscClient, types: string[], description: string, timeoutSeconds: number,
+  objectOptions?: Record<string, { includedNames?: string[] }>): Promise<ExportDoc> {
+  const api = client.api(SPConfigApi);
+  const job = await client.call('SPConfig export', () =>
+    api.exportSpConfigV1({ exportPayload: { description, includeTypes: types as any, ...(objectOptions ? { objectOptions: objectOptions as any } : {}) } }));
+  const jobId = (job as any).jobId ?? (job as any).id;
+  if (!jobId) throw new IscError(`Unexpected export response: ${JSON.stringify(job)}`);
+  const poll = jobPoller(`Export ${jobId}`, jobId, timeoutSeconds);
+  for (;;) {
+    const st: any = await client.call('SPConfig export status', () => api.getSpConfigExportStatusV1({ id: jobId }));
+    if (st.status === 'COMPLETE') break;
+    if (st.status === 'FAILED' || st.status === 'CANCELLED') throw new IscError(`Export job ${jobId} ended with ${st.status}: ${st.message ?? ''}`);
+    await poll.wait();
+  }
+  const doc: any = await client.call('SPConfig export download', () => api.getSpConfigExportV1({ id: jobId }));
+  return { ...doc, objects: doc.objects ?? [] };
+}
+
+export function keyOf(item: SpItem): string {
+  const self = item.self ?? {};
+  const obj = item.object ?? {};
+  const type = self.type ?? obj.type ?? 'UNKNOWN';
+  const name = self.name ?? obj.name ?? self.id ?? '?';
+  return `${type}::${name}`;
+}
+
+/** Keep only the objects named as TYPE::name (TYPE::* = every object of a type). */
+export function select(doc: ExportDoc, keys: string[]): ExportDoc {
+  const wanted = new Set(keys);
+  const wholeTypes = new Set(keys.filter((k) => k.endsWith('::*')).map((k) => k.split('::')[0]));
+  const objects = doc.objects.filter((o) => wanted.has(keyOf(o)) || wholeTypes.has(keyOf(o).split('::')[0]));
+  const found = new Set(objects.map(keyOf));
+  const missing = [...wanted].filter((k) => !k.endsWith('::*') && !found.has(k));
+  if (missing.length) throw new IscError(`Not found in the export: ${missing.sort().join(', ')}`);
+  return { ...doc, objects };
+}
+
+export function idByName(doc: ExportDoc, type: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const o of doc.objects) if (o.self?.type === type && o.self.name && o.self.id) out[o.self.name] = o.self.id;
+  return out;
+}
+
+function strip(value: any): any {
+  if (Array.isArray(value)) {
+    const items = value.map(strip);
+    return items.sort((a, b) => (stable(a) < stable(b) ? -1 : stable(a) > stable(b) ? 1 : 0));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k)) out[k] = strip(v);
+    // SailPoint returns an unset group of fields as null on one tenant and as its fields, all null, on another.
+    const vals = Object.values(out);
+    if (vals.length && vals.every((v) => v === null)) return null;
+    return out;
+  }
+  return value;
+}
+
+/** JSON with sorted keys: a stable form for hashing and ordering. */
+export function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    // Fields left undefined are skipped, as JSON does: a bundle hashes the same before and after it is saved.
+    return `{${Object.keys(value as object).filter((k) => (value as any)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stable((value as any)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** {"TYPE::name": normalized object} keyed by type and name, because ids differ between tenants. */
+export function normalize(doc: ExportDoc): Normalized {
+  const out: Normalized = {};
+  for (const item of doc.objects ?? []) out[keyOf(item)] = strip(item.object ?? {});
+  return out;
+}

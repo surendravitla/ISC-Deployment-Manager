@@ -1,0 +1,145 @@
+# ISC Deployment Manager
+
+Moves configuration between SailPoint Identity Security Cloud tenants with a plan, approvals, impact checks,
+verification, rollback and evidence. See README.md for setup and docs/SECURITY-REVIEW.md for the security review.
+
+Each release contains the product (`.tar.gz`), a CycloneDX bill of materials (`sbom.cdx.json`), the runtime
+vulnerability check (`npm-audit.json`), the test run (`test-results.txt`) and `SHA256SUMS`.
+
+It also has the desktop app (the UI Development Kit with Deployments inside). For Windows:
+`ISC-Deployment-Manager-Setup-windows.exe` (the installer; silent install with `/S`, add `/allusers` for everyone),
+`ISC-Deployment-Manager-Portable-windows.exe` (runs without installing) and `ISC-Deployment-Manager-windows.zip`.
+Also `ISC-Deployment-Manager-macos.dmg` and `ISC-Deployment-Manager-linux.AppImage`. They are code-signed only when
+the release was built with a signing certificate; each has a GitHub build attestation either way.
+
+Check a download:
+
+    sha256sum -c SHA256SUMS                      (Windows: Get-FileHash <file> -Algorithm SHA256)
+    gh attestation verify <file> --repo <owner>/<repo>
+
+## Version 1.1.0
+
+### Not yet tried on a real tenant
+
+Everything in this list is built and covered by the automated tests against simulated tenants, but has not been
+run on a real tenant or a real service. Each is switched off until an admin switches it on, where it has a switch.
+
+| Area | Not yet tried |
+|---|---|
+| Object types deployed | Roles, identity profiles, identity attributes, governance groups, lifecycle states and SoD policies have been planned on a real tenant but deployed only against simulated tenants. Cloud rules are found and reported, never installed |
+| Object types | Password instructions (needs custom instructions switched on in both tenants); workflow parameters on deploy (needs a stored parameter of the same name in both tenants); machine identity classification; sign-in provider and network settings |
+| Access to the app | The settings lock in the target tenant; "Who can open Deployments" with a second, unlisted person (tried with one sign-in); the Getting started panel on a new install; the newer-release notice |
+| Services | ServiceNow change tickets, Slack, email, evidence to Amazon S3 |
+| Teams | Several computers sharing one data folder; roles from real governance groups with different people |
+| Installing | A clean install on a fresh computer; an upgrade from an earlier release with its data; the `iscdm://` link |
+| Platforms | macOS and Linux desktop builds are experimental: they are built by the release workflow and have not been run. Windows is the tested platform |
+| Size | Tenants with thousands of objects and identities: the largest real plan so far had 272 new objects, and the largest compare about 1,000 objects |
+
+What has been run on a real tenant pair is listed, step by step, in [TEST-RESULTS.md](TEST-RESULTS.md).
+
+
+New, and switched off until an admin switches each on under Settings › Features. Each is marked "Not yet tried
+on a tenant" in Settings and in every plan that uses it until the rules file lists it as tried; the list above
+says which still are not.
+
+- Sources with secrets: partial updates only, secrets never sent, read back after every write, entries in lists
+  matched by an identifying field; new secrets typed on the deploy screen or read from an environment variable.
+- The Secret safety check, run by an admin on the sandbox, decides per connector type whether SailPoint's import
+  may be used for sources.
+- Workflows with secrets: switched off for the update and back on, the target's own secret references kept,
+  parameters found by name, launchers for new interactive workflows.
+- Event trigger subscriptions and service desk integrations: partial updates only, secrets never sent.
+- Tenant settings field by field, with the network allow list and sign-in provider checks.
+- Source schedules, attribute sync, native change detection and machine classification.
+- Connector files and custom connector packages, attached by hand, with their checksums in the plan.
+- Planned deletes of transforms, connector rules, workflows, forms, notification templates and password
+  instructions.
+- Values per tenant, Never deploy to a tenant, and Export to Git.
+- Choose owners in the target: when a sandbox owner isn't in the target, the plan offers a search of the target's
+  people, or the person the app signs in as as a stand-in owner. Admins can remember the choice for a tenant
+  (listed under Settings › Owners in each tenant). The plan is approved again with the new owner.
+- Each plan shows its deploy order and how each object is written.
+- A source written through its own API is checked for its virtual appliance cluster at plan time (exports can
+  leave the cluster out), and values per tenant are filled in on the copy that is written, so a cluster name can be
+  given a value for each tenant.
+- Planning a deployment again keeps the connector files attached to the earlier plan.
+- When SailPoint refuses a source update, the message names the fields that were sent.
+- A custom SaaS connector the target doesn't have is created there before its version is uploaded, and a rollback that deletes what was added removes it. The plan says which will happen.
+- A rules file loaded into the data folder now also changes the paths and request headers of every call, not only how answers are read.
+- An edited rules file in the data folder is read again on the next call; the app no longer needs a restart.
+- Password instructions are read one page at a time (SailPoint has no list call for them), with the page ids in the rules file, and send the experimental header SailPoint asks for.
+- A rollback that deletes what was added now finds added password instructions, branding and service desk integrations through their own APIs. Before, they were missing from the export and reported as already gone.
+- A rollback deletes an added service desk integration before the source it manages. Before, the source delete was refused as still in use.
+- After a rollback, "Try the deletes again" removes what is still left of the objects the deployment added, for example once whatever used them is gone. Only objects that deployment added, and only after a deployer confirms.
+- When an entitlement matched by source, attribute and value isn't found, the plan says which value it looked for.
+- A new interactive workflow's trigger filter is pointed at the new workflow. Before, it still named the sandbox workflow, so its launcher could not start it.
+- A workflow step that shows a form names it by id. The plan now finds that form: it blocks when the target lacks it and it isn't in the deployment, and the deploy uses the target's id for it.
+- A new workflow is all or nothing: when a later step fails (pointing its trigger, its launcher, switching it on), the workflow and its launcher are deleted again. Before, they stayed in the target and the deployment said nothing was written.
+- Launchers the deploy creates are recorded, and a rollback that deletes what was added removes them first.
+- A deploy that failed part-way can be rolled back, including deleting what it added.
+- When a rollback deletes a workflow the deployment added, launchers that start it are deleted first, recorded or not.
+- Updating an existing workflow points its trigger at the target's own workflow, not the sandbox one.
+- A workflow is switched off before it is deleted (rollback, Try the deletes again, planned deletes): SailPoint refuses to delete one that is on.
+- A source's attribute sync with no attributes is nothing set: it is no longer listed as a change or written (SailPoint refuses to save one).
+- A rollback counts a source's settings (schedules, attribute sync, change detection, classification) as deleted with their source, instead of listing them to delete by hand.
+- Export to Git: a very short sandbox value (such as a one-character delimiter) is only reported where a field of its own object types equals it, not inside every text that happens to contain it.
+- Aggregation bookmarks (any ...DeltaToken setting) are left out of Git files and never sent in a source update, whatever the connector names them.
+- The desktop app renews the signed-in person's token before a deployment action when it has expired. Before, the Deployments pages said "Sign in first" about 12 minutes after connecting.
+- A deploy stopped by the app closing or the computer switching off can be continued with Deploy. Before, Deploy refused, taking the deploy's own writes for changes made by someone else, and an object created without an answer wasn't in its record.
+- Raw tenant exports (bundle, rollback point, comparison, drift baselines) are encrypted on disk with the data folder's key, and files from older versions are encrypted at the next start. Evidence copies are readable with credentials blanked. A credential typed into a workflow step is a plan caution of its own; a step referring to another step's output is no longer listed as a secret to set again.
+- Large plans: owners and entitlements are looked up 40 to a search instead of one each, and impact counts stop at "Most searches in one plan" (Settings, 60 by default) and list what wasn't counted. Found on a real tenant, which refused a 217-object plan after 81 searches.
+- A plan stopped by a rate limit says so on the New deployment page (it showed "Not found") and starts again by itself. Any step starts again by itself at most 3 times in a row.
+- A deploy, rollback or delete that waits for a rate limit starts again by itself at the time shown, while the app is open (Settings › Limits and links, "Start again by itself after a wait", on by default). The page follows it when it starts.
+- The waiting message goes away once the step starts again. Before, it stayed on the page while the deploy ran.
+- When Settings keep the app to a lower allowance than SailPoint's, the waiting message says so and gives SailPoint's number too. Before, it called the lower number SailPoint's.
+- "How it is deployed" shows the route the deploy really takes: with Configuration Hub, one upload and one deploy for the whole bundle, then what goes through its own API. Before, it showed the steps of the default route whatever the setting.
+- Verification counts a source the deploy created or changed that can't connect afterwards. Before, only a source that worked before the deploy was counted, so a new source that failed its connection test still showed "Deployed and verified". A new source whose secrets were left to enter in SailPoint is listed as waiting for them instead.
+- Planning a deployment again keeps it in the list and on its page while the new plan runs, waits for a rate limit or fails. The earlier plan is shown, marked "Being planned again" or "Planning again failed", and can't be approved or deployed. Before, the deployment showed "Not found" until the new plan was done, and for good if it failed. A plan waiting for a rate limit now shows the wait on the deployment's page.
+- Messages can carry "Open in the app" and "Open in the browser" buttons (Settings › Limits and links). "Open in the app" opens the desktop app at the deployment; with the optional link page (docs/open.html on a static host such as GitHub Pages) it also starts a closed app. A localhost web address no longer goes into messages, where it only opened on one computer.
+- First deployment to a tenant: a plan that needs fixing sorts its blockers by what unlocks them (people and entitlements that exist after an aggregation, connector files to attach, features switched off, other objects) and says how many objects are ready now. "Plan the ready objects now" plans those alone under the same ticket; "Use a stand-in for all missing owners" does in one step what the owner picker does one owner at a time. Each group lists its objects. The objects taken out are kept with the deployment as "left for a later deployment", by what they wait for, with a button to plan them as the next one.
+- When SailPoint fails an import because it refuses one object, the rest still go in. The app reads what did land, imports the remainder again in halves until the refused objects stand alone (at most 16 more import jobs), and holds those back with SailPoint's reason; "Deploy held-back objects" imports them again later. Before, one refused connector rule failed the whole deploy. If nothing at all went in, the deploy fails with nothing to roll back.
+- A link that switches the page from one deployment to another clears what was typed or opened for the first one (secrets typed for a deploy, the comment, the rollback and withdraw boxes, the owner search). Before, a withdraw reason typed for one deployment was still in the box on the next.
+- "Deploy held-back objects" says what happened when SailPoint refuses the objects again: each one shows "Tried again" with the time, and the activity reads "Held-back objects tried again (still refused)". Before, the page looked the same as before the click and the activity said the objects were deployed.
+- A rollback with "also delete what this deployment added" lists and counts only objects the deploy wrote. Before, objects still held back (never written) were listed and counted as deleted.
+- Two deployments are never written to the same tenant at once. A deploy, rollback, held-back deploy or delete started while another is writing to that tenant is refused with a message to wait. Before, only steps of the same deployment were kept apart.
+- Files of a deployment are written under another name first and then renamed, so the app or the computer stopping part-way never leaves half a file. An activity line cut short the same way is left out instead of making the deployment unreadable.
+- Settings > Limits and links, "Earlier plans kept in full" (3 by default): each "Plan again" keeps the plan before it with its copies of both tenants. Older plans than this number keep their plan, approvals and report and lose the copies, which take most of the disk space.
+- The app stopping while an import is under way (closed, or the computer switched off) no longer leaves the deployment showing "Approved, not deployed". It shows "Deploy stopped part-way"; Deploy carries on, taking the objects that already reached the target as its own, and a rollback removes them. Before, a later Deploy could be refused because those objects "exist now", with nothing recorded to roll back.
+- A link to another deployment opens it even while a step of the deployment on screen is running. The step carries on; the page stops following it. Before, the page stayed where it was until the step ended.
+- New, switched off until tried on a tenant: deprecation notes on the plan (Settings > Features). Lists workflow steps and triggers the target's workflow library marks as deprecated, SailPoint API paths being retired that workflows, rules or other objects call, and retired calls the app made itself. Information only; it never stops a deployment. Patterns and dates are in the rules file.
+- The app now reads SailPoint's documented `X-Deprecated: true` response header (before, only `Deprecation` and `Sunset`), and records when a tenant answers only on an older path.
+- A local copy of the rules file made before an update now gets the paths and sections the update added from the bundled file; what the local copy sets is kept. Before, the local copy replaced the bundled file whole, so a feature added by an update could find no path for its calls.
+- A plan to update a service desk integration no longer lists changes that aren't real: the ids of its sources inside its settings are compared with the target's ids, and a group of fields that is unset on both tenants but written differently (null on one, its fields all null on the other) counts as the same. The update no longer writes such a field either.
+- Deprecation notes: only the version of a workflow action a step uses counts (the workflow library lists old versions of current actions as deprecated), a far-off placeholder date is not shown as a date, and the notes are one line per object and kind, naming the steps.
+- Change tickets: a deploy the ticket stops (not approved, not found, or the ticket system not reachable) is now recorded in the activity with the reason, and each note posted to the ticket is recorded too. Before, only a failed note was recorded.
+- Experimental API header added for password policies, launchers, parameters, machine classification, notification templates, branding, access request settings and service desk integrations.
+- Settings > People and approvals, "Who can open Deployments": empty means anyone signed in, as before. With people or governance groups listed, only they, anyone named in another role, and admins can open Deployments; others are refused on every screen and request. "Tenant admins need to be listed too" keeps out SailPoint tenant admins who aren't listed. Settings that would shut out the admin saving them are refused.
+- Every activity entry and settings change made in the desktop app or on the command line also records the computer and the account signed in to it, shown beside the person in the activity. The web server leaves it out.
+- A settings file that can't be read stops the app with a message naming the file and the copy from before the last save, instead of a general error. A deployment whose plan file is damaged no longer hides the list of the others; opening it says which file is damaged.
+- New: presets under Settings > Features (Simple, Team with approvals, Regulated). A preset fills in the approval rules and a set of features for review before saving; none switches on a feature still marked "Not yet tried on a tenant". The single switches are under Advanced.
+- New: a Getting started panel on the Deployments page, with the steps from connecting the tenants to a first plan, each ticked off when done.
+- New: "Try with demo data" (desktop app): four sample deployments from made-up tenants, kept apart from real data.
+- New: "Export evidence (zip)" on a deployment: every file with the manifest of SHA-256 hashes, credentials blanked.
+- New: "Report a problem": a file to attach to an issue, with versions, which settings are set, counts and error messages; names, addresses, ids and quoted text are taken out.
+- New: a notice when a newer release exists (version number read from GitHub at most twice a day; Settings > Deploy switches it off). Inactive until the rules file names the repository.
+- A deployment's page shows when its rollback point was taken and what a rollback can't undo (an uploaded connector file).
+- The desktop app says it is single-user; the README recommends the team server for teams and has a quick start, a least-privilege guide, editions, and how to back up.
+- Release workflow: one SHA256SUMS.txt for every release file, and the team server published as a container image with a build record.
+- New: read-only mode (Settings > Deploy). Plan, impact and drift only: deploy, roll back and deletes are refused for everyone and the screens show "Read-only", so connections with read rights are enough. Plans made in this mode leave out source connection tests and SailPoint's import preview, and say so.
+- New: the activity entries of a deployment are chained (each carries the SHA-256 of the one before). A line changed, removed or added outside the app is reported on the deployment's page. Records from earlier versions are left as they are.
+- New page [SUPPORTED.md](../SUPPORTED.md): each object type and feature with its status (tested, planned only, untested, not built).
+- New: "Lock these settings in the target tenant" (Settings > People and approvals, off until a SailPoint tenant admin switches it on). The fingerprint of the saved settings is kept in the target tenant in a transform of the app's own; a settings file changed outside the app then stops planning, approving and deploying until it is put back or a tenant admin saves again. Only a tenant admin can change locked settings or remove the lock. The transform is left out of compares, plans and drift checks.
+- A settings file edited outside the app is noticed: the Deployments page shows a warning to everyone until an admin checks Settings and saves, and the settings history records when it was noticed and who accepted it. The README says what this can and can't protect, and how to keep the rules where users can't edit them.
+- An activity entry's time, event and person can no longer be replaced by a detail of the same name.
+- A workflow in the repository (test.yml) builds and tests every push and pull request on Linux and Windows.
+- Closing the desktop app while a step is running now asks first ("Keep the app open" or "Close anyway"), naming the deployment and the step. If it is closed anyway, the deployment's activity records "App closed while a step was running" with the person signed in, the step, who started it and the computer.
+- A link to a deployment now puts the app's window on top of whatever is in front (it stays on top for up to 8 seconds or until it has the keyboard). Windows does not let a program take the keyboard from the one in use, so a click in the window may still be needed. Each link is noted in links.log in the data folder.
+- A new branding is created with its product name and the other fields that an update leaves alone. Before, SailPoint refused the create ("Required field productName was missing or empty").
+- Notification templates: the description is no longer compared or sent, because SailPoint does not keep it from a save (rules file, never_copy). A local rules copy gets new never_copy entries from the bundled file.
+- Password instructions are read from the field SailPoint documents (pageContent). Not tried on a tenant: it needs custom instructions switched on in both tenants.
+- A source's connection error that is an HTML error page is shown as its text.
+- Run on a tenant on Dec 25 and no longer marked "Not yet tried" on that laptop: tenant settings (Session), access request settings, notification templates, entitlement matching, source schedules, attribute sync, native change detection and trigger subscriptions. The file in the repository still lists none as tried.
+
+Changed: while these features are off, a plan that would deploy a workflow that uses a secret, a source with a
+secret inside a list, or an event trigger subscription with HTTP basic or bearer authentication is stopped with a
+blocker. Version 1.0.0 could lose the secret in these cases.

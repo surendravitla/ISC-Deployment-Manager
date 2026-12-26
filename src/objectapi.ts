@@ -1,0 +1,524 @@
+/**
+ * Per-object deploy route: creates and updates the object types SailPoint's SP-Config import can't import
+ * (access profiles, roles, governance groups, forms, workflows, SoD policies, lifecycle states) through each
+ * type's own public API, the same APIs the admin UI uses.
+ *
+ * Sandbox and target give the same object different ids, so before writing anything every reference is
+ * translated by name: owners and other identities, sources, entitlements, access profiles, identity profiles,
+ * governance groups and the objects of this deployment. Sandbox ids that appear as plain strings (account
+ * actions' source ids, approval schemes' group ids, ids inside workflow steps) are then replaced wherever
+ * they occur. A reference that can't be found in the target stops the deploy before the first write.
+ */
+import {
+  AccessProfilesApi, CustomFormsApi, GovernanceGroupsApi, LifecycleStatesApi, RolesApi, SODPoliciesApi, SearchApi, WorkflowsApi,
+} from 'sailpoint-api-client';
+import { EXPORT_REF_TYPES, Ref, collectRefs, knownIdentities } from './analysis';
+import { IscClient, IscError } from './client';
+import { getNamed, listNamed } from './endpoints';
+import { ExportDoc, SpItem, keyOf, stable } from './spconfig';
+
+/** Types this route writes, in the order they are written (what's used before what uses it). */
+export const OBJECT_ROUTE_ORDER = ['GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE'];
+export const OBJECT_ROUTE_TYPES = new Set(OBJECT_ROUTE_ORDER);
+
+/**
+ * The whole deploy order. Objects nothing depends on come first; governance groups and password policies before
+ * the sources that may point at them; SailPoint's import in two parts around the sources written through their own
+ * API; forms before the workflows whose triggers name them; lifecycle states last, after the access they grant.
+ */
+export const DEPLOY_ORDER: { phase: 'before' | 'import1' | 'sources' | 'import2' | 'after'; types: string[] }[] = [
+  { phase: 'before', types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'PASSWORD_INSTRUCTION', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', 'CUSTOM_CONNECTOR'] },
+  { phase: 'import1', types: ['RULE', 'CONNECTOR_RULE', 'TRANSFORM', 'SOURCE'] },
+  { phase: 'sources', types: ['SOURCE', 'CONNECTOR_FILE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'SOURCE_SCHEDULE', 'SERVICE_DESK_INTEGRATION'] },
+  { phase: 'import2', types: ['IDENTITY_OBJECT_CONFIG', 'IDENTITY_PROFILE'] },
+  { phase: 'after', types: ['ACCESS_REQUEST_CONFIG', 'NOTIFICATION_TEMPLATE', 'FORM_DEFINITION', 'WORKFLOW', 'ACCESS_PROFILE', 'ROLE', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'DELETE'] },
+];
+const FULL_ORDER = DEPLOY_ORDER.flatMap((s) => s.types);
+
+/** Writes one object of a type the deploy handles itself (sources, workflows, settings...). */
+export interface WriteContext {
+  client: IscClient;
+  resolver: Resolver;
+  /** The sandbox object as exported. */
+  item: SpItem;
+  /** The same with every reference translated for the target. */
+  body: any;
+  /** The target's object (as read before the deploy), or null for a new one. */
+  current: SpItem | null;
+  say: (s: string) => void;
+}
+export type ObjectHandler = (c: WriteContext) => Promise<{ action: 'created' | 'updated' | 'unchanged'; id: string; fields?: string[]; notes?: string[] }>;
+
+/** Fields written for each type (others are read-only or export-only). Update sends only those that differ. */
+const FIELDS: Record<string, string[]> = {
+  GOVERNANCE_GROUP: ['name', 'description', 'owner'],
+  ACCESS_PROFILE: ['name', 'description', 'enabled', 'owner', 'source', 'entitlements', 'requestable', 'accessRequestConfig', 'revocationRequestConfig', 'segments', 'provisioningCriteria'],
+  ROLE: ['name', 'description', 'enabled', 'owner', 'accessProfiles', 'entitlements', 'membership', 'requestable', 'accessRequestConfig', 'revocationRequestConfig', 'segments'],
+  FORM_DEFINITION: ['name', 'description', 'owner', 'formInput', 'formElements', 'formConditions'],
+  WORKFLOW: ['name', 'description', 'owner', 'definition', 'enabled', 'trigger'],
+  SOD_POLICY: ['name', 'description', 'ownerRef', 'externalPolicyReference', 'compensatingControls', 'correctionAdvice', 'state', 'tags', 'violationOwnerAssignmentConfig', 'scheduled', 'type', 'conflictingAccessCriteria'],
+  LIFECYCLE_STATE: ['name', 'technicalName', 'description', 'enabled', 'accountActions', 'accessProfileIds', 'emailNotificationOption', 'identityState', 'accessActionConfiguration', 'priority'],
+};
+/** Fields an update can't change. */
+const FIXED: Record<string, string[]> = { ACCESS_PROFILE: ['source'], LIFECYCLE_STATE: ['technicalName'], SOD_POLICY: ['type'] };
+
+export interface ObjectChange {
+  key: string;
+  action: 'created' | 'updated' | 'unchanged';
+  id: string;
+  /** Fields written on update. */
+  fields?: string[];
+}
+
+const LIVE = new Set(['IDENTITY', 'ENTITLEMENT', 'CLUSTER']);
+const isRefType = (t: string) => !!EXPORT_REF_TYPES[t] || LIVE.has(t);
+const hex32 = /^[0-9a-f]{32}$/i;
+const dashed = (id: string) => (hex32.test(id) ? `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}` : id);
+const plain = (id: string) => id.replace(/-/g, '');
+
+/** Finds target ids by name, for configuration objects, identities and entitlements. */
+export class Resolver {
+  private readonly config = new Map<string, string>();
+  private readonly cache = new Map<string, string | null>();
+  /** References prefetch searched for and found none or several of. */
+  private readonly settled = new Set<string>();
+  /** Sandbox id (any format) → target id. */
+  readonly ids = new Map<string, string>();
+  /** Objects of this deployment that don't exist in the target yet (resolved once created). */
+  readonly pending = new Set<string>();
+
+  /** Identities the target's own objects already point to, by name (search doesn't index all of them). */
+  private readonly identities: Map<string, string>;
+
+  /** Owners matched by alias, entitlements by source, attribute and value (Settings, Features). */
+  opts: { ownerAlias?: boolean; entitlementValues?: boolean } = {};
+
+  constructor(private readonly client: IscClient, target: ExportDoc, private readonly source: IscClient | null = null) {
+    this.identities = knownIdentities(target.objects);
+    for (const o of target.objects) {
+      const id = String(o.self?.id ?? o.object?.id ?? '');
+      if (id) this.config.set(keyOf(o).toLowerCase(), id);
+    }
+    // SailPoint leaves some rules out of exports. When the target's own objects point to one by name and id,
+    // that id is the rule's id in the target.
+    const refs: Ref[] = [];
+    for (const o of target.objects) collectRefs(keyOf(o), o.object ?? {}, '', refs);
+    for (const ref of refs) {
+      if (!ref.name || !ref.id || !EXPORT_REF_TYPES[ref.type]) continue;
+      const k = `${ref.type}::${ref.name}`.toLowerCase();
+      if (!EXPORT_REF_TYPES[ref.type].some((t) => this.config.has(`${t}::${ref.name}`.toLowerCase()))) this.config.set(k, ref.id);
+    }
+  }
+
+  created(key: string, id: string, sandboxId?: string): void {
+    this.config.set(key.toLowerCase(), id);
+    this.pending.delete(key);
+    if (sandboxId) this.map(sandboxId, id);
+  }
+
+  map(sandboxId: string, targetId: string): void {
+    if (!sandboxId || !targetId || sandboxId === targetId) return;
+    this.ids.set(sandboxId, targetId);
+    this.ids.set(dashed(sandboxId), targetId.includes('-') || !hex32.test(targetId) ? targetId : dashed(targetId));
+    this.ids.set(plain(sandboxId), plain(targetId));
+  }
+
+  private async search(index: string, query: string): Promise<any[]> {
+    const api = this.client.api(SearchApi);
+    return ((await this.client.call(`Search ${index}`, () => api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 50 }))) ?? []) as any[];
+  }
+
+  /**
+   * Looks up the owners and entitlements these objects name, 40 to a search, so writing or checking many objects
+   * doesn't search once per reference (SailPoint limits searches per tenant). What a search can't settle (a full page,
+   * no single match) is left to resolve, which looks it up on its own as before.
+   */
+  async prefetch(items: SpItem[]): Promise<void> {
+    const people = new Set<string>();
+    const ents = new Map<string, { name: string; source?: string }>();
+    const walk = (node: any, sourceOf?: string): void => {
+      if (Array.isArray(node)) { for (const x of node) walk(x, sourceOf); return; }
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'IDENTITY' && node.name && !this.identities.has(String(node.name)) && !this.opts.ownerAlias) people.add(String(node.name));
+      if (node.type === 'ENTITLEMENT' && node.name && !this.opts.entitlementValues) {
+        const source = node.sourceName ? String(node.sourceName) : sourceOf;
+        ents.set(`${node.name}|${source ?? ''}`, { name: String(node.name), source });
+      }
+      for (const v of Object.values(node)) walk(v, sourceOf);
+    };
+    for (const it of items) walk(it.object ?? {}, it.object?.source?.name ? String(it.object.source.name) : undefined);
+    const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / 40) }, (_, i) => xs.slice(i * 40, i * 40 + 40));
+    const many = async (index: string, query: string) => {
+      const api = this.client.api(SearchApi);
+      return ((await this.client.call(`Search ${index}`, () => api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 250 }))) ?? []) as any[];
+    };
+    for (const part of chunks([...people])) {
+      const hits = await many('identities', part.map((n) => `name:${JSON.stringify(n)} OR displayName:${JSON.stringify(n)}`).join(' OR ')).catch(() => null);
+      if (!hits || hits.length >= 250) continue;
+      for (const n of part) {
+        // The same rule as resolve: one by name, otherwise one by display name.
+        let mine = hits.filter((h) => h.name === n);
+        if (mine.length !== 1) mine = hits.filter((h) => h.displayName === n || h.name === n);
+        if (mine.length === 1) this.cache.set(`IDENTITY|${n}||`, String(mine[0].id));
+        else this.settled.add(`IDENTITY|${n}||`);
+      }
+    }
+    for (const part of chunks([...ents.values()])) {
+      const query = part.map((e) => `(name:${JSON.stringify(e.name)}${e.source ? ` AND source.name:${JSON.stringify(e.source)}` : ''})`).join(' OR ');
+      const hits = await many('entitlements', query).catch(() => null);
+      if (!hits || hits.length >= 250) continue;
+      for (const e of part) {
+        const mine = hits.filter((h) => h.name === e.name && (!e.source || h.source?.name === e.source));
+        if (mine.length === 1) this.cache.set(`ENTITLEMENT|${e.name}|${e.source ?? ''}|`, String(mine[0].id));
+        else this.settled.add(`ENTITLEMENT|${e.name}|${e.source ?? ''}|`);
+      }
+    }
+  }
+
+  /** Target id for a reference, "pending" for an object of this deployment not created yet, or null. */
+  async resolve(type: string, name: string, sourceName?: string, sandboxId?: string): Promise<string | null> {
+    // A person is found by name alone, whatever source the object that names them belongs to.
+    const sig = `${type}|${name}|${type === 'IDENTITY' ? '' : sourceName ?? ''}|${sandboxId && (this.opts.ownerAlias || this.opts.entitlementValues) ? sandboxId : ''}`;
+    if (this.cache.has(sig) && this.cache.get(sig) !== null) return this.cache.get(sig)!;
+    // Prefetch already searched for it and found none, or several: searching again one by one finds the same.
+    if (this.settled.has(sig)) return null;
+    let id: string | null = null;
+    if (EXPORT_REF_TYPES[type]) {
+      for (const t of EXPORT_REF_TYPES[type]) {
+        const k = `${t}::${name}`;
+        if (this.pending.has(k)) return 'pending';
+        id = this.config.get(k.toLowerCase()) ?? null;
+        if (id) break;
+      }
+    } else if (type === 'IDENTITY' && this.opts.ownerAlias && sandboxId && this.source) {
+      id = await this.byAlias(sandboxId);
+    } else if (type === 'ENTITLEMENT' && this.opts.entitlementValues && sandboxId && this.source) {
+      id = await this.byValue(sandboxId);
+    } else if (type === 'CLUSTER') {
+      const all = await listNamed<any>(this.client, 'List clusters', 'clusters').catch(() => [] as any[]);
+      const hits = all.filter((c) => c.name === name);
+      id = hits.length === 1 ? String(hits[0].id) : null;
+    } else if (type === 'IDENTITY' && this.identities.has(name)) {
+      id = this.identities.get(name)!;
+    } else if (type === 'IDENTITY') {
+      const q = JSON.stringify(name);
+      let hits = (await this.search('identities', `name:${q}`)).filter((h) => h.name === name);
+      if (hits.length !== 1) hits = (await this.search('identities', `displayName:${q}`)).filter((h) => h.displayName === name || h.name === name);
+      id = hits.length === 1 ? String(hits[0].id) : null;
+    } else if (type === 'ENTITLEMENT') {
+      const q = `name:${JSON.stringify(name)}${sourceName ? ` AND source.name:${JSON.stringify(sourceName)}` : ''}`;
+      const hits = (await this.search('entitlements', q)).filter((h) => h.name === name && (!sourceName || h.source?.name === sourceName));
+      id = hits.length === 1 ? String(hits[0].id) : null;
+    }
+    this.cache.set(sig, id);
+    return id;
+  }
+
+  /** The target identity with the same alias as the sandbox identity (exactly one), or null. */
+  private async byAlias(sandboxId: string): Promise<string | null> {
+    try {
+      const s: any = await getNamed(this.source!, 'Read sandbox identity', 'identity', { id: sandboxId });
+      const alias = String(s?.alias ?? '');
+      if (!alias) return null;
+      const hits = await listNamed<any>(this.client, `Find identity ${alias}`, 'identities', {}, { filters: `alias eq "${alias.replace(/"/g, '\\"')}"` });
+      return hits.length === 1 ? String(hits[0].id) : null;
+    } catch { return null; }
+  }
+
+  /** The target entitlement with the same source, attribute and value as the sandbox one (exactly one), or null. */
+  private async byValue(sandboxId: string): Promise<string | null> {
+    try {
+      const e: any = await getNamed(this.source!, 'Read sandbox entitlement', 'entitlement', { id: sandboxId });
+      const src = e?.source?.name ? String(e.source.name) : '';
+      const sid = src ? await this.resolve('SOURCE', src) : null;
+      if (!sid || sid === 'pending') {
+        this.why.set(sandboxId, src ? `source "${src}" isn't in the target yet` : 'the sandbox entitlement has no source');
+        return null;
+      }
+      const q = (s: unknown) => String(s ?? '').replace(/"/g, '\\"');
+      const hits = await listNamed<any>(this.client, 'Find entitlement', 'entitlements', {}, { filters: `source.id eq "${sid}" and attribute eq "${q(e.attribute)}" and value eq "${q(e.value)}"` });
+      if (hits.length === 1) return String(hits[0].id);
+      this.why.set(sandboxId, `${hits.length ? `${hits.length} entitlements` : 'no entitlement'} on "${src}" with ${e.attribute} = "${e.value}"`);
+      return null;
+    } catch (err) {
+      this.why.set(sandboxId, `the lookup failed: ${(err as Error).message}`.slice(0, 200));
+      return null;
+    }
+  }
+
+  /** Why a reference looked up by alias or value wasn't found, when known. */
+  readonly why = new Map<string, string>();
+
+  /** The name of a sandbox governance group known only by id (approval schemes), from the sandbox tenant. */
+  async sandboxGroupName(id: string): Promise<string | null> {
+    if (!this.source) return null;
+    try {
+      const g: any = await this.source.call('Read sandbox governance group', () => this.source!.api(GovernanceGroupsApi).getWorkgroupV1({ id }));
+      return g?.name ? String(g.name) : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Translates every reference in a copy of the object. Returns the problems (unresolvable references). */
+export async function translate(it: SpItem, r: Resolver, dryRun = false): Promise<{ body: any; problems: string[] }> {
+  const key = keyOf(it);
+  const body = structuredClone(it.object ?? {});
+  const problems: string[] = [];
+  const sourceOf = body?.source?.name ? String(body.source.name) : undefined;
+
+  const walk = async (node: any, path: string): Promise<void> => {
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) await walk(node[i], `${path}[${i}]`);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    const t = typeof node.type === 'string' ? node.type : '';
+    if (path && isRefType(t) && node.name) {
+      const id = await r.resolve(t, String(node.name), node.sourceName ? String(node.sourceName) : sourceOf, node.id ? String(node.id) : undefined);
+      if (!id) {
+        const why = node.id ? r.why.get(String(node.id)) : undefined;
+        problems.push(`${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", which wasn't found in the target${why ? ` (matched by value: ${why})` : t === 'ENTITLEMENT' ? ' (aggregate its source first)' : ''}.`);
+      }
+      else if (id !== 'pending') {
+        if (node.id) r.map(String(node.id), id);
+        node.id = id;
+      }
+      if (node.sourceName && node.sourceId) {
+        const sid = await r.resolve('SOURCE', String(node.sourceName));
+        if (sid && sid !== 'pending') {
+          r.map(String(node.sourceId), sid);
+          node.sourceId = String(node.sourceId).includes('-') ? dashed(sid) : sid;
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== 'usedBy') await walk(v, path ? `${path}.${k}` : k);
+  };
+  await walk(body, '');
+
+  // Approval schemes name governance groups by sandbox id only.
+  const schemes = [...(body.accessRequestConfig?.approvalSchemes ?? []), ...(body.revocationRequestConfig?.approvalSchemes ?? [])];
+  for (const s of schemes) {
+    if (String(s?.approverType ?? '').toUpperCase() !== 'GOVERNANCE_GROUP' || !s.approverId || r.ids.has(String(s.approverId))) continue;
+    const name = await r.sandboxGroupName(String(s.approverId));
+    const id = name ? await r.resolve('GOVERNANCE_GROUP', name) : null;
+    if (!id) problems.push(`${key}: an approval step uses governance group ${name ? `"${name}"` : String(s.approverId)}, which wasn't found in the target.`);
+    else if (id !== 'pending') r.map(String(s.approverId), id);
+  }
+  // Lifecycle states belong to an identity profile.
+  if (it.self?.type === 'LIFECYCLE_STATE') {
+    const p = body.identityProfileRef?.name;
+    if (!p) problems.push(`${key}: the export doesn't say which identity profile this lifecycle state belongs to.`);
+  }
+  if (dryRun) return { body, problems };
+
+  // Sandbox ids used as plain strings (sourceIds, approverId, ids inside workflow steps).
+  let text = JSON.stringify(body);
+  for (const [from, to] of [...r.ids.entries()].sort((a, b) => b[0].length - a[0].length)) text = text.split(from).join(to);
+  return { body: JSON.parse(text), problems };
+}
+
+const pick = (o: any, keys: string[]) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
+const same = (a: unknown, b: unknown) => stable(a ?? null) === stable(b ?? null);
+
+async function createOne(client: IscClient, type: string, body: any): Promise<string> {
+  const b = pick(body, FIELDS[type]);
+  const what = `Create ${type} ${body.name}`;
+  let made: any;
+  switch (type) {
+    case 'GOVERNANCE_GROUP': made = await client.call(what, () => client.api(GovernanceGroupsApi).createWorkgroupV1({ workgroupDto: b as any })); break;
+    case 'ACCESS_PROFILE': made = await client.call(what, () => client.api(AccessProfilesApi).createAccessProfileV1({ accessProfile: b as any })); break;
+    case 'ROLE': made = await client.call(what, () => client.api(RolesApi).createRoleV1({ role: b as any })); break;
+    case 'FORM_DEFINITION': made = await client.call(what, () => client.api(CustomFormsApi).createFormDefinitionV1({ body: b as any })); break;
+    case 'WORKFLOW': made = await client.call(what, () => client.api(WorkflowsApi).createWorkflowV1({ createWorkflowV1Request: b as any })); break;
+    case 'SOD_POLICY': made = await client.call(what, () => client.api(SODPoliciesApi).createSodPolicyV1({ sodPolicy: b as any })); break;
+    case 'LIFECYCLE_STATE': made = await client.call(what, () => client.api(LifecycleStatesApi).createLifecycleStateV1({ identityProfileId: body.__profileId, lifecycleState: b as any })); break;
+    default: throw new IscError(`No create API for ${type}`);
+  }
+  const id = String(made?.id ?? '');
+  if (!id) throw new IscError(`${what}: SailPoint returned no id`);
+  return id;
+}
+
+async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<string[]> {
+  const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
+  if (fixed.length) throw new IscError(`${type} "${body.name}": ${fixed.join(', ')} can't be changed on an existing object. Change it in the target by hand, or delete and deploy it again.`);
+  const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !same(body[f], current?.[f]));
+  if (!fields.length) return [];
+  const ops = fields.map((f) => ({ op: 'replace', path: `/${f}`, value: body[f] }));
+  const what = `Update ${type} ${body.name}`;
+  switch (type) {
+    case 'GOVERNANCE_GROUP': await client.call(what, () => client.api(GovernanceGroupsApi).patchWorkgroupV1({ id, jsonPatchOperation: ops as any })); break;
+    case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).patchAccessProfileV1({ id, jsonPatchOperation: ops as any })); break;
+    case 'ROLE': await client.call(what, () => client.api(RolesApi).patchRoleV1({ id, jsonPatchOperation: ops as any })); break;
+    case 'FORM_DEFINITION': await client.call(what, () => client.api(CustomFormsApi).patchFormDefinitionV1({ formDefinitionID: id, body: ops as any })); break;
+    case 'WORKFLOW': await client.call(what, () => client.api(WorkflowsApi).putWorkflowV1({ id, workflowBody: pick({ ...current, ...body }, FIELDS.WORKFLOW) as any })); break;
+    case 'SOD_POLICY': await client.call(what, () => client.api(SODPoliciesApi).putSodPolicyV1({ id, sodPolicy: pick({ ...current, ...body }, FIELDS.SOD_POLICY) as any })); break;
+    case 'LIFECYCLE_STATE': await client.call(what, () => client.api(LifecycleStatesApi).updateLifecycleStatesV1({ identityProfileId: body.__profileId, lifecycleStateId: id, jsonPatchOperation: ops as any } as any)); break;
+    default: throw new IscError(`No update API for ${type}`);
+  }
+  return fields;
+}
+
+const orderOf = (k: string) => {
+  const t = k.split('::')[0];
+  const i = FULL_ORDER.lastIndexOf(t);
+  return i < 0 ? FULL_ORDER.length : i;
+};
+
+/** Checks, without writing, that every object can be written: all references resolve. */
+export async function preflightObjects(client: IscClient, items: SpItem[], target: ExportDoc, source: IscClient | null = null,
+  alsoNew: string[] = []): Promise<string[]> {
+  const r = new Resolver(client, target, source);
+  const existing = new Set(target.objects.map((o) => keyOf(o).toLowerCase()));
+  // New objects of this deployment (including ones imported before these are written) count as found.
+  for (const k of [...items.map(keyOf), ...alsoNew]) if (!existing.has(k.toLowerCase())) r.pending.add(k);
+  await r.prefetch(items);
+  const problems: string[] = [];
+  for (const it of [...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b)))) {
+    const { body, problems: p } = await translate(it, r, true);
+    problems.push(...p);
+    const cur = target.objects.find((o) => keyOf(o).toLowerCase() === keyOf(it).toLowerCase())?.object;
+    const type = keyOf(it).split('::')[0];
+    if (cur) {
+      for (const f of FIXED[type] ?? []) {
+        const a = f === 'source' ? body?.source?.name : body?.[f];
+        const b = f === 'source' ? cur?.source?.name : cur?.[f];
+        if (a !== undefined && !same(a, b)) problems.push(`${keyOf(it)}: ${f} can't be changed on an existing object (target has ${JSON.stringify(b)}).`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Writes the objects in dependency order. Stops at the first failure and reports what was already written,
+ * so a rollback can restore it.
+ */
+export async function applyObjects(client: IscClient, items: SpItem[], target: ExportDoc, source: IscClient | null = null,
+  say: (s: string) => void = () => undefined,
+  o: {
+    skip?: Set<string>; onWritten?: (c: ObjectChange) => void;
+    /** Just before an object is written, so a deploy stopped mid-call knows which object may have been written. */
+    onWriting?: (key: string, action: 'created' | 'updated') => void;
+    /** A refusal that holds this object back instead of stopping the deploy: the reason, or null to stop as usual. */
+    holdBack?: (key: string, err: unknown) => string | null;
+    onHeldBack?: (h: HeldBack) => void;
+    /** Types written by their own handler instead of the built-in create and update. */
+    handlers?: Record<string, ObjectHandler>;
+    resolverOpts?: Resolver['opts'];
+    /** Before writing an object: a reason to hold it back without touching it (null: go ahead). */
+    preHold?: (key: string) => string | null;
+  } = {}): Promise<{ changes: ObjectChange[]; heldBack: HeldBack[]; error?: string; cause?: unknown }> {
+  const r = new Resolver(client, target, source);
+  r.opts = o.resolverOpts ?? {};
+  const current = new Map(target.objects.map((o) => [keyOf(o).toLowerCase(), o]));
+  for (const it of items) if (!current.has(keyOf(it).toLowerCase())) r.pending.add(keyOf(it));
+  // Objects of this deployment that exist: map their sandbox ids to the target's.
+  for (const it of items) {
+    const cur = current.get(keyOf(it).toLowerCase());
+    if (cur && it.self?.id) r.map(String(it.self.id), String(cur.self?.id ?? cur.object?.id));
+  }
+  const sorted = [...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b)));
+  await r.prefetch(items);
+  const problems = (await Promise.all(sorted.map(async (it) => (await translate(it, r, true)).problems))).flat();
+  if (problems.length) return { changes: [], heldBack: [], error: `Nothing was written. These references couldn't be found in ${client.tenantName}:\n  - ${problems.join('\n  - ')}` };
+
+  const changes: ObjectChange[] = [];
+  const heldBack: HeldBack[] = [];
+  const hold = (h: HeldBack) => { heldBack.push(h); o.onHeldBack?.(h); };
+  for (const it of sorted) {
+    const key = keyOf(it);
+    const type = key.split('::')[0];
+    // Written by an earlier attempt of this deploy (it was paused): already done.
+    if (o.skip?.has(key.toLowerCase())) continue;
+    // Something it needs was held back: hold it back too, so nothing points at a version that isn't there.
+    const needs = refsTo(it).find((ref) => heldBack.some((h) => h.key.toLowerCase() === ref.toLowerCase()));
+    if (needs) {
+      say(`Holding back ${key}: it needs ${needs}, which was held back`);
+      hold({ key, reason: `It needs ${needs}, which was held back.`, because: needs });
+      continue;
+    }
+    const early = o.preHold?.(key) ?? null;
+    if (early) {
+      say(`Holding back ${key}: ${early}`);
+      hold({ key, reason: early });
+      continue;
+    }
+    try {
+      const { body, problems: p } = await translate(it, r);
+      if (p.length) throw new IscError(p.join(' '));
+      const handler = o.handlers?.[type];
+      if (handler) {
+        const cur0 = current.get(key.toLowerCase()) ?? null;
+        say(`${cur0 ? 'Updating' : 'Creating'} ${key}`);
+        o.onWriting?.(key, cur0 ? 'updated' : 'created');
+        const out = await handler({ client, resolver: r, item: it, body, current: cur0, say });
+        if (out.action === 'created') r.created(key, out.id, it.self?.id ? String(it.self.id) : undefined);
+        changes.push({ key, action: out.action, id: out.id, fields: out.fields });
+        o.onWritten?.(changes[changes.length - 1]);
+        continue;
+      }
+      if (type === 'LIFECYCLE_STATE') {
+        const pid = await r.resolve('IDENTITY_PROFILE', String(it.object?.identityProfileRef?.name ?? ''));
+        if (!pid || pid === 'pending') throw new IscError(`identity profile "${it.object?.identityProfileRef?.name}" not found in the target`);
+        body.__profileId = pid;
+      }
+      const cur = current.get(key.toLowerCase());
+      if (cur) {
+        const id = String(cur.self?.id ?? cur.object?.id);
+        say(`Updating ${key}`);
+        o.onWriting?.(key, 'updated');
+        const fields = await updateOne(client, type, id, body, cur.object ?? {});
+        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields });
+        o.onWritten?.(changes[changes.length - 1]);
+      } else {
+        say(`Creating ${key}`);
+        o.onWriting?.(key, 'created');
+        const id = await createOne(client, type, body);
+        r.created(key, id, it.self?.id ? String(it.self.id) : undefined);
+        changes.push({ key, action: 'created', id });
+        o.onWritten?.(changes[changes.length - 1]);
+      }
+    } catch (e) {
+      const why = o.holdBack?.(key, e) ?? null;
+      if (why) {
+        say(`Holding back ${key}: ${why}`);
+        hold({ key, reason: why });
+        continue;
+      }
+      return { changes, heldBack, error: `${key}: ${(e as Error).message}`, cause: e };
+    }
+  }
+  return { changes, heldBack };
+}
+
+/** An object the deploy didn't write because the target refused it for a reason outside the object itself. */
+export interface HeldBack {
+  key: string;
+  reason: string;
+  /** Held back because it needs this other held-back object. */
+  because?: string;
+  /** Deployed later with "Deploy held-back objects". */
+  deployedAt?: string;
+  /** "Deploy held-back objects" was tried at this time and the target refused the object again. */
+  triedAgainAt?: string;
+  /** Held back by SailPoint's import (not by its own API): deployed again with an import of its own. */
+  via?: 'import';
+}
+
+/** Other objects this one refers to, as TYPE::name (references written {type, name} anywhere in it). */
+export function refsTo(it: SpItem): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    if (!v || typeof v !== 'object') return;
+    const o = v as Record<string, unknown>;
+    if (typeof o.type === 'string' && typeof o.name === 'string' && /^[A-Z_]+$/.test(o.type)) out.add(`${o.type}::${o.name}`);
+    Object.values(o).forEach(walk);
+  };
+  walk(it.object);
+  out.delete(keyOf(it));
+  return [...out];
+}

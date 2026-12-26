@@ -1,0 +1,6 @@
+# What to deploy, one per line: TYPE::name, or TYPE::* for every object of a type.
+# Names must match the sandbox exactly. Leave out Non-Employee sources.
+SOURCE::Acme HR
+IDENTITY_PROFILE::Employees
+TRANSFORM::*
+ROLE::Finance Analyst

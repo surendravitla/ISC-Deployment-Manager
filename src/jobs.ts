@@ -1,0 +1,182 @@
+/**
+ * Long steps (comparing tenants, planning, deploying, rolling back) run in the background inside the
+ * server (or desktop app), so the app stays responsive. One job at a time per deployment, across every computer
+ * using the same data folder (a lock file held for the whole step). Job records are kept in <dataDir>/jobs/ so a
+ * page refresh, another user or another computer can follow progress; a running job renews a heartbeat, so a
+ * computer that stopped mid-step is noticed.
+ */
+import { readText } from './text';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { clock, isRateLimitWait } from './ratelimit';
+import { HOST, OWNER, acquire, lockHeld, processAlive, writeAtomic } from './shared';
+
+/** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
+const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
+const STOPPED_AFTER_MS = HEARTBEAT_MS * 6;
+
+export type JobKind = 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check';
+export interface JobRecord {
+  id: string;
+  kind: JobKind;
+  runId: string | null;
+  actor: string;
+  /** waiting: stopped by a SailPoint rate limit before changing anything; `wait` says until when. */
+  status: 'running' | 'succeeded' | 'failed' | 'waiting';
+  step: string;
+  startedAt: string;
+  finishedAt?: string;
+  error?: string;
+  wait?: { message: string; until: string };
+  result?: unknown;
+  /** The computer and process running it, and when it last said it was still running. */
+  host?: string;
+  owner?: string;
+  heartbeatAt?: string;
+}
+
+const live = new Map<string, JobRecord>();
+const busyRuns = new Set<string>();
+/** Tenants a deploy, rollback or delete is being written to by this program right now. */
+const busyTenants = new Set<string>();
+const lockName = (key: string) => `job-${key}`;
+
+const file = (dataDir: string, id: string) => join(dataDir, 'jobs', `${id}.json`);
+
+function persist(dataDir: string, job: JobRecord): void {
+  mkdirSync(join(dataDir, 'jobs'), { recursive: true });
+  writeAtomic(file(dataDir, job.id), JSON.stringify(job, null, 2));
+}
+
+export function getJob(dataDir: string, id: string): JobRecord | null {
+  if (!/^[a-f0-9-]{36}$/.test(id)) return null;
+  const j = live.get(id);
+  if (j) return j;
+  if (!existsSync(file(dataDir, id))) return null;
+  const saved = JSON.parse(readText(file(dataDir, id))) as JobRecord;
+  if (saved.status === 'running') {
+    const quiet = Date.now() - Date.parse(saved.heartbeatAt ?? saved.startedAt) > STOPPED_AFTER_MS;
+    // Stopped when: an older record with no owner (it can only have been this app, before a restart); a process
+    // on this computer that no longer exists; or another computer that stopped sending heartbeats. A job still
+    // running elsewhere is left alone.
+    let stopped: boolean;
+    if (!saved.owner) stopped = true;
+    else if (saved.owner === OWNER) stopped = false;
+    else if (saved.host === HOST) stopped = !processAlive(Number(saved.owner.split('#')[1]));
+    else stopped = quiet;
+    if (stopped) {
+      saved.status = 'failed';
+      saved.error = saved.host && saved.host !== HOST
+        ? `Stopped: ${saved.host} stopped working on this step. Check the deployment before trying again.`
+        : 'Stopped because the app was restarted while this step was running. Check the deployment before trying again.';
+      saved.finishedAt = saved.finishedAt ?? new Date().toISOString();
+      persist(dataDir, saved);
+    }
+  }
+  return saved;
+}
+
+/** Steps this copy of the app is running right now: what would stop if it closed. */
+export function stepsRunningHere(): { kind: JobKind; runId: string | null; actor: string; step: string; startedAt: string }[] {
+  return [...live.values()].filter((j) => j.status === 'running')
+    .map((j) => ({ kind: j.kind, runId: j.runId, actor: j.actor, step: j.step, startedAt: j.startedAt }));
+}
+
+/** Whether a step is running for this deployment here or on another computer using the same data folder. */
+export function isBusy(runId: string, dataDir?: string): boolean {
+  if (busyRuns.has(runId)) return true;
+  return !!dataDir && lockHeld(dataDir, lockName(runId), STOPPED_AFTER_MS);
+}
+
+/** Starts work in the background and returns at once. `work` can report its current step. */
+export function startJob(dataDir: string, kind: JobKind, runId: string | null, actor: string,
+  work: (step: (s: string) => void) => Promise<unknown>, after?: (job: JobRecord) => void, writesTo?: string): JobRecord {
+  const lockKey = runId ?? `__${kind}`;
+  if (busyRuns.has(lockKey)) throw Object.assign(new Error('Another step is already running for this deployment. Wait for it to finish.'), { status: 409 });
+  let lock: ReturnType<typeof acquire>;
+  try {
+    lock = acquire(dataDir, lockName(lockKey), runId ? `Deployment ${runId}` : 'This step', STOPPED_AFTER_MS);
+  } catch (e) {
+    throw Object.assign(new Error(`Another step is already running for this deployment${(e as Error).message.includes(' on ') ? (e as Error).message.replace(/^.* is in use( on [^(]+).*$/, '$1') : ''}. Wait for it to finish.`), { status: 409 });
+  }
+  // Two deployments are never written to the same tenant at once: each checked the tenant as it was before the other.
+  let tenantLock: ReturnType<typeof acquire> | null = null;
+  const tenantKey = writesTo ? writesTo.toLowerCase() : null;
+  if (writesTo) {
+    try {
+      if (busyTenants.has(tenantKey!)) throw new Error('busy here');
+      tenantLock = acquire(dataDir, `writes-${writesTo.toLowerCase().replace(/[^a-z0-9-]+/g, '_')}`, `Tenant ${writesTo}`, STOPPED_AFTER_MS);
+    } catch {
+      lock.release();
+      throw Object.assign(new Error(`Another deployment is being written to ${writesTo} right now. Wait for it to finish, then try again.`), { status: 409 });
+    }
+  }
+  if (tenantKey) busyTenants.add(tenantKey);
+  const now = new Date().toISOString();
+  const job: JobRecord = { id: randomUUID(), kind, runId, actor, status: 'running', step: 'Starting', startedAt: now, host: HOST, owner: OWNER, heartbeatAt: now };
+  live.set(job.id, job);
+  busyRuns.add(lockKey);
+  persist(dataDir, job);
+  const step = (s: string) => {
+    job.step = s;
+    job.heartbeatAt = new Date().toISOString();
+    persist(dataDir, job);
+    lock.renew();
+    tenantLock?.renew();
+  };
+  const beat = setInterval(() => {
+    job.heartbeatAt = new Date().toISOString();
+    try { persist(dataDir, job); lock.renew(); tenantLock?.renew(); } catch { /* the folder may be briefly unreachable */ }
+  }, HEARTBEAT_MS);
+  beat.unref?.();
+  void (async () => {
+    try {
+      job.result = await work(step);
+      job.status = 'succeeded';
+      job.step = 'Done';
+    } catch (e) {
+      if (isRateLimitWait(e)) {
+        job.status = 'waiting';
+        job.wait = { message: e.message, until: e.until.toISOString() };
+        job.step = `Waiting until ${clock(e.until)}`;
+      } else if ((e as Error).name === 'StillRunning') {
+        // SailPoint is still working on it; the next attempt follows the same job.
+        job.status = 'waiting';
+        job.wait = { message: (e as Error).message, until: '' };
+        job.step = 'Still running at SailPoint';
+      } else if ((e as Error).name === 'DeployPaused') {
+        // Part of the deploy is written; it can be resumed or rolled back.
+        const until = (e as { until?: string }).until;
+        job.status = 'waiting';
+        job.wait = { message: (e as Error).message, until: until ?? '' };
+        job.step = until ? `Paused until ${clock(new Date(until))}` : 'Paused';
+      } else {
+        job.status = 'failed';
+      }
+      job.error = (e as Error).message;
+    } finally {
+      job.finishedAt = new Date().toISOString();
+      clearInterval(beat);
+      busyRuns.delete(lockKey);
+      persist(dataDir, job);
+      lock.release();
+      tenantLock?.release();
+      if (tenantKey) busyTenants.delete(tenantKey);
+      setTimeout(() => live.delete(job.id), 60 * 60 * 1000).unref?.();
+      try { after?.(job); } catch { /* never stops the job from finishing */ }
+    }
+  })();
+  return job;
+}
+
+/** Waits for a job to finish (used by tests and scripts). */
+export async function waitForJob(dataDir: string, id: string, timeoutMs = 60_000): Promise<JobRecord> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const j = getJob(dataDir, id);
+    if (j && j.status !== 'running') return j;
+    if (Date.now() > until) throw new Error(`Job ${id} still running`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}

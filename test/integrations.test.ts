@@ -1,0 +1,96 @@
+/** Notifications (email, Slack, Teams, webhook) and change tickets (ServiceNow, Jira). */
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { sentEmails } from '../src/integrations';
+import { FakeServices } from './fakeServices';
+import { Env, cli, planCHG1, setup } from './helpers';
+
+let env: Env;
+let svc: FakeServices;
+const KEYS = ['SMTP_HOST', 'ISCDM_EMAIL_TRANSPORT', 'SLACK_WEBHOOK_URL', 'TEAMS_WEBHOOK_URL', 'WEBHOOK_URL', 'WEBHOOK_SECRET',
+  'SN_INSTANCE', 'SN_USER', 'SN_PASSWORD', 'JIRA_BASE_URL', 'JIRA_USER', 'JIRA_TOKEN'];
+
+beforeEach(async () => {
+  env = await setup();
+  svc = new FakeServices();
+  await svc.start();
+  sentEmails.length = 0;
+});
+afterEach(async () => {
+  KEYS.forEach((k) => delete process.env[k]);
+  await svc.stop();
+  await env.stop();
+});
+
+test('notifications reach email, Slack, Teams and a signed webhook; a broken channel does not stop the deployment', async () => {
+  Object.assign(process.env, {
+    ISCDM_EMAIL_TRANSPORT: 'json', SLACK_WEBHOOK_URL: `${svc.baseUrl}/slack`, TEAMS_WEBHOOK_URL: `${svc.baseUrl}/broken`,
+    WEBHOOK_URL: `${svc.baseUrl}/hook`, WEBHOOK_SECRET: 's3cret',
+  });
+  env.prd.groups['Deployment Approvers'] = { id: 'wg1', members: [{ id: 'id-test-approver', name: 'Test approver', email: 'test-approver@acme.test' }] };
+  await planCHG1({ roles: { approvers: { groups: ['Deployment Approvers'] } }, notifications: { email: { to: ['iam-team@acme.test'] } }, app_url: 'https://promo.acme.test' });
+  assert.equal(sentEmails.length, 1);
+  assert.deepEqual(sentEmails[0].to.map((t: any) => t.address).sort(), ['iam-team@acme.test', 'test-approver@acme.test']);
+  assert.match(sentEmails[0].subject, /waiting for approval: CHG1/);
+  assert.match(sentEmails[0].text, /https:\/\/promo\.acme\.test\/#\/deployment\?id=CHG1/);
+  assert.match(svc.at('/slack')[0].body.text, /waiting for approval/);
+  const hook = svc.at('/hook')[0];
+  assert.equal(hook.body.event, 'planned');
+  const expected = createHmac('sha256', 's3cret').update(JSON.stringify(hook.body)).digest('hex');
+  assert.equal(hook.headers['x-iscdm-signature'], `sha256=${expected}`);
+  const audit = readAudit();
+  const notified = audit.find((e) => e.event === 'notified');
+  assert.ok(notified.results.some((r: any) => r.channel === 'Microsoft Teams' && !r.ok));
+  assert.equal(await cli('notify-test'), 1); // Teams endpoint is down, so the test command reports a failure
+});
+
+test('Teams gets an Adaptive Card with a link', async () => {
+  Object.assign(process.env, { TEAMS_WEBHOOK_URL: `${svc.baseUrl}/teams` });
+  await planCHG1({ app_url: 'https://promo.acme.test' });
+  const card = svc.at('/teams')[0].body;
+  assert.equal(card.type, 'message');
+  assert.equal(card.attachments[0].contentType, 'application/vnd.microsoft.card.adaptive');
+  const actions = card.attachments[0].content.actions;
+  assert.equal(actions.find((a: any) => a.title === 'Open in the browser').url, 'https://promo.acme.test/#/deployment?id=CHG1');
+  assert.equal(actions.find((a: any) => a.title === 'Open in the app').url, 'http://127.0.0.1:47613/open?id=CHG1');
+});
+
+test('ServiceNow: deploy waits for an approved change, and updates are posted as work notes', async () => {
+  Object.assign(process.env, { SN_INSTANCE: svc.baseUrl, SN_USER: 'svc', SN_PASSWORD: 'pw' });
+  await planCHG1({ ticket: { system: 'servicenow', require_approved: true } });
+  await cli('approve', '--run', 'runs/CHG1', '--approver', 'test-approver');
+  assert.equal(await cli('ticket-check', '--ticket', 'CHG1'), 1);
+  assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 1); // change still "requested"
+  assert.ok(!('TRANSFORM::New Transform' in env.prd.objects));
+  svc.snApproval = 'approved';
+  assert.equal(await cli('ticket-check', '--ticket', 'CHG1'), 0);
+  assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 0);
+  const notes = svc.at('/api/now/table/change_request/abc123').map((r) => r.body.work_notes);
+  assert.ok(notes.some((n) => /Planned/.test(n)));
+  assert.ok(notes.some((n) => /Approved by test-approver/.test(n)));
+  assert.ok(notes.some((n) => /Deployed(: \d+ imported| with SP-Config import| through Configuration Hub)/.test(n)));
+  assert.match(String(svc.at('/api/now/table/change_request')[0].headers.authorization), /^Basic /);
+});
+
+test('Jira: status gate and comments', async () => {
+  Object.assign(process.env, { JIRA_BASE_URL: svc.baseUrl, JIRA_USER: 'me@acme.test', JIRA_TOKEN: 'tok' });
+  await planCHG1({ ticket: { system: 'jira', require_approved: true, approved_values: ['Approved', 'Ready to deploy'] } });
+  await cli('approve', '--run', 'runs/CHG1', '--approver', 'test-approver');
+  assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 1);
+  const refused = readAudit().filter((e) => e.event === 'ticket-refused');
+  assert.equal(refused.length, 1);
+  assert.match(refused[0].reason, /not approved yet/);
+  svc.jiraStatus = 'Ready to deploy';
+  assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 0);
+  const comments = svc.at('/rest/api/2/issue/CHG1/comment').map((r) => r.body.body);
+  assert.ok(comments.some((c) => /Deployed/.test(c)));
+  assert.ok(readAudit().some((e) => e.event === 'ticket-updated' && e.notice === 'deployed'));
+});
+
+function readAudit(): any[] {
+  const { readFileSync } = require('node:fs') as typeof import('node:fs');
+  return readFileSync('runs/CHG1/audit.jsonl', 'utf8').split('\n').filter(Boolean).map((l: string) => JSON.parse(l));
+}
+void writeFileSync;

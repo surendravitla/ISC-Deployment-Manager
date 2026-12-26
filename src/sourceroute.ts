@@ -1,0 +1,450 @@
+/**
+ * Sources, written so that no secret is ever lost or sent from one tenant to another.
+ *
+ * Existing source: a partial update of the changed fields (secrets never sent; a list holding a secret patched
+ * inside by path, its entries matched by an identifying field). New source: created with its secrets passed
+ * through for this call only (typed on the deploy screen or read from an environment variable), or created
+ * without them and shown as "Enter after deploy". Every write is read back: a secret that was there before must
+ * still be there, or the deploy stops.
+ *
+ * SailPoint's import is used for a source only when the Secret safety check passed for its connector type (run on the
+ * sandbox); then every list holding a secret is taken out of the import file and patched by path afterwards.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { IscClient, IscError } from './client';
+import { JSON_PATCH, callNamed, getNamed, listNamed, multipart } from './endpoints';
+import { loadRules } from './platform';
+import {
+  Path, PatchOp, declaredSecretNames, deleteAt, diffPatch, getAt, lostSecrets, looksLikeSql, pathText, secretLists, secretPaths, setAt,
+  suppliedSecretOps, withoutSecrets,
+} from './secrets';
+import { SpItem } from './spconfig';
+
+export interface SecretLine {
+  key: string;
+  field: string;
+  /** kept: the target's own, left alone. supplied: given at deploy. enter: someone enters it in SailPoint after. */
+  state: 'kept' | 'supplied' | 'enter';
+  how?: 'typed' | 'environment';
+}
+
+export interface ConnectorFilePlan { name: string; bytes: number; sha256: string; inTarget: boolean; upload: boolean; note: string }
+
+export interface SourcePlan {
+  key: string;
+  name: string;
+  create: boolean;
+  connectorType: string;
+  route: 'object' | 'import';
+  routeReason: string;
+  changes: string[];
+  keptLists: string[];
+  /** Lists taken out of the import file (import route), so the target keeps them and their secrets. */
+  strippedLists: string[];
+  secrets: SecretLine[];
+  /** Secret fields a new source or new list entry needs (by path), and the environment variable for each, if set. */
+  needed: { path: string; env?: string }[];
+  problems: string[];
+  notes: string[];
+  sql: string[];
+  files: ConnectorFilePlan[];
+}
+
+export class SecretLost extends IscError {
+  constructor(readonly key: string, readonly fields: string[]) {
+    super(`${key}: SailPoint no longer has ${fields.length === 1 ? 'the secret' : 'these secrets'} ${fields.join(', ')} after the write. `
+      + 'The deploy stopped. The app can\'t restore a secret SailPoint has dropped: enter it again in SailPoint, then roll back or continue.');
+    this.name = 'SecretLost';
+  }
+}
+
+// ------------------------------------------------------------------------------------------------- reading
+
+const SKIP_TOP = new Set(['schemas', 'accountCorrelationConfig', 'connectorId', 'connectorImplementationId', 'connectorAttributes.spConnectorInstanceName', 'authoritative', 'features', 'type']);
+
+export function secretNames(dataDir?: string | null): Set<string> {
+  return new Set<string>(((loadRules(dataDir) as any).secrets?.extra_names ?? []) as string[]);
+}
+
+export function identityFields(dataDir?: string | null): string[] | undefined {
+  return (loadRules(dataDir) as any).secrets?.list_identity_fields;
+}
+
+/** A source as SailPoint returns it (secrets masked), by name, or null when the tenant has none of that name. */
+export async function readSource(client: IscClient, name: string, dataDir?: string | null): Promise<any | null> {
+  const list = await listNamed<any>(client, `Find source ${name}`, 'sources', {}, { filters: `name eq "${name.replace(/"/g, '\\"')}"` });
+  const hit = list.find((s) => s.name === name);
+  if (!hit) return null;
+  return getNamed(client, `Read source ${name}`, 'source', { id: String(hit.id) });
+}
+
+export const connectorTypeOf = (s: any): string => String(s?.connectorName ?? s?.type ?? s?.connector ?? 'unknown');
+
+// ----------------------------------------------------------------------------------- Secret safety check
+
+export type SafetyStatus = 'checked' | 'failed' | 'not checked';
+export interface SafetyResult { status: SafetyStatus; at: string; source: string; survived: string[]; lost: string[]; detail: string }
+
+const safetyFile = (dataDir: string) => join(dataDir, 'secret-safety.json');
+
+export function readSafety(dataDir: string): Record<string, Record<string, SafetyResult>> {
+  try { return JSON.parse(readFileSync(safetyFile(dataDir), 'utf8')); } catch { return {}; }
+}
+
+/**
+ * The check runs on the sandbox; SailPoint handles a connector type's secrets the same way on every tenant, so a
+ * result counts for the type. One failed result anywhere means "failed".
+ */
+export function safetyStatus(dataDir: string, _tenant: string, connectorType: string): SafetyStatus {
+  const found = Object.values(readSafety(dataDir)).map((t) => t[connectorType]).filter(Boolean);
+  if (!found.length) return 'not checked';
+  return found.some((r) => r.status !== 'checked') ? 'failed' : 'checked';
+}
+
+function saveSafety(dataDir: string, tenant: string, connectorType: string, r: SafetyResult): void {
+  const all = readSafety(dataDir);
+  (all[tenant] ??= {})[connectorType] = r;
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(safetyFile(dataDir), JSON.stringify(all, null, 2));
+}
+
+/**
+ * Makes a throwaway copy of one source on the given (sandbox) tenant with made-up secrets, tries a partial update
+ * and an import as the app would send it, reads the copy back after each, records which secrets survived, and
+ * deletes the copy. No aggregation and no connection test run on the copy.
+ */
+export async function runSafetyCheck(client: IscClient, sourceName: string, dataDir: string,
+  importer: (doc: { objects: SpItem[] }) => Promise<void>, exporter: (name: string) => Promise<SpItem | null>): Promise<SafetyResult> {
+  const names = secretNames(dataDir);
+  const original = await readSource(client, sourceName, dataDir);
+  if (!original) throw new IscError(`There is no source named "${sourceName}" on ${client.tenantName}.`);
+  const type = connectorTypeOf(original);
+  const copyName = `iscdm-check-${type.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}-${Date.now().toString(36)}`;
+  const body: any = withoutSecrets(original, new Set([...names, ...declaredSecretNames(original)]));
+  for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig']) delete body[k];
+  body.name = copyName;
+  body.description = 'Temporary copy made by the Secret safety check. Deleted when the check ends.';
+  const paths = secretPaths(original, new Set([...names, ...declaredSecretNames(original)]));
+  for (const p of paths) setAt(body, p, `chk-${createHash('sha256').update(`${p.join('.')}${Math.random()}`).digest('hex').slice(0, 16)}`);
+  const allNames = new Set([...names, ...declaredSecretNames(original)]);
+  let copyId = '';
+  const lost = new Set<string>();
+  let detail = '';
+  try {
+    const made = (await callNamed<any>(client, 'Create safety check copy', 'POST', 'sources', {}, { data: body })).data;
+    copyId = String(made.id);
+    // Read back with the same field names used to fill it, so secrets inside lists are counted too.
+    const before = secretPaths(await getNamed(client, 'Read safety check copy', 'source', { id: copyId }), allNames);
+    if (before.length < paths.length) detail += `SailPoint kept ${before.length} of ${paths.length} secrets on create. `;
+    await callNamed(client, 'Partial update of safety check copy', 'PATCH', 'source', { id: copyId },
+      { data: [{ op: 'replace', path: '/description', value: 'Temporary copy (partial update tried).' }], headers: JSON_PATCH });
+    for (const f of lostSecrets(before, await getNamed(client, 'Read safety check copy', 'source', { id: copyId }))) lost.add(`${f} (partial update)`);
+    const exported = await exporter(copyName);
+    if (exported) {
+      const target = await getNamed(client, 'Read safety check copy', 'source', { id: copyId });
+      const item = prepareImportItem(exported, target, names);
+      await importer({ objects: [item.item] });
+      for (const f of lostSecrets(before, await getNamed(client, 'Read safety check copy', 'source', { id: copyId }))) lost.add(`${f} (import)`);
+    } else detail += 'The copy could not be exported, so the import was not tried. ';
+    const survived = before.map(pathText).filter((p) => ![...lost].some((l) => l.startsWith(p)));
+    const r: SafetyResult = {
+      status: lost.size || !exported ? 'failed' : 'checked', at: new Date().toISOString(), source: sourceName, survived, lost: [...lost],
+      detail: (detail + (lost.size ? `Lost: ${[...lost].join(', ')}.` : `All ${before.length} secrets survived.`)).trim(),
+    };
+    saveSafety(dataDir, client.tenantName, type, r);
+    return r;
+  } finally {
+    if (copyId) await callNamed(client, 'Delete safety check copy', 'DELETE', 'source', { id: copyId }).catch(() => undefined);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------- planning
+
+export interface SourcePlanInput {
+  item: SpItem;
+  sandboxFull: any | null;
+  targetFull: any | null;
+  tenant: string;
+  dataDir: string;
+  /** The safe route is switched on (Settings, Features). */
+  routeOn: boolean;
+  /** The deploy method is Configuration Hub (which can't take a list out of a draft). */
+  viaConfigHub: boolean;
+  /** Environment variable names for secrets of new objects, by field path. */
+  envNames: Record<string, string>;
+  /** Connector files attached for this source. */
+  attachments?: { name: string; bytes: number; sha256: string; reupload?: boolean }[];
+  /** Checksums this app uploaded before, by file name, on this tenant. */
+  uploadedBefore?: Record<string, string>;
+}
+
+export function planSource(i: SourcePlanInput): SourcePlan {
+  const key = `SOURCE::${i.item.self?.name}`;
+  const name = String(i.item.self?.name);
+  const names = new Set([...secretNames(i.dataDir), ...declaredSecretNames(i.sandboxFull), ...declaredSecretNames(i.targetFull)]);
+  const sbx = i.sandboxFull ?? i.item.object ?? {};
+  const sql = looksLikeSql(i.item.object ?? sbx);
+  const connectorType = connectorTypeOf(sbx);
+  const p: SourcePlan = {
+    key, name, create: !i.targetFull, connectorType, route: 'object', routeReason: '', changes: [], keptLists: [], strippedLists: [], secrets: [],
+    needed: [], problems: [], notes: [], sql, files: [],
+  };
+  const lists = i.targetFull ? secretLists(i.targetFull, names).map(pathText) : [];
+  const status = safetyStatus(i.dataDir, i.tenant, connectorType);
+  if (!i.routeOn) {
+    // The safe route is switched off: SailPoint's import, as before, refused where it would lose a secret.
+    p.route = 'import';
+    p.routeReason = 'Sources: partial updates and secret checks is switched off, so SailPoint\'s import is used as before.';
+    if (lists.length) p.problems.push(`${key}: ${lists.join(', ')} holds a secret, and SailPoint's import replaces the whole list, losing it. Switch on "Sources: partial updates and secret checks" under Settings, Features, or change this source by hand.`);
+    if (i.viaConfigHub && lists.length) p.problems.push(`${key}: Configuration Hub can't keep a list that holds a secret.`);
+  } else if (i.viaConfigHub) {
+    p.route = 'object';
+    p.routeReason = 'Configuration Hub hasn\'t been checked for secrets, so this source is written with partial updates after the Configuration Hub deploy.';
+  } else if (sql.length) {
+    p.route = 'object';
+    p.routeReason = `It contains SQL or a database address (${sql.slice(0, 3).join(', ')}), which the firewall in front of SailPoint refuses in import files.`;
+  } else if (status !== 'checked' || p.create) {
+    p.route = 'object';
+    p.routeReason = p.create ? 'A new source is created through its own API, so its secrets can be passed through.'
+      : `The Secret safety check is "${status}" for ${connectorType}, so only partial updates are used.`;
+  } else {
+    p.route = 'import';
+    p.routeReason = `The Secret safety check passed for ${connectorType}.`;
+  }
+
+  if (i.targetFull) {
+    for (const s of secretPaths(i.targetFull, names)) p.secrets.push({ key, field: pathText(s), state: 'kept' });
+    const plan = diffPatch(sbx, i.targetFull, { names, identity: identityFields(i.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)), ref: (v) => v });
+    p.changes = plan.changes;
+    p.keptLists = plan.keptLists;
+    // With the safe route off, the import is used (or refused above), so problems of the partial update don't apply.
+    if (i.routeOn) p.problems.push(...plan.problems.map((x) => `${key}: ${x}`));
+    p.notes.push(...plan.notes);
+    if (p.route === 'import') p.strippedLists = lists;
+    for (const np of plan.newSecrets) {
+      const t = pathText(np);
+      p.needed.push({ path: t, env: i.envNames[t] });
+      p.secrets.push({ key, field: t, state: i.envNames[t] ? 'supplied' : 'enter', how: i.envNames[t] ? 'environment' : undefined });
+    }
+  } else {
+    for (const s of secretPaths(sbx, names)) {
+      const t = pathText(s);
+      // SailPoint's import can't take a secret: with the safe route off, a new source's secrets are entered in SailPoint.
+      if (!i.routeOn) { p.secrets.push({ key, field: t, state: 'enter' }); continue; }
+      p.needed.push({ path: t, env: i.envNames[t] });
+      p.secrets.push({ key, field: t, state: i.envNames[t] ? 'supplied' : 'enter', how: i.envNames[t] ? 'environment' : undefined });
+    }
+    if (!i.routeOn && p.secrets.length) p.notes.push(`New source: SailPoint's import creates it without its ${p.secrets.length === 1 ? 'secret' : `${p.secrets.length} secrets`}; enter ${p.secrets.length === 1 ? 'it' : 'them'} in SailPoint after the deploy. To type them on the deploy screen instead, switch on "Sources: partial updates and secret checks".`);
+    if (p.needed.length) p.notes.push(`New source: ${p.needed.length === 1 ? 'its secret' : `its ${p.needed.length} secrets`} can be typed on the deploy screen or read from an environment variable set in Settings; otherwise it is created without ${p.needed.length === 1 ? 'it' : 'them'}. Its connection is tested once they are in, and its aggregation schedule waits for that test to pass.`);
+  }
+
+  // Connector files: attached by hand, compared with what the target lists as uploaded.
+  const listed = String(sbx?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const history: string[] = (i.targetFull?.connectorFileUploadHistory ?? []).map((h: any) => String(h.fileName ?? h.name ?? ''));
+  for (const a of i.attachments ?? []) {
+    const inTarget = history.includes(a.name);
+    const before = i.uploadedBefore?.[a.name];
+    const changed = before ? before !== a.sha256 : !inTarget;
+    const upload = changed || !!a.reupload;
+    p.files.push({ ...a, inTarget, upload, note: upload ? (inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : 'Already in the target with the same checksum: not uploaded.' });
+  }
+  for (const f of listed) if (!(i.attachments ?? []).some((a) => a.name === f) && !history.includes(f)) p.problems.push(`${key}: the source needs the connector file ${f}, which isn't in the target. Attach it when planning.`);
+  return p;
+}
+
+// ---------------------------------------------------------------------------------------------- writing
+
+export interface SourceWriteOptions {
+  dataDir: string;
+  /** Secret values typed on the deploy screen, by field path. Held in memory only. */
+  typed?: Record<string, string>;
+  /** Turns a sandbox reference into the target's ({type, id, name}); null when it isn't there. */
+  resolve: (ref: { type?: string; id?: string; name?: string }) => Promise<unknown | null>;
+  /** Connector files by name, read when uploading. */
+  fileBytes?: (name: string) => Buffer;
+  say?: (s: string) => void;
+  /** Records that a secret was supplied and how (never its value). */
+  onSecret?: (field: string, how: 'typed' | 'environment') => void;
+}
+
+export interface SourceWriteResult {
+  id: string;
+  action: 'create' | 'update' | 'none';
+  changed: string[];
+  test?: { status: string; details: string };
+  enterAfter: string[];
+  uploaded: string[];
+}
+
+/** Resolves every reference in an object (a copy), by name. Returns the problems for those not found. */
+async function translateRefs(obj: any, resolve: SourceWriteOptions['resolve']): Promise<string[]> {
+  const problems: string[] = [];
+  const walk = async (v: any, p: Path): Promise<void> => {
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) await walk(v[i], [...p, i]); return; }
+    if (!v || typeof v !== 'object') return;
+    for (const [k, x] of Object.entries(v)) {
+      if (x && typeof x === 'object' && !Array.isArray(x) && typeof (x as any).name === 'string' && typeof (x as any).type === 'string'
+        && Object.keys(x).every((kk) => ['type', 'id', 'name'].includes(kk))) {
+        const r = await resolve(x as any);
+        if (r === null) problems.push(`${pathText([...p, k])}: ${(x as any).type} "${(x as any).name}" isn't in the target.`);
+        else v[k] = r;
+      } else await walk(x, [...p, k]);
+    }
+  };
+  await walk(obj, []);
+  return problems;
+}
+
+/** Writes one source through its own API with partial updates; reads it back after every write. */
+export async function writeSource(target: IscClient, sandboxFull: any, plan: SourcePlan, o: SourceWriteOptions): Promise<SourceWriteResult> {
+  const names = new Set([...secretNames(o.dataDir), ...declaredSecretNames(sandboxFull)]);
+  const envNames = Object.fromEntries(plan.needed.filter((n) => n.env).map((n) => [n.path, n.env!]));
+  const current = await readSource(target, plan.name, o.dataDir);
+  const res: SourceWriteResult = { id: '', action: 'none', changed: [], enterAfter: [], uploaded: [] };
+
+  if (!current) {
+    const body: any = withoutSecrets(sandboxFull, names);
+    for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig']) delete body[k];
+    const problems = await translateRefs(body, o.resolve);
+    if (problems.length) throw new IscError(`${plan.key}: ${problems.join(' ')}`);
+    const needed = plan.needed.map((n) => n.path.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x)) as Path);
+    const sup = suppliedSecretOps(needed, o.typed, envNames);
+    for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
+    o.say?.(`Creating source ${plan.name}`);
+    const made = (await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body })).data;
+    res.id = String(made.id);
+    res.action = 'create';
+    for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
+    const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });
+    res.enterAfter = [...sup.missing, ...lostSecrets(needed.filter((p) => sup.supplied.some((s) => s.path === pathText(p))), after)];
+  } else {
+    res.id = String(current.id);
+    const before = secretPaths(current, names);
+    const fresh = diffPatch(sandboxFull, current, { names, identity: identityFields(o.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)) });
+    if (fresh.problems.length) throw new IscError(`${plan.key}: ${fresh.problems.join(' ')}`);
+    const ops = await resolveOps(fresh.ops, o.resolve);
+    if (ops.length) {
+      o.say?.(`Updating source ${plan.name}: ${ops.length} field${ops.length === 1 ? '' : 's'}`);
+      await callNamed(target, `Update source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: ops, headers: JSON_PATCH }).catch((e) => {
+        // Name the fields sent, so a refusal can be traced to one of them.
+        if (e instanceof IscError && e.status && e.status >= 400 && e.status < 500) e.message += ` Fields sent: ${ops.map((x) => `${x.op} ${x.path}`).join(', ')}.`;
+        throw e;
+      });
+      res.action = 'update';
+      res.changed = fresh.changes;
+      const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });
+      const lost = lostSecrets(before, after);
+      if (lost.length) throw new SecretLost(plan.key, lost);
+    }
+    if (fresh.newSecrets.length) {
+      const sup = suppliedSecretOps(fresh.newSecrets, o.typed, envNames);
+      if (sup.ops.length) {
+        await callNamed(target, `Set new secrets of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: sup.ops, headers: JSON_PATCH });
+        for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
+      }
+      res.enterAfter = sup.missing;
+    }
+  }
+
+  // Connector files: only new or changed ones.
+  for (const f of plan.files.filter((x) => x.upload)) {
+    await uploadConnectorFile(target, res.id, plan, f, o.fileBytes?.(f.name), o.say);
+    res.uploaded.push(f.name);
+  }
+
+  // The connection test is the proof that the secrets work. Only when nothing is left to enter.
+  if (!res.enterAfter.length && (res.action === 'create' || plan.needed.length)) res.test = await testSource(target, res.id, plan.name);
+  return res;
+}
+
+/** Uploads one approved connector file, after checking its checksum against the approved one. */
+export async function uploadConnectorFile(target: IscClient, sourceId: string, plan: { key: string; name: string }, f: ConnectorFilePlan,
+  bytes: Buffer | null | undefined, say?: (s: string) => void): Promise<void> {
+  if (!bytes) throw new IscError(`${plan.key}: the attached connector file ${f.name} is missing from the deployment.`);
+  if (createHash('sha256').update(bytes).digest('hex') !== f.sha256) throw new IscError(`${plan.key}: ${f.name} has changed since it was approved (its checksum differs). Plan again.`);
+  const body = multipart('file', f.name, bytes);
+  say?.(`Uploading connector file ${f.name} to ${plan.name}`);
+  await callNamed(target, `Upload connector file ${f.name}`, 'POST', 'connector_file', { id: sourceId }, { data: body.data, headers: body.headers });
+}
+
+export async function testSource(target: IscClient, id: string, name: string): Promise<{ status: string; details: string }> {
+  try {
+    const r = (await callNamed<any>(target, `Test connection of ${name}`, 'POST', 'source_test', { id })).data;
+    return { status: String(r?.status ?? 'UNKNOWN'), details: String(r?.details ?? '').slice(0, 300) };
+  } catch (e) {
+    return { status: 'ERROR', details: (e as Error).message.slice(0, 300) };
+  }
+}
+
+async function resolveOps(ops: PatchOp[], resolve: SourceWriteOptions['resolve']): Promise<PatchOp[]> {
+  const out: PatchOp[] = [];
+  for (const op of ops) {
+    const v = op.value as any;
+    if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.name === 'string' && typeof v.type === 'string' && Object.keys(v).every((k) => ['type', 'id', 'name'].includes(k))) {
+      const r = await resolve(v);
+      if (r === null) throw new IscError(`${op.path}: ${v.type} "${v.name}" isn't in the target.`);
+      out.push({ ...op, value: r });
+    } else if (v && typeof v === 'object') {
+      const copy = structuredClone(v);
+      const problems = await translateRefs(Array.isArray(copy) ? { list: copy } : copy, resolve);
+      if (problems.length) throw new IscError(`${op.path}: ${problems.join(' ')}`);
+      out.push({ ...op, value: copy });
+    } else out.push(op);
+  }
+  return out;
+}
+
+// --------------------------------------------------------------------------------------- import route
+
+/** The import file's copy of a source without the lists that hold secrets in the target, so the target keeps them. */
+export function prepareImportItem(item: SpItem, targetFull: any | null, names: Set<string>): { item: SpItem; stripped: string[] } {
+  const copy = structuredClone(item);
+  const stripped: string[] = [];
+  if (targetFull && copy.object) {
+    for (const lp of secretLists(targetFull, new Set([...names, ...declaredSecretNames(targetFull)]))) {
+      if (getAt(copy.object, lp) !== undefined) { deleteAt(copy.object, lp); stripped.push(pathText(lp)); }
+    }
+  }
+  return { item: copy, stripped };
+}
+
+/** After an import that left the secret-holding lists out: the in-list changes, patched by path. */
+export async function patchKeptLists(target: IscClient, sandboxFull: any, plan: SourcePlan, before: Path[], o: SourceWriteOptions): Promise<string[]> {
+  const names = new Set([...secretNames(o.dataDir), ...declaredSecretNames(sandboxFull)]);
+  const current = await readSource(target, plan.name, o.dataDir);
+  if (!current) throw new IscError(`${plan.key} isn't in the target after the import.`);
+  const lost = lostSecrets(before, current);
+  if (lost.length) throw new SecretLost(plan.key, lost);
+  const wanted = new Set(plan.strippedLists);
+  const fresh = diffPatch(sandboxFull, current, { names, identity: identityFields(o.dataDir) });
+  const ops = fresh.ops.filter((op) => [...wanted].some((l) => op.path.startsWith(`/${l.replace(/\[(\d+)\]/g, '/$1').replace(/\./g, '/')}/`)));
+  if (ops.length) {
+    await callNamed(target, `Update lists of source ${plan.name}`, 'PATCH', 'source', { id: String(current.id) }, { data: ops, headers: JSON_PATCH });
+    const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: String(current.id) });
+    const lost2 = lostSecrets(before, after);
+    if (lost2.length) throw new SecretLost(plan.key, lost2);
+  }
+  return ops.map((o2) => o2.path);
+}
+
+export function sha256(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** Checksums this app uploaded per tenant, source and file, to upload only new or changed files next time. */
+export function uploadedFiles(dataDir: string, tenant: string, source: string): Record<string, string> {
+  const f = join(dataDir, 'connector-files.json');
+  if (!existsSync(f)) return {};
+  try { return JSON.parse(readFileSync(f, 'utf8'))?.[tenant]?.[source] ?? {}; } catch { return {}; }
+}
+
+export function recordUploaded(dataDir: string, tenant: string, source: string, files: { name: string; sha256: string }[]): void {
+  const f = join(dataDir, 'connector-files.json');
+  let all: any = {};
+  try { all = JSON.parse(readFileSync(f, 'utf8')); } catch { /* new */ }
+  for (const x of files) ((all[tenant] ??= {})[source] ??= {})[x.name] = x.sha256;
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(f, JSON.stringify(all, null, 2));
+}

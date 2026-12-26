@@ -1,0 +1,682 @@
+/**
+ * An in-memory ISC tenant served over local HTTP, speaking the API subset the engine uses through
+ * SailPoint's SDK: OAuth token, SPConfig export jobs, Config Hub upload -> draft -> deploy (upsert
+ * by type+name, never deletes), sources and connection checks, identity search, identity processing
+ * (attributes computed from identity profiles) and identity preview. Used by the tests and `iscdm demo`.
+ */
+import { AddressInfo } from 'node:net';
+import { IncomingMessage, Server, ServerResponse, createServer } from 'node:http';
+import { SpItem } from '../spconfig';
+import { compile } from './searchQuery';
+import { FakeExtraState, handleExtras, importMerge, newExtraState, stripped } from './fakeExtras';
+
+/** This app's own entries and per-source details, which SP-Config refuses in an export. */
+const NOT_EXPORTABLE = new Set(['DELETE', 'CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
+
+let counter = 1000;
+export const newId = (): string => `id${counter++}`;
+
+export function item(type: string, name: string, obj: Record<string, unknown>, id?: string): SpItem {
+  const oid = id ?? newId();
+  return { version: 1, self: { type, id: oid, name }, object: { id: oid, name, ...obj } };
+}
+
+function applyTransform(tdef: any, raw: unknown): unknown {
+  if (raw === undefined || raw === null) return null;
+  const t = tdef?.type;
+  return t === 'lower' ? String(raw).toLowerCase() : t === 'upper' ? String(raw).toUpperCase() : raw;
+}
+
+interface Identity {
+  name: string;
+  profile: string;
+  raw: Record<string, string>;
+  attributes: Record<string, unknown>;
+  /** Access given directly (requests), kept across re-processing. */
+  direct: { type: string; name: string }[];
+  access: { type: string; name: string }[];
+}
+
+/** Role membership rules on identity attributes, as ISC evaluates them on identity refresh. */
+function matches(c: any, attrs: Record<string, unknown>): boolean {
+  const op = String(c?.operation ?? '').toUpperCase();
+  if (op === 'AND') return (c.children ?? []).every((x: any) => matches(x, attrs));
+  if (op === 'OR') return (c.children ?? []).some((x: any) => matches(x, attrs));
+  const v = String(attrs[String(c?.key?.property ?? '').replace(/^attribute\./, '')] ?? '');
+  const want = String(c?.stringValue ?? '');
+  switch (op) {
+    case 'EQUALS': return v === want;
+    case 'NOT_EQUALS': return v !== want;
+    case 'CONTAINS': return v.includes(want);
+    case 'STARTS_WITH': return v.startsWith(want);
+    case 'ENDS_WITH': return v.endsWith(want);
+    default: return false;
+  }
+}
+
+export class FakeTenant {
+  objects: Record<string, SpItem> = {};
+  brokenSources = new Set<string>();
+  /** What a failing source answers its connection test with; its own name when not set. */
+  brokenDetail = '';
+  identities: Record<string, Identity> = {};
+  uploads: Record<string, any> = {};
+  drafts: Record<string, any> = {};
+  deploys: Record<string, any> = {};
+  exports: Record<string, any> = {};
+  draftApprovalStatus: string | null = null;
+  breakOnDeploy: string | null = null;
+  groups: Record<string, { id: string; members: { id: string; name: string; email?: string }[] }> = {};
+  entitlements: { id: string; name: string; source: string }[] = [];
+  clusters: string[] = ['Production VA'];
+  /** Set to leave the cluster out of exported sources, as some tenants do; the source's own API still has it. */
+  exportDropsCluster = false;
+  /** Fields that only the export has (SailPoint's export adds a few to sources), added to exported sources. */
+  exportOnlySourceFields: Record<string, unknown> | null = null;
+  /** Set to make the next draft carry Configuration Hub deploy issues. */
+  draftIssues: string[] | null = null;
+  /** Like some real tenants: accept CREATE_DRAFT scheduled actions but never produce the draft. */
+  dropDraftActions = false;
+  imports: Record<string, { status: string; results: any; preview: boolean }> = {};
+  /** Count of non-preview SP-Config imports, for tests. */
+  importCount = 0;
+  /** After this many non-preview imports, the next ones are answered with 503 (the tenant went away mid-deploy). */
+  importsBeforeOutage: number | null = null;
+  /** Types SP-Config import skips (Configuration Hub can still deploy them). */
+  /** Types the import API skips (as SailPoint documents: everything but these seven). */
+  notImportable = new Set<string>(['ACCESS_PROFILE', 'ACCESS_REQUEST_CONFIG', 'ATTR_SYNC_SOURCE_CONFIG', 'AUTH_ORG', 'CAMPAIGN_FILTER', 'FORM_DEFINITION', 'GOVERNANCE_GROUP', 'LIFECYCLE_STATE', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'PASSWORD_SYNC_GROUP', 'PUBLIC_IDENTITIES_CONFIG', 'ROLE', 'SEGMENT', 'SERVICE_DESK_INTEGRATION', 'SOD_POLICY', 'TAG', 'WORKFLOW']);
+  deleted: string[] = [];
+  /** Writes through the per-object APIs: what was created, patched or replaced, with the body sent. */
+  writes: { op: 'create' | 'patch' | 'put'; key: string; body: any }[] = [];
+  /** Object names whose per-object create or update fails (to test a deploy that stops part-way). */
+  failWrites = new Set<string>();
+  /** Objects SailPoint's import refuses ("TYPE::name"): every object of that type in the same import job fails with it. */
+  refusedOnImport = new Set<string>();
+  /**
+   * Creates that never get an answer, as when the computer running the deploy is switched off mid-call: 'lost' never
+   * reaches the tenant, 'landed' is created and only the answer is lost. `hung` counts the calls held so far.
+   */
+  hangWrites = new Map<string, 'lost' | 'landed'>();
+  hung = 0;
+  /** The status a failed write answers with (500: SailPoint unavailable; 400: the object was refused). */
+  failStatus = 500;
+  /**
+   * Rate limits to answer with 429, keyed by "METHOD /path" ("DELETE /connector-rules/v1/*" matches any id).
+   * retryAfter is the Retry-After header's value (null: no header). times: how many calls to refuse (default: all).
+   */
+  rateLimit = new Map<string, { retryAfter: string | null; times?: number }>();
+  /**
+   * Fixed answers, keyed like rateLimit: a status with a body and headers (a feature switched off, a missing
+   * permission, a redirect). times: how many calls to answer this way (default: all).
+   */
+  answers = new Map<string, { status: number; body?: unknown; headers?: Record<string, string>; times?: number }>();
+  /** Objects the sign-in can't see: left out of exports, as for a sign-in with a lower user level ("TYPE::name"). */
+  hiddenFromExport = new Set<string>();
+  /** Identities that are inactive (left the company), by id. */
+  inactiveIdentities = new Set<string>();
+  /** The most items a list call gives per page, whatever was asked for (some real calls give fewer). */
+  pageCap = 250;
+  /** Objects search hasn't caught up with yet ("TYPE::name"), for this many more searches. */
+  searchLag = new Map<string, number>();
+  /** What the access token says (user level in "authorities", scopes in "scope"); none: a plain token. */
+  tokenClaims: Record<string, unknown> | null = null;
+  /** New import and deploy jobs report IN_PROGRESS for this many status checks before they finish. */
+  slowPolls = 0;
+  private pending: Record<string, number> = {};
+  /** Configuration Hub deploys write the draft, then end FAILED. */
+  deployFails = false;
+  private forExport(o: any): any {
+    if (!o || typeof o !== 'object') return o;
+    let out = o;
+    if (this.exportDropsCluster) { const { cluster: _c, ...rest } = out; out = rest; }
+    if (this.exportOnlySourceFields) out = { ...out, ...this.exportOnlySourceFields };
+    return out;
+  }
+
+  /** Lets every slow job finish at its next status check. */
+  finishJobs(): void {
+    this.pending = {};
+  }
+  /** A real import that writes this many objects, then stops with FAILED (null: imports finish). */
+  importFailsAfter: number | null = null;
+  /** The tenant's clock is this far from the computer's (sent in the Date header). */
+  clockOffsetMs = 0;
+  /** Configuration Hub backups made through BACKUP scheduled actions. */
+  backups: { jobId: string; name: string; status: string; type: string }[] = [];
+  /** Like some real tenants: BACKUP scheduled actions are accepted but nothing is made. */
+  dropBackupActions = false;
+  /** Answers every request this much later (to test steps that take a while). */
+  delayMs = 0;
+  /** Identity ids SailPoint reports as tenant admins (ORG_ADMIN). */
+  orgAdmins = new Set<string>();
+  /** Names given to Configuration Hub uploads, by upload id. */
+  uploadNames: Record<string, string> = {};
+  /** Sources whose deep configuration test fails. */
+  misconfiguredSources = new Set<string>();
+  calls: string[] = [];
+  /** Each search's index and query, in order. */
+  searches: string[] = [];
+  /** When each call arrived (milliseconds), in the order of calls. */
+  callTimes: number[] = [];
+  /** State for the wider object coverage (secrets, schedules, tenant settings...). See fakeExtras.ts. */
+  ext: FakeExtraState = newExtraState();
+  private server?: Server;
+  baseUrl = '';
+
+  constructor(readonly name: string) {}
+
+  add(it: SpItem): SpItem {
+    this.objects[`${it.self!.type}::${it.self!.name}`] = it;
+    return it;
+  }
+
+  /** What a person does with "Prepare Draft for Deployment" in Configuration Hub. */
+  prepareDraft(backupId: string, name = 'draft'): string {
+    const id = newId();
+    this.drafts[id] = {
+      jobId: id, status: 'COMPLETE', type: 'CREATE_DRAFT', mode: 'UPLOAD', name,
+      sourceBackupId: backupId, approvalStatus: this.draftApprovalStatus,
+      ...(this.draftIssues ? { objectsWithIssues: this.draftIssues } : {}),
+    };
+    this.draftIssues = null;
+    return id;
+  }
+
+  /** Ids of uploads, newest last. */
+  uploadIds(): string[] {
+    return Object.keys(this.uploads);
+  }
+
+  addIdentity(id: string, name: string, profile: string, raw: Record<string, string>, direct: { type: string; name: string }[] = []): void {
+    this.identities[id] = { name, profile, raw, attributes: {}, direct, access: [] };
+    this.compute(id);
+  }
+
+  private accessFor(attrs: Record<string, unknown>, direct: { type: string; name: string }[]): { type: string; name: string }[] {
+    const out = new Map<string, { type: string; name: string }>();
+    const add = (type: string, name: string) => out.set(`${type}:${name}`, { type, name });
+    const addAp = (name: string) => {
+      add('ACCESS_PROFILE', name);
+      for (const e of this.objects[`ACCESS_PROFILE::${name}`]?.object?.entitlements ?? []) add('ENTITLEMENT', e.name);
+    };
+    for (const d of direct) (d.type === 'ACCESS_PROFILE' ? addAp(d.name) : add(d.type, d.name));
+    for (const it of Object.values(this.objects)) {
+      if (it.self!.type !== 'ROLE') continue;
+      const r = it.object ?? {};
+      if (r.enabled === false || String(r.membership?.type ?? '') !== 'STANDARD' || !matches(r.membership.criteria, attrs)) continue;
+      add('ROLE', it.self!.name!);
+      for (const ap of r.accessProfiles ?? []) addAp(ap.name);
+      for (const e of r.entitlements ?? []) add('ENTITLEMENT', e.name);
+    }
+    return [...out.values()].sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
+  }
+
+  private doc(id: string): Record<string, any> {
+    const i = this.identities[id];
+    return { id, name: i.name, displayName: i.name, inactive: this.inactiveIdentities.has(id), identityProfile: { name: i.profile }, attributes: { ...i.attributes }, access: i.access.map((a) => ({ ...a })) };
+  }
+
+  private search(index: string, query: string): Record<string, any>[] {
+    const match = query.trim() === '*' ? () => true : compile(query);
+    if (index === 'entitlements') return this.entitlements.map((e) => ({ ...e, source: { name: e.source } })).filter(match);
+    const typed: Record<string, string> = { roles: 'ROLE', accessprofiles: 'ACCESS_PROFILE' };
+    if (typed[index]) {
+      return Object.values(this.objects).filter((i) => i.self!.type === typed[index])
+        .map((i) => ({ id: i.self!.id, name: i.self!.name })).filter((d) => {
+          const k = `${typed[index]}::${d.name}`;
+          const left = this.searchLag.get(k) ?? 0;
+          if (left > 0) this.searchLag.set(k, left - 1);
+          return left <= 0;
+        }).filter(match);
+    }
+    return Object.keys(this.identities).sort().map((id) => this.doc(id)).filter(match);
+  }
+
+  private profileCfg(profile: string): any {
+    return this.objects[`IDENTITY_PROFILE::${profile}`]?.object?.identityAttributeConfig ?? {};
+  }
+
+  private attrsFor(raw: Record<string, string>, cfg: any): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const t of cfg.attributeTransforms ?? []) {
+      const td = t.transformDefinition ?? {};
+      out[t.identityAttributeName] = applyTransform(td, raw[td.attributes?.attributeName]);
+    }
+    return out;
+  }
+
+  private compute(id: string): void {
+    const i = this.identities[id];
+    i.attributes = this.attrsFor(i.raw, this.profileCfg(i.profile));
+    i.access = this.accessFor(i.attributes, i.direct);
+  }
+
+  async start(): Promise<string> {
+    this.server = createServer((req, res) => {
+      this.handle(req, res).catch((e) => this.send(res, 500, { error: String(e) }));
+    });
+    await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
+    this.baseUrl = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
+    return this.baseUrl;
+  }
+
+  async stop(): Promise<void> {
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+  }
+
+  private send(res: ServerResponse, status: number, body: unknown): void {
+    const data = JSON.stringify(body ?? null);
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data), ...this.dateHeader() });
+    res.end(data);
+  }
+
+  private accessToken(): string {
+    if (!this.tokenClaims) return `tok-${this.name}`;
+    const b = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return `${b({ alg: 'none' })}.${b(this.tokenClaims)}.sig`;
+  }
+
+  private dateHeader(): Record<string, string> {
+    return this.clockOffsetMs ? { Date: new Date(Date.now() + this.clockOffsetMs).toUTCString() } : {};
+  }
+
+  private async body(req: IncomingMessage): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    return Buffer.concat(chunks);
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    this.callTimes.push(Date.now());
+    if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
+    const url = new URL(req.url ?? '/', 'http://x');
+    const path = url.pathname;
+    const m = req.method ?? 'GET';
+    this.calls.push(`${m} ${path}`);
+    const raw = await this.body(req);
+    const json = (): any => (raw.length ? JSON.parse(raw.toString('utf8')) : {});
+    let mm: RegExpMatchArray | null;
+
+    if (path === '/oauth/token') return this.send(res, 200, { access_token: this.accessToken(), expires_in: 3600, token_type: 'bearer' });
+    const auth = String(req.headers.authorization ?? '');
+    if (!auth.startsWith('Bearer tok-') && auth !== `Bearer ${this.accessToken()}`) return this.send(res, 401, { error: 'no token' });
+    for (const [k, rule] of this.rateLimit) {
+      const call = `${m} ${path}`;
+      if (call !== k && !(k.endsWith('/*') && call.startsWith(k.slice(0, -1)))) continue;
+      if (rule.times !== undefined && rule.times <= 0) continue;
+      if (rule.times !== undefined) rule.times--;
+      const data = JSON.stringify({ errorName: 'TooManyRequests', messages: [{ text: 'rate limit exceeded' }] });
+      res.writeHead(429, { 'Content-Type': 'application/json', ...this.dateHeader(), ...(rule.retryAfter !== null ? { 'Retry-After': rule.retryAfter } : {}) });
+      res.end(data);
+      return;
+    }
+    for (const [k, rule] of this.answers) {
+      const call = `${m} ${path}`;
+      if (call !== k && !(k.endsWith('/*') && call.startsWith(k.slice(0, -1)))) continue;
+      if (rule.times !== undefined && rule.times <= 0) continue;
+      if (rule.times !== undefined) rule.times--;
+      const data = JSON.stringify(rule.body ?? {});
+      res.writeHead(rule.status, { 'Content-Type': 'application/json', ...this.dateHeader(), ...(rule.headers ?? {}) });
+      res.end(data);
+      return;
+    }
+
+    this.ext.lastContentType = String(req.headers['content-type'] ?? '');
+    if (handleExtras(this as any, this.ext, m, path, url, json, raw, (status, b, headers) => {
+      if (typeof b === 'string') { res.writeHead(status, { ...(headers ?? {}), ...this.dateHeader() }); res.end(b); } else this.send(res, status, b);
+    })) return;
+
+    // SPConfig
+    if (m === 'POST' && path === '/sp-config/v1/export') {
+      const types = new Set<string>(json().includeTypes ?? []);
+      const id = newId();
+      // Like SailPoint: an export that names a type SP-Config doesn't know fails as a whole.
+      const unknown = [...types].filter((t) => NOT_EXPORTABLE.has(t));
+      if (unknown.length) {
+        this.exports[id] = { failed: `java.lang.IllegalArgumentException: Supplied types are not supported: [${unknown.join(', ')}]` } as any;
+        return this.send(res, 202, { jobId: id, status: 'NOT_STARTED' });
+      }
+      this.exports[id] = {
+        objects: Object.keys(this.objects).sort().map((k) => this.objects[k])
+          .filter((i) => !types.size || types.has(i.self!.type!)).filter((i) => !this.hiddenFromExport.has(`${i.self!.type}::${i.self!.name}`))
+          .map((i) => (i.self!.type === 'SOURCE' ? { ...structuredClone(i), object: this.forExport(stripped(i.object, this.ext.secretNames)) } : structuredClone(i))),
+      };
+      return this.send(res, 202, { jobId: id, status: 'NOT_STARTED' });
+    }
+    if ((mm = path.match(/^\/sp-config\/v1\/export\/([^/]+)\/download$/))) return this.send(res, 200, this.exports[mm[1]]);
+    if ((mm = path.match(/^\/sp-config\/v1\/export\/([^/]+)$/))) {
+      const e = this.exports[mm[1]] as any;
+      if (e?.failed) return this.send(res, 200, { jobId: mm[1], status: 'FAILED', message: e.failed });
+      return e ? this.send(res, 200, { jobId: mm[1], status: 'COMPLETE' }) : this.send(res, 404, {});
+    }
+
+    // Sources
+    if (m === 'GET' && path === '/sources/v1') {
+      const all = Object.values(this.objects).filter((i) => i.self!.type === 'SOURCE')
+        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', ...(i.object?.internal ? { internal: true } : {}) }));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Math.min(Number(url.searchParams.get('limit') ?? 250), this.pageCap);
+      const data = JSON.stringify(all.slice(offset, offset + limit));
+      res.writeHead(200, { 'Content-Type': 'application/json', ...this.dateHeader(), ...(url.searchParams.get('count') === 'true' ? { 'X-Total-Count': String(all.length) } : {}) });
+      return void res.end(data);
+    }
+    if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/check-connection$/))) {
+      const src = Object.values(this.objects).find((i) => i.self!.id === mm![1]);
+      if (!src) return this.send(res, 404, {});
+      return this.send(res, 200, { status: this.brokenSources.has(src.self!.name!) ? 'FAILURE' : 'SUCCESS', details: (this.brokenSources.has(src.self!.name!) && this.brokenDetail) || src.self!.name });
+    }
+
+    // Identities
+    if (m === 'POST' && (path === '/search/v1' || path === '/search/v1/count')) {
+      const b = json();
+      let hits: Record<string, any>[];
+      try {
+        this.searches.push(`${b.indices?.[0] ?? 'identities'}: ${b.query?.query ?? '*'}`);
+        hits = this.search(String(b.indices?.[0] ?? 'identities'), String(b.query?.query ?? '*'));
+      } catch (e) {
+        return this.send(res, 400, { error: String(e) });
+      }
+      if (path.endsWith('/count')) {
+        res.writeHead(204, { 'X-Total-Count': String(hits.length) });
+        return void res.end();
+      }
+      return this.send(res, 200, hits.slice(0, Number(url.searchParams.get('limit') ?? 250)));
+    }
+    if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/(test-configuration|ping-cluster)$/))) {
+      const src = Object.values(this.objects).find((o) => o.self!.type === 'SOURCE' && (o.object?.id === mm![1] || o.self!.id === mm![1] || o.self!.name === mm![1]));
+      const nm = src?.self?.name ?? '';
+      const bad = mm[2] === 'test-configuration' ? this.misconfiguredSources.has(nm) : this.brokenSources.has(nm);
+      return this.send(res, 200, bad ? { status: 'ERROR', details: `${mm[2]} failed` } : { status: 'SUCCESS' });
+    }
+    if (m === 'POST' && path === '/sod-violations/v1/predict') {
+      const b = json();
+      const i = this.identities[b.identityId];
+      if (!i) return this.send(res, 404, { error: 'identity not found' });
+      const have = new Set(i.access.map((a) => a.name));
+      for (const r of b.accessRefs ?? []) {
+        const e = this.entitlements.find((x) => x.id === r.id);
+        if (e) have.add(e.name);
+        const o = Object.values(this.objects).find((x) => x.self!.id === r.id || x.object?.id === r.id);
+        if (o) {
+          have.add(o.self!.name!);
+          for (const en of o.object?.entitlements ?? []) have.add(en.name);
+        }
+      }
+      const names = (l: any) => (l ?? []).map((x: any) => x.name);
+      const contexts = Object.values(this.objects).filter((o) => o.self!.type === 'SOD_POLICY').filter((o) => {
+        const c = o.object?.conflictingAccessCriteria ?? {};
+        return names(c.leftCriteria?.criteriaList).some((n: string) => have.has(n)) && names(c.rightCriteria?.criteriaList).some((n: string) => have.has(n));
+      }).map((o) => ({ policy: { type: 'SOD_POLICY', name: o.self!.name } }));
+      return this.send(res, 200, { violationContexts: contexts });
+    }
+    if (m === 'GET' && path === '/managed-clusters/v1') return this.send(res, 200, this.clusters.map((name, i) => ({ id: `c${i}`, name })));
+    if (m === 'POST' && path === '/identities/v1/process') {
+      for (const id of json().identityIds ?? []) if (this.identities[id]) this.compute(id);
+      return this.send(res, 202, { id: newId(), type: 'QUARTZ' });
+    }
+    if (m === 'POST' && path === '/identity-profiles/v1/identity-preview') {
+      const r = json();
+      const i = this.identities[r.identityId];
+      if (!i) return this.send(res, 404, {});
+      const next = this.attrsFor(i.raw, r.identityAttributeConfig ?? {});
+      return this.send(res, 200, {
+        identity: { id: r.identityId, name: i.name },
+        previewAttributes: Object.entries(next).map(([name, value]) => ({ name, value, previousValue: i.attributes[name] ?? null })),
+      });
+    }
+
+    // Governance groups
+    if (m === 'GET' && path === '/workgroups/v1') {
+      const f = url.searchParams.get('filters') ?? '';
+      const want = (f.match(/^name eq "(.*)"$/) ?? [])[1];
+      return this.send(res, 200, Object.entries(this.groups).filter(([n]) => !want || n === want).map(([name, g]) => ({ id: g.id, name })));
+    }
+    if ((mm = path.match(/^\/workgroups\/v1\/([^/]+)\/members$/))) {
+      const g = Object.values(this.groups).find((x) => x.id === mm![1]);
+      if (!g) return this.send(res, 404, {});
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 250);
+      return this.send(res, 200, g.members.slice(offset, offset + limit).map((x) => ({ type: 'IDENTITY', ...x })));
+    }
+
+    // A person's SailPoint rights (auth users)
+    let au: RegExpMatchArray | null;
+    if (m === 'GET' && (au = path.match(/^\/auth-users\/v1\/([^/]+)$/))) {
+      return this.send(res, 200, { id: au[1], capabilities: this.orgAdmins.has(au[1]) ? ['ORG_ADMIN'] : [] });
+    }
+
+    // Transforms by name
+    if (m === 'GET' && path === '/transforms/v1') {
+      const f = url.searchParams.get('filters') ?? url.searchParams.get('name') ?? '';
+      const want = (f.match(/^name eq "(.*)"$/) ?? [])[1] ?? (url.searchParams.get('name') || undefined);
+      return this.send(res, 200, Object.values(this.objects).filter((o) => o.self!.type === 'TRANSFORM' && (!want || o.self!.name === want)).map((o) => ({ ...o.object, id: o.self!.id, name: o.self!.name })));
+    }
+
+    // Per-object create, patch and replace (the APIs the per-object deploy route uses)
+    const COLLECTIONS: [string, string][] = [
+      ['transforms', 'TRANSFORM'],
+      ['access-profiles', 'ACCESS_PROFILE'], ['roles', 'ROLE'], ['workgroups', 'GOVERNANCE_GROUP'],
+      ['form-definitions', 'FORM_DEFINITION'], ['workflows', 'WORKFLOW'], ['sod-policies', 'SOD_POLICY'],
+    ];
+    const lc = path.match(/^\/identity-profiles\/v1\/([^/]+)\/lifecycle-states(?:\/([^/]+))?$/);
+    const col = COLLECTIONS.find(([c]) => path === `/${c}/v1` || path.startsWith(`/${c}/v1/`));
+    const colId = col ? path.slice(`/${col[0]}/v1/`.length) : '';
+    if ((col && !colId.includes('/')) || lc) {
+      const type = lc ? 'LIFECYCLE_STATE' : col![1];
+      const id = lc ? lc[2] : colId;
+      const store = (it: SpItem) => this.add(it);
+      if (m === 'POST' && !id) {
+        const b = json();
+        if (this.failWrites.has(b.name)) return this.send(res, this.failStatus, { error: 'simulated failure' });
+        const hang = this.hangWrites.get(b.name);
+        if (hang === 'lost') { this.hung++; return; }
+        const key = `${type}::${b.name}`;
+        if (this.objects[key]) return this.send(res, 400, { error: `${key} already exists` });
+        const nid = newId();
+        const obj = { ...b, id: nid };
+        if (lc) {
+          const prof = Object.values(this.objects).find((o) => o.self!.type === 'IDENTITY_PROFILE' && o.self!.id === lc[1]);
+          if (!prof) return this.send(res, 404, { error: 'identity profile not found' });
+          obj.identityProfileRef = { type: 'IDENTITY_PROFILE', id: prof.self!.id, name: prof.self!.name };
+        }
+        store({ version: 1, self: { type, id: nid, name: b.name }, object: obj });
+        this.writes.push({ op: 'create', key, body: b });
+        if (hang === 'landed') { this.hung++; return; }
+        return this.send(res, 201, obj);
+      }
+      if ((m === 'PATCH' || m === 'PUT') && id) {
+        const key = Object.keys(this.objects).find((k) => k.startsWith(`${type}::`) && this.objects[k].self!.id === id);
+        if (!key) return this.send(res, 404, { error: 'not found' });
+        const it = this.objects[key];
+        const b = json();
+        if (this.failWrites.has(it.self!.name!)) return this.send(res, this.failStatus, { error: 'simulated failure' });
+        if (m === 'PATCH') {
+          for (const op of b as any[]) {
+            if (op.op !== 'replace' && op.op !== 'add') return this.send(res, 400, { error: `unsupported op ${op.op}` });
+            const f = String(op.path).replace(/^\//, '');
+            if (f.includes('/')) return this.send(res, 400, { error: 'nested paths not supported' });
+            it.object![f] = op.value;
+          }
+        } else {
+          it.object = { ...b, id };
+        }
+        const name = String(it.object!.name ?? it.self!.name);
+        if (name !== it.self!.name) {
+          delete this.objects[key];
+          it.self!.name = name;
+          store(it);
+        }
+        this.writes.push({ op: m === 'PATCH' ? 'patch' : 'put', key: `${type}::${name}`, body: b });
+        return this.send(res, 200, it.object);
+      }
+    }
+
+    // Deletes by object type (Configuration Hub can't delete)
+    const DELETES: [RegExp, string][] = [
+      [/^\/transforms\/v1\/([^/]+)$/, 'TRANSFORM'], [/^\/roles\/v1\/([^/]+)$/, 'ROLE'], [/^\/access-profiles\/v1\/([^/]+)$/, 'ACCESS_PROFILE'],
+      [/^\/workflows\/v1\/([^/]+)$/, 'WORKFLOW'], [/^\/sod-policies\/v1\/([^/]+)$/, 'SOD_POLICY'], [/^\/form-definitions\/v1\/([^/]+)$/, 'FORM_DEFINITION'],
+      [/^\/connector-rules\/v1\/([^/]+)$/, 'CONNECTOR_RULE'], [/^\/password-policies\/v1\/([^/]+)$/, 'PASSWORD_POLICY'],
+      [/^\/identity-profiles\/v1\/([^/]+)$/, 'IDENTITY_PROFILE'], [/^\/workgroups\/v1\/([^/]+)$/, 'GOVERNANCE_GROUP'],
+      [/^\/sources\/v1\/([^/]+)$/, 'SOURCE'], [/^\/trigger-subscriptions\/v1\/([^/]+)$/, 'TRIGGER_SUBSCRIPTION'],
+    ];
+    if (m === 'DELETE') {
+      for (const [re, type] of DELETES) {
+        const hit = path.match(re);
+        if (!hit) continue;
+        const key = Object.keys(this.objects).find((k) => k.startsWith(`${type}::`) && this.objects[k].self!.id === hit[1]);
+        if (!key) return this.send(res, 404, { error: 'not found' });
+        if (type === 'WORKFLOW' && this.objects[key].object?.enabled) return this.send(res, 400, { messages: [{ text: 'not allowed: cannot delete a workflow when it is enabled' }] });
+        delete this.objects[key];
+        this.deleted.push(key);
+        res.writeHead(204);
+        return void res.end();
+      }
+    }
+
+    // SP-Config import
+    if (m === 'POST' && path === '/sp-config/v1/import') {
+      const ctype = String(req.headers['content-type'] ?? '');
+      const boundary = ctype.split('boundary=')[1];
+      if (!boundary) return this.send(res, 400, { error: 'expected multipart' });
+      const parts = raw.toString('utf8').split(`--${boundary}`);
+      const data = parts.find((p) => /name="data"/.test(p));
+      if (!data) return this.send(res, 400, { error: 'no data part' });
+      const doc = JSON.parse(data.split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, ''));
+      const preview = url.searchParams.get('preview') === 'true';
+      if (!preview && this.importsBeforeOutage !== null && this.importCount >= this.importsBeforeOutage) return this.send(res, 503, { messages: [{ text: 'Service unavailable' }] });
+      const results: Record<string, any> = {};
+      let stopped = false;
+      const sources = new Set([...Object.keys(this.objects), ...(doc.objects as SpItem[]).map((o) => `${o.self!.type}::${o.self!.name}`)]
+        .filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice(8)));
+      // A refused object fails its whole type in that import job, as SailPoint's own services do; the preview doesn't see it.
+      const badTypes = new Set(preview ? [] : (doc.objects as SpItem[]).filter((o) => this.refusedOnImport.has(`${o.self!.type}::${o.self!.name}`)).map((o) => o.self!.type!));
+      for (const it of doc.objects as SpItem[]) {
+        const t = it.self!.type!;
+        if (this.notImportable.has(t)) continue;
+        const r = (results[t] ??= { infos: [], warnings: [], errors: [], importedObjects: [] });
+        if (badTypes.has(t)) {
+          if (!r.errors.length) r.errors.push({ key: 'IMPORT_FAILED', text: `Exception communicating with target service. action=import type=${t} status=400`, details: {} });
+          stopped = true;
+          continue;
+        }
+        const srcRef = it.object?.source?.name ?? it.object?.authoritativeSource?.name;
+        if (srcRef && !sources.has(srcRef)) {
+          r.errors.push({ key: 'UNRESOLVED_REFERENCE', text: `Unable to resolve reference to SOURCE "${srcRef}"`, details: {} });
+          continue;
+        }
+        if (preview) {
+          r.infos.push({ key: 'IMPORT_PREVIEW', text: `Object to be imported: [${it.self!.id}, ${it.self!.name}]`, details: null });
+          continue;
+        }
+        if (this.importFailsAfter !== null && Object.values(results).reduce((n, x: any) => n + x.importedObjects.length, 0) >= this.importFailsAfter) {
+          r.errors.push({ key: 'IMPORT_FAILED', text: `Import stopped before ${it.self!.name}`, details: {} });
+          stopped = true;
+          break;
+        }
+        r.importedObjects.push({ type: t, id: it.self!.id, name: it.self!.name });
+        const key = `${t}::${it.self!.name}`;
+        const keep = this.objects[key]?.self?.id ?? newId();
+        const copy = structuredClone(it);
+        copy.self!.id = keep;
+        if (copy.object) copy.object.id = keep;
+        // An existing source keeps fields missing from the file, but a list in the file replaces its list.
+        if (t === 'SOURCE' && this.objects[key]) copy.object = importMerge(this.objects[key].object, copy.object);
+        this.objects[key] = copy;
+      }
+      if (!preview) {
+        this.importCount++;
+        if (this.breakOnDeploy) {
+          this.brokenSources.add(this.breakOnDeploy);
+          this.breakOnDeploy = null;
+        }
+      }
+      const id = newId();
+      this.imports[id] = { status: stopped ? 'FAILED' : 'COMPLETE', results: { results, ...(preview ? {} : { exportJobId: newId() }) }, preview };
+      if (!preview) this.pending[id] = this.slowPolls;
+      return this.send(res, 202, { jobId: id, status: 'NOT_STARTED', type: 'IMPORT' });
+    }
+    if (m === 'GET' && (mm = path.match(/^\/sp-config\/v1\/import\/([^/]+)$/))) {
+      const j = this.imports[mm[1]];
+      const waiting = (this.pending[mm[1]] ?? 0) > 0;
+      if (waiting) this.pending[mm[1]]--;
+      return j ? this.send(res, 200, { jobId: mm[1], status: waiting ? 'IN_PROGRESS' : j.status, type: 'IMPORT', created: new Date().toISOString(), modified: new Date().toISOString() }) : this.send(res, 404, {});
+    }
+    if (m === 'GET' && (mm = path.match(/^\/sp-config\/v1\/import\/([^/]+)\/download$/))) {
+      const j = this.imports[mm[1]];
+      return j ? this.send(res, 200, j.results) : this.send(res, 404, {});
+    }
+
+    // Configuration Hub
+    if (m === 'POST' && path === '/configuration-hub/v1/backups/uploads') {
+      const ctype = String(req.headers['content-type'] ?? '');
+      const boundary = ctype.split('boundary=')[1];
+      if (!boundary) return this.send(res, 400, { error: 'expected multipart' });
+      const parts = raw.toString('utf8').split(`--${boundary}`);
+      const data = parts.find((p) => /name="data"/.test(p));
+      if (!data) return this.send(res, 400, { error: 'no data part' });
+      const content = data.split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, '');
+      const id = newId();
+      this.uploads[id] = JSON.parse(content);
+      const namePart = parts.find((p) => /name="name"/.test(p));
+      if (namePart) this.uploadNames[id] = namePart.split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, '');
+      return this.send(res, 202, { jobId: id, status: 'NOT_STARTED' });
+    }
+    if (m === 'GET' && path === '/configuration-hub/v1/backups/uploads') {
+      return this.send(res, 200, Object.keys(this.uploads).map((id, i) => ({
+        jobId: id, name: this.uploadNames[id] ?? id, status: 'COMPLETE', type: 'UPLOADED', created: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+      })));
+    }
+    if (m === 'DELETE' && (mm = path.match(/^\/configuration-hub\/v1\/backups\/uploads\/([^/]+)$/))) {
+      if (!this.uploads[mm[1]]) return this.send(res, 404, {});
+      delete this.uploads[mm[1]];
+      delete this.uploadNames[mm[1]];
+      return this.send(res, 204, null);
+    }
+    if ((mm = path.match(/^\/configuration-hub\/v1\/backups\/uploads\/([^/]+)$/))) {
+      return this.uploads[mm[1]] ? this.send(res, 200, { jobId: mm[1], status: 'COMPLETE' }) : this.send(res, 404, {});
+    }
+    if (m === 'POST' && path === '/configuration-hub/v1/scheduled-actions') {
+      const r = json();
+      if (r.jobType === 'BACKUP') {
+        const id = newId();
+        if (!this.dropBackupActions) this.backups.push({ jobId: id, name: r.content?.name, status: 'COMPLETE', type: 'BACKUP' });
+        return this.send(res, 201, { id: newId(), jobType: 'BACKUP' });
+      }
+      if (r.jobType !== 'CREATE_DRAFT') return this.send(res, 400, { error: 'unsupported jobType' });
+      if (this.dropDraftActions) return this.send(res, 200, { id: newId(), jobType: 'CREATE_DRAFT' });
+      this.prepareDraft(r.content.sourceBackupId, r.content.name);
+      return this.send(res, 201, { id: newId(), jobType: 'CREATE_DRAFT' });
+    }
+    if (m === 'GET' && path === '/configuration-hub/v1/backups') return this.send(res, 200, this.backups);
+    if (m === 'GET' && path === '/configuration-hub/v1/drafts') return this.send(res, 200, Object.values(this.drafts));
+    if (m === 'POST' && path === '/configuration-hub/v1/deploys') {
+      const draft = this.drafts[json().draftId];
+      if (!draft) return this.send(res, 404, {});
+      for (const it of this.uploads[draft.sourceBackupId].objects as SpItem[]) {
+        const key = `${it.self!.type}::${it.self!.name}`;
+        const keep = this.objects[key]?.self?.id ?? newId();
+        const copy = structuredClone(it);
+        copy.self!.id = keep;
+        if (copy.object) copy.object.id = keep;
+        // An existing source keeps fields missing from the file, but a list in the file replaces its list.
+        if (it.self!.type === 'SOURCE' && this.objects[key]) copy.object = importMerge(this.objects[key].object, copy.object);
+        this.objects[key] = copy;
+      }
+      if (this.breakOnDeploy) {
+        this.brokenSources.add(this.breakOnDeploy);
+        this.breakOnDeploy = null;
+      }
+      const id = newId();
+      this.deploys[id] = { jobId: id, status: this.deployFails ? 'FAILED' : 'COMPLETE', draftId: draft.jobId };
+      this.pending[id] = this.slowPolls;
+      return this.send(res, 202, { jobId: id, status: 'NOT_STARTED' });
+    }
+    if ((mm = path.match(/^\/configuration-hub\/v1\/deploys\/([^/]+)$/))) {
+      if (!this.deploys[mm[1]]) return this.send(res, 404, {});
+      const waiting = (this.pending[mm[1]] ?? 0) > 0;
+      if (waiting) this.pending[mm[1]]--;
+      return this.send(res, 200, waiting ? { ...this.deploys[mm[1]], status: 'IN_PROGRESS' } : this.deploys[mm[1]]);
+    }
+    return this.send(res, 404, { error: `no fake route for ${m} ${path}` });
+  }
+}

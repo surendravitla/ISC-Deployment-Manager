@@ -1,0 +1,164 @@
+/** Owners chosen in the target: applied to the bundle, remembered per tenant, and forgotten. */
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember } from '../src/owners';
+import { ExportDoc } from '../src/spconfig';
+
+const doc = (): ExportDoc => ({
+  version: 1, timestamp: '', tenant: 'acme-sb', description: '', options: {},
+  objects: [
+    { version: 1, self: { type: 'SOURCE', id: 's1', name: 'Acme HR' }, object: { name: 'Acme HR', owner: { type: 'IDENTITY', id: 'sb-1', name: 'pat.lee' } } },
+    { version: 1, self: { type: 'ACCESS_PROFILE', id: 'a1', name: 'Acme Readers' }, object: { name: 'Acme Readers', owner: { type: 'IDENTITY', id: 'sb-2', name: 'sam.ray' } } },
+  ],
+} as unknown as ExportDoc);
+
+const pick = { from: 'pat.lee', to: 'test-admin', id: '2c9180867d1a2b3c' };
+
+test('a chosen owner replaces the sandbox owner with the target person, id included', () => {
+  const r = applyOwners(doc(), [pick]);
+  assert.deepEqual(r.bundle.objects[0].object!.owner, { type: 'IDENTITY', id: pick.id, name: 'test-admin' });
+  assert.equal(r.bundle.objects[1].object!.owner.name, 'sam.ray');
+  assert.equal(r.applied.length, 1);
+  assert.equal(r.applied[0].key, 'SOURCE::Acme HR');
+  assert.equal(r.applied[0].from, 'pat.lee');
+  assert.deepEqual(r.used, [pick]);
+});
+
+test('a stand-in owner is marked as one', () => {
+  const r = applyOwners(doc(), [{ ...pick, standIn: true }]);
+  assert.equal(r.applied[0].value, 'Stand-in owner');
+  assert.equal(r.used[0].standIn, true);
+});
+
+test('choices without a valid id or names are dropped', () => {
+  assert.deepEqual(cleanOwnerChoices([{ from: 'a', to: 'b', id: 'x' }, { from: '', to: 'b', id: '2c9180867d1a2b3c' }, pick, 'junk']), [pick]);
+  assert.deepEqual(cleanOwnerChoices(null), []);
+});
+
+test("this deployment's choice wins over a remembered one", () => {
+  const old = { from: 'pat.lee', to: 'test-approver', id: '2c9180867d1a0000' };
+  const other = { from: 'sam.ray', to: 'test-deployer', id: '2c9180867d1a1111' };
+  assert.deepEqual(mergeChoices([old, other], [pick]), [other, pick]);
+});
+
+test('remembered choices are kept per tenant and can be forgotten', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'owners-'));
+  remember(dir, 'acme-qa', [pick]);
+  remember(dir, 'acme-qa', [{ ...pick, to: 'test-approver' }]);
+  remember(dir, 'acme-prod', [pick]);
+  const all = readRemembered(dir);
+  assert.equal(all['acme-qa'].length, 1);
+  assert.equal(all['acme-qa'][0].to, 'test-approver');
+  forget(dir, 'acme-qa', 'pat.lee');
+  assert.equal(readRemembered(dir)['acme-qa'], undefined);
+  assert.equal(readRemembered(dir)['acme-prod'].length, 1);
+});
+
+test("with partial updates off, a new source's secrets are entered in SailPoint, not typed at deploy", async () => {
+  const { planSource } = await import('../src/sourceroute');
+  const dir = mkdtempSync(join(tmpdir(), 'src-'));
+  const sbx = { name: 'acme-test-ad', connector: 'active-directory', connectorAttributes: { password: '********', IQServicePassword: '********' } };
+  const off = planSource({ item: { version: 1, self: { type: 'SOURCE', id: 's', name: 'acme-test-ad' }, object: sbx } as any, sandboxFull: sbx, targetFull: null, tenant: 'acme-qa', dataDir: dir, routeOn: false, viaConfigHub: false, envNames: {} });
+  assert.equal(off.route, 'import');
+  assert.equal(off.needed.length, 0);
+  assert.ok(off.secrets.length >= 1 && off.secrets.every((s) => s.state === 'enter'));
+  assert.ok(off.notes.some((n) => n.includes('enter them in SailPoint') || n.includes('enter it in SailPoint')));
+  const on = planSource({ item: { version: 1, self: { type: 'SOURCE', id: 's', name: 'acme-test-ad' }, object: sbx } as any, sandboxFull: sbx, targetFull: null, tenant: 'acme-qa', dataDir: dir, routeOn: true, viaConfigHub: false, envNames: {} });
+  assert.ok(on.needed.length >= 1);
+});
+
+test('Git export: settings named after secrets stay, secrets go', async () => {
+  const { looksSecret } = await import('../src/secrets');
+  for (const k of ['oAuthTokenUrl', 'tokenUrl', 'auth_token_url', 'oAuthCredentialLocation', 'auth_credential_location', 'enforcePasswordPolicy', 'userDeltaToken'])
+    assert.equal(looksSecret(k, 'https://login.acme.test/oauth/token'), false, k);
+  for (const k of ['oAuthClientSecret', 'client_secret', 'basicAuthPassword', 'X-OpenIDM-Password', 'apiKey'])
+    assert.equal(looksSecret(k, 'abc123'), true, k);
+  assert.equal(looksSecret('tokenUrl', '********'), true);
+});
+
+test('Git export: two objects that would share a file name get two files', async () => {
+  const { stageExport } = await import('../src/gitexport');
+  const dir = mkdtempSync(join(tmpdir(), 'git-'));
+  const mk = (id: string, name: string) => ({ version: 1, self: { type: 'TRANSFORM', id, name }, object: { name, type: 'static' } } as any);
+  const r = stageExport([mk('aaaa1111', 'Acme Lower'), mk('bbbb2222', 'acme lower'), mk('cccc3333', 'acme:lower')], [], dir, dir);
+  const paths = r.files.map((f) => f.path.toLowerCase());
+  assert.equal(new Set(paths).size, 3);
+});
+
+test('a rule left out of exports but used in the target is not reported as missing', async () => {
+  const { usedInTarget } = await import('../src/analysis');
+  const target = { objects: [{ version: 1, self: { type: 'SOURCE', id: 'q1', name: 'Acme AD' }, object: { managerCorrelationRule: { type: 'RULE', id: 'r1', name: 'Acme Manager Rule' } } }] } as any;
+  assert.equal(usedInTarget(target, 'RULE', 'Acme Manager Rule'), true);
+  assert.equal(usedInTarget(target, 'RULE', 'Acme Other Rule'), false);
+});
+
+test('a rule left out of exports is resolved through the target objects that use it', async () => {
+  const { Resolver } = await import('../src/objectapi');
+  const target = { objects: [{ version: 1, self: { type: 'SOURCE', id: 'q1', name: 'Acme AD' }, object: { managerCorrelationRule: { type: 'RULE', id: 'rule-qa-1', name: 'Acme Manager Rule' } } }] } as any;
+  const r = new Resolver({} as any, target);
+  assert.equal(await r.resolve('RULE', 'Acme Manager Rule'), 'rule-qa-1');
+  assert.equal(await r.resolve('RULE', 'Acme Other Rule'), null);
+});
+
+test('a bundle with an attached file hashes the same before and after it is saved', async () => {
+  const { canonicalHash } = await import('../src/run');
+  const { withPseudoItems } = await import('../src/coverage');
+  const b = withPseudoItems({ version: 1, objects: [] } as any, [{ kind: 'connector-file', source: 'acme-test-source', connector: undefined, name: 'acme.jar', bytes: 3, sha256: 'a'.repeat(64), reupload: false } as any], []);
+  assert.equal(canonicalHash(b), canonicalHash(JSON.parse(JSON.stringify(b))));
+});
+
+test('workflow secret fields leave out settings named after secrets', async () => {
+  const { secretFields } = await import('../src/planchecks');
+  const f = secretFields({ steps: { Call: { attributes: { oAuthTokenUrl: 'https://x', oAuthCredentialLocation: 'header', oAuthClientSecret: '', basicAuthPassword: '' } } } });
+  assert.deepEqual(f.sort(), ['steps.Call.attributes.basicAuthPassword', 'steps.Call.attributes.oAuthClientSecret']);
+});
+
+test('the planned copy only lays real values over the full source copy', async () => {
+  const { withPlanned } = await import('../src/coverage');
+  const full = { owner: { type: 'IDENTITY', id: 'sb1', name: 'pat.lee' }, cluster: { type: 'CLUSTER', id: 'c1', name: 'Acme VA' },
+    connectorAttributes: { indexColumns: ['id'], group: { indexColumns: ['id'] }, host: 'sb.acme.example', servers: ['a', 'b'] } };
+  const planned = { owner: { type: 'IDENTITY', id: 'qa1', name: 'test-admin' },
+    connectorAttributes: { indexColumns: null, group: { indexColumns: [] }, host: 'qa.acme.example', servers: ['a'] } };
+  const out = withPlanned(full, planned);
+  assert.deepEqual(out.owner, { type: 'IDENTITY', id: 'qa1', name: 'test-admin' });
+  assert.equal(out.cluster.name, 'Acme VA', 'kept from the full copy');
+  assert.deepEqual(out.connectorAttributes.indexColumns, ['id'], 'an empty export value is not a change');
+  assert.deepEqual(out.connectorAttributes.group.indexColumns, ['id']);
+  assert.equal(out.connectorAttributes.host, 'qa.acme.example');
+  assert.deepEqual(out.connectorAttributes.servers, ['a', 'b'], 'a list of another length stays as in the full copy');
+  const exp = withPlanned(full, { ...planned, provisioningPolicies: [{ name: 'Create Policy' }], provisionAsCsv: true, correlationConfigDetails: { id: null } });
+  for (const k of ['provisioningPolicies', 'provisionAsCsv', 'correlationConfigDetails']) assert.ok(!(k in exp), `${k} is only in the export and is not added`);
+});
+
+test('a source update never adds an empty field the target lacks', async () => {
+  const { diffPatch } = await import('../src/secrets');
+  const plan = diffPatch({ connectorAttributes: { formPath: null, host: 'h2' } }, { connectorAttributes: { host: 'h1' } }, { names: new Set() });
+  assert.deepEqual(plan.ops.map((o) => o.path), ['/connectorAttributes/host']);
+});
+
+test('an entitlement matched by value says which value it looked for when there is no match', async () => {
+  const { Resolver, translate } = await import('../src/objectapi');
+  const target = { objects: [{ version: 1, self: { type: 'SOURCE', id: 'q1', name: 'Acme AD' }, object: { name: 'Acme AD' } }] } as any;
+  const answer = (data: unknown) => ({ data, status: 200, headers: {} });
+  const sandbox = { tenantName: 'acme-sb', request: async () => answer({ id: 'e1', source: { name: 'Acme AD' }, attribute: 'memberOf', value: 'CN=Readers,DC=sb,DC=acme' }) } as any;
+  const qa = { tenantName: 'acme-qa', request: async () => answer([]) } as any;
+  const r = new Resolver(qa, target, sandbox);
+  r.opts = { entitlementValues: true };
+  const it = { version: 1, self: { type: 'ACCESS_PROFILE', id: 'a1', name: 'acme-test-access' },
+    object: { name: 'acme-test-access', source: { type: 'SOURCE', id: 's1', name: 'Acme AD' }, entitlements: [{ type: 'ENTITLEMENT', id: 'e1', name: 'Readers' }] } } as any;
+  const { problems } = await translate(it, r, true);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /no entitlement on "Acme AD" with memberOf = "CN=Readers,DC=sb,DC=acme"/);
+});
+
+test('a new interactive workflow\'s trigger filter is pointed at the new workflow, not the sandbox one', async () => {
+  const { withOwnId } = await import('../src/workflowroute');
+  const attrs = { filter: { $: "$[?(@.workflowid == '1a2b3c4d-0000-4000-8000-00000000a001')]" }, formDefinitionId: 'f-1' };
+  const out = withOwnId(attrs, '1a2b3c4d-0000-4000-8000-00000000a001', 'aaaabbbb-cccc-dddd-eeee-ffff00001111');
+  assert.equal(out.filter.$, "$[?(@.workflowid == 'aaaabbbb-cccc-dddd-eeee-ffff00001111')]");
+  assert.equal(out.formDefinitionId, 'f-1');
+  assert.equal(withOwnId('https://x/wf/1a2b3c4d00004000800000000000a001', '1a2b3c4d-0000-4000-8000-00000000a001', 'aaaabbbb-cccc-dddd-eeee-ffff00001111'), 'https://x/wf/aaaabbbbccccddddeeeeffff00001111');
+});

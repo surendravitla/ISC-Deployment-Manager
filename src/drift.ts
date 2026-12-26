@@ -1,0 +1,116 @@
+/** Compare two normalized snapshots and render a change-board-friendly Markdown report. */
+import { Normalized, stable } from './spconfig';
+
+export interface Change {
+  path: string;
+  left: unknown;
+  right: unknown;
+}
+
+export interface DriftResult {
+  onlyLeft: string[];
+  onlyRight: string[];
+  changed: Record<string, Change[]>;
+  warnings: string[];
+}
+
+export const hasDrift = (r: DriftResult): boolean => r.onlyLeft.length > 0 || r.onlyRight.length > 0 || Object.keys(r.changed).length > 0;
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const LIST_KEYS = ['identityAttributeName', 'name', 'attributeName', 'key', 'id', 'type'];
+
+/** A field that names every item in both lists uniquely, so items can be matched by it. */
+function listKey(a: unknown[], b: unknown[]): string | null {
+  const items = [...a, ...b];
+  if (!items.length || !items.every(isObj)) return null;
+  for (const k of LIST_KEYS) {
+    if (items.every((x) => k in (x as object))) {
+      const uniq = (xs: unknown[]) => new Set(xs.map((x) => stable((x as any)[k]))).size === xs.length;
+      if (uniq(a) && uniq(b)) return k;
+    }
+  }
+  return null;
+}
+
+const label = (v: unknown): string => (typeof v === 'string' ? v : stable(v));
+
+function diff(a: unknown, b: unknown, path = ''): Change[] {
+  if (Array.isArray(a) && Array.isArray(b) && stable(a) !== stable(b)) {
+    const k = listKey(a, b);
+    if (k) {
+      const left = new Map(a.map((x: any) => [stable(x[k]), x]));
+      const right = new Map(b.map((x: any) => [stable(x[k]), x]));
+      const out: Change[] = [];
+      for (const key of [...new Set([...left.keys(), ...right.keys()])].sort()) {
+        const l = left.get(key);
+        const r = right.get(key);
+        const p = `${path}[${label((l ?? r)[k])}]`;
+        out.push(...(left.has(key) && right.has(key) ? diff(l, r, p) : [{ path: p, left: l ?? null, right: r ?? null }]));
+      }
+      return out;
+    }
+    if (a.length === b.length) return a.flatMap((x, i) => diff(x, b[i], `${path}[${i}]`));
+  }
+  if (isObj(a) && isObj(b)) {
+    const out: Change[] = [];
+    for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+      const p = path ? `${path}.${k}` : k;
+      if (!(k in a)) out.push({ path: p, left: null, right: b[k] });
+      else if (!(k in b)) out.push({ path: p, left: a[k], right: null });
+      else out.push(...diff(a[k], b[k], p));
+    }
+    return out;
+  }
+  return stable(a) === stable(b) ? [] : [{ path: path || '(root)', left: a ?? null, right: b ?? null }];
+}
+
+function looksNonEmployee(o: Record<string, any>): boolean {
+  const blob = `${o.type ?? ''} ${o.connector ?? ''} ${o.connectorName ?? ''}`.toLowerCase();
+  return blob.includes('non-employee') || blob.replace(/[\s-]/g, '').includes('nonemployee');
+}
+
+export function compare(left: Normalized, right: Normalized): DriftResult {
+  const res: DriftResult = {
+    onlyLeft: Object.keys(left).filter((k) => !(k in right)).sort(),
+    onlyRight: Object.keys(right).filter((k) => !(k in left)).sort(),
+    changed: {},
+    warnings: [],
+  };
+  for (const key of Object.keys(left).filter((k) => k in right).sort()) {
+    const changes = diff(left[key], right[key]);
+    if (changes.length) res.changed[key] = changes;
+  }
+  for (const key of [...res.onlyLeft, ...Object.keys(res.changed)]) {
+    const type = key.split('::')[0];
+    if (type === 'SOURCE' && looksNonEmployee(left[key] ?? {})) {
+      res.warnings.push(`${key}: looks like a Non-Employee source - cannot be deployed, handle manually.`);
+    }
+    if (type === 'RULE') res.warnings.push(`${key}: cloud rule - needs SailPoint rule review before it can exist in the target.`);
+  }
+  return res;
+}
+
+function short(v: unknown, n = 120): string {
+  const s = typeof v === 'string' ? v : stable(v);
+  return s.length <= n ? s : `${s.slice(0, n - 1)}...`;
+}
+
+export function toMarkdown(res: DriftResult, leftName: string, rightName: string, maxFields = 15): string {
+  const L = [`# Configuration drift: ${leftName} → ${rightName}`, '',
+    `**Only in ${leftName}:** ${res.onlyLeft.length} · **Only in ${rightName}:** ${res.onlyRight.length} · **Different:** ${Object.keys(res.changed).length}`, ''];
+  if (res.warnings.length) L.push('## ⚠️ Needs manual handling', '', ...[...new Set(res.warnings)].sort().map((w) => `- ${w}`), '');
+  if (res.onlyLeft.length) L.push(`## Only in ${leftName} (would be added by a deployment)`, '', ...res.onlyLeft.map((k) => `- \`${k}\``), '');
+  if (res.onlyRight.length) L.push(`## Only in ${rightName} (a deploy will NOT delete these)`, '', ...res.onlyRight.map((k) => `- \`${k}\``), '');
+  const changed = Object.entries(res.changed);
+  if (changed.length) {
+    L.push('## Different', '');
+    for (const [key, changes] of changed) {
+      L.push(`### \`${key}\` - ${changes.length} field(s)`, '', `| Field | ${leftName} | ${rightName} |`, '|---|---|---|');
+      for (const c of changes.slice(0, maxFields)) L.push(`| \`${c.path}\` | ${short(c.left)} | ${short(c.right)} |`.replace(/\n/g, ' '));
+      if (changes.length > maxFields) L.push(`| ... ${changes.length - maxFields} more | | |`);
+      L.push('');
+    }
+  }
+  if (!hasDrift(res)) L.push('No drift detected.');
+  return `${L.join('\n')}\n`;
+}

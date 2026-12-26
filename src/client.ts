@@ -1,0 +1,292 @@
+/**
+ * Tenant connection built on SailPoint's official TypeScript SDK (sailpoint-api-client).
+ *
+ * Credentials come only from environment variables or your CI secret store:
+ *   <PREFIX>_TENANT          e.g. "acme-sb" -> https://acme-sb.api.identitynow.com
+ *   <PREFIX>_CLIENT_ID
+ *   <PREFIX>_CLIENT_SECRET
+ *   <PREFIX>_BASE_URL        optional override of the API base URL
+ * Prefixes: ISC_SRC (sandbox, export only) and ISC_DST (target).
+ */
+import axios, { AxiosError, AxiosResponse } from 'axios';
+import { Configuration } from 'sailpoint-api-client';
+
+export class IscError extends Error {
+  /** SailPoint's answer in plain words, with what to do next, when the rules file recognises it. */
+  plain?: { text: string; next: string; category: string; ruleId?: string };
+  /** True when a firewall in front of SailPoint refused the call with a web page, before SailPoint saw it. */
+  edgeRefusal?: boolean;
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = 'IscError';
+  }
+}
+
+/** Every call passes through the gate when one is set (see gate.ts). Set here to keep the modules independent. */
+interface Gate { install: (axiosInstance: unknown, client: IscClient) => void }
+let gate: Gate | null = null;
+export function useGate(g: Gate | null): void {
+  gate = g;
+}
+
+/** SailPoint answered 429 and the wait is longer than this call waits by itself. retryAt is unknown without a Retry-After. */
+export class RateLimited extends IscError {
+  constructor(what: string, readonly retryAt?: Date) {
+    super(`${what} -> HTTP 429: rate limited${retryAt ? ` until ${retryAt.toISOString()}` : ''}`, 429);
+    this.name = 'RateLimited';
+  }
+}
+
+/** Seconds to wait from a Retry-After header: a number of seconds or an HTTP date. Undefined when absent or unreadable. */
+export function retryAfterSeconds(value: unknown, at = Date.now()): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const v = String(Array.isArray(value) ? value[0] : value).trim();
+  if (/^\d+(\.\d+)?$/.test(v)) return Number(v);
+  const d = Date.parse(v);
+  return Number.isNaN(d) ? undefined : Math.max(0, (d - at) / 1000);
+}
+
+let pollSeconds = Number(process.env.ISCDM_POLL_SECONDS ?? '5');
+export const getPollSeconds = (): number => pollSeconds;
+/** Used by tests and the demo to poll without waiting. */
+export const setPollSeconds = (s: number): void => {
+  pollSeconds = s;
+};
+
+export const sleep = (seconds: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, Math.max(0, seconds) * 1000));
+
+/**
+ * A SailPoint job that was still running when the app stopped following it. It is not a failure: nothing was
+ * decided about it, and the next attempt follows the same job instead of starting another.
+ */
+export class StillRunning extends IscError {
+  constructor(readonly what: string, readonly jobId: string, readonly startedAt: Date) {
+    super(`${what} is still running at SailPoint (job ${jobId}, started ${startedAt.toISOString()}). `
+      + 'Nothing more was done. Start the step again to keep following the same job.', 409);
+    this.name = 'StillRunning';
+  }
+}
+export const isStillRunning = (e: unknown): e is StillRunning => (e as Error)?.name === 'StillRunning';
+
+/** How long the app follows one SailPoint job before saying it is still running (default 4 hours). */
+export const jobHardLimitSeconds = (): number => Number(process.env.ISCDM_JOB_HARD_LIMIT_MINUTES ?? '240') * 60;
+
+/**
+ * Paces the status checks of one SailPoint job. After `usualSeconds` the job is slower than usual: the app says so
+ * once, checks less often, and keeps following it. It stops only at the hard limit, with StillRunning.
+ */
+export function jobPoller(what: string, jobId: string, usualSeconds: number, say?: (s: string) => void): { wait: () => Promise<void> } {
+  if (process.env.ISCDM_JOB_USUAL_SECONDS) usualSeconds = Number(process.env.ISCDM_JOB_USUAL_SECONDS);
+  const started = Date.now();
+  let told = false;
+  return {
+    async wait(): Promise<void> {
+      const elapsed = (Date.now() - started) / 1000;
+      if (elapsed > Math.max(usualSeconds, jobHardLimitSeconds())) throw new StillRunning(what, jobId, new Date(started));
+      if (elapsed > usualSeconds) {
+        if (!told) {
+          told = true;
+          say?.(`${what} is taking longer than usual. Still running at SailPoint (job ${jobId}); still following it.`);
+        }
+        await sleep(pollSeconds > 0 ? Math.max(pollSeconds, 30) : 0);
+        return;
+      }
+      await sleep(pollSeconds);
+    },
+  };
+}
+
+export interface TenantSettings {
+  name: string;
+  baseUrl: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+export function tenantFromEnv(prefix: string, env: NodeJS.ProcessEnv = process.env): TenantSettings {
+  const need = (k: string): string => {
+    const v = env[`${prefix}_${k}`];
+    if (!v) throw new IscError(`Missing environment variable ${prefix}_${k}`);
+    return v;
+  };
+  const tenant = env[`${prefix}_TENANT`] || '';
+  const baseUrl = (env[`${prefix}_BASE_URL`] || (tenant ? `https://${tenant}.api.identitynow.com` : need('BASE_URL'))).replace(/\/+$/, '');
+  const name = tenant || baseUrl.replace(/^https?:\/\//, '').split('.')[0];
+  return { name, baseUrl, clientId: need('CLIENT_ID'), clientSecret: need('CLIENT_SECRET') };
+}
+
+type ApiCtor<T> = new (configuration: Configuration) => T;
+
+/** One tenant. Builds SDK API objects and refreshes the token before it gets old. */
+/** Client credentials sign-in: one form post to the tenant's token address. */
+async function fetchToken(url: string, clientId: string, clientSecret: string): Promise<string> {
+  const body = new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }).toString();
+  try {
+    const r = await axios.post(url, body, { headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, timeout: 60_000 });
+    const t = r.data?.access_token;
+    if (!t) throw new IscError('SailPoint answered the sign-in without an access token.');
+    return String(t);
+  } catch (e) {
+    if (e instanceof IscError) throw e;
+    const err = e as AxiosError<{ error_description?: string; error?: string }>;
+    const status = err.response?.status;
+    const why = err.response?.data?.error_description ?? err.response?.data?.error ?? err.message;
+    throw new IscError(`Signing in to ${new URL(url).host} failed${status ? ` (HTTP ${status})` : ''}: ${why}`, status);
+  }
+}
+
+export class IscClient {
+  private config?: Configuration;
+  private configAt = 0;
+  private readonly apis = new Map<unknown, unknown>();
+
+  constructor(readonly tenant: TenantSettings) {}
+
+  static fromEnv(prefix: string): IscClient {
+    return new IscClient(tenantFromEnv(prefix));
+  }
+
+  get tenantName(): string {
+    return this.tenant.name;
+  }
+
+  private configuration(): Configuration {
+    // The SDK fetches its token once per Configuration, so make a fresh one every 10 minutes.
+    if (!this.config || Date.now() - this.configAt > 10 * 60 * 1000) {
+      // The token is fetched here with a plain form post. The SDK's own fetch loads a form library through a
+      // lookup that comes back empty inside the desktop app, and then fails before any call is made.
+      const tokenUrl = `${this.tenant.baseUrl}/oauth/token`;
+      const accessToken = fetchToken(tokenUrl, this.tenant.clientId, this.tenant.clientSecret);
+      accessToken.catch(() => undefined); // read by each call; an unread failure must not crash the process
+      this.config = new Configuration({
+        baseurl: this.tenant.baseUrl,
+        tokenUrl,
+        accessToken,
+        consumerIdentifier: 'isc-deployment-manager',
+        consumerVersion: '1.0.0',
+      });
+      // Identity processing (used to refresh canary identities in verify) is an experimental API
+      // in SailPoint's SDK and is refused unless this is on.
+      (this.config as unknown as { experimental: boolean }).experimental = true;
+      // The SDK replaces HTTP errors with its own ApiError, which keeps the status and body but drops the response
+      // headers, Retry-After among them. Hand it an error that keeps all three instead (it passes non-Axios errors on).
+      const inst = (this.config as unknown as { axiosInstance?: { interceptors: { response: { use: (ok: unknown, bad: (e: any) => Promise<never>) => void } } } }).axiosInstance;
+      if (inst && gate) gate.install(inst, this);
+      inst?.interceptors.response.use(undefined, (error: any) => {
+        if (error?.isAxiosError && error.response) {
+          const e = Object.assign(new Error(error.message), {
+            name: 'HttpError', status: error.response.status, data: error.response.data, headers: error.response.headers ?? {}, code: error.code,
+            classified: error.classified,
+          });
+          return Promise.reject(e);
+        }
+        return Promise.reject(error);
+      });
+      this.configAt = Date.now();
+      this.apis.clear();
+    }
+    return this.config;
+  }
+
+  /** The sign-in's access token (fetched by the SDK). */
+  async token(): Promise<string> {
+    const at = (this.configuration() as unknown as { accessToken?: unknown }).accessToken;
+    const v = typeof at === 'function' ? await (at as () => unknown)() : await at;
+    return String(v ?? '');
+  }
+
+  /** What the access token says about the sign-in (user level, scopes), or null when it can't be read. */
+  async tokenClaims(): Promise<Record<string, unknown> | null> {
+    try {
+      const part = (await this.token()).split('.')[1];
+      if (!part) return null;
+      return JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  /** A call the SDK has no method for, through the same connection (and the same gate) as every other call. */
+  async request<T = unknown>(what: string, method: string, path: string,
+    o: { params?: Record<string, unknown>; data?: unknown; headers?: Record<string, string>; retries?: number } = {}): Promise<AxiosResponse<T>> {
+    const inst = (this.configuration() as unknown as { axiosInstance: { request: (c: unknown) => Promise<AxiosResponse<T>> } }).axiosInstance;
+    const token = await this.token();
+    return this.callResponse(what, () => inst.request({
+      method, url: `${this.tenant.baseUrl}${path}`, params: o.params, data: o.data, maxBodyLength: Infinity,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(o.headers ?? {}) },
+    }), o.retries ?? 5);
+  }
+
+  api<T>(Ctor: ApiCtor<T>): T {
+    const cfg = this.configuration();
+    let api = this.apis.get(Ctor) as T | undefined;
+    if (!api) {
+      api = new Ctor(cfg);
+      this.apis.set(Ctor, api);
+    }
+    return api;
+  }
+
+  /**
+   * Runs one SDK call; turns HTTP errors into readable IscErrors. When SailPoint answers 429 it waits the whole
+   * Retry-After if that is at most maxWaitSeconds (default 60), and otherwise stops with RateLimited saying when
+   * the call may be made again, rather than trying early and being refused again. Without a Retry-After it tries
+   * again after 1, 2, 4... seconds, `retries` times, then stops with RateLimited (time unknown).
+   */
+  async call<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number } = {}): Promise<T> {
+    return (await this.callResponse(what, fn, retries, o)).data;
+  }
+
+  /** As call(), but returns the whole response (for headers such as X-Total-Count). */
+  async callResponse<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number } = {}): Promise<AxiosResponse<T>> {
+    const maxWait = o.maxWaitSeconds ?? 60;
+    const base = Number(process.env.ISCDM_RETRY_BASE_SECONDS ?? '1');
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fn();
+      } catch (e) {
+        // A wait decided before the call was sent (the tenant's allowance is used up): nothing to retry here.
+        if ((e as Error)?.name === 'RateLimitWait') throw e;
+        // An AxiosError (calls made directly), or the error built above (calls through the SDK).
+        const err = e as AxiosError & { status?: number; data?: unknown; headers?: Record<string, unknown> };
+        const status = err.response?.status ?? err.status;
+        const headers = (err.response?.headers ?? err.headers ?? {}) as Record<string, unknown>;
+        const data = err.response ? err.response.data : err.data;
+        if (status === 429) {
+          const after = retryAfterSeconds(headers['retry-after']);
+          if (after !== undefined) {
+            if (after > maxWait || attempt >= retries) throw new RateLimited(what, new Date(Date.now() + after * 1000));
+            await sleep(after);
+            continue;
+          }
+          if (attempt >= retries) throw new RateLimited(what);
+          await sleep(base * 2 ** attempt);
+          continue;
+        }
+        if (err.isAxiosError || status) {
+          const body = typeof data === 'string' ? data : JSON.stringify(data ?? '');
+          if (isEdgeRefusal(status, headers, body)) {
+            const out = new IscError(`${what}: a firewall in front of SailPoint refused this request (HTTP 403 with a web page, not a SailPoint answer). `
+              + 'This usually means the request contains SQL, a database address or other text the firewall blocks.', status);
+            out.edgeRefusal = true;
+            throw out;
+          }
+          const out = new IscError(`${what} -> HTTP ${status ?? err.code ?? 'error'}: ${body.slice(0, 500)}`, status);
+          const c = (err as unknown as { classified?: { plain: string; next: string; category: string; rule?: { id: string } | null } }).classified;
+          if (c?.rule) out.plain = { text: c.plain, next: c.next, category: c.category, ruleId: c.rule.id };
+          throw out;
+        }
+        throw e;
+      }
+    }
+  }
+}
+
+/** A 403 answered with a web page by the edge in front of SailPoint (not SailPoint's own JSON error). */
+export function isEdgeRefusal(status: number | undefined, headers: Record<string, unknown>, body: string): boolean {
+  if (status !== 403) return false;
+  const type = String(headers['content-type'] ?? headers['Content-Type'] ?? '').toLowerCase();
+  const text = body.replace(/^"|"$/g, '').trimStart().toLowerCase();
+  return type.includes('text/html') || text.startsWith('<!doctype html') || text.startsWith('<html');
+}

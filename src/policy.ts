@@ -1,0 +1,494 @@
+/**
+ * Deployment policy (separation of duties and safety rails). policy.json, every key optional:
+ * {
+ *   "min_approvals": 1,
+ *   "forbid_self_approval": true,          author can't approve their own change
+ *   "forbid_approver_as_deployer": true,   an approver can't deploy it
+ *   "require_ticket": true,
+ *   "confighub_approval": "auto",          "required" | "auto" (respect it if switched on) | "ignore"
+ *   "blocked_types": [],
+ *   "max_objects": 5000,                   Config Hub's documented draft-deploy limit
+ *   "rate_limits": { "confighub_deploys": { "per": 5, "minutes": 10 }, ... }   SailPoint's per-tenant limits (ratelimit.ts)
+ *   "allow_warnings": false,               plan warnings block apply
+ *   "auto_rollback": false,                roll back when verify finds unexpected changes
+ *   "rollback_delete_added": false,        automatic rollbacks also delete objects the deployment added
+ *   "verify_wait_seconds": 120,            time for identity processing before the after-checks
+ *   "roles": {                             empty = anyone signed in (approvers: anyone but the author)
+ *     "authors":   { "groups": [], "users": [] },
+ *     "approvers": { "groups": ["Deployment Approvers"], "users": [] },
+ *     "deployers": { "groups": ["Deployment Operators"], "users": [] },
+ *     "viewers":   { "groups": [], "users": [] }      who may open Deployments at all; empty = anyone signed in
+ *   },
+ *   "notifications": { "events": [...], "email": { "to": [], "approver_group": true } },
+ *   "ticket": { "system": "none" | "servicenow" | "jira", "require_approved": false, "post_updates": true,
+ *               "approved_values": ["approved"] },
+ *   "app_url": "https://deployments.example.com",  the web version's address, for "Open in the browser" links
+ *   "links": { "desktop": true, "port": 47613, "page": "" },  "Open in the app" links (see integrations.ts)
+ *   "default_canaries": []
+ * }
+ * Secrets for notifications and tickets come from environment variables, never this file.
+ */
+import { readText } from './text';
+import { existsSync, readFileSync } from 'node:fs';
+import { Job } from './confighub';
+import type { ApprovalRequirement } from './governance';
+import { DEFAULT_RATE_LIMITS, RateLimits } from './ratelimit';
+import { DEFAULT_EXTRAS, Extras, validateExtras } from './extras';
+import { requirementStates, windowProblem } from './governance';
+
+export interface Policy {
+  min_approvals: number;
+  forbid_self_approval: boolean;
+  forbid_approver_as_deployer: boolean;
+  /** With people listed under roles.viewers: SailPoint tenant admins need to be listed too. */
+  open_listed_only: boolean;
+  require_ticket: boolean;
+  confighub_approval: 'required' | 'auto' | 'ignore';
+  blocked_types: string[];
+  max_objects: number;
+  /** Most searches one plan makes in the target for impact counts and owner and entitlement checks. */
+  max_searches_per_plan: number;
+  /** Earlier plans of one deployment whose tenant exports are kept; older ones keep their plan, approvals and report only. */
+  keep_earlier_plans?: number;
+  /**
+   * SailPoint's per-tenant limits on the rate-limited write calls the app makes (Configuration Hub deploys and
+   * uploads, connector rule deletions). Shared by everyone writing to the tenant. See ratelimit.ts.
+   */
+  rate_limits: RateLimits;
+  /** After a wait for a rate limit, start the same deploy, rollback or delete again at the given time (while the app is open). */
+  resume_after_wait: boolean;
+  /** A company proxy and an extra trusted certificate for reaching SailPoint (empty: none). No passwords here. */
+  network: { proxy: string; no_proxy: string; ca_file: string };
+  allow_warnings: boolean;
+  /** Plan, impact and drift only: nothing is written to a tenant, so read-only connections are enough. */
+  read_only: boolean;
+  /** Look for a newer release on GitHub (version number only). */
+  check_updates: boolean;
+  auto_rollback: boolean;
+  rollback_delete_added: boolean;
+  /** Source connections tested by plan and verify: related (touched or referenced), all, or none. */
+  source_checks: 'related' | 'all' | 'none';
+  /**
+   * How changes are applied: "spconfig" (default) imports with SailPoint's SP-Config import API, no
+   * draft needed; "confighub" uploads to Configuration Hub, prepares a draft and deploys it.
+   */
+  /** auto (default): SP-Config import for the types it supports, each type's own API for the rest. */
+  deploy_via: 'auto' | 'spconfig' | 'confighub';
+  /**
+   * The tenants use Configuration Hub's own approvals: every deploy goes through a Configuration Hub draft
+   * and waits for that approval, so nothing gets around it. Overrides deploy_via and confighub_approval.
+   */
+  respect_confighub_approvals: boolean;
+  /** After each deploy, ask Configuration Hub for a backup of the target named after the ticket. */
+  backup_after_deploy: boolean;
+  /** After each deploy, upload exactly what was deployed to Configuration Hub's Uploads, named after the ticket. */
+  record_in_confighub: boolean;
+  /**
+   * How many of the app's own records to keep in Configuration Hub's Uploads (0 = all). Older ones are deleted
+   * after each new record; only uploads whose names start with RECORD_PREFIX are ever touched.
+   */
+  confighub_records_keep: number;
+  /** Start of every record's name in Uploads; pruning only touches uploads that start with it. */
+  confighub_record_prefix: string;
+  /** Start of the name of each backup after a deploy; the ticket follows. */
+  confighub_backup_prefix: string;
+  verify_wait_seconds: number;
+  roles: Record<RoleName, RoleRule>;
+  notifications: NotificationSettings;
+  ticket: TicketSettings;
+  app_url: string;
+  /**
+   * Links in notifications that open the desktop app: on or off, the port the open app answers on (this computer
+   * only), and an optional link page (a static page, for example on GitHub Pages) that also starts a closed app.
+   */
+  links: { desktop: boolean; port: number; page: string };
+  default_canaries: string[];
+  /** Default checks for every deployment. Authors may change any check not listed in locked_checks. */
+  checks: Partial<Checks>;
+  locked_checks: (keyof Checks)[];
+  /** Deployment path, in order. Without it there is one stage: the ISC_DST tenant. */
+  stages: Stage[];
+  /** Values that differ between environments, replaced in the bundle per stage (or tenant name). */
+  environments: Record<string, { substitutions: Substitution[] }>;
+  /** When deploys may happen. Empty = any time. */
+  change_windows: ChangeWindow[];
+  freeze_periods: FreezePeriod[];
+  /** Extra approvals for risky changes, on top of min_approvals. */
+  approval_rules: ApprovalRule[];
+  /** Copies of the evidence (plan, approvals, deploy, verification, report) kept outside the app. */
+  evidence: EvidenceSettings;
+  /** Regular check for changes made directly in the target tenants (not through this app). */
+  drift: DriftSettings;
+  /** A regular summary for approvers and deployers of what is waiting for them. */
+  digest: DigestSettings;
+  /** Templates the admin provides to every author (authors can also save their own in the app). */
+  templates: TemplateSpec[];
+  /** Feature switches, values per tenant, secrets by environment variable, Git, network address (see extras.ts). */
+  extras: Extras;
+}
+
+export interface TemplateSpec {
+  name: string;
+  description?: string;
+  /** Objects as TYPE::name. */
+  keys: string[];
+  canaries?: string[];
+  checks?: Partial<Checks>;
+  include_dependencies?: 'required' | 'all' | false;
+  title?: string;
+}
+
+export interface DriftSettings {
+  /** Hours between checks (0 = only when someone presses "Check now"). */
+  every_hours: number;
+  /** Stages to watch; empty = all. */
+  stages?: string[];
+  /** Object types to compare; empty = the app's usual types. */
+  types?: string[];
+}
+
+export interface DigestSettings {
+  /** "HH:MM" each day it is due; empty = off. */
+  at?: string;
+  time_zone?: string;
+  /** ISO weekdays (1 = Monday); empty = Monday to Friday. */
+  days?: number[];
+  /** Send even when nothing is waiting (default false). */
+  send_when_empty?: boolean;
+}
+
+export interface Checks {
+  /** Source connections tested before and after: related to the change, all, or none. */
+  source_checks: 'related' | 'all' | 'none';
+  /** connection: credential check; deep: also SailPoint's configuration test and a cluster ping. */
+  source_check_depth: 'connection' | 'deep';
+  /** test_identities: SoD on the test identities; tenant: also estimate new violations across everyone. */
+  sod: 'test_identities' | 'tenant';
+  /** Count who gains or loses roles and access profiles. */
+  access_impact: boolean;
+  /** manual: the identities the author lists; auto: also pick a few from each affected group. */
+  test_identities: 'manual' | 'auto';
+  auto_test_identities_per_group: number;
+  /** Have SailPoint preview the import while planning (changes nothing). */
+  import_preview: boolean;
+  /** After deploy, export the target again: deployed objects must match the plan; other changes are reported. */
+  config_check_after_deploy: boolean;
+  verify_wait_seconds: number;
+  /** When verification fails: report only, roll back, or roll back and delete added objects. */
+  on_verify_failure: 'report' | 'rollback' | 'rollback_delete';
+  /** Re-check sources and test identities this many hours after a verified deploy (0 = off). */
+  watch_after_hours: number;
+}
+
+export const CHECK_KEYS: (keyof Checks)[] = [
+  'source_checks', 'source_check_depth', 'sod', 'access_impact', 'test_identities', 'auto_test_identities_per_group',
+  'import_preview', 'config_check_after_deploy', 'verify_wait_seconds', 'on_verify_failure', 'watch_after_hours',
+];
+
+export interface Stage {
+  name: string;
+  /** Environment variable prefix of this stage's API client (e.g. ISC_DST, ISC_PRD). */
+  target_prefix: string;
+  /** Only bundles already deployed and verified in the previous stage may be deployed here. */
+  requires_previous?: boolean;
+}
+
+export interface Substitution {
+  find: string;
+  replace: string;
+  /** exact: the whole value must equal find; contains (default): replace inside values. */
+  mode?: 'exact' | 'contains';
+  /** Limit to these object types. */
+  types?: string[];
+  /** Limit to values under this field path, e.g. "connectorAttributes.url". */
+  path?: string;
+}
+
+export interface ChangeWindow {
+  /** ISO weekdays, 1 = Monday ... 7 = Sunday. Empty = every day. */
+  days?: number[];
+  /** "HH:MM" in time_zone; a window may cross midnight (22:00 to 02:00). */
+  start: string;
+  end: string;
+  time_zone?: string;
+  /** Limit to these stages; empty = all. */
+  stages?: string[];
+}
+
+export interface FreezePeriod {
+  from: string;
+  to: string;
+  reason?: string;
+  stages?: string[];
+}
+
+export interface ApprovalRule {
+  name: string;
+  when: {
+    types?: string[];
+    risk_at_least?: 'medium' | 'high';
+    people_over?: number;
+    high_findings?: boolean;
+    stages?: string[];
+  };
+  require: { count?: number; groups?: string[]; users?: string[] };
+}
+
+export interface EvidenceSettings {
+  /** A folder (a network share or a synced SharePoint/OneDrive folder) to copy each deployment's evidence to. */
+  folder?: string;
+  /** Upload to Azure Blob Storage using the container SAS URL in EVIDENCE_AZURE_SAS_URL. */
+  azure_blob?: boolean;
+  /** Upload to S3 (bucket and prefix; credentials from the usual AWS environment variables). */
+  s3?: { bucket: string; prefix?: string; region?: string };
+}
+
+/** admins change the settings; nobody can while it is empty. */
+export type RoleName = 'authors' | 'approvers' | 'deployers' | 'admins' | 'viewers';
+export interface RoleRule {
+  groups: string[];
+  users: string[];
+}
+export type NotifyEvent = 'planned' | 'approved' | 'rejected' | 'deployed' | 'verify_passed' | 'verify_failed' | 'rolled_back' | 'failed' | 'watch_passed' | 'watch_failed' | 'drift_found' | 'digest';
+export interface NotificationSettings {
+  events: NotifyEvent[];
+  email: { to: string[]; approver_group: boolean };
+}
+export interface TicketSettings {
+  system: 'none' | 'servicenow' | 'jira';
+  require_approved: boolean;
+  post_updates: boolean;
+  approved_values: string[];
+}
+
+export const DEFAULT_POLICY: Policy = {
+  min_approvals: 1,
+  forbid_self_approval: true,
+  forbid_approver_as_deployer: true,
+  open_listed_only: false,
+  read_only: false,
+  check_updates: true,
+  require_ticket: true,
+  confighub_approval: 'auto',
+  blocked_types: [],
+  max_objects: 5000,
+  max_searches_per_plan: 60,
+  keep_earlier_plans: 3,
+  rate_limits: structuredClone(DEFAULT_RATE_LIMITS),
+  resume_after_wait: true,
+  network: { proxy: '', no_proxy: '', ca_file: '' },
+  allow_warnings: false,
+  auto_rollback: false,
+  rollback_delete_added: false,
+  source_checks: 'related',
+  deploy_via: 'auto',
+  respect_confighub_approvals: false,
+  backup_after_deploy: false,
+  record_in_confighub: false,
+  confighub_records_keep: 5,
+  confighub_record_prefix: 'RECORD ONLY - do not deploy: ',
+  confighub_backup_prefix: 'After deployment ',
+  verify_wait_seconds: 120,
+  roles: {
+    authors: { groups: [], users: [] }, approvers: { groups: [], users: [] }, deployers: { groups: [], users: [] },
+    admins: { groups: [], users: [] }, viewers: { groups: [], users: [] },
+  },
+  notifications: {
+    events: ['planned', 'approved', 'rejected', 'deployed', 'verify_passed', 'verify_failed', 'rolled_back', 'failed', 'watch_failed', 'drift_found', 'digest'],
+    email: { to: [], approver_group: true },
+  },
+  ticket: { system: 'none', require_approved: false, post_updates: true, approved_values: [] },
+  app_url: '',
+  links: { desktop: true, port: 47613, page: '' },
+  default_canaries: [],
+  checks: {},
+  locked_checks: [],
+  stages: [],
+  environments: {},
+  change_windows: [],
+  freeze_periods: [],
+  approval_rules: [],
+  evidence: {},
+  drift: { every_hours: 0 },
+  digest: {},
+  templates: [],
+  extras: structuredClone(DEFAULT_EXTRAS),
+};
+
+export const DEFAULT_CHECKS: Checks = {
+  source_checks: 'related',
+  source_check_depth: 'connection',
+  sod: 'test_identities',
+  access_impact: true,
+  test_identities: 'manual',
+  auto_test_identities_per_group: 2,
+  import_preview: true,
+  config_check_after_deploy: false,
+  verify_wait_seconds: 120,
+  on_verify_failure: 'report',
+  watch_after_hours: 0,
+};
+
+/** The admin's default checks: policy.checks, with older top-level settings still honoured. */
+export function policyChecks(policy: Policy): Checks {
+  const legacy: Partial<Checks> = {
+    source_checks: policy.source_checks,
+    verify_wait_seconds: policy.verify_wait_seconds,
+    on_verify_failure: policy.auto_rollback ? (policy.rollback_delete_added ? 'rollback_delete' : 'rollback') : 'report',
+  };
+  return { ...DEFAULT_CHECKS, ...legacy, ...policy.checks };
+}
+
+export type ChoiceSource = 'default' | 'author' | 'locked';
+
+/** Checks for one deployment: the admin's defaults, changed by the author where not locked. */
+export function resolveChecks(policy: Policy, requested: Partial<Checks> = {}): { checks: Checks; chosen: Record<keyof Checks, ChoiceSource>; refused: string[] } {
+  const base = policyChecks(policy);
+  const locked = new Set(policy.locked_checks);
+  const checks = { ...base };
+  const chosen = {} as Record<keyof Checks, ChoiceSource>;
+  const refused: string[] = [];
+  for (const k of CHECK_KEYS) {
+    chosen[k] = locked.has(k) ? 'locked' : 'default';
+    if (!(k in requested) || requested[k] === undefined || requested[k] === base[k]) continue;
+    if (locked.has(k)) {
+      refused.push(k);
+      continue;
+    }
+    (checks as any)[k] = requested[k];
+    chosen[k] = 'author';
+  }
+  return { checks, chosen, refused };
+}
+
+/** The stages of the deployment path (one default stage when none are configured). */
+export function stagesOf(policy: Policy): Stage[] {
+  return policy.stages.length ? policy.stages : [{ name: 'target', target_prefix: 'ISC_DST' }];
+}
+
+export function loadPolicy(path?: string | null): Policy {
+  const d = structuredClone(DEFAULT_POLICY);
+  if (!path || !existsSync(path)) return d;
+  let f: Partial<Policy>;
+  try {
+    f = JSON.parse(readText(path)) as Partial<Policy>;
+  } catch {
+    // Never run on defaults when the settings can't be read: the rules a team set would silently stop applying.
+    throw Object.assign(new Error(`The settings file can't be read: ${path} is damaged. Nothing can be planned or deployed until it is fixed. The settings as they were before the last save are in policy.previous.json beside it: check that file, then copy it over policy.json.`), { status: 503 });
+  }
+  const roles = { ...d.roles };
+  for (const r of ['authors', 'approvers', 'deployers', 'admins', 'viewers'] as RoleName[]) {
+    roles[r] = { groups: f.roles?.[r]?.groups ?? [], users: f.roles?.[r]?.users ?? [] };
+  }
+  const p: Policy = {
+    ...d, ...f, roles,
+    notifications: { ...d.notifications, ...f.notifications, email: { ...d.notifications.email, ...f.notifications?.email } },
+    ticket: { ...d.ticket, ...f.ticket },
+    checks: { ...(f.checks ?? {}) },
+    evidence: { ...(f.evidence ?? {}) },
+    drift: { ...d.drift, ...(f.drift ?? {}) },
+    digest: { ...(f.digest ?? {}) },
+    rate_limits: {
+      confighub_deploys: { ...d.rate_limits.confighub_deploys, ...f.rate_limits?.confighub_deploys },
+      confighub_uploads: { ...d.rate_limits.confighub_uploads, ...f.rate_limits?.confighub_uploads },
+      connector_rule_deletes: { ...d.rate_limits.connector_rule_deletes, ...f.rate_limits?.connector_rule_deletes },
+    },
+    network: { ...d.network, ...(f.network ?? {}) },
+    links: { ...d.links, ...((f as any).links ?? {}) },
+    extras: validateExtras((f as any).extras).extras,
+  };
+  if (p.respect_confighub_approvals) {
+    p.deploy_via = 'confighub';
+    p.confighub_approval = 'required';
+  }
+  return p;
+}
+
+export interface Approval {
+  approver: string;
+  decision: 'approve' | 'reject';
+  comment: string;
+  at: string;
+  bundleHash: string;
+  /** Approval-rule groups the approver belonged to when approving. */
+  inGroups?: string[];
+  /** The plan's cautions this approval acknowledged (approving acknowledges every caution shown). */
+  acknowledged?: string[];
+}
+
+export interface PlanLike {
+  ticket?: string;
+  author?: string;
+  bundleHash?: string;
+  adds: string[];
+  modifies: Record<string, unknown[]>;
+  warnings: string[];
+  blockers?: string[];
+  approvalRequirements?: ApprovalRequirement[];
+  stage?: string;
+  /** Objects left out because Settings says never to deploy them to this tenant. */
+  neverDeployed?: string[];
+}
+
+export function checkPlan(policy: Policy, plan: PlanLike): string[] {
+  const problems: string[] = [];
+  if (policy.require_ticket && !plan.ticket) problems.push('A change ticket is required (--ticket).');
+  const n = plan.adds.length + Object.keys(plan.modifies).length;
+  if (n === 0) {
+    const left = plan.neverDeployed ?? [];
+    problems.push(left.length
+      ? `Nothing to deploy: ${left.slice(0, 5).join(', ')}${left.length > 5 ? ', ...' : ''} ${left.length === 1 ? 'is' : 'are'} listed under Never deploy to a tenant for this target, and the rest already matches.`
+      : 'Nothing to deploy: the bundle already matches the target.');
+  }
+  if (n > policy.max_objects) problems.push(`${n} objects exceeds max_objects=${policy.max_objects}.`);
+  const blocked = new Set(policy.blocked_types);
+  for (const k of [...plan.adds, ...Object.keys(plan.modifies)]) {
+    if (blocked.has(k.split('::')[0])) problems.push(`${k}: type is blocked by policy.`);
+  }
+  for (const b of plan.blockers ?? []) problems.push(b);
+  if (plan.warnings.length && !policy.allow_warnings) problems.push(`${plan.warnings.length} plan warning(s) must be resolved or allowed by policy.`);
+  return problems;
+}
+
+/** Approvers that count: approvals of this exact bundle, minus the author when self-approval is forbidden. */
+export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): Set<string> {
+  const author = (plan.author ?? '').toLowerCase();
+  const valid = new Set(approvals.filter((a) => a.decision === 'approve' && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
+  if (policy.forbid_self_approval) valid.delete(author);
+  return valid;
+}
+
+export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[], actor: string, bundleHash: string, at = new Date()): string[] {
+  const problems = checkPlan(policy, plan);
+  if (plan.bundleHash !== bundleHash) problems.push('The bundle changed after it was planned. Re-run plan and get it approved again.');
+  if (approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash)) problems.push('The change was rejected.');
+  const approvers = validApprovers(policy, plan, approvals, bundleHash);
+  if (policy.forbid_approver_as_deployer && approvers.has(actor.toLowerCase())) {
+    problems.push(`${actor} approved this change and so can't deploy it.`);
+    approvers.delete(actor.toLowerCase());
+  }
+  if (plan.approvalRequirements?.length) {
+    for (const r of requirementStates(plan.approvalRequirements, approvers, approvals)) {
+      if (r.met) continue;
+      const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');
+      problems.push(`${r.name}: needs ${r.count} approval(s)${who ? ` from ${who}` : ''}; has ${r.have.length}.`);
+    }
+  } else if (approvers.size < policy.min_approvals) {
+    problems.push(`Needs ${policy.min_approvals} independent approval(s); has ${approvers.size}.`);
+  }
+  const win = windowProblem(policy, plan.stage ?? 'target', at);
+  if (win) problems.push(win);
+  return problems;
+}
+
+export function checkConfigHubApproval(policy: Policy, draft: Job): string | null {
+  const status = String(draft.approvalStatus ?? '').toUpperCase();
+  if (policy.confighub_approval === 'ignore') return null;
+  if (policy.confighub_approval === 'required' && status !== 'APPROVED') {
+    return `Config Hub draft approval is required but status is ${status || 'not set'}.`;
+  }
+  if (policy.confighub_approval === 'auto' && (status === 'PENDING_APPROVAL' || status === 'REJECTED')) {
+    return `Config Hub draft approval status is ${status}.`;
+  }
+  return null;
+}

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src http://127.0.0.1:*">
+<title>ISC Deployment Manager</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 3rem auto; max-width: 40rem; padding: 0 1rem; color: #1f2933; }
+  h1 { font-size: 1.3rem; }
+  p { line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>ISC Deployment Manager</h1>
+<p id="message">Opening the app...</p>
+<script>
+/*
+ * Link page for "Open in the app" buttons in notifications. Put it on any static host (for example GitHub Pages)
+ * and enter its address under Settings, Limits and links. It holds no data and sends nothing anywhere except to
+ * this computer: the deployment id is after the # in the address, which browsers don't send to this page's host.
+ *
+ * 1. Asks the app on this computer, if it is open, to show the deployment (http://127.0.0.1:<port>/open).
+ * 2. Otherwise starts the app with an iscdm:// link (the browser may ask first).
+ */
+(function () {
+  var message = document.getElementById('message');
+  var hash = new URLSearchParams(location.hash.slice(1));
+  var id = hash.get('id') || '';
+  var home = hash.get('home') === '1' && !id;
+  var port = parseInt(hash.get('port') || '47613', 10);
+  if ((!home && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) || !(port >= 1024 && port <= 65535)) {
+    message.textContent = 'This link is incomplete.';
+    return;
+  }
+  var query = home ? 'home=1' : 'id=' + encodeURIComponent(id);
+  var started = function () {
+    message.textContent = 'Starting ISC Deployment Manager. If nothing happens, check the top of the window (the browser may ask first), '
+      + 'or the app is not installed on this computer.';
+    location.href = 'iscdm://' + (home ? 'deployments' : 'deployment?id=' + encodeURIComponent(id));
+  };
+  var stop = typeof AbortController === 'function' ? new AbortController() : null;
+  var timer = setTimeout(function () { if (stop) stop.abort(); }, 2000);
+  fetch('http://127.0.0.1:' + port + '/open?' + query, { method: 'POST', mode: 'cors', cache: 'no-store', signal: stop ? stop.signal : undefined })
+    .then(function (r) {
+      clearTimeout(timer);
+      if (!r.ok) throw new Error('not opened');
+      message.textContent = 'Opened in ISC Deployment Manager. You can close this tab.';
+    })
+    .catch(function () {
+      clearTimeout(timer);
+      started();
+    });
+})();
+</script>
+</body>
+</html>

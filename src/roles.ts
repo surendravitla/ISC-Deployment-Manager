@@ -1,0 +1,143 @@
+/**
+ * Who may author, approve and deploy. Each role lists ISC governance groups and/or user names in
+ * policy.json. An empty role means anyone signed in (for approvers: anyone except the author, which
+ * the policy enforces separately). Group membership is read from the target tenant and cached briefly.
+ */
+import { AuthUsersApi, GovernanceGroupsApi } from 'sailpoint-api-client';
+import { IscClient, IscError } from './client';
+import { listAll } from './visibility';
+import { Policy, RoleName } from './policy';
+
+export interface Viewer {
+  /** ISC user name from the sign-in token (user_name). */
+  name: string;
+  /** ISC identity id from the sign-in token (identity_id), when known. */
+  identityId?: string | null;
+  email?: string | null;
+  /**
+   * SailPoint rights from the sign-in token (e.g. ORG_ADMIN). Undefined when the token doesn't carry them;
+   * then the app asks SailPoint (see tenantAdminStatus).
+   */
+  authorities?: string[];
+}
+
+export interface Member {
+  id?: string;
+  name?: string;
+  email?: string;
+}
+
+const CACHE_MS = 5 * 60 * 1000;
+const cache = new Map<string, { at: number; members: Member[] }>();
+export const clearGroupCache = (): void => cache.clear();
+
+export async function groupMembers(client: IscClient, groupName: string): Promise<Member[]> {
+  const key = `${client.tenant.baseUrl}|${groupName.toLowerCase()}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.members;
+  const api = client.api(GovernanceGroupsApi);
+  const groups = ((await client.call(`Find governance group ${groupName}`, () =>
+    api.listWorkgroupsV1({ filters: `name eq "${groupName.replace(/"/g, '\\"')}"`, limit: 2 }))) ?? []) as any[];
+  if (!groups.length) throw new IscError(`Governance group "${groupName}" not found in ${client.tenantName}.`);
+  const members = await listAll<Member>(`Members of ${groupName}`, (limit, offset) =>
+    client.callResponse(`Members of ${groupName}`, () => api.listWorkgroupMembersV1({ workgroupId: groups[0].id, limit, offset, count: true })) as any);
+  cache.set(key, { at: Date.now(), members });
+  return members;
+}
+
+const same = (a?: string | null, b?: string | null): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+export function matchesMember(viewer: Viewer, m: Member): boolean {
+  return same(m.id, viewer.identityId) || same(m.name, viewer.name) || same(m.email, viewer.email) || same(m.email, viewer.name);
+}
+
+export interface TenantAdminStatus {
+  isTenantAdmin: boolean;
+  /** Where the answer came from: the person's sign-in, SailPoint's user API, or nowhere (not known). */
+  source: 'sign-in' | 'SailPoint' | 'unknown';
+}
+
+const adminCache = new Map<string, { at: number; status: TenantAdminStatus }>();
+
+/**
+ * Whether the person is a SailPoint tenant admin (ORG_ADMIN). Read from their own sign-in token; when the
+ * token doesn't carry their rights, asked of SailPoint through the target connection (cached 5 minutes).
+ */
+export async function tenantAdminStatus(viewer: Viewer, client: IscClient | null): Promise<TenantAdminStatus> {
+  if (viewer.authorities !== undefined) {
+    return { isTenantAdmin: viewer.authorities.some((a) => a.toUpperCase() === 'ORG_ADMIN'), source: 'sign-in' };
+  }
+  if (!client || !viewer.identityId) return { isTenantAdmin: false, source: 'unknown' };
+  const key = `${client.tenantName}|${viewer.identityId}`;
+  const hit = adminCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.status;
+  try {
+    const u = (await client.call('SailPoint user rights', () => client.api(AuthUsersApi).getAuthUserV1({ id: viewer.identityId! }))) as any;
+    const status: TenantAdminStatus = { isTenantAdmin: (u?.capabilities ?? []).includes('ORG_ADMIN'), source: 'SailPoint' };
+    adminCache.set(key, { at: Date.now(), status });
+    return status;
+  } catch {
+    return { isTenantAdmin: false, source: 'unknown' };
+  }
+}
+
+export interface RoleCheck {
+  allowed: boolean;
+  open: boolean; // no restriction configured
+  reason?: string;
+}
+
+export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer | null, client: IscClient | null): Promise<RoleCheck> {
+  if (!viewer) return { allowed: false, open: false, reason: 'Sign in first.' };
+  const rule = policy.roles[role] ?? { groups: [], users: [] };
+  if (role === 'admins') {
+    // SailPoint tenant admins are always admins of the app; the admin list adds others (e.g. a governance group).
+    if ((await tenantAdminStatus(viewer, client)).isTenantAdmin) return { allowed: true, open: false };
+    if (!rule.groups.length && !rule.users.length) {
+      return { allowed: false, open: false, reason: 'Only SailPoint tenant admins can change settings.' };
+    }
+  } else if (!rule.groups.length && !rule.users.length) {
+    return { allowed: true, open: true };
+  }
+  if (rule.users.some((u) => same(u, viewer.name) || same(u, viewer.email))) return { allowed: true, open: false };
+  for (const g of rule.groups) {
+    if (!client) break;
+    try {
+      if ((await groupMembers(client, g)).some((m) => matchesMember(viewer, m))) return { allowed: true, open: false };
+    } catch (e) {
+      return { allowed: false, open: false, reason: (e as Error).message };
+    }
+  }
+  const label = { authors: 'create deployments', approvers: 'approve deployments', deployers: 'deploy deployments', admins: 'change settings', viewers: 'open Deployments' }[role];
+  const where = [...rule.groups.map((g) => `the "${g}" governance group`), ...(rule.users.length ? ['the people named in Settings'] : [])].join(' or ');
+  if (role === 'admins') return { allowed: false, open: false, reason: `Only SailPoint tenant admins and members of ${where} can ${label}.` };
+  return { allowed: false, open: false, reason: `Only members of ${where} can ${label}.` };
+}
+
+/** Email addresses of everyone who may approve, for notifications. */
+export async function approverEmails(policy: Policy, client: IscClient | null): Promise<string[]> {
+  const out = new Set<string>(policy.roles.approvers.users.filter((u) => u.includes('@')));
+  for (const g of policy.roles.approvers.groups) {
+    if (!client) break;
+    try {
+      for (const m of await groupMembers(client, g)) if (m.email) out.add(m.email);
+    } catch {
+      /* a missing group is reported where roles are checked */
+    }
+  }
+  return [...out];
+}
+
+/** Which of these governance groups the viewer belongs to (groups that can't be read are skipped). */
+export async function viewerGroups(groups: string[], viewer: Viewer, client: IscClient | null): Promise<string[]> {
+  const out: string[] = [];
+  if (!client) return out;
+  for (const g of groups) {
+    try {
+      if ((await groupMembers(client, g)).some((m) => matchesMember(viewer, m))) out.push(g);
+    } catch {
+      /* reported where roles are checked */
+    }
+  }
+  return out;
+}

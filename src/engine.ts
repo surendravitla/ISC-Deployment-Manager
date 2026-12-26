@@ -1,0 +1,2074 @@
+/**
+ * What the app needs, as functions over the data folder. The UI Development Kit's server calls these
+ * in-process for signed-in users and passes who they are from its own session (never from the browser).
+ *
+ * Data folder (default: the parent of runsDir):
+ *   runs/<id>/        one deployment each (see run.ts)
+ *   scan/             latest sandbox-vs-target comparison used by "New deployment"
+ *   jobs/             background job records
+ */
+import { readText } from './text';
+import { readSealed, sealExisting, writeSealed } from './sealed';
+import { appendFileSync, renameSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withPseudoItems } from './coverage';
+import { featureList, featureOffText, featureOn } from './extras';
+import { DELETABLE, notDeletedReason } from './deletes';
+import { readSafety, runSafetyCheck } from './sourceroute';
+import { importConfig } from './spimport';
+import { ExportPreview, PushResult, branchName, repoInfo, saveExport, stageExport } from './gitexport';
+import { SourcesApi } from 'sailpoint-api-client';
+import { IscClient } from './client';
+import { compare } from './drift';
+import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
+import { readLock, removeLock, writeLock } from './settingslock';
+import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
+import { deleteWarning } from './cleanup';
+import { deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
+import { Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld } from './pipeline';
+import {
+  Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
+} from './policy';
+import { RequirementState, partsIn, requirementGroups, requirementStates, windowProblem } from './governance';
+import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed } from './tenantdrift';
+import { notify } from './integrations';
+import { BlockerSummary, blockerSummary } from './waves';
+import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceZip, exportEvidence } from './evidence';
+import { zip } from './zip';
+import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
+import { render, status, Tone } from './report';
+import { Viewer, checkRole, tenantAdminStatus, viewerGroups } from './roles';
+import { HOST, holdLease, withLock } from './shared';
+import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
+import { OwnerChoice, Person, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
+import { PSEUDO_TYPES } from './coverage';
+import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
+import { AuditEvent, Run, canonicalHash, now } from './run';
+import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, restoreAllowance } from './gate';
+import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
+import { countByType, namesByType } from './visibility';
+import { configureRateLimits } from './ratelimit';
+import { DEFAULT_TYPES, ExportDoc, exportConfig, keyOf, normalize, select } from './spconfig';
+
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+
+export class EngineError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export interface EngineOptions {
+  runsDir: string;
+  policyPath?: string | null;
+  dataDir?: string;
+  sourcePrefix?: string;
+  targetPrefix?: string;
+  /** Set while demo mode is on: the real data folder, which these options stand in front of. */
+  demoOf?: string;
+}
+
+const dataDirOf = (o: EngineOptions) => o.dataDir ?? dirname(o.runsDir);
+
+/**
+ * The app is closing while steps are running: each deployment's activity records who closed it and what was
+ * running, so the stop is not a mystery to the next person who opens the deployment.
+ */
+export function noteClosedWhileRunning(o: EngineOptions, closedBy: string | null): string[] {
+  const noted: string[] = [];
+  for (const j of stepsRunningHere()) {
+    if (!j.runId || !/^[A-Za-z0-9._-]+$/.test(j.runId)) continue;
+    const dir = join(o.runsDir, j.runId);
+    if (!existsSync(dir)) continue;
+    try {
+      new Run(dir).audit('app-closed-while-running', closedBy ?? 'unknown', { step: j.kind, doing: j.step, startedBy: j.actor });
+      noted.push(j.runId);
+    } catch { /* closing is never held up by a note that can't be written */ }
+  }
+  return noted;
+}
+
+/** Raw exports an older version left in plain text are sealed once per data folder and run of the app. */
+const sealedDirs = new Set<string>();
+function sealOnce(dataDir: string): void {
+  if (sealedDirs.has(dataDir)) return;
+  sealedDirs.add(dataDir);
+  try { sealExisting(dataDir); } catch { /* tried again at the next start */ }
+}
+const policyOf = (o: EngineOptions): Policy => {
+  applyConnections(dataDirOf(o));
+  const p = loadPolicy(o.policyPath);
+  // The per-tenant rate-limit record lives in the data folder, so everyone sharing it counts together.
+  configureRateLimits({ dir: dataDirOf(o), limits: p.rate_limits });
+  useRulesFrom(dataDirOf(o));
+  sealOnce(dataDirOf(o));
+  configureGate();
+  configureExtras(p);
+  try { applyNetwork(p.network); } catch { /* a missing certificate file is reported by Settings */ }
+  return p;
+};
+
+function client(o: EngineOptions, which: 'source' | 'target'): IscClient | null {
+  applyConnections(dataDirOf(o));
+  try {
+    return IscClient.fromEnv(which === 'source' ? o.sourcePrefix ?? 'ISC_SRC' : o.targetPrefix ?? 'ISC_DST');
+  } catch {
+    return null;
+  }
+}
+
+function needClient(o: EngineOptions, which: 'source' | 'target'): IscClient {
+  const c = client(o, which);
+  if (!c) throw new EngineError(`The ${which === 'source' ? 'sandbox' : 'target'} connection isn't set up yet. An admin can add it under Deployments › Settings › Connections.`, 503);
+  return c;
+}
+
+// ----------------------------------------------------------------------------------- stages
+
+/** The deployment path. Without stages in the policy, one stage: the target tenant. */
+export function stages(o: EngineOptions): Stage[] {
+  const list = stagesOf(policyOf(o));
+  return list.length === 1 && !policyOf(o).stages.length ? [{ name: 'target', target_prefix: o.targetPrefix ?? 'ISC_DST' }] : list;
+}
+
+function stageNamed(o: EngineOptions, name?: string | null): Stage {
+  const list = stages(o);
+  if (!name) return list[0];
+  const st = list.find((x) => x.name === name);
+  if (!st) throw new EngineError(`Unknown stage "${name}". Stages: ${list.map((x) => x.name).join(', ')}.`, 400);
+  return st;
+}
+
+function stageClient(st: Stage): IscClient | null {
+  try {
+    return IscClient.fromEnv(st.target_prefix);
+  } catch {
+    return null;
+  }
+}
+
+function needStageClient(st: Stage): IscClient {
+  const c = stageClient(st);
+  if (!c) throw new EngineError(`The connection for stage "${st.name}" isn't set up yet. An admin can add it under Deployments › Settings › Connections.`, 503);
+  return c;
+}
+
+/** The tenant a deployment goes to. */
+function runTarget(o: EngineOptions, p: Plan): IscClient {
+  const list = stages(o);
+  const st = list.find((x) => x.name === (p.stage ?? 'target')) ?? list[0];
+  return needStageClient(st);
+}
+
+/** Whether a deployment may be continued in the next stage, and the bundle hash it was verified with. */
+function previousState(o: EngineOptions, prevId: string): { runId: string; sourceBundleHash: string; problem: string | null; stage: string } {
+  const prev = openRun(o, prevId);
+  if (!prev) return { runId: prevId, sourceBundleHash: '', problem: `deployment ${prevId} was not found.`, stage: '' };
+  const pp = prev.load<Plan>('plan.json');
+  const hash = pp.sourceBundleHash ?? canonicalHash(prev.load('bundle.json'));
+  const v = prev.load<VerifyResult | null>('verify.json', null);
+  const w = prev.load<WatchState | null>('watch.json', null);
+  let problem: string | null = null;
+  if (!prev.has('deploy.json')) problem = `${prevId} hasn't been deployed to ${pp.stage ?? pp.target} yet.`;
+  else if (!v) problem = `${prevId} hasn't been verified yet.`;
+  else if (!v.passed) problem = `${prevId} failed verification in ${pp.stage ?? pp.target}.`;
+  else if (prev.has('rollback.json')) problem = `${prevId} was rolled back in ${pp.stage ?? pp.target}.`;
+  else if (w && (w.status === 'failed' || w.status === 'error')) problem = `${prevId}'s re-check after deploy ${w.status === 'failed' ? 'found problems' : 'could not run'}.`;
+  return { runId: prevId, sourceBundleHash: hash, problem, stage: pp.stage ?? 'target' };
+}
+
+function openRun(o: EngineOptions, id: string): Run | null {
+  if (!RUN_ID.test(id || '')) return null;
+  const dir = join(o.runsDir, id);
+  return existsSync(join(dir, 'plan.json')) ? new Run(dir) : null;
+}
+
+function mustRun(o: EngineOptions, id: string): Run {
+  const r = openRun(o, id);
+  if (!r) throw new EngineError('Not found', 404);
+  return r;
+}
+
+async function mustHaveRole(o: EngineOptions, role: 'authors' | 'approvers' | 'deployers' | 'admins', viewer: Viewer | null): Promise<Viewer> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const r = await checkRole(policyOf(o), role, viewer, client(o, 'target'));
+  if (!r.allowed) throw new EngineError(r.reason ?? 'Not allowed.', 403);
+  return viewer;
+}
+
+const openChecks = new Map<string, { until: number; allowed: boolean }>();
+const NO_ACCESS = "You don't have access to Deployments. An admin of the app can add you under Settings, People and approvals.";
+
+/**
+ * Whether the person may open Deployments under these settings. With nobody listed, anyone signed in may.
+ * Otherwise: the people listed, anyone named in another role, and admins. A SailPoint tenant admin counts as an
+ * admin unless the settings say tenant admins need to be listed too.
+ */
+async function canOpen(p: Policy, viewer: Viewer, target: IscClient | null): Promise<boolean> {
+  const rule = p.roles.viewers ?? { groups: [], users: [] };
+  if (!rule.groups.length && !rule.users.length) return true;
+  // Without the person's tenant rights, only the lists decide.
+  const who: Viewer = p.open_listed_only ? { ...viewer, authorities: [] } : viewer;
+  for (const r of ['viewers', 'admins', 'authors', 'approvers', 'deployers'] as const) {
+    const c = await checkRole(p, r, who, target);
+    if (c.allowed && !c.open) return true;
+  }
+  return false;
+}
+
+// ----------------------------------------------------------------------------------- settings lock
+
+export interface LockState {
+  /** A lock is kept in the target tenant. */
+  on: boolean;
+  /** The settings file here is the one that was locked. */
+  matches: boolean;
+  by: string;
+  at: string;
+  tenant: string | null;
+}
+
+const lockSeen = new Map<string, { until: number; state: LockState }>();
+
+/** The settings lock as the target tenant has it, compared with the settings file here (read again every 30 seconds). */
+export async function lockState(o: EngineOptions, fresh = false): Promise<LockState> {
+  const target = client(o, 'target');
+  const none: LockState = { on: false, matches: true, by: '', at: '', tenant: target?.tenantName ?? null };
+  if (!target || !o.policyPath) return none;
+  const hash = versionOf(o.policyPath);
+  const key = `${target.tenantName}|${hash}`;
+  const known = lockSeen.get(key);
+  if (!fresh && known && known.until > Date.now()) return known.state;
+  let state = none;
+  try {
+    const rec = await readLock(target);
+    if (rec) state = { on: true, matches: rec.hash === hash, by: rec.by, at: rec.at, tenant: target.tenantName };
+  } catch {
+    // The tenant can't be asked (no connection, or this sign-in may not read transforms): nothing to compare with.
+    state = none;
+  }
+  lockSeen.set(key, { until: Date.now() + 30_000, state });
+  return state;
+}
+
+/** Refuses to plan, approve or deploy with settings that aren't the ones locked in the target tenant. */
+export async function mustMatchLock(o: EngineOptions): Promise<void> {
+  const l = await lockState(o);
+  if (!l.on || l.matches) return;
+  throw new EngineError(`The settings on this computer are not the ones locked in ${l.tenant}${l.by ? ` by ${l.by}` : ''}: the settings file was changed outside the app. Nothing can be planned, approved or deployed from here until the file is put back, or a SailPoint tenant admin checks Settings and saves, which locks them as they are.`, 409);
+}
+
+/** Stops a request from someone who may not open Deployments (Settings, People and approvals). */
+export async function mustOpen(o: EngineOptions, viewer: Viewer | null): Promise<void> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const p = policyOf(o);
+  const key = `${viewer.identityId ?? ''}|${viewer.name}|${(viewer.authorities ?? []).join(',')}|${p.open_listed_only}|${JSON.stringify(p.roles)}`;
+  let known = openChecks.get(key);
+  if (!known || known.until <= Date.now()) {
+    known = { until: Date.now() + 60_000, allowed: await canOpen(p, viewer, client(o, 'target')) };
+    openChecks.set(key, known);
+  }
+  if (!known.allowed) throw new EngineError(NO_ACCESS, 403);
+}
+
+// --------------------------------------------------------------------------------------- listing
+
+export interface DeploymentSummary {
+  id: string;
+  ticket: string;
+  title: string;
+  author: string;
+  target: string;
+  adds: number;
+  modifies: number;
+  warnings: number;
+  status: string;
+  tone: Tone;
+  updated: string;
+  busy: boolean;
+  /** A deploy or rollback that is waiting for the tenant's SailPoint allowance: why, and from when it can start. */
+  waiting: { step: 'plan' | 'deploy' | 'rollback'; message: string; until: string; resumes: boolean } | null;
+  stage: string;
+  risk: string | null;
+}
+
+function summary(run: Run, dataDir?: string): DeploymentSummary {
+  const p = run.load<Plan>('plan.json');
+  const [label, tone] = status(run);
+  const events = run.events();
+  return {
+    id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: p.target,
+    adds: p.adds.length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
+    status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy: isBusy(run.id, dataDir),
+    stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
+  };
+}
+
+/** The latest wait for a rate limit, unless the step it was waiting for has happened since or its time has passed. */
+function waitingOf(events: ReturnType<Run['events']>): DeploymentSummary['waiting'] {
+  let resumes = false;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i] as unknown as { event: string; message?: string; until?: string };
+    if (MOVED_ON.has(e.event)) return null;
+    if (e.event === 'resume-scheduled') resumes = true;
+    if (e.event === 'deploy-waiting' || e.event === 'rollback-waiting' || e.event === 'plan-waiting') {
+      if (!e.until || Date.parse(e.until) <= Date.now()) return null;
+      return { step: e.event === 'deploy-waiting' ? 'deploy' : e.event === 'plan-waiting' ? 'plan' : 'rollback', message: e.message ?? '', until: e.until, resumes };
+    }
+  }
+  return null;
+}
+/** Events that show the step went ahead after a wait, so the wait is no longer shown. */
+const MOVED_ON = new Set(['deployed', 'rolled-back', 'uploaded', 'imported', 'draft-ready', 'deploy-failed', 'deploy-paused',
+  'deploy-resumed', 'restored-objects', 'cleanup-retried', 'resumed-automatically', 'planned', 'needs-fixing', 'plan-failed']);
+
+export function listDeployments(o: EngineOptions): DeploymentSummary[] {
+  if (!existsSync(o.runsDir)) return [];
+  return readdirSync(o.runsDir)
+    .filter((d) => statSync(join(o.runsDir, d)).isDirectory())
+    .map((d) => openRun(o, d))
+    .filter((r): r is Run => r !== null)
+    // One deployment whose files can't be read never hides the others; opening it says what is wrong.
+    .flatMap((r) => { try { return [summary(r, dataDirOf(o))]; } catch { return []; } })
+    .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+}
+
+// --------------------------------------------------------------------------------- capabilities
+
+export interface Capabilities {
+  viewer: string | null;
+  canAuthor: boolean;
+  cannotAuthorReason: string | null;
+  /** Feature switches from Settings, Features (all off by default). */
+  features: Record<string, boolean>;
+  canDeploy: boolean;
+  roles: { authors: string; approvers: string; deployers: string };
+  notifications: string[];
+  ticket: { system: string; connected: boolean; requireApproved: boolean; postUpdates: boolean };
+  tenants: { source: string | null; target: string | null };
+  defaultCanaries: string[];
+  requireTicket: boolean;
+  /** A step stopped by a rate limit starts again by itself at the given time (Settings › Limits and links). */
+  resumeAfterWait: boolean;
+  /** Default checks and which ones authors may change. */
+  checks: { defaults: Checks; locked: (keyof Checks)[] };
+  stages: { name: string; tenant: string | null; requiresPrevious: boolean }[];
+  evidence: string[];
+  /** Why a deploy to the first stage couldn't happen right now (change window or freeze), or null. */
+  deployWindow: string | null;
+  /** When the app noticed its settings file had been edited outside the app, or null. An admin's save accepts it. */
+  settingsChangedOutside: string | null;
+  /** The settings lock kept in the target tenant, and whether the settings here are the locked ones. */
+  settingsLock: LockState;
+  /** Plan, impact and drift only: deploy and rollback are off. */
+  readOnly: boolean;
+  /** Sample deployments are shown in place of the real ones. */
+  demo: boolean;
+  /** The desktop app or the command line: one person's copy, where the app's rules guide and the person's own SailPoint rights decide. */
+  singleUser: boolean;
+  /** A newer release, when there is one and the check is on. */
+  update: { current: string; latest: string; url: string } | null;
+  /** What a new install still needs. */
+  setup: SetupState;
+}
+
+const describeRole = (p: Policy, r: 'authors' | 'approvers' | 'deployers'): string => {
+  const rule = p.roles[r];
+  const parts = [...rule.groups.map((g) => `group "${g}"`), ...rule.users];
+  // Follows the self-approval setting, which can be switched off.
+  if (parts.length) return parts.join(', ') + (r === 'approvers' && !p.forbid_self_approval ? ', the author too' : '');
+  if (r !== 'approvers') return 'anyone signed in';
+  return p.forbid_self_approval ? 'anyone signed in except the author' : 'anyone signed in, the author too';
+};
+
+export async function capabilities(o: EngineOptions, viewer: Viewer | null): Promise<Capabilities> {
+  const p = policyOf(o);
+  const target = client(o, 'target');
+  const author = await checkRole(p, 'authors', viewer, target);
+  const deployer = await checkRole(p, 'deployers', viewer, target);
+  return {
+    viewer: viewer?.name ?? null,
+    canAuthor: author.allowed, cannotAuthorReason: author.allowed ? null : author.reason ?? null,
+    canDeploy: deployer.allowed,
+    roles: { authors: describeRole(p, 'authors'), approvers: describeRole(p, 'approvers'), deployers: describeRole(p, 'deployers') },
+    notifications: configuredChannels(),
+    ticket: { system: p.ticket.system, connected: ticketSystemReady(p), requireApproved: p.ticket.require_approved, postUpdates: p.ticket.post_updates },
+    tenants: { source: client(o, 'source')?.tenantName ?? null, target: target?.tenantName ?? null },
+    defaultCanaries: p.default_canaries,
+    requireTicket: p.require_ticket,
+    resumeAfterWait: p.resume_after_wait !== false,
+    checks: { defaults: policyChecks(p), locked: p.locked_checks },
+    stages: stages(o).map((st, i) => ({ name: st.name, tenant: stageClient(st)?.tenantName ?? null, requiresPrevious: i > 0 && st.requires_previous !== false })),
+    evidence: evidenceConfigured(p),
+    deployWindow: windowProblem(p, stages(o)[0].name),
+    settingsChangedOutside: settingsChangedOutside(o.policyPath)?.noticed ?? null,
+    settingsLock: await lockState(o),
+    readOnly: !!p.read_only,
+    demo: !!o.demoOf,
+    singleUser: process.env.ISCDM_WEB !== '1',
+    update: await updateCheck(o).catch(() => null),
+    setup: setupState(o, p),
+    features: { ...p.extras.features },
+  };
+}
+
+/** What a new install still needs, in plain words. */
+function setupState(o: EngineOptions, p: Policy): SetupState {
+  const missing: string[] = [];
+  if (!client(o, 'source')) missing.push('the SailPoint sandbox connection');
+  if (!client(o, 'target')) missing.push('the SailPoint target connection');
+  for (const st of p.stages) {
+    if (['ISC_SRC', 'ISC_DST'].includes(st.target_prefix)) continue;
+    if (!stageClient(st)) missing.push(`the connection for stage "${st.name}"`);
+  }
+  // The first-run guide: the same few steps for everyone, each marked done from what is on disk.
+  const hasSource = !!client(o, 'source');
+  const hasTarget = !!client(o, 'target');
+  const compared = existsSync(join(dataDirOf(o), 'scan', 'result.json'));
+  const planned = existsSync(o.runsDir) && readdirSync(o.runsDir).some((d) => existsSync(join(o.runsDir, d, 'plan.json')));
+  const guide: GuideStep[] = [
+    { id: 'sandbox', done: hasSource, where: 'settings', title: 'Connect the sandbox', text: 'Settings, Connections: the sandbox tenant, with a connection that may read its configuration.' },
+    { id: 'target', done: hasTarget, where: 'settings', title: 'Connect the target', text: 'Settings, Connections: the tenant you deploy to. Read rights are enough to start; switch on Read-only mode under Settings, Deploy.' },
+    { id: 'test', done: hasSource && hasTarget && compared, where: 'settings', title: 'Test both connections', text: 'Use Test beside each connection. The first plan then shows the user level and scopes of each sign-in, and says what they can\'t see or change.' },
+    { id: 'compare', done: compared, where: 'new', title: 'Compare the tenants', text: 'New deployment reads both tenants and lists what is new or changed. Nothing is written.' },
+    { id: 'plan', done: planned, where: 'new', title: 'Plan a first deployment', text: 'Choose one small object, give it a ticket and a title, and create the plan. Read it, approve it, and deploy when you are ready.' },
+  ];
+  return { complete: !missing.length, missing, guide, started: planned };
+}
+
+export interface GuideStep { id: string; done: boolean; where: 'settings' | 'new'; title: string; text: string }
+export interface SetupState { complete: boolean; missing: string[]; guide: GuideStep[]; started: boolean }
+
+// -------------------------------------------------------------------------------------- detail
+
+export interface ApprovalState {
+  needed: number;
+  have: number;
+  approvers: string[];
+  rejected: boolean;
+  planBlockers: string[];
+  /** The blockers sorted by what unlocks them, and the objects that are ready now (null without blockers). */
+  blockerSummary: BlockerSummary | null;
+  author: string;
+  forbidSelfApproval: boolean;
+  forbidApproverAsDeployer: boolean;
+  confighubApproval: string;
+  approverRule: string;
+  canDecide: boolean;
+  cannotDecideReason: string | null;
+  /** Each approval this deployment needs (risk rules add more) and who has given it. */
+  requirements: RequirementState[];
+}
+
+export interface ActionState {
+  canDeploy: boolean;
+  cannotDeployReason: string | null;
+  canRollback: boolean;
+  cannotRollbackReason: string | null;
+  /** After a rollback: objects this deployment added that are still there, and whether a deployer may try again. */
+  leftToDelete: string[];
+  canRetryCleanup: boolean;
+  cannotRetryCleanupReason: string | null;
+  busy: boolean;
+  /** Objects the deployment added, which a rollback can delete when the deployer confirms. */
+  addedObjects: { key: string; warning: string | null }[];
+  /** A deploy that stopped part-way for a reason that passes: resume it (deploy again) or roll back. */
+  paused: { since: string; reason: string; message: string; until: string | null; resumeBy: string; written: string[]; importing?: number } | null;
+  /** Objects the deploy held back (the target refused them for a switched-off feature), not deployed since. */
+  heldBack: { key: string; reason: string; because?: string; triedAgainAt?: string }[];
+  canDeployHeldBack: boolean;
+  cannotDeployHeldBackReason: string | null;
+  /** Fix and plan again, or withdraw: the author or an admin, before anything is deployed. */
+  canChange: boolean;
+  cannotChangeReason: string | null;
+  withdrawn: Withdrawal | null;
+}
+
+export interface Withdrawal { by: string; at: string; reason: string }
+
+async function isAuthorOrAdmin(o: EngineOptions, run: Run, viewer: Viewer): Promise<boolean> {
+  const author = (run.load<Plan>('plan.json').author ?? '').toLowerCase();
+  if (viewer.name.toLowerCase() === author) return true;
+  return (await checkRole(policyOf(o), 'admins', viewer, client(o, 'target'))).allowed;
+}
+
+const PLAN_FILES = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'approvals.json', 'canaries-before.json', 'target-before.json', 'report.html', 'hub-draft.json'];
+
+/** The tenant exports of a plan: large, and only needed while the plan can still be deployed or rolled back. */
+const PLAN_EXPORTS = ['bundle.json', 'bundle-source.json', 'target-before.json', 'canaries-before.json', 'hub-draft.json'];
+
+/** Moves the current plan's files to history/plan-N and returns N. Plans older than the last `keep` lose their exports. */
+function archivePlan(run: Run, keep = 3): number {
+  const hist = join(run.dir, 'history');
+  mkdirSync(hist, { recursive: true });
+  let n = 1;
+  while (existsSync(join(hist, `plan-${n}`))) n++;
+  const to = join(hist, `plan-${n}`);
+  mkdirSync(to);
+  for (const f of PLAN_FILES) if (existsSync(join(run.dir, f))) renameSync(join(run.dir, f), join(to, f));
+  for (let old = n - Math.max(1, keep); old >= 1; old--) {
+    for (const f of PLAN_EXPORTS) rmSync(join(hist, `plan-${old}`, f), { force: true });
+  }
+  return n;
+}
+
+/**
+ * While a deployment is planned again, its earlier plan stays readable (without its approvals), marked as being
+ * planned again, so the deployment stays in the list and its page while the new plan runs, waits or fails.
+ * The new plan replaces these files when it is done.
+ */
+const KEPT_WHILE_PLANNING = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'canaries-before.json', 'target-before.json', 'report.html'];
+function keepVisibleWhilePlanning(run: Run, n: number, by: string): void {
+  const from = join(run.dir, 'history', `plan-${n}`);
+  for (const f of KEPT_WHILE_PLANNING) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(run.dir, f));
+  if (!run.has('plan.json')) return;
+  const p = run.load<Plan>('plan.json');
+  p.replanning = { at: new Date().toISOString(), by };
+  run.save('plan.json', p);
+}
+
+/** Why approving or deploying waits while a deployment is planned again, or null. */
+function replanningReason(p: Plan): string | null {
+  if (!p.replanning) return null;
+  return p.replanning.failed
+    ? `Planning again failed: ${p.replanning.failed} Choose "Plan again".`
+    : 'Being planned again. The new plan replaces this one when it is done.';
+}
+
+/** The author or an admin cancels a deployment that hasn't been deployed. It stays in the history, marked withdrawn. */
+export async function withdraw(o: EngineOptions, id: string, viewer: Viewer | null, reason = ''): Promise<DeploymentDetail> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const run = mustRun(o, id);
+  const a = await actionState(o, run, viewer);
+  if (!a.canChange) throw new EngineError(a.cannotChangeReason ?? "This deployment can't be withdrawn.", 409);
+  const rec: Withdrawal = { by: viewer.name, at: new Date().toISOString(), reason: String(reason ?? '').trim().slice(0, 1000) };
+  run.save('withdrawn.json', rec);
+  run.audit('withdrawn', viewer.name, { reason: rec.reason });
+  run.save('report.html', render(run));
+  return getDeployment(o, id, viewer);
+}
+
+export interface DeploymentDetail extends DeploymentSummary {
+  plan: Plan;
+  approvals: Approval[];
+  approval: ApprovalState;
+  actions: ActionState;
+  /** Objects taken out of this deployment to wait for a later one (first deployment in waves). */
+  leftForLater: LeftForLater[];
+  ticketStatus: TicketStatus | null;
+  ticketError: string | null;
+  deploy: unknown;
+  verify: unknown;
+  rollback: unknown;
+  events: AuditEvent[];
+  /** What is wrong with the chain of activity entries, or null (run.ts). */
+  activityProblem: string | null;
+  /** The copy of the target taken when this was planned, which a rollback restores. Kept as long as the deployment's files are. */
+  rollbackPoint: { takenAt: string } | null;
+  lastJob: JobRecord | null;
+  watch: WatchState | null;
+  evidence: EvidenceRecord[];
+  /** Files changed since the last evidence export (empty when nothing changed or nothing was exported). */
+  evidenceChanged: string[];
+  /** Where evidence is copied; empty when no storage is set up. */
+  evidenceStores: string[];
+  /** The next stage of the deployment path, and whether this deployment can go there now. */
+  nextStage: { name: string; tenant: string | null; canDeployNext: boolean; reason: string | null } | null;
+  /** Deployments that continued this one in later stages. */
+  laterStages: { id: string; stage: string; status: string }[];
+}
+
+async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null): Promise<ApprovalState> {
+  const policy = policyOf(o);
+  const p = run.load<Plan>('plan.json');
+  const bundleHash = canonicalHash(run.load('bundle.json'));
+  const approvals = run.load<Approval[]>('approvals.json', []);
+  const valid = validApprovers(policy, p, approvals, bundleHash);
+  const author = (p.author || '').toLowerCase();
+  let reason: string | null = null;
+  const problems = checkPlan(policy, p);
+  if (run.has('deploy.json')) reason = 'Already deployed.';
+  else if (run.has('withdrawn.json')) reason = 'Withdrawn.';
+  else if (replanningReason(p)) reason = replanningReason(p);
+  else if (problems.length) reason = 'This plan needs fixing before anyone can approve it. The author can fix it and plan again.';
+  else if (bundleHash !== p.bundleHash) reason = 'The bundle changed after planning. Re-run the plan.';
+  else if (!viewer) reason = 'Sign in to approve.';
+  else if (policy.forbid_self_approval && viewer.name.toLowerCase() === author) reason = "You wrote this change, so you can't approve it.";
+  else if (valid.has(viewer.name.toLowerCase())) reason = "You've already approved this change.";
+  else {
+    const r = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
+    if (!r.allowed) {
+      // People named only by a risk rule (e.g. a security approver) may approve plans that need them.
+      const extra = (p.approvalRequirements ?? []).slice(1);
+      const groups = await viewerGroups([...new Set(extra.flatMap((x) => x.groups))], viewer, client(o, 'target'));
+      const named = extra.some((x) => x.users.some((u) => u.toLowerCase() === viewer.name.toLowerCase()));
+      if (!groups.length && !named) reason = r.reason ?? 'You are not an approver.';
+    }
+  }
+  const reqs = p.approvalRequirements ?? [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
+  return {
+    // Names as the approvers signed in, not lower-cased.
+    needed: policy.min_approvals, have: valid.size,
+    approvers: [...valid].map((l) => approvals.find((x) => x.approver.toLowerCase() === l)?.approver ?? l).sort(),
+    rejected: approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash),
+    planBlockers: problems, blockerSummary: problems.length ? blockerSummary([...p.adds, ...Object.keys(p.modifies)], problems) : null, author: p.author,
+    forbidSelfApproval: policy.forbid_self_approval, forbidApproverAsDeployer: policy.forbid_approver_as_deployer,
+    confighubApproval: policy.confighub_approval, approverRule: describeRole(policy, 'approvers'),
+    canDecide: reason === null, cannotDecideReason: reason,
+    requirements: requirementStates(reqs, valid, approvals),
+  };
+}
+
+const READ_ONLY = 'Read-only mode is on (Settings, Deploy): nothing is written to a tenant. An admin switches it off to deploy or roll back.';
+
+async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): Promise<ActionState> {
+  const policy = policyOf(o);
+  const busy = isBusy(run.id, dataDirOf(o));
+  // Say who and where, so a team sharing a folder knows whom to wait for.
+  const runningJob = busy ? lastJobFor(o, run.id) : null;
+  const busyText = runningJob && runningJob.status === 'running'
+    ? `${runningJob.actor} is ${runningJob.step.charAt(0).toLowerCase()}${runningJob.step.slice(1)}${runningJob.host && runningJob.host !== HOST ? ` on ${runningJob.host}` : ''}. Wait for it to finish.`
+    : 'Another step is running. Wait for it to finish.';
+  let deployReason: string | null = null;
+  const pausedJ = pausedJournal(run);
+  if (busy) deployReason = busyText;
+  else if (run.has('deploy.json') && !pausedJ) {
+    deployReason = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status === 'PARTIAL'
+      ? 'This deploy stopped part-way. Roll back what it changed, then plan again.' : 'Already deployed.';
+  }
+  else if (run.has('withdrawn.json')) deployReason = 'Withdrawn.';
+  else if (pausedJ && Date.now() > resumeByOf(pausedJ).getTime()) deployReason = `Paused more than ${resumeLimitHours()} hours ago. Roll back, then plan again.`;
+  else if (!viewer) deployReason = 'Sign in first.';
+  else if (replanningReason(run.load<Plan>('plan.json'))) deployReason = replanningReason(run.load<Plan>('plan.json'));
+  else {
+    const plan = run.load<Plan>('plan.json');
+    const problems = checkApply(policy, plan, run.load<Approval[]>('approvals.json', []), viewer.name, canonicalHash(run.load('bundle.json')));
+    if (plan.previousRun) {
+      const prev = previousState(o, plan.previousRun);
+      if (prev.problem) problems.unshift(`Deployment path: ${prev.problem}`);
+    }
+    if (problems.length) deployReason = problems[0];
+    else {
+      const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
+      if (!r.allowed) deployReason = r.reason ?? 'You are not a deployer.';
+    }
+  }
+  let rollbackReason: string | null = null;
+  if (busy) rollbackReason = busyText;
+  // A deploy that failed part-way has a journal but no deploy record: what it wrote can still be rolled back.
+  else if (!run.has('deploy.json') && !run.has('deploy-journal.json')) rollbackReason = 'Nothing deployed yet.';
+  else if (run.has('rollback.json')) rollbackReason = 'Already rolled back.';
+  else if (!viewer) rollbackReason = 'Sign in first.';
+  else {
+    const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
+    if (!r.allowed) rollbackReason = r.reason ?? 'You are not a deployer.';
+  }
+  // Planned deletes and attached files sit in adds too, but the deployment didn't add them: rollback can't remove them.
+  const notWritten = new Set(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []);
+  const addedObjects = [
+    ...(run.load<Plan>('plan.json').adds ?? []).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !notWritten.has(k)).map((key) => ({ key, warning: deleteWarning(key) })),
+    // Custom connectors the deploy created: deleting one also removes its versions.
+    ...run.load<{ alias: string }[]>('connectors-created.json', []).map((c) => ({ key: `CUSTOM_CONNECTOR::${c.alias}`, warning: 'Deleting a custom connector also removes its versions; sources that use it stop working.' })),
+    // Launchers the deploy created for new interactive workflows.
+    ...run.load<{ name: string }[]>('launchers-created.json', []).map((l) => ({ key: `LAUNCHER::${l.name}`, warning: null })),
+  ];
+  const paused = pausedJ ? {
+    since: pausedJ.firstPausedAt ?? pausedJ.startedAt, reason: pausedJ.pause?.reason ?? 'unavailable', message: pausedJ.pause?.message ?? '',
+    until: pausedJ.pause?.until ?? null, resumeBy: resumeByOf(pausedJ).toISOString(),
+    written: pausedJ.written.filter((c) => c.action !== 'unchanged').map((c) => `${c.action} ${c.key}`),
+    ...(pausedJ.importing && !pausedJ.importing.stillRunning ? { importing: pausedJ.importing.keys.length } : {}),
+  } : null;
+  // Fixing and withdrawing: for the author or an admin, until something has been deployed.
+  let changeReason: string | null = null;
+  if (busy) changeReason = busyText;
+  else if (run.has('deploy.json')) changeReason = 'Already deployed: roll back instead.';
+  else if (run.has('withdrawn.json')) changeReason = 'Withdrawn.';
+  else if (!viewer) changeReason = 'Sign in first.';
+  else if (!(await isAuthorOrAdmin(o, run, viewer))) changeReason = 'Only the author or an admin can change this deployment.';
+  const held = run.has('deploy.json') ? stillHeld(run) : [];
+  let heldReason: string | null = null;
+  if (!held.length) heldReason = 'Nothing is held back.';
+  else if (busy) heldReason = busyText;
+  else if (run.has('rollback.json')) heldReason = 'Rolled back. Plan again instead.';
+  else if (!viewer) heldReason = 'Sign in first.';
+  else {
+    const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
+    if (!r.allowed) heldReason = r.reason ?? 'You are not a deployer.';
+    else {
+      const problems = checkApply(policy, run.load<Plan>('plan.json'), run.load<Approval[]>('approvals.json', []), viewer.name, canonicalHash(run.load('bundle.json')));
+      if (problems.length) heldReason = problems[0];
+    }
+  }
+  const leftToDelete = run.load<{ manualCleanup?: string[] } | null>('rollback.json', null)?.manualCleanup ?? [];
+  let cleanupReason: string | null = null;
+  if (!leftToDelete.length) cleanupReason = 'Nothing is left to delete.';
+  else if (busy) cleanupReason = busyText;
+  else if (!viewer) cleanupReason = 'Sign in first.';
+  else {
+    const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
+    if (!r.allowed) cleanupReason = r.reason ?? 'You are not a deployer.';
+  }
+  // Read-only mode: nothing is written to a tenant, whoever asks.
+  if (policy.read_only) {
+    deployReason = READ_ONLY;
+    rollbackReason = READ_ONLY;
+    cleanupReason = READ_ONLY;
+    heldReason = READ_ONLY;
+  }
+  return {
+    canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, cannotRollbackReason: rollbackReason, busy, addedObjects, paused,
+    leftToDelete, canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
+    heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
+    canChange: changeReason === null, cannotChangeReason: changeReason,
+    withdrawn: run.has('withdrawn.json') ? run.load<Withdrawal>('withdrawn.json') : null,
+  };
+}
+
+function lastJobFor(o: EngineOptions, runId: string): JobRecord | null {
+  const dir = join(dataDirOf(o), 'jobs');
+  if (!existsSync(dir)) return null;
+  let best: JobRecord | null = null;
+  for (const f of readdirSync(dir)) {
+    try {
+      const j = JSON.parse(readText(join(dir, f))) as JobRecord;
+      if (j.runId === runId && (!best || j.startedAt > best.startedAt)) best = getJob(dataDirOf(o), j.id) ?? j;
+    } catch {
+      /* skip unreadable job files */
+    }
+  }
+  return best;
+}
+
+export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer | null): Promise<DeploymentDetail> {
+  const run = mustRun(o, id);
+  const p = run.load<Plan>('plan.json');
+  let ts: TicketStatus | null = null;
+  let ticketError: string | null = null;
+  try {
+    ts = await ticketStatus(policyOf(o), p.ticket);
+  } catch (e) {
+    ticketError = (e as Error).message;
+  }
+  return {
+    ...summary(run, dataDirOf(o)),
+    plan: p,
+    approvals: run.load<Approval[]>('approvals.json', []),
+    approval: await approvalState(o, run, viewer),
+    actions: await actionState(o, run, viewer),
+    leftForLater: run.load<LeftForLater[]>('left-for-later.json', []),
+    ticketStatus: ts, ticketError,
+    deploy: run.load('deploy.json', null as unknown),
+    verify: run.load('verify.json', null as unknown),
+    rollback: run.load('rollback.json', null as unknown),
+    events: run.events(),
+    activityProblem: run.activityProblem(),
+    rollbackPoint: run.has('target-before.json') ? { takenAt: statSync(join(run.dir, 'target-before.json')).mtime.toISOString() } : null,
+    lastJob: lastJobFor(o, run.id),
+    watch: run.load<WatchState | null>('watch.json', null),
+    evidence: run.load<EvidenceRecord[]>('evidence.json', []),
+    evidenceStores: evidenceConfigured(policyOf(o)),
+    evidenceChanged: run.has('evidence-manifest.json') ? checkManifest(run).filter((f) => !f.startsWith('audit.jsonl') && !f.startsWith('report.html')) : [],
+    nextStage: nextStageOf(o, run, p),
+    laterStages: listDeployments(o).filter((x) => openRun(o, x.id)?.load<Plan>('plan.json').previousRun === run.id).map((x) => ({ id: x.id, stage: x.stage, status: x.status })),
+  };
+}
+
+function nextStageOf(o: EngineOptions, run: Run, p: Plan): DeploymentDetail['nextStage'] {
+  const list = stages(o);
+  const i = list.findIndex((x) => x.name === (p.stage ?? 'target'));
+  if (i < 0 || i === list.length - 1) return null;
+  const next = list[i + 1];
+  const st = previousState(o, run.id);
+  // One live continuation per stage: a rejected or rolled-back one can be replaced.
+  const live = existsSync(o.runsDir) ? readdirSync(o.runsDir).map((d) => openRun(o, d)).find((r) => {
+    if (!r || r.id === run.id || r.load<Plan>('plan.json').previousRun !== run.id || r.has('rollback.json')) return false;
+    return !r.load<Approval[]>('approvals.json', []).some((a) => a.decision === 'reject');
+  }) : undefined;
+  const problem = live ? `Already continued in ${next.name} as ${live.id}.` : st.problem;
+  return { name: next.name, tenant: stageClient(next)?.tenantName ?? null, canDeployNext: problem === null, reason: problem };
+}
+
+export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', deleteNames: Record<string, string> = {}): Promise<DeploymentDetail> {
+  const run = mustRun(o, id);
+  if (!viewer) throw new EngineError('Sign in to approve.', 401);
+  if (decision !== 'approve' && decision !== 'reject') throw new EngineError('decision must be approve or reject', 400);
+  if (decision === 'approve') {
+    // Each planned delete is approved by typing the object's name.
+    const wrong = untypedDeletes(run.load<Plan>('plan.json').coverage, deleteNames);
+    if (wrong.length) throw new EngineError(`Type the name of each object that will be deleted to approve: ${wrong.join(', ')}.`, 400);
+  }
+  if (decision === 'reject' && !comment.trim()) throw new EngineError('Say why you are rejecting it, so the author knows what to fix.', 400);
+  const state = await approvalState(o, run, viewer);
+  if (!state.canDecide) throw new EngineError(state.cannotDecideReason ?? 'Not allowed.', 409);
+  const policy = policyOf(o);
+  const inGroups = await viewerGroups(requirementGroups(policy), viewer, client(o, 'target'));
+  // One decision at a time per deployment, across computers sharing the data folder.
+  await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
+    const fresh = await approvalState(o, mustRun(o, id), viewer);
+    if (!fresh.canDecide) throw new EngineError(fresh.cannotDecideReason ?? 'Not allowed.', 409);
+    await recordDecision(run, policy, client(o, 'target'), viewer.name, decision, comment.slice(0, 2000), inGroups);
+  });
+  return getDeployment(o, id, viewer);
+}
+
+export function reportHtml(o: EngineOptions, id: string): string {
+  return render(mustRun(o, id));
+}
+
+export function jobStatus(o: EngineOptions, id: string): JobRecord {
+  const j = getJob(dataDirOf(o), id);
+  if (!j) throw new EngineError('Not found', 404);
+  return j;
+}
+
+// -------------------------------------------------------------------- new deployment: compare
+
+export interface ScanObject {
+  key: string;
+  type: string;
+  name: string;
+  status: 'new' | 'changed' | 'same';
+  changedFields: number;
+}
+export interface ScanResult {
+  at: string;
+  by: string;
+  source: string;
+  target: string;
+  objects: ScanObject[];
+  onlyInTarget: number;
+  /** Objects only in the target: whether this app can delete one as a planned change, and why not. */
+  targetOnly?: { key: string; type: string; name: string; deletable: boolean; reason: string }[];
+}
+
+const scanDir = (o: EngineOptions) => join(dataDirOf(o), 'scan');
+
+export function getScan(o: EngineOptions): ScanResult | null {
+  const f = join(scanDir(o), 'result.json');
+  return existsSync(f) ? (JSON.parse(readText(f)) as ScanResult) : null;
+}
+
+export async function startScan(o: EngineOptions, viewer: Viewer | null): Promise<JobRecord> {
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const src = needClient(o, 'source');
+  const dst = needClient(o, 'target');
+  // Reading the policy applies Features, so the types an admin switched on are compared too.
+  policyOf(o);
+  const types = undefined;
+  return startJob(dataDirOf(o), 'scan', null, who.name, async (step) => {
+    step(`Reading ${src.tenantName}`);
+    const sandbox = await exportConfig(src, types, 'iscdm compare (sandbox)');
+    step(`Reading ${dst.tenantName}`);
+    const target = await exportConfig(dst, types, 'iscdm compare (target)');
+    step('Comparing');
+    const res = compare(normalize(sandbox), normalize(target));
+    const objects: ScanObject[] = sandbox.objects.map((it) => {
+      const key = keyOf(it);
+      const [type, ...rest] = key.split('::');
+      const changed = res.changed[key];
+      const st: ScanObject['status'] = res.onlyLeft.includes(key) ? 'new' : changed ? 'changed' : 'same';
+      return { key, type, name: rest.join('::'), status: st, changedFields: changed?.length ?? 0 };
+    }).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+    const targetOnly = res.onlyRight.map((key) => {
+      const [type, ...rest] = key.split('::');
+      return { key, type, name: rest.join('::'), deletable: DELETABLE.has(type), reason: DELETABLE.has(type) ? '' : notDeletedReason(type) };
+    });
+    const result: ScanResult = { at: now(), by: who.name, source: src.tenantName, target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
+    mkdirSync(scanDir(o), { recursive: true });
+    // Kept so dependency suggestions on the New deployment page need no further tenant reads.
+    writeSealed(dataDirOf(o), join(scanDir(o), 'sandbox.json'), sandbox);
+    writeSealed(dataDirOf(o), join(scanDir(o), 'target.json'), target);
+    writeFileSync(join(scanDir(o), 'result.json'), JSON.stringify(result, null, 2));
+    return { objects: objects.length, new: objects.filter((x) => x.status === 'new').length, changed: objects.filter((x) => x.status === 'changed').length };
+  });
+}
+
+// ---------------------------------------------------------------------- new deployment: plan
+
+export interface NewDeployment {
+  ticket: string;
+  title: string;
+  keys: string[];
+  canaries: string[];
+  /** The author's choices for checks the admin hasn't locked. */
+  checks?: Partial<Checks>;
+  /** Stage to deploy to (default: the first). */
+  stage?: string;
+  /** Continue a deployment verified in the previous stage, reusing its bundle. */
+  previousRun?: string;
+  /** Add what the chosen objects need: missing ones (required) or also those that differ in the target (all). */
+  includeDependencies?: 'required' | 'all' | false;
+  /** Fix this existing deployment (not yet deployed) and plan it again under the same ticket. */
+  replace?: string;
+  /** Connector files and custom connector packages attached for this deployment (see attachFile). */
+  attachments?: Attachment[];
+  /** Objects to delete in the target (TYPE::name), as planned changes. */
+  deletes?: string[];
+  /** People in the target chosen as owners in place of sandbox owners it doesn't have. */
+  owners?: OwnerChoice[];
+  /** Remember these owner choices for the target tenant (admins only). */
+  rememberOwners?: boolean;
+  /**
+   * First deployment in waves: objects taken out of this plan because they wait for something, with what each
+   * waits for. Kept with the deployment so the next wave can be planned from the list.
+   */
+  leftForLater?: LeftForLater[];
+}
+
+export interface LeftForLater {
+  key: string;
+  why: string;
+}
+
+function cleanLeftForLater(v: unknown): LeftForLater[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const seen = new Set<string>();
+  const out: LeftForLater[] = [];
+  for (const x of v.slice(0, 5000)) {
+    const key = String((x as LeftForLater)?.key ?? '');
+    if (!key.includes('::') || key.length > 300 || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, why: String((x as LeftForLater)?.why ?? '').slice(0, 200) });
+  }
+  return out;
+}
+
+/** Objects the chosen ones need, from the last comparison (no tenant reads). */
+export async function dependencies(o: EngineOptions, viewer: Viewer | null, keys: string[]): Promise<DependencyResult & { comparedAt: string | null }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const sb = join(scanDir(o), 'sandbox.json');
+  const tg = join(scanDir(o), 'target.json');
+  if (!existsSync(sb) || !existsSync(tg)) return { required: [], optional: [], unresolved: [], comparedAt: null };
+  const clean = [...new Set((keys || []).filter((k) => typeof k === 'string' && k.includes('::')))].slice(0, 2000);
+  const r = findDependencies(readSealed(dataDirOf(o), sb), readSealed(dataDirOf(o), tg), clean);
+  return { ...r, comparedAt: getScan(o)?.at ?? null };
+}
+
+/** Keeps only known check names with values of the right kind. */
+function cleanChecks(c: unknown): Partial<Checks> {
+  const out: Partial<Checks> = {};
+  if (!c || typeof c !== 'object') return out;
+  const d = policyChecks({ ...loadPolicy(null) });
+  for (const k of CHECK_KEYS) {
+    const v = (c as any)[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== typeof d[k]) throw new EngineError(`Check ${k} has the wrong kind of value.`, 400);
+    (out as any)[k] = typeof v === 'number' ? Math.max(0, Math.min(v, k === 'verify_wait_seconds' ? 3600 : k === 'watch_after_hours' ? 168 : 20)) : v;
+  }
+  const allowed: Record<string, string[]> = {
+    source_checks: ['related', 'all', 'none'], source_check_depth: ['connection', 'deep'], sod: ['test_identities', 'tenant'],
+    test_identities: ['manual', 'auto'], on_verify_failure: ['report', 'rollback', 'rollback_delete'],
+  };
+  for (const [k, vals] of Object.entries(allowed)) {
+    const v = (out as any)[k];
+    if (v !== undefined && !vals.includes(v)) throw new EngineError(`Check ${k} must be one of: ${vals.join(', ')}.`, 400);
+  }
+  return out;
+}
+
+export interface Estimate {
+  checks: Checks;
+  locked: (keyof Checks)[];
+  refused: string[];
+  planSeconds: number;
+  deploySeconds: number;
+}
+
+/** What the chosen checks would cost, for the New deployment page. */
+export function estimate(o: EngineOptions, req: { checks?: Partial<Checks>; objects?: number; canaries?: number }): Estimate {
+  const policy = policyOf(o);
+  const r = resolveChecks(policy, cleanChecks(req.checks));
+  const n = Math.max(1, Number(req.objects) || 1);
+  return {
+    checks: r.checks, locked: policy.locked_checks, refused: r.refused,
+    planSeconds: estimateSeconds(r.checks, n, Math.max(0, Number(req.canaries) || 0)),
+    deploySeconds: estimateDeploySeconds(r.checks, n),
+  };
+}
+
+function newRunId(o: EngineOptions, ticket: string): string {
+  const base = (ticket || 'deployment').replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 60) || 'deployment';
+  // A folder with no plan.json is a plan that never finished (stopped or failed): reuse its name.
+  // Taken by making its folder (which only one computer can do), or by reusing an unfinished one nobody is busy with.
+  const take = (id: string): boolean => {
+    const dir = join(o.runsDir, id);
+    mkdirSync(o.runsDir, { recursive: true });
+    try {
+      mkdirSync(dir);
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      return !existsSync(join(dir, 'plan.json')) && !isBusy(id, dataDirOf(o));
+    }
+  };
+  if (take(base)) return base;
+  for (let i = 2; ; i++) if (take(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: NewDeployment): Promise<JobRecord & { deploymentId: string }> {
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const fixing = req.replace ? mustRun(o, String(req.replace)) : null;
+  if (fixing) {
+    const a = await actionState(o, fixing, viewer);
+    if (!a.canChange) throw new EngineError(a.cannotChangeReason ?? "This deployment can't be planned again.", 409);
+    req.ticket = fixing.load<Plan>('plan.json').ticket;
+    req.stage = req.stage ?? fixing.load<Plan>('plan.json').stage;
+  }
+  const policy = policyOf(o);
+  const ticket = (req.ticket || '').trim();
+  if (policy.require_ticket && !ticket) throw new EngineError('Enter the change ticket.', 400);
+  const stage = stageNamed(o, req.stage);
+  const list = stages(o);
+  const idx = list.findIndex((x) => x.name === stage.name);
+  let previous: ReturnType<typeof previousState> | undefined;
+  let prevBundle: ExportDoc | undefined;
+  if (req.previousRun) {
+    previous = previousState(o, String(req.previousRun));
+    if (idx === 0 || previous.stage !== list[idx - 1].name) throw new EngineError(`${req.previousRun} isn't a ${idx > 0 ? list[idx - 1].name : 'previous'}-stage deployment.`, 400);
+    const prev = openRun(o, String(req.previousRun))!;
+    prevBundle = prev.has('bundle-source.json') ? prev.load<ExportDoc>('bundle-source.json') : prev.load<ExportDoc>('bundle.json');
+  } else if (idx > 0 && stage.requires_previous !== false) {
+    throw new EngineError(`${stage.name} only accepts deployments verified in ${list[idx - 1].name}. Open that deployment and choose "Deploy to ${stage.name}".`, 400);
+  }
+  const keys = prevBundle ? prevBundle.objects.map(keyOf) : [...new Set((req.keys || []).filter((k) => typeof k === 'string' && k.includes('::')))];
+  if (!keys.length && !cleanDeletes(req.deletes).length) throw new EngineError('Choose at least one object to deploy or delete.', 400);
+  if (keys.length > policy.max_objects) throw new EngineError(`Choose at most ${policy.max_objects} objects.`, 400);
+  const canaries = (req.canaries || []).map((c) => String(c).trim()).filter(Boolean).slice(0, 250);
+  const chosen = resolveChecks(policy, cleanChecks(req.checks));
+  const inc = req.includeDependencies === 'all' ? 'all' : req.includeDependencies === 'required' ? 'required' : false;
+  const src = prevBundle ? null : needClient(o, 'source');
+  const dst = needStageClient(stage);
+  const subs = policy.environments?.[stage.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? [];
+  const given = cleanOwnerChoices(req.owners);
+  if (given.length && !featureOn(policy.extras, 'owner_choice')) throw new EngineError('Choosing owners in the target is switched off. An admin can switch on "Choose owners in the target" under Settings, Features.', 400);
+  if (given.length && req.rememberOwners) {
+    await mustHaveRole(o, 'admins', viewer);
+    remember(dataDirOf(o), dst.tenantName, given);
+    appendFileSync(join(dataDirOf(o), 'owner-choices.log.jsonl'), JSON.stringify({ at: new Date().toISOString(), by: who.name, remembered: given, tenant: dst.tenantName }) + '\n');
+  }
+  const owners = featureOn(policy.extras, 'owner_choice') ? mergeChoices(readRemembered(dataDirOf(o))[dst.tenantName] ?? [], given) : [];
+  // Planning again without new files keeps the files attached to the earlier plan.
+  const attachments = req.attachments === undefined && fixing ? attachmentsOfRun(fixing) : cleanAttachments(req.attachments);
+  const id = fixing ? fixing.id : newRunId(o, list.length > 1 ? `${ticket || 'deployment'}-${stage.name}` : ticket);
+  const run = new Run(join(o.runsDir, id));
+  if (fixing) {
+    // The earlier plan and its approvals are kept in history; approvals don't carry over to the corrected plan.
+    const n = archivePlan(run, policyOf(o).keep_earlier_plans ?? 3);
+    keepVisibleWhilePlanning(run, n, who.name);
+    run.audit('re-planned', who.name, { replaces: `plan ${n}` });
+  }
+  const later = cleanLeftForLater(req.leftForLater);
+  if (later) {
+    // Objects planned now are no longer waiting.
+    const waiting = later.filter((x) => !keys.includes(x.key));
+    run.save('left-for-later.json', waiting);
+    if (waiting.length) run.audit('left-for-later', who.name, { objects: waiting.length });
+  }
+  if (given.length) run.audit('owners-chosen', who.name, { owners: given.map((c) => ({ from: c.from, to: c.to, standIn: !!c.standIn })), remembered: !!req.rememberOwners });
+  run.audit('requested', who.name, { objects: keys.length, stage: stage.name, previousRun: previous?.runId ?? null, checksChanged: Object.keys(cleanChecks(req.checks)) });
+  const work = async (step: (s: string) => void) => {
+    let bundle: ExportDoc;
+    let included: Dependency[] = [];
+    let sourceCounts: Record<string, number> | null = null;
+    let sourceNames: Record<string, string[]> | null = null;
+    if (prevBundle) {
+      step(`Reusing the bundle verified in ${previous!.stage} (${previous!.runId})`);
+      bundle = prevBundle;
+    } else if (inc) {
+      step(`Reading ${src!.tenantName} and ${dst.tenantName} to find what the chosen objects need`);
+      const sandbox = await exportConfig(src!, DEFAULT_TYPES, `iscdm bundle ${id}`);
+      sourceCounts = countByType(sandbox, DEFAULT_TYPES);
+      sourceNames = namesByType(sandbox, DEFAULT_TYPES);
+      const target = await exportConfig(dst, DEFAULT_TYPES, `iscdm dependencies ${id}`);
+      const r = withDependencies(sandbox, target, keys, inc);
+      included = r.added;
+      if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
+      bundle = select(sandbox, r.keys);
+    } else if (!keys.length) {
+      // Only deletes: nothing to read from the sandbox.
+      bundle = { version: 1, timestamp: new Date().toISOString(), tenant: src!.tenantName, description: `iscdm bundle ${id}`, options: {}, objects: [] } as unknown as ExportDoc;
+    } else {
+      step(`Reading the chosen objects from ${src!.tenantName}`);
+      const types = [...new Set(keys.map((k) => k.split('::')[0]))];
+      const sandbox = await exportConfig(src!, types, `iscdm bundle ${id}`);
+      sourceCounts = countByType(sandbox, types);
+      sourceNames = namesByType(sandbox, types);
+      bundle = select(sandbox, keys);
+    }
+    if (!prevBundle) bundle = withPseudoItems(bundle, attachments, cleanDeletes(req.deletes));
+    keepAttachmentsWithRun(run, dataDirOf(o), bundle);
+    step(`Planning against ${dst.tenantName}`);
+    const p = await planRun(run, bundle, dst, {
+      dataDir: dataDirOf(o),
+      ticket, title: (req.title || '').trim() || ticket, author: who.name, canaryIds: canaries,
+      progress: step, deployVia: policy.deploy_via,
+      checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
+      policy, stage: stage.name, substitutions: subs, owners, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      includedDependencies: included, source: src ?? client(o, 'source'), sourceCounts, sourceNames,
+    }, policy);
+    return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
+  };
+  // A plan stopped by a rate limit (nothing planned yet) starts again by itself at the given time, as deploys do.
+  const go = (): JobRecord => startJob(dataDirOf(o), 'plan', id, who.name, work, (j) => {
+    if (j.status === 'waiting') run.audit('plan-waiting', who.name, { message: j.wait?.message ?? '', until: j.wait?.until ?? null });
+    if (j.status === 'failed' && run.has('plan.json')) {
+      const kept = run.load<Plan>('plan.json');
+      if (kept.replanning) {
+        kept.replanning.failed = String(j.error ?? 'Planning failed.').slice(0, 300);
+        run.save('plan.json', kept);
+        run.audit('plan-failed', who.name, { error: kept.replanning.failed });
+      }
+    }
+    resumeLater(o, run, who.name, 'plan', j, async () => go());
+  });
+  const job = go();
+  return { ...job, deploymentId: id };
+}
+
+/** Starts the plan for the next stage, reusing this deployment's verified bundle and the author's checks. */
+export async function startNextStage(o: EngineOptions, id: string, viewer: Viewer | null, req: { canaries?: string[]; ticket?: string; title?: string } = {}): Promise<JobRecord & { deploymentId: string }> {
+  const run = mustRun(o, id);
+  const p = run.load<Plan>('plan.json');
+  const next = nextStageOf(o, run, p);
+  if (!next) throw new EngineError('This deployment is already at the last stage.', 409);
+  if (!next.canDeployNext) throw new EngineError(next.reason ?? 'Not ready for the next stage.', 409);
+  const authorChecks: Partial<Checks> = {};
+  for (const k of CHECK_KEYS) if (p.checksChosen?.[k] === 'author' && p.checks) (authorChecks as any)[k] = p.checks[k];
+  return startPlan(o, viewer, {
+    ticket: req.ticket ?? p.ticket, title: req.title ?? p.title, keys: [], canaries: req.canaries ?? [],
+    checks: authorChecks, stage: next.name, previousRun: run.id,
+  });
+}
+
+// ---------------------------------------------------------------------------- deploy, rollback
+
+export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer | null, given: DeployInputs = {}): Promise<JobRecord> {
+  const run = mustRun(o, id);
+  const who = await mustHaveRole(o, 'deployers', viewer);
+  const a = await actionState(o, run, who);
+  if (!a.canDeploy) throw new EngineError(a.cannotDeployReason ?? 'Not allowed.', 409);
+  // Secrets typed on the deploy screen stay in memory for this deploy only.
+  const inputs = cleanInputs(given);
+  const confirm = deployChecks(run.load<Plan>('plan.json').coverage ?? null, runTarget(o, run.load<Plan>('plan.json')).tenantName, inputs);
+  if (confirm.length) throw new EngineError(confirm.join(' '), 400);
+  setDeployInputs(run.id, inputs);
+  if (Object.keys(inputs.typed ?? {}).length) run.audit('secrets-typed', who.name, { objects: Object.keys(inputs.typed ?? {}), fields: Object.values(inputs.typed ?? {}).reduce((n: number, f) => n + Object.keys(f as object).length, 0) });
+  const dst = runTarget(o, run.load<Plan>('plan.json'));
+  const policy = policyOf(o);
+  return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
+    step(policy.deploy_via === 'confighub' ? 'Deploying through Configuration Hub' : `Deploying to ${dst.tenantName}`);
+    const out = await deployRun(run, dst, policy, who.name, { verify: false, progress: step, source: client(o, 'source') });
+    const planned = run.load<Plan>('plan.json');
+    markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
+    step('Verifying (sources, test identities and the chosen checks)');
+    const { verifyRun } = await import('./lifecycle');
+    const v = await verifyRun(run, dst, policy, who.name);
+    return {
+      deployJob: out.deploy.deploy.jobId, verified: v.passed, rolledBack: !!v.rollback,
+      rollbackWaiting: v.rollbackWaiting ? { until: v.rollbackWaiting.until, deleteAdded: v.onFailure === 'rollback_delete' } : undefined,
+    };
+  }, (job) => {
+    resumeLater(o, run, who.name, 'deploy', job, () => startDeploy(o, id, viewer, given));
+    const rw = (job.result as { rollbackWaiting?: { until: string; deleteAdded: boolean } } | undefined)?.rollbackWaiting;
+    if (job.status === 'succeeded' && rw) {
+      resumeLater(o, run, who.name, 'rollback', { ...job, status: 'waiting', wait: { message: '', until: rw.until } },
+        () => startRollback(o, id, viewer, 'automatic: verify failed', rw.deleteAdded));
+    }
+  }, dst.tenantName);
+}
+
+const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Automatic starts in a row of one step that keeps waiting. */
+const resumeTries = new Map<string, number>();
+const MAX_AUTOMATIC_STARTS = 3;
+/** The longest wait the app keeps a timer for; a longer one is left for a person to start again. */
+const RESUME_WITHIN_MS = 6 * 3600_000;
+
+/**
+ * A deploy, rollback or delete that stopped for a rate limit is started again by itself at the time SailPoint (or the
+ * app's own count) gave, when Settings allow it and the app is still open. Nothing is sent before then.
+ */
+function resumeLater(o: EngineOptions, run: Run, actor: string, step: 'plan' | 'deploy' | 'rollback' | 'cleanup', job: JobRecord,
+  again: () => Promise<JobRecord>): void {
+  const until = job.status === 'waiting' ? job.wait?.until : undefined;
+  if (!until) resumeTries.delete(`${run.id}:${step}`);
+  if (!until || policyOf(o).resume_after_wait === false) return;
+  const delay = Math.max(1000, Date.parse(until) + 5000 - Date.now());
+  if (!Number.isFinite(delay) || delay > RESUME_WITHIN_MS) return;
+  const key = `${run.id}:${step}`;
+  const old = resumeTimers.get(key);
+  if (old) clearTimeout(old);
+  // A step that keeps running into the limit (it needs more than one allowance holds) is left for a person after a few tries.
+  const tries = (resumeTries.get(key) ?? 0) + 1;
+  if (tries > MAX_AUTOMATIC_STARTS) {
+    resumeTries.delete(key);
+    run.audit('resume-skipped', actor, { step, reason: `Started again by itself ${MAX_AUTOMATIC_STARTS} times and still waiting; start it again yourself after ${until}.` });
+    return;
+  }
+  resumeTries.set(key, tries);
+  run.audit('resume-scheduled', actor, { step, until });
+  const t = setTimeout(() => {
+    resumeTimers.delete(key);
+    again().then((j) => run.audit('resumed-automatically', actor, { step, job: j.id }))
+      .catch((e) => run.audit('resume-skipped', actor, { step, reason: String((e as Error).message ?? e).slice(0, 300) }));
+  }, delay);
+  t.unref?.();
+  resumeTimers.set(key, t);
+}
+
+/** Deploys what the deploy held back (a feature SailPoint had switched off), under the same approval. */
+export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: Viewer | null): Promise<JobRecord> {
+  const run = mustRun(o, id);
+  const who = await mustHaveRole(o, 'deployers', viewer);
+  const a = await actionState(o, run, who);
+  if (!a.canDeployHeldBack) throw new EngineError(a.cannotDeployHeldBackReason ?? 'Not allowed.', 409);
+  const dst = runTarget(o, run.load<Plan>('plan.json'));
+  return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
+    step(`Deploying the held-back objects to ${dst.tenantName}`);
+    const r = await deployHeldBackRun(run, dst, client(o, 'source'), who.name, step);
+    run.save('report.html', render(run));
+    return { deployed: r.deployed.length, stillHeld: r.stillHeld.length };
+  }, undefined, dst.tenantName);
+}
+
+export async function startRollback(o: EngineOptions, id: string, viewer: Viewer | null, reason: string, deleteAdded = false): Promise<JobRecord> {
+  const run = mustRun(o, id);
+  const who = await mustHaveRole(o, 'deployers', viewer);
+  if (!reason.trim()) throw new EngineError('Say why you are rolling back.', 400);
+  const a = await actionState(o, run, who);
+  if (!a.canRollback) throw new EngineError(a.cannotRollbackReason ?? 'Not allowed.', 409);
+  const dst = runTarget(o, run.load<Plan>('plan.json'));
+  return startJob(dataDirOf(o), 'rollback', run.id, who.name, async (step) => {
+    step(deleteAdded ? 'Restoring changed objects and deleting added ones' : 'Restoring the objects this deployment changed');
+    const r = await rollbackRun(run, dst, policyOf(o), who.name, reason.slice(0, 500), undefined, deleteAdded === true);
+    const planned = run.load<Plan>('plan.json');
+    markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
+    return { restored: r.restored.length, deleted: r.deleted, deleteFailed: r.deleteFailed, manualCleanup: r.manualCleanup };
+  }, (job) => resumeLater(o, run, who.name, 'rollback', job, () => startRollback(o, id, viewer, reason, deleteAdded)), dst.tenantName);
+}
+
+/** After a rollback, tries again to delete the objects this deployment added that are still in the target. */
+export async function startRetryCleanup(o: EngineOptions, id: string, viewer: Viewer | null): Promise<JobRecord> {
+  const run = mustRun(o, id);
+  const who = await mustHaveRole(o, 'deployers', viewer);
+  const a = await actionState(o, run, who);
+  if (!a.leftToDelete.length) throw new EngineError('Nothing is left to delete.', 409);
+  if (!a.canRetryCleanup) throw new EngineError(a.cannotRetryCleanupReason ?? 'Not allowed.', 409);
+  const dst = runTarget(o, run.load<Plan>('plan.json'));
+  return startJob(dataDirOf(o), 'cleanup', run.id, who.name, async (step) => {
+    step(`Deleting what is left in ${dst.tenantName}`);
+    const r = await retryCleanupRun(run, dst, who.name);
+    run.save('report.html', render(run));
+    return { deleted: r.deleted, deleteFailed: r.deleteFailed, manualCleanup: r.manualCleanup };
+  }, (job) => resumeLater(o, run, who.name, 'cleanup', job, () => startRetryCleanup(o, id, viewer)), dst.tenantName);
+}
+
+// ------------------------------------------------------------------------ watch and evidence
+
+/** Runs every re-check that is due. Returns the deployments checked. */
+export async function runDueWatches(o: EngineOptions, at = new Date()): Promise<{ id: string; status: string }[]> {
+  const out: { id: string; status: string }[] = [];
+  if (!existsSync(o.runsDir)) return out;
+  const policy = policyOf(o);
+  for (const d of readdirSync(o.runsDir)) {
+    const run = openRun(o, d);
+    if (!run || run.has('rollback.json') || isBusy(run.id, dataDirOf(o))) continue;
+    const w = run.load<WatchState | null>('watch.json', null);
+    if (!w || w.status !== 'scheduled' || new Date(w.dueAt) > at) continue;
+    try {
+      const st = await watchRun(run, runTarget(o, run.load<Plan>('plan.json')), policy, 'watch');
+      out.push({ id: run.id, status: st.status });
+    } catch (e) {
+      run.audit('watch-failed', 'watch', { error: (e as Error).message.slice(0, 300) });
+      out.push({ id: run.id, status: 'error' });
+    }
+  }
+  return out;
+}
+
+const REMINDERS: [string, number][] = [['15m', 15 * 60_000], ['1h', 3600_000], ['4h', 4 * 3600_000]];
+
+/** Reminds deployers of deploys still paused part-way: after 15 minutes, 1 hour and 4 hours. */
+export async function runPausedReminders(o: EngineOptions, at = new Date()): Promise<{ id: string; after: string }[]> {
+  const out: { id: string; after: string }[] = [];
+  if (!existsSync(o.runsDir)) return out;
+  const policy = policyOf(o);
+  for (const d of readdirSync(o.runsDir)) {
+    const run = openRun(o, d);
+    if (!run || isBusy(run.id, dataDirOf(o))) continue;
+    const j = pausedJournal(run);
+    if (!j?.firstPausedAt) continue;
+    const since = at.getTime() - Date.parse(j.firstPausedAt);
+    const due = REMINDERS.filter(([name, ms]) => since >= ms && !j.alerts.includes(name)).pop();
+    if (!due) continue;
+    // Only the latest reminder that is due: a computer that was off doesn't send three at once.
+    for (const [name, ms] of REMINDERS) if (ms <= due[1] && !j.alerts.includes(name)) j.alerts.push(name);
+    run.save('deploy-journal.json', j);
+    const by = resumeByOf(j);
+    const ago = due[0] === '15m' ? '15 minutes' : due[0] === '1h' ? 'an hour' : '4 hours';
+    await remindPaused(run, policy, null, due[0], `Deploy still paused after ${ago}, with ${j.written.filter((c) => c.action !== 'unchanged').length} object(s) written. `
+      + `Resume it (before ${by.toISOString()}) or roll back what was written.`);
+    out.push({ id: run.id, after: due[0] });
+  }
+  return out;
+}
+
+/** Checks for due re-checks, drift checks and the digest every few minutes while the app runs. Returns a function that stops it. */
+export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () => void {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    // Computers sharing a data folder take turns: only the one holding the lease runs the checks.
+    try {
+      if (!holdLease(dataDirOf(o), 'scheduler', everyMs * 3)) return;
+    } catch {
+      return;
+    }
+    running = true;
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueDigest(o)]) {
+      try {
+        await step();
+      } catch {
+        /* next tick tries again */
+      }
+    }
+    running = false;
+  };
+  const t = setInterval(tick, everyMs);
+  t.unref?.();
+  return () => clearInterval(t);
+}
+
+/** Exports a deployment's evidence now (deployers and approvers). */
+export async function exportEvidenceNow(o: EngineOptions, id: string, viewer: Viewer | null): Promise<EvidenceRecord> {
+  const run = mustRun(o, id);
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  const dep = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
+  const app = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
+  if (!dep.allowed && !app.allowed) throw new EngineError('Only approvers and deployers can export evidence.', 403);
+  run.save('report.html', render(run));
+  const rec = await exportEvidence(run, policy, viewer.name, 'exported on request');
+  if (!rec) throw new EngineError('Evidence storage isn\'t set up. An admin can set it up under Settings › Evidence.', 409);
+  return rec;
+}
+
+/** The evidence of one deployment as a .zip to save (base64), for approvers, deployers and admins. Nothing is stored. */
+export async function evidenceZipNow(o: EngineOptions, id: string, viewer: Viewer | null): Promise<{ name: string; base64: string; files: number; manifestHash: string }> {
+  const run = mustRun(o, id);
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  const target = client(o, 'target');
+  const allowed = (await Promise.all((['deployers', 'approvers', 'admins'] as const).map((r) => checkRole(policy, r, viewer, target)))).some((r) => r.allowed);
+  if (!allowed) throw new EngineError('Only approvers, deployers and admins can export evidence.', 403);
+  run.save('report.html', render(run));
+  run.audit('evidence-downloaded', viewer.name);
+  const z = evidenceZip(run, `downloaded by ${viewer.name}`);
+  return { name: z.name, base64: z.data.toString('base64'), files: z.files, manifestHash: z.manifestHash };
+}
+
+// ------------------------------------------------------------------------------- demo mode
+
+/** Switches demo mode on or off. On: sample deployments, made from simulated tenants, are shown in place of the real ones. */
+export async function setDemo(o: EngineOptions, viewer: Viewer | null, on: boolean): Promise<{ demo: boolean }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const base = o.demoOf ?? dataDirOf(o);
+  const flag = join(base, 'demo-mode.json');
+  if (on) {
+    const runs = join(base, 'demo', 'runs');
+    if (!existsSync(runs) || !readdirSync(runs).length) {
+      const { makeDemoRuns } = await import('./demo');
+      await makeDemoRuns(runs);
+    }
+    writeFileSync(flag, JSON.stringify({ on: true, at: new Date().toISOString(), by: viewer.name }));
+  } else if (existsSync(flag)) {
+    unlinkSync(flag);
+  }
+  return { demo: on };
+}
+
+// ------------------------------------------------------------------------------- report a problem
+
+const APP_VERSION = (() => {
+  try { return String(JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).version); } catch { return 'unknown'; }
+})();
+
+/**
+ * A bundle to attach to a problem report. It holds what helps find a fault and nothing that names a tenant, a
+ * person or an object: versions, which settings are switched on (not their values), counts, the steps that ran
+ * and their error messages with names, addresses and quoted text taken out.
+ */
+export async function supportBundle(o: EngineOptions, viewer: Viewer | null, id?: string): Promise<{ name: string; base64: string }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const p = policyOf(o);
+  const tenants = [client(o, 'source')?.tenantName, client(o, 'target')?.tenantName].filter((t): t is string => !!t);
+  const scrub = (text: unknown): string => {
+    let t = String(text ?? '');
+    tenants.forEach((n, i) => { t = t.split(n).join(`tenant-${i + 1}`); });
+    return t.replace(/https?:\/\/[^\s"')]+/g, '<address>').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')
+      .replace(/"[^"]{1,200}"/g, '"<text>"').replace(/\b[0-9a-f]{32}\b/gi, '<id>').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>');
+  };
+  const shape = (v: unknown): unknown => {
+    if (Array.isArray(v)) return `list of ${v.length}`;
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)]));
+    if (typeof v === 'string') return v === '' ? 'empty' : 'set';
+    return v;
+  };
+  const jobsDir = join(dataDirOf(o), 'jobs');
+  const jobs = existsSync(jobsDir)
+    ? readdirSync(jobsDir).map((f) => { try { return getJob(dataDirOf(o), f.replace(/\.json$/, '')) ?? (JSON.parse(readText(join(jobsDir, f))) as JobRecord); } catch { return null; } })
+      .filter((j): j is JobRecord => !!j && (!id || j.runId === id)).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 40)
+      .map((j) => ({ kind: j.kind, status: j.status, step: scrub(j.step), startedAt: j.startedAt, finishedAt: j.finishedAt ?? null, error: j.error ? scrub(j.error) : null }))
+    : [];
+  const one = id ? openRun(o, id) : null;
+  const deployment = one ? (() => {
+    const plan = one.load<Plan>('plan.json');
+    return {
+      status: summary(one, dataDirOf(o)).status, adds: plan.adds.length, modifies: Object.keys(plan.modifies ?? {}).length,
+      blockers: plan.blockers.length, warnings: plan.warnings.length, risk: plan.risk?.level ?? null,
+      types: [...new Set([...plan.adds, ...Object.keys(plan.modifies ?? {})].map((k) => k.split('::')[0]))].sort(),
+      events: one.events().map((e) => ({ at: e.at, event: e.event })),
+      activityProblem: one.activityProblem() ? 'the activity record does not join up' : null,
+    };
+  })() : null;
+  const info = {
+    about: 'ISC Deployment Manager problem report. No tenant, person or object names, no addresses, no secrets.',
+    made: new Date().toISOString(), version: APP_VERSION, rules: (loadRules(dataDirOf(o)) as { version?: string }).version ?? null,
+    node: process.version, platform: process.platform, arch: process.arch, desktop: process.env.ISCDM_WEB === '1' ? false : true,
+    tenantsConnected: tenants.length, deployments: listDeployments(o).length,
+    features: Object.entries(p.extras.features).filter(([, on]) => on).map(([k]) => k), readOnly: !!p.read_only,
+    settings: shape({ ...p, extras: { ...p.extras, features: undefined } }),
+    deployment, jobs,
+  };
+  const readme = 'This file was made by "Report a problem" in ISC Deployment Manager.\nIt holds versions, which settings are set (not their values), counts, step names and error messages with names,\naddresses, ids and quoted text taken out. Read support.json before you attach it: it is plain text.\n';
+  const data = zip([{ name: 'support.json', data: Buffer.from(`${JSON.stringify(info, null, 2)}\n`) }, { name: 'READ-ME-FIRST.txt', data: Buffer.from(readme) }]);
+  return { name: `iscdm-problem-report-${new Date().toISOString().slice(0, 10)}.zip`, base64: data.toString('base64') };
+}
+
+// ------------------------------------------------------------------------------- newer release
+
+type LatestRelease = { tag: string; url: string } | null;
+let fetchLatest = async (repository: string): Promise<LatestRelease> => {
+  if (process.env.ISCDM_UPDATE_CHECK === 'off') return null;
+  const r = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, { headers: { accept: 'application/vnd.github+json' } });
+  if (!r.ok) return null;
+  const j = (await r.json()) as { tag_name?: string; html_url?: string };
+  return j.tag_name ? { tag: j.tag_name, url: String(j.html_url ?? '') } : null;
+};
+/** For tests: where the latest release is read from. */
+export function useReleaseLookup(fn: typeof fetchLatest): void { fetchLatest = fn; }
+
+const newer = (a: string, b: string): boolean => {
+  const n = (v: string) => v.replace(/^v/i, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+};
+
+/**
+ * Whether a newer release exists (asked of GitHub at most twice a day; the answer is kept in the data folder).
+ * Off when Settings says so, or when the rules file names no repository. Only the version number is compared:
+ * nothing is downloaded or installed.
+ */
+export async function updateCheck(o: EngineOptions): Promise<{ current: string; latest: string; url: string } | null> {
+  const p = policyOf(o);
+  const repository = String((loadRules(dataDirOf(o)) as { product?: { repository?: string } }).product?.repository ?? '');
+  if (p.check_updates === false || !/^[\w.-]+\/[\w.-]+$/.test(repository)) return null;
+  const file = join(dataDirOf(o), 'update-check.json');
+  let seen: { at: string; tag: string; url: string } | null = null;
+  try { seen = existsSync(file) ? JSON.parse(readText(file)) : null; } catch { seen = null; }
+  if (!seen || Date.now() - Date.parse(seen.at) > 12 * 3600 * 1000) {
+    try {
+      const l = await fetchLatest(repository);
+      if (l) { seen = { at: new Date().toISOString(), tag: l.tag, url: l.url }; writeFileSync(file, JSON.stringify(seen)); }
+    } catch { /* offline: no banner */ }
+  }
+  return seen && newer(seen.tag, APP_VERSION) ? { current: APP_VERSION, latest: seen.tag.replace(/^v/i, ''), url: seen.url } : null;
+}
+
+// ------------------------------------------------------------------------------- drift alerts
+
+export interface DriftStage {
+  stage: string;
+  tenant: string | null;
+  latest: DriftReport | null;
+  count: number;
+  everyHours: number;
+  running: boolean;
+  lastJob: JobRecord | null;
+}
+
+/** The last check per watched stage (lists capped for the screen). */
+export async function driftStatus(o: EngineOptions, viewer: Viewer | null): Promise<DriftStage[]> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  return stages(o).filter((st) => !policy.drift.stages?.length || policy.drift.stages.includes(st.name)).map((st) => {
+    const latest = latestDrift(dataDirOf(o), st.name);
+    const trimmed = latest ? { ...latest, added: latest.added.slice(0, 50), removed: latest.removed.slice(0, 50), changed: Object.fromEntries(Object.entries(latest.changed).slice(0, 50)) } : null;
+    return { stage: st.name, tenant: stageClient(st)?.tenantName ?? null, latest: trimmed, count: driftCount(latest), everyHours: policy.drift.every_hours, running: isBusy(`drift:${st.name}`, dataDirOf(o)), lastJob: lastJobFor(o, `drift:${st.name}`) };
+  });
+}
+
+async function mustApproveOrDeploy(o: EngineOptions, viewer: Viewer | null): Promise<Viewer> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  const dep = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
+  const app = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
+  if (!dep.allowed && !app.allowed) throw new EngineError('Only approvers and deployers can do this.', 403);
+  return viewer;
+}
+
+async function runDrift(o: EngineOptions, st: Stage, actor: string, step: (s: string) => void = () => undefined): Promise<DriftReport> {
+  const policy = policyOf(o);
+  const before = latestDrift(dataDirOf(o), st.name);
+  const r = await checkDrift(needStageClient(st), dataDirOf(o), st.name, actor, policy.drift.types, step);
+  const n = driftCount(r);
+  // Alert when something changed outside the app, once per distinct set of changes.
+  const sig = (x: DriftReport | null) => (x ? JSON.stringify([x.added, x.removed, Object.keys(x.changed)]) : '');
+  if (n && (sig(r) !== sig(before) || before?.accepted)) {
+    const items = [...r.added.map((k) => `Added: ${k}`), ...r.removed.map((k) => `Deleted: ${k}`), ...Object.entries(r.changed).map(([k, f]) => `Changed: ${k} (${f.slice(0, 3).join(', ')}${f.length > 3 ? ', ...' : ''})`)];
+    await notify(policy, {
+      event: 'drift_found', runId: '', ticket: '', title: '', target: r.tenant, actor: '',
+      summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed outside Deployment Manager since ${r.baselineAt.slice(0, 10)}.`,
+      details: [...items.slice(0, 15), ...(items.length > 15 ? [`and ${items.length - 15} more`] : [])],
+      home: true,
+    }, needStageClient(st)).catch(() => []);
+  }
+  return r;
+}
+
+/** Starts a drift check for one stage now. */
+export async function startDriftCheck(o: EngineOptions, viewer: Viewer | null, stageName?: string): Promise<JobRecord> {
+  const who = await mustApproveOrDeploy(o, viewer);
+  const st = stageNamed(o, stageName);
+  needStageClient(st);
+  return startJob(dataDirOf(o), 'drift', `drift:${st.name}`, who.name, async (step) => {
+    const r = await runDrift(o, st, who.name, step);
+    return { stage: st.name, changes: driftCount(r), baselineCreated: !!r.baselineCreated };
+  });
+}
+
+/** Makes the tenant as last checked the new baseline. */
+export async function acceptDriftNow(o: EngineOptions, viewer: Viewer | null, stageName?: string): Promise<DriftReport> {
+  const who = await mustApproveOrDeploy(o, viewer);
+  const st = stageNamed(o, stageName);
+  try {
+    return acceptDrift(dataDirOf(o), st.name, who.name);
+  } catch (e) {
+    throw new EngineError((e as Error).message, 409);
+  }
+}
+
+export async function runDueDrift(o: EngineOptions, at = new Date()): Promise<{ stage: string; changes: number }[]> {
+  const policy = policyOf(o);
+  const out: { stage: string; changes: number }[] = [];
+  for (const st of stages(o)) {
+    if (policy.drift.stages?.length && !policy.drift.stages.includes(st.name)) continue;
+    if (!driftDue(dataDirOf(o), st.name, policy.drift.every_hours, at) || !stageClient(st)) continue;
+    const r = await runDrift(o, st, 'drift check');
+    out.push({ stage: st.name, changes: driftCount(r) });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------ approver digest
+
+export interface Digest {
+  summary: string;
+  lines: string[];
+  waitingApproval: number;
+  readyToDeploy: number;
+  needsAttention: number;
+  drift: number;
+}
+
+/** What is waiting for approvers and deployers. */
+export function buildDigest(o: EngineOptions, at = new Date()): Digest {
+  const policy = policyOf(o);
+  const lines: string[] = [];
+  let waitingApproval = 0;
+  let readyToDeploy = 0;
+  let needsAttention = 0;
+  const age = (iso: string) => {
+    const d = Math.floor((at.getTime() - new Date(iso).getTime()) / 86_400_000);
+    return d <= 0 ? 'today' : d === 1 ? '1 day' : `${d} days`;
+  };
+  for (const s of listDeployments(o)) {
+    const run = openRun(o, s.id);
+    if (!run) continue;
+    const p = run.load<Plan>('plan.json');
+    const approvals = run.load<Approval[]>('approvals.json', []);
+    const target = `${s.target}${s.stage && s.stage !== 'target' ? ` (${s.stage})` : ''}`;
+    if (s.status === 'Waiting for approval' || s.status === 'Approved, not deployed') {
+      const valid = validApprovers(policy, p, approvals, canonicalHash(run.load('bundle.json')));
+      const reqs = requirementStates(p.approvalRequirements ?? [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }], valid, approvals);
+      const unmet = reqs.filter((r) => !r.met);
+      if (unmet.length) {
+        waitingApproval++;
+        lines.push(`Needs approval: ${p.ticket || s.id} "${p.title}" → ${target}, ${unmet.map((r) => `${r.name} ${r.have.length}/${r.count}`).join(', ')}, waiting ${age(p.created)}${p.risk ? `, risk ${p.risk.level}` : ''}`);
+      } else {
+        readyToDeploy++;
+        const win = windowProblem(policy, p.stage ?? 'target', at);
+        lines.push(`Ready to deploy: ${p.ticket || s.id} "${p.title}" → ${target}${win ? ` (${win})` : ''}`);
+      }
+    } else if (s.tone === 'bad') {
+      needsAttention++;
+      lines.push(`Needs attention: ${p.ticket || s.id} "${p.title}" → ${target}: ${s.status}`);
+    }
+  }
+  let drift = 0;
+  for (const st of stages(o)) {
+    const r = latestDrift(dataDirOf(o), st.name);
+    const n = r && !r.accepted ? driftCount(r) : 0;
+    if (n) {
+      drift += n;
+      lines.push(`Changed outside the app: ${n} object${n === 1 ? '' : 's'} in ${r!.tenant} (${st.name}), checked ${r!.at.slice(0, 16).replace('T', ' ')} UTC`);
+    }
+  }
+  const parts = [
+    waitingApproval && `${waitingApproval} waiting for approval`, readyToDeploy && `${readyToDeploy} ready to deploy`,
+    needsAttention && `${needsAttention} need attention`, drift && `${drift} change${drift === 1 ? '' : 's'} outside the app`,
+  ].filter(Boolean);
+  return { summary: parts.length ? parts.join(', ') + '.' : 'Nothing is waiting.', lines, waitingApproval, readyToDeploy, needsAttention, drift };
+}
+
+/** Sends the digest when it is due (once per day at the set time). */
+export async function runDueDigest(o: EngineOptions, at = new Date()): Promise<Digest | null> {
+  const policy = policyOf(o);
+  const d = policy.digest;
+  if (!d?.at) return null;
+  const tz = d.time_zone || 'UTC';
+  const local = partsIn(at, tz);
+  const [h, m] = d.at.split(':').map(Number);
+  const days = d.days?.length ? d.days : [1, 2, 3, 4, 5];
+  if (!days.includes(local.day) || local.minutes < h * 60 + (m || 0)) return null;
+  const f = join(dataDirOf(o), 'digest.json');
+  const last = existsSync(f) ? (JSON.parse(readText(f)) as { date: string }) : null;
+  if (last?.date === local.date) return null;
+  const dg = buildDigest(o, at);
+  writeFileSync(f, JSON.stringify({ date: local.date, at: at.toISOString(), summary: dg.summary }));
+  if (!dg.lines.length && !d.send_when_empty) return dg;
+  await notify(policy, {
+    event: 'digest', runId: '', ticket: '', title: '', target: '', actor: '',
+    summary: dg.summary, details: dg.lines.slice(0, 30), home: true,
+  }, client(o, 'target')).catch(() => []);
+  return dg;
+}
+
+// ------------------------------------------------------------------------------------ templates
+
+export interface Template {
+  id: string;
+  name: string;
+  description: string;
+  keys: string[];
+  canaries: string[];
+  checks: Partial<Checks>;
+  includeDependencies: 'required' | 'all' | false;
+  title: string;
+  /** "policy" for the admin's templates (read-only here), otherwise who saved it. */
+  createdBy: string;
+  createdAt: string;
+  readOnly: boolean;
+}
+
+const templatesFile = (o: EngineOptions) => join(dataDirOf(o), 'templates.json');
+const readTemplates = (o: EngineOptions): Template[] => (existsSync(templatesFile(o)) ? JSON.parse(readText(templatesFile(o))) : []);
+const writeTemplates = (o: EngineOptions, list: Template[]) => {
+  mkdirSync(dataDirOf(o), { recursive: true });
+  writeFileSync(templatesFile(o), JSON.stringify(list, null, 2));
+};
+const cleanKeys = (keys: unknown): string[] => [...new Set((Array.isArray(keys) ? keys : []).map(String).filter((k) => k.includes('::')))].slice(0, 2000);
+
+export async function listTemplates(o: EngineOptions, viewer: Viewer | null): Promise<Template[]> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const fromPolicy: Template[] = (policyOf(o).templates ?? []).map((t, i) => ({
+    id: `policy-${i}`, name: t.name, description: t.description ?? '', keys: cleanKeys(t.keys), canaries: (t.canaries ?? []).map(String),
+    checks: cleanChecks(t.checks ?? {}), includeDependencies: t.include_dependencies ?? false, title: t.title ?? '',
+    createdBy: 'policy', createdAt: '', readOnly: true,
+  }));
+  const mine = readTemplates(o).map((t) => ({ ...t, readOnly: false }));
+  return [...fromPolicy, ...mine].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Saves (or replaces, by name) an author's template. */
+export async function saveTemplate(o: EngineOptions, viewer: Viewer | null, t: Partial<Template>): Promise<Template> {
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const name = String(t.name ?? '').trim().slice(0, 120);
+  if (!name) throw new EngineError('Name the template.', 400);
+  const keys = cleanKeys(t.keys);
+  if (!keys.length) throw new EngineError('A template needs at least one object.', 400);
+  if ((policyOf(o).templates ?? []).some((x) => x.name.toLowerCase() === name.toLowerCase())) throw new EngineError('Your admin already has a template with that name.', 409);
+  const list = readTemplates(o);
+  const existing = list.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  if (existing && existing.createdBy !== who.name) throw new EngineError(`${existing.createdBy} already has a template with that name.`, 409);
+  const rec: Template = {
+    id: existing?.id ?? `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name, description: String(t.description ?? '').slice(0, 500), keys,
+    canaries: (Array.isArray(t.canaries) ? t.canaries : []).map(String).filter(Boolean).slice(0, 250),
+    checks: cleanChecks(t.checks ?? {}),
+    includeDependencies: t.includeDependencies === 'all' ? 'all' : t.includeDependencies === 'required' ? 'required' : false,
+    title: String(t.title ?? '').slice(0, 200), createdBy: who.name, createdAt: now(), readOnly: false,
+  };
+  writeTemplates(o, [...list.filter((x) => x.id !== rec.id), rec]);
+  return rec;
+}
+
+/** A template from an existing deployment: its chosen objects, test identities and the author's checks. */
+export async function templateFromDeployment(o: EngineOptions, id: string, viewer: Viewer | null, name: string): Promise<Template> {
+  const run = mustRun(o, id);
+  const p = run.load<Plan>('plan.json');
+  const included = new Set((p.includedDependencies ?? []).map((d) => d.key));
+  const keys = run.load<ExportDoc>(run.has('bundle-source.json') ? 'bundle-source.json' : 'bundle.json').objects.map(keyOf).filter((k) => !included.has(k));
+  const checks: Partial<Checks> = {};
+  for (const k of CHECK_KEYS) if (p.checksChosen?.[k] === 'author' && p.checks) (checks as any)[k] = p.checks[k];
+  const manual = Object.keys(run.load<Record<string, unknown>>('canaries-before.json', {})).filter((x) => !(p.autoTestIdentities ?? []).some((a) => a.id === x));
+  return saveTemplate(o, viewer, {
+    name, description: `From ${p.ticket || id}: ${p.title}`, keys, canaries: manual, checks,
+    includeDependencies: included.size ? 'required' : false, title: p.title,
+  });
+}
+
+export async function deleteTemplate(o: EngineOptions, viewer: Viewer | null, templateId: string): Promise<void> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const list = readTemplates(o);
+  const t = list.find((x) => x.id === templateId);
+  if (!t) throw new EngineError(templateId.startsWith('policy-') ? "Your admin's templates are changed in the policy." : 'Template not found.', 404);
+  if (t.createdBy !== viewer.name) {
+    const app = await checkRole(policyOf(o), 'approvers', viewer, client(o, 'target'));
+    if (!app.allowed) throw new EngineError('Only the person who saved it or an approver can delete this template.', 403);
+  }
+  writeTemplates(o, list.filter((x) => x.id !== templateId));
+}
+
+// --------------------------------------------------------------------------------------- settings
+
+/** The settings screen: everyone signed in may read; only admins may save. */
+export async function getSettings(o: EngineOptions, viewer: Viewer | null): Promise<SettingsView> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  const r = await checkRole(policy, 'admins', viewer, client(o, 'target'));
+  const lock = await lockState(o, true);
+  const current = readSettings(o.policyPath ?? null);
+  return {
+    settings: { ...current, people: { ...current.people, lock_in_tenant: lock.on } },
+    version: versionOf(o.policyPath ?? null),
+    canEdit: r.allowed,
+    editReason: r.allowed ? undefined : r.reason,
+    stages: stagesOf(policy).map((s) => s.name),
+    fileOnly: FILE_ONLY,
+    lastChange: lastSettingsChange(o.policyPath ?? null),
+    connections: connectionsView(o, policy),
+    setup: setupState(o, policy),
+    you: viewer ? { name: viewer.name, ...(await tenantAdminStatus(viewer, client(o, 'target'))) } : undefined,
+    lock,
+  };
+}
+
+function connectionsView(o: EngineOptions, policy: Policy) {
+  const groups = connectionGroups(policy.stages);
+  return { groups, states: connectionStates(dataDirOf(o), groups) };
+}
+
+/**
+ * Saves connection settings entered on the screen (admins only). Secrets are stored encrypted and never
+ * returned; the result shows only whether each is set.
+ */
+export async function saveConnectionSettings(o: EngineOptions, viewer: Viewer | null, changes: unknown): Promise<SettingsView & { changed: string[] }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  await mustHaveRole(o, 'admins', viewer);
+  const list = (Array.isArray(changes) ? changes : []).map((c: any) => ({ key: String(c?.key ?? ''), value: c?.value === null || c?.value === undefined ? null : String(c.value) }));
+  const policy = policyOf(o);
+  const r = await withLock(dataDirOf(o), 'connections', 'Connections', () => saveConnections(dataDirOf(o), connectionGroups(policy.stages), list, viewer.name));
+  if (r.problems.length) throw new EngineError(`Not saved:\n- ${r.problems.join('\n- ')}`, 400);
+  return { ...(await getSettings(o, viewer)), changed: r.changed.length ? ['connections'] : [] };
+}
+
+/** Checks a SailPoint connection (sandbox, target or a stage) by getting a token and reading one source. */
+export async function testConnection(o: EngineOptions, viewer: Viewer | null, prefix: string): Promise<{ ok: boolean; message: string }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  await mustHaveRole(o, 'admins', viewer);
+  const policy = policyOf(o);
+  const known = connectionGroups(policy.stages).some((g) => g.fields.some((f) => f.key === `${prefix}_CLIENT_ID`));
+  if (!known) throw new EngineError('Unknown connection.', 400);
+  let c: IscClient;
+  try {
+    c = IscClient.fromEnv(prefix);
+  } catch (e) {
+    return { ok: false, message: (e as Error).message.replace(/environment variable /i, '') };
+  }
+  try {
+    await c.call('Connection test', () => c.api(SourcesApi).listSourcesV1({ limit: 1 } as any));
+    return { ok: true, message: `Connected to ${c.tenantName}.` };
+  } catch (e) {
+    return { ok: false, message: `Couldn't connect to ${c.tenantName}: ${(e as Error).message.slice(0, 200)}` };
+  }
+}
+
+export async function saveSettings(o: EngineOptions, viewer: Viewer | null, input: unknown, version: string): Promise<SettingsView & { changed: string[] }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  if (!o.policyPath) throw new EngineError('This server has no policy file to save to (set ISCDM_POLICY).', 400);
+  await mustHaveRole(o, 'admins', viewer);
+  if (version !== versionOf(o.policyPath)) {
+    throw new EngineError('Someone changed the settings since you opened them. Reload to see their changes, then make yours again.', 409);
+  }
+  const { settings, problems } = validateSettings(input, stagesOf(policyOf(o)).map((s) => s.name));
+  if (problems.length) throw new EngineError(`Not saved:\n- ${problems.join('\n- ')}`, 400);
+  // An admin can't remove their own admin access by accident.
+  const after = { ...policyOf(o), roles: { ...policyOf(o).roles, admins: settings.people.admins } };
+  if (!(await checkRole(after, 'admins', viewer, client(o, 'target'))).allowed) {
+    throw new EngineError('Not saved: you would no longer be an admin. Keep yourself in the admin list, or ask another admin to remove you.', 400);
+  }
+  // Nor shut themselves out of Deployments.
+  const opens = { ...after, open_listed_only: settings.people.open_listed_only, roles: { ...after.roles, viewers: settings.people.viewers, authors: settings.people.authors, approvers: settings.people.approvers, deployers: settings.people.deployers } };
+  if (settings.people.open_listed_only && !settings.people.viewers.groups.length && !settings.people.viewers.users.length) {
+    throw new EngineError('Not saved: "Tenant admins need to be listed too" needs at least one person or group under "Who can open Deployments".', 400);
+  }
+  if (!(await canOpen(opens, viewer, client(o, 'target')))) {
+    throw new EngineError('Not saved: you would no longer be able to open Deployments. Add yourself (or a group you are in) under "Who can open Deployments" or the admin list first.', 400);
+  }
+  // Locked settings: only a SailPoint tenant admin changes them, or sets or removes the lock.
+  const lock = await lockState(o, true);
+  const wantLock = (input as { people?: { lock_in_tenant?: unknown } } | null)?.people?.lock_in_tenant === true;
+  const target = client(o, 'target');
+  if (lock.on || wantLock) {
+    if (!target) throw new EngineError('Not saved: the settings lock needs the target tenant connection.', 400);
+    if (!(await tenantAdminStatus(viewer, target)).isTenantAdmin) {
+      throw new EngineError(`Not saved: the settings are locked in ${target.tenantName}. Only a SailPoint tenant admin can change them or the lock.`, 403);
+    }
+  }
+  const policyPath = o.policyPath;
+  const changed = await withLock(dataDirOf(o), 'settings', 'Settings', () => {
+    // Checked again under the lock: another computer may have saved in between.
+    if (version !== versionOf(policyPath)) {
+      throw new EngineError('Someone changed the settings since you opened them. Reload to see their changes, then make yours again.', 409);
+    }
+    const sections = writeSettings(policyPath, settings, viewer.name);
+    // A save by an admin in the app also accepts the file as it stands, after an edit made outside the app.
+    confirmSettings(policyPath, viewer.name);
+    return sections;
+  });
+  if (target && (lock.on || wantLock)) {
+    try {
+      if (wantLock) await writeLock(target, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name });
+      else await removeLock(target);
+    } catch (e) {
+      lockSeen.clear();
+      throw new EngineError(`The settings were saved here, but the lock in ${target.tenantName} could not be ${wantLock ? 'updated' : 'removed'}: ${(e as Error).message}`, 502);
+    }
+    lockSeen.clear();
+    if (wantLock !== lock.on) noteSettings(policyPath, viewer.name, wantLock ? 'settings-lock-on' : 'settings-lock-off');
+  }
+  return { ...(await getSettings(o, viewer)), changed };
+}
+
+// ------------------------------------------------------------------------------ platform observations
+
+export interface PlatformView {
+  tenants: {
+    tenant: string;
+    editedOutside: string | null;
+    features: { feature: string; status: 'off' | 'fixed'; plain: string; next: string; firstSeen: string; lastSeen: string; count: number; fixedBy: string | null }[];
+    limits: { call: string; source: 'published' | 'learned'; published: string | null; keptTo: string; refusalDays: string[]; lasting: boolean; lastSeen: string }[];
+    notices: { id: string; kind: string; plain: string; next: string; firstSeen: string; lastSeen: string; count: number }[];
+  }[];
+  rulesVersion: string;
+  canChange: boolean;
+}
+
+/** What the app has learned about each tenant from SailPoint's answers (Settings › Platform). Everyone signed in may read. */
+export async function getPlatform(o: EngineOptions, viewer: Viewer | null): Promise<PlatformView> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  const dir = join(dataDirOf(o), 'observations');
+  const names = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -5)) : [];
+  const tenants = names.sort().map((name) => {
+    const obs = observationsOf(name);
+    const t = obs.tenant || name;
+    return {
+      tenant: t,
+      editedOutside: obs.editedOutside?.at ?? null,
+      features: Object.entries(obs.features).map(([feature, f]) => ({
+        feature, status: f.status, plain: f.plain, next: f.next, firstSeen: f.firstSeen, lastSeen: f.lastSeen, count: f.count, fixedBy: f.fixed?.by ?? null,
+      })),
+      limits: Object.entries(obs.limits).map(([call, l]) => {
+        const key = (call in GATE_KINDS ? GATE_KINDS[call] : `call:${call}`) as Parameters<typeof allowanceOf>[1];
+        const published = l.source === 'published' ? `${l.per} per ${l.minutes} minutes` : null;
+        const kept = allowanceOf(t, key, call in GATE_KINDS ? policy.rate_limits[GATE_KINDS[call]] : null);
+        return {
+          call, source: l.source, published, keptTo: kept ? `${kept.per} per ${kept.minutes} minutes` : 'no limit kept',
+          refusalDays: l.surpriseDays, lasting: !!l.lasting, lastSeen: l.lastSeen,
+        };
+      }),
+      notices: Object.values(obs.notices).filter((n) => !n.id.startsWith('feature:') && !n.id.startsWith('limit:'))
+        .map((n) => ({ id: n.id, kind: n.kind, plain: n.plain, next: n.next, firstSeen: n.firstSeen, lastSeen: n.lastSeen, count: n.count })),
+    };
+  });
+  const r = await checkRole(policy, 'admins', viewer, client(o, 'target'));
+  return { tenants, rulesVersion: loadRules(dataDirOf(o)).version, canChange: r.allowed };
+}
+
+const GATE_KINDS: Record<string, 'confighub_deploys' | 'confighub_uploads' | 'connector_rule_deletes'> = {
+  'POST /configuration-hub/v1/deploys': 'confighub_deploys',
+  'POST /configuration-hub/v1/backups/uploads': 'confighub_uploads',
+  'DELETE /connector-rules/v1/{id}': 'connector_rule_deletes',
+};
+
+/**
+ * Admins: SailPoint has switched a feature back on (mark fixed), the allowance is confirmed (restore it), or a
+ * notice has been dealt with (dismiss it). Each change is kept in the data folder's platform log.
+ */
+export async function changePlatform(o: EngineOptions, viewer: Viewer | null,
+  req: { tenant: string; action: 'mark-fixed' | 'restore-limit' | 'dismiss'; feature?: string; call?: string; notice?: string }): Promise<PlatformView> {
+  const who = await mustHaveRole(o, 'admins', viewer);
+  const tenant = String(req.tenant ?? '');
+  if (!tenant) throw new EngineError('Which tenant?', 400);
+  if (req.action === 'mark-fixed') {
+    if (!req.feature) throw new EngineError('Which feature?', 400);
+    await changeObservations(tenant, (obs) => markFeatureFixed(obs, req.feature!, who.name));
+  } else if (req.action === 'restore-limit') {
+    if (!req.call) throw new EngineError('Which call?', 400);
+    await restoreAllowance(tenant, req.call);
+  } else if (req.action === 'dismiss') {
+    if (!req.notice) throw new EngineError('Which notice?', 400);
+    await changeObservations(tenant, (obs) => {
+      delete obs.notices[req.notice!];
+      if (req.notice === 'edited-outside') delete obs.editedOutside;
+    });
+  } else {
+    throw new EngineError('Unknown change.', 400);
+  }
+  const log = join(dataDirOf(o), 'observations', 'changes.jsonl');
+  mkdirSync(dirname(log), { recursive: true });
+  appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), by: who.name, ...req }) + '\n');
+  return getPlatform(o, viewer);
+}
+
+// -------------------------------------------------------------------- attachments, deploy inputs
+
+function cleanAttachments(v: unknown): Attachment[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 50).map((a: any) => ({
+    kind: a?.kind === 'custom-connector' ? 'custom-connector' : 'connector-file',
+    source: a?.source ? String(a.source) : undefined, connector: a?.connector ? String(a.connector) : undefined,
+    name: String(a?.name ?? ''), bytes: Number(a?.bytes ?? 0), sha256: String(a?.sha256 ?? ''), reupload: a?.reupload === true,
+  } as Attachment)).filter((a) => a.name && /^[0-9a-f]{64}$/.test(a.sha256) && (a.kind === 'custom-connector' ? !!a.connector : !!a.source));
+}
+
+/** The files attached to a run's plan (connector files and custom connector versions). */
+function attachmentsOfRun(run: Run): Attachment[] {
+  const b = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : run.has('bundle.json') ? run.load<ExportDoc>('bundle.json') : null;
+  return cleanAttachments((b?.objects ?? []).filter((it) => ['CONNECTOR_FILE', 'CUSTOM_CONNECTOR'].includes(String(it.self?.type))).map((it) => it.object));
+}
+
+function cleanDeletes(v: unknown): string[] {
+  return Array.isArray(v) ? [...new Set(v.map(String).filter((k) => /^[A-Z_]+::.+/.test(k)))].slice(0, 50) : [];
+}
+
+function cleanInputs(v: DeployInputs | undefined): DeployInputs {
+  const typed: Record<string, Record<string, string>> = {};
+  for (const [k, f] of Object.entries(v?.typed ?? {})) {
+    for (const [field, value] of Object.entries(f ?? {})) if (typeof value === 'string' && value) (typed[k] ??= {})[field] = value;
+  }
+  return {
+    typed, confirmAddress: v?.confirmAddress === true, signInAck: typeof v?.signInAck === 'string' ? v.signInAck.trim() : undefined,
+    leaveOut: Array.isArray(v?.leaveOut) ? v!.leaveOut!.map(String) : [],
+  };
+}
+
+/** Keeps an attached file (base64) for a plan to refer to. Authors only. */
+export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: { name?: string; content?: string }): Promise<{ name: string; bytes: number; sha256: string }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const content = String(body?.content ?? '');
+  if (!content) throw new EngineError('No file content.', 400);
+  const bytes = Buffer.from(content, 'base64');
+  if (bytes.length > 200 * 1024 * 1024) throw new EngineError('Files over 200 MB are refused.', 400);
+  return saveAttachment(dataDirOf(o), String(body?.name ?? ''), bytes);
+}
+
+/** Runs the Secret safety check for one source on the sandbox. Admins only. */
+export async function safetyCheck(o: EngineOptions, viewer: Viewer | null, sourceName: string): Promise<JobRecord> {
+  const who = await mustHaveRole(o, 'admins', viewer);
+  const policy = policyOf(o);
+  if (!policy.extras.features.safety_check) throw new EngineError(featureOffText('safety_check'), 409);
+  const src = needClient(o, 'source');
+  return startJob(dataDirOf(o), 'safety-check', `safety-${Date.now().toString(36)}`, who.name, async (step) => {
+    step(`Checking which secrets survive for the connector type of ${sourceName} on ${src.tenantName}`);
+    const r = await runSafetyCheck(src, sourceName, dataDirOf(o),
+      async (doc) => { const res = await importConfig(src, doc as ExportDoc, { name: `iscdm-safety-${Date.now()}` }); if (res.status !== 'COMPLETE') throw new EngineError(`Import ended ${res.status}`, 500); },
+      async (name) => (await exportConfig(src, ['SOURCE'], 'iscdm safety check', 1800, { SOURCE: { includedNames: [name] } })).objects.find((x) => x.self?.name === name) ?? null);
+    return r as unknown as Record<string, unknown>;
+  });
+}
+
+export async function safetyResults(o: EngineOptions, viewer: Viewer | null): Promise<{ results: ReturnType<typeof readSafety>; features: ReturnType<typeof featureList> }> {
+  await mustHaveRole(o, 'authors', viewer);
+  return { results: readSafety(dataDirOf(o)), features: featureList(dataDirOf(o)) };
+}
+
+/** Export to Git, step 1: writes the files to a staging folder, scans them and shows the remote. Authors only. */
+export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: { keys?: string[]; side?: 'source' | 'target' }): Promise<ExportPreview & { remote: string; defaultBranch: string; branch: string; isRepo: boolean; push: boolean }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const policy = policyOf(o);
+  if (!policy.extras.features.git_export) throw new EngineError(featureOffText('git_export'), 409);
+  const g = policy.extras.git;
+  if (!g.folder) throw new EngineError('Set the Git folder under Settings, Git, first.', 400);
+  const c = needClient(o, body?.side === 'target' ? 'target' : 'source');
+  const keys = Array.isArray(body?.keys) ? body.keys.map(String) : [];
+  const types = keys.length ? [...new Set(keys.map((k) => k.split('::')[0]))] : undefined;
+  const doc = await exportConfig(c, types, 'iscdm git export');
+  const items = keys.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects;
+  const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
+  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder);
+  const info = await repoInfo(g.folder);
+  writeFileSync(join(pv.staged, '..', `${pv.id}.json`), JSON.stringify(pv));
+  return { ...pv, remote: info.remote, defaultBranch: info.defaultBranch, isRepo: info.isRepo, branch: branchName(g.branch), push: g.push };
+}
+
+/** Export to Git, step 2: saves the staged files and, if set, pushes a new branch. The remote must be confirmed. */
+export async function gitSave(o: EngineOptions, viewer: Viewer | null, body: { id?: string; confirmRemote?: string; branch?: string }): Promise<PushResult> {
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const policy = policyOf(o);
+  const id = String(body?.id ?? '');
+  if (!/^export-\d{14}$/.test(id)) throw new EngineError('Unknown export.', 404);
+  const f = join(dataDirOf(o), 'git-exports', `${id}.json`);
+  if (!existsSync(f)) throw new EngineError('This export is no longer staged. Preview it again.', 404);
+  const pv = JSON.parse(readText(f)) as ExportPreview;
+  const r = await saveExport(pv, { push: policy.extras.git.push, branch: String(body?.branch || branchName(policy.extras.git.branch)), pullRequest: policy.extras.git.pull_request, confirmRemote: String(body?.confirmRemote ?? ''), message: `Export from ISC Deployment Manager by ${who.name}` });
+  return r;
+}
+
+// --------------------------------------------------------------------------------------- owners
+
+function ownerStage(o: EngineOptions, stage?: string): IscClient {
+  return needStageClient(stageNamed(o, stage));
+}
+
+/** People in a target tenant, for choosing an owner. Reads only. */
+export async function findOwners(o: EngineOptions, viewer: Viewer | null, body: { q?: string; stage?: string }): Promise<{ people: Person[]; signedIn: Person | null; tenant: string }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const t = ownerStage(o, body.stage);
+  const text = String(body.q ?? '').slice(0, 100);
+  const [people, signedIn] = await Promise.all([
+    text.trim() ? searchPeople(t, text) : Promise.resolve([]),
+    signedInPerson(t).catch(() => null),
+  ]);
+  return { people, signedIn, tenant: t.tenantName };
+}
+
+/** Owner choices remembered for each tenant. */
+export async function rememberedOwners(o: EngineOptions, viewer: Viewer | null): Promise<Record<string, OwnerChoice[]>> {
+  await mustHaveRole(o, 'authors', viewer);
+  return readRemembered(dataDirOf(o));
+}
+
+/** Forgets a remembered owner choice (admins only). */
+export async function forgetOwner(o: EngineOptions, viewer: Viewer | null, body: { tenant?: string; from?: string }): Promise<Record<string, OwnerChoice[]>> {
+  const who = await mustHaveRole(o, 'admins', viewer);
+  const tenant = String(body.tenant ?? ''), from = String(body.from ?? '');
+  if (!tenant || !from) throw new EngineError('Say which tenant and owner to forget.', 400);
+  forget(dataDirOf(o), tenant, from);
+  const log = join(dataDirOf(o), 'owner-choices.log.jsonl');
+  appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), by: who.name, forgot: from, tenant }) + '\n');
+  return readRemembered(dataDirOf(o));
+}

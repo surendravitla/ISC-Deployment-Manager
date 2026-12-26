@@ -1,0 +1,112 @@
+/**
+ * The app's requests as one table, for hosts that don't run the kit's web server: the desktop app passes each
+ * screen request (method, path, body) here unchanged. Paths and checks match the web server's routes, so both
+ * modes behave the same. Every engine function still checks who may do what; this only maps requests to calls.
+ */
+import * as E from './engine';
+import type { EngineOptions } from './engine';
+import type { Viewer } from './roles';
+
+export interface Reply { status: number; body: unknown }
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+const deps = (v: unknown): 'all' | 'required' | false => (v === 'all' ? 'all' : v === 'required' ? 'required' : false);
+
+type Handler = (o: EngineOptions, v: Viewer, p: Record<string, string>, b: Record<string, unknown>) => unknown;
+interface Route { method: string; pattern: RegExp; names: string[]; status?: number; handle: Handler }
+
+function route(method: string, path: string, handle: Handler, status?: number): Route {
+  const names: string[] = [];
+  const pattern = new RegExp(`^${path.replace(/:([a-zA-Z]+)/g, (_, n) => { names.push(n); return '([^/]+)'; })}$`);
+  return { method, pattern, names, handle, status };
+}
+
+const ROUTES: Route[] = [
+  route('GET', '/deployments', (o) => E.listDeployments(o)),
+  route('POST', '/deployments', (o, v, _p, b) => E.startPlan(o, v, {
+    ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
+    checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
+    replace: text(b.replace) || undefined,
+    attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
+    owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true,
+    leftForLater: Array.isArray(b.leftForLater) ? b.leftForLater : undefined,
+  }), 202),
+  route('POST', '/deployments/owners/find', (o, v, _p, b) => E.findOwners(o, v, { q: text(b.q), stage: text(b.stage) || undefined })),
+  route('GET', '/deployments/owners/remembered', (o, v) => E.rememberedOwners(o, v)),
+  route('POST', '/deployments/owners/forget', (o, v, _p, b) => E.forgetOwner(o, v, { tenant: text(b.tenant), from: text(b.from) })),
+  route('GET', '/deployments/capabilities', (o, v) => E.capabilities(o, v)),
+  route('GET', '/deployments/scan', (o) => E.getScan(o)),
+  route('POST', '/deployments/scan', (o, v) => E.startScan(o, v), 202),
+  route('POST', '/deployments/estimate', (o, _v, _p, b) => E.estimate(o, { checks: obj(b.checks) as any, objects: Number(b.objects) || 1, canaries: Number(b.canaries) || 0 })),
+  route('POST', '/deployments/dependencies', (o, v, _p, b) => E.dependencies(o, v, strings(b.keys))),
+  route('GET', '/deployments/drift', (o, v) => E.driftStatus(o, v)),
+  route('POST', '/deployments/drift/check', (o, v, _p, b) => E.startDriftCheck(o, v, text(b.stage) || undefined), 202),
+  route('POST', '/deployments/drift/accept', (o, v, _p, b) => E.acceptDriftNow(o, v, text(b.stage) || undefined)),
+  route('GET', '/deployments/digest', (o) => E.buildDigest(o)),
+  route('GET', '/deployments/settings', (o, v) => E.getSettings(o, v)),
+  route('PUT', '/deployments/settings', (o, v, _p, b) => E.saveSettings(o, v, obj(b.settings) ?? {}, text(b.version))),
+  route('PUT', '/deployments/settings/connections', (o, v, _p, b) => E.saveConnectionSettings(o, v, Array.isArray(b.changes) ? b.changes : [])),
+  route('POST', '/deployments/settings/connections/test', (o, v, _p, b) => E.testConnection(o, v, text(b.prefix))),
+  route('GET', '/deployments/platform', (o, v) => E.getPlatform(o, v)),
+  route('POST', '/deployments/attachments', (o, v, _p, b) => E.attachFile(o, v, { name: text(b.name), content: text(b.content) })),
+  route('GET', '/deployments/safety', (o, v) => E.safetyResults(o, v)),
+  route('POST', '/deployments/safety-check', (o, v, _p, b) => E.safetyCheck(o, v, text(b.source)), 202),
+  route('POST', '/deployments/git/preview', (o, v, _p, b) => E.gitPreview(o, v, { keys: strings(b.keys), side: text(b.side) === 'target' ? 'target' : 'source' })),
+  route('POST', '/deployments/git/save', (o, v, _p, b) => E.gitSave(o, v, { id: text(b.id), confirmRemote: text(b.confirmRemote), branch: text(b.branch) })),
+  route('POST', '/deployments/platform', (o, v, _p, b) => E.changePlatform(o, v, {
+    tenant: text(b.tenant), action: text(b.action) as 'mark-fixed' | 'restore-limit' | 'dismiss',
+    feature: text(b.feature) || undefined, call: text(b.call) || undefined, notice: text(b.notice) || undefined,
+  })),
+  route('GET', '/deployments/templates', (o, v) => E.listTemplates(o, v)),
+  route('POST', '/deployments/templates', (o, v, _p, b) => E.saveTemplate(o, v, {
+    name: text(b.name), description: text(b.description), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
+    checks: obj(b.checks) as any, includeDependencies: deps(b.includeDependencies),
+  })),
+  route('DELETE', '/deployments/templates/:templateId', (o, v, p) => E.deleteTemplate(o, v, p.templateId)),
+  route('GET', '/deployments/jobs/:jobId', (o, _v, p) => E.jobStatus(o, p.jobId)),
+  route('POST', '/deployments/demo', (o, v, _p, b) => E.setDemo(o, v, b.on === true)),
+  route('GET', '/deployments/support-bundle', (o, v) => E.supportBundle(o, v)),
+  route('GET', '/deployments/:id/support-bundle', (o, v, p) => E.supportBundle(o, v, p.id)),
+  route('GET', '/deployments/:id/evidence-zip', (o, v, p) => E.evidenceZipNow(o, p.id, v)),
+  route('GET', '/deployments/:id', (o, v, p) => E.getDeployment(o, p.id, v)),
+  route('GET', '/deployments/:id/report', (o, _v, p) => E.reportHtml(o, p.id)),
+  route('POST', '/deployments/:id/decision', (o, v, p, b) => E.decide(o, p.id, v, text(b.decision), text(b.comment), obj(b.deleteNames) as Record<string, string>)),
+  route('POST', '/deployments/:id/deploy', (o, v, p, b) => E.startDeploy(o, p.id, v, obj(b) as any), 202),
+  route('POST', '/deployments/:id/held-back', (o, v, p) => E.startDeployHeldBack(o, p.id, v), 202),
+  route('POST', '/deployments/:id/withdraw', (o, v, p, b) => E.withdraw(o, p.id, v, text(b.reason))),
+  route('POST', '/deployments/:id/rollback', (o, v, p, b) => E.startRollback(o, p.id, v, text(b.reason), b.deleteAdded === true), 202),
+  route('POST', '/deployments/:id/cleanup', (o, v, p) => E.startRetryCleanup(o, p.id, v), 202),
+  route('POST', '/deployments/:id/next-stage', (o, v, p, b) => E.startNextStage(o, p.id, v, { canaries: strings(b.canaries) }), 202),
+  route('POST', '/deployments/:id/evidence', (o, v, p) => E.exportEvidenceNow(o, p.id, v)),
+  route('POST', '/deployments/:id/template', (o, v, p, b) => E.templateFromDeployment(o, p.id, v, text(b.name))),
+];
+
+/**
+ * Answers one request. `viewer` is null when nobody is signed in. Errors come back as { status, body: { error } }
+ * with the engine's plain-language message; unexpected ones as 500 with a generic message (logged by the host).
+ */
+export async function handleRequest(o: EngineOptions, viewer: Viewer | null, method: string, path: string, body: unknown, log: (e: unknown) => void = () => undefined): Promise<Reply> {
+  if (!viewer) return { status: 401, body: { error: 'Sign in first.' } };
+  const clean = path.replace(/^\/?(api\/)?/, '/').replace(/\?.*$/, '').replace(/\/+$/, '');
+  const m = method.toUpperCase();
+  for (const r of ROUTES) {
+    if (r.method !== m) continue;
+    const hit = r.pattern.exec(clean);
+    if (!hit) continue;
+    const params: Record<string, string> = {};
+    r.names.forEach((n, i) => { params[n] = decodeURIComponent(hit[i + 1]); });
+    try {
+      await E.mustOpen(o, viewer);
+      // With a settings lock in the target tenant, nothing but reading and an admin's save happens on other settings.
+      if (m !== 'GET' && clean !== '/deployments/settings' && clean !== '/deployments/demo') await E.mustMatchLock(o);
+      return { status: r.status ?? 200, body: await r.handle(o, viewer, params, obj(body) ?? {}) };
+    } catch (err) {
+      const code = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : 500;
+      if (code === 500) log(err);
+      return { status: code, body: { error: code === 500 ? 'The deployment engine hit an error. Check the app\'s log.' : (err as Error).message } };
+    }
+  }
+  return { status: 404, body: { error: 'Not found' } };
+}

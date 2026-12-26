@@ -1,0 +1,90 @@
+# ISC Deployment Manager for Azure DevOps (YAML pipelines). Run pipeline, enter the ticket.
+#
+# Separation of duties: the Approve and Deploy stages target two environments with Approvals checks:
+#   "deployment-approval" (approvers: your approvers group) and "production" (approvers: your deployers).
+# Each stage reads who approved its check from the Azure DevOps Approvals API (record-approver.js) and
+# records that person in iscdm, which refuses an author approving or an approver deploying.
+# Pipeline > Settings: allow scripts to access the OAuth token (System.AccessToken).
+# Variable group "isc-deployment" (secrets): ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET,
+#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET.
+
+trigger: none
+parameters:
+  - name: ticket
+    type: string
+  - name: title
+    type: string
+    default: ' '
+  - name: selection
+    type: string
+    default: select.txt
+
+variables:
+  - group: isc-deployment
+  - name: RUN_DIR
+    value: runs/${{ parameters.ticket }}
+
+pool: { vmImage: ubuntu-latest }
+
+stages:
+  - stage: Plan
+    jobs:
+      - job: plan
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: '20.x' }
+          - script: npm ci && npm run build
+          - script: npx iscdm export --prefix ISC_SRC --select "${{ parameters.selection }}" --out bundle.json
+            env: { ISC_SRC_CLIENT_SECRET: $(ISC_SRC_CLIENT_SECRET) }
+          - script: npx iscdm plan --bundle bundle.json --run "$(RUN_DIR)" --ticket "${{ parameters.ticket }}" --title "${{ parameters.title }}" --author "$(Build.RequestedForEmail)" --canaries canaries.txt
+            env: { ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET) }
+          - publish: runs
+            artifact: runs-plan
+
+  - stage: Approve
+    dependsOn: Plan
+    jobs:
+      - deployment: approve
+        environment: deployment-approval
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - download: current
+                  artifact: runs-plan
+                - task: NodeTool@0
+                  inputs: { versionSpec: '20.x' }
+                - script: |
+                    npm ci && npm run build && mkdir -p runs && cp -r "$(Pipeline.Workspace)/runs-plan/." runs/
+                    APPROVER=$(node ci/azure-devops/record-approver.js deployment-approval)
+                    npx iscdm approve --run "$(RUN_DIR)" --approver "$APPROVER" --comment "Approved in Azure DevOps run $(Build.BuildId)"
+                  env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken) }
+                - publish: runs
+                  artifact: runs-approved
+
+  - stage: Deploy
+    dependsOn: Approve
+    jobs:
+      - deployment: deploy
+        environment: production
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - download: current
+                  artifact: runs-approved
+                - task: NodeTool@0
+                  inputs: { versionSpec: '20.x' }
+                - script: |
+                    npm ci && npm run build && mkdir -p runs && cp -r "$(Pipeline.Workspace)/runs-approved/." runs/
+                    DEPLOYER=$(node ci/azure-devops/record-approver.js production)
+                    npx iscdm apply --run "$(RUN_DIR)" --actor "$DEPLOYER"
+                    npx iscdm verify --run "$(RUN_DIR)" --actor "$DEPLOYER"
+                  env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET) }
+                - script: npx iscdm report --run "$(RUN_DIR)"
+                  condition: always()
+                - publish: runs
+                  artifact: evidence
+                  condition: always()

@@ -1,0 +1,209 @@
+/** The app-first flow through the engine: compare, create, approve by group, deploy + verify, roll back. */
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import {
+  EngineError, capabilities, decide, getDeployment, getScan, listDeployments, reportHtml, startDeploy, startPlan,
+  startRetryCleanup, startRollback, startScan,
+} from '../src/engine';
+import { waitForJob } from '../src/jobs';
+import { clearGroupCache } from '../src/roles';
+import { Env, setup } from './helpers';
+
+let env: Env;
+const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
+const author = { name: 'test-author', identityId: 'id-test-author' };
+const approver = { name: 'test-approver', identityId: 'id-test-approver' };
+const deployer = { name: 'test-deployer', identityId: 'id-test-deployer' };
+const mallory = { name: 'mallory', identityId: 'id-mallory' };
+
+beforeEach(async () => {
+  env = await setup();
+  clearGroupCache();
+  env.prd.groups['Deployment Approvers'] = { id: 'wg1', members: [{ id: 'id-test-approver', name: 'Acme Approver', email: 'test-approver@acme.test' }] };
+  env.prd.groups['Deployment Operators'] = { id: 'wg2', members: [{ id: 'id-test-deployer', name: 'Acme Deployer', email: 'test-deployer@acme.test' }] };
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(join(env.dir, 'data'), { recursive: true });
+  writeFileSync(o().policyPath, JSON.stringify({
+    verify_wait_seconds: 0,
+    roles: { approvers: { groups: ['Deployment Approvers'] }, deployers: { groups: ['Deployment Operators'] }, authors: { users: ['test-author'] } },
+  }));
+});
+afterEach(async () => { await env.stop(); });
+
+async function expectError(p: Promise<unknown>, status: number, text?: RegExp): Promise<void> {
+  await assert.rejects(p, (e: unknown) => e instanceof EngineError && e.status === status && (!text || text.test(e.message)));
+}
+
+async function createCHG1(): Promise<string> {
+  const scan = await startScan(o(), author);
+  assert.equal((await waitForJob(o().dataDir, scan.id)).status, 'succeeded');
+  const s = getScan(o())!;
+  const byKey = Object.fromEntries(s.objects.map((x) => [x.key, x.status]));
+  assert.equal(byKey['TRANSFORM::New Transform'], 'new');
+  assert.equal(byKey['SOURCE::HR'], 'changed');
+  assert.equal(byKey['TRANSFORM::Email Lower'], 'same');
+  const job = await startPlan(o(), author, {
+    ticket: 'CHG1', title: 'Acme HR mapping', keys: ['SOURCE::HR', 'IDENTITY_PROFILE::Employees', 'TRANSFORM::New Transform'], canaries: ['u1', 'u2'],
+  });
+  const done = await waitForJob(o().dataDir, job.id);
+  assert.equal(done.status, 'succeeded', done.error);
+  return job.deploymentId;
+}
+
+test('roles decide who can create, approve and deploy', async () => {
+  const caps = await capabilities(o(), author);
+  assert.ok(caps.canAuthor);
+  assert.ok(!caps.canDeploy);
+  assert.equal(caps.roles.approvers, 'group "Deployment Approvers"');
+  await expectError(startScan(o(), mallory), 403, /create deployments/);
+  const id = await createCHG1();
+  let d = await getDeployment(o(), id, mallory);
+  assert.equal(d.approval.canDecide, false);
+  assert.match(d.approval.cannotDecideReason!, /Deployment Approvers/);
+  await expectError(decide(o(), id, mallory, 'approve'), 409, /Deployment Approvers/);
+  await expectError(decide(o(), id, author, 'approve'), 409, /wrote this change/);
+  d = await decide(o(), id, approver, 'approve', 'Looks right');
+  assert.equal(d.approval.have, 1);
+  assert.equal(d.status, 'Approved, not deployed');
+  // approver approved, so can't deploy; test-author isn't a deployer; deployer is
+  await expectError(startDeploy(o(), id, approver), 403, /Deployment Operators/);
+  await expectError(startDeploy(o(), id, author), 403);
+  const dd = await getDeployment(o(), id, deployer);
+  assert.ok(dd.actions.canDeploy, dd.actions.cannotDeployReason ?? '');
+});
+
+test('full app flow: create, approve, deploy and verify, roll back, report', async () => {
+  const id = await createCHG1();
+  assert.equal(listDeployments(o())[0].status, 'Waiting for approval');
+  await decide(o(), id, approver, 'approve');
+  const dep = await startDeploy(o(), id, deployer);
+  const depDone = await waitForJob(o().dataDir, dep.id);
+  assert.equal(depDone.status, 'succeeded', depDone.error);
+  assert.deepEqual((depDone.result as any).verified, true);
+  assert.equal(env.prd.objects['SOURCE::HR'].object!.connectorAttributes.pageSize, 500);
+  let d = await getDeployment(o(), id, deployer);
+  assert.equal(d.status, 'Deployed and verified');
+  assert.ok(d.actions.canRollback);
+  await expectError(startRollback(o(), id, deployer, '  '), 400, /why/);
+  const rb = await startRollback(o(), id, deployer, 'HR team asked to wait');
+  assert.equal((await waitForJob(o().dataDir, rb.id)).status, 'succeeded');
+  assert.equal(env.prd.objects['SOURCE::HR'].object!.connectorAttributes.pageSize, 100);
+  d = await getDeployment(o(), id, deployer);
+  assert.equal(d.status, 'Rolled back');
+  assert.equal(d.lastJob?.kind, 'rollback');
+  const html = reportHtml(o(), id);
+  assert.match(html, /Rolled back/);
+  assert.match(html, /HR team asked to wait/);
+  assert.match(html, /Delete these by hand/);
+});
+
+test('one step at a time, and inputs are checked', async () => {
+  const id = await createCHG1();
+  await expectError(startPlan(o(), author, { ticket: '', title: 'x', keys: ['SOURCE::HR'], canaries: [] }), 400, /ticket/);
+  await expectError(startPlan(o(), author, { ticket: 'CHG2', title: 'x', keys: [], canaries: [] }), 400, /at least one/);
+  await decide(o(), id, approver, 'approve');
+  const first = await startDeploy(o(), id, deployer);
+  await expectError(startDeploy(o(), id, deployer), 409);
+  await waitForJob(o().dataDir, first.id);
+  await expectError(getDeployment(o(), '../../etc', deployer), 404);
+});
+
+test('a tenant that drops CREATE_DRAFT actions: the app says what to do and continues once the draft exists', async () => {
+  const { setup: setupEnv } = await import('./helpers');
+  const env2 = await setupEnv();
+  try {
+    process.env.ISCDM_DRAFT_SLOW_SECONDS = '0';
+    const { cli: run } = await import('./helpers');
+    const { readFileSync, writeFileSync } = await import('node:fs');
+    const { FakeTenant, item } = await import('../src/testing/fakeTenant');
+    env2.sbx.add(item('TRANSFORM', 'Only In Sandbox', { type: 'lower', attributes: {} }));
+    writeFileSync('select.txt', 'TRANSFORM::Only In Sandbox\n');
+    writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+    assert.equal(await run('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await run('plan', '--bundle', 'bundle.json', '--run', 'runs/D1', '--ticket', 'D1', '--author', 'test-author'), 0);
+    assert.equal(await run('approve', '--run', 'runs/D1', '--approver', 'test-approver'), 0);
+    const prd: InstanceType<typeof FakeTenant> = env2.prd;
+    prd.dropDraftActions = true;
+    // Someone prepares the draft by hand in Configuration Hub a moment later.
+    const timer = setInterval(() => {
+      const ups = prd.uploadIds();
+      if (ups.length) {
+        prd.prepareDraft(ups[ups.length - 1], 'by hand');
+        clearInterval(timer);
+      }
+    }, 50);
+    assert.equal(await run('apply', '--run', 'runs/D1', '--actor', 'test-deployer'), 0);
+    clearInterval(timer);
+    const audit = readFileSync('runs/D1/audit.jsonl', 'utf8');
+    assert.match(audit, /draft-waiting/);
+    assert.match(audit, /"deployed"|deploy/);
+    assert.ok('TRANSFORM::Only In Sandbox' in prd.objects);
+  } finally {
+    delete process.env.ISCDM_DRAFT_SLOW_SECONDS;
+    await env2.stop();
+  }
+});
+
+test('default deploy uses SP-Config import: no draft, SailPoint preview at planning, rollback by import', async () => {
+  const { setup: setupEnv, cli: run } = await import('./helpers');
+  const env3 = await setupEnv();
+  try {
+    const { readFileSync, writeFileSync } = await import('node:fs');
+    const { item } = await import('../src/testing/fakeTenant');
+    env3.sbx.add(item('TRANSFORM', 'Imported One', { type: 'upper', attributes: {} }));
+    env3.prd.add(item('TRANSFORM', 'Imported One', { type: 'lower', attributes: {} }));
+    env3.sbx.add(item('ACCESS_PROFILE', 'Needs Missing Source', { source: { type: 'SOURCE', id: 'x', name: 'Nowhere' }, entitlements: [] }));
+    env3.sbx.add(item('IDENTITY_PROFILE', 'Profile Missing Source', { authoritativeSource: { type: 'SOURCE', id: 'x', name: 'Nowhere' } }));
+    writeFileSync('select.txt', 'TRANSFORM::Imported One\n');
+    assert.equal(await run('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await run('plan', '--bundle', 'bundle.json', '--run', 'runs/I1', '--ticket', 'I1', '--author', 'test-author'), 0);
+    const plan = JSON.parse(readFileSync('runs/I1/plan.json', 'utf8'));
+    assert.equal(plan.importCheck.status, 'COMPLETE');
+    assert.equal(env3.prd.importCount, 0); // the preview changed nothing
+    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.type, 'lower');
+    assert.equal(await run('approve', '--run', 'runs/I1', '--approver', 'test-approver'), 0);
+    assert.equal(await run('apply', '--run', 'runs/I1', '--actor', 'test-deployer'), 0);
+    const dep = JSON.parse(readFileSync('runs/I1/deploy.json', 'utf8'));
+    assert.equal(dep.method, 'auto');
+    assert.ok(dep.backupJobId);
+    assert.equal(Object.keys(env3.prd.drafts).length, 0); // no Configuration Hub draft involved
+    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.type, 'upper');
+    assert.equal(await run('rollback', '--run', 'runs/I1', '--actor', 'test-deployer', '--reason', 'test'), 0);
+    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.type, 'lower');
+    assert.equal(env3.prd.importCount, 2);
+
+    // SailPoint's own preview finds a reference problem: the plan is blocked.
+    writeFileSync('select.txt', 'ACCESS_PROFILE::Needs Missing Source\nIDENTITY_PROFILE::Profile Missing Source\n');
+    assert.equal(await run('export', '--out', 'bundle2.json', '--select', 'select.txt'), 0);
+    assert.equal(await run('plan', '--bundle', 'bundle2.json', '--run', 'runs/I2', '--ticket', 'I2', '--author', 'test-author', '--skip-analysis'), 1);
+    const p2 = JSON.parse(readFileSync('runs/I2/plan.json', 'utf8'));
+    assert.ok(p2.blockers.some((b: string) => /SailPoint import check: .*Nowhere/.test(b)));
+
+    // A type SailPoint's import API can't import (access profiles) is named, with Configuration Hub as the way.
+    assert.ok(p2.blockers.some((b: string) => /Deploy check: ACCESS_PROFILE::Needs Missing Source: source needs source "Nowhere"/.test(b)), p2.blockers.join('\n'));
+  } finally {
+    await env3.stop();
+  }
+});
+
+test('after a rollback that left an added object, a deployer can try the deletes again', async () => {
+  const id = await createCHG1();
+  await decide(o(), id, approver, 'approve');
+  assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id)).status, 'succeeded');
+  assert.ok(env.prd.objects['TRANSFORM::New Transform']);
+  assert.equal((await waitForJob(o().dataDir, (await startRollback(o(), id, deployer, 'test')).id)).status, 'succeeded');
+  let d = await getDeployment(o(), id, deployer);
+  assert.deepEqual(d.actions.leftToDelete, ['TRANSFORM::New Transform']);
+  assert.ok(d.actions.canRetryCleanup, d.actions.cannotRetryCleanupReason ?? '');
+  await expectError(startRetryCleanup(o(), id, approver), 403);
+  const job = await startRetryCleanup(o(), id, deployer);
+  const done = await waitForJob(o().dataDir, job.id);
+  assert.equal(done.status, 'succeeded', done.error);
+  assert.equal(env.prd.objects['TRANSFORM::New Transform'], undefined);
+  d = await getDeployment(o(), id, deployer);
+  assert.deepEqual(d.actions.leftToDelete, []);
+  assert.equal(d.actions.canRetryCleanup, false);
+  await expectError(startRetryCleanup(o(), id, deployer), 409, /Nothing is left/);
+});

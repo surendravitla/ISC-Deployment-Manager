@@ -1,0 +1,207 @@
+/**
+ * Settings added with the wider object coverage: feature switches, values per tenant, objects never deployed to
+ * a tenant, where secrets for new objects come from, Git export, the network address check, owner matching and
+ * deletions. Every feature that hasn't been run on a real tenant starts switched off.
+ */
+
+import { loadRules } from './platform';
+
+/** A switchable feature. `tried` comes from the rules file (featureList): true only once run on a real tenant. */
+export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean }
+
+export const FEATURES: FeatureInfo[] = [
+  { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Sources are written with partial updates of the changed fields, secrets are never sent, and every write is read back to check no secret was lost.', tried: false },
+  { id: 'source_details', label: 'Source schedules, attribute sync and native change detection', detail: 'Compared and deployed through their own calls.', tried: false },
+  { id: 'machine_classification', label: 'Machine identity classification', detail: "A source's machine classification settings, only where the tenant has machine identity.", tried: false },
+  { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand, uploaded when new or changed.', tried: false },
+  { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand and uploaded as a new version.', tried: false },
+  { id: 'workflow_route', label: 'Workflows: switch off, keep secrets, restore', detail: "Workflows that are on are switched off for the update and restored; the target's own secret references are kept.", tried: false },
+  { id: 'workflow_launchers', label: 'Interactive workflow launchers', detail: 'A new interactive workflow gets its launcher, switched off.', tried: false },
+  { id: 'workflow_parameters', label: 'Workflow parameters by name', detail: 'Parameter storage references are found by name in the target.', tried: false },
+  { id: 'trigger_subscriptions', label: 'Event trigger subscriptions', detail: 'Partial updates only, secrets never sent, read back after every write.', tried: false },
+  { id: 'service_desk', label: 'Service desk integrations', detail: 'Created with secrets passed through, updated with partial updates only.', tried: false },
+  { id: 'org_settings', label: 'Session, lockout, password and public identity settings', detail: 'Tenant-wide settings, field by field.', tried: false },
+  { id: 'org_network', label: 'Network allow list', detail: 'Refused unless the address in Settings stays allowed. Always high risk.', tried: false },
+  { id: 'org_sign_in', label: 'Sign-in provider (single sign-on)', detail: 'Needs a typed acknowledgement. Always high risk.', tried: false },
+  { id: 'branding', label: 'Branding', detail: 'Colours, names and texts; logos stay as they are in the target.', tried: false },
+  { id: 'access_request_settings', label: 'Access request settings', detail: 'Tenant-wide access request settings.', tried: false },
+  { id: 'password_instructions', label: 'Password instructions', detail: 'Custom texts on the password pages.', tried: false },
+  { id: 'notification_templates', label: 'Notification templates (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
+  { id: 'password_policies', label: 'Password policies (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
+  { id: 'deletes', label: 'Delete in the target', detail: 'Planned deletes of transforms, connector rules, workflows, forms, notification templates and password instructions.', tried: false },
+  { id: 'tenant_values', label: 'Values per tenant', detail: 'Placeholders with a value for each tenant, filled in on deploy and kept in Git exports.', tried: false },
+  { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.', tried: false },
+  { id: 'owner_choice', label: 'Choose owners in the target', detail: "When a sandbox owner isn't in the target, pick a person there (or a stand-in) on the plan; admins can remember the choice per tenant.", tried: false },
+  { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.', tried: false },
+  { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.', tried: false },
+  { id: 'deprecation_notes', label: 'Deprecation notes on the plan', detail: 'Lists workflow steps and scripts that use something SailPoint is retiring, and retired calls the app made itself. Information only; never stops a deployment.', tried: false },
+  { id: 'safety_check', label: 'Secret safety check', detail: 'An admin checks, on the sandbox, which secret fields survive the writes of this app for one source type.', tried: false },
+];
+
+export interface TenantValue {
+  /** Placeholder name, letters, digits and underscores (written as %%NAME%% in Git exports). */
+  name: string;
+  /** Where it applies: object types (empty = all) and an optional path such as $.connectorAttributes.host. */
+  types: string[];
+  path: string;
+  /** Value per tenant or stage name ("Sandbox" for the sandbox). */
+  values: Record<string, string>;
+}
+
+export interface NeverDeploy { key: string; tenants: string[] }
+
+/** Where a secret for a new object comes from at deploy: the name of an environment variable (never its value). */
+export interface SecretEnv { key: string; field: string; tenant: string; env: string }
+
+export interface GitSettings {
+  folder: string;
+  push: boolean;
+  branch: string;
+  pull_request: boolean;
+}
+
+export interface Extras {
+  features: Record<string, boolean>;
+  tenant_values: TenantValue[];
+  never_deploy: NeverDeploy[];
+  secret_env: SecretEnv[];
+  git: GitSettings;
+  /** This computer's or server's public address, as SailPoint sees it, for the network allow list check. */
+  network_address: string;
+  owner_match: 'name' | 'alias';
+  /** Connector files need their own approval (on by default). */
+  connector_file_approval: boolean;
+  /** Tenant setting fields never copied, per setting (adds to the rules file's list). */
+  never_copy: Record<string, string[]>;
+}
+
+export const DEFAULT_EXTRAS: Extras = {
+  features: Object.fromEntries(FEATURES.map((f) => [f.id, false])),
+  tenant_values: [],
+  never_deploy: [],
+  secret_env: [],
+  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true },
+  network_address: '',
+  owner_match: 'name',
+  connector_file_approval: true,
+  never_copy: {},
+};
+
+const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+const ENV = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+/** Reads and checks the extras from a policy file's raw JSON. Returns the cleaned value and any problems. */
+export function validateExtras(raw: unknown): { extras: Extras; problems: string[] } {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
+  const problems: string[] = [];
+  const features: Record<string, boolean> = {};
+  for (const f of FEATURES) features[f.id] = r.features?.[f.id] === true;
+
+  const tenant_values: TenantValue[] = [];
+  const seen = new Set<string>();
+  for (const [i, v] of (Array.isArray(r.tenant_values) ? r.tenant_values : []).entries()) {
+    const name = String(v?.name ?? '').trim().toUpperCase();
+    if (!NAME.test(name)) { problems.push(`Value ${i + 1}: the placeholder name must be letters, digits and underscores, starting with a letter.`); continue; }
+    if (seen.has(name)) { problems.push(`Value ${name} is listed twice.`); continue; }
+    seen.add(name);
+    const path = String(v?.path ?? '').trim();
+    if (path && !/^\$(\.\.?[A-Za-z0-9_-]+|\[\*\]|\[\d+\])+$/.test(path)) problems.push(`Value ${name}: "${path}" isn't a path the app understands (for example $.connectorAttributes.host or $..host).`);
+    const values: Record<string, string> = {};
+    for (const [t, x] of Object.entries((v?.values ?? {}) as Record<string, unknown>)) if (String(x ?? '') !== '') values[String(t)] = String(x);
+    tenant_values.push({ name, types: strList(v?.types).map((t) => t.toUpperCase()), path, values });
+  }
+
+  const never_deploy = (Array.isArray(r.never_deploy) ? r.never_deploy : [])
+    .map((x: any) => ({ key: String(x?.key ?? '').trim(), tenants: strList(x?.tenants) }))
+    .filter((x: NeverDeploy) => x.key);
+  for (const x of never_deploy) if (!/^[A-Z_]+::.+/.test(x.key)) problems.push(`Never deploy: "${x.key}" should be TYPE::name, for example WORKFLOW::Sandbox Data Reset.`);
+
+  const secret_env: SecretEnv[] = [];
+  for (const x of Array.isArray(r.secret_env) ? r.secret_env : []) {
+    const e = { key: String(x?.key ?? '').trim(), field: String(x?.field ?? '').trim(), tenant: String(x?.tenant ?? '').trim(), env: String(x?.env ?? '').trim() };
+    if (!e.key || !e.field || !e.tenant || !e.env) continue;
+    if (!ENV.test(e.env)) { problems.push(`Secret for ${e.key} ${e.field}: "${e.env}" isn't an environment variable name. Only the variable's name is kept here, never the secret.`); continue; }
+    secret_env.push(e);
+  }
+
+  const g = r.git ?? {};
+  const git: GitSettings = {
+    folder: String(g.folder ?? '').trim(),
+    push: g.push === true,
+    branch: String(g.branch ?? DEFAULT_EXTRAS.git.branch).trim() || DEFAULT_EXTRAS.git.branch,
+    pull_request: g.pull_request !== false,
+  };
+  if (/^(main|master|trunk|develop)$/i.test(git.branch)) problems.push('Git: the export branch must be a new branch, not the default one.');
+
+  const network_address = String(r.network_address ?? '').trim();
+  if (network_address && !isIp(network_address)) problems.push(`Network address "${network_address}" isn't an IP address.`);
+  const never_copy: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries((r.never_copy ?? {}) as Record<string, unknown>)) never_copy[k] = strList(v);
+  return {
+    extras: {
+      features, tenant_values, never_deploy, secret_env, git, network_address,
+      owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
+      connector_file_approval: r.connector_file_approval !== false,
+      never_copy,
+    },
+    problems,
+  };
+}
+
+export function featureOn(x: Extras | undefined, id: string): boolean {
+  return !!x?.features?.[id];
+}
+
+export function featureInfo(id: string): FeatureInfo | undefined {
+  return FEATURES.find((f) => f.id === id);
+}
+
+/** The sentence shown when a plan needs a feature that is switched off. */
+export function featureOffText(id: string): string {
+  const f = featureList().find((x) => x.id === id);
+  return `${f?.label ?? id} is switched off${f && !f.tried ? " (it hasn't been tried on a real tenant yet)" : ''}. An admin can switch it on under Settings, Features.`;
+}
+
+function strList(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof v === 'string') return v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+  return [];
+}
+
+export function isIp(s: string): boolean {
+  return /^(\d{1,3})(\.\d{1,3}){3}$/.test(s) && s.split('.').every((n) => Number(n) <= 255) || /^[0-9a-f:]+$/i.test(s) && s.includes(':');
+}
+
+/** True when the IPv4 address falls in one of the ranges (single addresses, CIDR blocks or a-b ranges). */
+export function ipAllowed(addr: string, ranges: string[]): boolean {
+  const n = ipNum(addr);
+  if (n === null) return false;
+  for (const raw of ranges) {
+    const r = raw.trim();
+    if (!r) continue;
+    if (r.includes('/')) {
+      const [base, bitsS] = r.split('/');
+      const b = ipNum(base); const bits = Number(bitsS);
+      if (b === null || !(bits >= 0 && bits <= 32)) continue;
+      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+      if (((n & mask) >>> 0) === ((b & mask) >>> 0)) return true;
+    } else if (r.includes('-')) {
+      const [a, z] = r.split('-').map((x) => ipNum(x.trim()));
+      if (a !== null && z !== null && n >= a && n <= z) return true;
+    } else if (ipNum(r) === n) return true;
+  }
+  return false;
+}
+
+function ipNum(s: string): number | null {
+  const p = s.trim().split('.');
+  if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || Number(x) > 255)) return null;
+  return (((Number(p[0]) << 24) >>> 0) + (Number(p[1]) << 16) + (Number(p[2]) << 8) + Number(p[3])) >>> 0;
+}
+
+/** The features, with "tried" from the rules file in use. */
+export function featureList(dataDir?: string | null): FeatureInfo[] {
+  let tried: string[] = [];
+  try { tried = loadRules(dataDir).features_tried?.ids ?? []; } catch { /* the bundled file is checked by the tests */ }
+  return FEATURES.map((f) => ({ ...f, tried: tried.includes(f.id) }));
+}

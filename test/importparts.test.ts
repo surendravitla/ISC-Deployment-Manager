@@ -1,0 +1,113 @@
+/** One object SailPoint's import refuses no longer fails the rest: it is found, held back, and can be deployed again. */
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { IscClient } from '../src/client';
+import { deployHeldBack } from '../src/pipeline';
+import { status } from '../src/report';
+import { Run } from '../src/run';
+import { item } from '../src/testing/fakeTenant';
+import { cli, setup } from './helpers';
+
+async function planned(names: string[], refused: string[]) {
+  const env = await setup();
+  for (const n of names) env.sbx.add(item('TRANSFORM', n, { type: 'upper' }));
+  for (const n of refused) env.prd.refusedOnImport.add(`TRANSFORM::${n}`);
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 } }));
+  writeFileSync('select.txt', names.map((n) => `TRANSFORM::${n}`).join('\n') + '\n');
+  assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/P1', '--ticket', 'P1', '--author', 'test-author'), 0);
+  assert.equal(await cli('approve', '--run', 'runs/P1', '--approver', 'test-approver'), 0);
+  return env;
+}
+
+test('SailPoint refuses one of eight: seven are imported, the one is held back with the reason, then deployed again', async () => {
+  const names = Array.from({ length: 8 }, (_, i) => `Acme T${i + 1}`);
+  const env = await planned(names, ['Acme T6']);
+  try {
+    const before = env.prd.importCount;
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 0);
+    for (const n of names) assert.equal(`TRANSFORM::${n}` in env.prd.objects, n !== 'Acme T6', n);
+    const run = new Run('runs/P1');
+    const d = run.load('deploy.json');
+    assert.equal(d.deploy.status, 'COMPLETE');
+    assert.deepEqual(d.heldBack.map((h: { key: string; via: string }) => [h.key, h.via]), [['TRANSFORM::Acme T6', 'import']]);
+    assert.match(d.heldBack[0].reason, /SailPoint's import refused it: Exception communicating with target service/);
+    assert.equal(d.imported.length, 7);
+    assert.ok(env.prd.importCount - before <= 8, `import jobs: ${env.prd.importCount - before}`);
+    assert.ok(run.events().some((e) => e.event === 'import-in-parts'));
+    assert.match(status(run)[0], /1 held back/);
+    // Verification leaves the held-back object out.
+    assert.equal(await cli('verify', '--run', 'runs/P1', '--actor', 'test-deployer'), 0);
+    // Still refused: it stays held back. Once SailPoint takes it, "Deploy held-back objects" imports it.
+    const target = IscClient.fromEnv('ISC_DST');
+    let out = await deployHeldBack(run, target, null, 'test-deployer');
+    assert.deepEqual(out.deployed, []);
+    assert.ok(out.stillHeld[0].triedAgainAt, 'the page can say it was tried again');
+    assert.ok(run.events().some((e) => e.event === 'held-back-still-refused'));
+    assert.ok(!run.events().some((e) => e.event === 'held-back-deployed'));
+    env.prd.refusedOnImport.clear();
+    out = await deployHeldBack(run, target, null, 'test-deployer');
+    assert.deepEqual(out.deployed, ['TRANSFORM::Acme T6']);
+    assert.ok('TRANSFORM::Acme T6' in env.prd.objects);
+    assert.equal(out.stillHeld.length, 0);
+  } finally {
+    await env.stop();
+  }
+});
+
+test('the only object is refused: the deploy fails, nothing was imported and there is nothing to roll back', async () => {
+  const env = await planned(['Acme Only'], ['Acme Only']);
+  try {
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 1);
+    const run = new Run('runs/P1');
+    assert.ok(!run.has('deploy.json'));
+    assert.ok(!('TRANSFORM::Acme Only' in env.prd.objects));
+    const failed = run.events().find((e) => e.event === 'deploy-failed') as any;
+    assert.deepEqual(failed.imported, []);
+  } finally {
+    await env.stop();
+  }
+});
+
+test('a rollback with delete counts only what was written, not the objects still held back', async () => {
+  const names = ['Acme R1', 'Acme R2', 'Acme R3'];
+  const env = await planned(names, ['Acme R2']);
+  try {
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 0);
+    assert.equal(await cli('rollback', '--run', 'runs/P1', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+    const rec = new Run('runs/P1').load('rollback.json');
+    assert.deepEqual([...rec.deleted].sort(), ['TRANSFORM::Acme R1', 'TRANSFORM::Acme R3']);
+    assert.deepEqual(rec.manualCleanup, []);
+    for (const n of names) assert.ok(!(`TRANSFORM::${n}` in env.prd.objects), n);
+  } finally {
+    await env.stop();
+  }
+});
+
+test('stopped while finding the refused object: it shows as stopped part-way, and Deploy carries on from what landed', async () => {
+  const names = Array.from({ length: 6 }, (_, i) => `Acme S${i + 1}`);
+  const env = await planned(names, ['Acme S5']);
+  try {
+    // The first import fails as a whole; two part imports go in; then the tenant stops answering.
+    env.prd.importsBeforeOutage = env.prd.importCount + 3;
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 1);
+    const run = new Run('runs/P1');
+    assert.ok(!run.has('deploy.json'));
+    assert.ok(names.some((n) => `TRANSFORM::${n}` in env.prd.objects), 'something of the deploy is in the target');
+    assert.equal(status(run)[0], 'Deploy stopped part-way');
+    assert.ok(run.load('deploy-journal.json').importing.keys.length === 6);
+    // Back again: the same deploy finishes, taking what is already there as its own.
+    env.prd.importsBeforeOutage = null;
+    assert.equal(await cli('apply', '--run', 'runs/P1', '--actor', 'test-deployer'), 0);
+    for (const n of names) assert.equal(`TRANSFORM::${n}` in env.prd.objects, n !== 'Acme S5', n);
+    const d = run.load('deploy.json');
+    assert.deepEqual(d.heldBack.map((h: { key: string }) => h.key), ['TRANSFORM::Acme S5']);
+    assert.equal(run.load('deploy-journal.json').importing, undefined);
+    assert.match(status(run)[0], /1 held back/);
+    assert.equal(await cli('rollback', '--run', 'runs/P1', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+    for (const n of names) assert.ok(!(`TRANSFORM::${n}` in env.prd.objects), n);
+  } finally {
+    await env.stop();
+  }
+});

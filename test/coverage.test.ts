@@ -1,0 +1,362 @@
+/** Workflows, trigger subscriptions, deletes, values per tenant, network settings and Git export. */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { setDeployInputs, withPseudoItems } from '../src/coverage';
+import { saveExport, stageExport } from '../src/gitexport';
+import { item } from '../src/testing/fakeTenant';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+beforeEach(async () => { env = await setup(); });
+afterEach(async () => { await env.stop(); });
+
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+
+async function plan(ticket: string, select: string[], policy: object, edit?: (b: any) => any): Promise<number> {
+  writeFileSync('policy.json', JSON.stringify(policy));
+  writeFileSync('select.txt', select.join('\n') + '\n');
+  if ((await cli('export', '--out', 'bundle.json', '--select', 'select.txt')) !== 0) throw new Error('export failed');
+  if (edit) writeFileSync('bundle.json', JSON.stringify(edit(json('bundle.json'))));
+  return cli('plan', '--bundle', 'bundle.json', '--run', `runs/${ticket}`, '--ticket', ticket, '--title', ticket, '--author', 'test-author', '--canaries', 'canaries.txt');
+}
+const approve = (t: string) => cli('approve', '--run', `runs/${t}`, '--approver', 'test-approver');
+const apply = (t: string) => cli('apply', '--run', `runs/${t}`, '--actor', 'test-deployer');
+
+const wf = (enabled: boolean, ref: string | null, text: string, id: string) => item('WORKFLOW', 'Acme Notify', {
+  enabled, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } },
+  definition: { start: 'Call', steps: {
+    Call: { actionId: 'sp:http', attributes: { url: 'https://hooks.acme.example/in', basicAuthPassword: ref ?? undefined, body: text } },
+    End: { type: 'success' },
+  } },
+}, id);
+
+test('a workflow that is on is switched off, updated with its own secret reference, and switched back on', async () => {
+  const { sbx, prd } = env;
+  sbx.add(wf(true, '$.secrets.sbx-1111', 'new body', 'SBX-WF'));
+  prd.add(wf(true, '$.secrets.prd-2222', 'old body', 'PRD-WF'));
+  assert.equal(await plan('CHG20', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }), 0);
+  const p = json('runs/CHG20/plan.json');
+  const w = p.coverage.workflows[0];
+  assert.equal(w.switchOff, true);
+  assert.deepEqual(w.kept, ['Call > attributes.basicAuthPassword']);
+  assert.equal(await approve('CHG20'), 0);
+  assert.equal(await apply('CHG20'), 0);
+  const o = prd.objects['WORKFLOW::Acme Notify'].object!;
+  assert.equal(o.definition.steps.Call.attributes.body, 'new body');
+  assert.equal(o.definition.steps.Call.attributes.basicAuthPassword, '$.secrets.prd-2222');
+  assert.equal(o.enabled, true);
+  assert.ok(!JSON.stringify(prd.writes).includes('sbx-1111'), 'the sandbox reference is never sent');
+});
+
+test('a new secret in a workflow that is on: high risk, stays off, and can be left out', async () => {
+  const { sbx, prd } = env;
+  sbx.add(wf(true, '$.secrets.sbx-1111', 'new body', 'SBX-WF'));
+  prd.add(wf(true, null, 'old body', 'PRD-WF'));
+  assert.equal(await plan('CHG21', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }), 0);
+  const p = json('runs/CHG21/plan.json');
+  assert.equal(p.risk.level, 'high');
+  assert.ok(p.coverage.mayLeaveOut.includes('WORKFLOW::Acme Notify'));
+  assert.equal(await approve('CHG21'), 0);
+  setDeployInputs('CHG21', { leaveOut: ['WORKFLOW::Acme Notify'] });
+  assert.equal(await apply('CHG21'), 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.definition.steps.Call.attributes.body, 'old body', 'left out');
+  assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.enabled, true);
+});
+
+test('a new secret in a workflow that is on, deployed: the workflow stays off', async () => {
+  const { sbx, prd } = env;
+  sbx.add(wf(true, '$.secrets.sbx-1111', 'new body', 'SBX-WF'));
+  prd.add(wf(true, null, 'old body', 'PRD-WF'));
+  assert.equal(await plan('CHG22', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }), 0);
+  assert.equal(await approve('CHG22'), 0);
+  assert.equal(await apply('CHG22'), 0);
+  const o = prd.objects['WORKFLOW::Acme Notify'].object!;
+  assert.equal(o.definition.steps.Call.attributes.body, 'new body');
+  assert.equal(o.enabled, false);
+  assert.ok(!JSON.stringify(o).includes('sbx-1111'));
+});
+
+test('with the feature off, a workflow with a secret is blocked', async () => {
+  const { sbx, prd } = env;
+  sbx.add(wf(true, '$.secrets.sbx-1111', 'new body', 'SBX-WF'));
+  prd.add(wf(true, '$.secrets.prd-2222', 'old body', 'PRD-WF'));
+  await plan('CHG23', ['WORKFLOW::Acme Notify'], {});
+  const p = json('runs/CHG23/plan.json');
+  assert.ok(p.blockers.length, 'blocked');
+});
+
+test('a transform in use is not deleted; one not in use is deleted and comes back on rollback', async () => {
+  const { prd } = env;
+  prd.add(item('TRANSFORM', 'Acme Unused', { type: 'lower' }));
+  const del = (keys: string[]) => (b: any) => withPseudoItems(b, [], keys);
+  const pol = { extras: { features: { deletes: true } } };
+  // Email Lower is used by nothing in the fake, Employees profile uses no transform by name; make one that is used.
+  prd.add(item('TRANSFORM', 'Acme Used', { type: 'lower' }));
+  prd.objects['IDENTITY_PROFILE::Employees'].object!.identityAttributeConfig.attributeTransforms.push({ identityAttributeName: 'email', transformDefinition: { type: 'reference', attributes: { id: 'Acme Used' } } });
+  await plan('CHG24', ['TRANSFORM::Email Lower'], pol, del(['TRANSFORM::Acme Used']));
+  assert.ok(json('runs/CHG24/plan.json').blockers.some((b: string) => /Acme Used/.test(b)));
+
+  assert.equal(await plan('CHG25', ['TRANSFORM::Email Lower'], pol, del(['TRANSFORM::Acme Unused'])), 0);
+  const p = json('runs/CHG25/plan.json');
+  assert.deepEqual(p.coverage.deletes.map((d: any) => d.key), ['TRANSFORM::Acme Unused']);
+  assert.equal(await approve('CHG25'), 1, 'refused without the typed name');
+  assert.equal(await cli('approve', '--run', 'runs/CHG25', '--approver', 'test-approver', '--delete-names', 'Acme Unused'), 0);
+  assert.equal(await apply('CHG25'), 0);
+  assert.ok(!('TRANSFORM::Acme Unused' in prd.objects));
+  assert.equal(await cli('rollback', '--run', 'runs/CHG25', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.ok('TRANSFORM::Acme Unused' in prd.objects);
+  const rb = json('runs/CHG25/rollback.json');
+  assert.ok(!JSON.stringify(rb.manualCleanup ?? []).includes('DELETE::'), 'a restored delete is not listed for deleting by hand');
+});
+
+test('deletes of other types are refused with the reason', async () => {
+  await plan('CHG26', ['TRANSFORM::Email Lower'], { extras: { features: { deletes: true } } }, (b) => withPseudoItems(b, [], ['SOURCE::AD']));
+  const p = json('runs/CHG26/plan.json');
+  assert.ok(p.blockers.some((b: string) => /SOURCE::AD/.test(b)), p.blockers.join(' | '));
+});
+
+test('values per tenant fill the target value; a missing value blocks', async () => {
+  const { sbx, prd } = env;
+  sbx.objects['SOURCE::HR'].object!.connectorAttributes.host = 'hr-sb.acme.example';
+  const tv = (vals: Record<string, string>) => ({ extras: { features: { tenant_values: true }, tenant_values: [{ name: 'HR_HOST', types: ['SOURCE'], path: '$.connectorAttributes.host', values: vals }] } });
+  assert.equal(await plan('CHG27', ['SOURCE::HR'], tv({ Sandbox: 'hr-sb.acme.example', acme: 'hr.acme.example' })), 0);
+  assert.equal(await approve('CHG27'), 0);
+  assert.equal(await apply('CHG27'), 0);
+  assert.equal(prd.objects['SOURCE::HR'].object!.connectorAttributes.host, 'hr.acme.example');
+  await plan('CHG28', ['SOURCE::HR'], tv({ Sandbox: 'hr-sb.acme.example' }));
+  assert.ok(json('runs/CHG28/plan.json').blockers.some((b: string) => /HR_HOST/.test(b)));
+});
+
+test('event trigger subscriptions are updated with partial updates and never get a secret', async () => {
+  const { sbx, prd } = env;
+  const sub = (desc: string, pw: string, id: string) => item('TRIGGER_SUBSCRIPTION', 'Acme Hook', {
+    name: 'Acme Hook', triggerId: 'idn:identity-created', type: 'HTTP', description: desc, enabled: true,
+    httpConfig: { url: 'https://hooks.acme.example/x', httpAuthenticationType: 'BASIC_AUTH', basicAuthConfig: { userName: 'svc', password: pw } },
+  }, id);
+  sbx.add(sub('new', 'sbx-pw', 'SBX-T'));
+  prd.add(sub('old', 'prd-pw', 'PRD-T'));
+  assert.equal(await plan('CHG29', ['TRIGGER_SUBSCRIPTION::Acme Hook'], { extras: { features: { trigger_subscriptions: true } } }), 0);
+  assert.equal(await approve('CHG29'), 0);
+  assert.equal(await apply('CHG29'), 0);
+  const o = prd.objects['TRIGGER_SUBSCRIPTION::Acme Hook'].object!;
+  assert.equal(o.description, 'new');
+  assert.equal(o.httpConfig.basicAuthConfig.password, 'prd-pw');
+  const mine = prd.writes.filter((w) => w.key === 'TRIGGER_SUBSCRIPTION::Acme Hook');
+  assert.ok(mine.length && mine.every((w) => w.op === 'patch'));
+  assert.ok(!JSON.stringify(mine).includes('sbx-pw') && !JSON.stringify(mine).includes('****'));
+});
+
+test('network settings: refused when this address would be cut off, and need the address confirmed', async () => {
+  const { sbx, prd } = env;
+  sbx.ext.singletons['network-config'] = { range: ['10.0.0.0/8'], geolocation: [], whitelisted: true };
+  const pol = (addr: string) => ({ extras: { features: { org_settings: true, org_network: true }, network_address: addr } });
+  await plan('CHG30', ['ORG_CONFIG::Network'], pol('192.0.2.10'));
+  assert.ok(json('runs/CHG30/plan.json').blockers.some((b: string) => /192\.0\.2\.10/.test(b)));
+  assert.equal(await plan('CHG31', ['ORG_CONFIG::Network'], pol('10.1.2.3')), 0);
+  const p = json('runs/CHG31/plan.json');
+  assert.equal(p.coverage.network.address, '10.1.2.3');
+  assert.equal(p.risk.level, 'high');
+  assert.equal(await approve('CHG31'), 0);
+  assert.notEqual(await apply('CHG31'), 0, 'refused without the confirmation');
+  setDeployInputs('CHG31', { confirmAddress: true });
+  assert.equal(await apply('CHG31'), 0);
+  assert.deepEqual(prd.ext.singletons['network-config'].range, ['10.0.0.0/8']);
+});
+
+test('Git export: secrets blanked, sandbox values refused, default branch refused, new branch pushed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'iscdm-git-'));
+  const bare = join(root, 'remote.git');
+  const work = join(root, 'work');
+  const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim();
+  mkdirSync(work);
+  g(root, 'init', '--bare', '-b', 'main', bare);
+  g(work, 'init', '-b', 'main');
+  g(work, 'config', 'user.email', 'test-author@acme.example');
+  g(work, 'config', 'user.name', 'test-author');
+  writeFileSync(join(work, 'README.md'), 'config\n');
+  g(work, 'add', '.'); g(work, 'commit', '-m', 'start'); g(work, 'remote', 'add', 'origin', bare); g(work, 'push', '-u', 'origin', 'main');
+  const src = item('SOURCE', 'Acme LDAP', { connectorAttributes: { host: 'ldap-sb.acme.example', password: 'plain-secret', encrypted: 'password' }, modified: '2026-01-01' });
+  const values = [{ name: 'LDAP_HOST', types: ['SOURCE'], path: '$.connectorAttributes.host', values: { Sandbox: 'ldap-sb.acme.example', acme: 'ldap.acme.example' } }];
+  const pv = stageExport([src], values, join(root, 'staging'), work);
+  const file = readFileSync(join(pv.staged, pv.files[0].path), 'utf8');
+  assert.ok(file.includes('%%LDAP_HOST%%') && !file.includes('plain-secret') && !file.includes('"modified"'));
+  await assert.rejects(saveExport(pv, { push: true, branch: 'main', pullRequest: false, confirmRemote: bare, message: 'x' }), /default branch/);
+  await assert.rejects(saveExport(pv, { push: true, branch: 'export/acme', pullRequest: false, confirmRemote: 'https://elsewhere.example/x.git', message: 'x' }), /Confirm the remote/);
+  const bad = stageExport([src], [], join(root, 'staging2'), work);
+  const leftover = stageExport([item('SOURCE', 'Acme LDAP', { connectorAttributes: { host: 'ldap-sb.acme.example' } })], [{ ...values[0], path: '$.nowhere' }], join(root, 'staging3'), work);
+  assert.ok(bad.findings.some((f) => f.kind === 'secret'));
+  await assert.rejects(saveExport(leftover, { push: false, branch: '', pullRequest: false, confirmRemote: '', message: 'x' }), /sandbox values/);
+  const r = await saveExport(pv, { push: true, branch: 'export/acme', pullRequest: false, confirmRemote: bare, message: 'Export' });
+  assert.equal(r.pushed, true);
+  assert.equal(g(bare, 'branch', '--list', 'export/acme').replace('*', '').trim(), 'export/acme');
+  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'start', 'main untouched');
+  assert.ok(existsSync(join(work, pv.files[0].path)));
+});
+
+test('with the feature off, a subscription with a secret is blocked and one without goes through the import', async () => {
+  const { sbx, prd } = env;
+  const sub = (name: string, auth: string, id: string) => item('TRIGGER_SUBSCRIPTION', name, {
+    name, triggerId: 'idn:identity-created', type: 'HTTP', description: id, enabled: true,
+    httpConfig: { url: 'https://hooks.acme.example/x', httpAuthenticationType: auth, ...(auth === 'BASIC_AUTH' ? { basicAuthConfig: { userName: 'svc', password: 'pw' } } : {}) },
+  }, id);
+  sbx.add(sub('Acme Hook', 'BASIC_AUTH', 'SBX-T1'));
+  prd.add(sub('Acme Hook', 'BASIC_AUTH', 'PRD-T1'));
+  sbx.add(sub('Acme Plain', 'NO_AUTH', 'SBX-T2'));
+  prd.add(sub('Acme Plain', 'NO_AUTH', 'PRD-T2'));
+  await plan('CHG32', ['TRIGGER_SUBSCRIPTION::Acme Hook'], {});
+  assert.ok(json('runs/CHG32/plan.json').blockers.some((b: string) => /Acme Hook/.test(b)));
+  await plan('CHG33', ['TRIGGER_SUBSCRIPTION::Acme Plain'], {});
+  const p = json('runs/CHG33/plan.json');
+  assert.ok(!p.blockers.some((b: string) => /Acme Plain/.test(b)), p.blockers.join(' | '));
+  assert.equal(p.coverage.routes['TRIGGER_SUBSCRIPTION::Acme Plain'], 'import');
+});
+
+test('a deployment that only deletes plans, approves and deletes', async () => {
+  const { prd } = env;
+  prd.add(item('TRANSFORM', 'Acme Only Delete', { type: 'lower' }));
+  const pol = { extras: { features: { deletes: true } } };
+  assert.equal(await plan('CHG27', ['TRANSFORM::Email Lower'], pol, (b: any) => withPseudoItems({ ...b, objects: [] }, [], ['TRANSFORM::Acme Only Delete'])), 0);
+  const p = json('runs/CHG27/plan.json');
+  assert.deepEqual(p.adds, ['DELETE::TRANSFORM::Acme Only Delete']);
+  assert.equal((p.blockers ?? []).length, 0);
+  assert.equal(await cli('approve', '--run', 'runs/CHG27', '--approver', 'test-approver', '--delete-names', 'Acme Only Delete'), 0);
+  assert.equal(await apply('CHG27'), 0);
+  assert.ok(!('TRANSFORM::Acme Only Delete' in prd.objects));
+});
+
+test('password instructions are read page by page, deployed, and removed again on rollback', async () => {
+  const { sbx, prd } = env;
+  const name = 'change-password:enter-password (en)';
+  sbx.add(item('PASSWORD_INSTRUCTION', name, { pageId: 'change-password:enter-password', locale: 'en', pageContent: 'Use 12 or more characters.' }, 'SBX-P'));
+  const pol = { extras: { features: { password_instructions: true } } };
+  assert.equal(await plan('CHG40', [`PASSWORD_INSTRUCTION::${name}`], pol), 0);
+  assert.equal(await approve('CHG40'), 0);
+  assert.equal(await apply('CHG40'), 0);
+  assert.equal(prd.objects[`PASSWORD_INSTRUCTION::${name}`].object!.pageContent, 'Use 12 or more characters.');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG40', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.equal(prd.objects[`PASSWORD_INSTRUCTION::${name}`], undefined);
+});
+
+test('a rollback deletes an added service desk integration before the source it manages', async () => {
+  const { DELETE_ORDER } = await import('../src/cleanup');
+  assert.ok(DELETE_ORDER.indexOf('SERVICE_DESK_INTEGRATION') >= 0);
+  assert.ok(DELETE_ORDER.indexOf('SERVICE_DESK_INTEGRATION') < DELETE_ORDER.indexOf('SOURCE'));
+});
+
+const SBX_WF = '1a2b3c4d-0000-4000-8000-00000000a001';
+const interactive = () => item('WORKFLOW', 'Acme Contractors', {
+  name: 'Acme Contractors', enabled: true,
+  trigger: { type: 'EVENT', attributes: { id: 'idn:interactive-process-launched', 'filter.$': `$[?(@.workflowId == '${SBX_WF}')]` } },
+  definition: { start: 'Show Form', steps: { 'Show Form': { actionId: 'sp:interactive-form', attributes: { formDefinitionId: 'SBX-FORM-1' } }, End: { type: 'success' } } },
+}, SBX_WF);
+const contractorForm = (id: string) => item('FORM_DEFINITION', 'Acme Contractor Form', { name: 'Acme Contractor Form', formElements: [] }, id);
+const wfPolicy = { extras: { features: { workflow_route: true, workflow_launchers: true, deletes: false } } };
+
+test('a workflow that shows a form the target lacks is blocked at plan time', async () => {
+  env.sbx.add(interactive());
+  env.sbx.add(contractorForm('SBX-FORM-1'));
+  await plan('CHG60', ['WORKFLOW::Acme Contractors'], wfPolicy);
+  const p = json('runs/CHG60/plan.json');
+  assert.ok(p.blockers.some((b: string) => /shows the form "Acme Contractor Form", which isn't in/.test(b)), JSON.stringify(p.blockers));
+});
+
+test('a new interactive workflow with its form: ids mapped, launcher created, and all removed by rollback', async () => {
+  const { sbx, prd } = env;
+  sbx.add(interactive());
+  sbx.add(contractorForm('SBX-FORM-1'));
+  assert.equal(await plan('CHG61', ['FORM_DEFINITION::Acme Contractor Form', 'WORKFLOW::Acme Contractors'], wfPolicy), 0);
+  assert.equal(await approve('CHG61'), 0);
+  const applied = await apply('CHG61');
+  assert.equal(applied, 0, readFileSync('runs/CHG61/audit.jsonl', 'utf8').slice(-1500));
+  const formId = String(prd.objects['FORM_DEFINITION::Acme Contractor Form'].self!.id);
+  const wf = prd.objects['WORKFLOW::Acme Contractors'];
+  const wfId = String(wf.self!.id);
+  assert.equal(wf.object!.definition.steps['Show Form'].attributes.formDefinitionId, formId);
+  assert.equal(wf.object!.trigger.attributes['filter.$'], `$[?(@.workflowId == '${wfId}')]`);
+  assert.equal(wf.object!.enabled, true);
+  assert.equal(prd.ext.launchers.length, 1);
+  assert.equal(prd.ext.launchers[0].disabled, true);
+  assert.equal(await cli('rollback', '--run', 'runs/CHG61', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.equal(prd.ext.launchers.length, 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Contractors'], undefined);
+  assert.equal(prd.objects['FORM_DEFINITION::Acme Contractor Form'], undefined);
+  assert.ok(prd.deleted.indexOf('LAUNCHER::Acme Contractors') < prd.deleted.indexOf('WORKFLOW::Acme Contractors'));
+});
+
+test('a new workflow whose later step fails is deleted again with its launcher', async () => {
+  const { sbx, prd } = env;
+  sbx.add(interactive());
+  sbx.add(contractorForm('SBX-FORM-1'));
+  prd.add(contractorForm('PRD-FORM-1'));
+  assert.equal(await plan('CHG62', ['WORKFLOW::Acme Contractors'], wfPolicy), 0);
+  assert.equal(await approve('CHG62'), 0);
+  // The form disappears from the target after planning: switching the workflow on is refused.
+  delete prd.objects['FORM_DEFINITION::Acme Contractor Form'];
+  prd.add(contractorForm('PRD-FORM-OTHER'));
+  prd.objects['FORM_DEFINITION::Acme Contractor Form'].object!.name = 'Acme Contractor Form';
+  // Simulate a refusal after the launcher exists: the target refuses switching on (a form id it doesn't know).
+  prd.ext.refuseSwitchOn = true;
+  assert.notEqual(await apply('CHG62'), 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Contractors'], undefined);
+  assert.equal(prd.ext.launchers.length, 0);
+  const audit = readFileSync('runs/CHG62/audit.jsonl', 'utf8');
+  assert.match(audit, /deleted again, so nothing of it is left/);
+});
+
+test('deleting an added workflow first deletes launchers that start it, even ones nothing recorded', async () => {
+  const { deleteAdded } = await import('../src/cleanup');
+  const { IscClient } = await import('../src/client');
+  const { prd } = env;
+  prd.add(item('WORKFLOW', 'Acme Leftover', { name: 'Acme Leftover', enabled: false, definition: { start: 'End', steps: { End: { type: 'success' } } } }, 'WF-LEFT'));
+  prd.ext.launchers.push({ id: 'L-1', name: 'Acme Leftover', type: 'INTERACTIVE_PROCESS', disabled: true, reference: { type: 'WORKFLOW', id: 'WF-LEFT' } });
+  prd.ext.launchers.push({ id: 'L-2', name: 'Acme Other', type: 'INTERACTIVE_PROCESS', disabled: true, reference: { type: 'WORKFLOW', id: 'WF-OTHER' } });
+  const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['WORKFLOW::Acme Leftover']);
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual(r.deleted, ['LAUNCHER::Acme Leftover', 'WORKFLOW::Acme Leftover']);
+  assert.deepEqual(prd.ext.launchers.map((l: any) => l.id), ['L-2']);
+  assert.equal(prd.objects['WORKFLOW::Acme Leftover'], undefined);
+});
+
+test('an attribute sync with no attributes is not listed as a change (SailPoint refuses to save one)', async () => {
+  const { readExtras } = await import('../src/extratypes');
+  const { IscClient } = await import('../src/client');
+  const { sbx } = env;
+  sbx.ext.attrSync['SRC-1'] = { attributes: [] };
+  sbx.ext.attrSync['SRC-2'] = { attributes: [{ name: 'email', enabled: true }] };
+  const read = await readExtras(IscClient.fromEnv('ISC_SRC'), ['SOURCE_ATTR_SYNC'], new Map([['Acme Empty', 'SRC-1'], ['Acme Mail', 'SRC-2']]));
+  assert.deepEqual(read.map((o) => o.self!.name), ['Acme Mail']);
+});
+
+test('a source setting counts as deleted when its source is gone, and is left while the source stays', async () => {
+  const { deleteAdded } = await import('../src/cleanup');
+  const { IscClient } = await import('../src/client');
+  assert.ok(env.prd.objects['SOURCE::HR']);
+  const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE_ATTR_SYNC::Acme Gone', 'SOURCE_NCD::HR']);
+  assert.deepEqual(r.deleted, ['SOURCE_ATTR_SYNC::Acme Gone']);
+  assert.equal(r.failed.length, 1);
+  assert.match(r.failed[0].reason, /goes when the source is deleted/);
+});
+
+test('a very short sandbox value is only reported where a field of its own types equals it', async () => {
+  const { leftoverValues } = await import('../src/tenantvalues');
+  const v = [{ name: 'ACME_DELIM', types: ['SOURCE'], path: '$.connectorAttributes.delimiter', values: { Sandbox: ',', target: ';' } }] as any;
+  assert.deepEqual(leftoverValues({ description: 'Read, then write' }, v, 'FORM_DEFINITION'), []);
+  assert.deepEqual(leftoverValues({ description: 'Read, then write' }, v, 'SOURCE'), []);
+  assert.deepEqual(leftoverValues({ connectorAttributes: { other: ',' } }, v, 'SOURCE').map((x) => x.path), ['connectorAttributes.other']);
+  const host = [{ name: 'ACME_HOST', types: ['SOURCE'], path: '$.connectorAttributes.host', values: { Sandbox: 'sb.acme.example', target: 'qa.acme.example' } }] as any;
+  assert.equal(leftoverValues({ description: 'calls sb.acme.example' }, host, 'WORKFLOW').length, 1);
+});
+
+test('aggregation bookmarks (delta tokens) are left out of Git files and of source updates', async () => {
+  const { withoutVolatile } = await import('../src/gitexport');
+  const { diffPatch } = await import('../src/secrets');
+  const src = { connectorAttributes: { userDeltaToken: 'sb-token', groupsDeltaToken: 'sb-g', directoryRolesDeltaToken: 'sb-r', pageSize: 100 } };
+  assert.deepEqual(withoutVolatile(src), { connectorAttributes: { pageSize: 100 } });
+  const tgt = { connectorAttributes: { userDeltaToken: 'qa-token', groupsDeltaToken: 'qa-g', directoryRolesDeltaToken: 'qa-r', pageSize: 50 } };
+  const plan = diffPatch(src, tgt, { names: new Set() } as any);
+  assert.deepEqual(plan.ops.map((op: any) => op.path), ['/connectorAttributes/pageSize']);
+});

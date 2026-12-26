@@ -1,0 +1,2 @@
+# One ISC identity ID per line. Pick 10-50 "canary" identities that cover
+# each identity profile, lifecycle state and major source. Keep it under 250.

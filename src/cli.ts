@@ -1,0 +1,370 @@
+#!/usr/bin/env node
+/**
+ * iscdm - ISC Deployment Manager.
+ *
+ * Deployment lifecycle (one folder per change under runs/):
+ *   export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
+ *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis]
+            [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
+ *             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
+ *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
+ *   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
+ *   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
+ *   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
+ *   report    --run runs/CHG1 [--out report.html]
+  watch     --run runs/CHG1                         re-check sources and test identities now
+  evidence  --run runs/CHG1                         export the evidence with its SHA-256 manifest
+ *   watch     --run runs/CHG1                         re-check sources and test identities now
+ *   evidence  --run runs/CHG1                         export the evidence with its SHA-256 manifest
+ * Operations:
+ *   drift     LEFT.json RIGHT.json [--report drift.md]   (inputs from `export --normalized`)
+ *   sources   [--prefix ISC_DST] [--out sources.json]
+ *   notify-test                                          send a test message to every configured channel
+  ticket-check --ticket CHG1                           show the change ticket's status in ServiceNow or Jira
+  demo      [--out runs]                               four demo deployments from a simulated tenant
+ * Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
+ * Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.
+ */
+import { configureExtras, untypedDeletes } from './coverage';
+import { readText } from './text';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { IscClient, IscError } from './client';
+import { compare, hasDrift, toMarkdown } from './drift';
+import { configuredChannels, notify, ticketStatus } from './integrations';
+import { deployRun, planRun, recordDecision, rollbackRun, verifyRun, watchRun } from './lifecycle';
+import { CHECK_KEYS, Checks, checkPlan, loadPolicy, resolveChecks, stagesOf } from './policy';
+import { exportEvidence } from './evidence';
+import { withDependencies } from './dependencies';
+import { Plan, VerifyResult } from './pipeline';
+import { canonicalHash } from './run';
+import { render } from './report';
+import { Run } from './run';
+import { checkSources } from './sanity';
+import { applyNetwork, configureGate } from './gate';
+import { useRulesFrom } from './platform';
+import { configureRateLimits, isRateLimitWait } from './ratelimit';
+import { exportConfig, normalize, select } from './spconfig';
+
+export interface Args {
+  _: string[];
+  [k: string]: string | boolean | string[];
+}
+
+const HELP = String.raw`iscdm - ISC Deployment Manager.
+
+Deployment lifecycle (one folder per change under runs/):
+  export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
+  plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis]
+  approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
+  apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
+  verify    --run runs/CHG1 --actor test-deployer [--wait 120]
+  rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
+  report    --run runs/CHG1 [--out report.html]
+Operations:
+  drift     LEFT.json RIGHT.json [--report drift.md]   (inputs from 'export --normalized')
+  sources   [--prefix ISC_DST] [--out sources.json]
+  notify-test                                          send a test message to every configured channel
+  ticket-check --ticket CHG1                           show the change ticket's status in ServiceNow or Jira
+  demo      [--out runs]                               four demo deployments from a simulated tenant
+Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
+Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
+
+const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'help']);
+
+export function parseArgs(argv: string[]): Args {
+  const out: Args = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const [k, inline] = a.slice(2).split(/=(.*)/s, 2);
+      if (inline !== undefined) out[k] = inline;
+      else if (BOOLEAN_FLAGS.has(k)) out[k] = true;
+      else {
+        const v = argv[i + 1];
+        if (v === undefined || v.startsWith('--')) throw new IscError(`--${k} needs a value`);
+        out[k] = v;
+        i++;
+      }
+    } else {
+      out._.push(a);
+    }
+  }
+  return out;
+}
+
+const str = (a: Args, k: string, d = ''): string => (typeof a[k] === 'string' ? (a[k] as string) : d);
+
+function need(a: Args, k: string): string {
+  const v = str(a, k);
+  if (!v) throw new IscError(`--${k} is required`);
+  return v;
+}
+
+function lines(path: string): string[] {
+  if (!path) return [];
+  return readText(path).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+}
+
+function write(path: string, data: unknown): void {
+  mkdirSync(dirname(path) || '.', { recursive: true });
+  writeFileSync(path, typeof data === 'string' ? data : `${JSON.stringify(data, null, 2)}\n`);
+}
+
+function actor(a: Args, k: string): string {
+  const who = str(a, k) || process.env.ISCDM_ACTOR || process.env.GITHUB_ACTOR;
+  if (!who) throw new IscError(`Say who is acting: --${k}, or set ISCDM_ACTOR.`);
+  return who;
+}
+
+const readJson = (p: string): any => JSON.parse(readText(p));
+
+/** --checks "key=value,key=value" into check choices. */
+function parseChecks(spec: string): Partial<Checks> {
+  const out: Partial<Checks> = {};
+  for (const part of spec.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const [k, v] = part.split('=');
+    if (!CHECK_KEYS.includes(k as keyof Checks)) throw new IscError(`Unknown check "${k}". Checks: ${CHECK_KEYS.join(', ')}`);
+    (out as any)[k] = v === 'true' ? true : v === 'false' ? false : /^\d+$/.test(v ?? '') ? Number(v) : v;
+  }
+  return out;
+}
+
+/** A client when its environment variables are set, otherwise null. */
+function optionalClient(prefix: string): IscClient | null {
+  try {
+    return IscClient.fromEnv(prefix);
+  } catch {
+    return null;
+  }
+}
+
+/** The target client of a run: its stage's prefix, or --target. */
+function targetOf(a: Args, policy: ReturnType<typeof loadPolicy>, run?: Run): IscClient {
+  if (str(a, 'target')) return IscClient.fromEnv(str(a, 'target'));
+  const stage = str(a, 'stage') || (run?.has('plan.json') ? run.load<Plan>('plan.json').stage : '') || '';
+  const st = policy.stages.find((x) => x.name === stage);
+  return IscClient.fromEnv(st?.target_prefix ?? 'ISC_DST');
+}
+
+export async function main(argv: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
+  let a: Args;
+  try {
+    a = parseArgs(argv);
+  } catch (e) {
+    err(`ERROR: ${(e as Error).message}`);
+    return 1;
+  }
+  const [cmd, ...rest] = a._;
+  if (!cmd || a.help) {
+    log(HELP);
+    return cmd ? 0 : 1;
+  }
+  const policy = loadPolicy(str(a, 'policy', process.env.ISCDM_POLICY || 'policy.json'));
+  // ISCDM_DATA_DIR shares the per-tenant rate-limit record with the app (and other runs) on this machine or share.
+  configureRateLimits({ dir: process.env.ISCDM_DATA_DIR || null, limits: policy.rate_limits });
+  useRulesFrom(process.env.ISCDM_DATA_DIR || null);
+  configureGate();
+  configureExtras(policy);
+  try { applyNetwork(policy.network); } catch { /* a missing certificate file is reported by Settings */ }
+  try {
+    switch (cmd) {
+      case 'export': {
+        let doc = await exportConfig(IscClient.fromEnv(str(a, 'prefix', 'ISC_SRC')), str(a, 'types') ? str(a, 'types').split(',') : undefined);
+        if (str(a, 'select') && a['with-dependencies']) {
+          // Compare with the target to add what the chosen objects need (objects it's missing; with "all", also ones that differ).
+          const target = await exportConfig(IscClient.fromEnv(str(a, 'target', 'ISC_DST')), str(a, 'types') ? str(a, 'types').split(',') : undefined);
+          const mode = a['with-dependencies'] === 'all' ? 'all' : 'required';
+          const r = withDependencies(doc, target, lines(str(a, 'select')), mode);
+          r.added.forEach((d) => log(`  + ${d.key} (${d.reason === 'missing' ? 'not in the target' : 'differs in the target'}; needed by ${d.neededBy.map((n) => n.key).join(', ')})`));
+          doc = select(doc, r.keys);
+        } else if (str(a, 'select')) doc = select(doc, lines(str(a, 'select')));
+        const out = need(a, 'out');
+        write(out, a.normalized ? normalize(doc) : doc);
+        log(`Exported ${doc.objects.length} objects -> ${out}`);
+        return 0;
+      }
+      case 'plan': {
+        const run = new Run(need(a, 'run'));
+        const requested = parseChecks(str(a, 'checks'));
+        if (a['all-sources']) requested.source_checks = 'all';
+        if (a['skip-sources']) requested.source_checks = 'none';
+        const chosen = resolveChecks(policy, requested);
+        chosen.refused.forEach((k) => log(`NOTE: check "${k}" is locked by the policy; using the policy's setting.`));
+        const stageName = str(a, 'stage') || stagesOf(policy)[0].name;
+        const target = targetOf(a, policy);
+        let previous: { runId: string; sourceBundleHash: string; problem: string | null } | undefined;
+        let bundle = str(a, 'bundle') ? readJson(str(a, 'bundle')) : undefined;
+        if (str(a, 'previous')) {
+          const prev = new Run(str(a, 'previous'));
+          const pp = prev.load<Plan>('plan.json');
+          const v = prev.load<VerifyResult | null>('verify.json', null);
+          const problem = !v ? `${prev.id} hasn't been verified.` : !v.passed ? `${prev.id} failed verification.` : prev.has('rollback.json') ? `${prev.id} was rolled back.` : null;
+          previous = { runId: prev.id, sourceBundleHash: pp.sourceBundleHash ?? canonicalHash(prev.load('bundle.json')), problem };
+          bundle = bundle ?? (prev.has('bundle-source.json') ? prev.load('bundle-source.json') : prev.load('bundle.json'));
+        }
+        if (!bundle) throw new IscError('--bundle is required (or --previous to continue a verified deployment).');
+        const subs = policy.environments?.[stageName]?.substitutions ?? policy.environments?.[target.tenantName]?.substitutions ?? [];
+        const p = await planRun(run, bundle, target, {
+          ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
+          canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
+          checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
+          policy, stage: stageName, substitutions: subs, previous, source: optionalClient('ISC_SRC'),
+        }, policy);
+        log(readText(`${run.dir}/plan.md`));
+        const problems = checkPlan(policy, p);
+        problems.forEach((x) => log(`BLOCKER: ${x}`));
+        return problems.length ? 1 : 0;
+      }
+      case 'approve': {
+        if (!a.reject) {
+          // Planned deletes: --delete-names "Name One,Name Two", each name typed exactly.
+          const r0 = new Run(need(a, 'run'));
+          const typed = Object.fromEntries(str(a, 'delete-names').split(',').map((n) => n.trim()).filter(Boolean)
+            .flatMap((n) => (r0.load<Plan>('plan.json').coverage?.deletes ?? []).filter((d) => d.key.split('::').slice(1).join('::') === n).map((d) => [d.key, n])));
+          const wrong = untypedDeletes(r0.load<Plan>('plan.json').coverage, typed);
+          if (wrong.length) throw new IscError(`Type the name of each object that will be deleted, with --delete-names: ${wrong.join(', ')}.`);
+        }
+        const rec = await recordDecision(new Run(need(a, 'run')), policy, null, actor(a, 'approver'), a.reject ? 'reject' : 'approve', str(a, 'comment'));
+        log(`${rec.decision}d by ${rec.approver} for bundle ${rec.bundleHash.slice(0, 12)}`);
+        return 0;
+      }
+      case 'apply': {
+        const run = new Run(need(a, 'run'));
+        const { deploy: rec } = await deployRun(run, targetOf(a, policy, run), policy, actor(a, 'actor'),
+          { draftId: str(a, 'draft-id') || undefined, verify: false, source: optionalClient('ISC_SRC') });
+        if (rec.method === 'auto') {
+          log(`Deployed: ${rec.imported?.length ?? 0} imported${rec.deploy.jobId ? ` (SP-Config job ${rec.deploy.jobId})` : ''}, ${(rec.objects ?? []).filter((c) => c.action !== 'unchanged').length} written through SailPoint's APIs`);
+          for (const c of rec.objects ?? []) log(`  ${c.action} ${c.key}${c.fields?.length ? ` (${c.fields.join(', ')})` : ''}`);
+        } else log(rec.method === 'spconfig' ? `Imported (SP-Config job ${rec.deploy.jobId}): ${rec.deploy.status}` : `Deployed draft ${rec.draftId}: ${rec.deploy.status}`);
+        for (const w of rec.warnings ?? []) log(`  warning: ${w}`);
+        return 0;
+      }
+      case 'verify': {
+        const run = new Run(need(a, 'run'));
+        const v = await verifyRun(run, targetOf(a, policy, run), policy, actor(a, 'actor'), str(a, 'wait') ? Number(str(a, 'wait')) : undefined);
+        log(`Verification ${v.passed ? 'PASSED' : 'FAILED'}: ${Object.keys(v.unexpectedChanges).length} identities with unexpected changes, ${v.newlyFailingSources.length} newly failing sources`);
+        if (v.configCheck) log(`Config check: ${Object.keys(v.configCheck.mismatched).length} deployed objects differ from the plan, ${v.configCheck.missing.length} missing, ${v.configCheck.otherChanges.length} other objects changed since planning.`);
+        if (v.watch) log(`Re-check scheduled for ${v.watch.dueAt} (run "iscdm watch" then, or keep the app running).`);
+        if (v.rollback) log(`Rolled back automatically (${v.rollback.restored.length} objects restored).`);
+        return v.passed ? 0 : 3;
+      }
+      case 'rollback': {
+        const rbRun = new Run(need(a, 'run'));
+        const r = await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, a['delete-added'] === true || a['delete-added'] === 'true');
+        log(`Restored ${r.restored.length} objects.`);
+        if (r.deleted.length) log(`Deleted ${r.deleted.length} objects this deployment added: ${r.deleted.join(', ')}`);
+        for (const f of r.deleteFailed) log(`Couldn't delete ${f.key}: ${f.reason}`);
+        if (r.manualCleanup.length) {
+          log(r.deleted.length || r.deleteFailed.length ? 'Delete by hand:' : "Delete by hand (Config Hub can't remove added objects; or re-run with --delete-added):");
+          r.manualCleanup.forEach((k) => log(`  ${k}`));
+        }
+        return 0;
+      }
+      case 'report': {
+        const run = new Run(need(a, 'run'));
+        const out = str(a, 'out', `${run.dir}/report.html`);
+        write(out, render(run));
+        log(`Report -> ${out}`);
+        return 0;
+      }
+      case 'watch': {
+        const run = new Run(need(a, 'run'));
+        if (!run.has('watch.json')) run.save('watch.json', { dueAt: new Date().toISOString(), status: 'scheduled' });
+        const st = await watchRun(run, targetOf(a, policy, run), policy, str(a, 'actor') || 'watch');
+        log(`Re-check ${st.status.toUpperCase()}${st.error ? `: ${st.error}` : ''}: ${st.newlyFailingSources?.length ?? 0} sources newly failing, ${Object.keys(st.driftedIdentities ?? {}).length} test identities changed.`);
+        return st.status === 'passed' ? 0 : 3;
+      }
+      case 'evidence': {
+        const run = new Run(need(a, 'run'));
+        write(`${run.dir}/report.html`, render(run));
+        const rec = await exportEvidence(run, policy, str(a, 'actor') || 'cli', 'exported from the command line');
+        if (!rec) throw new IscError('Evidence storage isn\'t set up. An admin can set it up under Settings › Evidence, or in policy.json ("evidence").');
+        log(`Evidence manifest ${rec.manifestHash.slice(0, 16)} (${rec.files} files)`);
+        for (const r of rec.results) log(`  ${r.destination}: ${r.ok ? `ok -> ${r.location}` : `FAILED ${r.error}`}`);
+        return rec.results.every((r) => r.ok) ? 0 : 1;
+      }
+      case 'drift': {
+        const [left, right] = rest;
+        if (!left || !right) throw new IscError('drift needs LEFT.json RIGHT.json');
+        const res = compare(readJson(left), readJson(right));
+        const l = str(a, 'left-name', 'sandbox');
+        const r = str(a, 'right-name', 'production');
+        const out = str(a, 'report', 'drift.md');
+        write(out, toMarkdown(res, l, r));
+        log(`only-${l}=${res.onlyLeft.length} only-${r}=${res.onlyRight.length} changed=${Object.keys(res.changed).length} -> ${out}`);
+        return hasDrift(res) ? 2 : 0;
+      }
+      case 'sources': {
+        const rows = await checkSources(IscClient.fromEnv(str(a, 'prefix', 'ISC_DST')));
+        rows.forEach((r) => log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}  ${r.detail}`));
+        if (str(a, 'out')) write(str(a, 'out'), rows);
+        return rows.every((r) => r.ok) ? 0 : 1;
+      }
+      case 'notify-test': {
+        const channels = configuredChannels();
+        if (!channels.length) {
+          log('No notification channels are configured (SMTP_HOST, SLACK_WEBHOOK_URL, TEAMS_WEBHOOK_URL, WEBHOOK_URL).');
+          return 1;
+        }
+        const results = await notify({ ...policy, notifications: { ...policy.notifications, events: ['planned'] } }, {
+          event: 'planned', runId: 'TEST', ticket: 'TEST', title: 'Test message from ISC Deployment Manager', target: 'test',
+          actor: process.env.ISCDM_ACTOR || 'iscdm', summary: 'If you can read this, notifications work.',
+        }, null);
+        results.forEach((r) => log(`${r.ok ? 'SENT' : 'FAIL'}  ${r.channel}${r.error ? `  ${r.error}` : ''}`));
+        return results.every((r) => r.ok) ? 0 : 1;
+      }
+      case 'ticket-check': {
+        const st = await ticketStatus(policy, need(a, 'ticket'));
+        if (!st) {
+          log('No ticket system is set in the policy (ticket.system).');
+          return 1;
+        }
+        log(`${st.system} ${need(a, 'ticket')}: ${st.found ? st.status : 'not found'}${st.approved ? ' (approved)' : ''}${st.url ? `  ${st.url}` : ''}`);
+        return st.found && st.approved ? 0 : 1;
+      }
+      case 'demo': {
+        const { makeDemoRuns } = await import('./demo');
+        const out = str(a, 'out', 'runs');
+        await makeDemoRuns(out);
+        log(`Demo deployments written to ${out}`);
+        return 0;
+      }
+      default:
+        err(`Unknown command: ${cmd}. Run iscdm --help.`);
+        return 1;
+    }
+  } catch (e) {
+    if (isRateLimitWait(e)) {
+      // Exit code 75 ("try again later"), so pipelines can tell a wait from a failure.
+      err(`WAITING: ${e.message}`);
+      return 75;
+    }
+    if ((e as Error).name === 'StillRunning') {
+      err(`STILL RUNNING: ${(e as Error).message}`);
+      return 75;
+    }
+    if ((e as Error).name === 'DeployPaused') {
+      // Part of the deploy is written; running apply again resumes it (or roll back).
+      err(`PAUSED: ${(e as Error).message}`);
+      return 75;
+    }
+    if (e instanceof IscError || (e as Error).message?.includes('not found - run the earlier step')) {
+      err(`ERROR: ${(e as Error).message}`);
+      return 1;
+    }
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      err(`ERROR: ${(e as Error).message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then((code) => process.exit(code), (e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
+

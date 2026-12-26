@@ -1,0 +1,149 @@
+/**
+ * Deletes objects a deployment added, so a rollback can return production to exactly its previous
+ * state. Configuration Hub never deletes, so this uses each object type's own API. Only objects the
+ * plan recorded as new are touched, matched by type and name in a fresh export of production, in an
+ * order that removes users of an object before the object itself. Anything that can't be deleted is
+ * returned with the reason, for manual cleanup.
+ */
+import {
+  AccessProfilesApi, ConnectorRuleManagementApi, CustomFormsApi, GovernanceGroupsApi, IdentityProfilesApi,
+  LifecycleStatesApi, NotificationsApi, PasswordPoliciesApi, RolesApi, SODPoliciesApi, SourcesApi,
+  TransformsApi, TriggersApi, WorkflowsApi,
+} from 'sailpoint-api-client';
+import { IscClient, IscError } from './client';
+import { deleteObject } from './deletes';
+import { JSON_PATCH, callNamed, listNamed } from './endpoints';
+import { readExtras } from './extratypes';
+import { isRateLimitWait, limitedCall } from './ratelimit';
+import { ExportDoc, SpItem, exportConfig, keyOf } from './spconfig';
+
+/** Users first, then what they use. */
+export const DELETE_ORDER = [
+  'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SOD_POLICY', 'ROLE', 'ACCESS_PROFILE', 'LIFECYCLE_STATE', 'IDENTITY_PROFILE',
+  'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'TRANSFORM', 'GOVERNANCE_GROUP', 'SOURCE', 'CONNECTOR_RULE', 'RULE',
+];
+
+/** Short, plain notes shown before someone confirms deleting. */
+export function deleteWarning(key: string): string | null {
+  const t = key.split('::')[0];
+  if (t === 'SOURCE') return 'Deleting a source also removes its accounts and entitlements from ISC.';
+  if (t === 'IDENTITY_PROFILE') return 'ISC refuses to delete an identity profile that has identities.';
+  if (t === 'RULE') return 'Cloud rules can only be removed by SailPoint: this one is left for a support request.';
+  return null;
+}
+
+/** Types that can be added by a deployment but are read through their own APIs, not the export. */
+const OWN_READER = new Set(['PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SERVICE_DESK_INTEGRATION']);
+
+export interface CleanupResult {
+  deleted: string[];
+  failed: { key: string; reason: string }[];
+}
+
+/** Launchers deleted along with their workflows during the current cleanup. */
+let launchersGone: string[] = [];
+
+async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
+  const type = it.self!.type!;
+  const id = String(it.self!.id ?? it.object?.id ?? '');
+  const o = it.object ?? {};
+  const what = `Delete ${keyOf(it)}`;
+  switch (type) {
+    case 'TRANSFORM': await client.call(what, () => client.api(TransformsApi).deleteTransformV1({ id })); return;
+    case 'ROLE': await client.call(what, () => client.api(RolesApi).deleteRoleV1({ id })); return;
+    case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).deleteAccessProfileV1({ id })); return;
+    case 'WORKFLOW': {
+      // This deployment added the workflow, so launchers that start it are newer than it: they go first.
+      for (const l of await listNamed<any>(client, 'List launchers', 'launchers').catch(() => [] as any[])) {
+        if (String(l?.reference?.id ?? '') !== id) continue;
+        try { await callNamed(client, `Delete launcher ${l.name}`, 'DELETE', 'launcher', { id: String(l.id) }); } catch (e) { if ((e as IscError).status !== 404) throw e; }
+        launchersGone.push(`LAUNCHER::${l.name}`);
+      }
+      // SailPoint refuses to delete a workflow that is on.
+      if (o.enabled !== false) {
+        await callNamed(client, `Switch ${it.self!.name} off`, 'PATCH', 'workflow', { id }, { data: [{ op: 'replace', path: '/enabled', value: false }], headers: JSON_PATCH });
+      }
+      await client.call(what, () => client.api(WorkflowsApi).deleteWorkflowV1({ id }));
+      return;
+    }
+    case 'SOD_POLICY': await client.call(what, () => client.api(SODPoliciesApi).deleteSodPolicyV1({ id })); return;
+    case 'FORM_DEFINITION': await client.call(what, () => client.api(CustomFormsApi).deleteFormDefinitionV1({ formDefinitionID: id })); return;
+    case 'CONNECTOR_RULE': await limitedCall(client, 'connector_rule_deletes', what, () => client.api(ConnectorRuleManagementApi).deleteConnectorRuleV1({ id })); return;
+    case 'PASSWORD_POLICY': await client.call(what, () => client.api(PasswordPoliciesApi).deletePasswordPolicyV1({ id })); return;
+    case 'IDENTITY_PROFILE': await client.call(what, () => client.api(IdentityProfilesApi).deleteIdentityProfileV1({ identityProfileId: id })); return;
+    case 'GOVERNANCE_GROUP': await client.call(what, () => client.api(GovernanceGroupsApi).deleteWorkgroupV1({ id })); return;
+    case 'SOURCE': await client.call(what, () => client.api(SourcesApi).deleteSourceV1({ id })); return;
+    case 'TRIGGER_SUBSCRIPTION': await client.call(what, () => client.api(TriggersApi).deleteSubscriptionV1({ id })); return;
+    case 'NOTIFICATION_TEMPLATE':
+      await client.call(what, () => client.api(NotificationsApi).deleteNotificationTemplatesInBulkV1({
+        templateBulkDeleteDto: [{ key: o.key, medium: o.medium, locale: o.locale } as any],
+      }));
+      return;
+    case 'LIFECYCLE_STATE': {
+      const profileId = o.identityProfileId ?? o.identityProfile?.id;
+      if (!profileId) throw new Error('the export does not say which identity profile it belongs to');
+      await client.call(what, () => client.api(LifecycleStatesApi).deleteLifecycleStateV1({ identityProfileId: profileId, lifecycleStateId: id }));
+      return;
+    }
+    case 'PASSWORD_INSTRUCTION': await deleteObject(client, keyOf(it), it); return;
+    case 'BRANDING_CONFIG': await callNamed(client, what, 'DELETE', 'branding', { name: String(o.name ?? it.self!.name) }); return;
+    case 'SERVICE_DESK_INTEGRATION': await callNamed(client, what, 'DELETE', 'service_desk', { id }); return;
+    case 'RULE':
+      throw new Error('cloud rules can only be removed by SailPoint (support request)');
+    default:
+      throw new Error(`no delete API for type ${type}`);
+  }
+}
+
+export async function deleteAdded(client: IscClient, keys: string[]): Promise<CleanupResult> {
+  const out: CleanupResult = { deleted: [], failed: [] };
+  if (!keys.length) return out;
+  // A source's own settings (schedules, attribute sync, change detection, classification) have no delete of
+  // their own: they go with their source.
+  const settings = keys.filter((k) => SOURCE_SETTINGS.has(k.split('::')[0]));
+  keys = keys.filter((k) => !SOURCE_SETTINGS.has(k.split('::')[0]));
+  const types = [...new Set([...keys.map((k) => k.split('::')[0]), ...(settings.length ? ['SOURCE'] : [])])];
+  // These are not in Configuration Hub exports, so they are read through their own APIs.
+  const own = types.filter((t) => OWN_READER.has(t));
+  const spTypes = types.filter((t) => !OWN_READER.has(t));
+  const live: ExportDoc = spTypes.length ? await exportConfig(client, spTypes, 'iscdm rollback cleanup') : { objects: [] } as any;
+  const extra = own.length ? await readExtras(client, own) : [];
+  const byKey = new Map([...live.objects, ...extra].map((o) => [keyOf(o), o]));
+  const order = (k: string) => {
+    const i = DELETE_ORDER.indexOf(k.split('::')[0]);
+    return i < 0 ? DELETE_ORDER.length : i;
+  };
+  let waitReason: string | null = null;
+  for (const key of [...keys].sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
+    const it = byKey.get(key);
+    if (!it) {
+      out.deleted.push(key); // already gone
+      continue;
+    }
+    // Once the tenant's allowance for this kind of deletion is used up, later ones of that kind wait too.
+    if (waitReason && key.startsWith('CONNECTOR_RULE::')) {
+      out.failed.push({ key, reason: waitReason });
+      continue;
+    }
+    try {
+      launchersGone = [];
+      await deleteOne(client, it);
+      out.deleted.push(...launchersGone, key);
+    } catch (e) {
+      if (isRateLimitWait(e)) waitReason = `Not deleted yet: ${e.message}`;
+      out.failed.push({ key, reason: (isRateLimitWait(e) ? `Not deleted yet: ${e.message}` : (e as Error).message).slice(0, 300) });
+    }
+  }
+  if (settings.length) {
+    const sourcesLeft = new Set(live.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => String(o.self?.name)));
+    const gone = async (src: string) => out.deleted.includes(`SOURCE::${src}`) || !sourcesLeft.has(src);
+    for (const key of settings) {
+      const src = key.split('::').slice(1).join('::').split(' / ')[0];
+      if (await gone(src)) out.deleted.push(key);
+      else out.failed.push({ key, reason: `A setting of source ${src}, which is still there: it goes when the source is deleted.` });
+    }
+  }
+  return out;
+}
+
+const SOURCE_SETTINGS = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);

@@ -1,0 +1,95 @@
+/**
+ * A small evaluator for the ISC search syntax the engine generates, used by the simulated tenant:
+ * field:"value", field:val*ue (wildcards), AND, OR, NOT, parentheses, and @access(...) over an
+ * identity's access items. Not a full Elasticsearch query-string parser.
+ */
+type Doc = Record<string, any>;
+type Node = (d: Doc) => boolean;
+
+function tokenize(s: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === '(' || c === ')') { out.push(c); i++; continue; }
+    if (s.startsWith('@access(', i)) {
+      let depth = 0;
+      let j = i + 7;
+      for (; j < s.length; j++) {
+        if (s[j] === '"') { j++; while (j < s.length && s[j] !== '"') { if (s[j] === '\\') j++; j++; } continue; }
+        if (s[j] === '(') depth++;
+        else if (s[j] === ')' && --depth === 0) break;
+      }
+      out.push(s.slice(i, j + 1));
+      i = j + 1;
+      continue;
+    }
+    let j = i;
+    let tok = '';
+    while (j < s.length && !/[\s()]/.test(s[j])) {
+      if (s[j] === '"') {
+        let k = j + 1;
+        while (k < s.length && s[k] !== '"') { if (s[k] === '\\') k++; k++; }
+        tok += s.slice(j, k + 1);
+        j = k + 1;
+        continue;
+      }
+      if (s[j] === '\\') { tok += s.slice(j, j + 2); j += 2; continue; }
+      tok += s[j++];
+    }
+    out.push(tok);
+    i = j;
+  }
+  return out;
+}
+
+function get(d: Doc, path: string): unknown {
+  return path.split('.').reduce<any>((o, k) => (o == null ? undefined : o[k]), d);
+}
+
+function term(tok: string): Node {
+  if (tok.startsWith('@access(')) {
+    const inner = compile(tok.slice(8, -1));
+    return (d) => (d.access ?? []).some((a: Doc) => inner(a));
+  }
+  const idx = tok.indexOf(':');
+  if (idx < 0) throw new Error(`can't parse search term ${tok}`);
+  const field = tok.slice(0, idx);
+  let v = tok.slice(idx + 1);
+  if (v.startsWith('"')) {
+    const want = v.slice(1, -1).replace(/\\(.)/g, '$1');
+    return (d) => String(get(d, field) ?? '\u0000') === want;
+  }
+  const re = new RegExp(`^${v.replace(/\\(.)/g, '\u0001$1').split('*').map((p) => p.replace(/\u0001(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  return (d) => re.test(String(get(d, field) ?? '\u0000'));
+}
+
+export function compile(query: string): Node {
+  const toks = tokenize(query);
+  let pos = 0;
+  const peek = () => toks[pos];
+  const or = (): Node => {
+    let left = and();
+    while (peek() === 'OR') { pos++; const r = and(); const l = left; left = (d) => l(d) || r(d); }
+    return left;
+  };
+  const and = (): Node => {
+    let left = not();
+    while (peek() === 'AND') { pos++; const r = not(); const l = left; left = (d) => l(d) && r(d); }
+    return left;
+  };
+  const not = (): Node => {
+    if (peek() === 'NOT') { pos++; const n = not(); return (d) => !n(d); }
+    return atom();
+  };
+  const atom = (): Node => {
+    const t = toks[pos++];
+    if (t === '(') { const n = or(); pos++; return n; }
+    if (t === undefined) throw new Error('unexpected end of query');
+    return term(t);
+  };
+  const n = or();
+  if (pos < toks.length) throw new Error(`unexpected ${toks[pos]} in query`);
+  return n;
+}

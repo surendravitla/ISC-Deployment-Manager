@@ -1,0 +1,1029 @@
+/**
+ * Works out what a deployment does before it is deployed, for whatever object types it contains:
+ *
+ *  1. Dependencies   - every object the deployed objects point to must exist in production or in the
+ *                      deployment; ID-only and ambiguous references are called out (Configuration Hub
+ *                      may only find those at deploy time).
+ *  2. Access impact  - roles and access profiles: who gains or loses them, counted on production's
+ *                      identities with the same search ISC uses, and which test identities are among them.
+ *  3. SoD impact     - who would newly violate a separation-of-duties policy.
+ *  4. Workflows      - trigger and steps in plain words, with risky steps flagged (ISC can't dry-run).
+ *  5. Lifecycle      - what each changed lifecycle state now does, and how many people are in it.
+ *  6. Sources        - connection health before deploy, what changed in plain words, first-aggregation steps.
+ *  8. Coverage       - for each deployed object, which checks ran and what couldn't be checked.
+ *
+ * (7, deleting objects a deployment added during rollback, is in cleanup.ts.)
+ * Everything here only reads from the tenants.
+ */
+import { ManagedClustersApi, SODViolationsApi, SearchApi } from 'sailpoint-api-client';
+import { IscClient } from './client';
+import { FieldChange } from './pipeline';
+import { SourceCheck, Snapshot } from './sanity';
+import { ExportDoc, SpItem, keyOf } from './spconfig';
+
+// ---------------------------------------------------------------- types
+
+export type Level = 'blocker' | 'high' | 'info';
+export interface Finding {
+  level: Level;
+  key: string;
+  message: string;
+}
+
+export interface AccessImpact {
+  key: string;
+  kind: 'ROLE' | 'ACCESS_PROFILE';
+  change: 'new' | 'changed';
+  predictable: boolean;
+  note?: string;
+  /** People who would get it (roles: newly matching the membership rules). */
+  gained?: number;
+  /** People who would lose it. */
+  lost?: number;
+  /** People who hold it today and get its changed contents. */
+  holders?: number;
+  sample: { gained: string[]; lost: string[] };
+  canaries: { gained: string[]; lost: string[]; holders: string[] };
+  accessAdded: string[];
+  accessRemoved: string[];
+  /** The source each added or removed entitlement belongs to, where the export says (key: ENTITLEMENT:name). */
+  sources?: Record<string, string>;
+  rules?: { before: string | null; after: string | null };
+}
+
+export interface SodImpact {
+  policy: string;
+  change: 'new' | 'changed' | 'existing';
+  /** Tenant-wide count of identities that would violate it (only when the policy itself changes). */
+  violatorsAfter?: number;
+  newlyViolating?: number;
+  /** newlyViolating is an estimate from access gains (tenant-wide check of an unchanged policy). */
+  estimated?: boolean;
+  sample: string[];
+  canaries: string[];
+}
+
+/** SailPoint's own SoD prediction for a test identity's predicted new access. */
+export interface SodPrediction {
+  identity: string;
+  policies: string[];
+  /** Access that couldn't be predicted because it doesn't exist in the target yet. */
+  skipped: string[];
+}
+
+export interface AnalysisOptions {
+  /** Count who gains or loses access across the tenant (default on). */
+  counts?: boolean;
+  /** Also estimate new violations of unchanged SoD policies across the tenant. */
+  sodTenant?: boolean;
+  /** Ask SailPoint to predict SoD violations for test identities (default on). */
+  predictSod?: boolean;
+  /** Most searches the plan makes in the target (impact counts, owner and entitlement checks). */
+  maxSearches?: number;
+}
+
+export interface WorkflowSummary {
+  key: string;
+  change: 'new' | 'changed';
+  enabledBefore: boolean | null;
+  enabledAfter: boolean;
+  trigger: string;
+  steps: { name: string; action: string; risky: boolean }[];
+  notes: string[];
+}
+
+export interface LifecycleImpact {
+  key: string;
+  change: 'new' | 'changed';
+  state: string;
+  peopleInState: number | null;
+  does: string[];
+  changes: string[];
+}
+
+export interface SourceReview {
+  key: string;
+  change: 'new' | 'changed';
+  connectionBefore: 'ok' | 'failing' | 'not yet created' | 'unknown';
+  detail: string;
+  areas: string[];
+  notes: string[];
+}
+
+export interface Coverage {
+  key: string;
+  checks: string[];
+  gaps: string[];
+}
+
+export interface Analysis {
+  findings: Finding[];
+  dependencies: { checked: number; missing: number; idOnly: number; ambiguous: number };
+  access: AccessImpact[];
+  sod: SodImpact[];
+  workflows: WorkflowSummary[];
+  lifecycle: LifecycleImpact[];
+  sources: SourceReview[];
+  coverage: Coverage[];
+  /** Access changes on test identities that the plan predicts, so verification doesn't flag them. */
+  expectedAccess: Record<string, string[]>;
+  sodPredictions?: SodPrediction[];
+}
+
+export interface AnalysisInput {
+  bundle: ExportDoc;
+  target: ExportDoc;
+  adds: string[];
+  modifies: Record<string, FieldChange[]>;
+  canaries: Snapshot;
+  sourcesBefore: SourceCheck[];
+  previewedProfiles: string[];
+  options?: AnalysisOptions;
+}
+
+/** Who newly gets which access, as a search query (for tenant-wide SoD estimates). */
+interface Gainer {
+  query: string;
+  adds: string[];
+}
+
+// ---------------------------------------------------------------- search helpers
+
+const q = (v: string): string => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+const wild = (v: string): string => String(v).replace(/([+\-!(){}[\]^"~*?:\\/ ])/g, '\\$1');
+const SAMPLE = Number(process.env.ISCDM_IMPACT_SAMPLE ?? '10');
+/** Names looked up together in one search (each query stays well under SailPoint's length limit). */
+const NAMES_PER_SEARCH = 40;
+
+/** Thrown when a plan has used its searches; the section it stops is reported as not counted. */
+export class OutOfSearches extends Error {
+  constructor() { super('This plan used all the searches it may make.'); this.name = 'OutOfSearches'; }
+}
+
+export class Searcher {
+  lookups = 0;
+  /** Most searches this plan may make (Settings: "Most searches in one plan"). */
+  budget = Infinity;
+  /** What wasn't counted because the searches ran out. */
+  skipped: string[] = [];
+  constructor(private readonly client: IscClient) {}
+
+  left(): number {
+    return this.budget - this.lookups;
+  }
+
+  /**
+   * How many objects carry each name, with one search for many names at a time instead of one per name. Names are
+   * matched whole, ignoring case. A page that comes back full is counted name by name, so nothing is undercounted.
+   */
+  async countNames(names: string[], index: 'identities' | 'entitlements'): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const fields = index === 'identities' ? ['name', 'displayName'] : ['name'];
+    const todo = [...new Set(names.map((n) => n.toLowerCase()))];
+    const original = new Map(names.map((n) => [n.toLowerCase(), n]));
+    for (let i = 0; i < todo.length; i += NAMES_PER_SEARCH) {
+      if (this.left() < 1) break;
+      const part = todo.slice(i, i + NAMES_PER_SEARCH);
+      const query = part.flatMap((n) => fields.map((f) => `${f}:${q(original.get(n)!)}`)).join(' OR ');
+      this.lookups++;
+      const api = this.client.api(SearchApi);
+      const hits = ((await this.client.call('Search', () =>
+        api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 250 }))) ?? []) as any[];
+      if (hits.length >= 250) {
+        for (const n of part) if (this.left() >= 1) out.set(n, await this.count(`${fields[0]}:${q(original.get(n)!)}`, index));
+        continue;
+      }
+      for (const n of part) out.set(n, 0);
+      for (const h of hits) {
+        const seen = new Set(fields.map((f) => String(h?.[f] ?? '').toLowerCase()).filter((v) => out.has(v)));
+        for (const n of seen) out.set(n, (out.get(n) ?? 0) + 1);
+      }
+    }
+    return out;
+  }
+
+  async count(query: string, index = 'identities'): Promise<number> {
+    if (this.left() < 1) throw new OutOfSearches();
+    this.lookups++;
+    const api = this.client.api(SearchApi);
+    const r = await this.client.callResponse('Search count', () =>
+      api.searchCountV1({ search: { indices: [index], query: { query } } as any }));
+    const n = Number((r.headers as any)?.['x-total-count'] ?? (r.headers as any)?.['X-Total-Count']);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  async find(query: string, limit = SAMPLE, index = 'identities'): Promise<{ id: string; name: string }[]> {
+    if (this.left() < 1) throw new OutOfSearches();
+    this.lookups++;
+    const api = this.client.api(SearchApi);
+    const hits = ((await this.client.call('Search', () =>
+      api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit }))) ?? []) as any[];
+    return hits.map((h) => ({ id: String(h.id), name: String(h.displayName ?? h.name ?? h.id) }));
+  }
+}
+
+const accessQuery = (type: string, name: string): string => `@access(type:${type} AND name:${q(name)})`;
+const canaryFilter = (ids: string[]): string => `(${ids.map((id) => `id:${q(id)}`).join(' OR ')})`;
+
+// ---------------------------------------------------------------- helpers
+
+const typeOf = (key: string): string => key.split('::')[0];
+const nameOf = (key: string): string => key.split('::').slice(1).join('::');
+const byKey = (doc: ExportDoc): Map<string, SpItem> => new Map(doc.objects.map((o) => [keyOf(o), o]));
+const refNames = (list: any): string[] => (Array.isArray(list) ? list : []).map((x) => String(x?.name ?? x?.id ?? '')).filter(Boolean).sort();
+const minus = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x));
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+// ---------------------------------------------------------------- 1. dependencies
+
+/** SPConfig object types a reference can point to, checked against the exports. */
+export const EXPORT_REF_TYPES: Record<string, string[]> = {
+  SOURCE: ['SOURCE'], RULE: ['RULE', 'CONNECTOR_RULE'], CONNECTOR_RULE: ['CONNECTOR_RULE', 'RULE'],
+  ACCESS_PROFILE: ['ACCESS_PROFILE'], ROLE: ['ROLE'], IDENTITY_PROFILE: ['IDENTITY_PROFILE'],
+  TRANSFORM: ['TRANSFORM'], GOVERNANCE_GROUP: ['GOVERNANCE_GROUP'], WORKFLOW: ['WORKFLOW'],
+  FORM_DEFINITION: ['FORM_DEFINITION'], LIFECYCLE_STATE: ['LIFECYCLE_STATE'], SOD_POLICY: ['SOD_POLICY'],
+  NOTIFICATION_TEMPLATE: ['NOTIFICATION_TEMPLATE'], PASSWORD_POLICY: ['PASSWORD_POLICY'],
+};
+/** Reference types that live in production data rather than configuration, checked with live lookups. */
+const LIVE_REF_TYPES = new Set(['IDENTITY', 'ENTITLEMENT', 'CLUSTER']);
+
+export interface Ref {
+  from: string;
+  path: string;
+  type: string;
+  name?: string;
+  id?: string;
+}
+
+const BACK_REFS = new Set(['self', 'usedBy', 'usedByList']);
+
+/**
+ * Identities the target's own configuration already points to (owners and the like), by name. SailPoint's
+ * identity search doesn't index every identity that can own objects, so these are checked before searching.
+ */
+export function knownIdentities(objects: SpItem[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (n: any): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!n || typeof n !== 'object') return;
+    if (n.type === 'IDENTITY' && typeof n.id === 'string' && typeof n.name === 'string' && n.name) out.set(n.name, n.id);
+    for (const v of Object.values(n)) walk(v);
+  };
+  for (const o of objects) walk(o.object);
+  return out;
+}
+
+export function collectRefs(key: string, node: any, path: string, out: Ref[]): void {
+  if (Array.isArray(node)) {
+    node.forEach((v, i) => collectRefs(key, v, `${path}[${i}]`, out));
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const t = typeof node.type === 'string' ? node.type : '';
+  // Transforms used by name: {"type": "reference", "attributes": {"id": "<transform name>"}}
+  if (t === 'reference' && typeof node.attributes?.id === 'string') {
+    out.push({ from: key, path, type: 'TRANSFORM', name: node.attributes.id });
+  } else if (path && t && t === t.toUpperCase() && (EXPORT_REF_TYPES[t] || LIVE_REF_TYPES.has(t)) && (node.id || node.name)) {
+    out.push({ from: key, path, type: t, name: node.name ? String(node.name) : undefined, id: node.id ? String(node.id) : undefined });
+  }
+  for (const [k, v] of Object.entries(node)) {
+    // "self" is the object itself; "usedBy" lists the objects that use this one (back-references, not needs).
+    if (BACK_REFS.has(k)) continue;
+    collectRefs(key, v, path ? `${path}.${k}` : k, out);
+  }
+}
+
+/** True when some object in the target refers to this type and name, so it exists there even if not exported. */
+export function usedInTarget(target: ExportDoc, type: string, name: string): boolean {
+  const cache = usedCache.get(target) ?? (() => {
+    const refs: Ref[] = [];
+    for (const it of target.objects) collectRefs(keyOf(it), it.object ?? {}, '', refs);
+    const set = new Set(refs.filter((x) => x.name).map((x) => `${x.type}::${x.name}`));
+    usedCache.set(target, set);
+    return set;
+  })();
+  return cache.has(`${type}::${name}`);
+}
+const usedCache = new WeakMap<ExportDoc, Set<string>>();
+
+async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscClient, findings: Finding[]) {
+  const touched = new Set([...inp.adds, ...Object.keys(inp.modifies)]);
+  const bundleKeys = new Set(inp.bundle.objects.map(keyOf));
+  const targetKeys = new Set(inp.target.objects.map(keyOf));
+  const targetIdentities = knownIdentities(inp.target.objects);
+  const newSources = new Set(inp.adds.filter((k) => typeOf(k) === 'SOURCE').map(nameOf));
+  const refs: Ref[] = [];
+  for (const it of inp.bundle.objects) if (touched.has(keyOf(it))) collectRefs(keyOf(it), it.object ?? {}, '', refs);
+
+  const stats = { checked: 0, missing: 0, idOnly: 0, ambiguous: 0 };
+  // Owners and entitlements are looked up in production together, a few searches for all of them.
+  const wanted = (type: string) => [...new Set(refs.filter((r) => r.type === type && r.name && !(type === 'IDENTITY' && targetIdentities.has(r.name))).map((r) => r.name!))];
+  const people = await s.countNames(wanted('IDENTITY'), 'identities');
+  const ents = await s.countNames(wanted('ENTITLEMENT'), 'entitlements');
+  const seen = new Set<string>();
+  let clusters: Set<string> | null = null;
+  for (const r of refs) {
+    const sig = `${r.from}|${r.type}|${r.name ?? ''}|${r.id ?? ''}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    stats.checked++;
+    if (!r.name) {
+      stats.idOnly++;
+      findings.push({ level: 'high', key: r.from, message: `${r.path} points to a ${r.type} by id only (${r.id}). Ids differ between tenants and Configuration Hub may only notice at deploy time: add the name, or check the draft before deploying.` });
+      continue;
+    }
+    if (EXPORT_REF_TYPES[r.type]) {
+      const ok = EXPORT_REF_TYPES[r.type].some((t) => bundleKeys.has(`${t}::${r.name}`) || targetKeys.has(`${t}::${r.name}`));
+      if (!ok && usedInTarget(inp.target, r.type, r.name)) {
+        // SailPoint leaves some rules out of exports. Objects already in the target use this one, so it is there.
+        findings.push({ level: 'info', key: r.from, message: `${r.type} "${r.name}" isn't in either tenant's export, but objects already in the target use it, so it exists there (SailPoint leaves some rules out of exports).` });
+        continue;
+      }
+      if (!ok) {
+        stats.missing++;
+        findings.push({ level: 'blocker', key: r.from, message: `Needs ${r.type} "${r.name}" (${r.path}), which is neither in production nor in this deployment. Add it to the deployment or create it first.` });
+      }
+      continue;
+    }
+    if (r.type === 'IDENTITY') {
+      if (targetIdentities.has(r.name)) continue;
+      const n = people.get(r.name.toLowerCase());
+      if (n === undefined) { s.skipped.push(`identity "${r.name}"`); continue; }
+      if (n === 0) {
+        stats.missing++;
+        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}" (${r.path}), who doesn't exist in production. Change the owner or create the identity first.` });
+      }
+    } else if (r.type === 'ENTITLEMENT') {
+      const n = ents.get(r.name.toLowerCase());
+      if (n === undefined) { s.skipped.push(`entitlement "${r.name}"`); continue; }
+      const owner = inp.bundle.objects.find((o) => keyOf(o) === r.from)?.object?.source?.name;
+      if (n === 0) {
+        stats.missing++;
+        findings.push({ level: 'blocker', key: r.from, message: newSources.has(String(owner))
+          ? `Needs entitlement "${r.name}" from source "${owner}", which this deployment creates. Entitlements only exist after the source's first aggregation: deploy the source first, aggregate, then deploy this.`
+          : `Needs entitlement "${r.name}" (${r.path}), which doesn't exist in production. Aggregate its source first.` });
+      } else if (n > 1) {
+        stats.ambiguous++;
+        findings.push({ level: 'high', key: r.from, message: `${n} entitlements in production are named "${r.name}". A reference by name can only point to one: the object's source decides when they are on different sources, otherwise check this object before deploying.` });
+      }
+    } else if (r.type === 'CLUSTER') {
+      if (!clusters) {
+        const api = client.api(ManagedClustersApi);
+        const list = ((await client.call('List clusters', () => api.getManagedClustersV1({ limit: 250 }))) ?? []) as any[];
+        clusters = new Set(list.map((c) => String(c.name)));
+      }
+      if (!clusters.has(r.name)) {
+        stats.missing++;
+        findings.push({ level: 'blocker', key: r.from, message: `Needs virtual appliance cluster "${r.name}", which production doesn't have. Point the source at a production cluster.` });
+      }
+    }
+  }
+  return stats;
+}
+
+// ---------------------------------------------------------------- 2. roles and access profiles
+
+/** Role membership rules as an identity search, or null when they can't be expressed as one. */
+export function criteriaToQuery(c: any): string | null {
+  const op = String(c?.operation ?? '').toUpperCase();
+  if (op === 'AND' || op === 'OR') {
+    const parts = (c.children ?? []).map(criteriaToQuery);
+    if (!parts.length || parts.some((p: string | null) => p === null)) return null;
+    return parts.length === 1 ? parts[0] : `(${parts.join(` ${op} `)})`;
+  }
+  const key = c?.key ?? {};
+  if (String(key.type ?? '').toUpperCase() !== 'IDENTITY') return null;
+  const prop = String(key.property ?? '').replace(/^attribute\./, '');
+  if (!prop || c.stringValue === undefined || c.stringValue === null) return null;
+  const field = `attributes.${prop}`;
+  const v = String(c.stringValue);
+  switch (op) {
+    case 'EQUALS': return `${field}:${q(v)}`;
+    case 'NOT_EQUALS': return `(NOT ${field}:${q(v)})`;
+    case 'CONTAINS': return `${field}:*${wild(v)}*`;
+    case 'STARTS_WITH': return `${field}:${wild(v)}*`;
+    case 'ENDS_WITH': return `${field}:*${wild(v)}`;
+    default: return null;
+  }
+}
+
+interface Membership {
+  query: string | null; // null = nobody gets it automatically
+  complex: boolean;
+  label: string;
+}
+
+function membershipOf(role: any): Membership {
+  if (!role) return { query: null, complex: false, label: 'not in production' };
+  if (role.enabled === false) return { query: null, complex: false, label: 'role disabled' };
+  const m = role.membership;
+  const type = String(m?.type ?? '').toUpperCase();
+  if (!m || !type) return { query: null, complex: false, label: 'assigned by request only' };
+  if (type === 'IDENTITY_LIST') {
+    const names = (m.identities ?? []).map((i: any) => i?.name).filter(Boolean);
+    return names.length
+      ? { query: `(${names.map((n: string) => `name:${q(n)}`).join(' OR ')})`, complex: false, label: `${plural(names.length, 'named identity', 'named identities')}` }
+      : { query: null, complex: false, label: 'empty identity list' };
+  }
+  if (type === 'STANDARD') {
+    const query = criteriaToQuery(m.criteria);
+    return query ? { query, complex: false, label: query } : { query: null, complex: true, label: 'rules on accounts or entitlements, or nested beyond what search can express' };
+  }
+  return { query: null, complex: true, label: `${type.toLowerCase()} membership` };
+}
+
+function entitlementsOfAccessProfiles(names: string[], bundle: Map<string, SpItem>, target: Map<string, SpItem>, sources?: Record<string, string>): string[] {
+  const out = new Set<string>();
+  for (const n of names) {
+    const ap = bundle.get(`ACCESS_PROFILE::${n}`) ?? target.get(`ACCESS_PROFILE::${n}`);
+    const src = sourceName(ap?.object);
+    for (const e of refNames(ap?.object?.entitlements)) {
+      out.add(e);
+      if (src && sources) sources[`ENTITLEMENT:${e}`] ??= src;
+    }
+  }
+  return [...out].sort();
+}
+
+/** An access profile's source, by name, as the export gives it. */
+const sourceName = (o: any): string | undefined => (typeof o?.source?.name === 'string' && o.source.name ? o.source.name : undefined);
+
+function predict(exp: Record<string, Set<string>>, id: string, what: string[]): void {
+  if (!what.length) return;
+  const set = (exp[id] ??= new Set());
+  for (const w of what) set.add(w);
+}
+
+async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Set<string>>, gainers: Gainer[]): Promise<AccessImpact[]> {
+  const out: AccessImpact[] = [];
+  const countsOn = inp.options?.counts !== false;
+  const bundle = byKey(inp.bundle);
+  const target = byKey(inp.target);
+  const canaryIds = Object.keys(inp.canaries).filter((id) => !inp.canaries[id].missing);
+  const holds = (id: string, type: string, name: string): boolean => (inp.canaries[id]?.access ?? []).includes(`${type}:${name}`);
+  // Changed roles and access profiles first: they are the ones people already hold, so searches go to them first.
+  const touched = [...inp.adds, ...Object.keys(inp.modifies)].filter((k) => ['ROLE', 'ACCESS_PROFILE'].includes(typeOf(k)))
+    .sort((a, b) => Number(inp.adds.includes(a)) - Number(inp.adds.includes(b)) || a.localeCompare(b));
+  // A row takes up to 6 searches; past the plan's limit the rest are listed as not counted.
+  const PER_ROW = 6 + (canaryIds.length ? 2 : 0);
+
+  for (const key of touched) {
+    const counts = countsOn && s.left() >= PER_ROW;
+    const outOfSearches = countsOn && !counts && !!target.get(key);
+    if (outOfSearches) s.skipped.push(key);
+    const kind = typeOf(key) as 'ROLE' | 'ACCESS_PROFILE';
+    const name = nameOf(key);
+    const after = bundle.get(key)?.object ?? {};
+    const before = target.get(key)?.object;
+    const change = before ? 'changed' : 'new';
+    const row: AccessImpact = { key, kind, change, predictable: true, sample: { gained: [], lost: [] }, canaries: { gained: [], lost: [], holders: [] }, accessAdded: [], accessRemoved: [] };
+
+    if (kind === 'ACCESS_PROFILE') {
+      const ea = refNames(after.entitlements);
+      const eb = refNames(before?.entitlements);
+      row.accessAdded = minus(ea, eb).map((e) => `ENTITLEMENT:${e}`);
+      row.accessRemoved = minus(eb, ea).map((e) => `ENTITLEMENT:${e}`);
+      const sources: Record<string, string> = {};
+      for (const k of row.accessAdded) { const src = sourceName(after); if (src) sources[k] = src; }
+      for (const k of row.accessRemoved) { const src = sourceName(before); if (src) sources[k] = src; }
+      if (Object.keys(sources).length) row.sources = sources;
+      if (before && (row.accessAdded.length || row.accessRemoved.length)) {
+        const held = accessQuery('ACCESS_PROFILE', name);
+        if (row.accessAdded.length) gainers.push({ query: held, adds: row.accessAdded });
+        if (counts) {
+          row.holders = await s.count(held);
+          row.sample.gained = (await s.find(held)).map((x) => x.name);
+        }
+        for (const id of canaryIds.filter((i) => holds(i, 'ACCESS_PROFILE', name))) {
+          row.canaries.holders.push(inp.canaries[id].name ?? id);
+          predict(exp, id, [...row.accessAdded.map((a) => `gained:${a}`), ...row.accessRemoved.map((a) => `lost:${a}`)]);
+        }
+      } else if (!before) {
+        // Nobody can hold an access profile that doesn't exist yet.
+        row.gained = row.lost = row.holders = 0;
+        row.note = 'New access profile: nobody has it until it is requested or added to a role.';
+      } else {
+        row.note = 'Entitlements unchanged: holders keep the same access.';
+      }
+      if (outOfSearches && !row.note) row.note = `Not counted: this plan reached its limit of ${s.budget} searches (Settings › Limits and links). Test identities are still compared after deploy.`;
+      out.push(row);
+      continue;
+    }
+
+    // Roles: contents and membership.
+    const apA = refNames(after.accessProfiles);
+    const apB = refNames(before?.accessProfiles);
+    const enA = refNames(after.entitlements);
+    const enB = refNames(before?.entitlements);
+    const roleSources: Record<string, string> = {};
+    const contentsAfter = [...apA.map((a) => `ACCESS_PROFILE:${a}`), ...entitlementsOfAccessProfiles(apA, bundle, target, roleSources).map((e) => `ENTITLEMENT:${e}`), ...enA.map((e) => `ENTITLEMENT:${e}`)];
+    const contentsBefore = [...apB.map((a) => `ACCESS_PROFILE:${a}`), ...entitlementsOfAccessProfiles(apB, bundle, target, roleSources).map((e) => `ENTITLEMENT:${e}`), ...enB.map((e) => `ENTITLEMENT:${e}`)];
+    row.accessAdded = minus([...new Set(contentsAfter)], contentsBefore);
+    row.accessRemoved = minus([...new Set(contentsBefore)], contentsAfter);
+    const shown = Object.fromEntries(Object.entries(roleSources).filter(([k]) => row.accessAdded.includes(k) || row.accessRemoved.includes(k)));
+    if (Object.keys(shown).length) row.sources = shown;
+
+    const mA = membershipOf(after);
+    const mB = before ? membershipOf(before) : { query: null, complex: false, label: 'not in production' };
+    row.rules = { before: before ? mB.label : null, after: mA.label };
+    if (mA.complex || mB.complex) {
+      row.predictable = false;
+      row.note = `Membership can't be predicted (${(mA.complex ? mA : mB).label}). Test identities are compared after deploy instead.`;
+    } else {
+      const gainedQ = mA.query ? (mB.query ? `(${mA.query} AND NOT ${mB.query})` : mA.query) : null;
+      const lostQ = mB.query ? (mA.query ? `(${mB.query} AND NOT ${mA.query})` : mB.query) : null;
+      const same = mA.query === mB.query;
+      if (!same && gainedQ) gainers.push({ query: gainedQ, adds: [`ROLE:${name}`, ...contentsAfter] });
+      if (!same && gainedQ && counts) {
+        row.gained = await s.count(gainedQ);
+        row.sample.gained = (await s.find(gainedQ)).map((x) => x.name);
+        if (canaryIds.length) for (const h of await s.find(`${gainedQ} AND ${canaryFilter(canaryIds)}`, 250)) row.canaries.gained.push(h.id);
+      }
+      if (!same && lostQ && !counts && canaryIds.length && s.left() >= 2) {
+        for (const h of await s.find(`${lostQ} AND ${canaryFilter(canaryIds)}`, 250)) row.canaries.lost.push(h.id);
+      }
+      if (!same && gainedQ && !counts && canaryIds.length && s.left() >= 2) {
+        for (const h of await s.find(`${gainedQ} AND ${canaryFilter(canaryIds)}`, 250)) row.canaries.gained.push(h.id);
+      }
+      if (!same && lostQ && counts) {
+        row.lost = await s.count(lostQ);
+        row.sample.lost = (await s.find(lostQ)).map((x) => x.name);
+        if (canaryIds.length) for (const h of await s.find(`${lostQ} AND ${canaryFilter(canaryIds)}`, 250)) row.canaries.lost.push(h.id);
+      }
+      if (same && mA.query) row.gained = row.lost = 0;
+      if (!mA.query && !mB.query && !before) {
+        row.gained = row.lost = 0;
+        row.note = `Nobody gets this role automatically (${mA.label}).`;
+      }
+    }
+    if (!before) row.holders = 0;
+    if (before && (row.accessAdded.length || row.accessRemoved.length)) {
+      const held = accessQuery('ROLE', name);
+      if (row.accessAdded.length) gainers.push({ query: mA.query && mA.query !== mB.query ? `(${held} OR ${mA.query})` : held, adds: row.accessAdded });
+      if (counts) row.holders = await s.count(held);
+    }
+    if (outOfSearches && row.predictable) row.note = row.note ?? `Not counted: this plan reached its limit of ${s.budget} searches (Settings › Limits and links). Test identities are still compared after deploy.`;
+    if (!counts && row.predictable) row.note = row.note ?? 'Counting who gains or loses access was switched off for this deployment.';
+    for (const id of row.canaries.gained) predict(exp, id, [`gained:ROLE:${name}`, ...contentsAfter.map((a) => `gained:${a}`)]);
+    for (const id of row.canaries.lost) predict(exp, id, [`lost:ROLE:${name}`, ...contentsBefore.map((a) => `lost:${a}`)]);
+    for (const id of canaryIds.filter((i) => holds(i, 'ROLE', name) && !row.canaries.lost.includes(i))) {
+      row.canaries.holders.push(inp.canaries[id].name ?? id);
+      if (row.accessAdded.length || row.accessRemoved.length) {
+        predict(exp, id, [...row.accessAdded.map((a) => `gained:${a}`), ...row.accessRemoved.map((a) => `lost:${a}`)]);
+      }
+    }
+    row.canaries.gained = row.canaries.gained.map((id) => inp.canaries[id]?.name ?? id);
+    row.canaries.lost = row.canaries.lost.map((id) => inp.canaries[id]?.name ?? id);
+    out.push(row);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- 3. SoD
+
+function sodSides(policy: any): { left: string[]; right: string[] } {
+  const c = policy?.conflictingAccessCriteria ?? {};
+  return { left: refNames(c.leftCriteria?.criteriaList), right: refNames(c.rightCriteria?.criteriaList) };
+}
+
+function violates(access: Set<string>, sides: { left: string[]; right: string[] }): boolean {
+  const has = (n: string) => access.has(`ENTITLEMENT:${n}`) || access.has(`ACCESS_PROFILE:${n}`) || access.has(`ROLE:${n}`);
+  return sides.left.length > 0 && sides.right.length > 0 && sides.left.some(has) && sides.right.some(has);
+}
+
+async function sodImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Set<string>>, gainers: Gainer[]): Promise<SodImpact[]> {
+  const bundle = byKey(inp.bundle);
+  const target = byKey(inp.target);
+  const touched = new Set([...inp.adds, ...Object.keys(inp.modifies)]);
+  const policies = new Map<string, { after: any; before: any; change: SodImpact['change'] }>();
+  for (const [k, it] of target) if (typeOf(k) === 'SOD_POLICY') policies.set(nameOf(k), { after: it.object, before: it.object, change: 'existing' });
+  for (const k of touched) {
+    if (typeOf(k) !== 'SOD_POLICY') continue;
+    policies.set(nameOf(k), { after: bundle.get(k)?.object, before: target.get(k)?.object ?? null, change: target.has(k) ? 'changed' : 'new' });
+  }
+  const out: SodImpact[] = [];
+  for (const [name, p] of policies) {
+    const sides = sodSides(p.after);
+    const row: SodImpact = { policy: name, change: p.change, sample: [], canaries: [] };
+    // Test identities: their access after this deployment, as predicted above.
+    for (const [id, snap] of Object.entries(inp.canaries)) {
+      if (snap.missing) continue;
+      const now = new Set(snap.access ?? []);
+      const next = new Set(now);
+      for (const e of exp[id] ?? []) {
+        const [dir, ...rest] = e.split(':');
+        const item = rest.join(':');
+        if (dir === 'gained') next.add(item);
+        else next.delete(item);
+      }
+      const was = p.before ? violates(now, sodSides(p.before)) : false;
+      if (violates(next, sides) && !was) row.canaries.push(snap.name ?? id);
+    }
+    // The policy itself changed: who in production it would flag.
+    if (p.change !== 'existing' && sides.left.length && sides.right.length) {
+      const side = (names: string[]) => `(${names.map((n) => `@access(name:${q(n)})`).join(' OR ')})`;
+      const afterQ = `${side(sides.left)} AND ${side(sides.right)}`;
+      row.violatorsAfter = await s.count(afterQ);
+      const b = p.before ? sodSides(p.before) : null;
+      const newQ = b && b.left.length && b.right.length ? `(${afterQ}) AND NOT (${side(b.left)} AND ${side(b.right)})` : afterQ;
+      row.newlyViolating = newQ === afterQ ? row.violatorsAfter : await s.count(newQ);
+      row.sample = (await s.find(newQ)).map((x) => x.name);
+    } else if (p.change === 'existing' && inp.options?.sodTenant && sides.left.length && sides.right.length && gainers.length) {
+      // Unchanged policy: people who gain one side and already hold the other.
+      const side = (names: string[]) => `(${names.map((n) => `@access(name:${q(n)})`).join(' OR ')})`;
+      const onSide = (adds: string[], names: string[]) => adds.some((a) => names.includes(a.split(':').slice(1).join(':')));
+      const parts: string[] = [];
+      for (const g of gainers) {
+        if (onSide(g.adds, sides.left)) parts.push(`(${g.query} AND ${side(sides.right)})`);
+        if (onSide(g.adds, sides.right)) parts.push(`(${g.query} AND ${side(sides.left)})`);
+      }
+      if (parts.length) {
+        const all = parts.join(' OR ');
+        row.newlyViolating = await s.count(all);
+        row.estimated = true;
+        if (row.newlyViolating) row.sample = (await s.find(all)).map((x) => x.name);
+      }
+    }
+    if (row.canaries.length || p.change !== 'existing' || row.newlyViolating) out.push(row);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- 4. workflows
+
+const EVENTS: [RegExp, string][] = [
+  [/identity-created/, 'a new identity is created (joiner)'],
+  [/identity-attributes-changed/, "an identity's attributes change (mover, leaver)"],
+  [/identity-deleted/, 'an identity is deleted'],
+  [/account-aggregation-completed|aggregation/, 'an account aggregation finishes'],
+  [/access-request/, 'an access request is submitted or decided'],
+  [/certification/, 'a certification campaign event happens'],
+  [/provisioning/, 'provisioning completes'],
+  [/source/, 'a source changes'],
+];
+
+function describeTrigger(t: any): string {
+  const type = String(t?.type ?? '').toUpperCase();
+  const a = t?.attributes ?? {};
+  if (type === 'SCHEDULED') return `On a schedule${a.cronString ? ` (${a.cronString})` : a.frequency ? ` (${a.frequency})` : ''}`;
+  if (type === 'EXTERNAL') return 'When an external system calls it (API trigger)';
+  if (type === 'REQUEST_RESPONSE' || type === 'FORM') return 'When a person submits a form or request';
+  const id = String(a.id ?? '');
+  const what = EVENTS.find(([re]) => re.test(id))?.[1] ?? (id || 'an event');
+  const filter = a['filter.$'] ?? a.filter;
+  return `When ${what}${filter ? `, if ${filter}` : ''}`;
+}
+
+const RISKY: [RegExp, string][] = [
+  [/delete/i, 'deletes'], [/disable/i, 'disables accounts'], [/remove|revoke/i, 'removes access'],
+  [/access|provision|entitlement|role/i, 'changes access'], [/http|webhook|rest/i, 'calls an external system'],
+  [/password/i, 'changes passwords'],
+];
+const SAFE: [RegExp, string][] = [[/email|mail|notif/i, 'sends email'], [/form/i, 'shows a form'], [/campaign|certif/i, 'starts a certification'], [/compare|condition|choice|wait|end|success|failure|define|variable|loop/i, 'logic']];
+
+function describeStep(name: string, step: any): { name: string; action: string; risky: boolean } {
+  const id = String(step?.actionId ?? step?.type ?? '');
+  const label = String(step?.displayName ?? name);
+  const risky = RISKY.find(([re]) => re.test(id) || re.test(label));
+  const safe = SAFE.find(([re]) => re.test(id) || re.test(label));
+  return { name: label, action: risky?.[1] ?? safe?.[1] ?? (id || 'step'), risky: !!risky && !(safe && safe[1] === 'logic') };
+}
+
+function workflowSummaries(inp: AnalysisInput, findings: Finding[]): WorkflowSummary[] {
+  const bundle = byKey(inp.bundle);
+  const target = byKey(inp.target);
+  const out: WorkflowSummary[] = [];
+  for (const key of [...inp.adds, ...Object.keys(inp.modifies)].filter((k) => typeOf(k) === 'WORKFLOW').sort()) {
+    const w = bundle.get(key)?.object ?? {};
+    const old = target.get(key)?.object;
+    const steps = Object.entries(w.definition?.steps ?? {}).map(([n, st]) => describeStep(n, st));
+    const row: WorkflowSummary = {
+      key, change: old ? 'changed' : 'new', enabledBefore: old ? old.enabled !== false : null, enabledAfter: w.enabled !== false,
+      trigger: describeTrigger(w.trigger), steps,
+      notes: ['ISC has no dry run for workflows: this describes what it will do; it is not run.'],
+    };
+    const risky = steps.filter((x) => x.risky);
+    if (row.enabledAfter && (row.enabledBefore === null || row.enabledBefore === false)) {
+      findings.push({ level: 'high', key, message: `This workflow will be switched on by the deploy and run from then on: ${row.trigger.toLowerCase()}.` });
+    }
+    if (risky.length && row.enabledAfter) {
+      findings.push({ level: 'high', key, message: `Workflow steps that change production: ${risky.map((x) => `${x.name} (${x.action})`).join(', ')}.` });
+    }
+    if (old && JSON.stringify(old.trigger ?? null) !== JSON.stringify(w.trigger ?? null)) row.notes.push(`Trigger changed from: ${describeTrigger(old.trigger)}`);
+    out.push(row);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- 5. lifecycle states
+
+function sourceNames(ids: unknown, inp: AnalysisInput): string[] {
+  const names = new Map<string, string>();
+  for (const doc of [inp.bundle, inp.target]) for (const o of doc.objects) if (o.self?.type === 'SOURCE' && o.self.id) names.set(String(o.self.id), String(o.self.name));
+  return (Array.isArray(ids) ? ids : []).map((i: any) => names.get(String(i?.id ?? i)) ?? String(i?.name ?? i));
+}
+
+function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
+  if (!s) return [];
+  const out: string[] = [];
+  if (s.enabled === false) out.push('State is switched off');
+  for (const a of s.accountActions ?? []) {
+    const act = String(a.action ?? '').toLowerCase();
+    const where = a.allSources ? 'all sources' : sourceNames(a.sourceIds, inp).join(', ') || 'no sources';
+    out.push(`${act.charAt(0).toUpperCase()}${act.slice(1)} accounts on ${where}${a.excludeSourceIds?.length ? ` (except ${sourceNames(a.excludeSourceIds, inp).join(', ')})` : ''}`);
+  }
+  const aps = refNames(s.accessProfileIds ?? s.accessProfiles);
+  if (aps.length) out.push(`Give access profiles: ${aps.join(', ')}`);
+  if (s.accessActionConfiguration?.removeAllAccessEnabled) out.push('Remove all access');
+  const mail = s.emailNotificationOption ?? {};
+  if (mail.notifyManagers) out.push("Email the person's manager");
+  if (mail.notifyAllAdmins) out.push('Email all admins');
+  if (mail.notifySpecificUsers && (mail.emailAddressList ?? []).length) out.push(`Email ${mail.emailAddressList.join(', ')}`);
+  if (s.identityState) out.push(`Identity state: ${s.identityState}`);
+  return out;
+}
+
+async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Finding[]): Promise<LifecycleImpact[]> {
+  const bundle = byKey(inp.bundle);
+  const target = byKey(inp.target);
+  const out: LifecycleImpact[] = [];
+  for (const key of [...inp.adds, ...Object.keys(inp.modifies)].filter((k) => typeOf(k) === 'LIFECYCLE_STATE').sort()) {
+    const st = bundle.get(key)?.object ?? {};
+    const old = target.get(key)?.object;
+    const tech = String(st.technicalName ?? st.name ?? nameOf(key));
+    const does = lifecycleDoes(st, inp);
+    const before = lifecycleDoes(old, inp);
+    const row: LifecycleImpact = {
+      key, change: old ? 'changed' : 'new', state: tech, peopleInState: null, does,
+      changes: old ? [...minus(does, before).map((d) => `Now: ${d}`), ...minus(before, does).map((d) => `No longer: ${d}`)] : does.map((d) => `New: ${d}`),
+    };
+    row.peopleInState = await s.count(`attributes.cloudLifecycleState:${q(tech)}`);
+    const destructive = minus(does, before).filter((d) => /^(Delete|Disable) accounts|Remove all access/.test(d));
+    if (destructive.length) {
+      findings.push({ level: 'high', key, message: `Lifecycle state "${tech}" will now ${destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}. It applies to people who move into this state from now on (${row.peopleInState} are in it today and aren't re-processed by the change itself).` });
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- 6. sources
+
+const SOURCE_AREAS: [RegExp, string][] = [
+  [/^connectorAttributes\.(.*(password|secret|token|key|credential).*)/i, 'Connection credentials'],
+  [/^connectorAttributes/, 'Connection settings'], [/^accountCorrelation|correlation/i, 'Account correlation'],
+  [/^managerCorrelation/, 'Manager correlation'], [/^schemas|schema/i, 'Account schema'],
+  [/^provisioningPolicies|provisioning/i, 'Provisioning policies (create, update)'], [/^cluster/, 'Virtual appliance cluster'],
+  [/rule/i, 'Rules'], [/^owner|^management/, 'Owner or management workgroup'], [/^features/, 'Connector features'],
+  [/^passwordPolicies/, 'Password policies'], [/^deleteThreshold/, 'Delete threshold'],
+];
+
+function sourceReviews(inp: AnalysisInput, findings: Finding[]): SourceReview[] {
+  const out: SourceReview[] = [];
+  const bundle = byKey(inp.bundle);
+  for (const key of [...inp.adds, ...Object.keys(inp.modifies)].filter((k) => typeOf(k) === 'SOURCE').sort()) {
+    const name = nameOf(key);
+    const isNew = inp.adds.includes(key);
+    const health = inp.sourcesBefore.find((x) => x.name === name);
+    const row: SourceReview = {
+      key, change: isNew ? 'new' : 'changed',
+      connectionBefore: isNew ? 'not yet created' : health ? (health.ok ? 'ok' : 'failing') : 'unknown',
+      detail: health?.detail ?? '', areas: [], notes: [],
+    };
+    const areas = new Set<string>();
+    for (const c of inp.modifies[key] ?? []) areas.add(SOURCE_AREAS.find(([re]) => re.test(c.path))?.[1] ?? c.path.split(/[.[]/)[0]);
+    row.areas = [...areas].sort();
+    const attrs = bundle.get(key)?.object?.connectorAttributes ?? {};
+    if (Object.keys(attrs).some((k) => /password|secret|token|privatekey|credential/i.test(k)) || String(attrs.encrypted ?? '').trim() || areas.has('Connection credentials')) {
+      row.notes.push("Passwords and other secrets aren't deployed. Enter them in production after the deploy, before testing the connection.");
+    }
+    if (row.connectionBefore === 'failing') {
+      findings.push({ level: 'high', key, message: `Source "${name}" already fails its connection test in production (${row.detail || 'no detail'}). Fix that first, or verification can't tell whether this change broke it.` });
+    }
+    if (isNew) {
+      row.notes.push('After the deploy: enter credentials, test the connection, run an account aggregation, then check uncorrelated accounts before anyone relies on it.');
+      row.notes.push('Accounts and entitlements from this source only exist after that first aggregation.');
+    } else if (areas.has('Account correlation') || areas.has('Account schema')) {
+      row.notes.push('Correlation or schema changes take effect on the next account aggregation: run one in the change window and check uncorrelated accounts.');
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- 8. coverage
+
+function coverage(inp: AnalysisInput, a: Omit<Analysis, 'coverage' | 'expectedAccess'>): Coverage[] {
+  const out: Coverage[] = [];
+  const hasCanaries = Object.values(inp.canaries).some((c) => !c.missing);
+  for (const key of [...inp.adds, ...Object.keys(inp.modifies)].sort()) {
+    const t = typeOf(key);
+    const checks = [inp.adds.includes(key) ? 'New object listed' : 'Field-by-field changes', 'Dependencies'];
+    const gaps: string[] = [];
+    if (t === 'IDENTITY_PROFILE') {
+      if (inp.previewedProfiles.includes(nameOf(key))) checks.push('Attribute preview on test identities');
+      else gaps.push('No test identities in this profile, so attributes were not previewed');
+    }
+    if (t === 'TRANSFORM') gaps.push('Previewed only through an identity profile in this deployment that uses it');
+    if (t === 'ROLE' || t === 'ACCESS_PROFILE') {
+      const r = a.access.find((x) => x.key === key);
+      if (r?.predictable) checks.push('Who gains or loses access');
+      else gaps.push(r?.note ?? 'Access impact not predicted');
+    }
+    if (t === 'SOD_POLICY') checks.push('Who would violate it');
+    if (t === 'ROLE' || t === 'ACCESS_PROFILE') checks.push('SoD on test identities');
+    if (t === 'WORKFLOW') {
+      checks.push('Trigger and steps summary');
+      gaps.push('ISC has no workflow dry run');
+    }
+    if (t === 'LIFECYCLE_STATE') {
+      checks.push('What the state does, people in it');
+      gaps.push('Effects happen when people next move into the state');
+    }
+    if (t === 'SOURCE') {
+      const r = a.sources.find((x) => x.key === key);
+      if (r?.change === 'changed') checks.push('Connection tested before and after deploy');
+      else gaps.push('New source: connection, accounts and correlation can only be checked after the deploy');
+    }
+    if (t === 'RULE' || t === 'CONNECTOR_RULE') gaps.push('Rule code is not run; SailPoint rule review covers cloud rules');
+    if (['FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'GOVERNANCE_GROUP', 'TRIGGER_SUBSCRIPTION', 'IDENTITY_OBJECT_CONFIG'].includes(t)) gaps.push('Content reviewed as field changes only');
+    if (hasCanaries) checks.push('Test identities compared after deploy');
+    else gaps.push('No test identities chosen, so nothing is compared after deploy');
+    out.push({ key, checks, gaps });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- entry point
+
+export async function analyze(client: IscClient, inp: AnalysisInput): Promise<Analysis> {
+  const s = new Searcher(client);
+  s.budget = inp.options?.maxSearches ?? Infinity;
+  const findings: Finding[] = [];
+  const exp: Record<string, Set<string>> = {};
+  // A section that runs out of searches part-way keeps what it found and says what it couldn't count.
+  const within = async <T>(what: string, empty: T, f: () => Promise<T>): Promise<T> => {
+    try { return await f(); } catch (e) {
+      if (!(e instanceof OutOfSearches)) throw e;
+      s.skipped.push(what);
+      return empty;
+    }
+  };
+  const dependencies = await checkDependencies(inp, s, client, findings);
+  const gainers: Gainer[] = [];
+  const access = await within('who gains or loses access', [] as AccessImpact[], () => accessImpact(inp, s, exp, gainers));
+  const sod = await within('SoD policies', [] as SodImpact[], () => sodImpact(inp, s, exp, gainers));
+  const sodPredictions = inp.options?.predictSod === false ? [] : await within('SoD predictions', [] as SodPrediction[], () => predictSod(client, inp, s, exp));
+  for (const pr of sodPredictions) {
+    if (pr.policies.length) findings.push({ level: 'high', key: `IDENTITY::${pr.identity}`, message: `SailPoint predicts ${pr.identity} would violate: ${pr.policies.join(', ')}.` });
+  }
+  for (const r of sod) {
+    if (r.canaries.length) findings.push({ level: 'high', key: `SOD_POLICY::${r.policy}`, message: `Test identities who would newly violate this SoD policy: ${r.canaries.join(', ')}.` });
+    if ((r.newlyViolating ?? 0) > 0) findings.push({ level: 'high', key: `SOD_POLICY::${r.policy}`, message: `${r.estimated ? 'About ' : ''}${plural(r.newlyViolating!, 'person', 'people')} in the target would newly violate this policy.` });
+  }
+  const workflows = workflowSummaries(inp, findings);
+  const lifecycle = await within('people in lifecycle states', [] as LifecycleImpact[], () => lifecycleImpact(inp, s, findings));
+  if (s.skipped.length) {
+    findings.push({ level: 'info', key: '', message: `This plan reached its limit of ${s.budget} searches in ${client.tenantName} (Settings › Limits and links), so some impact wasn't counted: `
+      + `${s.skipped.slice(0, 8).join(', ')}${s.skipped.length > 8 ? `, and ${s.skipped.length - 8} more` : ''}. Test identities are still compared after deploy.` });
+  }
+  const sources = sourceReviews(inp, findings);
+  for (const r of access) {
+    if (!r.predictable) findings.push({ level: 'info', key: r.key, message: r.note ?? 'Access impact not predicted.' });
+    const n = (r.gained ?? 0) + (r.lost ?? 0);
+    if (n >= 100) findings.push({ level: 'high', key: r.key, message: `Changes who has this ${r.kind === 'ROLE' ? 'role' : 'access profile'} for ${n} people (${r.gained ?? 0} gain, ${r.lost ?? 0} lose).` });
+  }
+  const partial = { findings, dependencies, access, sod, workflows, lifecycle, sources };
+  return named({
+    ...partial,
+    coverage: coverage(inp, partial),
+    expectedAccess: Object.fromEntries(Object.entries(exp).map(([id, v]) => [id, [...v].sort()])),
+    sodPredictions,
+  }, client.tenantName);
+}
+
+/** Messages are written about "production"; say which tenant the plan actually targets (QA, prod, ...). */
+function named(a: Analysis, tenant: string): Analysis {
+  if (!tenant) return a;
+  const fix = (t: string) => t
+    .replace(/\bproduction's\b/g, `${tenant}'s`)
+    .replace(/\bwhich production doesn't have\b/g, `which ${tenant} doesn't have`)
+    .replace(/\ba production cluster\b/g, `a cluster in ${tenant}`)
+    .replace(/\bthat change production\b/g, `that change ${tenant}`)
+    .replace(/\bin production\b/g, `in ${tenant}`);
+  const walk = (v: any): any => (typeof v === 'string' ? fix(v) : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'key' || k === 'query' ? x : walk(x)])) : v);
+  return walk(a);
+}
+
+/** Asks SailPoint which SoD policies each test identity would violate with its predicted new access. */
+async function predictSod(client: IscClient, inp: AnalysisInput, s: Searcher, exp: Record<string, Set<string>>): Promise<SodPrediction[]> {
+  const target = byKey(inp.target);
+  const ids = new Map<string, string | null>();
+  const resolve = async (item: string): Promise<string | null> => {
+    if (ids.has(item)) return ids.get(item)!;
+    const [type, ...rest] = item.split(':');
+    const name = rest.join(':');
+    let id: string | null = null;
+    if (type === 'ROLE' || type === 'ACCESS_PROFILE') {
+      const it = target.get(`${type}::${name}`);
+      id = (it?.self?.id ?? it?.object?.id ?? null) as string | null;
+    } else if (type === 'ENTITLEMENT') {
+      id = (await s.find(`name:${q(name)}`, 1, 'entitlements'))[0]?.id ?? null;
+    }
+    ids.set(item, id);
+    return id;
+  };
+  const api = client.api(SODViolationsApi);
+  const out: SodPrediction[] = [];
+  for (const [id, set] of Object.entries(exp)) {
+    const gains = [...set].filter((e) => e.startsWith('gained:')).map((e) => e.slice(7)).filter((e) => !e.startsWith('ROLE:'));
+    if (!gains.length || inp.canaries[id]?.missing) continue;
+    const refs: { type: string; id: string }[] = [];
+    const skipped: string[] = [];
+    for (const g of gains) {
+      const rid = await resolve(g);
+      if (rid) refs.push({ type: g.split(':')[0], id: rid });
+      else skipped.push(g);
+    }
+    if (!refs.length) {
+      out.push({ identity: inp.canaries[id]?.name ?? id, policies: [], skipped });
+      continue;
+    }
+    try {
+      const r: any = await client.call('SoD prediction', () =>
+        api.startPredictSodViolationsV1({ identityWithNewAccess: { identityId: id, accessRefs: refs as any } }));
+      const policies = [...new Set(((r?.violationContexts ?? []) as any[]).map((c) => String(c?.policy?.name ?? c?.policy?.id ?? '')).filter(Boolean))].sort();
+      out.push({ identity: inp.canaries[id]?.name ?? id, policies, skipped });
+    } catch (e) {
+      out.push({ identity: inp.canaries[id]?.name ?? id, policies: [], skipped: [...skipped, `prediction failed: ${(e as Error).message.slice(0, 120)}`] });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- automatic test identities
+
+export interface PickedIdentity {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+/** Picks a few real people from each group the deployment affects, to compare before and after. */
+export async function pickTestIdentities(client: IscClient, bundle: ExportDoc, targetDoc: ExportDoc, touched: Iterable<string>, perGroup = 2): Promise<PickedIdentity[]> {
+  const s = new Searcher(client);
+  const b = byKey(bundle);
+  const t = byKey(targetDoc);
+  const picked = new Map<string, PickedIdentity>();
+  const take = async (query: string, reason: string) => {
+    if (perGroup <= 0) return;
+    try {
+      let n = 0;
+      for (const h of await s.find(query, perGroup + picked.size)) {
+        if (n >= perGroup) break;
+        if (picked.has(h.id)) continue;
+        picked.set(h.id, { id: h.id, name: h.name, reason });
+        n++;
+      }
+    } catch {
+      // A group that can't be searched is skipped; the rest still get picked.
+    }
+  };
+  for (const key of [...touched].sort()) {
+    const type = typeOf(key);
+    const name = nameOf(key);
+    const after = b.get(key)?.object ?? {};
+    const before = t.get(key)?.object;
+    if (type === 'ROLE') {
+      const mA = membershipOf(after);
+      const mB = before ? membershipOf(before) : { query: null, complex: false, label: '' };
+      if (mA.query && mA.query !== mB.query) await take(mB.query ? `(${mA.query} AND NOT ${mB.query})` : mA.query, `would get role ${name}`);
+      if (mB.query && mA.query !== mB.query) await take(mA.query ? `(${mB.query} AND NOT ${mA.query})` : mB.query, `would lose role ${name}`);
+      if (before) await take(accessQuery('ROLE', name), `has role ${name}`);
+    } else if (type === 'ACCESS_PROFILE' && before) {
+      await take(accessQuery('ACCESS_PROFILE', name), `has access profile ${name}`);
+    } else if (type === 'IDENTITY_PROFILE') {
+      await take(`identityProfile.name:${q(name)}`, `in identity profile ${name}`);
+    } else if (type === 'LIFECYCLE_STATE') {
+      const tech = String(after.technicalName ?? after.name ?? name);
+      await take(`attributes.cloudLifecycleState:${q(tech)}`, `in lifecycle state ${tech}`);
+    } else if (type === 'SOURCE' && before) {
+      await take(`@accounts(source.name:${q(name)})`, `has an account on ${name}`);
+    }
+  }
+  return [...picked.values()];
+}
+
+export function emptyAnalysis(): Analysis {
+  return { findings: [], dependencies: { checked: 0, missing: 0, idOnly: 0, ambiguous: 0 }, access: [], sod: [], workflows: [], lifecycle: [], sources: [], coverage: [], expectedAccess: {} };
+}
+
+/** "ENTITLEMENT:y" as "y (entitlement, HR Source)". */
+export function accessLabel(x: string, sources?: Record<string, string>): string {
+  const i = x.indexOf(':');
+  const type = x.slice(0, i);
+  const what = type === 'ACCESS_PROFILE' ? 'access profile' : type.toLowerCase();
+  const src = sources?.[x];
+  return `${x.slice(i + 1)} (${what}${src ? `, ${src}` : ''})`;
+}

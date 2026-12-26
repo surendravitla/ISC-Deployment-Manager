@@ -1,0 +1,39 @@
+# Roll a deployment back from its saved pre-deploy snapshot.
+# Restores only the objects that deployment touched; objects it ADDED must be deleted by hand
+# (the report lists them) because Configuration Hub never deletes.
+name: isc-rollback
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:       { description: "Ticket of the deployment to roll back", required: true }
+      source_run:   { description: "Run ID of the deployment (from the Actions URL)", required: true }
+      reason:       { description: "Why", required: true }
+permissions: { contents: read, actions: read }
+env:
+  ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+  ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
+  ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+  RUN_DIR: runs/${{ inputs.ticket }}
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20", cache: npm }
+      - run: npm ci && npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: evidence-${{ inputs.ticket }}
+          path: runs/
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+      - run: npx iscdm rollback --run "$RUN_DIR" --actor "${{ github.actor }}" --reason "${{ inputs.reason }}"
+      - if: always()
+        run: npx iscdm report --run "$RUN_DIR"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ inputs.ticket }}-rollback
+          path: runs/

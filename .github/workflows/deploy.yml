@@ -1,0 +1,91 @@
+# Sandbox -> production deployment with plan, independent approval, deploy, verify, report.
+#
+# One-time setup
+#   Secrets: ISC_SRC_TENANT / ISC_SRC_CLIENT_ID / ISC_SRC_CLIENT_SECRET   (sandbox, sp:config:read)
+#            ISC_DST_TENANT / ISC_DST_CLIENT_ID / ISC_DST_CLIENT_SECRET   (production)
+#   Environment "production": Required reviewers = your change approvers, tick "Prevent self-review".
+#   Repo files: select.txt (what to deploy), canaries.txt (10-50 identity IDs), policy.json (optional).
+name: isc-deploy
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:    { description: "Change ticket, e.g. CHG0012345", required: true }
+      selection: { description: "Selection file in the repo", default: "select.txt" }
+permissions:
+  contents: read
+  actions: read
+env:
+  ISC_SRC_TENANT: ${{ secrets.ISC_SRC_TENANT }}
+  ISC_SRC_CLIENT_ID: ${{ secrets.ISC_SRC_CLIENT_ID }}
+  ISC_SRC_CLIENT_SECRET: ${{ secrets.ISC_SRC_CLIENT_SECRET }}
+  ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
+  ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
+  ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+  RUN_DIR: runs/${{ inputs.ticket }}
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20", cache: npm }
+      - run: npm ci && npm run build
+      - run: npx iscdm export --prefix ISC_SRC --select "${{ inputs.selection }}" --out bundle.json
+      - run: |
+          npx iscdm plan --bundle bundle.json --run "$RUN_DIR" --ticket "${{ inputs.ticket }}" \
+            --author "${{ github.actor }}" --canaries canaries.txt
+      - if: always()
+        run: cat "$RUN_DIR/plan.md" >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run
+          path: runs/
+          include-hidden-files: true
+
+  deploy:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: production          # waits here for an approver; GitHub blocks self-review
+    # SailPoint limits Configuration Hub deploys and uploads per tenant (see README, "Rate limits"), so deploys
+    # from this workflow to production run one at a time instead of side by side.
+    concurrency: { group: isc-deploy-production, cancel-in-progress: false }
+    env:
+      ISCDM_DATA_DIR: runs           # this job's record of calls to the tenant, so its steps count together
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20", cache: npm }
+      - run: npm ci && npm run build
+      - uses: actions/download-artifact@v4
+        with: { name: run, path: runs/ }
+      - name: Record who approved the environment
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/approvals" \
+            --jq '.[] | select(.state=="approved") | [.user.login, .comment] | @tsv' |
+          while IFS=$'\t' read -r who comment; do
+            npx iscdm approve --run "$RUN_DIR" --approver "$who" --comment "$comment (GitHub environment)"
+          done
+      # Deployer is the person who started the run; policy forbids it being an approver.
+      - name: Deploy (waits for ISC's allowance if needed)
+        run: |
+          # Exit code 75 means ISC's per-tenant allowance is used up and nothing was changed; the message says when
+          # the deploy can start. Wait and try again, twice at most, before giving up.
+          set +e
+          for attempt in 1 2 3; do
+            npx iscdm apply --run "$RUN_DIR" --actor "${{ github.actor }}"
+            rc=$?
+            [ "$rc" -ne 75 ] && exit "$rc"
+            [ "$attempt" -lt 3 ] && { echo "Waiting 10 minutes for ISC's deploy allowance."; sleep 600; }
+          done
+          exit 75
+      - run: npx iscdm verify --run "$RUN_DIR" --actor "${{ github.actor }}" --wait 180
+      - if: always()
+        run: npx iscdm report --run "$RUN_DIR"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ inputs.ticket }}
+          path: runs/
+          overwrite: true

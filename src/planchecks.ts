@@ -1,0 +1,150 @@
+/**
+ * Plan checks for things SailPoint accepts or refuses depending on the tenant, the people in it, or what an export
+ * leaves out. Each finding is a caution (shown to approvers, who acknowledge it by approving) or a blocker.
+ *
+ *   Workflows with an HTTP action: a caution, until a refusal has been seen on the target; then a blocker until
+ *   an admin marks it fixed under Settings › Platform.
+ *   Owners: not found, more than one match, or inactive in the target.
+ *   Workflow secrets: SailPoint doesn't export them, so they have to be set again after the deploy.
+ *   Size: very large workflows are slow to import and may be refused.
+ */
+import { IscClient } from './client';
+import { observationsOf } from './gate';
+import { featureOff, loadRules } from './platform';
+import { ExportDoc, SpItem, keyOf } from './spconfig';
+import { isMasked, looksSecret } from './secrets';
+
+export interface Caution { id: string; key: string; text: string }
+export interface PlanCheckResult { cautions: Caution[]; blockers: string[]; notes: string[] }
+
+const HTTP_ACTION = /^sp:http/i;
+const SECRET_KEY = /(secret|password|passwd|token|api[-_]?key|authorization|credential|private[-_]?key)/i;
+const MAX_OWNER_LOOKUPS = Number(process.env.ISCDM_MAX_OWNER_LOOKUPS ?? '500');
+const OWNERS_PER_SEARCH = 40;
+
+/** Workflow steps that call out over HTTP. */
+export function httpSteps(it: SpItem): string[] {
+  const steps = (it.object?.definition?.steps ?? {}) as Record<string, { actionId?: string }>;
+  return Object.entries(steps).filter(([, st]) => HTTP_ACTION.test(String(st?.actionId ?? ''))).map(([name]) => name);
+}
+
+/** Paths to fields that hold a secret (by name), whatever their value in the export. */
+/** Names that say a field holds something about a secret, not the secret: oAuthTokenUrl, oAuthCredentialLocation and the like. */
+const SETTING_NAME = /(url|uri|location|policy|type|name|enabled|length|format|field|attribute|expiry|expiration|lifetime|ttl|deltatoken)$/i;
+
+/** The value at a path written by secretFields ("a.b[2].c"). */
+function valueAt(obj: unknown, path: string): unknown {
+  let v: any = obj;
+  for (const part of path.split('.')) {
+    const m = /^(.*?)((?:\[\d+\])*)$/.exec(part)!;
+    if (m[1]) v = v?.[m[1]];
+    for (const i of m[2].match(/\d+/g) ?? []) v = v?.[Number(i)];
+  }
+  return v;
+}
+
+export function secretFields(value: unknown, path = ''): string[] {
+  const out: string[] = [];
+  if (Array.isArray(value)) value.forEach((v, i) => out.push(...secretFields(v, `${path}[${i}]`)));
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const p = path ? `${path}.${k}` : k;
+      if (SECRET_KEY.test(k) && !SETTING_NAME.test(k.replace(/[^A-Za-z]/g, '')) && (typeof v === 'string' || v === null)) out.push(p);
+      else out.push(...secretFields(v, p));
+    }
+  }
+  return out;
+}
+
+function ownersOf(bundle: ExportDoc): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const it of bundle.objects) {
+    const o = it.object?.owner;
+    if (o?.type === 'IDENTITY' && o.name) out.set(String(o.name), [...(out.get(String(o.name)) ?? []), keyOf(it)]);
+  }
+  return out;
+}
+
+const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null } = {}): Promise<PlanCheckResult> {
+  const out: PlanCheckResult = { cautions: [], blockers: [], notes: [] };
+  const tenant = target.tenantName;
+  const sizeWarn = loadRules(o.dataDir).plan_checks?.workflow_size_warn_bytes ?? 1_500_000;
+  const off = featureOff(observationsOf(tenant), 'workflow-http-action');
+
+  for (const it of bundle.objects) {
+    const key = keyOf(it);
+    if (key.startsWith('WORKFLOW::')) {
+      const http = httpSteps(it);
+      if (http.length && off) {
+        // Not a blocker: the deploy holds the workflow back if it is still refused.
+        out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). ${off.plain} (seen ${off.lastSeen.slice(0, 10)}). `
+          + 'Unless SailPoint has switched it back on, this workflow will be held back and the rest still deploys.' });
+      } else if (http.length) {
+        out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint has paused creating and changing such workflows on some tenants. `
+          + `If ${tenant} refuses it, this workflow is held back and the rest still deploys; it can be deployed later with "Deploy held-back objects".` });
+      }
+      const all = secretFields(it.object?.definition ?? {});
+      // A credential typed into a step comes out of SailPoint's export as it is (it isn't masked).
+      const typed = all.filter((p) => {
+        const v = valueAt(it.object?.definition, p);
+        return typeof v === 'string' && v !== '' && !isMasked(v) && looksSecret(p.split('.').at(-1) ?? '', v);
+      });
+      if (typed.length) {
+        out.cautions.push({ id: `typed-credentials:${key}`, key, text: `${key} has ${typed.length === 1 ? 'a credential' : `${typed.length} credentials`} typed into its steps `
+          + `(${typed.slice(0, 4).join(', ')}${typed.length > 4 ? ', ...' : ''}). SailPoint exports these as they are, so they are copied to ${tenant} unchanged `
+          + 'and anyone who can read an export of either tenant can see them. A workflow secret keeps a credential out of exports.' });
+      }
+      // A reference to an earlier step's output ({{$.step.body.token}}) isn't a secret to set again.
+      const secrets = all.filter((p) => {
+        const v = String(valueAt(it.object?.definition, p) ?? '');
+        return !typed.includes(p) && (!/\{\{|\$\./.test(v) || /\$\.secrets\./.test(v));
+      });
+      if (secrets.length) {
+        out.cautions.push({ id: `secrets:${key}`, key, text: `${key} has ${secrets.length === 1 ? 'a field that holds a secret' : `${secrets.length} fields that hold secrets`} `
+          + `(${secrets.slice(0, 4).join(', ')}${secrets.length > 4 ? ', ...' : ''}). SailPoint doesn't export secrets, so set them again in ${tenant} after the deploy.` });
+      }
+      const bytes = Buffer.byteLength(JSON.stringify(it.object ?? {}));
+      if (bytes > sizeWarn) {
+        out.cautions.push({ id: `size:${key}`, key, text: `${key} is ${(bytes / 1_000_000).toFixed(1)} MB. Workflows this large are slow to import and may be refused.` });
+      }
+    }
+  }
+
+  // Owners are looked up together, 40 names a search, instead of one search each.
+  type Hit = { name?: string; inactive?: boolean; attributes?: Record<string, unknown> };
+  const owners = [...ownersOf(bundle)].slice(0, MAX_OWNER_LOOKUPS);
+  const found = new Map<string, Hit[]>();
+  const failed = new Map<string, string>();
+  const find = async (names: string[], limit: number) => (await target.request<Hit[]>('Find owner', 'POST', '/search/v1',
+    { params: { limit }, data: { indices: ['identities'], query: { query: names.map((n) => `name:${q(n)}`).join(' OR ') } } })).data ?? [];
+  for (let i = 0; i < owners.length; i += OWNERS_PER_SEARCH) {
+    const part = owners.slice(i, i + OWNERS_PER_SEARCH).map(([n]) => n);
+    try {
+      const hits = await find(part, 250);
+      if (hits.length >= 250) for (const n of part) found.set(n, await find([n], 3));
+      else for (const n of part) found.set(n, hits.filter((h) => String(h.name ?? '').toLowerCase() === n.toLowerCase()));
+    } catch (e) {
+      for (const n of part) failed.set(n, (e as Error).message.slice(0, 120));
+    }
+  }
+  for (const [name, keys] of owners) {
+    if (failed.has(name)) {
+      out.notes.push(`The owner "${name}" couldn't be looked up in ${tenant} (${failed.get(name)}).`);
+      continue;
+    }
+    const hits = found.get(name) ?? [];
+    const of = keys.length === 1 ? keys[0] : `${keys.length} objects (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})`;
+    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. SailPoint may refuse the object or leave it without an owner.` });
+    else if (hits.length > 1) out.cautions.push({ id: `owner-ambiguous:${name}`, key: keys[0], text: `More than one identity in ${tenant} is named "${name}" (owner of ${of}). Check that the right person ends up as owner.` });
+    else {
+      const h = hits[0];
+      const state = String(h.attributes?.cloudLifecycleState ?? '').toLowerCase();
+      if (h.inactive === true || ['inactive', 'terminated', 'leaver'].includes(state)) {
+        out.cautions.push({ id: `owner-inactive:${name}`, key: keys[0], text: `The owner "${name}" of ${of} is inactive in ${tenant}${state ? ` (${state})` : ''}. Choose an active owner before the deploy.` });
+      }
+    }
+  }
+  return out;
+}

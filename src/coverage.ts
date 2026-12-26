@@ -1,0 +1,735 @@
+/**
+ * The wider object coverage, tied into planning, deploying and rolling back: which route each object takes, what
+ * its secrets will be, the deploy order, connector files, custom connectors, tenant settings, planned deletes,
+ * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
+ * switches them on, and a plan that needs one says so.
+ */
+import { readFileSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { IscClient, IscError } from './client';
+import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
+import { callNamed, listNamed, multipart } from './endpoints';
+import { Extras, featureList, featureOffText, featureOn, ipAllowed } from './extras';
+import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras } from './extratypes';
+import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
+import { Caution } from './planchecks';
+import { Ref, collectRefs } from './analysis';
+import { applyTenantValues } from './tenantvalues';
+import { observationsOf } from './gate';
+import { featureOff } from './platform';
+import { Policy } from './policy';
+import { Run } from './run';
+import {
+  ConnectorFilePlan, SafetyStatus, SourcePlan, connectorTypeOf, planSource, readSource, recordUploaded, safetyStatus, secretNames, sha256,
+  uploadedFiles, writeSource,
+  uploadConnectorFile,
+} from './sourceroute';
+import { ExportDoc, SpItem, keyOf, useExtraTypes } from './spconfig';
+import { SPCONFIG_IMPORTABLE } from './spimport';
+import { WorkflowPlan, formRefs, parameters, planWorkflow, secretRefs, writeWorkflow } from './workflowroute';
+
+/** Types that can hold a secret: never through Configuration Hub until it is checked for secrets. */
+export const SECRET_TYPES = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
+/** Pseudo-objects carried in the deployment so the approval covers them (their checksums, the planned deletes). */
+export const PSEUDO_TYPES = new Set(['CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'DELETE']);
+
+// ------------------------------------------------------------------------------------- feature switches
+
+/** Applies the admin's feature switches: which extra types exports read, which types the object route writes. */
+export function configureExtras(p: Policy): void {
+  const x = p.extras;
+  const types = new Set<string>();
+  if (['org_settings', 'org_network', 'org_sign_in'].some((f) => featureOn(x, f))) types.add('ORG_CONFIG');
+  for (const [t, info] of Object.entries(EXTRA_TYPES)) if (t !== 'ORG_CONFIG' && featureOn(x, info.feature)) types.add(t);
+  useExtraTypes(types.size ? { types: [...types], read: readWithSources } : null);
+  // Start again from the built-in types, so switching a feature off takes its types back out.
+  OBJECT_ROUTE_TYPES.clear();
+  for (const t of [...OBJECT_ROUTE_ORDER, ...types, ...PSEUDO_TYPES]) OBJECT_ROUTE_TYPES.add(t);
+}
+
+async function readWithSources(client: IscClient, types: string[], sources: Map<string, string>): Promise<SpItem[]> {
+  const detail = types.some((t) => ['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION'].includes(t));
+  if (detail && !sources.size) for (const s of await listNamed<any>(client, 'List sources', 'sources')) sources.set(String(s.name), String(s.id));
+  return readExtras(client, types, sources);
+}
+
+// ------------------------------------------------------------------------------------- attachments
+
+export interface Attachment { kind: 'connector-file' | 'custom-connector'; source?: string; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean }
+
+const attachDir = (dataDir: string) => join(dataDir, 'attachments');
+
+/** Keeps an uploaded file by its checksum, so a plan can refer to it. Returns its name, size and checksum. */
+export function saveAttachment(dataDir: string, name: string, bytes: Buffer): { name: string; bytes: number; sha256: string } {
+  if (!/^[A-Za-z0-9 ._()-]{1,120}$/.test(name)) throw new IscError('The file name may hold letters, digits, spaces and . _ - ( ) only.');
+  const sum = sha256(bytes);
+  const dir = join(attachDir(dataDir), sum);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), bytes);
+  return { name, bytes: bytes.length, sha256: sum };
+}
+
+function attachmentBytes(dataDir: string, a: { name: string; sha256: string }): Buffer {
+  const f = join(attachDir(dataDir), a.sha256, a.name);
+  if (!existsSync(f)) throw new IscError(`The attached file ${a.name} is no longer kept by the app. Attach it again and plan again.`);
+  return readFileSync(f);
+}
+
+/** Adds attachments and planned deletes to the deployment as items, so the approval (its hash) covers them. */
+export function withPseudoItems(bundle: ExportDoc, att: Attachment[], deletes: string[]): ExportDoc {
+  const objects = bundle.objects.filter((o) => !PSEUDO_TYPES.has(String(o.self?.type)));
+  for (const a of att) {
+    if (a.kind === 'connector-file') objects.push({ version: 1, self: { type: 'CONNECTOR_FILE', name: `${a.source} / ${a.name}`, id: a.sha256 }, object: { ...a } });
+    else objects.push({ version: 1, self: { type: 'CUSTOM_CONNECTOR', name: a.connector ?? a.name, id: a.sha256 }, object: { ...a } });
+  }
+  for (const d of deletes) objects.push({ version: 1, self: { type: 'DELETE', name: d, id: d }, object: { key: d } });
+  return { ...bundle, objects };
+}
+
+// ------------------------------------------------------------------------------------- planning
+
+export interface Coverage {
+  /** The deploy order this plan runs, step by step (only the steps it uses). */
+  order: { step: number; label: string; keys: string[] }[];
+  routes: Record<string, 'import' | 'object' | 'confighub'>;
+  /** How each object in the order is written, as shown on the plan (the same as routes, with the deploy method applied). */
+  shownRoutes: Record<string, 'import' | 'object' | 'confighub'>;
+  sources: SourcePlan[];
+  workflows: WorkflowPlan[];
+  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'enter'; how?: string }[];
+  deletes: { key: string; usedBy: string[]; limits: string; effect?: string }[];
+  /** Objects only in the target (of this deployment's types): what can happen to them. */
+  targetOnly: { key: string; deletable: boolean; reason: string }[];
+  network?: { address: string; ranges: string[]; allowed: boolean };
+  signIn?: boolean;
+  files: { source: string; files: ConnectorFilePlan[] }[];
+  /** Custom SaaS connector versions. inTarget: the connector is there (a new version), false: it is created, null: unknown. */
+  connectors: { name: string; bytes: number; sha256: string; inTarget?: boolean | null }[];
+  settings: { key: string; field: string; before: unknown; after: unknown; neverCopied: boolean }[];
+  neverDeployed: string[];
+  /** Workflows the deployer may leave out at deploy time (a new secret while on in the target). */
+  mayLeaveOut: string[];
+  safety: { connectorType: string; status: SafetyStatus }[];
+  /** Features this plan uses: on or off, tried on a tenant or not. */
+  features: { id: string; label: string; on: boolean; tried: boolean; keys: string[] }[];
+}
+
+export interface CoverageResult { coverage: Coverage; blockers: string[]; cautions: Caution[]; notes: string[]; highRisk: string[] }
+
+/** Form definitions by id (sandbox: id to name) and by name (target: name to id). */
+async function formNames(source: IscClient | null | undefined, target: IscClient): Promise<{ sandbox: Map<string, string>; target: Map<string, string> }> {
+  const { exportConfig } = await import('./spconfig');
+  const read = async (c: IscClient) => (await exportConfig(c, ['FORM_DEFINITION'], 'iscdm forms')).objects;
+  const s = source ? await read(source) : [];
+  const t = await read(target);
+  return {
+    sandbox: new Map(s.map((o) => [String(o.self?.id ?? o.object?.id), String(o.self?.name ?? o.object?.name)])),
+    target: new Map(t.map((o) => [String(o.self?.name ?? o.object?.name), String(o.self?.id ?? o.object?.id)])),
+  };
+}
+
+export interface CoverageInput {
+  run: Run;
+  bundle: ExportDoc;
+  targetExport: ExportDoc;
+  target: IscClient;
+  source: IscClient | null;
+  policy: Policy;
+  dataDir: string;
+  /** Names of the tenant or stage, for values and never-deploy lists. */
+  names: string[];
+  touched: Set<string>;
+  sourceNames?: Record<string, string[]> | null;
+}
+
+const stepLabel: Record<string, string> = {
+  before: 'Tenant settings, branding, password instructions, governance groups, password policies, custom connectors',
+  import1: "SailPoint's import: rules, connector rules, transforms and sources",
+  sources: 'Sources through their own API (partial updates), their files and details, service desk integrations',
+  import2: "SailPoint's import: identity attribute config and identity profiles",
+  after: 'Access request settings, notification templates, forms, workflows, access profiles, roles, SoD policies, lifecycle states, event trigger subscriptions, deletes',
+};
+
+export function neverDeployFilter(bundle: ExportDoc, x: Extras, names: string[]): { bundle: ExportDoc; left: string[] } {
+  const lower = names.map((n) => n.toLowerCase());
+  const skip = new Set(x.never_deploy.filter((n) => n.tenants.some((t) => lower.includes(t.toLowerCase()))).map((n) => n.key.toLowerCase()));
+  const left = bundle.objects.filter((o) => skip.has(keyOf(o).toLowerCase())).map(keyOf);
+  return { bundle: { ...bundle, objects: bundle.objects.filter((o) => !skip.has(keyOf(o).toLowerCase())) }, left };
+}
+
+export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
+  const x = i.policy.extras;
+  const viaHub = i.policy.deploy_via === 'confighub';
+  const blockers: string[] = [];
+  const cautions: Caution[] = [];
+  const notes: string[] = [];
+  const highRisk: string[] = [];
+  const cov: Coverage = {
+    order: [], routes: {}, shownRoutes: {}, sources: [], workflows: [], secrets: [], deletes: [], targetOnly: [], files: [], connectors: [], settings: [],
+    neverDeployed: [], mayLeaveOut: [], safety: [], features: [],
+  };
+  const current = new Map(i.targetExport.objects.map((o) => [keyOf(o).toLowerCase(), o]));
+  const useFeature = (id: string, key: string) => {
+    let f = cov.features.find((e) => e.id === id);
+    if (!f) { const info = featureList(i.dataDir).find((e) => e.id === id)!; f = { id, label: info?.label ?? id, on: featureOn(x, id), tried: !!info?.tried, keys: [] }; cov.features.push(f); }
+    if (!f.keys.includes(key)) f.keys.push(key);
+    if (!f.on) blockers.push(`${key}: ${featureOffText(id)}`);
+    return f.on;
+  };
+  const items = i.bundle.objects;
+  let targetConnectors: CustomConnector[] | null | undefined;
+  const att = items.filter((o) => o.self?.type === 'CONNECTOR_FILE').map((o) => o.object as unknown as Attachment);
+
+  for (const it of items) {
+    const key = keyOf(it);
+    const type = key.split('::')[0];
+    if (!i.touched.has(key) && !PSEUDO_TYPES.has(type)) continue;
+    const feat = featureOfKey(key);
+    // An event trigger subscription without a secret still goes through SailPoint's import, as before, when the feature is off.
+    const plainTrigger = type === 'TRIGGER_SUBSCRIPTION' && !featureOn(x, 'trigger_subscriptions')
+      && ![it.object, current.get(key.toLowerCase())?.object].some((o) => /BASIC_AUTH|BEARER_TOKEN/.test(String((o as any)?.httpConfig?.httpAuthenticationType ?? '')));
+    if (plainTrigger) cov.routes[key] = 'import';
+    else if (feat && EXTRA_TYPES[type] || type === 'ORG_CONFIG') { if (useFeature(feat!, key)) cov.routes[key] = 'object'; }
+    if (type === 'CONNECTOR_FILE') useFeature('connector_files', key);
+    if (type === 'CUSTOM_CONNECTOR') {
+      const name = String(it.self?.name);
+      if (useFeature('custom_connectors', key)) {
+        targetConnectors ??= await customConnectors(i.target);
+        const found = targetConnectors ? !!findConnector(targetConnectors, name) : null;
+        cov.connectors.push({ name, bytes: Number(it.object?.bytes), sha256: String(it.object?.sha256), inTarget: found });
+        cautions.push({ id: `connector-version:${key}`, key, text: found === false
+          ? `${key}: there is no custom connector named "${name}" in ${i.target.tenantName}, so it is created there and then this version is uploaded. A rollback that also deletes what was added removes it.`
+          : found
+          ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. A rollback can't remove a version: to go back, upload the earlier .zip.`
+          : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed, so it isn't known whether "${name}" is there; it is created if missing.` });
+      }
+      highRisk.push(`${key}: a custom connector version is uploaded (${it.object?.name}, checksum ${String(it.object?.sha256).slice(0, 12)}).`);
+    }
+    if (viaHub && SECRET_TYPES.has(type)) {
+      cov.routes[key] = 'object';
+      cautions.push({ id: `hub:${key}`, key, text: `${key} can hold a secret and Configuration Hub hasn't been checked for secrets, so it is written through its own API after the Configuration Hub deploy.` });
+    }
+  }
+
+  // Sources: route, secrets, kept lists, connector files.
+  const names = secretNames(i.dataDir);
+  let clusters: string[] | null = null;
+  // A source with attached files is planned even when nothing else in it changed, so its files are compared.
+  for (const it of items.filter((o) => o.self?.type === 'SOURCE' && (i.touched.has(keyOf(o)) || att.some((a) => a.source === o.self?.name)))) {
+    const name = String(it.self?.name);
+    const targetFull = current.has(`source::${name.toLowerCase()}`) ? await readSource(i.target, name, i.dataDir).catch(() => null) : null;
+    const fromSandbox = i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null;
+    const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names) : null;
+    const envNames = Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env]));
+    const sp = planSource({
+      item: it, sandboxFull, targetFull, tenant: i.target.tenantName, dataDir: i.dataDir, routeOn: featureOn(x, 'source_route'), viaConfigHub: viaHub, envNames,
+      attachments: att.filter((a) => a.source === name), uploadedBefore: uploadedFiles(i.dataDir, i.target.tenantName, name),
+    });
+    if (featureOn(x, 'source_route')) useFeature('source_route', sp.key);
+    cov.sources.push(sp);
+    cov.routes[sp.key] = viaHub ? 'object' : sp.route;
+    blockers.push(...sp.problems);
+    if (sandboxFull && sp.route === 'object') {
+      const refs: Ref[] = [];
+      collectRefs(sp.key, sandboxFull, '', refs);
+      for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name)) {
+        clusters ??= (await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null))?.map((c) => String(c.name)) ?? null;
+        if (clusters && !clusters.includes(r.name!)) {
+          const have = clusters.length ? ` Clusters there: ${clusters.slice(0, 5).join(', ')}${clusters.length > 5 ? ', ...' : ''}.` : '';
+          blockers.push(`${sp.key}: needs virtual appliance cluster "${r.name}" (${r.path}), which ${i.target.tenantName} doesn't have.${have} Add a value per tenant for the cluster name (Settings, Values per tenant), or point the source at a cluster there.`);
+        }
+      }
+    }
+    if (sp.files.length) cov.files.push({ source: name, files: sp.files });
+    cov.secrets.push(...sp.secrets);
+    if (!cov.safety.some((s) => s.connectorType === sp.connectorType)) cov.safety.push({ connectorType: sp.connectorType, status: safetyStatus(i.dataDir, i.target.tenantName, sp.connectorType) });
+    if (sp.route === 'object' && featureOn(x, 'source_route') && !sp.create) {
+      cautions.push({ id: `source-route:${sp.key}`, key: sp.key, text: `${sp.key} is written with partial updates only. ${sp.routeReason}` });
+    }
+    if (sp.keptLists.length && sp.route === 'object') notes.push(`${sp.key}: ${sp.keptLists.join(', ')} hold${sp.keptLists.length === 1 ? 's' : ''} secrets, so ${sp.keptLists.length === 1 ? 'it is' : 'they are'} kept as in the target and changed inside by path.`);
+    for (const s of sp.secrets.filter((s2) => s2.state === 'enter')) cautions.push({ id: `secret:${sp.key}:${s.field}`, key: sp.key, text: `${sp.key}: ${s.field} must be entered in SailPoint after the deploy${sp.route === 'object' ? ', or typed on the deploy screen' : ''}.` });
+  }
+  for (const f of cov.files) highRisk.push(`Connector files for ${f.source}: ${f.files.filter((y) => y.upload).map((y) => `${y.name} (${y.bytes} bytes, ${y.sha256.slice(0, 12)})`).join(', ') || 'none uploaded'}.`);
+
+  // Workflows: switching off, secrets, parameters.
+  const wfItems = items.filter((o) => o.self?.type === 'WORKFLOW' && i.touched.has(keyOf(o)));
+  if (wfItems.length) {
+    const usesParams = wfItems.some((o) => JSON.stringify(o.object ?? {}).includes('"paramID"'));
+    const sp = usesParams && i.source && featureOn(x, 'workflow_parameters') ? await parameters(i.source) : { byId: new Map<string, string>(), byName: new Map<string, string>() };
+    const tp = usesParams && featureOn(x, 'workflow_parameters') ? await parameters(i.target) : { byId: new Map<string, string>(), byName: new Map<string, string>() };
+    const pause = featureOff(observationsOf(i.target.tenantName), 'workflow-http-action');
+    let forms: { sandbox: Map<string, string>; target: Map<string, string> } | null = null;
+    for (const it of wfItems) {
+      const key = keyOf(it);
+      const cur = current.get(key.toLowerCase())?.object ?? null;
+      const wp = planWorkflow(key, it.object, cur, new Set(tp.byName.keys()), sp.byId);
+      cov.workflows.push(wp);
+      const needsNew = wp.switchOff || wp.enterAfter.length || wp.kept.length;
+      if (needsNew) useFeature('workflow_route', key);
+      if (usesParams && JSON.stringify(it.object ?? {}).includes('"paramID"')) {
+        if (useFeature('workflow_parameters', key)) for (const n of wp.missingParameters) blockers.push(`${key} uses the workflow parameter "${n}", which isn't in ${i.target.tenantName}. Create it there first.`);
+      }
+      if (wp.interactive && wp.create) useFeature('workflow_launchers', key);
+      // A step that shows a form names it by id: the form must be in the target, or in this deployment.
+      const fids = formRefs((it.object as any)?.definition);
+      if (fids.length) {
+        forms = forms ?? await formNames(i.source, i.target);
+        for (const fid of fids) {
+          const name = forms.sandbox.get(fid);
+          if (!name) blockers.push(`${key} shows a form (id ${fid}) that isn't in the sandbox any more. Fix the workflow in the sandbox first.`);
+          else if (!forms.target.has(name) && !i.touched.has(`FORM_DEFINITION::${name}`)) {
+            blockers.push(`${key} shows the form "${name}", which isn't in ${i.target.tenantName}. Add the form to this deployment.`);
+          }
+        }
+      }
+      if (wp.switchOff) cautions.push({ id: `wf-off:${key}`, key, text: `${key} is on in ${i.target.tenantName}: it is switched off for a few seconds while it updates, then ${wp.staysOff ? 'left off' : 'switched on again'}. Anything that triggers it in those seconds is lost.${wp.hasHttpAction && pause ? ' SailPoint has paused HTTP actions on this tenant, so it is held back before anything is switched off.' : ''}` });
+      if (wp.newSecretWhileOn) {
+        highRisk.push(`${key} gets a step with a new secret while it is on in ${i.target.tenantName}: it will stay off until the secret is entered in SailPoint.`);
+        cov.mayLeaveOut.push(key);
+      } else if (wp.staysOff) cautions.push({ id: `wf-stays-off:${key}`, key, text: `${key} needs ${wp.enterAfter.length === 1 ? 'a secret' : 'secrets'} (${wp.enterAfter.join(', ')}) the target doesn't have. It is ${wp.create ? 'created' : 'left'} switched off until someone enters ${wp.enterAfter.length === 1 ? 'it' : 'them'} in SailPoint.` });
+      for (const k of wp.kept) cov.secrets.push({ key, field: k, state: 'kept' });
+      for (const k of wp.enterAfter) cov.secrets.push({ key, field: k, state: 'enter' });
+    }
+  }
+
+  // Service desk integrations and event trigger subscriptions: secrets kept or entered.
+  for (const it of items.filter((o) => ['SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
+    const key = keyOf(it);
+    const cur = current.get(key.toLowerCase())?.object;
+    const { secretPaths, pathText } = await import('./secrets');
+    if (cur) for (const p of secretPaths(cur, names)) cov.secrets.push({ key, field: pathText(p), state: 'kept' });
+    else {
+      const env = x.secret_env.filter((e) => e.key === key && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase()));
+      for (const p of secretPaths(it.object ?? {}, names)) {
+        const f = pathText(p);
+        const e = env.find((y) => y.field === f);
+        cov.secrets.push({ key, field: f, state: e ? 'supplied' : 'enter', how: e ? 'environment' : undefined });
+      }
+    }
+    if (it.self?.type === 'TRIGGER_SUBSCRIPTION') cautions.push({ id: `trigger:${key}`, key, text: `${key}: event trigger subscriptions are "not checked" for secrets, so it is written with partial updates only and read back after the write.` });
+  }
+
+  // Tenant settings: field by field, never-copy fields, network and sign-in checks.
+  for (const it of items.filter((o) => ['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
+    const key = keyOf(it);
+    const cur: any = current.get(key.toLowerCase())?.object ?? {};
+    const never = neverCopy(key, x.never_copy, i.dataDir);
+    for (const [f, v] of Object.entries(it.object ?? {})) {
+      if (['id', 'name', 'created', 'modified', 'modifiedBy'].includes(f)) continue;
+      if (JSON.stringify(v) === JSON.stringify(cur[f])) continue;
+      cov.settings.push({ key, field: f, before: cur[f], after: v, neverCopied: never.some((n) => n === f || n.startsWith(`${f}.`) || n.startsWith(`${f}[`)) });
+    }
+    if (key === 'ORG_CONFIG::Network') {
+      const ranges: string[] = Array.isArray((it.object as any)?.range) ? (it.object as any).range : [];
+      const address = x.network_address;
+      const restricted = ranges.length > 0 && (it.object as any)?.whitelisted !== false;
+      const allowed = !restricted || (!!address && ipAllowed(address, ranges));
+      cov.network = { address, ranges, allowed };
+      highRisk.push(`${key}: the network allow list changes. The deployer confirms the address ${address || '(not set)'} is still this computer's before deploying.`);
+      if (restricted && !address) blockers.push(`${key}: set this computer's or server's public address under Settings before deploying network settings.`);
+      else if (!allowed) blockers.push(`${key}: the new allow list (${ranges.join(', ')}) doesn't include ${address}, this computer's address. Deploying it would lock this app out. Refused.`);
+    }
+    if (key === 'ORG_CONFIG::Sign-in provider') {
+      cov.signIn = true;
+      highRisk.push(`${key}: single sign-on settings change. The deployer types the target's name to confirm.`);
+    }
+  }
+
+  // Planned deletes.
+  const deletes = items.filter((o) => o.self?.type === 'DELETE').map((o) => String(o.self?.name));
+  if (deletes.length) {
+    const launchers = await listNamed<any>(i.target, 'List launchers', 'launchers').catch(() => [] as any[]);
+    for (const d of deletes) {
+      if (!useFeature('deletes', `DELETE::${d}`)) continue;
+      const type = d.split('::')[0];
+      if (!DELETABLE.has(type)) { blockers.push(`DELETE::${d}: ${notDeletedReason(type)}`); continue; }
+      const cur = current.get(d.toLowerCase());
+      if (!cur) { blockers.push(`DELETE::${d}: it isn't in ${i.target.tenantName}.`); continue; }
+      const u = inUse(d, cur, i.targetExport.objects, launchers);
+      cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: u.effect });
+      if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.join(', ')}.`);
+      highRisk.push(`${d} is deleted in ${i.target.tenantName}. It is saved first, so a rollback can create it again.`);
+    }
+  }
+
+  // Objects only in the target, of this deployment's types.
+  if (i.sourceNames) {
+    const types = new Set(items.map((o) => String(o.self?.type)));
+    for (const o of i.targetExport.objects) {
+      const t = String(o.self?.type);
+      if (!types.has(t) || PSEUDO_TYPES.has(t)) continue;
+      if ((i.sourceNames[t] ?? []).includes(String(o.self?.name))) continue;
+      cov.targetOnly.push({ key: keyOf(o), deletable: DELETABLE.has(t), reason: DELETABLE.has(t)
+        ? (featureOn(x, 'deletes') ? 'Stays. To delete one, choose it under "Only in" when planning a deployment.' : 'Stays. It can be deleted as a planned change once an admin switches on "Delete in the target".')
+        : notDeletedReason(t) });
+    }
+  }
+
+  // The order this plan runs. Configuration Hub (or the SP-Config import on its own) takes the whole bundle in one go,
+  // and what has to go through its own API follows.
+  let step = 0;
+  const via = i.policy.deploy_via ?? 'auto';
+  if (via !== 'auto') {
+    const touched = items.filter((o) => i.touched.has(keyOf(o)) || PSEUDO_TYPES.has(String(o.self?.type)));
+    const own = touched.filter((o) => PSEUDO_TYPES.has(String(o.self?.type)) || cov.routes[keyOf(o)] === 'object').map(keyOf);
+    const bulk = touched.map(keyOf).filter((k) => !own.includes(k));
+    if (bulk.length) cov.order.push({ step: ++step, label: via === 'confighub'
+      ? 'Configuration Hub: one upload and one deploy for all of these'
+      : "SailPoint's import: one import job for all of these", keys: bulk });
+    for (const k of bulk) cov.shownRoutes[k] = via === 'confighub' ? 'confighub' : 'import';
+    if (own.length) cov.order.push({ step: ++step, label: 'Then through their own API (they can hold a secret, or are files or deletes)', keys: own });
+  }
+  const first = DEPLOY_ORDER.find((p) => p.phase === 'import1')!.types;
+  for (const ph of via === 'auto' ? DEPLOY_ORDER : []) {
+    const keys = items.filter((o) => {
+      const k = keyOf(o);
+      const t = String(o.self?.type);
+      if (!(i.touched.has(k) || PSEUDO_TYPES.has(t))) return false;
+      const route = cov.routes[k] ?? (OBJECT_ROUTE_TYPES.has(t) || !SPCONFIG_IMPORTABLE.has(t) ? 'object' : 'import');
+      // The deploy's second import takes every importable object the first one didn't.
+      if (ph.phase === 'import1') return route === 'import' && ph.types.includes(t);
+      if (ph.phase === 'import2') return route === 'import' && !first.includes(t);
+      return route !== 'import' && ph.types.includes(t);
+    }).map(keyOf);
+    for (const k of keys) cov.shownRoutes[k] = ph.phase === 'import1' || ph.phase === 'import2' ? 'import' : (cov.routes[k] === 'confighub' ? 'confighub' : 'object');
+    if (keys.length) cov.order.push({ step: ++step, label: stepLabel[ph.phase], keys });
+  }
+  for (const f of cov.features.filter((y) => y.on && !y.tried)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `${f.label} hasn't been tried on a real tenant yet (used by ${f.keys.length} object${f.keys.length === 1 ? '' : 's'}).` });
+  i.run.save('coverage.json', cov);
+  return { coverage: cov, blockers, cautions, notes, highRisk };
+}
+
+// ------------------------------------------------------------------------------------- deploying
+
+/** What the deployer gives on the deploy screen. Held in memory only: never written anywhere. */
+export interface DeployInputs {
+  /** Secret values, by object key then field path. */
+  typed?: Record<string, Record<string, string>>;
+  /** The deployer confirmed the plan's network address is still this computer's. */
+  confirmAddress?: boolean;
+  /** The target's name, typed to confirm a sign-in provider change. */
+  signInAck?: string;
+  /** Workflows left out at deploy time (only those the plan allows). */
+  leaveOut?: string[];
+}
+const inputs = new Map<string, DeployInputs>();
+export function setDeployInputs(runId: string, i: DeployInputs): void { inputs.set(runId, i); }
+export function deployInputsOf(runId: string): DeployInputs { return inputs.get(runId) ?? {}; }
+export function clearDeployInputs(runId: string): void { inputs.delete(runId); }
+
+/** Checks before a deploy writes anything: confirmations the plan needs. */
+export function deployChecks(cov: Coverage | null, target: string, i: DeployInputs): string[] {
+  const out: string[] = [];
+  if (!cov) return out;
+  if (cov.network && !i.confirmAddress) out.push(`Confirm that ${cov.network.address || 'the address in Settings'} is still this computer's address before deploying network settings.`);
+  if (cov.signIn && i.signInAck !== target) out.push(`Type the target's name (${target}) to confirm the sign-in provider change.`);
+  const bad = (i.leaveOut ?? []).filter((k) => !cov.mayLeaveOut.includes(k));
+  if (bad.length) out.push(`Only workflows that get a new secret while on can be left out at deploy time (${bad.join(', ')} can't).`);
+  return out;
+}
+
+export interface HandlerContext {
+  run: Run;
+  target: IscClient;
+  source: IscClient | null;
+  policy: Policy;
+  dataDir: string;
+  bundle: ExportDoc;
+  /** The target's objects as saved before the deploy (to delete and to roll back). */
+  before: ExportDoc;
+  inputs: DeployInputs;
+  audit: (event: string, data: Record<string, unknown>) => void;
+  /** Rollback writes the saved copy back with the same rules. */
+  rollback?: boolean;
+}
+
+/** The handlers the deploy (and rollback) use for the types it writes itself. */
+/**
+ * The sandbox's full source with the planned copy laid over it. The full copy has what exports leave out (the
+ * cluster, for one) and is what SailPoint's API returns; the planned copy has the chosen owners and substitutions.
+ * Only fields the full copy has are laid over, and only with values the planned copy actually has: an empty
+ * value there, or a list of another length, is how the export differs from the API, not a change.
+ */
+export function withPlanned(full: any, planned: any, o: { listsWin?: boolean } = {}): any {
+  if (planned === undefined || planned === null || full === undefined || full === null) return full;
+  if (Array.isArray(planned) || Array.isArray(full)) {
+    if (!Array.isArray(planned) || !Array.isArray(full)) return full;
+    if (full.length === planned.length) return planned.map((v, n) => withPlanned(full[n], v, o));
+    return o.listsWin ? planned : full;
+  }
+  if (typeof planned === 'object' && typeof full === 'object') {
+    const out: any = { ...full };
+    // Fields only the export has (provisioningPolicies, correlationConfigDetails and the like) aren't part of the
+    // source's API and are never added.
+    for (const [k, v] of Object.entries(planned)) if (k in full) out[k] = withPlanned(full[k], v, o);
+    return out;
+  }
+  if (typeof planned === 'object' || typeof full === 'object') return full;
+  return planned === '' ? full : planned;
+}
+
+export interface CustomConnector { id: string; alias?: string; name?: string }
+
+/** The target's custom SaaS connectors, or null when they can't be listed. */
+export async function customConnectors(client: IscClient): Promise<CustomConnector[] | null> {
+  try {
+    const r = (await callNamed<CustomConnector[] | { items?: CustomConnector[] }>(client, 'List custom connectors', 'GET', 'custom_connectors')).data;
+    return Array.isArray(r) ? r : (r?.items ?? []);
+  } catch { return null; }
+}
+
+/** A connector by its alias (as the CLI names it) or its id. */
+export function findConnector(list: CustomConnector[], name: string): CustomConnector | undefined {
+  const n = name.toLowerCase();
+  return list.find((x) => String(x.alias ?? '').toLowerCase() === n) ?? list.find((x) => x.id === name);
+}
+
+/** The sandbox's full source with values per tenant filled in, then the planned copy laid over it. */
+function fullPlanned(full: any, it: SpItem, x: Extras, names: string[]): any {
+  const filled = featureOn(x, 'tenant_values') && x.tenant_values.length
+    ? applyTenantValues({ version: 1, objects: [{ ...it, object: full }] } as unknown as ExportDoc, x.tenant_values, names).bundle.objects[0].object
+    : full;
+  return withPlanned(filled, it.object);
+}
+
+export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler> {
+  const x = c.policy.extras;
+  const cov = c.run.load<Coverage | null>('coverage.json', null);
+  const names = secretNames(c.dataDir);
+  const sourceIds = new Map<string, string>();
+  const testedFailed = new Set<string>();
+  const sourceId = async (name: string) => {
+    if (sourceIds.has(name)) return sourceIds.get(name)!;
+    const s = await readSource(c.target, name, c.dataDir).catch(() => null);
+    if (s) sourceIds.set(name, String(s.id));
+    return s ? String(s.id) : null;
+  };
+  const onSecret = (key: string, field: string, how: 'typed' | 'environment') => c.audit('secret-supplied', { key, field, how });
+  const envByKey: Record<string, Record<string, string>> = {};
+  const stage = String(c.run.load<{ stage?: string } | null>('plan.json', null)?.stage ?? '');
+  const here = [stage, c.target.tenantName].filter(Boolean).map((n) => n.toLowerCase());
+  for (const e of x.secret_env) if (here.includes(e.tenant.toLowerCase())) (envByKey[e.key] ??= {})[e.field] = e.env;
+  const extra = extraHandlers({
+    dataDir: c.dataDir, neverCopy: x.never_copy, typed: c.inputs.typed, envNames: envByKey, onSecret, sourceId,
+    confirmedAddress: c.inputs.confirmAddress ? cov?.network?.address : undefined, signInAck: c.inputs.signInAck,
+    testedSources: new Set([...testedFailed].map((n) => `!${n}`)),
+  });
+  const resolveRef = (r: Resolver) => async (ref: { type?: string; id?: string; name?: string }) => {
+    const id = await r.resolve(String(ref.type), String(ref.name), undefined, ref.id);
+    return id && id !== 'pending' ? { type: ref.type, id, name: ref.name } : null;
+  };
+
+  const handlers: Record<string, ObjectHandler> = { ...extra };
+  const uploadedNow = new Set<string>();
+
+  handlers.SOURCE = async (w) => {
+    const key = keyOf(w.item);
+    const plan = cov?.sources.find((s) => s.key === key);
+    if (!plan) throw new IscError(`${key}: no source plan; plan again.`);
+    const fromSandbox = c.rollback || !c.source ? null : await readSource(c.source, plan.name, c.dataDir);
+    // A rollback writes back the copy saved at plan time (export format) over the source as the API returns it
+    // now, so fields only the export has are never sent; the saved lists win, so changed lists are restored.
+    const nowInTarget = c.rollback ? await readSource(c.target, plan.name, c.dataDir).catch(() => null) : null;
+    const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean))
+      : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true }) : w.item.object;
+    const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
+      dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say,
+      fileBytes: (n) => attachmentBytes(c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
+      onSecret: (field, how) => onSecret(key, field, how),
+    });
+    sourceIds.set(plan.name, out.id);
+    if (out.uploaded.length) recordUploaded(c.dataDir, c.target.tenantName, plan.name, plan.files.filter((f) => out.uploaded.includes(f.name)));
+    for (const n of out.uploaded) uploadedNow.add(`${plan.name}/${n}`);
+    if (out.test && out.test.status !== 'SUCCESS') testedFailed.add(plan.name);
+    if (out.action === 'create' && !out.test) testedFailed.add(plan.name);
+    if (out.enterAfter.length) c.audit('secrets-to-enter', { key, fields: out.enterAfter });
+    if (out.test) c.audit('source-tested', { key, status: out.test.status });
+    return { action: out.action === 'create' ? 'created' : out.action === 'update' ? 'updated' : 'unchanged', id: out.id, fields: out.changed };
+  };
+
+  if (featureOn(x, 'workflow_route') || c.rollback) {
+    handlers.WORKFLOW = async (w) => {
+      const key = keyOf(w.item);
+      const plan = cov?.workflows.find((p) => p.key === key) ?? planWorkflow(key, w.item.object, w.current?.object ?? null, new Set(), new Map());
+      const pause = featureOff(observationsOf(c.target.tenantName), 'workflow-http-action');
+      if (plan.hasHttpAction && pause) throw new IscError(`${key} has an HTTP action and SailPoint has paused them on ${c.target.tenantName}; held back before anything was switched off.`);
+      const params = featureOn(x, 'workflow_parameters') && JSON.stringify(w.body).includes('"paramID"')
+        ? { s: c.source ? await parameters(c.source) : null, t: await parameters(c.target) } : null;
+      // Forms shown by its steps: sandbox ids replaced by the target's ids for the same names (created earlier in this deploy).
+      // Ids of forms created earlier in this deploy are already translated; the others still hold the sandbox id.
+      const bodyText = JSON.stringify((w.body as any)?.definition ?? {});
+      const fids = formRefs((w.item.object as any)?.definition).filter((fid) => bodyText.includes(fid));
+      let formMap: Map<string, string> | undefined;
+      if (fids.length) {
+        const f = await formNames(c.source, c.target);
+        formMap = new Map();
+        for (const fid of fids) {
+          const name = f.sandbox.get(fid);
+          const to = name ? f.target.get(name) : undefined;
+          if (!to) throw new IscError(`${key} shows ${name ? `the form "${name}"` : `a form (id ${fid})`}, which isn't in ${c.target.tenantName}; nothing of it was written.`);
+          formMap.set(fid, to);
+        }
+      }
+      const out = await writeWorkflow(c.target, w.body, w.current ? String(w.current.self?.id) : null, plan, {
+        sandboxParams: params?.s?.byId, targetParams: params?.t?.byName, launchers: featureOn(x, 'workflow_launchers'), say: w.say, forms: formMap,
+        onLauncher: (id, name) => {
+          const made = c.run.load<{ id: string; name: string }[]>('launchers-created.json', []);
+          c.run.save('launchers-created.json', [...made, { id, name }]);
+          c.audit('launcher-created', { key, id });
+        },
+      });
+      if (out.staysOff) c.audit('workflow-left-off', { key, reason: 'a secret must be entered in SailPoint first' });
+      return { action: out.action === 'create' ? 'created' : 'updated', id: out.id };
+    };
+  }
+
+  // Files of a source the deploy wrote were uploaded with it; files of an unchanged source are uploaded here.
+  handlers.CONNECTOR_FILE = async (w) => {
+    const a = w.item.object as unknown as Attachment;
+    const plan = cov?.sources.find((s) => s.name === a.source);
+    const f = plan?.files.find((y) => y.name === a.name);
+    // Uploaded with its source a moment ago: reported here as uploaded, not sent twice.
+    if (!c.rollback && plan && f && uploadedNow.has(`${plan.name}/${f.name}`)) return { action: 'created', id: String(w.item.self?.id) };
+    if (c.rollback || !plan || !f || !f.upload) return { action: 'unchanged', id: String(w.item.self?.id) };
+    const id = await sourceId(plan.name);
+    if (!id) throw new IscError(`${keyOf(w.item)}: source ${plan.name} isn't in ${c.target.tenantName}.`);
+    await uploadConnectorFile(c.target, id, plan, f, attachmentBytes(c.dataDir, { name: f.name, sha256: f.sha256 }), w.say);
+    recordUploaded(c.dataDir, c.target.tenantName, plan.name, [f]);
+    uploadedNow.add(`${plan.name}/${f.name}`);
+    return { action: 'created', id: String(w.item.self?.id) };
+  };
+
+  handlers.CUSTOM_CONNECTOR = async (w) => {
+    if (c.rollback) return { action: 'unchanged', id: String(w.item.self?.id) };
+    const a = w.item.object as unknown as Attachment;
+    const name = String(a.connector);
+    const bytes = attachmentBytes(c.dataDir, a);
+    if (sha256(bytes) !== a.sha256) throw new IscError(`${a.name} has changed since it was approved. Plan again.`);
+    // Found again by name at deploy time: created if it isn't there, then the .zip is sent as SailPoint's CLI sends it.
+    let conn = findConnector((await customConnectors(c.target)) ?? [], name);
+    let created = false;
+    if (!conn) {
+      w.say?.(`Creating custom connector ${name}`);
+      conn = (await callNamed<CustomConnector>(c.target, `Create connector ${name}`, 'POST', 'custom_connectors', {}, { data: { alias: name } })).data;
+      if (!conn?.id) throw new IscError(`Creating the connector ${name} returned no id.`);
+      created = true;
+      const made = c.run.load<CustomConnector[]>('connectors-created.json', []);
+      c.run.save('connectors-created.json', [...made, { id: String(conn.id), alias: name }]);
+      c.audit('connector-created', { connector: name, id: conn.id });
+    }
+    w.say?.(`Uploading ${a.name} to connector ${name}`);
+    await callNamed(c.target, `Upload connector ${name}`, 'POST', 'custom_connector_version', { id: String(conn.id) }, { data: bytes, headers: { 'Content-Type': 'application/zip' } });
+    c.audit('connector-uploaded', { connector: name, file: a.name, sha256: a.sha256 });
+    return { action: created ? 'created' : 'updated', id: String(conn.id) };
+  };
+
+  handlers.DELETE = async (w) => {
+    const d = String(w.item.self?.name);
+    const cur = c.before.objects.find((o) => keyOf(o).toLowerCase() === d.toLowerCase());
+    if (!cur) throw new IscError(`${d} isn't in the saved copy of the target, so it isn't deleted.`);
+    const now = (await import('./spconfig')).exportConfig;
+    const live = await now(c.target, [d.split('::')[0], 'IDENTITY_PROFILE', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION'].filter((t, n, a) => a.indexOf(t) === n), `iscdm delete check ${c.run.id}`);
+    const curNow = live.objects.find((o) => keyOf(o).toLowerCase() === d.toLowerCase());
+    if (!curNow) return { action: 'unchanged', id: d };
+    const launchers = await listNamed<any>(c.target, 'List launchers', 'launchers').catch(() => [] as any[]);
+    const u = inUse(d, curNow, live.objects, launchers);
+    if (u.usedBy.length) throw new IscError(`${d} is still used by ${u.usedBy.join(', ')}; not deleted.`);
+    await deleteObject(c.target, d, curNow);
+    c.audit('deleted', { key: d });
+    return { action: 'updated', id: d, fields: ['deleted'] };
+  };
+  return handlers;
+}
+
+/** Keys to hold back before writing (left out by the deployer). */
+export function preHoldOf(i: DeployInputs): (key: string) => string | null {
+  const out = new Set((i.leaveOut ?? []).map((k) => k.toLowerCase()));
+  return (key) => (out.has(key.toLowerCase()) ? 'Left out by the deployer: it needs a new secret while it is on in the target.' : null);
+}
+
+/** Copies the attached files a plan uses into the deployment's folder (evidence of what was approved). */
+export function keepAttachmentsWithRun(run: Run, dataDir: string, bundle: ExportDoc): void {
+  for (const o of bundle.objects.filter((y) => PSEUDO_TYPES.has(String(y.self?.type)) && y.self?.type !== 'DELETE')) {
+    const a = o.object as unknown as Attachment;
+    const f = join(attachDir(dataDir), a.sha256, a.name);
+    if (!existsSync(f)) continue;
+    const dir = join(run.dir, 'files', a.sha256);
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(f, join(dir, a.name));
+  }
+}
+
+export { ORG_SETTINGS, secretRefs };
+
+/** The planned deletes whose names weren't typed exactly by the approver. */
+export function untypedDeletes(cov: Coverage | null | undefined, typed: Record<string, string>): string[] {
+  return (cov?.deletes ?? []).filter((d) => String(typed?.[d.key] ?? '').trim() !== d.key.split('::').slice(1).join('::')).map((d) => d.key);
+}
+
+// ------------------------------------------------------------------------------------- plan text
+
+const short = (v: unknown): string => {
+  const t = v === undefined ? '(not set)' : typeof v === 'string' ? v : JSON.stringify(v);
+  return t.length > 120 ? `${t.slice(0, 117)}...` : t;
+};
+
+/** The coverage as titled lists, for the plan text and the report. Plain text; callers escape it. */
+export function coverageSections(cov: Coverage | null | undefined): { title: string; lines: string[] }[] {
+  if (!cov) return [];
+  const out: { title: string; lines: string[] }[] = [];
+  if (cov.order.length) out.push({ title: 'Deploy order', lines: cov.order.map((s) => `${s.step}. ${s.label}: ${s.keys.join(', ')}`) });
+  const routed = Object.entries(cov.routes);
+  if (routed.length) {
+    out.push({
+      title: 'How each object is written',
+      lines: routed.map(([k, r]) => `${k}: ${r === 'import' ? "SailPoint's import" : r === 'confighub' ? 'Configuration Hub' : 'its own API, partial updates'}${cov.sources.find((s) => s.key === k)?.routeReason ? ` (${cov.sources.find((s) => s.key === k)!.routeReason})` : ''}`),
+    });
+  }
+  if (cov.secrets.length) {
+    const word = { kept: 'kept as in the target', supplied: 'supplied on deploy', enter: 'to enter (on the deploy screen or in SailPoint afterwards)' };
+    out.push({ title: 'Secrets', lines: cov.secrets.map((s) => `${s.key} ${s.field}: ${word[s.state]}${s.how ? ` (${s.how === 'environment' ? 'environment variable' : 'typed'})` : ''}`) });
+  }
+  if (cov.safety.length) out.push({ title: 'Secret safety check', lines: cov.safety.map((s) => `${s.connectorType}: ${s.status}`) });
+  if (cov.workflows.length) {
+    out.push({
+      title: 'Workflows: switching off and secrets',
+      lines: cov.workflows.map((w) => [
+        `${w.key}: ${w.create ? 'new, created switched off' : w.switchOff ? 'on in the target, switched off for the update and switched back on' : 'off in the target'}`,
+        w.kept.length ? `; keeps the target's secret at ${w.kept.join(', ')}` : '',
+        w.enterAfter.length ? `; secret to enter in SailPoint after the deploy at ${w.enterAfter.join(', ')}, so it stays off until then` : '',
+        w.missingParameters.length ? `; parameters missing in the target: ${w.missingParameters.join(', ')}` : '',
+        cov.mayLeaveOut.includes(w.key) ? '; the deployer may leave it out' : '',
+      ].join('')),
+    });
+  }
+  if (cov.settings.length) {
+    out.push({ title: 'Tenant settings, field by field', lines: cov.settings.map((s) => `${s.key} ${s.field}: ${short(s.before)} to ${s.neverCopied ? '(never copied, stays as it is)' : short(s.after)}`) });
+  }
+  if (cov.network) {
+    out.push({ title: 'Network allow list', lines: [
+      `Checked against ${cov.network.address || '(no address set in Settings)'}: ${cov.network.allowed ? 'still allowed after the change' : 'NOT allowed after the change'}.`,
+      `Allowed after the change: ${cov.network.ranges.join(', ') || '(no limit)'}.`,
+      'The deployer confirms on the deploy screen that this is still this computer\'s address.',
+    ] });
+  }
+  if (cov.signIn) out.push({ title: 'Sign-in provider', lines: ['The deployer types the target\'s name to confirm the sign-in provider change.'] });
+  if (cov.deletes.length) {
+    out.push({ title: 'Deletes', lines: cov.deletes.map((d) => `${d.key}: ${d.usedBy.length ? `still used by ${d.usedBy.join(', ')}` : 'not in use'}. Its copy is saved before it is deleted.${d.effect ? ` ${d.effect}` : ''}${d.limits ? ` ${d.limits}` : ''}`) });
+  }
+  if (cov.targetOnly.length) {
+    // One line per type: how many, the first few names, and the reason once.
+    const byType = new Map<string, typeof cov.targetOnly>();
+    for (const t of cov.targetOnly) { const k = t.key.split('::')[0]; byType.set(k, [...(byType.get(k) ?? []), t]); }
+    out.push({ title: 'Only in the target', lines: [...byType].map(([type, l]) => {
+      const names = l.slice(0, 5).map((t) => t.key.split('::').slice(1).join('::')).join(', ');
+      return `${l.length} ${type.toLowerCase().replace(/_/g, ' ')} object${l.length === 1 ? '' : 's'} (${names}${l.length > 5 ? `, and ${l.length - 5} more` : ''}): ${l[0].reason}`;
+    }) });
+  }
+  if (cov.files.length) out.push({ title: 'Connector files', lines: cov.files.flatMap((f) => f.files.map((y) => `${f.source} / ${y.name}: ${y.bytes} bytes, sha256 ${y.sha256}. ${y.note}`)) });
+  if (cov.connectors.length) out.push({ title: 'Custom connectors', lines: cov.connectors.map((c) => `${c.name}: ${c.bytes} bytes, sha256 ${c.sha256}`) });
+  if (cov.neverDeployed.length) out.push({ title: 'Never deployed to this tenant', lines: cov.neverDeployed });
+  if (cov.features.length) {
+    out.push({ title: 'Features used', lines: cov.features.map((f) => `${f.label}: ${f.on ? 'on' : 'off'}, ${f.tried ? 'run on a real tenant' : 'not yet tried on a tenant'} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'})`) });
+  }
+  return out;
+}

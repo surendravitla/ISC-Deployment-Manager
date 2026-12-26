@@ -1,0 +1,298 @@
+/**
+ * Notifications and change tickets. Every channel is optional and switched on by its environment
+ * variables; a failing channel never stops a deployment (it is recorded in the audit trail).
+ *
+ * Notifications
+ *   Email:    SMTP_HOST, SMTP_PORT (587), SMTP_SECURE (false), SMTP_USER, SMTP_PASSWORD, SMTP_FROM
+ *   Slack:    SLACK_WEBHOOK_URL              (Slack incoming webhook)
+ *   Teams:    TEAMS_WEBHOOK_URL              (Teams Workflows webhook; Adaptive Card payload)
+ *   Webhook:  WEBHOOK_URL, WEBHOOK_SECRET    (JSON POST, signed with HMAC-SHA256 in X-ISCDM-Signature)
+ * Change tickets (policy.ticket.system)
+ *   ServiceNow: SN_INSTANCE (https://acme.service-now.com) + SN_USER/SN_PASSWORD, or SN_TOKEN
+ *   Jira:       JIRA_BASE_URL + JIRA_USER/JIRA_TOKEN (Cloud), or JIRA_PAT (Server/Data Center)
+ */
+import { createHmac } from 'node:crypto';
+import nodemailer from 'nodemailer';
+import { IscClient } from './client';
+import { NotifyEvent, Policy } from './policy';
+import { approverEmails } from './roles';
+
+export interface NoticeContext {
+  event: NotifyEvent;
+  runId: string;
+  ticket: string;
+  title: string;
+  target: string;
+  actor: string;
+  summary: string;
+  details?: string[];
+  /** Link to the Deployments page instead of the deployment (drift and digest messages). */
+  home?: boolean;
+}
+
+const TITLES: Record<NotifyEvent, string> = {
+  planned: 'Deployment waiting for approval',
+  approved: 'Deployment approved',
+  rejected: 'Deployment rejected',
+  deployed: 'Deployed',
+  verify_passed: 'Deployment verified',
+  verify_failed: 'Deployment verification failed',
+  rolled_back: 'Deployment rolled back',
+  failed: 'Deployment step failed',
+  watch_passed: 'Deployment still healthy',
+  watch_failed: 'Deployment needs attention',
+  drift_found: 'Changes made outside Deployment Manager',
+  digest: 'Deployments digest',
+};
+
+/**
+ * The web version's address, when other people can open it: empty when unset, not http(s), or this computer's
+ * own address (localhost), which would only open on the computer that sent the message.
+ */
+export function webAddress(policy: Policy): string {
+  const u = String(policy.app_url ?? '').trim().replace(/\/+$/, '');
+  if (!u) return '';
+  try {
+    const url = new URL(u);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\./.test(host) || host === '0.0.0.0') return '';
+  } catch {
+    return '';
+  }
+  return u;
+}
+
+export interface Link {
+  label: string;
+  url: string;
+}
+
+const LINK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+
+/**
+ * What an "Open in the app" link asks to show: a deployment by id, or the Deployments page. Accepts
+ * iscdm://deployment?id=<id>, iscdm://deployments and the query part of the app's own address (id=<id> or home=1).
+ * Anything else is refused (null). A link only chooses a page.
+ */
+export function openTarget(input: string): { id?: string; home?: boolean } | null {
+  const raw = String(input ?? '').trim();
+  if (raw.length > 300) return null;
+  let query = raw;
+  const scheme = /^iscdm:\/\/([a-z-]+)\/?(?:\?(.*))?$/i.exec(raw);
+  if (scheme) {
+    const what = scheme[1].toLowerCase();
+    if (what === 'deployments') return { home: true };
+    if (what !== 'deployment') return null;
+    query = scheme[2] ?? '';
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+    return null;
+  }
+  const q = new URLSearchParams(query.replace(/^\?/, ''));
+  if (q.get('home') === '1' && !q.get('id')) return { home: true };
+  const id = q.get('id') ?? '';
+  return LINK_ID.test(id) ? { id } : null;
+}
+
+/**
+ * Links to a deployment (or to the Deployments page without a runId) for messages:
+ *  - "Open in the app": the link page when one is set (it asks an open app first, then starts a closed one with
+ *    an iscdm:// link), otherwise the open app's own address on this computer. Teams and other chat apps open
+ *    web links but not iscdm:// links, so the message never carries an iscdm:// link itself.
+ *  - "Open in the browser": the web version, when it has an address other people can reach.
+ * The deployment id goes after # in the link page's address, so it isn't sent to the page's host.
+ */
+export function linksFor(policy: Policy, runId?: string): Link[] {
+  const out: Link[] = [];
+  const l = policy.links ?? { desktop: false, port: 0, page: '' };
+  if (l.desktop && l.port > 0) {
+    const page = String(l.page ?? '').trim();
+    const target = runId ? `id=${encodeURIComponent(runId)}` : 'home=1';
+    out.push({
+      label: 'Open in the app',
+      url: page ? `${page.replace(/#.*$/, '')}#${target}&port=${l.port}` : `http://127.0.0.1:${l.port}/open?${target}`,
+    });
+  }
+  const web = webAddress(policy);
+  if (web) out.push({ label: 'Open in the browser', url: runId ? `${web}/#/deployment?id=${encodeURIComponent(runId)}` : `${web}/#/deployments` });
+  return out;
+}
+
+export function configuredChannels(env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  if (env.SMTP_HOST || env.ISCDM_EMAIL_TRANSPORT === 'json') out.push('Email');
+  if (env.SLACK_WEBHOOK_URL) out.push('Slack');
+  if (env.TEAMS_WEBHOOK_URL) out.push('Microsoft Teams');
+  if (env.WEBHOOK_URL) out.push('Webhook');
+  return out;
+}
+
+async function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${new URL(url).host} answered HTTP ${r.status}`);
+}
+
+/** Emails sent with ISCDM_EMAIL_TRANSPORT=json (tests and dry runs) are kept here. */
+export const sentEmails: any[] = [];
+
+async function sendEmail(to: string[], subject: string, text: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!to.length) return;
+  const transport = env.ISCDM_EMAIL_TRANSPORT === 'json'
+    ? nodemailer.createTransport({ jsonTransport: true })
+    : nodemailer.createTransport({
+        host: env.SMTP_HOST,
+        port: Number(env.SMTP_PORT ?? 587),
+        secure: env.SMTP_SECURE === 'true',
+        auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD } : undefined,
+      });
+  const info = await transport.sendMail({ from: env.SMTP_FROM || 'ISC Deployment Manager <no-reply@localhost>', to, subject, text });
+  if (env.ISCDM_EMAIL_TRANSPORT === 'json') sentEmails.push(JSON.parse(String((info as any).message)));
+}
+
+export interface NotifyResult {
+  channel: string;
+  ok: boolean;
+  error?: string;
+}
+
+export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
+  if (!policy.notifications.events.includes(ctx.event)) return [];
+  const title = ctx.ticket || ctx.runId ? `${TITLES[ctx.event]}: ${ctx.ticket || ctx.runId}` : TITLES[ctx.event];
+  const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId);
+  const text = [...(ctx.title ? [`${ctx.title}${ctx.target ? ` → ${ctx.target}` : ''}`] : []), ctx.summary, ...(ctx.details ?? []), ...(ctx.actor ? [`By ${ctx.actor}`] : [])];
+  const lines = [...text, ...links.map((l) => `${l.label}: ${l.url}`)];
+  const tasks: [string, () => Promise<void>][] = [];
+
+  if (env.SMTP_HOST || env.ISCDM_EMAIL_TRANSPORT === 'json') {
+    tasks.push(['Email', async () => {
+      const to = new Set(policy.notifications.email.to);
+      if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(policy, client)).forEach((e) => to.add(e));
+      await sendEmail([...to], title, lines.join('\n'), env);
+    }]);
+  }
+  if (env.SLACK_WEBHOOK_URL) {
+    tasks.push(['Slack', () => post(env.SLACK_WEBHOOK_URL!, {
+      text: title,
+      blocks: [
+        { type: 'section', text: { type: 'mrkdwn', text: `*${title}*\n${text.join('\n')}` } },
+        ...(links.length ? [{ type: 'actions', elements: links.map((l) => ({ type: 'button', text: { type: 'plain_text', text: l.label }, url: l.url })) }] : []),
+      ],
+    })]);
+  }
+  if (env.TEAMS_WEBHOOK_URL) {
+    tasks.push(['Microsoft Teams', () => post(env.TEAMS_WEBHOOK_URL!, {
+      type: 'message',
+      attachments: [{
+        contentType: 'application/vnd.microsoft.card.adaptive',
+        content: {
+          $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+          type: 'AdaptiveCard',
+          version: '1.4',
+          body: [
+            { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Medium', wrap: true },
+            ...text.map((l) => ({ type: 'TextBlock', text: l, wrap: true, spacing: 'Small' })),
+          ],
+          actions: links.map((l) => ({ type: 'Action.OpenUrl', title: l.label, url: l.url })),
+        },
+      }],
+    })]);
+  }
+  if (env.WEBHOOK_URL) {
+    tasks.push(['Webhook', () => {
+      const body = { ...ctx, changeTitle: ctx.title, title, link: links[links.length - 1]?.url ?? '', links, at: new Date().toISOString() };
+      const sig = env.WEBHOOK_SECRET ? createHmac('sha256', env.WEBHOOK_SECRET).update(JSON.stringify(body)).digest('hex') : '';
+      return post(env.WEBHOOK_URL!, body, sig ? { 'X-ISCDM-Signature': `sha256=${sig}` } : {});
+    }]);
+  }
+  const results: NotifyResult[] = [];
+  for (const [channel, run] of tasks) {
+    try {
+      await run();
+      results.push({ channel, ok: true });
+    } catch (e) {
+      results.push({ channel, ok: false, error: (e as Error).message });
+    }
+  }
+  return results;
+}
+
+// ------------------------------------------------------------------------------------------ tickets
+
+export interface TicketStatus {
+  system: string;
+  found: boolean;
+  approved: boolean;
+  status: string;
+  url?: string;
+}
+
+function snAuth(env: NodeJS.ProcessEnv): Record<string, string> {
+  if (env.SN_TOKEN) return { Authorization: `Bearer ${env.SN_TOKEN}` };
+  return { Authorization: `Basic ${Buffer.from(`${env.SN_USER}:${env.SN_PASSWORD}`).toString('base64')}` };
+}
+
+function jiraAuth(env: NodeJS.ProcessEnv): Record<string, string> {
+  if (env.JIRA_PAT) return { Authorization: `Bearer ${env.JIRA_PAT}` };
+  return { Authorization: `Basic ${Buffer.from(`${env.JIRA_USER}:${env.JIRA_TOKEN}`).toString('base64')}` };
+}
+
+async function getJson(url: string, headers: Record<string, string>): Promise<any> {
+  const r = await fetch(url, { headers: { Accept: 'application/json', ...headers } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`${new URL(url).host} answered HTTP ${r.status}`);
+  return r.json();
+}
+
+export function ticketSystemReady(policy: Policy, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (policy.ticket.system === 'servicenow') return !!env.SN_INSTANCE && !!(env.SN_TOKEN || (env.SN_USER && env.SN_PASSWORD));
+  if (policy.ticket.system === 'jira') return !!env.JIRA_BASE_URL && !!(env.JIRA_PAT || (env.JIRA_USER && env.JIRA_TOKEN));
+  return false;
+}
+
+export async function ticketStatus(policy: Policy, ticket: string, env: NodeJS.ProcessEnv = process.env): Promise<TicketStatus | null> {
+  const sys = policy.ticket.system;
+  if (sys === 'none' || !ticket) return null;
+  if (!ticketSystemReady(policy, env)) throw new Error(`Ticket system ${sys} is selected in the policy but its connection settings are missing.`);
+  if (sys === 'servicenow') {
+    const base = env.SN_INSTANCE!.replace(/\/+$/, '');
+    const q = new URLSearchParams({ sysparm_query: `number=${ticket}`, sysparm_fields: 'sys_id,number,approval,state', sysparm_limit: '1' });
+    const body = await getJson(`${base}/api/now/table/change_request?${q}`, snAuth(env));
+    const rec = body?.result?.[0];
+    if (!rec) return { system: 'ServiceNow', found: false, approved: false, status: 'not found' };
+    const approved = (policy.ticket.approved_values.length ? policy.ticket.approved_values : ['approved'])
+      .some((v) => v.toLowerCase() === String(rec.approval).toLowerCase());
+    return { system: 'ServiceNow', found: true, approved, status: String(rec.approval), url: `${base}/change_request.do?sys_id=${rec.sys_id}` };
+  }
+  const base = env.JIRA_BASE_URL!.replace(/\/+$/, '');
+  const issue = await getJson(`${base}/rest/api/2/issue/${encodeURIComponent(ticket)}?fields=status`, jiraAuth(env));
+  if (!issue) return { system: 'Jira', found: false, approved: false, status: 'not found' };
+  const name = String(issue.fields?.status?.name ?? '');
+  const approved = (policy.ticket.approved_values.length ? policy.ticket.approved_values : ['Approved'])
+    .some((v) => v.toLowerCase() === name.toLowerCase());
+  return { system: 'Jira', found: true, approved, status: name, url: `${base}/browse/${encodeURIComponent(ticket)}` };
+}
+
+/** Adds a note to the change ticket. True when one was posted, false when updates are off or nothing is connected. */
+export async function postTicketUpdate(policy: Policy, ticket: string, text: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const sys = policy.ticket.system;
+  if (sys === 'none' || !ticket || !policy.ticket.post_updates || !ticketSystemReady(policy, env)) return false;
+  if (sys === 'servicenow') {
+    const base = env.SN_INSTANCE!.replace(/\/+$/, '');
+    const q = new URLSearchParams({ sysparm_query: `number=${ticket}`, sysparm_fields: 'sys_id', sysparm_limit: '1' });
+    const rec = (await getJson(`${base}/api/now/table/change_request?${q}`, snAuth(env)))?.result?.[0];
+    if (!rec) throw new Error(`ServiceNow change ${ticket} not found`);
+    const r = await fetch(`${base}/api/now/table/change_request/${rec.sys_id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...snAuth(env) },
+      body: JSON.stringify({ work_notes: text }),
+    });
+    if (!r.ok) throw new Error(`ServiceNow answered HTTP ${r.status}`);
+    return true;
+  }
+  const base = env.JIRA_BASE_URL!.replace(/\/+$/, '');
+  const r = await fetch(`${base}/rest/api/2/issue/${encodeURIComponent(ticket)}/comment`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...jiraAuth(env) },
+    body: JSON.stringify({ body: text }),
+  });
+  if (!r.ok) throw new Error(`Jira answered HTTP ${r.status}`);
+  return true;
+}
