@@ -15,7 +15,8 @@ Three workflows for a repository that holds your SailPoint configuration as file
 2. Copy the three `.yml` files to `.github/workflows/` and put a `policy.json` at the top. The smallest one:
 
    ```json
-   { "extras": { "features": { "git_deploy": true, "git_export": true, "source_route": true, "workflow_route": true } } }
+   { "checks": { "config_check_after_deploy": true },
+     "extras": { "features": { "git_deploy": true, "git_export": true, "source_route": true, "workflow_route": true } } }
    ```
 
    An author can't approve their own change and an approver can't deploy, unless the policy says otherwise.

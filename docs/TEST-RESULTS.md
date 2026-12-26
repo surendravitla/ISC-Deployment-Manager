@@ -178,6 +178,10 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N26 | GitHub: plan the pull request against the target, from the files alone | Pass, after two fixes | 5 objects, the same as the app's own plan of them; SailPoint's import check has 0 errors. Fixed: a target on another API address couldn't be set; a new source written through its own API was reported missing by the import check |
 | N27 | GitHub: review and merge | Pass | The approving review of the last commit was found and recorded |
 | N28 | GitHub: deploy after the merge | Fault found and fixed | The deploy ran on another machine than the plan and couldn't open its sealed files. It stopped before writing anything |
+| N29 | GitHub: a push to main without a pull request | Pass | Refused: nobody reviewed a plan for it |
+| N30 | GitHub: review, merge, deploy, verify | Pass | 5 objects (group, source, identity profile, role, lifecycle state) created in 63 seconds from the files alone; compared afterwards, all as in the sandbox. Both GitHub accounts belong to one person, so this shows that the approval step works, not that a second person looked |
+| N31 | GitHub: roll back | Pass, after one fix | All 5 deleted, none left. Fixed: the workflow wasn't allowed to look up the pull request |
+| N32 | Sources written through their own API (partial updates) | Pass | New delimited file source, created and rolled back |
 
 | Run against simulated tenants | Result |
 |---|---|

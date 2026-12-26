@@ -42,6 +42,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   import check as pointing to nothing.
 - **Fixed: pipelines with separate machines for plan and deploy** couldn't open the plan's sealed files. The templates now
   give every job the same key.
+- **Fixed: identity profiles shown as changed** right after a deploy, when the only difference was the id of the same source.
 - **Secrets by name.** Files in Git hold `${secret:NAME}`; the deploy reads the value from `ISCDM_SECRET_NAME` and stops
   before writing anything when it isn't set. Replacing a secret the target already has is a choice of its own, switched off.
 - **Export to Git** can push to a repository set under Connections, with no working copy on the server. Its files now hold

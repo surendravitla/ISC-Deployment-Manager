@@ -135,7 +135,10 @@ function strip(value: any): any {
   }
   if (value && typeof value === 'object') {
     const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k)) out[k] = strip(v);
+    // A source named beside its id is the same source on every tenant, though its id is not: SailPoint puts the
+    // target's own id into an identity profile's mappings when it imports them.
+    const named = typeof value.sourceName === 'string' && value.sourceName !== '';
+    for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k) && !(named && k === 'sourceId')) out[k] = strip(v);
     // SailPoint returns an unset group of fields as null on one tenant and as its fields, all null, on another.
     const vals = Object.values(out);
     if (vals.length && vals.every((v) => v === null)) return null;

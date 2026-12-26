@@ -320,7 +320,8 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           log(r.deleted.length || r.deleteFailed.length ? 'Delete by hand:' : "Delete by hand (Config Hub can't remove added objects; or re-run with --delete-added):");
           r.manualCleanup.forEach((k) => log(`  ${k}`));
         }
-        return 0;
+        // A pipeline must not show a rollback as done while something it was asked to delete is still there.
+        return r.deleteFailed.length ? 1 : 0;
       }
       case 'report': {
         const run = new Run(need(a, 'run'));

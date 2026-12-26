@@ -86,3 +86,10 @@ test('a field left out on one side and empty on the other is not a difference', 
   right['GOVERNANCE_GROUP::Acme Group'].owner.emailAddress = 'owner@acme.test';
   assert.deepEqual(compare(left, right).changed['GOVERNANCE_GROUP::Acme Group'].map((c) => c.path), ['owner.emailAddress']);
 });
+
+test('the id of a source named beside it is no difference between tenants; another source is', () => {
+  const map = (sourceId: string, sourceName: string) => ({ version: 1, objects: [{ self: { type: 'IDENTITY_PROFILE', name: 'P' }, object: { name: 'P', at: { attributes: { attributeName: 'uid', sourceId, sourceName } } } }] }) as any;
+  assert.deepEqual(compare(normalize(map('1', 'HR')), normalize(map('2', 'HR'))).changed, {});
+  assert.notDeepEqual(normalize(map('1', 'HR')), normalize(map('1', 'Other')));
+  assert.notDeepEqual(normalize(map('1', '')), normalize(map('2', '')));
+});
