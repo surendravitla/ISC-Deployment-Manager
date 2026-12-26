@@ -13,7 +13,7 @@ WORKDIR /engine
 COPY package.json package-lock.json tsconfig.json ./
 COPY src ./src
 COPY rules ./rules
-RUN npm ci && npm run build && npm pack --pack-destination /out
+RUN mkdir -p /out && npm ci && npm run build && npm pack --pack-destination /out
 
 # ---- Stage 2: the kit's Angular front end, with the Deployments screens --------------------------
 FROM node:20-alpine AS angular-builder
