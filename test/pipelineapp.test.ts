@@ -82,6 +82,10 @@ test('approved in the app: not by who wrote it, not deployed before it or by the
   assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 1);
   const waiting = step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '1' });
   await new Promise((r) => setTimeout(r, 1500));
+  // The app is updated in the meantime: gone for a moment, then back at the same address.
+  const at0 = (server.address() as AddressInfo).port;
+  server.closeAllConnections(); await new Promise((r) => server.close(r)); await new Promise((r) => setTimeout(r, 1200));
+  await new Promise<void>((r) => { server.listen(at0, '127.0.0.1', r); });
   const yes = await call(person('blake'), 'POST', `${at}/decision`, { decision: 'approve', comment: 'Read it' });
   assert.equal(yes.body.status, 'Approved, not deployed', JSON.stringify(yes.body).slice(0, 300));
   const went = await waiting;

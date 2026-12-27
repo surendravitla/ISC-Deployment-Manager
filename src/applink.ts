@@ -48,11 +48,16 @@ async function ask(link: { url: string; key: string }, method: string, path: str
       try { j = JSON.parse(text); } catch { /* not the app's answer */ }
       if (r.ok && j) return j;
       last = j?.error ?? `HTTP ${r.status}`;
-      if (r.status < 500 && r.status !== 429) break;
-    } catch (e) { last = (e as Error & { cause?: Error }).cause?.message || (e as Error).message; }
+      if (r.status < 500 && r.status !== 429) throw new IscError(`The app at ${link.url} didn't take it: ${last}`);
+    } catch (e) {
+      if (e instanceof IscError) throw e;
+      last = (e as Error & { cause?: Error }).cause?.message || (e as Error).message; }
   }
-  throw new IscError(`The app at ${link.url} didn't take it: ${last}`);
+  throw new Away(`The app at ${link.url} didn't take it: ${last}`);
 }
+
+/** No answer, or an error of the app's own: it may be starting again. */
+class Away extends IscError {}
 
 /** Every record of the run as it leaves the pipeline: exports of the tenants without anything that looks like a credential. */
 export function recordsOf(run: Run): Record<string, unknown> {
@@ -86,7 +91,14 @@ export async function approvalsFromApp(run: Run, deployer: string, waitMinutes: 
   const q = new URLSearchParams({ deployer, planned: p.created, bundle: p.bundleHash ?? '' });
   const until = Date.now() + waitMinutes * 60_000;
   for (let told = false; ; told = true) {
-    const a = await ask(link, 'GET', `/deployments/${encodeURIComponent(run.id)}/approvals?${q}`);
+    let a: any;
+    try { a = await ask(link, 'GET', `/deployments/${encodeURIComponent(run.id)}/approvals?${q}`); } catch (e) {
+      // An app that is being updated is back in a minute: somebody waiting for it goes on waiting.
+      if (!(e instanceof Away) || Date.now() >= until) throw e;
+      await new Promise((r) => setTimeout(r, Number(process.env.ISCDM_APP_POLL_MS ?? 20_000)));
+      told = false;
+      continue;
+    }
     if (a.state === 'approved') {
       const list = a.approvals as Approval[];
       if (!list.length || list.some((x) => x.bundleHash !== p.bundleHash || x.decision !== 'approve')) throw new IscError('The app answered with an approval of something else. Nothing was deployed.');
