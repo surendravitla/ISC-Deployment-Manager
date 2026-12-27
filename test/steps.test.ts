@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { FakeTenant } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
 
 const STEPS = resolve(__dirname, '../../ci/steps.sh');
@@ -99,4 +100,34 @@ test('two approvals and an exception: the rules of the plan hold in every later 
   git('commit', '-q', '--amend', '-m', 'three\n\nException: the owner sends it on Monday');
   const asked = await step('plan', { ...range(), TICKET: 'CHG3' });
   assert.match(asked.out, /the owner sends it on Monday/);
+});
+
+test('test, then production: planned for the second tenant once verified in the first, with its own values, approval and rollback', { skip }, async () => {
+  const second = new FakeTenant('acme-prod'); await second.start();
+  try {
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, stages: [{ name: 'test', target_prefix: 'ISC_DST' }, { name: 'production', target_prefix: 'ISC_PRD', requires_previous: true }], extras: { features: { git_deploy: true, tenant_values: true } } }));
+    git('add', '.'); git('commit', '-qm', 'two stages');
+    file('%%LABEL%%'); writeFileSync('config/test.target.properties', '%%LABEL%%=for test\n'); writeFileSync('config/production.target.properties', '%%LABEL%%=for production\n');
+    git('add', '.'); git('commit', '-qm', 'a value of each tenant');
+    const prd = { ISC_PRD_TENANT: 'acme-prod', ISC_PRD_BASE_URL: second.baseUrl, ISC_PRD_CLIENT_ID: 'x', ISC_PRD_CLIENT_SECRET: 'y' };
+    const next = { ...prd, TICKET: 'CHG1-production', PREVIOUS: 'CHG1', STAGE: 'production' };
+    const p1 = await step('plan', range()); assert.equal(p1.code, 0, p1.out);
+    const early = await step('plan', next);
+    assert.deepEqual([early.code, /hasn't been verified/.test(early.out)], [1, true], early.out);
+    assert.equal((await step('approve', { APPROVER: 'blake' })).code, 0);
+    const d1 = await step('deploy', { DEPLOYER: 'casey' }); assert.equal(d1.code, 0, d1.out);
+    assert.equal(readFileSync('runs/last', 'utf8').trim(), 'CHG1');
+    // Another machine: only the run files are there.
+    rmSync('policy.json'); rmSync('config', { recursive: true });
+    const p2 = await step('plan', next); assert.equal(p2.code, 0, p2.out);
+    assert.equal((await step('deploy', { ...next, DEPLOYER: 'casey' })).code, 1, 'it needs an approval of its own');
+    assert.equal((await step('approve', { ...next, APPROVER: 'avery' })).code, 1, 'nor its author here');
+    assert.equal((await step('approve', { ...next, APPROVER: 'blake' })).code, 0);
+    const d2 = await step('deploy', { ...next, DEPLOYER: 'casey' }); assert.equal(d2.code, 0, d2.out);
+    const value = (t: FakeTenant) => t.objects['TRANSFORM::Acme Git']?.object!.attributes.value;
+    assert.deepEqual([value(env.prd), value(second)], ['for test', 'for production']);
+    assert.equal(readFileSync('runs/last', 'utf8').trim(), 'CHG1-production');
+    const back = await step('rollback', { ...next, DEPLOYER: 'casey', REASON: 'x', DELETE_ADDED: 'true' }); assert.equal(back.code, 0, back.out);
+    assert.deepEqual([value(env.prd), value(second)], ['for test', undefined]);
+  } finally { await second.stop(); }
 });

@@ -21,6 +21,8 @@ def files = { all -> withCredentials((env.ISCDM_APP_URL ? [string(credentialsId:
   string(credentialsId: 'isc-dst-client-id', variable: 'ISC_DST_CLIENT_ID'),
   string(credentialsId: 'isc-dst-client-secret', variable: 'ISC_DST_CLIENT_SECRET'),
   string(credentialsId: 'iscdm-secrets-key', variable: 'ISCDM_SECRETS_KEY'),
+  // string(credentialsId: 'isc-prd-client-id', variable: 'ISC_PRD_CLIENT_ID'),
+  // string(credentialsId: 'isc-prd-client-secret', variable: 'ISC_PRD_CLIENT_SECRET'),
   // One line for each ${secret:NAME} the files name:
   // string(credentialsId: 'hr-password', variable: 'ISCDM_SECRET_HR_PASSWORD'),
 ]) { all() } }
@@ -36,6 +38,7 @@ pipeline {
     string(name: 'SELECTION', defaultValue: 'select.txt', description: 'Objects of the sandbox (TYPE::name per line)')
     string(name: 'EXCEPTION', defaultValue: '', description: 'Deploy without missing values: why. Needs one more approval')
     string(name: 'DEPLOYMENT', defaultValue: '', description: 'Roll back: number of the build that deployed')
+    string(name: 'STAGE', defaultValue: '', description: 'Roll back: which stage of the path, or first. Empty: the last one deployed')
     string(name: 'REASON', defaultValue: '', description: 'Roll back: why')
     booleanParam(name: 'DELETE_ADDED', defaultValue: false, description: 'Roll back: also delete what it added')
   }
@@ -46,6 +49,9 @@ pipeline {
     ISC_DST_TENANT = 'acme'
     // ISC_DST_BASE_URL = 'https://acme.api.identitynow.com'   only if the address is another one
     MAIN_BRANCH = 'main'
+    // Test, then production: the later stages of "stages" in policy.json, in order, separated by commas. Each has its own
+    // variables, such as ISC_PRD_TENANT here and the credentials isc-prd-client-id and isc-prd-client-secret at the top.
+    NEXT_STAGES = ''
     // To list deployments in the app too: its address, and the credential iscdm-app-key (Settings, Pipelines in the app).
     // With APPROVE_IN 'app' they are also approved there: the build waits for it for ISCDM_APP_WAIT minutes and then deploys
     // by itself, as the person who made the last commit. DEPLOY 'manual': somebody of DEPLOYERS starts the deploy.
@@ -84,6 +90,8 @@ pipeline {
                   # commits merged without a merge commit are one change.
                   if [ -n "$DEPLOYS" ]; then
                     BASE="$HEAD^1"; before="${GIT_PREVIOUS_COMMIT:-none}"
+                    # Built again for the same commit: what the last build that went well was made for.
+                    [ "$before" != "$HEAD" ] || before="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-none}"
                     [ "$before" = "$HEAD" ] || ! git merge-base --is-ancestor "$before" "$HEAD" 2>/dev/null || BASE="$before"
                     export BASE
                   else export BASE="$(git merge-base "origin/$MAIN_BRANCH" HEAD)"; fi
@@ -103,38 +111,43 @@ pipeline {
         archiveArtifacts artifacts: 'runs/*/plan.md', allowEmptyArchive: true
       }
     }
-    stage('Approve') {
-      when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS && env.APPROVE_IN != 'app' } }
-      steps {
-        script {
-          // Asked again until there are as many approvals as the plan needs, each from somebody else.
-          def left = 1, had = []
-          while (left > 0) {
-            def who = input(message: "Approve ${env.RUN_TICKET}? Read plan.md in this build's artifacts first.${had ? ' ' + left + ' more needed.' : ''}", ok: 'Approve', submitter: env.APPROVERS, submitterParameter: 'APPROVER')
-            if (who == env.AUTHOR) { error("${who} started this build, so somebody else has to approve it.") }
-            if (had.contains(who)) { echo "${who} approved already, so somebody else has to."; continue }
-            files { withEnv(["TICKET=${env.RUN_TICKET}", "APPROVER=${who}", "COMMENT=Approved in Jenkins build ${env.BUILD_NUMBER}"]) { app('approve') } }
-            had.add(who)
-            left = readFile('runs/approvals-left').trim().toInteger()
-          }
-        }
-      }
-    }
-    stage('Wait for the approval in the app') {
-      when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS && env.APPROVE_IN == 'app' } }
-      steps {
-        script {
-          env.STARTED_BY = env.FROM_GIT ? sh(script: 'git log -1 --format=%ae', returnStdout: true).trim() : env.AUTHOR
-          files { withEnv(["TICKET=${env.RUN_TICKET}", "DEPLOYER=${env.STARTED_BY}"]) { app('wait') } }
-        }
-      }
-    }
-    stage('Deploy and verify') {
+    // The tenants of the path, one after the other: each is planned, approved, deployed and verified before the next.
+    stage('Approve, deploy and verify') {
       when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS } }
       steps {
         script {
-          def who = env.APPROVE_IN == 'app' && env.DEPLOY != 'manual' ? env.STARTED_BY : input(message: "Deploy ${env.RUN_TICKET} to ${env.ISC_DST_TENANT}?", ok: 'Deploy', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
-          files { withEnv(["TICKET=${env.RUN_TICKET}", "DEPLOYER=${who}"]) { app('deploy') } }
+          env.STARTED_BY = env.FROM_GIT ? sh(script: 'git log -1 --format=%ae', returnStdout: true).trim() : env.AUTHOR
+          def inApp = env.APPROVE_IN == 'app', first = env.RUN_TICKET
+          for (tenant in [''] + (env.NEXT_STAGES ?: '').tokenize(', ')) {
+            def ticket = tenant ? "${first}-${tenant}" : first, name = tenant ?: env.ISC_DST_TENANT
+            if (tenant) {
+              stage("Plan for ${tenant}") {
+                files { withEnv(["TICKET=${ticket}", "PREVIOUS=${first}", "STAGE=${tenant}", "TITLE=${params.TITLE ?: sh(script: 'git log -1 --format=%s', returnStdout: true).trim()}"]) { app('plan') } }
+                archiveArtifacts artifacts: 'runs/*/plan.md', allowEmptyArchive: true
+              }
+            }
+            stage(inApp ? "Wait for the approval in the app: ${name}" : "Approve: ${name}") {
+              if (inApp) {
+                files { withEnv(["TICKET=${ticket}", "DEPLOYER=${env.STARTED_BY}"]) { app('wait') } }
+              } else {
+                // Asked again until there are as many approvals as the plan needs, each from somebody else.
+                def left = 1, had = []
+                while (left > 0) {
+                  def who = input(message: "Approve ${ticket}? Read plan.md in this build's artifacts first.${had ? ' ' + left + ' more needed.' : ''}", ok: 'Approve', submitter: env.APPROVERS, submitterParameter: 'APPROVER')
+                  if (who == env.AUTHOR) { error("${who} started this build, so somebody else has to approve it.") }
+                  if (had.contains(who)) { echo "${who} approved already, so somebody else has to."; continue }
+                  files { withEnv(["TICKET=${ticket}", "APPROVER=${who}", "COMMENT=Approved in Jenkins build ${env.BUILD_NUMBER}"]) { app('approve') } }
+                  had.add(who)
+                  left = readFile('runs/approvals-left').trim().toInteger()
+                }
+              }
+            }
+            stage("Deploy and verify: ${name}") {
+              def who = inApp && env.DEPLOY != 'manual' ? env.STARTED_BY : input(message: "Deploy ${ticket} to ${name}?", ok: 'Deploy', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
+              files { withEnv(["TICKET=${ticket}", "DEPLOYER=${who}"]) { app('deploy') } }
+            }
+            first = ticket
+          }
         }
       }
     }
@@ -145,7 +158,7 @@ pipeline {
           if (!(params.DEPLOYMENT ==~ /\d+/)) { error('DEPLOYMENT is the number of the build that deployed.') }
           copyArtifacts(projectName: env.JOB_NAME, selector: specific(params.DEPLOYMENT), filter: 'runs/**')
           def who = input(message: "Roll back build ${params.DEPLOYMENT}?", ok: 'Roll back', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
-          def ticket = sh(returnStdout: true, script: 'basename "$(dirname "$(ls runs/*/plan.json | head -1)")"').trim()
+          def ticket = sh(returnStdout: true, script: 'if [ "$STAGE" = first ]; then ls -d runs/*/ | xargs -n1 basename | awk "{ print length, \$0 }" | sort -n | head -1 | cut -d" " -f2-; elif [ -n "$STAGE" ]; then basename "$(ls -d runs/*-"$STAGE")"; else cat runs/last 2>/dev/null || basename "$(dirname "$(ls runs/*/plan.json | head -1)")"; fi').trim()
           files { withEnv(["TICKET=${ticket}", "DEPLOYER=${who}", "REASON=${params.REASON ?: 'Rolled back from the pipeline'}", "DELETE_ADDED=${params.DELETE_ADDED}"]) { app('rollback') } }
         }
       }

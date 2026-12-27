@@ -15,6 +15,10 @@
 #                   the job "wait" waits for the approval, and "deploy" follows by itself. Approved later than
 #                   ISCDM_APP_WAIT minutes: start "wait" again. DEPLOY "manual": somebody starts the deploy.
 #
+# Test, then production  Name a second stage under "stages" in policy.json, set NEXT_STAGE to it and add its variables,
+#                   ISC_PRD_TENANT, ISC_PRD_CLIENT_ID and ISC_PRD_CLIENT_SECRET for the prefix ISC_PRD. What was deployed and
+#                   verified in the first tenant is then planned for the second, approved for it, and deployed there.
+#
 # The fields of "New pipeline" are inputs (GitLab 17.11 or later). On an older GitLab set the variables of the same names,
 # which the project has to allow: Settings > CI/CD > Variables > minimum role to use pipeline variables.
 #
@@ -43,6 +47,7 @@ variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
   APP_VERSION: "v1.2.0-rc.43"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
+  NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
   DEPLOY: "auto"                     # approved in the app: "auto" deploys right after it, "manual" waits for somebody
   ISCDM_APP_WAIT: "60"
@@ -67,7 +72,7 @@ default:
       # The ticket of a merge is its commit: one deployment for each.
       export TICKET="${TICKET:-GL-$CI_COMMIT_SHORT_SHA}"
 
-stages: [plan, approve, deploy, rollback]
+stages: [plan, approve, deploy, next plan, next approve, next deploy, rollback]
 
 # Only what changed under config/ on the main branch, or a pipeline started by hand with a ticket.
 .deploys: &deploys
@@ -107,6 +112,7 @@ plan:
   script:
     - |
       for before in approved-2 approved-1; do [ ! -d "$before" ] || { rm -rf runs && mv "$before" runs; break; }; done
+      [ -z "${OF:-}" ] || TICKET="$TICKET-$NEXT_STAGE"
       REPOSITORY="$CI_PROJECT_URL" APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
       rm -rf "approved-$NUMBER" && mv runs "approved-$NUMBER"
 
@@ -206,6 +212,131 @@ deploy:
     paths: [runs/]
     expire_in: 1 year
 
+# ---- The second tenant: the same change, once it was deployed and verified in the first.
+plan-next:
+  stage: next plan
+  needs: [deploy]
+  rules:
+    - if: '$NEXT_STAGE == ""'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: [config/**/*]
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
+  script:
+    - export PREVIOUS="$TICKET" STAGE="$NEXT_STAGE" TITLE="${TITLE:-$CI_COMMIT_TITLE}"
+    - TICKET="$TICKET-$NEXT_STAGE" AUTHOR="$GITLAB_USER_LOGIN" REPOSITORY="$CI_PROJECT_URL" sh .iscdm/ci/steps.sh plan
+  artifacts:
+    paths: [runs/]
+    expire_in: 90 days
+
+approve-next:
+  extends: .approve
+  stage: next approve
+  needs: [plan-next]
+  variables: { NUMBER: "1", OF: "next" }
+  rules:
+    - if: '$NEXT_STAGE == ""'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app"'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app"'
+      when: manual
+  artifacts:
+    paths: [approved-1/]
+    expire_in: 90 days
+
+approve-2-next:
+  extends: .approve
+  stage: next approve
+  needs: [approve-next]
+  variables: { NUMBER: "2", OF: "next" }
+  rules:
+    - if: '$NEXT_STAGE == ""'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS =~ /^[23]$/'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS =~ /^[23]$/'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $EXCEPTION != ""'
+      when: manual
+  artifacts:
+    paths: [approved-2/]
+    expire_in: 90 days
+
+approve-3-next:
+  extends: .approve
+  stage: next approve
+  needs: [approve-2-next]
+  variables: { NUMBER: "3", OF: "next" }
+  rules:
+    - if: '$NEXT_STAGE == ""'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS == "3"'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "3"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "2" && $EXCEPTION != ""'
+      when: manual
+  artifacts:
+    paths: [approved-3/]
+    expire_in: 90 days
+
+wait-next:
+  stage: next approve
+  needs: [plan-next]
+  rules:
+    - if: '$NEXT_STAGE == ""'
+      when: never
+    - if: '$APPROVE_IN != "app"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: [config/**/*]
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
+  timeout: 24 hours
+  script:
+    - TICKET="$TICKET-$NEXT_STAGE" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh wait
+
+deploy-next:
+  stage: next deploy
+  needs:
+    - plan-next
+    - { job: wait-next, optional: true }
+    - { job: approve-next, optional: true }
+    - { job: approve-2-next, optional: true }
+    - { job: approve-3-next, optional: true }
+  rules:
+    - if: '$NEXT_STAGE == ""'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN == "app" && $DEPLOY != "manual"'
+      changes: [config/**/*]
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN == "app" && $DEPLOY != "manual"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
+      when: manual
+  allow_failure: false
+  timeout: 3 hours
+  resource_group: isc-deploy
+  environment: { name: production }
+  script:
+    - |
+      for last in approved-3 approved-2 approved-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
+      TICKET="$TICKET-$NEXT_STAGE" REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
+  artifacts:
+    when: always
+    paths: [runs/]
+    expire_in: 1 year
+
 # By its own pipeline, so it can also be started for a deploy that failed.
 rollback:
   stage: rollback
@@ -224,6 +355,7 @@ rollback:
         }).catch((e) => { console.error(e.message); process.exit(1); });'
       python3 -m zipfile -e deploy.zip . && rm deploy.zip
       export TICKET="$(basename "$(dirname "$(ls runs/*/plan.json | head -1)")")"
+      [ ! -f runs/last ] || TICKET="$(cat runs/last)"
       REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh rollback
   artifacts:
     when: always

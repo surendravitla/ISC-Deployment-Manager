@@ -208,8 +208,9 @@ function withBundleValues<P extends ReturnType<typeof loadPolicy>>(policy: P, bu
     extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...b.values]);
   }
   if (files.length) {
-    const asked = process.env.ISCDM_PROPERTIES?.trim();
     const here = stage || stagesOf(policy)[0].name;
+    // A later tenant of the path has a variable of its own: the first one's file is never used for it.
+    const asked = (process.env[`ISCDM_PROPERTIES_${here.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`] ?? (here === stagesOf(policy)[0].name ? process.env.ISCDM_PROPERTIES : ''))?.trim();
     const hits = asked ? files.filter((f) => f.toLowerCase() === wordOf(asked).toLowerCase())
       : files.filter((f) => columnFor(f, [{ name: here, tenant }], extras.tenant_names) === here);
     if (hits.length !== 1) throw new IscError(`${hits.length ? 'More than one' : 'None'} of the properties files (${files.map((f) => `${f}.target.properties`).join(', ')}) is for ${tenant || here}. Set ISCDM_PROPERTIES to the one to use, for example ${files[0]}.`);

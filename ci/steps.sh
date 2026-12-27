@@ -3,6 +3,8 @@
 # ci/jenkins fetch the app at a pinned version and call this script:
 #
 #   steps.sh plan       what is deployed: HEAD and BASE (files in Git), or SELECTION (objects of the sandbox)
+#                       PREVIOUS=<ticket> and STAGE=<name>: the same change for the next tenant of the path in policy.json, once
+#                       it was deployed and verified in the one before
 #   steps.sh approve    records APPROVER (several: one on each line) and says how many approvals are still needed
 #   steps.sh wait       with APPROVE_IN=app: waits until the deployment is approved in the app, for ISCDM_APP_WAIT minutes (60)
 #   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
@@ -39,7 +41,7 @@ need TICKET
 case "$TICKET" in *[!A-Za-z0-9._-]*) stop "TICKET may hold letters, digits, dots, dashes and underscores only.";; esac
 RUN="$RUNS/$TICKET"
 # The rules the plan was made with go along with it: a later job may have no copy of the repository, or a newer one.
-if [ "${1:-}" != plan ] && [ -f "$RUNS/policy.json" ]; then export ISCDM_POLICY="$RUNS/policy.json"; fi
+if { [ "${1:-}" != plan ] || [ -n "${PREVIOUS:-}" ]; } && [ -f "$RUNS/policy.json" ]; then export ISCDM_POLICY="$RUNS/policy.json"; fi
 
 case "${1:-}" in
   plan)
@@ -47,6 +49,17 @@ case "${1:-}" in
     # What the check on a pull request shows must open in the deploy, which may run on another machine.
     need ISCDM_SECRETS_KEY
     mkdir -p "$RUNS"
+    if [ -n "${PREVIOUS:-}" ]; then
+      need STAGE
+      [ -f "$RUNS/$PREVIOUS/plan.json" ] || { echo "Nothing was planned before, so there is nothing to take on."; exit 0; }
+      [ -n "${EXCEPTION:-}" ] || EXCEPTION=$(cat "$RUNS/exception" 2>/dev/null || true)
+      set -- --previous "$RUNS/$PREVIOUS" --stage "$STAGE" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
+      [ -z "$EXCEPTION" ] || set -- "$@" --exception "$EXCEPTION"
+      [ -f "$RUNS/owners.json" ] && set -- "$@" --owners "$RUNS/owners.json"
+      rc=0; iscdm plan "$@" || rc=$?
+      [ ! -f "$RUN/plan.json" ] || tell plan
+      exit "$rc"
+    fi
     if [ -n "${HEAD:-}" ]; then
       need BASE
       git -c core.quotePath=false diff --name-only "$BASE" "$HEAD" -- config > "$RUNS/changed.txt"
@@ -68,7 +81,8 @@ case "${1:-}" in
     rm -f "$RUNS/policy.json"; [ ! -f policy.json ] || cp policy.json "$RUNS/policy.json"
     set -- --bundle "$RUNS/bundle.json" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
     [ -n "${EXCEPTION:-}" ] && set -- "$@" --exception "$EXCEPTION"
-    [ -f owners.json ] && set -- "$@" --owners owners.json
+    printf '%s' "${EXCEPTION:-}" > "$RUNS/exception"
+    [ -f owners.json ] && cp owners.json "$RUNS/owners.json" && set -- "$@" --owners owners.json
     [ -n "${CANARIES:-}" ] && [ -f "$CANARIES" ] && set -- "$@" --canaries "$CANARIES"
     rc=0; iscdm plan "$@" || rc=$?
     # The bundle is in the run folder too, sealed. This copy is not, and it must not be kept.
@@ -103,6 +117,8 @@ case "${1:-}" in
   deploy)
     need DEPLOYER
     [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to deploy."; exit 0; }
+    # A rollback of these files means this one.
+    echo "$TICKET" > "$RUNS/last"
     [ "${APPROVE_IN:-}" != app ] || iscdm app-approvals --run "$RUN" --deployer "$DEPLOYER" || exit 1
     # 75: SailPoint's allowance is used up for now and nothing more was written. Tried again, twice at most.
     tries=${TRIES:-3}; n=1; rc=0

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 APP=$PWD; W=$(mktemp -d); trap 'kill $TENANTS 2>/dev/null || true' EXIT
 node test/pipelines/tenants.js & TENANTS=$!
 for i in $(seq 30); do ADDR=$(curl -fs http://127.0.0.1:18090/ || true); [ -n "$ADDR" ] && break; sleep 1; done
-SRC=$(node -pe "($ADDR).src"); DST=$(node -pe "($ADDR).dst")
+SRC=$(node -pe "($ADDR).src"); DST=$(node -pe "($ADDR).dst"); PRD=$(node -pe "($ADDR).prd")
 git clone --quiet --bare "$APP" "$W/app.git"; git -C "$W/app.git" tag -f under-test "$(git rev-parse HEAD)" >/dev/null
 # Inside the image the job runs as root, and git reads only a repository of its own user.
 [ -n "${NO_IMAGE:-}" ] || sudo chown -R root:root "$W/app.git"
@@ -56,3 +56,16 @@ $LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=ma
 echo 'GitLab: two approvals work, and an exception asks for a third.'
 $LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main --variable APPROVE_IN=app > "$W/list"; grep -q '^deploy' "$W/list" && grep -q '^wait' "$W/list" && ! grep -q '^approve' "$W/list" || { cat "$W/list"; exit 1; }
 echo 'GitLab: approved in the app, there is no approve job here.'
+
+# Test, then production, and several commits merged without a merge commit.
+sed -i 's/APPROVALS: "2"/APPROVALS: "1"/' .gitlab-ci.yml
+echo '{"checks":{"verify_wait_seconds":0},"stages":[{"name":"test","target_prefix":"ISC_DST"},{"name":"production","target_prefix":"ISC_PRD","requires_previous":true}],"extras":{"features":{"git_deploy":true}}}' > policy.json; git commit --quiet -am 'Two tenants'
+before=$(git rev-parse HEAD)
+for n in First Second; do echo "{\"type\":\"TRANSFORM\",\"name\":\"Acme $n\",\"object\":{\"name\":\"Acme $n\",\"type\":\"upper\"}}" > "config/transform/Acme $n.json"; git add .; git commit --quiet -m "$n"; done
+git update-ref refs/remotes/origin/main HEAD~1
+two=(CI_PIPELINE_SOURCE=push NEXT_STAGE=production CI_COMMIT_BEFORE_SHA=$before ISC_PRD_TENANT=acme-prod "ISC_PRD_BASE_URL=$PRD" ISC_PRD_CLIENT_ID=x ISC_PRD_CLIENT_SECRET=y)
+job plan author 0 "${two[@]}"; job approve approver 0 "${two[@]}"; job deploy deployer 0 "${two[@]}"
+job plan-next author 0 "${two[@]}"; job deploy-next deployer 1 "${two[@]}"
+job approve-next approver 0 "${two[@]}"; job deploy-next deployer 0 "${two[@]}"
+now=$(curl -fs http://127.0.0.1:18090/second); [ "$now" = '["TRANSFORM::Acme First","TRANSFORM::Acme Second"]' ] || { echo "The second tenant holds $now"; exit 1; }
+echo 'GitLab: both commits of one push reach the second tenant, after an approval of its own.'

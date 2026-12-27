@@ -21,7 +21,7 @@ test('each file calls the shared steps, pins the same version and passes the key
     assert.match(text, /ISCDM_SECRETS_KEY/);
   }
   const [head, gl] = loadAll(file('gitlab/.gitlab-ci.yml')) as any[];
-  assert.deepEqual(Object.keys(gl).filter((k) => gl[k]?.script || gl[k]?.extends), ['check', 'plan', '.approve', 'approve', 'approve-2', 'approve-3', 'wait', 'deploy', 'rollback']);
+  assert.deepEqual(Object.keys(gl).filter((k) => gl[k]?.script || gl[k]?.extends), ['check', 'plan', '.approve', 'approve', 'approve-2', 'approve-3', 'wait', 'deploy', 'plan-next', 'approve-next', 'approve-2-next', 'approve-3-next', 'wait-next', 'deploy-next', 'rollback']);
   // Each field of "New pipeline" becomes the variable of the same name, and what is typed is never filled in from another variable.
   for (const k of Object.keys(head.spec.inputs)) assert.deepEqual(gl.variables[k.toUpperCase()], { value: `$[[ inputs.${k} ]]`, expand: false });
   const az = load(file('azure-devops/azure-pipelines.yml')) as any;
@@ -60,5 +60,21 @@ test('Azure DevOps: the approver of a stage is read from the approval of that st
   assert.deepEqual(await who('Approve', 'all'), { code: 0, out: 'blake@acme.example\ndrew@acme.example' });
   const none = await who('Open');
   assert.deepEqual([none.code, /has no Approvals check/.test(none.out)], [1, true]);
+  server.close();
+});
+
+test('Azure DevOps: what is new is counted from the run before this one', async () => {
+  const build = (id: number, reason: string, sourceVersion: string) => ({ id, reason, sourceVersion });
+  let list = [build(9, 'individualCI', 'later'), build(7, 'individualCI', 'this'), build(6, 'manual', 'by-hand'), build(5, 'pullRequest', 'pr'), build(4, 'batchedCI', 'before'), build(3, 'individualCI', 'older')];
+  let status = 200;
+  const server = createServer((_q, r) => { r.statusCode = status; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ value: list })); });
+  await new Promise<void>((d) => { server.listen(0, '127.0.0.1', d); });
+  const ask = (): Promise<string> => new Promise((done) => {
+    const p = spawn(process.execPath, [resolve(__dirname, '../../ci/azure-devops/previous-commit.js')], { env: { ...process.env, SYSTEM_COLLECTIONURI: `http://127.0.0.1:${(server.address() as AddressInfo).port}/acme/`, SYSTEM_TEAMPROJECT: 'Acme ISC', SYSTEM_DEFINITIONID: '2', BUILD_BUILDID: '7', BUILD_SOURCEBRANCH: 'refs/heads/main', SYSTEM_ACCESSTOKEN: 'x' } });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', () => done(out));
+  });
+  assert.equal(await ask(), 'before');
+  list = [build(7, 'individualCI', 'this')]; assert.equal(await ask(), '', 'the first run');
+  status = 403; assert.equal(await ask(), '', 'not allowed to read it');
   server.close();
 });

@@ -3,7 +3,6 @@
 #
 # Files in Git      a merge to main that changes config/ is planned, approved and deployed. To see the plan on a pull
 #                   request, add this pipeline as a build policy of main: a pull request only runs the Plan stage.
-#                   Merge with a merge commit or a squash: only what the last commit on main changed is planned.
 # From the sandbox  Run pipeline, action "deploy", and a ticket: objects named in the selection file, without files.
 # Roll back         Run pipeline, action "roll back", and the run id of the deployment (buildId in its address).
 #
@@ -24,6 +23,10 @@
 #   Settings, Pipelines. With APPROVE_IN set to app they are also approved there: the stage "Wait" waits for the
 #   approval for ISCDM_APP_WAIT minutes (60), and the deploy follows by itself. Approved later: run "Wait" again. For somebody
 #   to start each deploy, keep an Approvals check on "production"; without one it starts by itself.
+# Test, then production: name a second stage under "stages" in policy.json, take the "#" off the second line of "path" below,
+# and add ISC_PRD_TENANT, ISC_PRD_CLIENT_ID and ISC_PRD_CLIENT_SECRET (for the prefix ISC_PRD) to the group. What was deployed
+# and verified in the first tenant is then planned for the second, approved for it, and deployed there.
+#
 # Each ISCDM_SECRET_<NAME> the files name is a secret variable too, and is passed to the deploy step below.
 
 trigger:
@@ -31,12 +34,19 @@ trigger:
   paths: { include: [config] }
 
 parameters:
+  - name: path
+    displayName: Tenants, in order (leave this as it is)
+    type: object
+    default:
+      - { id: '', after: '', stage: '' }
+      # - { id: Next, after: Deploy, stage: production }
   - { name: action, displayName: What to do, type: string, default: deploy, values: [deploy, roll back] }
   - { name: ticket, displayName: Ticket (objects of the sandbox), type: string, default: ' ' }
   - { name: title, displayName: Title, type: string, default: ' ' }
   - { name: selection, displayName: Selection file, type: string, default: select.txt }
   - { name: exception, displayName: Deploy without missing values because (one more approval), type: string, default: ' ' }
   - { name: deploymentRun, displayName: Run id of the deployment to roll back, type: string, default: ' ' }
+  - { name: rollbackOf, displayName: "Tenant to roll back: its id in the path (empty: the first)", type: string, default: ' ' }
   - { name: reason, displayName: Reason for the rollback, type: string, default: ' ' }
   - { name: deleteAdded, displayName: Also delete what it added, type: boolean, default: false }
 
@@ -53,172 +63,198 @@ pool: { vmImage: ubuntu-latest }     # or the name of your own agent pool: { nam
 
 stages:
   - ${{ if eq(parameters.action, 'deploy') }}:
-      - stage: Plan
-        jobs:
-          - job: plan
-            steps:
-              - checkout: self
-                fetchDepth: 0
-              - task: UseNode@1
-                inputs: { version: 22.x }
-              - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
-                displayName: Get the app
-              - script: |
-                  set -eu
-                  export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')" TITLE="${RUN_TITLE# }" AUTHOR="$BUILD_REQUESTEDFOREMAIL"
-                  # An unset variable reaches a script as its own name in brackets.
-                  for v in ISC_DST_BASE_URL ISC_SRC_BASE_URL ISC_SRC_TENANT ISC_SRC_CLIENT_ID ISC_SRC_CLIENT_SECRET; do
-                    eval "x=\${$v:-}"; case "$x" in '$('*) unset "$v";; esac
-                  done
-                  export EXCEPTION="${RUN_EXCEPTION# }"
-                  if [ "$BUILD_REASON" = Manual ]; then export SELECTION="$RUN_SELECTION"; else
-                    export HEAD="$BUILD_SOURCEVERSION" BASE="$BUILD_SOURCEVERSION^1" TITLE="$BUILD_SOURCEVERSIONMESSAGE" REPOSITORY="$BUILD_REPOSITORY_URI"
-                  fi
-                  # A pull request is only checked: it is no deployment yet.
-                  if [ "$BUILD_REASON" = PullRequest ]; then unset ISCDM_APP_URL APPROVE_IN; fi
-                  sh .iscdm/ci/steps.sh plan
-                  mkdir -p runs
-                displayName: Plan
-                env:
-                  RUN_EXCEPTION: ${{ parameters.exception }}
-                  RUN_TITLE: ${{ parameters.title }}
-                  RUN_SELECTION: ${{ parameters.selection }}
-                  ISC_SRC_CLIENT_ID: $(ISC_SRC_CLIENT_ID)
-                  ISC_SRC_CLIENT_SECRET: $(ISC_SRC_CLIENT_SECRET)
-                  ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
-                  ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
-                  ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
-                  ISCDM_APP_KEY: $(ISCDM_APP_KEY)
-              - publish: runs
-                artifact: runs-plan
+      - ${{ each s in parameters.path }}:
+          - stage: Plan${{ s.id }}
+            ${{ if ne(s.after, '') }}:
+              displayName: Plan for ${{ s.stage }}
+              dependsOn: ${{ s.after }}
+              condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+            jobs:
+              - job: plan
+                steps:
+                  - checkout: self
+                    fetchDepth: 0
+                  - ${{ if ne(s.after, '') }}:
+                      - download: current
+                        artifact: evidence
+                  - task: UseNode@1
+                    inputs: { version: 22.x }
+                  - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                    displayName: Get the app
+                  - script: |
+                      set -eu
+                      export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}" TITLE="${RUN_TITLE# }" AUTHOR="$BUILD_REQUESTEDFOREMAIL"
+                      # An unset variable reaches a script as its own name in brackets.
+                      for v in ISC_DST_BASE_URL ISC_SRC_BASE_URL ISC_SRC_TENANT ISC_SRC_CLIENT_ID ISC_SRC_CLIENT_SECRET; do
+                        eval "x=\${$v:-}"; case "$x" in '$('*) unset "$v";; esac
+                      done
+                      export EXCEPTION="${RUN_EXCEPTION# }"
+                      if [ -n "${STAGE_NAME:-}" ]; then
+                        cp -r "$PIPELINE_WORKSPACE/evidence" runs
+                        export PREVIOUS="$(echo "$RUN_TICKET" | tr -d ' ')" STAGE="$STAGE_NAME"
+                      elif [ "$BUILD_REASON" = Manual ]; then export SELECTION="$RUN_SELECTION"; else
+                        # What the run before was made for, or else the commit before this one.
+                        BASE="$BUILD_SOURCEVERSION^1"
+                        if [ "$BUILD_REASON" != PullRequest ]; then
+                          before="$(node .iscdm/ci/azure-devops/previous-commit.js)"
+                          [ -z "$before" ] || [ "$before" = "$BUILD_SOURCEVERSION" ] || ! git merge-base --is-ancestor "$before" "$BUILD_SOURCEVERSION" 2>/dev/null || BASE="$before"
+                        fi
+                        export BASE HEAD="$BUILD_SOURCEVERSION" TITLE="$BUILD_SOURCEVERSIONMESSAGE" REPOSITORY="$BUILD_REPOSITORY_URI"
+                      fi
+                      # A pull request is only checked: it is no deployment yet.
+                      if [ "$BUILD_REASON" = PullRequest ]; then unset ISCDM_APP_URL APPROVE_IN; fi
+                      sh .iscdm/ci/steps.sh plan
+                      mkdir -p runs
+                    displayName: Plan
+                    env:
+                      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                      RUN_EXCEPTION: ${{ parameters.exception }}
+                      RUN_TITLE: ${{ parameters.title }}
+                      RUN_SELECTION: ${{ parameters.selection }}
+                      ISC_SRC_CLIENT_ID: $(ISC_SRC_CLIENT_ID)
+                      ISC_SRC_CLIENT_SECRET: $(ISC_SRC_CLIENT_SECRET)
+                      ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
+                      ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
+                      ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
+                      ISCDM_APP_KEY: $(ISCDM_APP_KEY)
+                      ISC_PRD_CLIENT_ID: $(ISC_PRD_CLIENT_ID)
+                      ISC_PRD_CLIENT_SECRET: $(ISC_PRD_CLIENT_SECRET)
+                      STAGE_ID: ${{ s.id }}
+                      STAGE_NAME: ${{ s.stage }}
+                  - publish: runs
+                    artifact: runs-plan${{ s.id }}
 
-      - stage: Approve
-        dependsOn: Plan
-        condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), ne(variables['APPROVE_IN'], 'app'))
-        jobs:
-          - deployment: approve
-            environment: deployment-approval
-            strategy:
-              runOnce:
-                deploy:
-                  steps:
-                    - checkout: none
-                    - download: current
-                      artifact: runs-plan
-                    - task: UseNode@1
-                      inputs: { version: 22.x }
-                    - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
-                      displayName: Get the app
-                    - script: |
-                        set -eu
-                        cp -r "$PIPELINE_WORKSPACE/runs-plan" runs
-                        export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')"
-                        APPROVER="$(node .iscdm/ci/azure-devops/record-approver.js Approve all)"
-                        export APPROVER COMMENT="Approved in Azure DevOps run $BUILD_BUILDID"
-                        if printf '%s\n' "$APPROVER" | grep -qixF "$BUILD_REQUESTEDFOREMAIL"; then echo "$BUILD_REQUESTEDFOREMAIL started this, so somebody else has to approve it."; exit 1; fi
-                        sh .iscdm/ci/steps.sh approve
-                        # Too few: the stage "Exception" asks once more, on its own environment.
-                        [ "$(cat runs/approvals-left 2>/dev/null || echo 0)" = 0 ] || echo "##vso[task.setvariable variable=more;isOutput=true]yes"
-                      name: record
-                      displayName: Record the approval
-                      env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY), ISCDM_APP_KEY: $(ISCDM_APP_KEY) }
-                    - publish: runs
-                      artifact: runs-approved
+          - stage: Approve${{ s.id }}
+            dependsOn: Plan${{ s.id }}
+            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), ne(variables['APPROVE_IN'], 'app'))
+            jobs:
+              - deployment: approve
+                environment: deployment-approval
+                strategy:
+                  runOnce:
+                    deploy:
+                      steps:
+                        - checkout: none
+                        - download: current
+                          artifact: runs-plan${{ s.id }}
+                        - task: UseNode@1
+                          inputs: { version: 22.x }
+                        - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                          displayName: Get the app
+                        - script: |
+                            set -eu
+                            cp -r "$PIPELINE_WORKSPACE/runs-plan$STAGE_ID" runs
+                            export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}"
+                            APPROVER="$(node .iscdm/ci/azure-devops/record-approver.js "Approve$STAGE_ID" all)"
+                            export APPROVER COMMENT="Approved in Azure DevOps run $BUILD_BUILDID"
+                            if printf '%s\n' "$APPROVER" | grep -qixF "$BUILD_REQUESTEDFOREMAIL"; then echo "$BUILD_REQUESTEDFOREMAIL started this, so somebody else has to approve it."; exit 1; fi
+                            sh .iscdm/ci/steps.sh approve
+                            # Too few: the stage "Exception" asks once more, on its own environment.
+                            [ "$(cat runs/approvals-left 2>/dev/null || echo 0)" = 0 ] || echo "##vso[task.setvariable variable=more;isOutput=true]yes"
+                          name: record
+                          displayName: Record the approval
+                          env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY), ISCDM_APP_KEY: $(ISCDM_APP_KEY), STAGE_ID: '${{ s.id }}', STAGE_NAME: '${{ s.stage }}' }
+                        - publish: runs
+                          artifact: runs-approved${{ s.id }}
 
-      # Only when the plan needs more approvals than the first check gave, such as an exception for missing values.
-      - stage: Exception
-        displayName: One more approval
-        dependsOn: Approve
-        condition: and(succeeded(), eq(dependencies.Approve.outputs['approve.approve.record.more'], 'yes'))
-        jobs:
-          - deployment: approve
-            environment: exception-approval
-            strategy:
-              runOnce:
-                deploy:
-                  steps:
-                    - checkout: none
-                    - download: current
-                      artifact: runs-approved
-                    - task: UseNode@1
-                      inputs: { version: 22.x }
-                    - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
-                      displayName: Get the app
-                    - script: |
-                        set -eu
-                        cp -r "$PIPELINE_WORKSPACE/runs-approved" runs
-                        export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')"
-                        APPROVER="$(node .iscdm/ci/azure-devops/record-approver.js Exception all)"
-                        export APPROVER COMMENT="Approved in Azure DevOps run $BUILD_BUILDID"
-                        if printf '%s\n' "$APPROVER" | grep -qixF "$BUILD_REQUESTEDFOREMAIL"; then echo "$BUILD_REQUESTEDFOREMAIL started this, so somebody else has to approve it."; exit 1; fi
-                        sh .iscdm/ci/steps.sh approve
-                      displayName: Record the approval
-                      env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY), ISCDM_APP_KEY: $(ISCDM_APP_KEY) }
-                    - publish: runs
-                      artifact: runs-exception
+          # Only when the plan needs more approvals than the first check gave, such as an exception for missing values.
+          - stage: Exception${{ s.id }}
+            displayName: One more approval${{ iif(eq(s.stage, ''), '', format(' for {0}', s.stage)) }}
+            dependsOn: Approve${{ s.id }}
+            condition: and(succeeded(), eq(dependencies.Approve${{ s.id }}.outputs['approve.approve.record.more'], 'yes'))
+            jobs:
+              - deployment: approve
+                environment: exception-approval
+                strategy:
+                  runOnce:
+                    deploy:
+                      steps:
+                        - checkout: none
+                        - download: current
+                          artifact: runs-approved${{ s.id }}
+                        - task: UseNode@1
+                          inputs: { version: 22.x }
+                        - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                          displayName: Get the app
+                        - script: |
+                            set -eu
+                            cp -r "$PIPELINE_WORKSPACE/runs-approved$STAGE_ID" runs
+                            export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}"
+                            APPROVER="$(node .iscdm/ci/azure-devops/record-approver.js "Exception$STAGE_ID" all)"
+                            export APPROVER COMMENT="Approved in Azure DevOps run $BUILD_BUILDID"
+                            if printf '%s\n' "$APPROVER" | grep -qixF "$BUILD_REQUESTEDFOREMAIL"; then echo "$BUILD_REQUESTEDFOREMAIL started this, so somebody else has to approve it."; exit 1; fi
+                            sh .iscdm/ci/steps.sh approve
+                          displayName: Record the approval
+                          env: { SYSTEM_ACCESSTOKEN: $(System.AccessToken), ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY), ISCDM_APP_KEY: $(ISCDM_APP_KEY), STAGE_ID: '${{ s.id }}', STAGE_NAME: '${{ s.stage }}' }
+                        - publish: runs
+                          artifact: runs-exception${{ s.id }}
 
-      # Approved in the app (APPROVE_IN): waits for it, on an agent, without holding up another deployment.
-      - stage: Wait
-        displayName: Wait for the approval in the app
-        dependsOn: Plan
-        condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), eq(variables['APPROVE_IN'], 'app'))
-        jobs:
-          - job: wait
-            timeoutInMinutes: 360
-            steps:
-              - checkout: none
-              - download: current
-                artifact: runs-plan
-              - task: UseNode@1
-                inputs: { version: 22.x }
-              - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
-                displayName: Get the app
-              - script: |
-                  set -eu
-                  cp -r "$PIPELINE_WORKSPACE/runs-plan" runs
-                  export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')" DEPLOYER="$BUILD_REQUESTEDFOREMAIL"
-                  sh .iscdm/ci/steps.sh wait
-                displayName: Wait
-                env: { ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY), ISCDM_APP_KEY: $(ISCDM_APP_KEY) }
+          # Approved in the app (APPROVE_IN): waits for it, on an agent, without holding up another deployment.
+          - stage: Wait${{ s.id }}
+            displayName: Wait for the approval in the app${{ iif(eq(s.stage, ''), '', format(', {0}', s.stage)) }}
+            dependsOn: Plan${{ s.id }}
+            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), eq(variables['APPROVE_IN'], 'app'))
+            jobs:
+              - job: wait
+                timeoutInMinutes: 360
+                steps:
+                  - checkout: none
+                  - download: current
+                    artifact: runs-plan${{ s.id }}
+                  - task: UseNode@1
+                    inputs: { version: 22.x }
+                  - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                    displayName: Get the app
+                  - script: |
+                      set -eu
+                      cp -r "$PIPELINE_WORKSPACE/runs-plan$STAGE_ID" runs
+                      export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}" DEPLOYER="$BUILD_REQUESTEDFOREMAIL"
+                      sh .iscdm/ci/steps.sh wait
+                    displayName: Wait
+                    env: { ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY), ISCDM_APP_KEY: $(ISCDM_APP_KEY), STAGE_ID: '${{ s.id }}', STAGE_NAME: '${{ s.stage }}' }
 
-      - stage: Deploy
-        dependsOn: [Plan, Approve, Exception, Wait]
-        condition: and(eq(dependencies.Plan.result, 'Succeeded'), ne(variables['Build.Reason'], 'PullRequest'), or(eq(dependencies.Approve.result, 'Succeeded'), and(eq(variables['APPROVE_IN'], 'app'), eq(dependencies.Wait.result, 'Succeeded'))), in(dependencies.Exception.result, 'Succeeded', 'Skipped'))
-        jobs:
-          - deployment: deploy
-            environment: production
-            timeoutInMinutes: 180
-            strategy:
-              runOnce:
-                deploy:
-                  steps:
-                    - checkout: none
-                    - download: current
-                    - task: UseNode@1
-                      inputs: { version: 22.x }
-                    - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
-                      displayName: Get the app
-                    - script: |
-                        set -eu
-                        from=runs-approved; [ "${APPROVE_IN:-}" != app ] || from=runs-plan; [ ! -d "$PIPELINE_WORKSPACE/runs-exception" ] || from=runs-exception
-                        cp -r "$PIPELINE_WORKSPACE/$from" runs
-                        case "${ISC_DST_BASE_URL:-}" in '$('*) unset ISC_DST_BASE_URL;; esac
-                        export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')"
-                        # Who approved the check on "production"; with none, after an approval in the app, who started the run.
-                        DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js Deploy)" || { [ "${APPROVE_IN:-}" = app ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
-                        export DEPLOYER
-                        sh .iscdm/ci/steps.sh deploy
-                      displayName: Deploy and verify
-                      env:
-                        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-                        ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
-                        ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
-                        ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
-                        ISCDM_APP_KEY: $(ISCDM_APP_KEY)
-                        # ISCDM_SECRET_HR_PASSWORD: $(ISCDM_SECRET_HR_PASSWORD)
-                    - publish: runs
-                      artifact: evidence
-                      condition: always()
+          - stage: Deploy${{ s.id }}
+            dependsOn: ['Plan${{ s.id }}', 'Approve${{ s.id }}', 'Exception${{ s.id }}', 'Wait${{ s.id }}']
+            condition: and(eq(dependencies.Plan${{ s.id }}.result, 'Succeeded'), ne(variables['Build.Reason'], 'PullRequest'), or(eq(dependencies.Approve${{ s.id }}.result, 'Succeeded'), and(eq(variables['APPROVE_IN'], 'app'), eq(dependencies.Wait${{ s.id }}.result, 'Succeeded'))), in(dependencies.Exception${{ s.id }}.result, 'Succeeded', 'Skipped'))
+            jobs:
+              - deployment: deploy
+                environment: production
+                timeoutInMinutes: 180
+                strategy:
+                  runOnce:
+                    deploy:
+                      steps:
+                        - checkout: none
+                        - download: current
+                        - task: UseNode@1
+                          inputs: { version: 22.x }
+                        - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                          displayName: Get the app
+                        - script: |
+                            set -eu
+                            from=runs-approved; [ "${APPROVE_IN:-}" != app ] || from=runs-plan; [ ! -d "$PIPELINE_WORKSPACE/runs-exception$STAGE_ID" ] || from=runs-exception
+                            cp -r "$PIPELINE_WORKSPACE/$from$STAGE_ID" runs
+                            case "${ISC_DST_BASE_URL:-}" in '$('*) unset ISC_DST_BASE_URL;; esac
+                            export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}"
+                            # Who approved the check on "production"; with none, after an approval in the app, who started the run.
+                            DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js "Deploy$STAGE_ID")" || { [ "${APPROVE_IN:-}" = app ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
+                            export DEPLOYER
+                            sh .iscdm/ci/steps.sh deploy
+                          displayName: Deploy and verify
+                          env:
+                            SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                            ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
+                            ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
+                            ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
+                            ISCDM_APP_KEY: $(ISCDM_APP_KEY)
+                            ISC_PRD_CLIENT_ID: $(ISC_PRD_CLIENT_ID)
+                            ISC_PRD_CLIENT_SECRET: $(ISC_PRD_CLIENT_SECRET)
+                            STAGE_ID: ${{ s.id }}
+                            STAGE_NAME: ${{ s.stage }}
+                            # ISCDM_SECRET_HR_PASSWORD: $(ISCDM_SECRET_HR_PASSWORD)
+                        - publish: runs
+                          artifact: evidence${{ s.id }}
+                          condition: always()
 
   - ${{ if eq(parameters.action, 'roll back') }}:
       - stage: Rollback
@@ -237,7 +273,7 @@ stages:
                         pipeline: $(System.DefinitionId)
                         runVersion: specific
                         runId: ${{ parameters.deploymentRun }}
-                        artifact: evidence
+                        artifact: evidence${{ trim(parameters.rollbackOf) }}
                         path: $(Pipeline.Workspace)/evidence
                     - task: UseNode@1
                       inputs: { version: 22.x }
@@ -248,6 +284,7 @@ stages:
                         cp -r "$PIPELINE_WORKSPACE/evidence" runs
                         case "${ISC_DST_BASE_URL:-}" in '$('*) unset ISC_DST_BASE_URL;; esac
                         TICKET="$(basename "$(dirname "$(ls runs/*/plan.json | head -1)")")"
+                        [ ! -f runs/last ] || TICKET="$(cat runs/last)"
                         DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js Rollback)"
                         REASON="${RUN_REASON# }"; REASON="${REASON:-Rolled back from the pipeline}"
                         DELETE_ADDED="$(echo "$RUN_DELETE" | tr 'TF' 'tf')"
@@ -257,6 +294,8 @@ stages:
                       env:
                         RUN_REASON: ${{ parameters.reason }}
                         RUN_DELETE: ${{ parameters.deleteAdded }}
+                        ISC_PRD_CLIENT_ID: $(ISC_PRD_CLIENT_ID)
+                        ISC_PRD_CLIENT_SECRET: $(ISC_PRD_CLIENT_SECRET)
                         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                         ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
                         ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)

@@ -5,13 +5,13 @@ cd "$(dirname "$0")/../.."
 APP=$PWD; W=$(mktemp -d); trap 'docker logs iscdm-jenkins 2>/dev/null | tail -60 > "$W/jenkins.log" || true; docker rm -f iscdm-jenkins >/dev/null 2>&1 || true; kill $TENANTS 2>/dev/null || true' EXIT
 node test/pipelines/tenants.js & TENANTS=$!
 for i in $(seq 30); do ADDR=$(curl -fs http://127.0.0.1:18090/ || true); [ -n "$ADDR" ] && break; sleep 1; done
-SRC=$(node -pe "($ADDR).src"); DST=$(node -pe "($ADDR).dst")
+SRC=$(node -pe "($ADDR).src"); DST=$(node -pe "($ADDR).dst"); PRD=$(node -pe "($ADDR).prd")
 
 # The app at this commit, and a configuration repository with the Jenkinsfile.
 git clone --quiet --bare "$APP" "$W/app.git"; git -C "$W/app.git" tag -f under-test "$(git rev-parse HEAD)" >/dev/null
 mkdir "$W/config"; cd "$W/config"; git init --quiet -b main; git config user.name 'Avery Acme'; git config user.email author@acme.example
 cp "$APP/ci/jenkins/Jenkinsfile" .
-sed -i "s#APP_REPOSITORY = .*#APP_REPOSITORY = 'file:///work/app.git'#; s#APP_VERSION = .*#APP_VERSION = 'under-test'#; s#// ISC_DST_BASE_URL = .*#ISC_DST_BASE_URL = '$DST'\n    ISC_SRC_BASE_URL = '$SRC'#; s#APPROVERS = .*#APPROVERS = 'approver,second,author'#; s#DEPLOYERS = .*#DEPLOYERS = 'deployer,approver'#" Jenkinsfile
+sed -i "s#APP_REPOSITORY = .*#APP_REPOSITORY = 'file:///work/app.git'#; s#APP_VERSION = .*#APP_VERSION = 'under-test'#; s#// ISC_DST_BASE_URL = .*#ISC_DST_BASE_URL = '$DST'\n    ISC_SRC_BASE_URL = '$SRC'\n    ISC_PRD_TENANT = 'acme-prod'\n    ISC_PRD_BASE_URL = '$PRD'#; s#// \(string(credentialsId: 'isc-prd\)#\1#; s#APPROVERS = .*#APPROVERS = 'approver,second,author'#; s#DEPLOYERS = .*#DEPLOYERS = 'deployer,approver'#" Jenkinsfile
 echo '{"checks":{"verify_wait_seconds":0},"extras":{"features":{"git_deploy":true}}}' > policy.json
 echo 'TRANSFORM::Acme Sandbox' > select.txt
 git add .; git commit --quiet -m start
@@ -32,7 +32,7 @@ j.setSecurityRealm(realm); def rights = new GlobalMatrixAuthorizationStrategy()
 ['author', 'approver', 'second', 'deployer'].each { u -> [Jenkins.READ, hudson.model.Item.READ, hudson.model.Item.BUILD].each { rights.add(it, u) } }
 j.setAuthorizationStrategy(rights); j.setCrumbIssuer(null)
 def store = SystemCredentialsProvider.getInstance().getStore()
-['isc-src-client-id': 'x', 'isc-src-client-secret': 'y', 'isc-dst-client-id': 'x', 'isc-dst-client-secret': 'y', 'iscdm-secrets-key': 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc='].each { k, v ->
+['isc-src-client-id': 'x', 'isc-src-client-secret': 'y', 'isc-dst-client-id': 'x', 'isc-dst-client-secret': 'y', 'isc-prd-client-id': 'x', 'isc-prd-client-secret': 'y', 'iscdm-secrets-key': 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc='].each { k, v ->
   store.addCredentials(Domain.global(), new StringCredentialsImpl(CredentialsScope.GLOBAL, k, k, Secret.fromString(v))) }
 def job = j.createProject(WorkflowJob, 'isc')
 job.setDefinition(new CpsScmFlowDefinition(new GitSCM([new UserRemoteConfig('file:///work/config', null, null, null)], [new BranchSpec('main')], null, null, []), 'Jenkinsfile'))

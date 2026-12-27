@@ -5,6 +5,7 @@ on:
     inputs:
       pull_request: { description: "Number of the pull request that was deployed", required: true }
       reason:       { description: "Why", required: true }
+      next_stage:   { description: "Roll back the second tenant (NEXT_STAGE) instead of the first", type: boolean, default: false }
       delete_added: { description: "Also delete what it added. This can't be undone", type: boolean, default: false }
 permissions:
   contents: read
@@ -23,6 +24,12 @@ jobs:
       ISC_DST_BASE_URL: ${{ vars.ISC_DST_BASE_URL }}
       ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
       ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
+      ISC_PRD_TENANT: ${{ secrets.ISC_PRD_TENANT }}
+      ISC_PRD_BASE_URL: ${{ vars.ISC_PRD_BASE_URL }}
+      ISC_PRD_CLIENT_ID: ${{ secrets.ISC_PRD_CLIENT_ID }}
+      ISC_PRD_CLIENT_SECRET: ${{ secrets.ISC_PRD_CLIENT_SECRET }}
+      NEXT: ${{ inputs.next_stage && 'next-' || '' }}
+      RUN: PR-${{ inputs.pull_request }}${{ inputs.next_stage && format('-{0}', vars.NEXT_STAGE) || '' }}
       ISCDM_DATA_DIR: runs
       ISCDM_APP_URL: ${{ vars.ISCDM_APP_URL }}
       ISCDM_APP_KEY: ${{ secrets.ISCDM_APP_KEY }}
@@ -49,16 +56,16 @@ jobs:
       - run: |
           case "$PR" in ''|*[!0-9]*) echo "::error::Give the number of the pull request."; exit 1;; esac
           sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.merge_commit_sha // empty')
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=evidence-$sha" --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=evidence-$NEXT$sha" --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
           [ -n "$run" ] || { echo "::error::There is no record of a deployment of pull request $PR."; exit 1; }
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "evidence-$sha" --dir runs
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "evidence-$NEXT$sha" --dir runs
           [ "$DELETE_ADDED" = true ] && set -- --delete-added
-          node .iscdm/dist/cli.js rollback --run "runs/PR-$PR" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
-          node .iscdm/dist/cli.js report --run "runs/PR-$PR"
+          node .iscdm/dist/cli.js rollback --run "runs/$RUN" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
+          node .iscdm/dist/cli.js report --run "runs/$RUN"
       - if: always()
         run: |
-          [ -n "$ISCDM_APP_URL" ] && [ -f "runs/PR-$PR/plan.json" ] || exit 0
-          node .iscdm/dist/cli.js send --run "runs/PR-$PR" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" || echo "::warning::This is missing in the app."
+          [ -n "$ISCDM_APP_URL" ] && [ -f "runs/$RUN/plan.json" ] || exit 0
+          node .iscdm/dist/cli.js send --run "runs/$RUN" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" || echo "::warning::This is missing in the app."
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "rollback-PR-${{ inputs.pull_request }}", path: runs/, include-hidden-files: true, retention-days: 90 }
+        with: { name: "rollback-${{ env.RUN }}", path: runs/, include-hidden-files: true, retention-days: 90 }

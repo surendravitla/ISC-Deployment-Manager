@@ -182,3 +182,99 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "evidence-${{ github.sha }}", path: runs/, include-hidden-files: true, retention-days: 90 }
+
+  # ---- The second tenant: the same change, once it was deployed and verified in the first. Set the variable NEXT_STAGE to the
+  # second stage of policy.json, and add the secrets ISC_PRD_TENANT, ISC_PRD_CLIENT_ID and ISC_PRD_CLIENT_SECRET (prefix ISC_PRD).
+  plan-next:
+    needs: deploy
+    if: vars.NEXT_STAGE != ''
+    runs-on: ubuntu-latest
+    env:
+      ISC_PRD_TENANT: ${{ secrets.ISC_PRD_TENANT }}
+      ISC_PRD_BASE_URL: ${{ vars.ISC_PRD_BASE_URL }}
+      ISC_PRD_CLIENT_ID: ${{ secrets.ISC_PRD_CLIENT_ID }}
+      ISC_PRD_CLIENT_SECRET: ${{ secrets.ISC_PRD_CLIENT_SECRET }}
+      NEXT_STAGE: ${{ vars.NEXT_STAGE }}
+      REPOSITORY: https://github.com/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
+      - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - name: Set the key that seals the run files
+        run: |
+          # The plan, the deploy and a rollback run on different machines and have to open each other's files, which are
+          # sealed. The key is worked out from the target's client secret. After that secret changes, files made before
+          # can't be opened; to avoid that, add a secret ISCDM_SECRETS_KEY (openssl rand -base64 32) and set it here.
+          key=$(node -e 'const s=process.env.ISC_DST_CLIENT_SECRET; if(!s) throw new Error("ISC_DST_CLIENT_SECRET is not set"); process.stdout.write(require("crypto").createHmac("sha256",s).update("iscdm run files").digest("base64"))')
+          echo "::add-mask::$key"
+          echo "ISCDM_SECRETS_KEY=$key" >> "$GITHUB_ENV"
+      - name: Plan it for the second tenant
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number')
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "evidence-$GITHUB_SHA" --dir runs
+          cp policy.json runs/policy.json; [ ! -f owners.json ] || cp owners.json runs/owners.json
+          export PREVIOUS="PR-$pr" TICKET="PR-$pr-$NEXT_STAGE" STAGE="$NEXT_STAGE"
+          AUTHOR=$(node -p 'JSON.parse(require("fs").readFileSync("runs/'"$PREVIOUS"'/plan.json","utf8")).author')
+          TITLE=$(node -p 'JSON.parse(require("fs").readFileSync("runs/'"$PREVIOUS"'/plan.json","utf8")).title')
+          export AUTHOR TITLE
+          sh .iscdm/ci/steps.sh plan
+      - if: always()
+        run: '[ ! -f runs/PR-*-"$NEXT_STAGE"/plan.md ] || cat runs/PR-*-"$NEXT_STAGE"/plan.md >> "$GITHUB_STEP_SUMMARY"'
+      - uses: actions/upload-artifact@v4
+        with: { name: "plan-next-${{ github.sha }}", path: runs/, include-hidden-files: true, retention-days: 90 }
+
+  deploy-next:
+    needs: plan-next
+    runs-on: ubuntu-latest
+    # Approved here: give the environment of that name required reviewers (Settings, Environments). Approved in the app
+    # (APPROVE_IN): none are needed, and this waits for the approval there.
+    environment: ${{ vars.NEXT_STAGE }}
+    concurrency: { group: isc-deploy, cancel-in-progress: false }
+    env:
+      ISCDM_DATA_DIR: runs
+      ISCDM_APP_WAIT: ${{ vars.ISCDM_APP_WAIT || 60 }}
+      # One line for each ${secret:NAME} the files use, with the second tenant's own value.
+      # ISCDM_SECRET_HR_PASSWORD: ${{ secrets.ISCDM_SECRET_HR_PASSWORD }}
+      ISC_PRD_TENANT: ${{ secrets.ISC_PRD_TENANT }}
+      ISC_PRD_BASE_URL: ${{ vars.ISC_PRD_BASE_URL }}
+      ISC_PRD_CLIENT_ID: ${{ secrets.ISC_PRD_CLIENT_ID }}
+      ISC_PRD_CLIENT_SECRET: ${{ secrets.ISC_PRD_CLIENT_SECRET }}
+      NEXT_STAGE: ${{ vars.NEXT_STAGE }}
+      REPOSITORY: https://github.com/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
+      - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build
+      - name: Set the key that seals the run files
+        run: |
+          # The plan, the deploy and a rollback run on different machines and have to open each other's files, which are
+          # sealed. The key is worked out from the target's client secret. After that secret changes, files made before
+          # can't be opened; to avoid that, add a secret ISCDM_SECRETS_KEY (openssl rand -base64 32) and set it here.
+          key=$(node -e 'const s=process.env.ISC_DST_CLIENT_SECRET; if(!s) throw new Error("ISC_DST_CLIENT_SECRET is not set"); process.stdout.write(require("crypto").createHmac("sha256",s).update("iscdm run files").digest("base64"))')
+          echo "::add-mask::$key"
+          echo "ISCDM_SECRETS_KEY=$key" >> "$GITHUB_ENV"
+      - name: Record who approved it, and deploy
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "plan-next-$GITHUB_SHA" --dir runs
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number')
+          export TICKET="PR-$pr-$NEXT_STAGE" DEPLOYER="$GITHUB_ACTOR"
+          if [ "$APPROVE_IN" = app ]; then sh .iscdm/ci/steps.sh wait; else
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/commits" --jq '.[] | .author.login // empty, .committer.login // empty' > runs/wrote.txt
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .user.login >> runs/wrote.txt
+            APPROVER=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq "[.[] | select(.state == \"approved\" and any(.environments[]; .name == \"$NEXT_STAGE\")) | .user.login] | unique | .[]")
+            [ -n "$APPROVER" ] || { echo "::error::Nobody approved this. Give the environment $NEXT_STAGE required reviewers, or approve in the app (APPROVE_IN)."; exit 1; }
+            export APPROVER COMMENT="Approved in GitHub run $GITHUB_RUN_ID"
+            sh .iscdm/ci/steps.sh approve
+          fi
+          sh .iscdm/ci/steps.sh deploy
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "evidence-next-${{ github.sha }}", path: runs/, include-hidden-files: true, retention-days: 90 }
