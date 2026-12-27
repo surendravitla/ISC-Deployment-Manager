@@ -48,7 +48,7 @@ import { Viewer, checkRole, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
-import { ValueRow, automaticName, findRows, fromCsv, fromProperties, fromXlsx, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows } from './valuetable';
+import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
 import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
@@ -2362,11 +2362,15 @@ async function mayEditValues(o: EngineOptions, viewer: Viewer | null): Promise<V
 }
 
 /** The table of values as text for Excel and back, or with other rows: what the settings would hold. Nothing is saved here. */
-export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { tenant_values?: unknown; secret_env?: unknown; rows?: unknown; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: string }): Promise<{ file?: { name: string; base64: string };  names: Record<string, Record<string, string>>; properties: Record<string, string>; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string }> {
+export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { tenant_values?: unknown; secret_env?: unknown; rows?: unknown; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: string; tenant_names?: unknown }): Promise<{ ask?: string[]; tenant?: string; file?: { name: string; base64: string };  names: Record<string, Record<string, string>>; properties: Record<string, string>; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string }> {
   await mayEditValues(o, viewer);
   const columns = stages(o).map((s) => s.name);
   const id = (r: ValueRow) => `${r.key}|${r.field}`.toLowerCase();
-  let { extras } = validateExtras({ tenant_values: b.tenant_values, secret_env: b.secret_env });
+  let { extras } = validateExtras({ tenant_values: b.tenant_values, secret_env: b.secret_env, tenant_names: b.tenant_names });
+  const known = stages(o).map((st) => ({ name: st.name, tenant: stageClient(st)?.tenantName }));
+  const find = (word: string) => columnFor(word, known, extras.tenant_names);
+  let ask: string[] = [];
+  let tenant = '';
   let problems: string[] = [];
   let shown: ValueRow[] | null = null;
   if (Array.isArray(b.rows)) {
@@ -2377,23 +2381,29 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
     extras = withRows(extras, rows);
   }
   if (b.csv || b.xlsx) {
-    const read = b.xlsx ? fromXlsx(Buffer.from(b.xlsx, 'base64'), columns) : fromCsv(b.csv!, columns);
+    const read = b.xlsx ? fromXlsx(Buffer.from(b.xlsx, 'base64'), find) : fromCsv(b.csv!, find);
     problems = read.problems;
+    ask = read.ask ?? [];
     const mine = new Set(read.rows.map(id));
     extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...read.rows]);
   }
   if (typeof b.properties === 'string' && b.properties) {
-    if (!columns.includes(b.tenant ?? '')) throw new EngineError(`Choose the tenant the file is for: ${columns.join(', ')}.`, 400);
-    const read = fromProperties(b.properties);
-    problems.push(...read.problems);
-    extras = { ...extras, tenant_values: withProperties(extras.tenant_values, b.tenant!, read.values) };
+    const word = wordOf(b.tenant ?? '');
+    const to = find(word);
+    if (to === null) ask = [word || 'this file'];
+    else if (to) {
+      tenant = to;
+      const read = fromProperties(b.properties);
+      problems.push(...read.problems);
+      extras = { ...extras, tenant_values: withProperties(extras.tenant_values, to, read.values) };
+    }
   }
   const checked = validateExtras({ tenant_values: extras.tenant_values, secret_env: extras.secret_env });
   const rows = rowsOf(checked.extras);
   // Files to download: the table for Excel, or an empty form with examples and what the lines mean.
   const form = b.make && b.make !== 'table' ? templates(columns).find((t) => t.name.endsWith(`.${b.make}`)) : undefined;
   const made = b.make === 'table' ? { name: 'values.xlsx', data: toXlsx(shown ?? rows, columns) } : form;
-  return { ...(made ? { file: { name: made.name, base64: made.data.toString('base64') } } : {}), rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
+  return { ...(ask.length ? { ask } : {}), ...(tenant ? { tenant } : {}), ...(made ? { file: { name: made.name, base64: made.data.toString('base64') } } : {}), rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
     properties: Object.fromEntries(columns.map((c) => [c, toProperties(checked.extras.tenant_values, c)])) };
 }
 

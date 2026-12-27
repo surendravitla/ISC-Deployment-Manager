@@ -8,7 +8,7 @@ import { validateExtras } from '../src/extras';
 import { envFor, loadSecretBundles, namesFor, secretVarName } from '../src/secretvars';
 import { item } from '../src/testing/fakeTenant';
 import { applyTenantValues, parsePath } from '../src/tenantvalues';
-import { ValueRow, differsByTenant, findRows, fromCsv, likelyFields, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toProperties, toXlsx, withProperties, withRows } from '../src/valuetable';
+import { ValueRow, columnFor, differsByTenant, findRows, fromCsv, likelyFields, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toProperties, toXlsx, withProperties, withRows, wordOf } from '../src/valuetable';
 import { zip } from '../src/zip';
 import { Env, setup } from './helpers';
 
@@ -96,10 +96,10 @@ test('a pipeline: config/values.csv fills the tenant in, a secret comes by its o
   put('config/source/CRM.json', file('CRM', { url: 'https://crm-sandbox.acme.test', username: 'svc-sandbox', password: '${secret:CRM_PASSWORD}', encrypted: 'password' }));
   put('config/source/Other.json', file('Other', { url: 'https://other.acme.test' }));
   put('config/values.csv', 'Object,Field,Kind,Sandbox,acme\nSOURCE::CRM,connectorAttributes.url,value,,https://crm.acme.test\nSOURCE::Other,connectorAttributes.url,value,,https://other-prod.acme.test\n');
-  put('before.csv', 'Object,Field,Kind,Sandbox,acme\nSOURCE::Other,connectorAttributes.url,value,,https://other-prod.acme.test\n');
+  put('before/values.csv', 'Object,Field,Kind,Sandbox,acme\nSOURCE::Other,connectorAttributes.url,value,,https://other-prod.acme.test\n');
   writeFileSync('changed.txt', 'config/values.csv');
   // Only the object whose value changed is planned.
-  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--values-before', 'before.csv', '--out', 'b.json'), 0);
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--before', 'before', '--out', 'b.json'), 0);
   assert.deepEqual(JSON.parse(readFileSync('b.json', 'utf8')).objects.map((o: any) => o.self.name), ['CRM']);
   await cli('plan', '--bundle', 'b.json', '--run', 'runs/V1', '--ticket', 'V1', '--author', 'test-author');
   const p = JSON.parse(readFileSync('runs/V1/plan.json', 'utf8'));
@@ -179,4 +179,140 @@ test('a stage that asks for values: blocked, then the same on purpose, or an exc
   assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a2'), 0);
   assert.equal(await cli('apply', '--run', 'runs/M4', '--actor', 'test-deployer'), 0);
   assert.ok('SOURCE::CRM' in env.prd.objects);
+});
+
+test('which tenant a word means: names first, then answers, then the same kind, and never a guess', () => {
+  const st = [{ name: 'QA', tenant: 'acme-qa' }, { name: 'Production', tenant: 'acme' }];
+  const all = (words: string[], stages: { name: string; tenant?: string }[] = st, said = {}) => words.map((w) => columnFor(w, stages, said));
+  assert.deepEqual(all(['qa', 'QA', 'prod', 'PRD', 'production', 'acme', 'acme-qa', 'live']), ['QA', 'QA', 'Production', 'Production', 'Production', 'Production', 'QA', 'Production']);
+  assert.deepEqual(all(['sandbox', 'sbx']), ['Sandbox', 'Sandbox']);
+  // uat and test are not QA unless somebody says so.
+  assert.deepEqual(all(['uat', 'test', 'dev', 'staging', 'moon', '']), [null, null, null, null, null, null]);
+  assert.deepEqual(all(['UAT', 'test', 'dev'], st, { uat: 'QA', test: 'gone', dev: '' }), ['QA', null, '']);
+  assert.deepEqual(all(['prod'], [{ name: 'Prod EU' }, { name: 'Prod US' }]), [null], 'two of a kind');
+  assert.deepEqual(all(['prod', 'uat'], [{ name: 'target', tenant: 'acme-uat' }, { name: 'last', tenant: 'acme-prod' }]), ['last', 'target'], 'by the name of the tenant');
+  assert.deepEqual(all(['prod'], [{ name: 'Production' }, { name: 'last', tenant: 'other-prod' }]), ['Production'], 'the stage name counts more');
+  assert.equal(columnFor('sandbox', [{ name: 'Sandbox 2' }]), 'Sandbox 2');
+  assert.deepEqual(['prod.target.properties', 'C:\\x\\UAT.properties', 'a/test-target.PROPERTIES', 'acme.prod.target.properties'].map(wordOf), ['prod', 'UAT', 'test', 'acme.prod']);
+});
+
+test('Excel and CSV headings: usual words for a tenant, a question where they say too little, one column twice', () => {
+  const find = (h: string) => columnFor(h, [{ name: 'QA' }, { name: 'Production' }], { Pre: '' });
+  const read = (head: string, line: string) => fromCsv(`Object,Field,${head}\nSOURCE::HR,connectorAttributes.url,${line}\n`, find);
+  assert.deepEqual(read('SBX,qa,Prod,Pre', 's,q,p,x').rows[0].values, { Sandbox: 's', QA: 'q', Production: 'p' });
+  assert.deepEqual(read('QA,UAT,Moon', 'q,u,m'), { rows: [], problems: [], ask: ['UAT', 'Moon'] });
+  assert.match(read('Prod,Production', 'a,b').problems[0], /Two columns are for Production: "Prod" and "Production"/);
+});
+
+/** Every way a value reaches a tenant, in one deployment each: what the plan says, what the tenant gets, what a rollback leaves. */
+const WAYS: { name: string; policy?: object; files: Record<string, string>; object: object; want: object; env?: Record<string, string>; before?: Record<string, string> }[] = [
+  { name: '%%NAME%% from Settings', policy: { tenant_values: [{ name: 'URL', types: [], path: '', values: { acme: 'https://a' } }] }, files: {}, object: { url: '%%URL%%' }, want: { url: 'https://a' } },
+  { name: '%%NAME%% from prod.target.properties', policy: { tenant_names: { prod: 'target' } }, files: { 'prod.target.properties': '%%URL%%=https://p\n%%PORT%%=8443\n%%TLS%%=true\n%%BASES%%=["a","b"]\n%%USER%%=ACME\\\\svc', 'uat.target.properties': '%%URL%%=https://u' },
+    object: { url: '%%URL%%', port: '%%PORT:number%%', tls: '%%TLS:boolean%%', bases: '%%BASES:json%%', user: '%%USER%%', inside: 'x-%%USER%%-y' }, want: { url: 'https://p', port: 8443, tls: true, bases: ['a', 'b'], user: 'ACME\\svc', inside: 'x-ACME\\svc-y' } },
+  { name: 'a properties file named after the tenant', files: { 'acme.target.properties': 'URL=https://t', 'other.properties': 'URL=https://no' }, object: { url: '%%URL%%' }, want: { url: 'https://t' } },
+  { name: 'a properties file named by ISCDM_PROPERTIES', files: { 'uat.target.properties': '%%URL%%=https://u', 'test.target.properties': '%%URL%%=https://no' }, env: { ISCDM_PROPERTIES: 'UAT.target.properties' }, object: { url: '%%URL%%' }, want: { url: 'https://u' } },
+  { name: 'values.csv, the sandbox value in the file', files: { 'values.csv': 'Object,Field,acme\nSOURCE::App,connectorAttributes.url,https://c\n' }, object: { url: 'https://sandbox', page: 5 }, want: { url: 'https://c', page: 5 } },
+  { name: 'values.csv over Settings, and properties over both', policy: { tenant_values: [{ name: 'APP_URL', types: ['SOURCE::App'], path: '$.connectorAttributes.url', any: true, values: { acme: 'https://settings' } }, { name: 'A', types: [], path: '', values: { target: 'settings' } }] },
+    files: { 'values.csv': 'Object,Field,acme\nSOURCE::App,connectorAttributes.url,https://csv\n', 'acme.properties': 'A=properties' }, object: { url: 'https://sandbox', a: '%%A%%' }, want: { url: 'https://csv', a: 'properties' } },
+  { name: 'a shared value beside one for this application', policy: { tenant_values: [{ name: 'HOST', types: [], path: '', inside: true, values: { Sandbox: 'sb.acme.test', acme: 'acme.test' } }, { name: 'APP_URL', types: ['SOURCE::App'], path: '$.connectorAttributes.url', any: true, values: { acme: 'https://own.sb.acme.test' } }] },
+    files: {}, object: { url: 'https://x.sb.acme.test', other: 'https://y.sb.acme.test' }, want: { url: 'https://own.sb.acme.test', other: 'https://y.acme.test' } },
+];
+for (const w of WAYS) for (const there of [false, true]) {
+  test(`replaced, ${there ? 'changed' : 'new'}: ${w.name}`, async () => {
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { git_deploy: true, source_route: true, tenant_values: true }, ...w.policy } }));
+    put('config/source/App.json', JSON.stringify({ type: 'SOURCE', name: 'App', object: { name: 'App', connector: 'rest', connectorAttributes: w.object } }));
+    for (const [f, t] of Object.entries(w.files)) put(`config/${f}`, t);
+    if (there) env.prd.add(item('SOURCE', 'App', { name: 'App', connector: 'rest', connectorAttributes: { url: 'https://old', kept: 'theirs' } }));
+    const was = structuredClone(env.prd.objects['SOURCE::App']?.object?.connectorAttributes);
+    Object.assign(process.env, w.env ?? {});
+    const said: string[] = [];
+    try {
+      const run = (...a: string[]) => main(a, (s) => said.push(s), (s) => said.push(s));
+      assert.equal(await run('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0, said.join('\n'));
+      assert.equal(await run('plan', '--bundle', 'b.json', '--run', 'runs/W', '--ticket', 'W', '--author', 'test-author'), 0, said.join('\n'));
+      assert.equal(await run('approve', '--run', 'runs/W', '--approver', 'test-approver'), 0);
+      assert.equal(await run('apply', '--run', 'runs/W', '--actor', 'test-deployer'), 0, said.join('\n'));
+      const got = env.prd.objects['SOURCE::App'].object!.connectorAttributes;
+      for (const [k, v] of Object.entries(w.want)) assert.deepEqual(got[k], v, k);
+      assert.ok(!JSON.stringify(env.prd.objects['SOURCE::App']).includes('%%'), 'no token is left');
+      assert.equal(await run('verify', '--run', 'runs/W', '--actor', 'test-deployer'), 0, said.join('\n'));
+      assert.equal(await run('rollback', '--run', 'runs/W', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0, said.join('\n'));
+      if (there) assert.equal(env.prd.objects['SOURCE::App'].object!.connectorAttributes.url, was!.url); else assert.ok(!('SOURCE::App' in env.prd.objects));
+    } finally { for (const k of Object.keys(w.env ?? {})) delete process.env[k]; }
+  });
+}
+
+test('properties files in Git: only what uses a changed value is planned, and an unclear or broken file stops it', async () => {
+  const pol = (x: object = {}) => writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, source_route: true, tenant_values: true }, ...x } }));
+  pol();
+  for (const [n, v] of [['A', '%%ONE%%'], ['B', '%%TWO%%'], ['C', 'x']]) put(`config/transform/${n}.json`, JSON.stringify({ type: 'TRANSFORM', name: n, object: { name: n, type: 'static', attributes: { value: v } } }));
+  put('config/acme.target.properties', 'ONE=1\nTWO=new\n'); put('before/acme.target.properties', 'ONE=1\nTWO=old\n');
+  writeFileSync('changed.txt', 'config/acme.target.properties');
+  const bundle = () => cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--before', 'before', '--out', 'b.json');
+  const plan = async (run: string) => { const out: string[] = []; const c = await main(['plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'test-author'], (s) => out.push(s), (s) => out.push(s)); return { c, out: out.join('\n') }; };
+  assert.equal(await bundle(), 0);
+  assert.deepEqual(JSON.parse(readFileSync('b.json', 'utf8')).objects.map((o: any) => o.self.name), ['B']);
+  put('config/uat.target.properties', 'ONE=1\n'); put('config/prod.target.properties', 'ONE=1\n');
+  const { unlinkSync } = await import('node:fs'); unlinkSync('config/acme.target.properties'); writeFileSync('changed.txt', 'config/transform/A.json');
+  assert.equal(await bundle(), 0);
+  let r = await plan('Q1'); assert.equal(r.c, 1); assert.match(r.out, /None of the properties files \(prod.target.properties, uat.target.properties\) is for acme. Set ISCDM_PROPERTIES/);
+  pol({ tenant_names: { uat: 'target' } }); r = await plan('Q2'); assert.equal(r.c, 0, r.out);
+  put('config/uat.target.properties', 'ONE=1\nHR_PASSWORD=Hunter2\n');
+  const out: string[] = []; assert.equal(await main(['bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'], (s) => out.push(s), (s) => out.push(s)), 1);
+  assert.match(out.join(), /HR_PASSWORD looks like a password/); assert.ok(!out.join().includes('Hunter2'));
+  put('config/uat.target.properties', 'TWO=1\n'); assert.equal(await bundle(), 0);
+  r = await plan('Q3'); assert.equal(r.c, 1); assert.match(r.out, /ONE, which has no value for acme/);
+});
+
+/** From the sandbox, no Git and no pipeline: every kind of object and value, by every way of deploying. */
+for (const via of ['auto', 'spconfig', 'confighub']) for (const route of [true, false]) for (const there of [false, true]) {
+  test(`from the sandbox by ${via}${route ? '' : ', without the partial updates'}, ${there ? 'changed' : 'new'}: a source, a workflow, a transform and a role get the tenant's values`, async () => {
+    const v = (name: string, types: string[], path: string, value: string, more = {}) => ({ name, types, path, any: true, values: { acme: value }, ...more });
+    writeFileSync('policy.json', JSON.stringify({ deploy_via: via, rate_limits: { confighub_deploys: { per: 500, minutes: 10 }, confighub_uploads: { per: 500, minutes: 10 } }, checks: { verify_wait_seconds: 0, config_check_after_deploy: true, source_checks: 'none' }, extras: {
+      features: { tenant_values: true, source_route: route, workflow_route: route },
+      tenant_values: [v('APP_URL', ['SOURCE::App'], url, 'https://prod'), v('APP_PORT', ['SOURCE::App'], '$.connectorAttributes.port', '8443'), v('APP_TLS', ['SOURCE::App'], '$.connectorAttributes.tls', 'true'), v('APP_BASES', ['SOURCE::App'], '$.connectorAttributes.bases', '["p1","p2"]'),
+        v('FLOW_URL', ['WORKFLOW::Flow'], "$.definition.steps['HTTP Request'].attributes.url", 'https://desk'), v('T', ['TRANSFORM::Tee'], '$.attributes.value', 'prod text'),
+        { name: 'MAIL', types: [], path: '', inside: true, values: { Sandbox: 'sb.acme.test', acme: 'acme.test' } }] } }));
+    const app = (a: object) => ({ name: 'App', connector: 'rest', description: 'mail ops@sb.acme.test', connectorAttributes: a });
+    const flow = (u: string) => ({ name: 'Flow', enabled: false, description: 'mail ops@sb.acme.test', trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'HTTP Request', steps: { 'HTTP Request': { actionId: 'sp:operator', type: 'action', attributes: { url: u } }, End: { type: 'success' } } } });
+    env.sbx.add(item('SOURCE', 'App', app({ url: 'https://sb', port: 80, tls: false, bases: ['s'], page: 5 })));
+    env.sbx.add(item('WORKFLOW', 'Flow', flow('https://sb')));
+    env.sbx.add(item('TRANSFORM', 'Tee', { name: 'Tee', type: 'static', attributes: { value: 'sandbox text' } }));
+    if (there) {
+      env.prd.add(item('SOURCE', 'App', app({ url: 'https://old', port: 1, tls: false, bases: ['o'], page: 1 })));
+      env.prd.add(item('WORKFLOW', 'Flow', flow('https://old')));
+      env.prd.add(item('TRANSFORM', 'Tee', { name: 'Tee', type: 'static', attributes: { value: 'old' } }));
+    }
+    // SailPoint's import can't take a workflow: with the import alone the plan refuses it, and the others go.
+    const flowToo = via !== 'spconfig';
+    writeFileSync('select.txt', `SOURCE::App\n${flowToo ? 'WORKFLOW::Flow\n' : ''}TRANSFORM::Tee\n`);
+    const said: string[] = [];
+    const run = (...a: string[]) => main(a, (s) => said.push(s), (s) => said.push(s));
+    assert.equal(await run('export', '--out', 'bundle.json', '--select', 'select.txt'), 0, said.join('\n'));
+    assert.equal(await run('plan', '--bundle', 'bundle.json', '--run', 'runs/S', '--ticket', 'S', '--author', 'test-author'), 0, said.join('\n').slice(-3000));
+    const p = JSON.parse(readFileSync('runs/S/plan.json', 'utf8'));
+    assert.deepEqual([...new Set(p.substitutions.map((x: any) => x.value))].sort(), ['APP_BASES', 'APP_PORT', 'APP_TLS', 'APP_URL', ...(flowToo ? ['FLOW_URL'] : []), 'MAIL', 'T']);
+    assert.equal(await run('approve', '--run', 'runs/S', '--approver', 'test-approver'), 0);
+    assert.equal(await run('apply', '--run', 'runs/S', '--actor', 'test-deployer'), 0, said.join('\n').slice(-3000));
+    const o = (k: string) => env.prd.objects[k].object as any;
+    const a = o('SOURCE::App').connectorAttributes;
+    assert.deepEqual([a.url, a.port, a.tls, a.bases, a.page], ['https://prod', 8443, true, ['p1', 'p2'], 5]);
+    assert.equal(o('SOURCE::App').description, 'mail ops@acme.test');
+    if (flowToo) assert.deepEqual([o('WORKFLOW::Flow').definition.steps['HTTP Request'].attributes.url, o('WORKFLOW::Flow').description], ['https://desk', 'mail ops@acme.test']);
+    assert.equal(o('TRANSFORM::Tee').attributes.value, 'prod text');
+    assert.equal(await run('verify', '--run', 'runs/S', '--actor', 'test-deployer'), 0, said.join('\n').slice(-3000));
+    if (there) {
+      assert.equal(await run('rollback', '--run', 'runs/S', '--actor', 'test-deployer', '--reason', 'test'), 0, said.join('\n').slice(-2000));
+      assert.deepEqual([o('SOURCE::App').connectorAttributes.url, o('WORKFLOW::Flow').definition.steps['HTTP Request'].attributes.url, o('TRANSFORM::Tee').attributes.value], ['https://old', 'https://old', 'old']);
+    }
+  });
+}
+
+test('SailPoint\'s import alone: a type it cannot import blocks the plan, and is never called deployed', async () => {
+  writeFileSync('policy.json', JSON.stringify({ deploy_via: 'spconfig', checks: { verify_wait_seconds: 0 } }));
+  env.sbx.add(item('WORKFLOW', 'Flow', { name: 'Flow', enabled: false, definition: { start: 'E', steps: { E: { type: 'success' } } } }));
+  writeFileSync('select.txt', 'WORKFLOW::Flow\nTRANSFORM::New Transform\n');
+  await cli('export', '--out', 'b.json', '--select', 'select.txt');
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/X', '--ticket', 'X', '--author', 'a'), 1);
+  assert.match(JSON.parse(readFileSync('runs/X/plan.json', 'utf8')).blockers.join(), /WORKFLOW::Flow: SailPoint's import API can't import workflow objects.*Choose "Automatic"/);
 });

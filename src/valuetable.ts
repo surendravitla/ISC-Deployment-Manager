@@ -65,6 +65,37 @@ export function withRows<T extends Pick<Extras, 'tenant_values' | 'secret_env'>>
   return { ...x, tenant_values: [...others, ...tenant_values], secret_env };
 }
 
+// ------------------------------------------------------------------------------------ names of tenants
+
+/** Words teams use for the same kind of tenant. A file for one kind is never taken for another. */
+const KINDS: string[][] = [
+  ['PROD', 'PRODUCTION', 'PRD', 'LIVE'], ['UAT', 'ACCEPTANCE', 'ACC', 'ACPT'], ['QA', 'QUALITY'], ['TEST', 'TST', 'TESTING', 'SIT'],
+  ['STAGING', 'STAGE', 'STG', 'PREPROD', 'PPRD'], ['DEV', 'DEVELOPMENT', 'DEVL'], ['SANDBOX', 'SBX', 'SB', 'SNDBX'],
+];
+
+/**
+ * Which column a word in a file means: "prod" in prod.target.properties, or the heading "UAT" in Excel. A stage's or
+ * tenant's own name first, then what was answered before, then another word for the same kind of tenant, when only one
+ * stage is of that kind. Null: nobody but the person can tell. '': the answer was to leave it out.
+ */
+export function columnFor(word: string, stages: { name: string; tenant?: string }[], answers: Record<string, string> = {}): string | null {
+  const w = tenantSlug(word);
+  if (!w) return null;
+  const own = stages.find((s) => tenantSlug(s.name) === w) ?? stages.find((s) => s.tenant && tenantSlug(s.tenant) === w);
+  if (own) return own.name;
+  const said = Object.entries(answers).find(([k]) => tenantSlug(k) === w)?.[1];
+  if (said !== undefined && (said === '' || said === 'Sandbox' || stages.some((s) => s.name === said))) return said;
+  const kind = KINDS.find((k) => k.includes(w));
+  if (!kind) return null;
+  const of = (name: string | undefined) => !!name && tenantSlug(name).split('_').some((x) => kind.includes(x));
+  const byStage = stages.filter((s) => of(s.name));
+  const hits = byStage.length ? byStage : stages.filter((s) => of(s.tenant));
+  return hits.length === 1 ? hits[0].name : !hits.length && kind.includes('SANDBOX') ? 'Sandbox' : null;
+}
+
+/** The word a properties file starts with: prod in prod.target.properties, prod.properties or prod-target.properties. */
+export const wordOf = (file: string): string => file.replace(/^.*[\\/]/, '').replace(/\.properties$/i, '').replace(/[._-]?target$/i, '');
+
 // ------------------------------------------------------------------------------------------------ CSV
 
 const HEAD = ['Object', 'Field', 'Kind'];
@@ -93,11 +124,16 @@ function cells(text: string): string[][] {
   return out.filter((l) => l.some((x) => x.trim()));
 }
 
+/** Finds the column a heading means; null when nobody can tell, '' to leave it out. */
+export type Columns = (heading: string) => string | null;
+/** `ask`: headings whose tenant only the person knows. */
+export interface Read { rows: ValueRow[]; problems: string[]; ask?: string[] }
+
 /** Reads a table back from text. Every line that can't be used is named; the others are kept. */
-export const fromCsv = (text: string, columns?: string[]): { rows: ValueRow[]; problems: string[] } => fromLines(cells(text), columns);
+export const fromCsv = (text: string, columns?: string[] | Columns): Read => fromLines(cells(text), columns);
 
 /** Reads a table back from an Excel workbook: the sheet called Values, or the first one. */
-export function fromXlsx(file: Buffer, columns?: string[]): { rows: ValueRow[]; problems: string[] } {
+export function fromXlsx(file: Buffer, columns?: string[] | Columns): Read {
   let lines: string[][];
   try { lines = readXlsx(file, SHEET); } catch { return { rows: [], problems: ['The file could not be read as an Excel workbook (.xlsx). In Excel use Save as, Excel workbook, without a password.'] }; }
   return fromLines(lines.filter((l) => l.some((x) => x.trim())), columns);
@@ -179,15 +215,21 @@ export function templates(columns: string[]): { name: string; about: string; dat
   ];
 }
 
-function fromLines(lines: string[][], columns?: string[]): { rows: ValueRow[]; problems: string[] } {
+function fromLines(lines: string[][], columns?: string[] | Columns): Read {
   const problems: string[] = [];
   const head = (lines.shift() ?? []).map((h) => h.trim());
   const at = (name: string) => head.findIndex((h) => h.toLowerCase() === name.toLowerCase());
   if (at('Object') < 0 || at('Field') < 0) return { rows: [], problems: ['The first line needs the columns Object and Field, then one column for each tenant. Download the table to get a file in this form.'] };
   // In a pipeline any other column is a tenant: the deployment uses the ones of its own stage and tenant.
-  const known = new Map(['Sandbox', ...(columns ?? head.filter((h) => h && ![...HEAD, 'Sandbox'].some((x) => x.toLowerCase() === h.toLowerCase())))].map((c) => [c.toLowerCase(), c]));
-  const cols = head.map((h, i) => ({ i, name: known.get(h.toLowerCase()) })).filter((c): c is { i: number; name: string } => !!c.name);
-  for (const h of head) if (h && !known.has(h.toLowerCase()) && !HEAD.some((x) => x.toLowerCase() === h.toLowerCase())) problems.push(`The column "${h}" is no tenant of the deployment path, so it is not used.`);
+  const fixed = (h: string) => HEAD.some((x) => x.toLowerCase() === h.toLowerCase());
+  const others = head.filter((h) => h && !fixed(h));
+  const list = Array.isArray(columns) ? columns : null;
+  const find: Columns = typeof columns === 'function' ? columns : (h) => (/^sandbox$/i.test(h) ? 'Sandbox' : list ? list.find((c) => c.toLowerCase() === h.toLowerCase()) ?? null : h);
+  const cols = head.map((h, i) => ({ i, name: h && !fixed(h) ? find(h) : null })).filter((c): c is { i: number; name: string } => !!c.name);
+  const unknown = others.filter((h) => find(h) === null);
+  if (unknown.length && typeof columns === 'function') return { rows: [], problems: [], ask: unknown };
+  for (const h of unknown) problems.push(`The column "${h}" is no tenant of the deployment path, so it is not used.`);
+  for (const c of cols) if (cols.some((x) => x.i < c.i && x.name === c.name)) problems.push(`Two columns are for ${c.name}: ${cols.filter((x) => x.name === c.name).map((x) => `"${head[x.i]}"`).join(' and ')}. The last one is used where it has a value.`);
   const rows = new Map<string, ValueRow>();
   lines.forEach((l, n) => {
     const get = (i: number) => { const v = i < 0 ? '' : (l[i] ?? ''); return v.startsWith("'") && /^'[=+\-@\t\r']/.test(v) ? v.slice(1) : v; };

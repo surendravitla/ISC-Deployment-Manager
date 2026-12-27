@@ -28,6 +28,7 @@ env:
   ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
   ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
   GH_TOKEN: ${{ github.token }}
+  ISCDM_PROPERTIES: ${{ vars.ISCDM_PROPERTIES }}   # which <tenant>.target.properties is this tenant's, when its name doesn't say
 
 jobs:
   plan:
@@ -41,6 +42,7 @@ jobs:
       BASE: ${{ github.event.pull_request.base.ref }}
       OPENED_BY: ${{ github.event.pull_request.user.login }}
       TITLE: ${{ github.event.pull_request.title }}
+      BODY: ${{ github.event.pull_request.body }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ github.event.pull_request.head.sha }}", fetch-depth: 0 }
@@ -62,12 +64,17 @@ jobs:
           # The rules come from the branch it will be merged to, so a pull request can't loosen them for itself.
           git show "origin/$BASE:policy.json" > policy.json
           git -c core.quotePath=false diff --name-only "origin/$BASE...$HEAD" -- config > changed.txt
-          $ISCDM bundle --folder config --changed changed.txt --commit "$HEAD" --ref "PR $PR" \
+          # Values as they were, so that only the objects whose values changed are planned.
+          mkdir -p before; git ls-tree --name-only "origin/$BASE" config/ | grep -E '/values\.csv$|\.properties$' | while IFS= read -r f; do git show "origin/$BASE:$f" > "before/${f##*/}"; done || true
+          $ISCDM bundle --folder config --before before --changed changed.txt --commit "$HEAD" --ref "PR $PR" \
             --repository "https://github.com/$GITHUB_REPOSITORY" --out bundle.json
           # A pull request the export opened is by whoever ran the export, not by the robot that opened it.
           author="$OPENED_BY"
           case "$author" in *'[bot]') author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD" --jq '.author.login // .commit.author.name');; esac
-          $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json
+          # "Exception: the reason" on a line of the pull request asks to deploy without values the stage asks for. It then
+          # needs one approving review more than usual.
+          EXCEPTION=$(printf '%s\n' "$BODY" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
+          $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json ${EXCEPTION:+--exception "$EXCEPTION"}
       - name: Show the plan on the pull request
         if: always()
         run: |
@@ -89,7 +96,7 @@ jobs:
     concurrency: { group: isc-deploy, cancel-in-progress: false }
     env:
       ISCDM_DATA_DIR: runs
-      # One line for each ${secret:NAME} the files use:
+      # One line for each ${secret:NAME} the files use. For many of them see ISCDM_SECRETS_JSON at the Deploy step.
       # ISCDM_SECRET_HR_PASSWORD: ${{ secrets.ISCDM_SECRET_HR_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
@@ -135,6 +142,9 @@ jobs:
           [ -s approvers.txt ] || { echo "::error::Nobody but its authors approved the last commit of pull request $PR. Nothing is deployed."; exit 1; }
           while IFS= read -r who; do $ISCDM approve --run "runs/PR-$PR" --approver "$who" --comment "Review of pull request $PR, commit $HEAD"; done < approvers.txt
       - name: Deploy
+        # Many secrets in one line: takes every secret whose name starts with ISCDM_SECRET_, and those inside one named
+        # ISCDM_SECRETS_<ANYTHING> that holds them as JSON. The step can then read all secrets of this repository.
+        # env: { ISCDM_SECRETS_JSON: "${{ toJSON(secrets) }}" }
         run: |
           # Exit code 75: SailPoint's allowance is used up for now and nothing more was written. Try again, twice at most.
           set +e

@@ -210,6 +210,11 @@ export function relatedSources(bundle: ExportDoc, keys: Iterable<string>): strin
 }
 
 /** Stand-in owners are deployed, but someone has to put the real owner in afterwards. */
+/** Objects that neither SailPoint's import nor this app's own routes would write when the deploy method is the import alone. */
+const notImportable = (bundle: ExportDoc, cov: Coverage | null): string[] => bundle.objects.map(keyOf)
+  .filter((k) => { const t = k.split('::')[0]; return !SPCONFIG_IMPORTABLE.has(t) && !PSEUDO_TYPES.has(t) && cov?.routes[k] !== 'object'; });
+const importOnlyText = (k: string): string => `${k}: SailPoint's import API can't import ${k.split('::')[0].toLowerCase().replace(/_/g, ' ')} objects, and the deploy method is "SailPoint import API only". Choose "Automatic" or "Configuration Hub" under Settings, Deploying, and plan again.`;
+
 /** A new object's password has to be given in this stage, and nobody agreed to go without. */
 export const secretsNeeded = (p: Plan): boolean => !!p.valuesNeeded && !p.valuesException;
 
@@ -380,6 +385,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       for (const p of await preflightObjects(target, objs, targetExport, o.source ?? null, bundle.objects.map(keyOf), matched?.ids)) routeBlockers.push(`Deploy check: ${p}`);
     }
   }
+  // With SailPoint's import alone, a type it can't import would be approved, "deployed" and never written.
+  if (via === 'spconfig') for (const k of notImportable(bundle, cv?.coverage ?? null)) routeBlockers.push(importOnlyText(k));
   const importable: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !PSEUDO_TYPES.has(keyOf(it).split('::')[0]) && routeOf(keyOf(it)) !== 'object'
     && (via !== 'auto' || SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]))) };
   if (checks.import_preview && via !== 'confighub' && importable.objects.length) {
@@ -834,6 +841,8 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
   const routed = bundle.objects.filter((it) => PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object');
   const sailpointPart: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !routed.includes(it)) };
   if (!draftId && policy.deploy_via === 'spconfig') {
+    const never = notImportable(bundle, cov);
+    if (never.length) throw new IscError(never.map(importOnlyText).join(' '));
     say(`Importing into ${target.tenantName} (SP-Config import)`);
     const job = sailpointJob(run, 'deploy-import', say);
     const res: ImportOutcome = sailpointPart.objects.length

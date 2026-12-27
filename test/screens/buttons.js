@@ -171,10 +171,15 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('#s-env button:has-text("Find values")');
     check('values are looked for in every tenant', await soon(() => admin.locator('#s-env >> text=Save the settings to keep them').isVisible()));
     await admin.setInputFiles('#s-env input[type=file]', [{ name: 'values.csv', mimeType: 'text/csv', buffer: Buffer.from('Object,Field,Kind,Sandbox,Test\nSOURCE::Acme HR,connectorAttributes.url,value,https://hr-test.acme.example,\nSOURCE::Acme HR,connectorAttributes.username,value,svc_test,svc_qa\nSOURCE::Acme HR,connectorAttributes.password,secret,,\n') },
-      { name: 'Test.target.properties', mimeType: 'text/plain', buffer: Buffer.from('%%ACME_HR_USERNAME%%=svc_file\n%%HR_PASSWORD%%=Hunter2\n') }, { name: 'other.properties', mimeType: 'text/plain', buffer: Buffer.from('A=b') }]);
+      { name: 'Test.target.properties', mimeType: 'text/plain', buffer: Buffer.from('%%ACME_HR_USERNAME%%=svc_file\n%%HR_PASSWORD%%=Hunter2\n') }, { name: 'moon.target.properties', mimeType: 'text/plain', buffer: Buffer.from('ACME_HR_URL=https://hr-moon.acme.example') }]);
     check('files fill the table', await soon(async () => (await admin.getByLabel('Acme HR, username, Test', { exact: true }).inputValue()) === 'svc_file'));
     const said = await admin.locator('app-value-table').innerText();
-    check('a password in a file and a file without a tenant are named, the password is not', /HR_PASSWORD looks like a password/.test(said) && /other.properties: name the file after its tenant/.test(said) && !said.includes('Hunter2'));
+    check('a password in a file is named and not shown, and the app asks whose file it is', /HR_PASSWORD looks like a password/.test(said) && /Which tenant is it/.test(said) && /"moon" is/.test(said) && !said.includes('Hunter2'));
+    await look(admin, 'Settings, whose file is it', 'settings-ask');
+    await admin.locator('.whose select').selectOption('Test'); await admin.click('.whose button:has-text("Read the file")');
+    check('the answer is used', await soon(async () => (await admin.getByLabel('Acme HR, url, Test', { exact: true }).inputValue()) === 'https://hr-moon.acme.example'));
+    await admin.setInputFiles('#s-env input[type=file]', [{ name: 'MOON.properties', mimeType: 'text/plain', buffer: Buffer.from('ACME_HR_URL=https://again.acme.example') }]);
+    check('and the same word is not asked again', await soon(async () => (await admin.getByLabel('Acme HR, url, Test', { exact: true }).inputValue()) === 'https://again.acme.example') && await admin.locator('.whose').count() === 0);
     await look(admin, 'Settings, values per application', 'settings-values');
     for (const name of ['Download Excel', 'Names of the secrets']) { const [d] = await Promise.all([admin.waitForEvent('download'), admin.click(`#s-env button:has-text("${name}")`)]); check(`${name}: a file`, /^(values\.xlsx|secrets-to-fill-in\.json)$/.test(d.suggestedFilename())); }
     await admin.click('#formats summary');

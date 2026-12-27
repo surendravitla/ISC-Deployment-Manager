@@ -84,6 +84,8 @@ export interface Extras {
   secret_env: SecretEnv[];
   /** Per stage: a new object without a value or password of its own there stops the plan, or is only said. Not listed: the last stage blocks. */
   missing_values: Record<string, 'block' | 'warn'>;
+  /** Words teams use in file names and Excel headings, and the stage each means ("uat": "QA"). Empty: left out. */
+  tenant_names: Record<string, string>;
   git: GitSettings;
   /** This computer's or server's public address, as SailPoint sees it, for the network allow list check. */
   network_address: string;
@@ -100,6 +102,7 @@ export const DEFAULT_EXTRAS: Extras = {
   never_deploy: [],
   secret_env: [],
   missing_values: {},
+  tenant_names: {},
   git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either', never_export: [] },
   network_address: '',
   owner_match: 'name',
@@ -148,6 +151,8 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
 
   const missing_values: Extras['missing_values'] = {};
   for (const [t, m] of Object.entries((r.missing_values ?? {}) as Record<string, unknown>)) if (m === 'block' || m === 'warn') missing_values[t] = m;
+  const tenant_names: Record<string, string> = {};
+  for (const [w, t] of Object.entries((r.tenant_names ?? {}) as Record<string, unknown>)) if (w.trim() && typeof t === 'string') tenant_names[w.trim().slice(0, 60)] = t.trim();
 
   const g = r.git ?? {};
   const git: GitSettings = {
@@ -171,7 +176,7 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
   for (const [k, v] of Object.entries((r.never_copy ?? {}) as Record<string, unknown>)) never_copy[k] = strList(v);
   return {
     extras: {
-      features, tenant_values, never_deploy, secret_env, missing_values, git, network_address,
+      features, tenant_values, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
       never_copy,

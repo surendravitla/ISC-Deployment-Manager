@@ -20,6 +20,7 @@ import { stable } from './spconfig';
 import {
   Path, PatchOp, declaredSecretNames, deleteAt, diffPatch, getAt, lostSecrets, looksLikeSql, pathText, secretLists, secretPaths, setAt,
   suppliedSecretOps, withoutSecrets,
+  VOLATILE, isMasked, pointer,
 } from './secrets';
 import { SpItem } from './spconfig';
 
@@ -298,6 +299,8 @@ export interface SourceWriteOptions {
   planned?: any;
   /** A rollback: `planned` is the source as it was, so parts added since are taken out. */
   restoring?: boolean;
+  /** A rollback: the source as this deployment wrote it. Settings it added are taken off again. */
+  deployed?: any;
   /** Turns a sandbox reference into the target's ({type, id, name}); null when it isn't there. */
   resolve: (ref: { type?: string; id?: string; name?: string }) => Promise<unknown | null>;
   /** Connector files by name, read when uploading. */
@@ -395,6 +398,23 @@ async function createInSteps(target: IscClient, sandboxFull: any, body: any, sec
   }
 }
 
+/** Connection settings that a deployment added: it wrote them, they weren't there before, and they are there now. Never a secret. */
+function addedSettings(deployed: any, before: any, now: any, secrets: Path[]): Path[] {
+  const out: Path[] = [];
+  const hidden = new Set(secrets.map(pathText));
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  const walk = (d: unknown, b: unknown, n: unknown, p: Path): void => {
+    if (!obj(d) || !obj(n)) return;
+    for (const [k, v] of Object.entries(d)) {
+      const at = [...p, k];
+      if (!(k in n) || hidden.has(pathText(at)) || isMasked(n[k]) || VOLATILE.has(k)) continue;
+      if (!obj(b) || b[k] === undefined) out.push(at); else walk(v, b[k], n[k], at);
+    }
+  };
+  walk(deployed?.connectorAttributes, before?.connectorAttributes, now?.connectorAttributes, ['connectorAttributes']);
+  return out;
+}
+
 /** Writes one source through its own API with partial updates; reads it back after every write. */
 export async function writeSource(target: IscClient, sandboxFull: any, plan: SourcePlan, o: SourceWriteOptions): Promise<SourceWriteResult> {
   const names = new Set([...secretNames(o.dataDir), ...declaredSecretNames(sandboxFull)]);
@@ -450,6 +470,12 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
       const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });
       const lost = lostSecrets(before, after);
       if (lost.length) throw new SecretLost(plan.key, lost);
+    }
+    // Settings this deployment added have nothing to go back to: they are taken off. One SailPoint keeps is named afterwards.
+    const added = o.restoring && o.deployed ? addedSettings(o.deployed, o.planned, current, before) : [];
+    if (added.length) {
+      const gone = await callNamed(target, `Take off added settings of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: added.map((p) => ({ op: 'remove', path: pointer(p) })), headers: JSON_PATCH }).then(() => true, () => false);
+      if (gone) { res.action = 'update'; res.changed = [...res.changed, ...added.map(pathText)]; }
     }
     if (fresh.newSecrets.length) {
       const sup = suppliedSecretOps(fresh.newSecrets, o.typed, envNames, o.env);

@@ -187,31 +187,56 @@ export class ValueTableComponent implements OnInit {
     });
   }
 
-  /** The table as Excel saved it, or properties files: each says in its name which tenant it is for. */
+  /** Files that wait for an answer: which tenant a word in the name or heading means. */
+  readonly asks = signal<{ word: string; to: string }[]>([]);
+  private waiting: File[] = [];
+
   async upload(files: FileList | null): Promise<void> {
     const list = [...(files ?? [])];
     const el = this.file()?.nativeElement;
-    if (!list.length) return;
+    if (list.length) await this.read(list);
+    if (el) el.value = '';
+  }
+
+  answer(word: string, to: string): void {
+    this.asks.update((a) => a.map((x) => (x.word === word ? { word, to } : x)));
+  }
+
+  /** Keeps the answers with the settings, so the same names are known next time, and reads the files again. */
+  async useAnswers(): Promise<void> {
+    const x = this.settings().extras;
+    x.tenant_names = { ...(x.tenant_names ?? {}), ...Object.fromEntries(this.asks().map((a) => [a.word, a.to === '-' ? '' : a.to])) };
+    this.asks.set([]);
+    await this.read(this.waiting);
+  }
+
+  /** The table as Excel saved it, or properties files: each says in its name which tenant it is for. */
+  private async read(list: File[]): Promise<void> {
     await this.run('Reading the file', async () => {
       const x = this.settings().extras;
       const problems: string[] = [];
+      const done: string[] = [];
+      const ask = new Set<string>();
+      this.waiting = [];
       for (const f of list) {
-        const tenant = /\.properties$/i.test(f.name) ? this.stages().find((s) => f.name.toLowerCase().startsWith(`${s.toLowerCase()}.`)) : '';
-        if (tenant === undefined) { problems.push(`${f.name}: name the file after its tenant, for example ${this.stages()[0]}.target.properties.`); continue; }
-        const excel = /\.xls[xm]?$/i.test(f.name);
-        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, ...(excel ? { xlsx: await base64(f) } : tenant ? { properties: await f.text(), tenant } : { csv: await f.text() }) });
+        const what = /\.xls[xm]?$/i.test(f.name) ? { xlsx: await base64(f) } : /\.properties$/i.test(f.name) ? { properties: await f.text(), tenant: f.name } : { csv: await f.text() };
+        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, tenant_names: x.tenant_names, ...what });
+        if (r.ask?.length) { r.ask.forEach((w) => ask.add(w)); this.waiting.push(f); continue; }
         this.names.update((n) => ({ ...n, ...r.names }));
         this.rows.set(this.join(r.rows, this.rows()));
         x.tenant_values = r.tenant_values;
         x.secret_env = r.secret_env;
         problems.push(...r.problems.map((p) => (list.length > 1 ? `${f.name}, ${p}` : p)));
+        done.push(r.tenant ? `${f.name} (for ${r.tenant})` : f.name);
       }
+      this.asks.set([...ask].map((word) => ({ word, to: '' })));
       this.problems.set(problems);
       this.changed.emit();
-      this.note.set(`${list.map((f) => f.name).join(', ')} read. Look through the table, then save the settings.`);
+      if (done.length) this.note.set(`Read: ${done.join(', ')}. Look through the table, then save the settings.`);
     });
-    if (el) el.value = '';
   }
+
+  readonly allAnswered = computed(() => this.asks().every((a) => !!a.to));
 
   /** Puts the rows into the settings on the page. Edits made while one is on its way wait for it. */
   private write(): void {

@@ -397,6 +397,8 @@
   "The tenants a change moves through, in order, e.g. QA then production. With none, every change goes to the target in Connections. Each stage's SailPoint",
   "Everything here is optional and starts off. Switch on only what you need. If a deployment needs one that is off, its plan says which.",
   "One copy of each application works in every tenant: its address, account and other values are filled in for the tenant it goes to",
+  "How to fill this in, step by step",
+  "Which tenant is it?",
   "Shared values",
   "Find values",
   "Download Excel",

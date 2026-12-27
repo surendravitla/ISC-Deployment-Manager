@@ -30,7 +30,7 @@
  */
 import { configureExtras, keepAttachmentsWithRun, neverDeployFilter, untypedDeletes, withFilesOf, withRepoFiles } from './coverage';
 import { readText } from './text';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { featureOffText } from './extras';
@@ -39,7 +39,7 @@ import { OwnerChoice, peopleNamed } from './owners';
 import { exportExtras, exportable, saveExport, stageExport } from './gitexport';
 import { FILE_FOLDERS, GitItem, fillPlaceholders, fromFile, originOf, readFolder } from './gitfiles';
 import { applyTenantValues } from './tenantvalues';
-import { ValueRow, fromCsv, rowsOf, withRows } from './valuetable';
+import { ValueRow, columnFor, fromCsv, fromProperties, rowsOf, withProperties, withRows, wordOf } from './valuetable';
 import { loadSecretBundles } from './secretvars';
 import { secretNames } from './sourceroute';
 import { IscClient, IscError } from './client';
@@ -176,14 +176,43 @@ function readValues(path: string): ValueRow[] {
   return rows;
 }
 
-/** The policy with the values a bundle brought from Git laid over its own. */
-function withBundleValues<P extends ReturnType<typeof loadPolicy>>(policy: P, bundle: unknown): P {
-  const rows = (bundle as { values?: ValueRow[] } | undefined)?.values;
-  if (!rows?.length) return policy;
+/** The properties files beside the objects in Git, one for each tenant: prod.target.properties holds %%NAME%%=value. */
+function readProperties(folder: string): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const f of existsSync(folder) ? readdirSync(folder).filter((x) => /\.properties$/i.test(x)).sort() : []) {
+    const { values, problems } = fromProperties(readText(join(folder, f)));
+    if (problems.length) throw new IscError(`${f}: ${problems.join(' ')}`);
+    out[wordOf(f)] = values;
+  }
+  return out;
+}
+
+type FromGit = { values?: ValueRow[]; properties?: Record<string, Record<string, string>> };
+
+/**
+ * The policy with the values a bundle brought from Git laid over its own: the table, and the properties file of this
+ * tenant. Which file that is: the one ISCDM_PROPERTIES names, the one whose name means this stage or tenant.
+ */
+function withBundleValues<P extends ReturnType<typeof loadPolicy>>(policy: P, bundle: unknown, stage = '', tenant = ''): P {
+  const b = (bundle ?? {}) as FromGit;
+  const files = Object.keys(b.properties ?? {});
+  if (!b.values?.length && !files.length) return policy;
   if (!policy.extras.features.tenant_values) throw new IscError(featureOffText('tenant_values'));
-  const id = (r: ValueRow) => `${r.key}|${r.field}`.toLowerCase();
-  const mine = new Set(rows.map(id));
-  return { ...policy, extras: withRows(policy.extras, [...rowsOf(policy.extras).filter((r) => !mine.has(id(r))), ...rows]) };
+  let extras = policy.extras;
+  if (b.values?.length) {
+    const id = (r: ValueRow) => `${r.key}|${r.field}`.toLowerCase();
+    const mine = new Set(b.values.map(id));
+    extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...b.values]);
+  }
+  if (files.length) {
+    const asked = process.env.ISCDM_PROPERTIES?.trim();
+    const here = stage || stagesOf(policy)[0].name;
+    const hits = asked ? files.filter((f) => f.toLowerCase() === wordOf(asked).toLowerCase())
+      : files.filter((f) => columnFor(f, [{ name: here, tenant }], extras.tenant_names) === here);
+    if (hits.length !== 1) throw new IscError(`${hits.length ? 'More than one' : 'None'} of the properties files (${files.map((f) => `${f}.target.properties`).join(', ')}) is for ${tenant || here}. Set ISCDM_PROPERTIES to the one to use, for example ${files[0]}.`);
+    extras = { ...extras, tenant_values: withProperties(extras.tenant_values, here, b.properties![hits[0]]) };
+  }
+  return { ...policy, extras };
 }
 
 export async function main(argv: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
@@ -209,7 +238,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
   try {
     if (['apply', 'verify', 'watch', 'rollback'].includes(cmd) && str(a, 'run')) {
       const r = new Run(str(a, 'run'));
-      if (r.has('bundle-source.json')) policy = withBundleValues(policy, r.load('bundle-source.json'));
+      if (r.has('bundle-source.json')) policy = withBundleValues(policy, r.load('bundle-source.json'), r.has('plan.json') ? String(r.load<Plan>('plan.json').stage ?? '') : '', r.has('plan.json') ? String(r.load<Plan>('plan.json').target ?? '') : '');
     }
     switch (cmd) {
       case 'export': {
@@ -255,12 +284,22 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           const root = `${need(a, 'folder').replace(/^\.\//, '').replace(/\/+$/, '')}/`;
           for (const f of lines(str(a, 'changed'))) {
             if (!f.startsWith(root)) continue;
-            if (f === `${root}${VALUES_FILE}`) {
-              // Another value is a change of the objects it is for.
-              const old = new Map((str(a, 'values-before') && existsSync(str(a, 'values-before')) && readText(str(a, 'values-before')).trim() ? fromCsv(readText(str(a, 'values-before'))).rows : []).map((r) => [`${r.key}|${r.field}`, canonicalHash(r)]));
+            const top = f.slice(root.length);
+            // Values changed: that is a change of the objects they are for. --before is a folder with the files as they were.
+            const old = str(a, 'before') ? join(str(a, 'before'), top) : '';
+            const was = old && existsSync(old) && readText(old).trim() ? readText(old) : '';
+            if (top === VALUES_FILE) {
+              const before = new Map((was ? fromCsv(was).rows : []).map((r) => [`${r.key}|${r.field}`, canonicalHash(r)]));
               const now = existsSync(f) ? readValues(f) : [];
-              const differs = [...now.filter((r) => old.get(`${r.key}|${r.field}`) !== canonicalHash(r)).map((r) => r.key), ...[...old.keys()].filter((k) => !now.some((r) => `${r.key}|${r.field}` === k)).map((k) => k.split('|')[0])];
+              const differs = [...now.filter((r) => before.get(`${r.key}|${r.field}`) !== canonicalHash(r)).map((r) => r.key), ...[...before.keys()].filter((k) => !now.some((r) => `${r.key}|${r.field}` === k)).map((k) => k.split('|')[0])];
               for (const k of new Set(differs)) if (doc.objects.some((o) => keyOf(o) === k)) keys.push(k);
+              continue;
+            }
+            if (!top.includes('/') && /\.properties$/i.test(top)) {
+              const [x, y] = [was ? fromProperties(was).values : {}, existsSync(f) ? fromProperties(readText(f)).values : {}];
+              const names = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((n) => x[n] !== y[n]);
+              const rows = existsSync(join(folder, VALUES_FILE)) ? withRows({ ...policy.extras }, readValues(join(folder, VALUES_FILE))).tenant_values : policy.extras.tenant_values;
+              for (const o of doc.objects) if (names.some((n) => JSON.stringify(o.object).includes(`%%${n}%%`) || JSON.stringify(o.object).includes(`%%${n}:`) || rows.some((v) => v.name === n && v.types.length === 1 && v.types[0].toLowerCase() === keyOf(o).toLowerCase()))) keys.push(keyOf(o));
               continue;
             }
             const [dir, owner] = f.slice(root.length).split('/');
@@ -297,7 +336,8 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const table = join(folder, VALUES_FILE);
         const values = existsSync(table) ? readValues(table).filter((r) => chosen.objects.some((o) => keyOf(o).toLowerCase() === r.key.toLowerCase())) : [];
         if (values.length && !policy.extras.features.tenant_values) throw new IscError(featureOffText('tenant_values'));
-        write(need(a, 'out'), { ...chosen, ...(values.length ? { values } : {}), git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}) });
+        const properties = readProperties(folder);
+        write(need(a, 'out'), { ...chosen, ...(values.length ? { values } : {}), ...(Object.keys(properties).length ? { properties } : {}), git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}) });
         log(`${chosen.objects.length} object${chosen.objects.length === 1 ? '' : 's'} from ${git.commit.slice(0, 12)} -> ${need(a, 'out')}`);
         return 0;
       }
@@ -305,7 +345,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         // What a deploy from these files would hold for one tenant, written as files. No tenant is contacted.
         const names = need(a, 'tenant').split(',').map((x) => x.trim()).filter(Boolean);
         const doc = readFolder(need(a, 'folder'), secretNames(process.env.ISCDM_DATA_DIR || null));
-        if (existsSync(join(need(a, 'folder'), VALUES_FILE))) policy = withBundleValues(policy, { values: readValues(join(need(a, 'folder'), VALUES_FILE)) });
+        policy = withBundleValues(policy, { values: existsSync(join(need(a, 'folder'), VALUES_FILE)) ? readValues(join(need(a, 'folder'), VALUES_FILE)) : [], properties: readProperties(need(a, 'folder')) }, names[0], names[1] ?? names[0]);
         const nd = neverDeployFilter(str(a, 'select') ? select(doc, lines(str(a, 'select'))) : doc, policy.extras, names);
         const values = policy.extras.features.tenant_values ? policy.extras.tenant_values : [];
         const filled = fillPlaceholders(nd.bundle, values, names);
@@ -343,7 +383,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           previous = { runId: prev.id, sourceBundleHash: pp.sourceBundleHash ?? canonicalHash(prev.load('bundle.json')), problem };
           bundle = bundle ?? (prev.has('bundle-source.json') ? prev.load('bundle-source.json') : prev.load('bundle.json'));
         }
-        policy = withBundleValues(policy, bundle);
+        policy = withBundleValues(policy, bundle, stageName, target.tenantName);
         if (originOf(bundle) && !policy.extras.features.git_deploy) throw new IscError(featureOffText('git_deploy'));
         if (!bundle) throw new IscError('--bundle is required (or --previous to continue a verified deployment).');
         const subs = policy.environments?.[stageName]?.substitutions ?? policy.environments?.[target.tenantName]?.substitutions ?? [];

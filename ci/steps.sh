@@ -9,6 +9,9 @@
 #
 # From the tool: TICKET, TITLE, AUTHOR, ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY,
 # ISC_SRC_* for objects of the sandbox, and ISCDM_SECRET_<NAME> for secrets the files name.
+# ISCDM_SECRETS_JSON instead of many single secrets: a JSON object of ISCDM_SECRET_<NAME> and values.
+# ISCDM_PROPERTIES=prod when several config/*.target.properties are there and none is named after the stage or tenant.
+# EXCEPTION="reason" deploys without values the stage asks for, with one more approver.
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
 # Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
 set -eu
@@ -38,12 +41,16 @@ case "${1:-}" in
       git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
       # The rules come from the branch that is deployed, so a change can't loosen them for itself.
       git show "$BASE:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $BASE. See ci/github/README.md."
-      iscdm bundle --folder config --changed "$RUNS/changed.txt" --commit "$HEAD" ${REPLACE_SECRETS:+--replace-secrets} --ref "${REF:-$TICKET}" ${REPOSITORY:+--repository "$REPOSITORY"} --out "$RUNS/bundle.json"
+      # Values as they were, so that only the objects whose values changed are planned.
+      rm -rf "$RUNS/before"; mkdir -p "$RUNS/before"
+      git ls-tree --name-only "$BASE" config/ | grep -E '/values\.csv$|\.properties$' | while IFS= read -r f; do git show "$BASE:$f" > "$RUNS/before/${f##*/}"; done || true
+      iscdm bundle --folder config --before "$RUNS/before" --changed "$RUNS/changed.txt" --commit "$HEAD" ${REPLACE_SECRETS:+--replace-secrets} --ref "${REF:-$TICKET}" ${REPOSITORY:+--repository "$REPOSITORY"} --out "$RUNS/bundle.json"
     else
       need SELECTION
       iscdm export --prefix ISC_SRC --select "$SELECTION" --out "$RUNS/bundle.json"
     fi
     set -- --bundle "$RUNS/bundle.json" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
+    [ -n "${EXCEPTION:-}" ] && set -- "$@" --exception "$EXCEPTION"
     [ -f owners.json ] && set -- "$@" --owners owners.json
     [ -n "${CANARIES:-}" ] && [ -f "$CANARIES" ] && set -- "$@" --canaries "$CANARIES"
     rc=0; iscdm plan "$@" || rc=$?

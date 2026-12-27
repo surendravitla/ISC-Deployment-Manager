@@ -1,3 +1,12 @@
+<details class="help how" [open]="!rows().length"><summary>How to fill this in, step by step</summary>
+  <ol>
+    <li><strong>Find values.</strong> The app reads every tenant and lists the addresses, accounts and secrets of your sources and workflows. What a tenant has already is filled in. Nothing is changed.</li>
+    <li><strong>Fill in what is missing.</strong> Boxes marked "Not set" need a value. Type it, or press "Use everywhere" when the sandbox's value is right in every tenant. For many applications: Download Excel, let their owners fill it in, and Upload it.</li>
+    <li><strong>Save the settings.</strong></li>
+    <li><strong>Deploy as usual.</strong> The plan shows each sandbox value beside the one that will be deployed, so the approver sees it.</li>
+    <li><strong>Passwords</strong> are never put here. Type them on the deploy screen, or choose one file with all of them there.</li>
+  </ol>
+</details>
 <div class="bar">
   <button class="btn btn-primary" type="button" [disabled]="!canEdit() || !!busy()" (click)="find()"><app-icon name="search" />Find values</button>
   <button class="btn" type="button" [disabled]="!!busy() || !rows().length" (click)="download()"><app-icon name="download" />Download Excel</button>
@@ -7,6 +16,16 @@
 @if (busy(); as b) { <p class="panel-note" role="status">{{ b }}...</p> }
 @if (error(); as e) { <p class="panel-note bad-text" role="alert">{{ e }}</p> }
 @if (note(); as n) { <p class="panel-note" role="status">{{ n }}</p> }
+@if (asks().length) {
+  <div class="whose" role="group" aria-label="Which tenant is it">
+    <strong>Which tenant is it?</strong>
+    <p>The app can't tell from the name. Your answer is kept with the settings, so it asks only once.</p>
+    @for (a of asks(); track a.word) {
+      <label class="field"><span>"{{ a.word }}" is</span><select [ngModel]="a.to" (ngModelChange)="answer(a.word, $event)"><option value="" disabled>Choose</option>@for (s of stages(); track s) { <option [value]="s">{{ s }}</option> }<option value="Sandbox">Sandbox</option><option value="-">None: leave it out</option></select></label>
+    }
+    <button class="btn btn-primary" type="button" [disabled]="!allAnswered() || !!busy()" (click)="useAnswers()">Read the file</button>
+  </div>
+}
 @if (problems().length) { <div role="alert"><ul class="panel-note bad-text">@for (p of problems(); track $index) { <li>{{ p }}</li> }</ul></div> }
 
 @if (rows().length) {
@@ -57,7 +76,7 @@
       <div class="scroll whole" tabindex="0" role="region" aria-label="Excel example"><table class="table"><thead><tr><th scope="col">Object</th><th scope="col">Field</th><th scope="col">Kind</th><th scope="col">Sandbox</th><th scope="col">{{ last() }}</th></tr></thead>
         <tbody><tr><td><code>SOURCE::Workday</code></td><td><code>$.connectorAttributes.url</code></td><td>value</td><td>https://wd-test...</td><td>https://wd...</td></tr>
           <tr><td><code>SOURCE::Workday</code></td><td><code>$.connectorAttributes.password</code></td><td>secret</td><td></td><td><span class="quiet">empty, or the name of a variable</span></td></tr></tbody></table></div>
-      <ul><li>The object is TYPE::name, exactly as in SailPoint.</li><li>An empty cell: that tenant has no value of its own.</li><li>Never a password: for a secret, only a name.</li></ul>
+      <ul><li>The object is TYPE::name, exactly as in SailPoint.</li><li>A column's heading may be the name used here or a usual word for it, such as Prod or UAT.</li><li>An empty cell: that tenant has no value of its own.</li><li>Never a password: for a secret, only a name.</li></ul>
       <div class="bar"><button class="btn" type="button" [disabled]="!!busy()" (click)="template('xlsx')"><app-icon name="download" />Excel template</button>
         <button class="btn" type="button" [disabled]="!!busy()" (click)="template('csv')"><app-icon name="download" />CSV template, for Git</button></div>
     </section>
@@ -67,7 +86,7 @@
 %%HR_USER%%=ACME\\svc_iga
 %%HR_PORT%%=8443
 # a line that starts with # is not read</pre>
-      <ul><li>The file's name starts with the tenant: <code>{{ last() }}.target.properties</code>.</li><li>The name stands between %%, as in the files in Git.</li><li>A backslash is written twice.</li><li>A line that holds a password or token is not read, and the app says which.</li></ul>
+      <ul><li>One file for each tenant. Its name starts with a word for the tenant: <code>prod.target.properties</code>, <code>uat.target.properties</code>, <code>test.target.properties</code>, <code>sandbox.target.properties</code>, or the name used here, <code>{{ last() }}.target.properties</code>. prod, prd and production mean the same. If the app can't tell, it asks.</li><li>The name stands between %%, as in the files in Git.</li><li>A backslash is written twice.</li><li>A line that holds a password or token is not read, and the app says which.</li></ul>
       <div class="bar"><button class="btn" type="button" [disabled]="!!busy()" (click)="template('properties')"><app-icon name="download" />Properties template</button>
         @for (s of stages(); track s) { <button class="btn" type="button" [disabled]="!!busy()" (click)="downloadProperties(s)"><app-icon name="download" />{{ s }}, with today's values</button> }</div>
     </section>

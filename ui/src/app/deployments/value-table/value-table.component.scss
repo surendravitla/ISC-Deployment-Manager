@@ -19,3 +19,6 @@ ul.panel-note { padding-left: 38px; }
 h4 { margin: 0 0 6px; font-size: 15px; } .formats p, .missing p { margin: 0 0 10px; color: var(--ink2); } .formats ul { margin: 10px 0; padding-left: 20px; } .formats li { margin: 3px 0; }
 .formats pre { margin: 0; padding: 12px 14px; background: var(--shade); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font: 13px/1.6 var(--mono); }
 .missing { padding: 6px 20px 8px; } .missing .bar { padding: 0; }
+.how ol { margin: 4px 0 8px; padding-left: 22px; display: grid; gap: 8px; }
+.whose { margin: 0 20px 14px; padding: 14px 16px; border: 1px solid var(--warn-line); background: var(--warn-soft); border-radius: 6px; display: grid; gap: 10px; justify-items: start; }
+.whose p { margin: 0; }
