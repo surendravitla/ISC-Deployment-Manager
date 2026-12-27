@@ -103,6 +103,12 @@ test('deployment path: QA first, then prod reuses the verified bundle with prod 
   assert.equal(pd.plan.target, 'acme-prod');
   assert.deepEqual(pd.plan.substitutions!.map((s) => s.to), ['https://hr.acme.test/api']);
   assert.ok((await getDeployment(o(), qa, deployer)).laterStages.some((x) => x.id === job.deploymentId));
+  // Planned again on the later stage (another owner, say): the same verified bundle, still after QA.
+  const again = await startPlan(o(), author, { ticket: 'CHG9', title: 'HR url', keys: pd.plan.requested!, canaries: [], stage: 'prod', replace: job.deploymentId });
+  assert.equal((await waitForJob(o().dataDir, again.id)).status, 'succeeded');
+  const pa = await getDeployment(o(), again.deploymentId, deployer);
+  assert.deepEqual([pa.plan.previousRun, pa.plan.sourceBundleHash, pa.plan.stage], [qa, d.plan.sourceBundleHash, 'prod']);
+  await assert.rejects(startPlan(o(), author, { ticket: 'CHG9', title: '', keys: ['SOURCE::HR'], canaries: [], stage: 'prod', replace: again.deploymentId }), /takes everything that was verified/);
   // Only one live continuation per stage.
   assert.match((await getDeployment(o(), qa, deployer)).nextStage!.reason!, /Already continued in prod/);
   await assert.rejects(startNextStage(o(), qa, author), (e: any) => e.status === 409);

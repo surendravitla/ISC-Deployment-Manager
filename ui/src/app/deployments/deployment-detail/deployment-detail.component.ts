@@ -306,7 +306,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** Workflows this deployment could leave out: ones with an HTTP action the target may refuse. */
   readonly leaveOutable = computed(() => {
     const d = this.data();
-    if (!d || d.deploy) return [] as string[];
+    // A later stage takes the whole verified bundle, so nothing is left out of it.
+    if (!d || d.deploy || d.plan.previousRun) return [] as string[];
     const fromBlockers = d.approval.planBlockers.map((b) => /^(WORKFLOW::[^:]+): SailPoint has switched off/.exec(b)?.[1]).filter((k): k is string => !!k);
     const fromCautions = (d.plan.cautions ?? []).filter((c) => c.id.startsWith('http:')).map((c) => c.key);
     return [...new Set([...fromBlockers, ...fromCautions])];

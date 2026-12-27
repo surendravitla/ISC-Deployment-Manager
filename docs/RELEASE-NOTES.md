@@ -53,6 +53,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   what it changed with how it was before and names what still differs. A deployment that empties a field is checked too.
 - **Fixed: the plan of a source listed changes that would not happen:** settings a file in Git does not mention, and the
   cluster where the tenant's export leaves it out. What was written was right.
+- **Fixed: a pipeline could not put back a workflow that shows a form.** It looked for the form in the sandbox, which a
+  pipeline that deploys from Git does not have.
+- **Fixed: planning a later stage again was refused,** so an owner missing in that tenant could not be replaced there.
+- **Fixed: a file of a type whose feature is off** stopped the plan with SailPoint's own error. The plan now names the
+  feature. A plan that can't be made says why on the pull request, and a logo that did not change is not sent again.
 - **Clearer after a deploy and a rollback:** a source that failed its connection test before and still does is named, and
   an object that is back except for a secret is called not fully put back.
 - **Fixed: a good deployment from Git could be called failed by the full configuration check.** Ids that differ in every

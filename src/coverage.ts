@@ -681,11 +681,15 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       const fids = formRefs((w.item.object as any)?.definition).filter((fid) => bodyText.includes(fid));
       let formMap: Map<string, string> | undefined;
       if (fids.length) {
-        const f = await formNames(c.source, c.target);
+        const f = await formNames(c.rollback ? null : c.source, c.target);
+        // A rollback writes what the target had, so the ids are the target's own. A form that was deleted and brought
+        // back has a new id and is found by its name.
+        const before = c.rollback ? new Map((c.run.load<ExportDoc>('target-before.json', { objects: [] }).objects ?? []).filter((o) => o.self?.type === 'FORM_DEFINITION').map((o) => [String(o.self?.id ?? o.object?.id), String(o.self?.name ?? o.object?.name)])) : null;
+        const here = new Set(f.target.values());
         formMap = new Map();
         for (const fid of fids) {
-          const name = formNameOf(w.item, fid) ?? f.sandbox.get(fid);
-          const to = name ? f.target.get(name) : undefined;
+          const name = before ? before.get(fid) : formNameOf(w.item, fid) ?? f.sandbox.get(fid);
+          const to = before && here.has(fid) ? fid : name ? f.target.get(name) : undefined;
           if (!to) throw new IscError(`${key} shows ${name ? `the form "${name}"` : `a form (id ${fid})`}, which isn't in ${c.target.tenantName}; nothing of it was written.`);
           formMap.set(fid, to);
         }

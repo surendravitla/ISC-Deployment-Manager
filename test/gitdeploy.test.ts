@@ -493,3 +493,15 @@ test('files in Git reach a deployment planned in the app, and a finished connect
   assert.deepEqual(d.plan.coverage!.files.map((f) => [f.source, f.files.map((x) => x.name)]), [['Acme Ledger', ['driver.jar']]]);
   assert.deepEqual(d.plan.coverage!.connectors.map((c) => c.name), ['acme-hr']);
 });
+
+test('files of a type whose feature is off, and a plan that could not be made: the reason is in plan.md', async () => {
+  writeFileSync('policy.json', JSON.stringify({ extras: { features } }));
+  put('config/org-config/Network.json', JSON.stringify({ type: 'ORG_CONFIG', name: 'Network', object: { name: 'Network', range: [] } }));
+  writeFileSync('changed.txt', 'config/org-config/Network.json');
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1240', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N1', '--ticket', 'N1', '--author', 'test-author'), 1);
+  assert.match(readFileSync('runs/N1/plan.md', 'utf8'), /ORG_CONFIG::Network: .*(off|on)/);
+  writeFileSync('owners.json', JSON.stringify({ a: 'nobody' }));
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N2', '--ticket', 'N2', '--author', 'test-author', '--owners', 'owners.json'), 1);
+  assert.match(readFileSync('runs/N2/plan.md', 'utf8'), /^# No plan/);
+});

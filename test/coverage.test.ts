@@ -292,6 +292,23 @@ test('a new interactive workflow with its form: ids mapped, launcher created, an
   assert.ok(prd.deleted.indexOf('LAUNCHER::Acme Contractors') < prd.deleted.indexOf('WORKFLOW::Acme Contractors'));
 });
 
+test('a changed interactive workflow is put back by a pipeline that has no sandbox: its form is the target\'s own', async () => {
+  const { sbx, prd } = env;
+  sbx.add(contractorForm('SBX-FORM-1')); prd.add(contractorForm('PRD-FORM-1'));
+  const w = interactive(); w.object!.description = 'new'; sbx.add(w);
+  const theirs = interactive(); theirs.self!.id = 'PRD-WF-9'; theirs.object!.description = 'old';
+  theirs.object!.trigger.attributes['filter.$'] = "$[?(@.workflowId == 'PRD-WF-9')]";
+  theirs.object!.definition.steps['Show Form'].attributes.formDefinitionId = 'PRD-FORM-1'; prd.add(theirs);
+  assert.equal(await plan('CHG63', ['WORKFLOW::Acme Contractors'], wfPolicy), 0);
+  assert.equal(await approve('CHG63'), 0);
+  assert.equal(await apply('CHG63'), 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Contractors'].object!.description, 'new');
+  const had = process.env.ISC_SRC_TENANT; delete process.env.ISC_SRC_TENANT;
+  try { assert.equal(await cli('rollback', '--run', 'runs/CHG63', '--actor', 'test-deployer', '--reason', 'test'), 0); } finally { process.env.ISC_SRC_TENANT = had; }
+  const back = prd.objects['WORKFLOW::Acme Contractors'].object!;
+  assert.deepEqual([back.description, back.definition.steps['Show Form'].attributes.formDefinitionId], ['old', 'PRD-FORM-1']);
+});
+
 test('a new workflow whose later step fails is deleted again with its launcher', async () => {
   const { sbx, prd } = env;
   sbx.add(interactive());

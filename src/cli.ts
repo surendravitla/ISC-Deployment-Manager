@@ -476,6 +476,9 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       return 75;
     }
     if (e instanceof IscError || (e as Error).message?.includes('not found - run the earlier step')) {
+      // The pull request shows plan.md, so the reason is there as well and not only in the log.
+      const dir = cmd === 'plan' ? str(a, 'run') : '';
+      if (dir && existsSync(dir) && !existsSync(join(dir, 'plan.json'))) writeFileSync(join(dir, 'plan.md'), `# No plan\n\nNothing was planned, so there is nothing to approve: ${(e as Error).message}\n`);
       err(`ERROR: ${(e as Error).message}`);
       return 1;
     }

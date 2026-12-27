@@ -1266,6 +1266,13 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     const before = fixing.load<Plan>('plan.json');
     req.gitRef = req.gitRef ?? before.git?.commit;
     req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
+    // Planning a later stage again (another owner, say) goes on from the same verified deployment.
+    if (before.previousRun && (req.stage ?? '') === (before.stage ?? '')) {
+      if (req.keys?.length && (before.requested ?? []).some((k) => !req.keys.includes(k))) {
+        throw new EngineError(`${before.stage} takes everything that was verified in the stage before it. To leave an object out, start a new deployment without it.`, 400);
+      }
+      req.previousRun = req.previousRun ?? before.previousRun;
+    }
   }
   const policy = policyOf(o);
   const ticket = (req.ticket || '').trim();
