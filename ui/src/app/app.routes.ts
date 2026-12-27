@@ -19,6 +19,7 @@ export const routes: Routes = [
   { path: 'deployment', canActivate: [signedIn], title: `Deployment - ${NAME}`, loadComponent: () => import('./deployments/deployment-detail/deployment-detail.component').then((m) => m.DeploymentDetailComponent) },
   { path: 'deployment-new', canActivate: [signedIn], title: `New deployment - ${NAME}`, loadComponent: () => import('./deployments/deployment-new/deployment-new.component').then((m) => m.DeploymentNewComponent) },
   { path: 'deployment-settings', canActivate: [signedIn], canDeactivate: [(page: { mayLeave(): boolean }) => page.mayLeave()], title: `Settings - ${NAME}`, loadComponent: () => import('./deployments/deployment-settings/deployment-settings.component').then((m) => m.DeploymentSettingsComponent) },
+  { path: 'credentials', canActivate: [signedIn], title: `Replace a credential - ${NAME}`, loadComponent: () => import('./deployments/credentials/credentials.component').then((m) => m.CredentialsComponent) },
   { path: 'deployment-export', canActivate: [signedIn], title: `Export to Git - ${NAME}`, loadComponent: () => import('./deployments/deployment-export/deployment-export.component').then((m) => m.DeploymentExportComponent) },
   { path: '**', redirectTo: '/deployments' },
 ];

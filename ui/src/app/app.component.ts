@@ -31,6 +31,7 @@ export class AppComponent {
     if (c.canApprove) all.push({ to: '/approvals', icon: 'check-circle', label: 'Approvals', here: /^\/approvals/ });
     if (c.canAuthor) all.push({ to: '/deployment-new', icon: 'plus', label: 'New deployment', here: /^\/deployment-new/ });
     if (!c.viewOnly) {
+      if (c.features?.['credential_replace']) all.push({ to: '/credentials', icon: 'key', label: 'Credentials', here: /^\/credentials/ });
       all.push({ to: '/deployment-export', icon: 'branch', label: 'Export to Git', here: /^\/deployment-export/ });
       all.push({ to: '/deployment-settings', icon: 'gear', label: 'Settings', here: /^\/deployment-settings/ });
     }

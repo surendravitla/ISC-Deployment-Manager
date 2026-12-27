@@ -533,6 +533,54 @@ async function main() {
     await admin.waitForURL(link);
     check('after a server restart, signing in again returns to the same page', true);
 
+    // ------------------------------------------------------------------ one credential, many places
+    {
+      const { item } = require('../../build-test/src/testing/fakeTenant.js');
+      const said = await setSettings({ 'extras.features.credential_replace': true });
+      check('the credentials page can be switched on', said === '', said);
+      const url = 'https://acme.desk.example/api';
+      const H = (n) => ({ actionId: 'sp:http', type: 'action', versionNumber: 2, attributes: { authenticationType: 'CustomAuthorization', headerAuthName: 'Authorization', headerAuthValue: `$.secrets.${n}`, method: 'post', url } });
+      w.prd.ext.parameters.push({ id: 'desk', name: 'Desk token', type: '1.3', publicFields: { headerName: 'Authorization' } });
+      w.prd.add(item('WORKFLOW', 'Desk used', { id: 'w-used', name: 'Desk used', enabled: true, definition: { steps: { Send: { actionId: 'sp:http', versionNumber: 3, attributes: { url, param_header: { paramID: 'desk' } } } } } }, 'w-used'));
+      w.prd.add(item('WORKFLOW', 'Desk one', { id: 'w-one', name: 'Desk one', enabled: true, definition: { steps: { Send: H(1) } } }, 'w-one'));
+      w.prd.add(item('WORKFLOW', 'Desk off', { id: 'w-off', name: 'Desk off', enabled: false, definition: { steps: { Send: H(2) } } }, 'w-off'));
+      await admin.goto(`${w.url}/#/deployments`); await admin.reload(); await settle(admin);
+      await admin.click('.links a:has-text("Credentials")'); await settle(admin);
+      await look(admin, 'Credentials', 'credentials');
+      const picker = admin.locator('select').first();
+      await picker.selectOption({ index: (await picker.locator('option').count()) - 1 });
+      await admin.fill('input[placeholder="acme.service-now.com"]', 'acme.desk');
+      await admin.click('button:has-text("Find every place")');
+      await admin.waitForSelector('text=Where it is used', { timeout: 30_000 });
+      check('what is switched off is left for a person to tick', await admin.locator('td input[type=checkbox]:checked').count() === 2 && await admin.locator('td input[type=checkbox]').count() === 3);
+      await look(admin, 'Credentials, found', 'credentials-found');
+      await admin.fill('input[placeholder="CHG0031075"]', 'CHG-CRED'); await admin.fill('input[placeholder="ServiceNow API token"]', 'Desk token');
+      await admin.click('button:has-text("Ask for approval of 2 places")');
+      await admin.waitForSelector('.badge:text-is("Waiting for approval")');
+      check('the one who asked is told that somebody else approves', /somebody else has to approve/.test(await admin.locator('main').innerText()));
+      const sam = await signIn('jordan-lee');
+      await sam.goto(`${w.url}/#/approvals`); await settle(sam);
+      await sam.click('a:has-text("Open Credentials")'); await sam.click('a:has-text("CHG-CRED")'); await sam.waitForSelector('text=3. Approve');
+      await sam.click('button:has-text("Approve")'); await sam.waitForSelector('.badge:text-is("Approved")');
+      check('who approved can not replace it', /somebody else has to replace it/.test(await sam.locator('main').innerText()));
+      await admin.click('button:has-text("Refresh")'); await admin.waitForSelector('text=4. Type the new one');
+      const boxes = admin.locator('input[type=password]');
+      await boxes.nth(0).fill('one'); await boxes.nth(1).fill('two'); await admin.click('button:has-text("Replace in the first place")');
+      check('two different ones are refused', /not the same/.test(await admin.locator('.callout.bad').innerText()));
+      for (const [button, end] of [['Replace in the first place', 'Partly replaced'], ['Replace in 1 place', 'Replaced']]) {
+        await boxes.nth(0).fill('made-up-value'); await boxes.nth(1).fill('made-up-value');
+        await admin.click(`button:has-text("${button}")`);
+        await admin.waitForSelector(`.badge:text-is("${end}")`, { timeout: 30_000 });
+      }
+      check('replaced once in the parameter, and the step reads from a parameter now', w.prd.ext.parameters[w.prd.ext.parameters.length - 1].secret?.headerValue === 'made-up-value' && !!w.prd.objects['WORKFLOW::Desk one'].object.definition.steps.Send.attributes.param_header);
+      await look(admin, 'Credentials, replaced', 'credentials-replaced');
+      await admin.click('button:has-text("Put them back")'); await admin.waitForSelector('text=It uses the old secret again', { timeout: 30_000 });
+      check('put back as it was', w.prd.objects['WORKFLOW::Desk one'].object.definition.steps.Send.attributes.headerAuthValue === '$.secrets.1');
+      await admin.click('a:has-text("All requests")'); await settle(admin);
+      await admin.click('button:has-text("Check for secrets anyone can read")'); await admin.waitForSelector('h2:has-text("Secrets anyone can read")');
+      check('no secret anyone can read is said plainly', /None\. No workflow step/.test(await admin.locator('main').innerText()));
+    }
+
     // An upgrade replaces the files of the pages: a page left open loads the app again instead of doing nothing.
     const before = consoleErrors.length;
     await admin.goto(`${w.url}/#/deployments`);

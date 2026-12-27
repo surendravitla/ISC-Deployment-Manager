@@ -36,7 +36,7 @@ spec:
 ---
 variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.40"        # pin a version
+  APP_VERSION: "v1.2.0-rc.41"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   CANARIES: "canaries.txt"
   GIT_DEPTH: "0"

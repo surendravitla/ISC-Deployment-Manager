@@ -526,5 +526,15 @@
   "New branch",
   "The sandbox",
   "The target"
+ ],
+ "Credentials": [
+  "Replace a credential",
+  "Find every place",
+  "Check for secrets anyone can read",
+  "Where it is used",
+  "Ask for approval",
+  "Type the new one",
+  "Check what is left",
+  "Put the workflows back"
  ]
 }

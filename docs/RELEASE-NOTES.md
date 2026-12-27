@@ -62,6 +62,12 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   with all of them, which is used for that deploy and not kept; a pipeline can pass them in one variable.
 - **A new object without its own values or password** is said on the plan, and blocks the last stage of a deployment path.
   An author can ask for an exception with a reason, which needs one more approver.
+- **Replace a credential.** One token or password that many workflows and sources use: the page finds every place in one
+  tenant by its address or account, somebody else approves, and the new one is typed once. A value in Parameter Storage is
+  replaced once for all its workflows. A secret inside a workflow step is moved to Parameter Storage, because SailPoint
+  keeps what is written into a step from outside as readable text; the move can be put back. Where a tenant has no
+  Parameter Storage the app lists the steps with a link to each, and checks what is left. The page also lists workflow
+  steps that hold a secret anyone can read. The new value is in no file, log or report. Not yet tried on a tenant.
 - **Pipelines take every approval a policy asks for.** GitLab, Azure DevOps and Jenkins recorded one approver only, so a
   change that needed two could not be deployed there. An exception for missing values works in all four tools too: a line
   "Exception: the reason" in the commit or merge message.

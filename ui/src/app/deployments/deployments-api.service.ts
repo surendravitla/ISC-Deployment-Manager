@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -158,6 +158,16 @@ export class DeploymentsApiService {
     for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     return this.post('deployments/attachments', { name: file.name, content: btoa(bin) });
   }
+
+  credentials(): Promise<{ on: boolean; stages: string[]; requests: CredentialRequest[] }> { return this.get('deployments/credentials'); }
+  findCredential(stage: string, query: string): Promise<JobRecord> { return this.post('deployments/credentials/find', { stage, query }); }
+  askCredential(b: { stage: string; query: string; ticket: string; title: string; places: string[] }): Promise<CredentialRequest> { return this.post('deployments/credentials', b); }
+  decideCredential(id: string, decision: 'approve' | 'reject', comment: string): Promise<CredentialRequest> { return this.post(`deployments/credentials/${encodeURIComponent(id)}/decision`, { decision, comment }); }
+  withdrawCredential(id: string): Promise<CredentialRequest> { return this.post(`deployments/credentials/${encodeURIComponent(id)}/withdraw`, {}); }
+  /** The new value goes with this one request only; nothing here keeps it. */
+  replaceCredential(id: string, value: string, only: string[]): Promise<JobRecord> { return this.post(`deployments/credentials/${encodeURIComponent(id)}/replace`, { value, only }); }
+  checkCredential(id: string): Promise<JobRecord> { return this.post(`deployments/credentials/${encodeURIComponent(id)}/check`, {}); }
+  undoCredential(id: string): Promise<JobRecord> { return this.post(`deployments/credentials/${encodeURIComponent(id)}/undo`, {}); }
 
   safety(): Promise<SafetyView> {
     return this.get<SafetyView>('deployments/safety');

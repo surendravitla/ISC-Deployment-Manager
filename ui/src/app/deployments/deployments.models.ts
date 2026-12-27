@@ -253,6 +253,14 @@ export interface Attachment {
 
 export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean }
 export interface SafetyResult { status: 'checked' | 'failed' | 'not checked'; at: string; source: string; survived: string[]; lost: string[]; detail: string }
+export interface CredentialPlace { id: string; how: 'parameter' | 'step' | 'source'; objectId: string; name: string; where: string; kind: string; account: string; address: string; usedBy?: string[]; enabled?: boolean; byHand?: string; readable?: boolean }
+export interface CredentialFound { places: CredentialPlace[]; read: { workflows: number; sources: number; parameters: number }; storage: 'yes' | 'no'; readable: number; tenant: string; query: string }
+export interface CredentialRequest {
+  id: string; ticket: string; title: string; stage: string; tenant: string; query: string; author: string; created: string; places: CredentialPlace[];
+  results: Record<string, { ok: boolean; text: string; at: string; by: string }>; events: { at: string; by: string; event: string; text?: string }[];
+  status: 'Waiting for approval' | 'Approved' | 'Rejected' | 'Withdrawn' | 'Partly replaced' | 'Replaced' | 'Put back';
+  approvalsNeeded: number; canDecide: boolean; cannotDecide: string | null; canReplace: boolean; cannotReplace: string | null; canUndo: boolean; link: string;
+}
 export interface SafetyView { results: Record<string, Record<string, SafetyResult>>; features: FeatureInfo[] }
 
 export interface GitPreview {
@@ -458,7 +466,7 @@ export interface ScanResult {
 
 export interface JobRecord {
   id: string;
-  kind: 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check';
+  kind: 'credential-find' | 'credential' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check';
   runId: string | null;
   actor: string;
   /** waiting: stopped by a SailPoint rate limit before changing anything; `wait` says until when. */
@@ -469,6 +477,8 @@ export interface JobRecord {
   error?: string;
   wait?: { message: string; until: string };
   result?: any;
+  /** The tenant asked the app to slow down; it carries on by itself. */
+  slow?: { until: string; tenant: string; what: string };
   deploymentId?: string;
 }
 

@@ -11,6 +11,7 @@
   @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
   @if (done(); as d) { <div class="callout info" role="status"><app-icon name="check-circle" [size]="20" /><div><p><strong>{{ d.decision === 'approve' ? 'Approved' : 'Rejected' }}:</strong> {{ d.names.join(', ') }}.</p></div></div> }
 
+  @if (frame.credentialsToApprove(); as n) { <div class="callout info" role="status"><app-icon name="key" [size]="20" /><div><p>{{ n }} request{{ n === 1 ? '' : 's' }} to replace a credential wait{{ n === 1 ? 's' : '' }} for you. <a routerLink="/credentials">Open Credentials</a></p></div></div> }
   @if (loading() && !items().length) {
     <div class="loading" role="status"><span class="spin"></span> Loading what waits for approval</div>
   } @else if (!error()) {

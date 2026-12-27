@@ -36,10 +36,14 @@ export class FrameService {
 
   /** How many deployments wait for this person, for the number in the header. */
   readonly toApprove = signal(0);
+  /** Of those, the credentials to replace. They are approved on their own page. */
+  readonly credentialsToApprove = signal(0);
   async countApprovals(): Promise<void> {
     if (!this.caps()?.canApprove) { this.toApprove.set(0); return; }
     const all = await this.api.approvals().catch(() => []);
-    this.toApprove.set(all.filter((a) => !a.notYours).length);
+    const creds = this.caps()?.features?.['credential_replace'] ? (await this.api.credentials().catch(() => null))?.requests.filter((r) => r.canDecide).length ?? 0 : 0;
+    this.credentialsToApprove.set(creds);
+    this.toApprove.set(all.filter((a) => !a.notYours).length + creds);
   }
 
   /** Read again by each page as it opens, so a change of rights shows at the next page. */

@@ -781,6 +781,30 @@ it blocks the plan, and a missing password stops the deploy before anything is w
 A value of the wrong kind, such as a word where a number belongs, blocks the plan. Passwords and keys are never values:
 see "Secrets for a deployment from Git".
 
+## Replace a credential
+
+When a token or password changes, every workflow and source that uses it has to follow. With "Replace a credential"
+switched on (Settings, Features), the **Credentials** page does it for one tenant:
+
+1. **Find it.** SailPoint never shows a stored secret, so the app searches for what stands beside it: the address, the user
+   name or client id, or the name of a parameter. Never type the secret there.
+2. **Choose where, and ask.** Workflows that are off, and places of different accounts, are left for a person to tick.
+3. **Somebody else approves,** under the same rules as a deployment: approvals needed, who may, windows, read-only.
+4. **Type the new one** twice. It goes to SailPoint for that run and is kept nowhere. It can go to one place first.
+
+| Where it is | What happens |
+|---|---|
+| Parameter Storage | The value is replaced once. Every workflow that reads it follows |
+| A workflow step | The step is moved to a parameter: version 3 of SailPoint's web request action. The workflow is off for a few seconds. "Put them back" undoes the move |
+| A source | The field is replaced, and the connection tested |
+| A step the app can't change | Listed with the reason and a link. Somebody types it in SailPoint's own editor, and "Check what is left" says which are still to do |
+
+The app never writes a secret into a workflow step: SailPoint would keep it as readable text, and the step would fail.
+Parameter Storage is offered by SailPoint in some regions only; the page says when a tenant has none. Its values are sealed
+on the way, so that only SailPoint's own enclave can open them. The connection needs the scopes `sp:parameter-storage:read`
+and `sp:parameter-storage:manage`. "Check for secrets anyone can read" lists steps that hold one as plain text today.
+A place somebody changed after the approval is left alone, and one that fails doesn't stop the others.
+
 **Owners in the target** (with "Choose owners in the target" switched on). When a sandbox owner isn't in the
 target, the plan's caution has a "Choose owner in <target>" button. It searches the target's people by name or
 email (reading only) and also offers the person the app signs in as, as a stand-in owner that the plan and report

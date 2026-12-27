@@ -2646,8 +2646,8 @@ export async function getCredential(o: EngineOptions, viewer: Viewer | null, id:
 
 /** Looks for the places. With nothing typed: only the secrets that stand in a workflow as readable text. */
 export async function startFindCredential(o: EngineOptions, viewer: Viewer | null, b: { stage: string; query: string }): Promise<JobRecord> {
-  needCredentials(o);
   const who = await mustHaveRole(o, 'authors', viewer);
+  needCredentials(o);
   const q = b.query.trim().slice(0, 200);
   if (q && q.length < 4) throw new EngineError('Type at least 4 characters of the address, the account or the name.', 400);
   const c = credentialClient(o, b.stage);
@@ -2659,8 +2659,8 @@ export async function startFindCredential(o: EngineOptions, viewer: Viewer | nul
 
 /** Asks for the approval of the chosen places. They are read again, so nothing the browser sends is taken for what is there. */
 export async function requestCredential(o: EngineOptions, viewer: Viewer | null, b: { stage: string; query: string; ticket: string; title: string; places: string[] }): Promise<CredentialView> {
-  const p = needCredentials(o);
   const who = await mustHaveRole(o, 'authors', viewer);
+  const p = needCredentials(o);
   const ticket = b.ticket.trim();
   if (!RUN_ID.test(ticket)) throw new EngineError('Give a ticket: letters, digits, dots, dashes and underscores.', 400);
   if (existsSync(credentialFile(o, ticket))) throw new EngineError(`There is a request ${ticket} already.`, 409);
@@ -2688,6 +2688,7 @@ async function changeCredential(o: EngineOptions, id: string, change: (r: Creden
 }
 
 export async function decideCredential(o: EngineOptions, viewer: Viewer | null, id: string, decision: string, comment: string): Promise<CredentialView> {
+  await mustHaveRole(o, 'approvers', viewer);
   needCredentials(o);
   if (decision !== 'approve' && decision !== 'reject') throw new EngineError('decision must be approve or reject', 400);
   if (decision === 'reject' && !comment.trim()) throw new EngineError('Say why you are rejecting it.', 400);
@@ -2712,6 +2713,7 @@ export async function withdrawCredential(o: EngineOptions, viewer: Viewer | null
 
 /** The new value is held by this run only: it is in no file, log or record. */
 export async function startReplaceCredential(o: EngineOptions, viewer: Viewer | null, id: string, b: { value: string; only: string[] }): Promise<JobRecord> {
+  await mustHaveRole(o, 'deployers', viewer);
   needCredentials(o);
   const r0 = readCredential(o, id);
   const v = await credentialView(o, r0, viewer);
@@ -2739,8 +2741,8 @@ export async function startReplaceCredential(o: EngineOptions, viewer: Viewer | 
 }
 
 export async function startCheckCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<JobRecord> {
-  needCredentials(o);
   const who = await mustHaveRole(o, 'authors', viewer);
+  needCredentials(o);
   const c = credentialClient(o, readCredential(o, id).stage);
   return startJob(dataDirOf(o), 'credential', `credential-${id}`, who.name, async (step) => {
     step('Looking at the workflows that are changed by hand');
@@ -2754,6 +2756,7 @@ export async function startCheckCredential(o: EngineOptions, viewer: Viewer | nu
 }
 
 export async function startUndoCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<JobRecord> {
+  await mustHaveRole(o, 'deployers', viewer);
   needCredentials(o);
   const r0 = readCredential(o, id);
   if (!(await credentialView(o, r0, viewer)).canUndo) throw new EngineError('There is nothing to put back.', 409);
