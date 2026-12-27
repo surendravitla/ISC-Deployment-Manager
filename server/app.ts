@@ -179,7 +179,8 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
   }
 
   async function me(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const about = { version, signInReady: !!signIn, tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null };
+    const about = { version, signInReady: !!signIn, tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null,
+      tenantSignOut: config.signIn ? `${config.signIn.tenantUrl}/logout` : null };
     const s = await sessionOf(req);
     json(res, 200, s ? { ...about, signedIn: true, name: s.name, csrfToken: s.csrf } : { ...about, signedIn: false });
   }

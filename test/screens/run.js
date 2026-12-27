@@ -518,6 +518,7 @@ async function main() {
     await stranger.click('.page button:has-text("Sign out")');
     await stranger.waitForURL(/sign-in/);
     check('signing out goes to the sign-in page', await stranger.locator('.ways').count() === 1);
+    check('after signing out, the page says how to use another account', /SailPoint/.test(await stranger.locator('details.other[open] a').innerText()));
 
     // ------------------------------------------------------------------ the server starts again
     await admin.goto(link);

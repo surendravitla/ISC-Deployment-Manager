@@ -10,6 +10,8 @@ export interface Me {
   version: string;
   name?: string;
   csrfToken?: string;
+  /** Where SailPoint's own sign-in is ended: signing out of the app leaves it. */
+  tenantSignOut?: string | null;
 }
 
 /** Who is signed in, as the server says. The browser itself holds no token of SailPoint's. */

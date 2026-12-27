@@ -91,6 +91,8 @@ export function compare(left: Normalized, right: Normalized): DriftResult {
   return res;
 }
 
+/** Set by SailPoint when an identity profile starts to use a source: never written by a deployment. */
+const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdentityProfileName', 'cloudExternalId'].map((f) => `connectorAttributes.${f}`));
 const plainWord = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
 /**
@@ -104,7 +106,7 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
   for (const [key, changes] of Object.entries(res.changed)) {
     if (!key.startsWith('SOURCE::')) continue;
     const onlyThere = changes.filter((c) => c.left === null && c.path.startsWith('connectorAttributes.') && !c.path.endsWith(']'));
-    const left = changes.filter((c) => !onlyThere.includes(c) && !(c.path === 'type' && plainWord(c.left) === plainWord(c.right)));
+    const left = changes.filter((c) => !onlyThere.includes(c) && !PROFILE_PATHS.has(c.path) && !(c.path === 'type' && plainWord(c.left) === plainWord(c.right)));
     if (onlyThere.length) stays[key] = onlyThere.map((c) => c.path);
     if (left.length) res.changed[key] = left; else delete res.changed[key];
   }

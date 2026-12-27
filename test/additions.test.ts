@@ -14,6 +14,8 @@ import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 import { Run } from '../src/run';
 
+import { markDeployed } from '../src/tenantdrift';
+
 let env: Env;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const author = { name: 'test-author', identityId: 'id-test-author' };
@@ -144,6 +146,19 @@ test('drift: a kind watched for the first time, or read another way since a feat
   await ok(await startDriftCheck(o(), approver));
   l = (await driftStatus(o(), approver))[0].latest!;
   assert.deepEqual([Object.keys(l.changed), l.started], [['SOURCE::AD'], undefined]);
+});
+
+test('drift: the states SailPoint gives a new identity profile come with the deployment that added it', async () => {
+  policy({ drift: { types: ['IDENTITY_PROFILE', 'LIFECYCLE_STATE'] } });
+  await ok(await startDriftCheck(o(), approver));
+  const ref = (name: string) => ({ technicalName: 'active', identityProfileRef: { type: 'IDENTITY_PROFILE', name } });
+  env.prd.add(item('IDENTITY_PROFILE', 'Acme New', {}));
+  env.prd.objects['LIFECYCLE_STATE::n1'] = item('LIFECYCLE_STATE', 'Active', ref('Acme New'), 'n1');
+  env.prd.objects['LIFECYCLE_STATE::n2'] = item('LIFECYCLE_STATE', 'Active', ref('Acme Other'), 'n2');
+  markDeployed(o().dataDir!, 'target', ['IDENTITY_PROFILE::Acme New']);
+  await ok(await startDriftCheck(o(), approver));
+  const l = (await driftStatus(o(), approver))[0].latest!;
+  assert.deepEqual([l.added, l.adopted], [['LIFECYCLE_STATE::Acme Other / Active'], ['IDENTITY_PROFILE::Acme New', 'LIFECYCLE_STATE::Acme New / Active']]);
 });
 
 test('digest: what waits for approvers and deployers, once a day', async () => {

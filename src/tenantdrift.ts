@@ -89,6 +89,12 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
     // Objects deployments changed since the last check: the tenant's version becomes the baseline's.
     const adopt = new Set(readJson<string[]>(join(dir, 'adopt.json'), []));
     if (adopt.size) {
+      // SailPoint gives a new identity profile states of its own (Active, Terminated and so on): part of adding it.
+      const had = new Set(base.doc.objects.map(keyOf));
+      for (const x of current.objects) {
+        const profile = `IDENTITY_PROFILE::${x.object?.identityProfileRef?.name}`;
+        if (typeOf(x) === 'LIFECYCLE_STATE' && adopt.has(profile) && !had.has(profile)) adopt.add(keyOf(x));
+      }
       base.doc.objects = [
         ...base.doc.objects.filter((o) => !adopt.has(keyOf(o))),
         ...current.objects.filter((o) => adopt.has(keyOf(o))),

@@ -53,6 +53,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a source that always looked changed** after its first deploy, because SailPoint adds settings of its own to a new
   source. Settings only the target has are named as staying, and are no change.
 - **A rollback also removes** native change detection and a machine classification that the deployment added.
+- **Use another account.** Signing out of the app leaves you signed in to SailPoint, so the next sign-in used the same account
+  without asking. The sign-in page now says so and has a button that signs out of SailPoint.
+- **Fixed: schemas, provisioning policies and correlation of a source** were left behind when the source was written with
+  partial updates. SailPoint keeps each behind a call of its own; they are now written with the source, and rolled back with it.
+- **Fixed: a new source that an identity profile uses in the sandbox** could be refused. What SailPoint fills in for a profile
+  is no longer sent.
+- **A new branding with a sender address the tenant has not verified** is created without that address, and says so.
+- **Tenant changes** no longer list the states SailPoint adds to an identity profile the app deployed.
 - **Lifecycle states go by their identity profile as well**, as in "Employees / Active". Most profiles have a state called
   Active, and until now a plan with one of those was refused. The name alone still works in a pipeline when only one profile has it.
 - **Fixed: tenant changes** (drift) reported every object of a kind that a newly switched-on feature had started to read. A

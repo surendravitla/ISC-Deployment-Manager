@@ -129,7 +129,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if ((mm = path.match(/^\/sources\/v1\/([^/]+)$/)) && ['GET', 'PATCH', 'PUT'].includes(m)) {
     const it = byId('SOURCE', mm[1]);
     if (!it) { send(404, { error: 'not found' }); return true; }
-    if (m === 'GET') { send(200, masked({ ...it.object, connectorFileUploadHistory: x.uploads[mm[1]] ?? [] }, x.secretNames)); return true; }
+    if (m === 'GET') { const api: any = { ...it.object }; for (const k of EXPORT_ONLY_SOURCE_FIELDS) delete api[k]; send(200, masked({ ...api, connectorFileUploadHistory: x.uploads[mm[1]] ?? [] }, x.secretNames)); return true; }
     if (f.failWrites.has(it.self!.name!)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
     const b = body();
     if (m === 'PATCH') {
@@ -147,6 +147,28 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
       f.writes.push({ op: 'put', key: `SOURCE::${it.self!.name}`, body: b });
     }
     send(200, masked(it.object, x.secretNames));
+    return true;
+  }
+  // Schemas, provisioning policies and correlation: calls of their own, never part of an update of the source.
+  if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/(schemas|provisioning-policies|correlation-config)(?:\/([^/]+))?$/))) {
+    const it = byId('SOURCE', mm[1]);
+    if (!it) { send(404, { error: 'not found' }); return true; }
+    const o = it.object as any;
+    if (mm[2] === 'correlation-config') {
+      if (m === 'PUT') { o.correlationConfigDetails = body(); f.writes.push({ op: 'put', key: `SOURCE::${it.self!.name}/correlation`, body: body() }); }
+      send(200, o.correlationConfigDetails ?? { id: null, name: null, attributeAssignments: null });
+      return true;
+    }
+    const field = mm[2] === 'schemas' ? 'schemas' : 'provisioningPolicies';
+    const list: any[] = (o[field] ??= []);
+    const which = mm[3] ? list.findIndex((v) => (field === 'schemas' ? v.id : v.usageType) === mm![3]) : -1;
+    if (m === 'GET') { send(200, mm[3] ? list[which] : list); return true; }
+    if (mm[3] && which < 0) { send(404, { error: 'not found' }); return true; }
+    if (m === 'DELETE') { list.splice(which, 1); f.deleted.push(`SOURCE::${it.self!.name}/${field}/${mm[3]}`); send(204, {}); return true; }
+    const b = field === 'schemas' ? { id: id(), ...body() } : body();
+    if (which >= 0) list[which] = b; else list.push(b);
+    f.writes.push({ op: which >= 0 ? 'put' : 'create', key: `SOURCE::${it.self!.name}/${field}/${b.name}`, body: b });
+    send(which >= 0 ? 200 : 201, b);
     return true;
   }
   if (m === 'POST' && path === '/sources/v1') {

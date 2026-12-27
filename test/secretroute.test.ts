@@ -303,3 +303,54 @@ test('a source update and its rollback never send fields that only the export ha
   const sent = JSON.stringify(prd.writes.filter((w) => w.key === 'SOURCE::Acme AD'));
   for (const k of Object.keys(exportOnly)) assert.ok(!sent.includes(k), `${k} was never sent`);
 });
+
+const parts = (attrs: string[], policy: string, id: string) => ({
+  schemas: [
+    { id: `${id}-acc`, name: 'account', nativeObjectType: 'User', identityAttribute: 'dn', attributes: [...attrs.map((name) => ({ name, type: 'STRING', isMulti: false })),
+      { name: 'memberOf', type: 'STRING', isMulti: true, isEntitlement: true, schema: { type: 'CONNECTOR_SCHEMA', id: `${id}-grp`, name: 'group' } }] },
+    { id: `${id}-grp`, name: 'group', nativeObjectType: 'Group', identityAttribute: 'dn', attributes: [{ name: 'dn', type: 'STRING' }] },
+  ],
+  provisioningPolicies: [{ name: 'Account', usageType: 'CREATE', fields: [{ name: 'cn', transform: { type: 'static', attributes: { value: policy } } }] }],
+  correlationConfigDetails: { id: `${id}-cor`, name: 'c', attributeAssignments: [{ property: 'uid', value: 'sAMAccountName', operation: 'EQ', complex: false, ignoreCase: false }] },
+});
+
+test('a source written through its own API brings its schemas, provisioning policies and correlation, and they are rolled back', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  prd.add(ad('Text', 'prd-top', 'prd-domain', 'PRD-AD'));
+  Object.assign(sbx.objects['SOURCE::Acme AD'].object!, parts(['dn', 'costCenter'], 'new', 'S'));
+  Object.assign(prd.objects['SOURCE::Acme AD'].object!, parts(['dn'], 'old', 'P'), { correlationConfigDetails: { id: null, name: null, attributeAssignments: null } });
+  (prd.objects['SOURCE::Acme AD'].object as any).schemas.pop();
+  (prd.objects['SOURCE::Acme AD'].object as any).schemas[0].attributes.pop();
+  const before = structuredClone(prd.objects['SOURCE::Acme AD'].object) as any;
+  assert.equal(await plan('CHG40', { source_route: true }), 0);
+  assert.equal(await deploy('CHG40'), 0);
+  const o = prd.objects['SOURCE::Acme AD'].object as any;
+  const account = o.schemas.find((s: any) => s.name === 'account');
+  const group = o.schemas.find((s: any) => s.name === 'group');
+  assert.equal(account.id, 'P-acc', 'the target keeps its own schema');
+  assert.deepEqual(account.attributes.map((a: any) => a.name), ['dn', 'costCenter', 'memberOf']);
+  assert.equal(account.attributes[2].schema.id, group.id, 'and points at its own group schema');
+  assert.equal(o.provisioningPolicies[0].fields[0].transform.attributes.value, 'new');
+  assert.equal(o.correlationConfigDetails.attributeAssignments[0].value, 'sAMAccountName');
+  assert.equal(o.connectorAttributes.password, 'prd-top');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG40', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  const r = prd.objects['SOURCE::Acme AD'].object as any;
+  assert.deepEqual(r.schemas.map((s: any) => [s.name, s.attributes.map((a: any) => a.name)]), before.schemas.map((s: any) => [s.name, s.attributes.map((a: any) => a.name)]));
+  assert.equal(r.provisioningPolicies[0].fields[0].transform.attributes.value, 'old');
+  assert.deepEqual(r.correlationConfigDetails.attributeAssignments, []);
+});
+
+test('a new source is created with its parts, without what SailPoint sets when an identity profile uses it', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  const s = sbx.objects['SOURCE::Acme AD'].object as any;
+  Object.assign(s, parts(['dn', 'costCenter'], 'new', 'S'), { authoritative: true });
+  Object.assign(s.connectorAttributes, { cloudAuthoritativeSourcePrecedence: 140, cloudIdentityProfileName: 'Acme Staff' });
+  assert.equal(await plan('CHG41', { source_route: true }), 0);
+  assert.equal(await deploy('CHG41'), 0);
+  const made = prd.writes.find((w) => w.op === 'create' && w.key === 'SOURCE::Acme AD')!.body as any;
+  assert.ok(!('authoritative' in made) && !('cloudIdentityProfileName' in made.connectorAttributes) && !('cloudAuthoritativeSourcePrecedence' in made.connectorAttributes));
+  assert.deepEqual((prd.objects['SOURCE::Acme AD'].object as any).schemas.map((x: any) => x.name).sort(), ['account', 'group']);
+  assert.equal((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies.length, 1);
+});

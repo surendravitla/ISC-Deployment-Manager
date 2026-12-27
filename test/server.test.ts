@@ -446,7 +446,7 @@ test('sign-in is rate limited for each caller', async () => {
 
 test('without a sign-in client the app says so, and nothing can be read', async () => {
   await s.start({}, false);
-  assert.deepEqual((await s.call('GET', '/api/auth/me')).json, { version: '1.2.0', signInReady: false, tenant: null, signedIn: false });
+  assert.deepEqual((await s.call('GET', '/api/auth/me')).json, { version: '1.2.0', signInReady: false, tenant: null, tenantSignOut: null, signedIn: false });
   for (const [m, p] of ROUTES) assert.equal((await s.call(m, `/api${p}`, m === 'GET' ? {} : { body: {} })).status, 503, `${m} ${p}`);
   assert.equal((await s.call('GET', '/api/auth/login')).headers.location, `${s.base}/#/sign-in`);
 });

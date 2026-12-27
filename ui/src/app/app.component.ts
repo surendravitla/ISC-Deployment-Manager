@@ -61,7 +61,7 @@ export class AppComponent {
       this.signOutProblem.set(true);
     }
     this.frame.noAccess.set(null);
-    if (!this.me().signedIn && !this.session.unreachable()) await this.router.navigateByUrl('/sign-in');
+    if (!this.me().signedIn && !this.session.unreachable()) await this.router.navigateByUrl('/sign-in?out=1');
   }
 
   reload(): void { window.location.reload(); }

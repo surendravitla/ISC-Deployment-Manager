@@ -604,7 +604,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean))
       : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true }) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
-      dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say,
+      dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
     });

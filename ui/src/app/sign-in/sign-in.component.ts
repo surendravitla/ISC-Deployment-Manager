@@ -29,6 +29,7 @@ export class SignInComponent implements OnInit {
     const p = this.query().get('problem');
     return p ? PROBLEMS[p] ?? 'The sign-in did not complete. Try again.' : null;
   });
+  readonly signedOut = computed(() => this.query().get('out') === '1');
   readonly usual = computed(() => this.session.signInAddress(this.to()));
   readonly password = computed(() => this.session.signInAddress(this.to(), true));
   readonly callback = `${window.location.origin}/api/oauth/callback`;

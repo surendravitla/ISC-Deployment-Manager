@@ -27,6 +27,13 @@
             <a class="btn" [href]="password()">Sign in to SailPoint with user name and password</a>
           </div>
           <div class="note"><app-icon name="lock" /><span>Both open SailPoint's own sign-in page. Use the second if your company's single sign-on does not know your account. The app never sees or stores your password.</span></div>
+          @if (me().tenantSignOut; as out) {
+            <details class="other" [open]="signedOut()">
+              <summary>Use another account</summary>
+              <p>Signing out here leaves you signed in to SailPoint in this browser, so the next sign-in uses the same account. Sign out of SailPoint first, then come back to this page. If your company's single sign-on still signs you in by itself, close every private window and open a new one.</p>
+              <a class="btn" [href]="out" target="_blank" rel="noopener noreferrer">Sign out of SailPoint</a>
+            </details>
+          }
         } @else {
           <div class="head"><div class="eyebrow">New server</div><h2>Signing in is not set up yet</h2><p>An admin of the server does this once.</p></div>
           <ol>

@@ -102,7 +102,7 @@ The rest of this page is the full reference.
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
 | Test cases | `docs/TEST-CASES.md` | Every page, tab, option and feature, and how it is tested |
-| Tests | `test/` | 341 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 344 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -361,6 +361,8 @@ The app never stores a secret value and has no vault integration in this version
   hold one (sources, workflows, service desk integrations, event trigger subscriptions) is written through its
   own API after the Configuration Hub deploy. A source with a secret inside a list never goes through
   Configuration Hub.
+- **A source's schemas, provisioning policies and correlation** are written right after the source, through their own calls,
+  and only where they differ. One that only the target has stays; a rollback puts all of them back as they were.
 - **Rollback** follows the same rules: the saved copy is written back with partial updates and the target's own
   workflow secret references, never with an import that carries a list holding a secret.
 
@@ -1215,7 +1217,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (341 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (344 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

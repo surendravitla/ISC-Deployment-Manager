@@ -271,8 +271,17 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       // A new branding has no values of the target's own to keep, and SailPoint requires its product name:
       // the fields left alone on an update are sent when it is created.
       const all = Object.fromEntries(Object.entries(c.body ?? {}).filter(([k, x]) => typeof x === 'string' && x !== '' && !/logo|url/i.test(k) && !['id', 'name'].includes(k)) as [string, string][]);
-      const body = multipart('', '', Buffer.alloc(0), { ...all, name });
-      await callNamed(c.client, `Create branding ${name}`, 'POST', 'brandings', {}, { data: body.data, headers: body.headers });
+      const create = (v: Record<string, string>) => {
+        const body = multipart('', '', Buffer.alloc(0), { ...v, name });
+        return callNamed(c.client, `Create branding ${name}`, 'POST', 'brandings', {}, { data: body.data, headers: body.headers });
+      };
+      await create(all).catch((e) => {
+        // A sender address must be verified in each tenant first. The branding is made without it, as SailPoint's own page would.
+        if (!all.emailFromAddress || (e as IscError).status !== 400 || !/not been verified|verified-from/i.test((e as Error).message)) throw e;
+        c.say?.(`${all.emailFromAddress} is not a verified sender in this tenant, so branding ${name} is created without it. Verify it in SailPoint and set it there.`);
+        const { emailFromAddress: _left, ...rest } = all;
+        return create(rest);
+      });
       return { action: 'created', id: name };
     },
 

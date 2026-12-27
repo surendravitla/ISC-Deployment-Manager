@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { JSON_PATCH, callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { loadRules } from './platform';
+import { stable } from './spconfig';
 import {
   Path, PatchOp, declaredSecretNames, deleteAt, diffPatch, getAt, lostSecrets, looksLikeSql, pathText, secretLists, secretPaths, setAt,
   suppliedSecretOps, withoutSecrets,
@@ -64,7 +65,13 @@ export class SecretLost extends IscError {
 
 // ------------------------------------------------------------------------------------------------- reading
 
-const SKIP_TOP = new Set(['schemas', 'accountCorrelationConfig', 'connectorId', 'connectorImplementationId', 'connectorAttributes.spConnectorInstanceName', 'authoritative', 'features', 'type']);
+/** SailPoint fills these in when an identity profile starts to use the source; the ones of a sandbox mean nothing elsewhere. */
+export const PROFILE_FIELDS = ['cloudAuthoritativeSourcePrecedence', 'cloudIdentityProfileName', 'cloudExternalId'];
+
+/** Only SailPoint's export has these; a source's own API refuses them. */
+const EXPORT_ONLY = ['provisioningPolicies', 'correlationConfigDetails', 'crossTenantConnectorAttributes', 'provisionAsCsv', 'connectorScriptName'];
+const SKIP_TOP = new Set([...EXPORT_ONLY, 'schemas', 'accountCorrelationConfig', 'connectorId', 'connectorImplementationId', 'connectorAttributes.spConnectorInstanceName', 'authoritative', 'features', 'type',
+  ...PROFILE_FIELDS.map((f) => `connectorAttributes.${f}`)]);
 
 export function secretNames(dataDir?: string | null): Set<string> {
   return new Set<string>(((loadRules(dataDir) as any).secrets?.extra_names ?? []) as string[]);
@@ -270,6 +277,10 @@ export interface SourceWriteOptions {
   dataDir: string;
   /** Secret values typed on the deploy screen, by field path. Held in memory only. */
   typed?: Record<string, string>;
+  /** The source as planned, in the form of SailPoint's export: its schemas, provisioning policies and correlation have calls of their own. */
+  planned?: any;
+  /** A rollback: `planned` is the source as it was, so parts added since are taken out. */
+  restoring?: boolean;
   /** Turns a sandbox reference into the target's ({type, id, name}); null when it isn't there. */
   resolve: (ref: { type?: string; id?: string; name?: string }) => Promise<unknown | null>;
   /** Connector files by name, read when uploading. */
@@ -318,14 +329,20 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
 
   if (!current) {
     const body: any = withoutSecrets(sandboxFull, names);
-    for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig']) delete body[k];
+    for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig', 'authoritative', 'connectorId', 'connectorImplementationId', ...EXPORT_ONLY]) delete body[k];
+    if (!body.connector && sandboxFull.connectorScriptName) body.connector = sandboxFull.connectorScriptName;
+    for (const f of PROFILE_FIELDS) if (body.connectorAttributes) delete body.connectorAttributes[f];
+    for (const [k, v] of Object.entries(body)) if (v === null) delete body[k];
     const problems = await translateRefs(body, o.resolve);
     if (problems.length) throw new IscError(`${plan.key}: ${problems.join(' ')}`);
     const needed = plan.needed.map((n) => toPath(n.path));
     const sup = suppliedSecretOps(needed, o.typed, envNames);
     for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
     o.say?.(`Creating source ${plan.name}`);
-    const made = (await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body })).data;
+    const made = (await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...(o.planned?.provisionAsCsv === true ? { params: { provisionAsCsv: true } } : {}) }).catch((e) => {
+      if (e instanceof IscError && e.status === 400) e.message += ` Fields sent: ${[...Object.keys(body).filter((k) => k !== 'connectorAttributes'), ...Object.keys(body.connectorAttributes ?? {}).map((k) => `connectorAttributes.${k}`)].join(', ')}.`;
+      throw e;
+    })).data;
     res.id = String(made.id);
     res.action = 'create';
     for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
@@ -372,6 +389,14 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     }
   }
 
+  if (o.planned) {
+    const parts = await writeSourceParts(target, res.id, plan.name, o.planned, o.say, o.restoring);
+    if (parts.length) {
+      res.changed = [...res.changed, ...parts];
+      if (res.action === 'none') res.action = 'update';
+    }
+  }
+
   // Connector files: only new or changed ones.
   for (const f of plan.files.filter((x) => x.upload)) {
     await uploadConnectorFile(target, res.id, plan, f, o.fileBytes?.(f.name), o.say);
@@ -381,6 +406,77 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
   // The connection test is the proof that the secrets work. Only when nothing is left to enter.
   if (!res.enterAfter.length && (res.action === 'create' || plan.needed.length)) res.test = await testSource(target, res.id, plan.name);
   return res;
+}
+
+const SCHEMA_FIELDS = ['nativeObjectType', 'identityAttribute', 'displayAttribute', 'hierarchyAttribute', 'includePermissions', 'features', 'configuration'];
+const ATTRIBUTE_FIELDS = ['name', 'nativeName', 'type', 'description', 'isMulti', 'isEntitlement', 'isGroup'];
+const picked = (v: any, fields: string[]) => Object.fromEntries(fields.filter((f) => v?.[f] !== undefined && v[f] !== null).map((f) => [f, v[f]]));
+const schemaCore = (s: any) => ({
+  ...picked(s, SCHEMA_FIELDS),
+  attributes: (s?.attributes ?? []).map((a: any) => ({ ...picked(a, ATTRIBUTE_FIELDS), ...(a.schema?.name ? { schema: a.schema.name } : {}) })),
+});
+const policyCore = (p: any) => ({ ...picked(p, ['name', 'description']), fields: p?.fields ?? [] });
+const alike = (a: unknown, b: unknown) => stable(a) === stable(b);
+
+/**
+ * A source's account and entitlement schemas, provisioning policies and correlation: SailPoint keeps each behind a call
+ * of its own, so a partial update of the source doesn't carry them. Only what differs is written; a schema or policy
+ * only the target has stays, except when a rollback puts the source back as it was before.
+ */
+export async function writeSourceParts(target: IscClient, id: string, name: string, planned: any, say?: (s: string) => void, restoring = false): Promise<string[]> {
+  const done: string[] = [];
+  const schemas: any[] = Array.isArray(planned.schemas) ? planned.schemas.filter((s: any) => s?.name && Array.isArray(s.attributes)) : [];
+  if (schemas.length) {
+    const there = await getNamed<any[]>(target, `Read schemas of ${name}`, 'source_schemas', { id });
+    const ids = new Map<string, string>(there.map((s) => [String(s.name), String(s.id)]));
+    // The account schema points at the others (its groups), so it goes last.
+    for (const s of [...schemas].sort((a, b) => Number(a.name === 'account') - Number(b.name === 'account'))) {
+      const now = there.find((x) => x.name === s.name);
+      if (now && alike(schemaCore(now), schemaCore(s))) continue;
+      const attributes = s.attributes.map((a: any) => {
+        const to = a.schema?.name;
+        if (to && !ids.has(String(to))) throw new IscError(`SOURCE::${name}: schema ${s.name}, attribute ${a.name}: there is no schema "${to}" to point at.`);
+        return { ...picked(a, ATTRIBUTE_FIELDS), schema: to ? { type: 'CONNECTOR_SCHEMA', id: ids.get(String(to)), name: to } : null };
+      });
+      const body: any = { ...picked(s, SCHEMA_FIELDS), name: s.name, attributes };
+      say?.(`${now ? 'Updating' : 'Adding'} schema ${s.name} of source ${name}`);
+      if (now) await callNamed(target, `Update schema ${s.name} of ${name}`, 'PUT', 'source_schema', { id, schemaId: String(now.id) }, { data: { ...picked(now, ['id', 'created', 'modified']), ...body } });
+      else ids.set(String(s.name), String((await callNamed<any>(target, `Add schema ${s.name} to ${name}`, 'POST', 'source_schemas', { id }, { data: body })).data?.id));
+      done.push(`schemas.${s.name}`);
+    }
+    for (const s of restoring ? there.filter((x) => !schemas.some((y) => y.name === x.name)) : []) {
+      await callNamed(target, `Remove schema ${s.name} of ${name}`, 'DELETE', 'source_schema', { id, schemaId: String(s.id) });
+      done.push(`schemas.${s.name}`);
+    }
+  }
+  const policies: any[] = Array.isArray(planned.provisioningPolicies) ? planned.provisioningPolicies.filter((p: any) => p?.usageType) : [];
+  if (policies.length || (restoring && Array.isArray(planned.provisioningPolicies))) {
+    const there = await getNamed<any[]>(target, `Read provisioning policies of ${name}`, 'source_policies', { id });
+    for (const p of policies) {
+      const now = there.find((x) => x.usageType === p.usageType);
+      if (now && alike(policyCore(now), policyCore(p))) continue;
+      const data = { ...policyCore(p), name: p.name ?? p.usageType, usageType: p.usageType };
+      say?.(`${now ? 'Updating' : 'Adding'} provisioning policy ${p.usageType} of source ${name}`);
+      if (now) await callNamed(target, `Update provisioning policy ${p.usageType} of ${name}`, 'PUT', 'source_policy', { id, usageType: String(p.usageType) }, { data });
+      else await callNamed(target, `Add provisioning policy ${p.usageType} to ${name}`, 'POST', 'source_policies', { id }, { data });
+      done.push(`provisioningPolicies.${p.usageType}`);
+    }
+    for (const p of restoring ? there.filter((x) => x.usageType && !policies.some((y) => y.usageType === x.usageType)) : []) {
+      await callNamed(target, `Remove provisioning policy ${p.usageType} of ${name}`, 'DELETE', 'source_policy', { id, usageType: String(p.usageType) });
+      done.push(`provisioningPolicies.${p.usageType}`);
+    }
+  }
+  const rows = planned.correlationConfigDetails?.attributeAssignments ?? (restoring && planned.correlationConfigDetails ? [] : null);
+  if (Array.isArray(rows)) {
+    const now = await getNamed<any>(target, `Read correlation of ${name}`, 'source_correlation', { id });
+    const core = (list: any[]) => (list ?? []).map((a) => picked(a, ['property', 'value', 'operation', 'complex', 'ignoreCase', 'matchMode', 'filterString']));
+    if (!alike(core(now?.attributeAssignments), core(rows))) {
+      say?.(`Updating correlation of source ${name}`);
+      await callNamed(target, `Update correlation of ${name}`, 'PUT', 'source_correlation', { id }, { data: { ...picked(now, ['id']), name: now?.name ?? planned.correlationConfigDetails.name ?? `${name} correlation`, attributeAssignments: rows } });
+      done.push('correlationConfigDetails');
+    }
+  }
+  return done;
 }
 
 /** Uploads one approved connector file, after checking its checksum against the approved one. */

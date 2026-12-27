@@ -25,6 +25,10 @@ h2 { margin: 8px 0 0; font-size: 28px; line-height: 34px; font-weight: 800; lett
 .ways { padding: 20px 32px 28px; display: grid; gap: 12px; }
 .ways .btn { white-space: normal; text-align: center; padding-block: 8px; }
 .note { padding: 16px 32px; background: var(--shade); border-top: 1px solid var(--line); font-size: 13px; color: var(--quiet); display: flex; gap: 10px; }
+// The reason someone signs out is often to come back as somebody else, so it is said right there.
+.other { padding: 0 32px 16px; font-size: 13px; }
+.other summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--blue); text-decoration: underline; }
+.other p { margin: 0 0 12px; }
 ol { margin: 8px 0 0; padding: 0 32px 28px 52px; display: grid; gap: 10px; }
 .under { margin: 16px 0 0; font-size: 13px; color: var(--quiet); text-align: center; }
 @media (max-width: 640px) {
