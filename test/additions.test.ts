@@ -296,7 +296,7 @@ test('the author or an admin withdraws a deployment that is not deployed; it sta
   assert.equal(d.approval.canDecide, false);
   await assert.rejects(decide(o(), job.deploymentId, approver, 'approve', ''), /Withdrawn|withdrawn/);
   await assert.rejects(startDeploy(o(), job.deploymentId, deployer), /Withdrawn|withdrawn/);
-  await assert.rejects(withdraw(o(), job.deploymentId, author, 'again'), /Withdrawn/);
+  await assert.rejects(withdraw(o(), job.deploymentId, author, 'again'), /withdrawn/);
   assert.ok(d.events.some((e) => e.event === 'withdrawn'));
 });
 

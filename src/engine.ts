@@ -715,7 +715,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   let reason: string | null = null;
   const problems = checkPlan(policy, p);
   if (run.has('deploy.json')) reason = 'Already deployed.';
-  else if (run.has('withdrawn.json')) reason = 'Withdrawn.';
+  else if (run.has('withdrawn.json')) reason = 'This deployment was withdrawn. Plan it again as a new one.';
   else if (replanningReason(p)) reason = replanningReason(p);
   else if (problems.length) reason = 'This plan needs fixing before anyone can approve it. The author can fix it and plan again.';
   else if (bundleHash !== p.bundleHash) reason = 'The bundle changed after planning. Re-run the plan.';
@@ -764,7 +764,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     deployReason = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status === 'PARTIAL'
       ? 'This deploy stopped part-way. Roll back what it changed, then plan again.' : 'Already deployed.';
   }
-  else if (run.has('withdrawn.json')) deployReason = 'Withdrawn.';
+  else if (run.has('withdrawn.json')) deployReason = 'This deployment was withdrawn. Plan it again as a new one.';
   else if (pausedJ && Date.now() > resumeByOf(pausedJ).getTime()) deployReason = `Paused more than ${resumeLimitHours()} hours ago. Roll back, then plan again.`;
   else if (!viewer) deployReason = 'Sign in first.';
   else if (replanningReason(run.load<Plan>('plan.json'))) deployReason = replanningReason(run.load<Plan>('plan.json'));
@@ -816,7 +816,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   let changeReason: string | null = null;
   if (busy) changeReason = busyText;
   else if (run.has('deploy.json')) changeReason = 'Already deployed: roll back instead.';
-  else if (run.has('withdrawn.json')) changeReason = 'Withdrawn.';
+  else if (run.has('withdrawn.json')) changeReason = 'This deployment was withdrawn. Plan it again as a new one.';
   else if (!viewer) changeReason = 'Sign in first.';
   else if (!(await isAuthorOrAdmin(o, run, viewer))) changeReason = 'Only the author or an admin can change this deployment.';
   const held = run.has('deploy.json') ? stillHeld(run) : [];
