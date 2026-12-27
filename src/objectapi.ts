@@ -468,7 +468,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
       const handler = o.handlers?.[type];
       if (handler) {
         const cur0 = current.get(key.toLowerCase()) ?? null;
-        say(`${cur0 ? 'Updating' : 'Creating'} ${key}`);
+        say(key.startsWith('DELETE::') ? `Deleting ${key.slice('DELETE::'.length)}` : `${cur0 ? 'Updating' : 'Creating'} ${key}`);
         o.onWriting?.(key, cur0 ? 'updated' : 'created');
         const out = await handler({ client, resolver: r, item: it, body, current: cur0, say });
         if (out.action === 'created') r.created(key, out.id, it.self?.id ? String(it.self.id) : undefined);
