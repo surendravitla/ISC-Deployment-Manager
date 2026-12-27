@@ -143,3 +143,9 @@ test('a store made with another key is not read, and nothing breaks', async () =
   applyConnections(join(env.dir, 'data'), true);
   assert.equal(process.env.SMTP_PASSWORD, undefined);
 });
+
+test('an API address typed without https:// is taken as one', async () => {
+  const { tenantFromEnv } = await import('../src/client');
+  const at = (url: string) => tenantFromEnv('X', { X_TENANT: 'acme', X_BASE_URL: url, X_CLIENT_ID: 'a', X_CLIENT_SECRET: 'b' } as NodeJS.ProcessEnv).baseUrl;
+  assert.deepEqual(['acme.api.identitynow-demo.com/', ' https://acme.api.identitynow.com', 'http://127.0.0.1:1'].map(at), ['https://acme.api.identitynow-demo.com', 'https://acme.api.identitynow.com', 'http://127.0.0.1:1']);
+});

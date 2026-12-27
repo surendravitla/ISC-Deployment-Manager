@@ -112,7 +112,7 @@ export function tenantFromEnv(prefix: string, env: NodeJS.ProcessEnv = process.e
     return v;
   };
   const tenant = env[`${prefix}_TENANT`] || '';
-  const baseUrl = (env[`${prefix}_BASE_URL`] || (tenant ? `https://${tenant}.api.identitynow.com` : need('BASE_URL'))).replace(/\/+$/, '');
+  const baseUrl = (env[`${prefix}_BASE_URL`] || (tenant ? `https://${tenant}.api.identitynow.com` : need('BASE_URL'))).trim().replace(/\/+$/, '').replace(/^(?![a-z]+:\/\/)/i, 'https://');
   const name = tenant || baseUrl.replace(/^https?:\/\//, '').split('.')[0];
   return { name, baseUrl, clientId: need('CLIENT_ID'), clientSecret: need('CLIENT_SECRET') };
 }
