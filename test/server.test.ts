@@ -432,7 +432,7 @@ test('an engine fault is a plain message to the browser and a full one in the lo
 test('sign-in is rate limited for each caller', async () => {
   await s.start();
   const from = (a: string) => s.call('GET', '/api/auth/login', { headers: { 'x-forwarded-for': a } });
-  for (let i = 0; i < 40; i++) assert.equal((await from('203.0.113.7')).status, 302);
+  for (let i = 0; i < 120; i++) assert.equal((await from('203.0.113.7')).status, 302);
   const r = await from('203.0.113.7');
   assert.equal(r.status, 429);
   assert.ok(Number(r.headers['retry-after']) > 0);
@@ -506,4 +506,15 @@ test('settings from the environment', () => {
   assert.throws(() => readConfig({ TENANT_URL: 'https://acme.identitynow.com' }), /CLIENT_ID, CLIENT_SECRET have no value/);
   assert.throws(() => readConfig({ ...env, TENANT_URL: 'http://acme.identitynow.com' }), /must start with https/);
   assert.throws(() => readConfig({ PORT: 'x' }), /PORT/);
+});
+
+test('people who are signed in do not use up what others at the same address may ask', async () => {
+  await s.start();
+  await s.signIn();
+  const at = { headers: { 'x-forwarded-for': '203.0.113.9' } };
+  for (let i = 0; i < 650; i++) assert.notEqual((await s.call('GET', '/api/auth/me', at)).status, 429, `call ${i}`);
+  const stranger = { ...at, cookies: false } as const;
+  let last = 0;
+  for (let i = 0; i < 601; i++) last = (await s.call('GET', '/api/auth/me', stranger)).status;
+  assert.equal(last, 429, 'someone not signed in is still limited');
 });

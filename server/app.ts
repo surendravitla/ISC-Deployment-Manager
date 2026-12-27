@@ -92,7 +92,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
 
   const sessions = new Sessions(clock);
   const signIn = config.signIn ? new TenantSignIn(config.signIn, log, clock) : null;
-  const signInLimit = new RateLimit(40, 5 * 60_000, clock);
+  const signInLimit = new RateLimit(120, 5 * 60_000, clock);
   const callerLimit = new RateLimit(600, 60_000, clock);
   const sessionLimit = new RateLimit(1200, 60_000, clock);
   const options: EngineOptions = { dataDir: config.dataDir, runsDir: config.runsDir, policyPath: config.policyPath };
@@ -256,7 +256,8 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
       throw new HttpError(400, 'The request could not be read.');
     }
     if (path === '/api/config') return json(res, 200, { name: 'ISC Deployment Manager', version, ok: true });
-    limited(callerLimit.hit(callerOf(req)));
+    // Everyone in an office can share one address, so people who are signed in are counted one by one instead.
+    if (!sessions.get(cookiesOf(req)[SESSION])) limited(callerLimit.hit(callerOf(req)));
     const is = (m: string, p: string) => req.method === m && path === p;
     if (is('GET', '/api/auth/login')) return startSignIn(req, res, url);
     if (is('GET', '/api/oauth/callback')) return finishSignIn(req, res, url);

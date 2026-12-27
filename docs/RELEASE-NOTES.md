@@ -84,6 +84,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - No reminder that a deploy is paused while it goes on by itself at a time already set.
 - **Changes made outside the app:** settings SailPoint adds to a source by itself, a new source's own change detection and classification, and
   connector files this app sent are no longer listed as changes, and no longer stop a deploy.
+- **Many people behind one address,** as in an office, no longer share one allowance of requests to the app: people who are signed in are counted one by
+  one.
 - Times in waiting messages name their time zone.
 - **SailPoint's limits, all twelve in view.** Settings, SailPoint platform lists every call SailPoint limits per tenant, as published
   on December 15, 2026, with what is used of it now. A plan that needs more than fits says how long it will wait. Imports with

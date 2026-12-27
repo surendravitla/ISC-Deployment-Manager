@@ -129,7 +129,8 @@ test('a tenant that drops CREATE_DRAFT actions: the app says what to do and cont
     // Someone prepares the draft by hand in Configuration Hub a moment later.
     const timer = setInterval(() => {
       const ups = prd.uploadIds();
-      if (ups.length) {
+      // Not before the app has said that it waits: on a quick computer the draft was there before the app looked.
+      if (ups.length && /draft-waiting/.test(readFileSync('runs/D1/audit.jsonl', 'utf8'))) {
         prd.prepareDraft(ups[ups.length - 1], 'by hand');
         clearInterval(timer);
       }
@@ -165,7 +166,8 @@ test('a tenant not licensed for scheduled actions: the deploy says so at once an
     // Someone prepares the draft by hand in Configuration Hub a moment later.
     const timer = setInterval(() => {
       const ups = prd.uploadIds();
-      if (ups.length) {
+      // Not before the app has said that it waits: on a quick computer the draft was there before the app looked.
+      if (ups.length && /draft-waiting/.test(readFileSync('runs/D1L/audit.jsonl', 'utf8'))) {
         prd.prepareDraft(ups[ups.length - 1], 'by hand');
         clearInterval(timer);
       }
