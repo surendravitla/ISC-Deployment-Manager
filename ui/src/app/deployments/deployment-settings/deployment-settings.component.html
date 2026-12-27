@@ -690,18 +690,19 @@
 
         <section class="panel" id="s-evidence" [hidden]="current() !== 'evidence'" aria-labelledby="h-evidence">
           <div class="panel-head"><h2 tabindex="-1" id="h-evidence">Evidence</h2></div>
-          <p class="panel-note">Each deployment's plan, approvals, deploy and verification are kept in the app. You can also copy them somewhere your auditors can reach. Passwords and keys stay in the server's settings, never here.</p>
+          <p class="panel-note">Each deployment's plan, approvals, deploy and verification are kept in the app. You can also copy them somewhere your auditors can reach. Keys are not typed here: they go under Connections, in the Evidence storage card.</p>
+          <p><button type="button" class="btn" (click)="jump('connections')">Go to Connections</button></p>
           <div class="rows">
             <div class="row">
               <label for="e-folder">Folder<span class="sub">A folder on the computer that runs the app: a network share, or a SharePoint or OneDrive folder synced to that computer. A web link can't be used. Without one, download the evidence from each deployment as a .zip.</span></label>
               <input id="e-folder" type="text" placeholder="e.g. /mnt/evidence" [(ngModel)]="d.evidence.folder" (ngModelChange)="touched()">
             </div>
             <div class="row">
-              <span class="row-label">Azure Blob Storage<span class="sub">Uses the container address set on the server (EVIDENCE_AZURE_SAS_URL).</span></span>
+              <span class="row-label">Azure Blob Storage<span class="sub">The container's address goes under Connections, Evidence storage.</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.evidence.azure_blob" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
-              <span class="row-label">Amazon S3<span class="sub">Credentials come from the server's AWS settings.</span></span>
+              <span class="row-label">Amazon S3<span class="sub">Which bucket to use. The access key goes under Connections, Evidence storage.</span></span>
               <span class="stack">
                 <input type="text" placeholder="Bucket" aria-label="S3 bucket" [(ngModel)]="s3().bucket" (ngModelChange)="touched()">
                 <input type="text" placeholder="Folder in the bucket" aria-label="S3 prefix" [(ngModel)]="s3().prefix" (ngModelChange)="touched()">

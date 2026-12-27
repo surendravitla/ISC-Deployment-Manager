@@ -53,6 +53,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a source that always looked changed** after its first deploy, because SailPoint adds settings of its own to a new
   source. Settings only the target has are named as staying, and are no change.
 - **A rollback also removes** native change detection and a machine classification that the deployment added.
+- **Evidence settings** say where the storage keys go, with a button to Connections.
 - **Fixed:** a schedule a deployment added is deleted by its rollback; a notification template keeps its own name; its
   delete can be approved on the command line; admins who aren't authors see the remembered owners; "Plan again" keeps a
   finished connector from Git; remembering one owner no longer remembers the others.
