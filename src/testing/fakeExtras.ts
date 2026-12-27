@@ -37,6 +37,10 @@ export interface FakeExtraState {
   refuseEnabledUpdate: boolean;
   /** Source ids whose next import or update loses list secrets (to prove the read-back catches it). */
   dropSecretsOnPatch: Set<string>;
+  /** A new source with any of these fields is refused in one piece, and says nothing about which. */
+  refuseOnCreate: Set<string>;
+  /** A setting refused in a partial update. */
+  refuseOnPatch: Set<string>;
   /** Lets a firewall refuse import files that contain SQL. */
   edgeRefusesSql: boolean;
   launchers: any[];
@@ -50,7 +54,7 @@ export interface FakeExtraState {
 export function newExtraState(): FakeExtraState {
   return {
     secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectors: [], lastContentType: '',
-    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
+    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
     singletons: {
       'network-config': { range: [], geolocation: [], whitelisted: false },
       'session-config': { maxIdleTime: 15, maxSessionTime: 480, rememberMe: false },
@@ -134,6 +138,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     const b = body();
     if (m === 'PATCH') {
       // As SailPoint does: fields that only the export format has are refused in an update of the source.
+      if (Array.isArray(b) && b.some((op: any) => x.refuseOnPatch.has(String(op?.path)))) { send(400, { messages: [{ text: 'Illegal value' }] }); return true; }
       if (Array.isArray(b) && b.some((op: any) => EXPORT_ONLY_SOURCE_FIELDS.has(String(op?.path ?? '').split('/')[1]))) {
         send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'The request was syntactically correct but its content is semantically invalid.' }] });
         return true;
@@ -174,6 +179,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if (m === 'POST' && path === '/sources/v1') {
     const b = body();
     if (f.failWrites.has(b.name)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
+    if ([...x.refuseOnCreate].some((k) => k in b)) { send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'its content is semantically invalid.' }] }); return true; }
     if (f.objects[`SOURCE::${b.name}`]) { send(400, { error: 'exists' }); return true; }
     const obj = { ...b, id: id() };
     store('SOURCE', b.name, obj);

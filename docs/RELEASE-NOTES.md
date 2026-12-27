@@ -59,6 +59,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   partial updates. SailPoint keeps each behind a call of its own; they are now written with the source, and rolled back with it.
 - **Fixed: a new source that an identity profile uses in the sandbox** could be refused. What SailPoint fills in for a profile
   is no longer sent.
+- **A new source SailPoint refuses in one piece** is made first and given its settings after. If one is refused, the message
+  names it and the unfinished source is removed.
+- **Rolling back a deploy that stopped part-way** deletes only what it wrote. An object of the same name that it never got to
+  is left alone and not listed as deleted.
 - **A new branding with a sender address the tenant has not verified** is created without that address, and says so.
 - **Tenant changes** no longer list the states SailPoint adds to an identity profile the app deployed.
 - **Lifecycle states go by their identity profile as well**, as in "Employees / Active". Most profiles have a state called

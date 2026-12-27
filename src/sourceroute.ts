@@ -320,6 +320,40 @@ async function translateRefs(obj: any, resolve: SourceWriteOptions['resolve']): 
 
 const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x));
 
+/**
+ * SailPoint refuses some new sources in one piece without saying which field it minds. They are made the way its own
+ * page does it: the source first, then its settings. When a setting is refused, it is named and the source is removed.
+ */
+async function createInSteps(target: IscClient, sandboxFull: any, body: any, secrets: PatchOp[], plan: SourcePlan, o: SourceWriteOptions,
+  names: Set<string>, asCsv: object, first: IscError): Promise<string> {
+  o.say?.(`SailPoint refused ${plan.name} in one piece: creating it first, then adding its settings`);
+  const start: any = { name: body.name, connector: body.connector, ...(body.description ? { description: body.description } : {}), ...(body.cluster ? { cluster: body.cluster } : {}) };
+  if (body.owner) start.owner = { type: body.owner.type, id: body.owner.id };
+  const made = await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: start, ...asCsv }).catch((e) => {
+    throw e instanceof IscError && e.status === 400 ? Object.assign(first, { message: `${first.message} Creating it with only ${Object.keys(start).join(', ')} was refused as well.` }) : e;
+  });
+  const id = String(made.data.id);
+  try {
+    const now = await getNamed(target, `Read back source ${plan.name}`, 'source', { id });
+    const fresh = diffPatch(sandboxFull, now, { names, identity: identityFields(o.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)) });
+    const ops = [...(await resolveOps(fresh.ops, o.resolve)).filter((x) => x.op === 'remove' || (x.value !== null && x.value !== undefined)), ...secrets];
+    const send = (list: PatchOp[]) => callNamed(target, `Set up source ${plan.name}`, 'PATCH', 'source', { id }, { data: list, headers: JSON_PATCH });
+    const refusedOne = (e: unknown) => e instanceof IscError && e.status === 400;
+    if (ops.length) {
+      await send(ops).catch(async (e) => {
+        if (!refusedOne(e)) throw e;
+        const refused: string[] = [];
+        for (const x of ops) await send([x]).catch((e1) => { if (!refusedOne(e1)) throw e1; refused.push(`${x.path.slice(1).replace(/\//g, '.')} (${(e1 as Error).message.slice(0, 300)})`); });
+        if (refused.length) throw new IscError(`${plan.key}: SailPoint refused ${refused.length === 1 ? 'this setting' : 'these settings'}: ${refused.join('; ')}. The new source was removed again.`, 400);
+      });
+    }
+    return id;
+  } catch (e) {
+    await callNamed(target, `Remove unfinished source ${plan.name}`, 'DELETE', 'source', { id }).catch(() => undefined);
+    throw e;
+  }
+}
+
 /** Writes one source through its own API with partial updates; reads it back after every write. */
 export async function writeSource(target: IscClient, sandboxFull: any, plan: SourcePlan, o: SourceWriteOptions): Promise<SourceWriteResult> {
   const names = new Set([...secretNames(o.dataDir), ...declaredSecretNames(sandboxFull)]);
@@ -339,11 +373,12 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     const sup = suppliedSecretOps(needed, o.typed, envNames);
     for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
     o.say?.(`Creating source ${plan.name}`);
-    const made = (await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...(o.planned?.provisionAsCsv === true ? { params: { provisionAsCsv: true } } : {}) }).catch((e) => {
-      if (e instanceof IscError && e.status === 400) e.message += ` Fields sent: ${[...Object.keys(body).filter((k) => k !== 'connectorAttributes'), ...Object.keys(body.connectorAttributes ?? {}).map((k) => `connectorAttributes.${k}`)].join(', ')}.`;
-      throw e;
-    })).data;
-    res.id = String(made.id);
+    const asCsv = o.planned?.provisionAsCsv === true ? { params: { provisionAsCsv: true } } : {};
+    const whole = await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...asCsv }).then((r) => r.data, (e) => {
+      if (!(e instanceof IscError) || e.status !== 400) throw e;
+      return e;
+    });
+    res.id = whole instanceof IscError ? await createInSteps(target, sandboxFull, body, sup.ops, plan, o, names, asCsv, whole) : String(whole.id);
     res.action = 'create';
     for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
     const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });

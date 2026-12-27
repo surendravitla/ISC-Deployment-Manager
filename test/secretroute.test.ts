@@ -354,3 +354,38 @@ test('a new source is created with its parts, without what SailPoint sets when a
   assert.deepEqual((prd.objects['SOURCE::Acme AD'].object as any).schemas.map((x: any) => x.name).sort(), ['account', 'group']);
   assert.equal((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies.length, 1);
 });
+
+test('a new source SailPoint refuses in one piece is made first and set up after; a refused setting is named and nothing is left', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  Object.assign(sbx.objects['SOURCE::Acme AD'].object!, parts(['dn'], 'new', 'S'), { connector: 'active-directory' });
+  prd.ext.refuseOnCreate.add('connectorAttributes');
+  assert.equal(await plan('CHG42', { source_route: true }), 0);
+  prd.ext.refuseOnPatch.add('/connectorAttributes/pageSize');
+  prd.ext.refuseOnPatch.add('/connectorAttributes');
+  assert.notEqual(await deploy('CHG42'), 0);
+  assert.ok(!('SOURCE::Acme AD' in prd.objects), 'the unfinished source is removed');
+  assert.match(readFileSync('runs/CHG42/audit.jsonl', 'utf8'), /refused this setting: connectorAttributes/);
+  prd.ext.refuseOnPatch.clear();
+  assert.equal(await cli('apply', '--run', 'runs/CHG42', '--actor', 'test-deployer'), 0);
+  const o = prd.objects['SOURCE::Acme AD'].object as any;
+  assert.equal(o.connectorAttributes.pageSize, 100);
+  assert.equal(o.schemas.length, 2);
+});
+
+test('a deploy that stopped part-way: the rollback deletes what was written, and leaves alone what it never got to', async () => {
+  const { sbx, prd } = env;
+  for (const n of ['Acme A', 'Acme B', 'Acme C']) sbx.add(item('GOVERNANCE_GROUP', n, { name: n, description: 'x' }));
+  writeFileSync('policy.json', JSON.stringify({}));
+  writeFileSync('select.txt', ['Acme A', 'Acme B', 'Acme C'].map((n) => `GOVERNANCE_GROUP::${n}`).join('\n'));
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG43', '--ticket', 'CHG43', '--title', 'Groups', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  prd.failWrites.add('Acme B');
+  prd.failStatus = 400;
+  assert.notEqual(await deploy('CHG43'), 0);
+  // Someone else makes the one the deploy never got to.
+  prd.add(item('GOVERNANCE_GROUP', 'Acme C', { name: 'Acme C', description: 'made by hand' }));
+  assert.equal(await cli('rollback', '--run', 'runs/CHG43', '--actor', 'test-deployer', '--reason', 'test', '--delete-added', '--delete-names', 'Acme A', 'Acme B', 'Acme C'), 0);
+  assert.ok(!('GOVERNANCE_GROUP::Acme A' in prd.objects));
+  assert.ok('GOVERNANCE_GROUP::Acme C' in prd.objects);
+});

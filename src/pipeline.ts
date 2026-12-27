@@ -1079,6 +1079,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   say(`Checking that ${target.tenantName} hasn't changed since the plan`);
   const allTypes = [...new Set(bundle.objects.map((it) => keyOf(it).split('::')[0]))];
   // An import an earlier attempt started (and may have finished since) counts as this deploy's own writing.
+  if (run.has('never-reached.json')) run.save('never-reached.json', null);
   const importStarted = !!j.importDone || run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
   // Sent before a stop, outcome unknown: each of these may or may not be in the target, and either is this deploy's own.
   const maybeImported = new Set((j.importing?.keys ?? []).map((k) => k.toLowerCase()));
@@ -1274,6 +1275,10 @@ ${message}`, reason, until);
       const any = j.written.length || !!j.importDone;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
+      // What this deploy never got to is not its own: a rollback leaves an object of that name alone. The one being
+      // written when it stopped may have reached the target, so it still counts.
+      const reached = new Set([...j.written.map((c) => c.key), ...(importStarted ? importable.map(keyOf) : []), ...(j.writing ? [j.writing.key] : [])]);
+      run.save('never-reached.json', bundle.objects.map(keyOf).filter((k) => !reached.has(k)));
       run.audit('deploy-failed', actor, { method: 'auto', written: j.written.map((c) => `${c.action} ${c.key}`), error: out.error.slice(0, 1000) });
       throw new IscError(`${out.error}${j.written.length ? `\nAlready written: ${j.written.map((c) => c.key).join(', ')}. Roll back to undo them.` : ''}`);
     }
@@ -1636,7 +1641,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   }
   // Config Hub never deletes, so objects the deployment added stay unless deleting them was confirmed.
   // Objects still held back were never written, so there is nothing of them to delete or to list.
-  const neverWritten = new Set(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []);
+  const neverWritten = new Set([...(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []), ...(run.load<string[] | null>('never-reached.json', null) ?? [])]);
   const addedHere = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !neverWritten.has(k));
   const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere) : { deleted: [], failed: [] };
   cleanup.deleted.unshift(...launchersDeleted);
