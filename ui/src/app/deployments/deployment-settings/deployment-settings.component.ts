@@ -410,11 +410,6 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.jump('features');
   }
 
-  /** Counted on each look: the draft is changed in place, which a computed value would not notice. */
-  featuresOn(): number {
-    return Object.values(this.draft()?.extras.features ?? {}).filter(Boolean).length;
-  }
-
   /** How strict approvals are, in one choice. It fills in the rules below it, and touches no feature. */
   readonly strictness: { id: Strictness; label: string; detail: string }[] = [
     { id: 'none', label: 'No approval', detail: 'One person can plan and deploy alone. For trying the app out, or a tenant that only you use.' },
@@ -544,25 +539,10 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.draft()!.freeze_periods.push({ from: '', to: '', reason: '' } as FreezePeriod);
     this.touched();
   }
-  addEnv(): void {
-    const stages = this.view()?.stages ?? [];
-    const used = new Set(this.envRows().map((e) => e.name));
-    this.envRows.update((rows) => [...rows, { name: stages.find((s) => !used.has(s)) ?? '', substitutions: [{ find: '', replace: '' }] }]);
-    this.touched();
-  }
-  addSub(e: EnvRows): void {
-    e.substitutions.push({ find: '', replace: '' });
-    this.touched();
-  }
   remove<T>(list: T[], i: number): void {
     list.splice(i, 1);
     this.touched();
   }
-  removeEnv(i: number): void {
-    this.envRows.update((rows) => rows.filter((_, j) => j !== i));
-    this.touched();
-  }
-
   /** The S3 block exists only while a bucket is set; the form edits a stand-in. */
   s3(): { bucket: string; prefix?: string; region?: string } {
     const ev = this.draft()!.evidence;

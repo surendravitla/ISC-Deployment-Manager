@@ -1,0 +1,417 @@
+/**
+ * The buttons and options the main walk through the screens doesn't reach: every one is pressed here, and what it should
+ * have changed is checked on the page, in the settings or in the simulated tenant.
+ */
+const { join } = require('node:path');
+const { mkdirSync, writeFileSync, readdirSync } = require('node:fs');
+const { RILEY } = require('./world.js');
+const { item } = require('../../build-test/src/testing/fakeTenant.js');
+
+module.exports = async function buttons({ admin, w, check, settle, look, setSettings, signIn, consoleErrors }) {
+  const { qa, sbx } = w;
+  admin.on('dialog', (d) => { d.accept().catch(() => undefined); });
+  /** Waits a moment for something on the page to become so. */
+  const soon = async (f) => { for (let i = 0; i < 40; i++) { if (await f().catch(() => false)) return true; await admin.waitForTimeout(100); } return false; };
+  const settings = () => admin.evaluate(async () => (await (await fetch('/api/deployments/settings')).json()).settings);
+  const page = async (hash) => { await admin.goto(`${w.url}/#/${hash}`); await settle(admin); };
+  const go = async (id) => { await page('deployments'); await page(`deployment-settings#${id}`); await admin.waitForSelector(`#s-${id}:visible`); };
+  const saveAll = async () => { await admin.click('.band button:has-text("Save settings")'); await admin.waitForSelector('text=Saved:'); };
+  const approver = await signIn('jordan-lee');
+  const idOf = (p) => new URL(p.url().replace('/#/', '/')).searchParams.get('id');
+  /** Chooses objects on New deployment and makes the plan. */
+  const newPlan = async (ticket, names, more) => {
+    await page('deployments'); await page('deployment-new');
+    await compare();
+    for (const n of names) {
+      await admin.getByLabel('Search by name or type').fill(n);
+      const box = admin.locator('label.pick', { has: admin.locator(`:text-is("${n}")`) }).locator('input').first();
+      await box.waitFor({ state: 'attached' });
+      await box.check();
+    }
+    await admin.getByLabel('Search by name or type').fill('');
+    await admin.getByLabel('Change ticket').fill(ticket);
+    await admin.getByLabel('Title', { exact: true }).fill(`Buttons ${ticket}`);
+    if (more) await more();
+    await admin.click('button:has-text("Make the plan")');
+    await planned();
+    return idOf(admin);
+  };
+  const compare = async () => {
+    const at = () => admin.evaluate(async () => (await (await fetch('/api/deployments/scan')).json())?.at ?? '');
+    const was = await at();
+    await admin.click('button:has-text("Compare")');
+    for (let i = 0; i < 300 && await at() === was; i++) await admin.waitForTimeout(200);
+    await admin.waitForSelector('button:has-text("Compare"):not([disabled])', { timeout: 60_000 });
+    await settle(admin);
+  };
+  /** Presses something that plans the deployment again, and waits for the new plan. */
+  const replan = async (id, press) => {
+    const made = async () => (await plan(id)).plan?.created;
+    const was = await made();
+    await press();
+    for (let i = 0; i < 300; i++) { const now = await made(); if (now && now !== was) break; await admin.waitForTimeout(200); }
+    await idle();
+    await admin.reload(); await settle(admin);
+  };
+  const planned = async () => { await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 }); await admin.waitForSelector('h2:has-text("Pre-deploy checks")', { timeout: 60_000 }); await idle(); };
+  const idle = async () => { await admin.waitForTimeout(400); await admin.waitForSelector('.running, .busy, .spin', { state: 'detached', timeout: 60_000 }).catch(() => undefined); await settle(admin); };
+  const approve = async (id, before) => {
+    await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
+    if (before) await before(approver);
+    await approver.click('button:has-text("Approve")');
+    await approver.waitForSelector('button:has-text("Approve")', { state: 'detached' });
+    await admin.reload(); await settle(admin);
+  };
+  const doneDeploying = async () => { await admin.waitForSelector('button:has-text("Roll back"):not([disabled])', { timeout: 60_000 }); await idle(); };
+  const plan = (id) => admin.evaluate(async (i) => (await fetch(`/api/deployments/${i}`)).json(), id);
+  const step = async (name, f) => { if (process.env.STEP && !name.includes(process.env.STEP)) return; try { await f(); } catch (e) { await admin.screenshot({ path: `${process.env.SHOTS ?? '/tmp'}/stopped-${name.replace(/\W+/g, '-')}.png`, fullPage: true }).catch(() => undefined); check(name, false, `${e.message.split('\n').slice(0, 4).join(' ')} at ${(e.stack.match(/buttons\.js:\d+/g) ?? []).join(' ')}`); } };
+
+  // ------------------------------------------------------------------ the header
+  await step('header', async () => {
+    const theme = () => admin.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    const before = await theme();
+    await admin.click('.theme');
+    const after = await theme();
+    await admin.reload(); await settle(admin);
+    check('the light and dark button switches, and is remembered', before !== after && await theme() === after, `${before} ${after} ${await theme()}`);
+    await admin.click('.theme');
+    const n = consoleErrors.length;
+    await admin.route('**/api/**', (r) => r.abort());
+    await admin.reload();
+    await admin.waitForSelector("text=The app's server can't be reached");
+    await admin.unroute('**/api/**');
+    await admin.click('.notice button:has-text("Try again")');
+    await admin.waitForSelector('.links a');
+    consoleErrors.length = n;
+    check('with the server away the page says so, and Try again brings it back', true);
+  });
+
+  // ------------------------------------------------------------------ settings
+  await step('settings, connections', async () => {
+    await go('connections');
+    const mail = admin.locator('.conn', { has: admin.locator('#cf-SMTP_HOST') });
+    await admin.fill('#cf-SMTP_HOST', 'smtp.acme.example');
+    await admin.fill('#cf-SMTP_PASSWORD', 'typed-once');
+    await mail.locator('button:has-text("Save")').click();
+    await mail.locator('.secret-set').waitFor();
+    check('a connection saves, and its secret is only shown as set', !(await admin.content()).includes('typed-once') && await admin.inputValue('#cf-SMTP_HOST') === 'smtp.acme.example');
+    await mail.locator('button:has-text("Replace")').click();
+    check('Replace opens an empty box', await admin.inputValue('#cf-SMTP_PASSWORD') === '');
+    await mail.locator('button:has-text("Cancel")').click();
+    check('Cancel leaves it set', await soon(() => mail.locator('.secret-set').isVisible()));
+    await mail.locator('button:has-text("Remove")').click();
+    await mail.locator('.secret-set').waitFor({ state: 'detached' });
+    check('Remove takes it out', await admin.locator('#cf-SMTP_PASSWORD').isVisible());
+    await admin.fill('#cf-SMTP_HOST', '');
+    await mail.locator('button:has-text("Save")').click();
+    await mail.locator('.conn-note').waitFor();
+    const target = admin.locator('.conn', { has: admin.locator('h3:has-text("SailPoint target")') });
+    await target.locator('button:has-text("Test connection")').click();
+    await target.locator('.conn-note').waitFor();
+    check('Test connection answers', !(await target.locator('.conn-note').getAttribute('class')).includes('bad-text'), await target.locator('.conn-note').innerText());
+  });
+  await step('settings, every add and tick', async () => {
+    await go('checks');
+    await admin.locator('.lock input').nth(2).check();
+    await page('deployment-settings#when'); await admin.click('button:has-text("Change window")');
+    await admin.locator('#s-when input[type=time], #s-when input[type=text]').nth(0).fill('00:00'); await admin.locator('#s-when input[type=time], #s-when input[type=text]').nth(1).fill('23:59');
+    const days = admin.locator('#s-when .check input');
+    for (let i = 0; i < 7; i++) await days.nth(i).check();
+    await page('deployment-settings#rules');
+    await admin.locator('#s-rules button:has-text("Tenant settings")').click();
+    check('a suggested rule can be added once', await soon(() => admin.locator('#s-rules button:has-text("Tenant settings")').isDisabled()));
+    await admin.locator('#s-rules button[aria-label="Remove this rule"]').last().click();
+    await page('deployment-settings#env');
+    await admin.click('.shown button:has-text("Open Features")');
+    check('Open Features goes there', await soon(() => admin.locator('#s-features').isVisible()));
+    for (const f of ['Values per tenant', 'Connector files', 'Secret safety check', 'Deprecation notes on the plan']) await admin.locator('#s-features .row', { hasText: f }).locator('input').first().check();
+    await page('deployment-settings#env');
+    check('with its feature on, the red notice is gone', await admin.locator('.shown .callout.bad.off').count() === 0);
+    await admin.click('#s-env button:has-text("Value")');
+    await admin.getByLabel('Placeholder', { exact: true }).fill('page_size');
+    await admin.getByLabel('Types or objects').fill('SOURCE::Acme HR');
+    await admin.getByLabel('Where in it (empty: anywhere)').fill('$.connectorAttributes.pageSize');
+    await admin.locator('.value-form').getByLabel('Sandbox', { exact: true }).fill('500');
+    await admin.locator('.value-form').getByLabel('Test', { exact: true }).fill('250');
+    await admin.click('#s-env button:has-text("Done")');
+    await admin.click('#s-env .card button:has-text("Object")');
+    await admin.getByLabel('Object', { exact: true }).fill('TRANSFORM::Cost Center 30');
+    await admin.getByLabel('Never deploy to').last().fill('Test');
+    await page('deployment-settings#secrets');
+    await admin.click('#s-secrets button:has-text("Environment variable")');
+    const env = admin.locator('#s-secrets tbody').first().locator('tr').last().locator('input, select');
+    for (const [i, v] of ['SOURCE::Acme HR', 'connectorAttributes.password', 'Test', 'HR_PASSWORD'].entries()) { const e = env.nth(i); if (await e.evaluate((x) => x.tagName) === 'SELECT') await e.selectOption(v); else await e.fill(v); }
+    await page('deployment-settings#notify');
+    await admin.locator('#s-notify .events input').first().click();
+    await page('deployment-settings#schedules');
+    await admin.fill('#s-at', '08:00');
+    await admin.locator('#s-schedules .check input').first().click();
+    await page('deployment-settings#stages');
+    await admin.click('#s-stages button:has-text("Stage")');
+    check('a stage can be added and removed', await soon(async () => await admin.locator('#s-stages tbody tr').count() === 3));
+    await admin.locator('#s-stages button[aria-label="Remove this stage"]').last().click();
+    await page('deployment-settings#evidence');
+    mkdirSync(join(w.data, 'evidence'), { recursive: true });
+    await admin.fill('#e-folder', 'https://acme.sharepoint.example/evidence');
+    await admin.click('.band button:has-text("Save settings")');
+    await admin.waitForSelector('text=Not saved');
+    check('a web link as evidence folder is refused on the page', (await admin.locator('.callout.bad ul').innerText()).includes("can't be used here"));
+    await admin.fill('#e-folder', join(w.data, 'evidence'));
+    await saveAll();
+    const s = await settings();
+    check('all of it is saved as it was typed', s.locked_checks.length === 1 && s.change_windows[0].days.length === 7 && s.extras.features.tenant_values && s.extras.never_deploy[0].key === 'TRANSFORM::Cost Center 30'
+      && s.extras.secret_env[0].env === 'HR_PASSWORD' && s.extras.tenant_values[0].values.Test === '250' && s.extras.tenant_values[0].name === 'PAGE_SIZE' && s.digest.at === '08:00' && s.stages.length === 2 && s.evidence.folder.endsWith('evidence'),
+    JSON.stringify([s.locked_checks, s.change_windows, s.extras.never_deploy, s.extras.secret_env, s.extras.tenant_values, s.digest, s.stages.length, s.evidence]));
+    await look(admin, 'Settings, filled in', 'settings-filled');
+    await go('env');
+    await admin.click('#s-env button[aria-label="Edit PAGE_SIZE"]');
+    check('a value can be opened again', await admin.getByLabel('Placeholder', { exact: true }).inputValue() === 'PAGE_SIZE');
+    await admin.click('#s-env button:has-text("Done")');
+  });
+  await step('settings, secret safety check', async () => {
+    await go('secrets');
+    await admin.locator('#s-secrets input[list], #s-secrets .safety input, #s-secrets input[placeholder*="ource"]').last().fill('Acme HR');
+    await admin.click('button:has-text("Run the check")');
+    await admin.waitForSelector('button:has-text("Run the check"):not([disabled])', { timeout: 60_000 });
+    check('the Secret safety check runs and says what it found', await soon(async () => /Delimited File|Checked|Failed/.test(await admin.locator('#s-secrets table').last().innerText())), (await admin.locator('#s-secrets').innerText()).slice(-400));
+  });
+  await step('settings, platform', async () => {
+    const asked = [];
+    await admin.route('**/api/deployments/platform', async (r) => {
+      if (r.request().method() === 'POST') asked.push(r.request().postDataJSON().action);
+      await r.fulfill({ json: { rulesVersion: 'x', canChange: true, tenants: [{ tenant: 'acme-qa', editedOutside: true, features: [{ feature: 'workflow-http-action', status: 'off', plain: 'SailPoint has switched off HTTP actions.', count: 1, lastSeen: '2026-01-01', next: 'Ask SailPoint.' }],
+        limits: [{ call: 'POST /transforms/v1', keptTo: '5 in 5 minutes', lasting: true, refusalDays: ['2026-01-01'] }], notices: [{ id: 'n1', plain: 'A notice.', next: 'Nothing to do.', count: 2, lastSeen: '2026-01-01' }] }] } });
+    });
+    await go('platform');
+    await admin.waitForSelector('button:has-text("Mark fixed")');
+    await look(admin, 'Settings, platform notes', 'settings-platform');
+    for (const b of ['Mark fixed', 'Restore allowance', 'Dismiss']) { await admin.click(`button:has-text("${b}")`); await admin.waitForTimeout(200); }
+    check('platform notes: each button sends its own request', asked.join() === 'mark-fixed,restore-limit,dismiss', asked.join());
+    await admin.unroute('**/api/deployments/platform');
+  });
+
+  // ------------------------------------------------------------------ New deployment
+  await step('new deployment', async () => {
+    await page('deployment-new');
+    await admin.click('button:has-text("Compare")');
+    await admin.waitForSelector('button:has-text("Select all shown"):not([disabled])', { timeout: 60_000 });
+    await admin.getByLabel('Search by name or type').fill('Cost Center 1');
+    await admin.click('button:has-text("Select all shown")');
+    const chosen = () => admin.locator('.box .big strong').innerText();
+    check('Select all shown takes only what is shown', await soon(async () => await chosen() === '10'), await chosen());
+    await admin.click('button:has-text("Clear all shown")');
+    check('Clear all shown empties it', await soon(async () => await admin.locator('.box .big strong').count() === 0 || await chosen() === '0'));
+    sbx.add(item('TRANSFORM', 'Acme Base', { type: 'lower' })); sbx.add(item('TRANSFORM', 'Acme Uses Base', { type: 'reference', attributes: { id: 'Acme Base' } }));
+    await compare();
+    await admin.getByLabel('Search by name or type').fill('');
+    await admin.getByLabel('Search by name or type').fill('Acme HR');
+    await admin.getByRole('checkbox', { name: 'Acme HR' }).first().check();
+    await admin.locator('input[type=file]').first().setInputFiles({ name: 'driver.jar', mimeType: 'application/octet-stream', buffer: Buffer.from('jar') });
+    await admin.waitForSelector('text=driver.jar');
+    await admin.click('button[aria-label="Remove driver.jar"]');
+    check('an attached file can be taken off again', await soon(async () => await admin.locator('button[aria-label="Remove driver.jar"]').count() === 0));
+    if (await admin.locator('button[aria-expanded="false"]:has-text("Show and change the checks")').count()) await admin.click('button:has-text("Show and change the checks")');
+    const locked = await admin.getByLabel('Separation of duties', { exact: false }).first().isDisabled();
+    check('a check the admin locked can\'t be changed by the author', locked);
+    const wait = admin.locator('input[type=number][max="3600"]');
+    const was = await wait.inputValue();
+    await wait.fill('60'); await wait.blur();
+    await admin.click("button:has-text(\"Use the admin's defaults\")");
+    check('the admin\'s defaults come back', await soon(async () => await wait.inputValue() === was), await wait.inputValue());
+    await admin.click('button:has-text("Save as a template")');
+    await admin.getByLabel('Template name').fill('HR only');
+    await admin.click('.actions button:text-is("Save")');
+    await admin.waitForTimeout(400);
+    await page('deployments'); await page('deployment-new');
+    await admin.waitForSelector('option:has-text("HR only")', { state: 'attached' });
+    await admin.locator('select:has(option:has-text("HR only"))').selectOption({ label: await admin.locator('option:has-text("HR only")').innerText() });
+    await admin.waitForTimeout(300);
+    check('a saved template fills the page', await chosen() === '1', await chosen());
+    await admin.click('button:has-text("Delete the template")');
+    check('and can be deleted there', await soon(async () => await admin.locator('option:has-text("HR only")').count() === 0));
+    await admin.locator('label.pick', { hasText: 'Acme HR' }).locator('input').uncheck();
+    await admin.getByLabel('Search by name or type').fill('Acme Uses Base');
+    await admin.locator('label.pick', { hasText: 'Acme Uses Base' }).locator('input').check();
+    await admin.click('.needs button:has-text("Add all")');
+    check('what a chosen object needs is offered, and added', await soon(async () => await chosen() === '2'), await chosen());
+  });
+
+  // ------------------------------------------------------------------ owners
+  let first;
+  await step('owners', async () => {
+    for (const n of ['Dana Cole', 'Ari Wolf']) {
+      sbx.add(item('GOVERNANCE_GROUP', `Group of ${n}`, { name: `Group of ${n}`, description: 'x', owner: { type: 'IDENTITY', id: 'nobody', name: n } }));
+    }
+    qa.tokenClaims = { authorities: ['ORG_ADMIN'], identity_id: RILEY };
+    first = await newPlan('BTN-1', ['Group of Dana Cole', 'Group of Ari Wolf']);
+    await admin.click('button:has-text("Choose owner in") >> nth=0');
+    await admin.fill('input[name=ownerQuery]', 'Kim');
+    await admin.click('form button:has-text("Search")');
+    await admin.waitForSelector('button[aria-label^="Use Kim"]');
+    await look(admin, 'Choosing an owner', 'owner');
+    await admin.locator('input[name=rememberOwner]').check();
+    await replan(first, () => admin.click('button[aria-label^="Use Kim"]'));
+    let p = await plan(first);
+    check('the chosen owner is on the new plan', p.plan.ownerChoices.some((c) => c.to === 'Kim Park'), JSON.stringify(p.plan.ownerChoices));
+    await admin.click('button:has-text("Choose owner in") >> nth=0');
+    await admin.waitForSelector('button:has-text("Use as stand-in")');
+    await replan(first, () => admin.click('button:has-text("Use as stand-in")'));
+    p = await plan(first);
+    check('a stand-in is marked as one', p.plan.ownerChoices.some((c) => c.standIn), JSON.stringify(p.plan.ownerChoices));
+    for (const n of ['Blake Hunt', 'Cleo Park']) sbx.add(item('GOVERNANCE_GROUP', `Group of ${n}`, { name: `Group of ${n}`, description: 'x', owner: { type: 'IDENTITY', id: 'nobody', name: n } }));
+    const second = await newPlan('BTN-2', ['Group of Blake Hunt', 'Group of Cleo Park']);
+    await replan(second, () => admin.click('button:has-text("Use a stand-in for all")'));
+    check('one stand-in for all missing owners', (await plan(second)).plan.ownerChoices.filter((c) => c.standIn).length === 2);
+    await go('owners');
+    await admin.waitForSelector('button:has-text("Forget")');
+    await admin.click('button:has-text("Forget")');
+    await admin.waitForSelector('text=Nothing remembered yet');
+    check('a remembered owner can be forgotten', true);
+  });
+
+  // ------------------------------------------------------------------ a plan's own page
+  await step('plan page', async () => {
+    await page(`deployment?id=${first}`);
+    const tabs = admin.locator('[role=tab]');
+    await tabs.first().focus();
+    await admin.keyboard.press('ArrowRight');
+    check('arrow keys move between the tabs', await soon(async () => await tabs.nth(1).getAttribute('aria-selected') === 'true'));
+    await admin.click('button:has-text("Activity for this deployment")');
+    check('Activity opens the evidence tab', await soon(() => admin.locator('[role=tab][aria-selected=true]').innerText().then((t) => /Evidence/.test(t))));
+    await admin.click('button:has-text("Copy evidence now")');
+    await admin.waitForTimeout(800);
+    check('Copy evidence now writes the files', readdirSync(join(w.data, 'evidence')).includes(first), readdirSync(join(w.data, 'evidence')).join());
+    await admin.click('.linklike:has-text("Save as a template")');
+    await admin.getByLabel('Template name').fill('From a plan');
+    await admin.click('.actions button:text-is("Save")');
+    await admin.waitForTimeout(400);
+    check('a plan can be saved as a template', (await admin.evaluate(async () => JSON.stringify(await (await fetch('/api/deployments/templates')).json()))).includes('From a plan'));
+    const created = (await plan(first)).plan.created;
+    await replan(first, () => admin.locator('button:text-is("Plan again")').first().click());
+    check('Plan again makes a new plan', (await plan(first)).plan.created !== created);
+    await admin.locator('button:has-text("Change and plan again")').first().click();
+    await admin.waitForURL(/deployment-new/);
+    await settle(admin);
+    check('Change and plan again opens it filled in, with its ticket fixed', await admin.getByLabel('Change ticket').inputValue() === 'BTN-1' && await admin.getByLabel('Change ticket').getAttribute('readonly') !== null);
+  });
+
+  // ------------------------------------------------------------------ a first deployment in waves
+  await step('waves', async () => {
+    sbx.add(item('ROLE', 'Needs Nobody', { name: 'Needs Nobody', description: 'x', enabled: true, requestable: false, owner: { type: 'IDENTITY', id: 'n', name: 'Uma Gone' }, accessProfiles: [{ type: 'ACCESS_PROFILE', id: 'z', name: 'Not Anywhere' }], entitlements: [] }));
+    sbx.add(item('ROLE', 'Needs Nobody Too', { name: 'Needs Nobody Too', description: 'x', enabled: true, requestable: false, owner: { type: 'IDENTITY', id: 'n', name: 'Uma Gone' }, accessProfiles: [{ type: 'ACCESS_PROFILE', id: 'z', name: 'Not Anywhere' }], entitlements: [] }));
+    const id = await newPlan('BTN-3', ['Needs Nobody Too', 'Needs Nobody', 'Cost Center 25']);
+    await replan(id, () => admin.click('button:has-text("Plan the 1 ready")'));
+    const p = await plan(idOf(admin));
+    check('only the ready objects are planned, the rest is kept for later', p.plan.requested.join() === 'TRANSFORM::Cost Center 25' && p.leftForLater.length === 2, JSON.stringify([p.plan.requested, p.leftForLater]));
+    await approve(id);
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    await admin.click('button:has-text("Plan these as the next deployment")');
+    await admin.waitForURL(/deployment-new/); await settle(admin);
+    check('the ones left over start the next deployment', (await admin.locator('.box').first().innerText()).includes('2'), await admin.locator('.box').first().innerText());
+  });
+
+  // ------------------------------------------------------------------ deletes
+  await step('delete', async () => {
+    const id = await newPlan('BTN-4', ['Cost Center 26'], async () => {
+      const more = admin.locator('summary', { hasText: 'Only in' });
+      if (await more.count()) await more.first().click();
+      await admin.getByRole('checkbox', { name: 'Old Email Format', exact: false }).check();
+    });
+    await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
+    await approver.click('button:has-text("Approve")');
+    await approver.waitForSelector('text=Type the name of each object');
+    check('a delete is not approved without its name', true);
+    await approve(id, async (p) => { await p.getByLabel(/Old Email Format/).fill('Old Email Format'); });
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    check('the object is deleted in the target', !('TRANSFORM::Old Email Format' in qa.objects));
+    // The delete of what it added fails once, and is tried again from the page.
+    const added = qa.objects['TRANSFORM::Cost Center 26'];
+    qa.answers.set(`DELETE /transforms/v1/${added.self.id}`, { status: 400, body: { messages: [{ text: 'in use' }] }, times: 1 });
+    await admin.click('button:has-text("Roll back") >> nth=0');
+    await admin.getByLabel('Why roll back?').fill('test');
+    await admin.locator('label:has-text("Also delete the") input').check();
+    await admin.click('button:has-text("Roll back now")');
+    await admin.waitForSelector('button:has-text("Try the deletes again")', { timeout: 60_000 });
+    check('a rollback brings the deleted object back', 'TRANSFORM::Old Email Format' in qa.objects);
+    await admin.click('button:has-text("Try the deletes again")');
+    await admin.click('button:has-text("Delete now")');
+    await admin.waitForTimeout(1500); await idle();
+    check('Try the deletes again removes what was left', !('TRANSFORM::Cost Center 26' in qa.objects));
+  });
+
+  // ------------------------------------------------------------------ secrets on the deploy screen, held-back and paused deploys
+  await step('typed secret', async () => {
+    sbx.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, connectorAttributes: { url: 'x', password: 'sandbox-pw', encrypted: 'password' } }));
+    const id = await newPlan('BTN-5', ['Acme Ledger']);
+    await approve(id);
+    await admin.locator('input[type=password]').fill('typed-secret');
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    check('a secret typed at deploy reaches the new source, and is kept nowhere', qa.objects['SOURCE::Acme Ledger']?.object.connectorAttributes.password === 'typed-secret' && !JSON.stringify(await plan(id)).includes('typed-secret'));
+  });
+  await step('left out and held back', async () => {
+    await setSettings({ 'extras.features.workflow_route': true });
+    const wf = (id, secret, body) => item('WORKFLOW', 'Acme Notify', { name: 'Acme Notify', enabled: true, owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } },
+      definition: { start: 'Call', steps: { Call: { actionId: 'sp:http', attributes: { body, ...(secret ? { basicAuthPassword: secret } : {}) } }, End: { type: 'success' } } } }, id);
+    sbx.add(wf('SBX-WF', '$.secrets.sbx-1', 'new')); qa.add(wf('QA-WF', null, 'old'));
+    const id = await newPlan('BTN-6', ['Acme Notify', 'Cost Center 27']);
+    await approve(id);
+    await admin.locator('label:has-text("Leave out Acme Notify") input').check();
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    check('a workflow left out at deploy stays as it was', qa.objects['WORKFLOW::Acme Notify'].object.definition.steps.Call.attributes.body === 'old');
+    await admin.click('button:has-text("Deploy held-back objects")');
+    await admin.waitForTimeout(2000); await idle();
+    check('Deploy held-back objects deploys it afterwards, by the same rules', qa.objects['WORKFLOW::Acme Notify'].object.definition.steps.Call.attributes.body === 'new' && !JSON.stringify(qa.writes).includes('sbx-1'),
+      JSON.stringify(qa.objects['WORKFLOW::Acme Notify'].object));
+    sbx.objects['WORKFLOW::Acme Notify'].object.definition.steps.Call.attributes.body = 'newer'; delete qa.objects['WORKFLOW::Acme Notify'].object.definition.steps.Call.attributes.basicAuthPassword;
+    qa.objects['WORKFLOW::Acme Notify'].object.enabled = true;
+    await newPlan('BTN-7', ['Acme Notify', 'Cost Center 28']);
+    const seven = idOf(admin);
+    await replan(seven, () => admin.click('button:has-text("Plan again without it")'));
+    check('Plan again without it leaves it out', (await plan(seven)).plan.requested.join() === 'TRANSFORM::Cost Center 28', JSON.stringify((await plan(seven)).plan.requested));
+  });
+  await step('paused', async () => {
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme One', { name: 'Acme One', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme Two', { name: 'Acme Two', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
+    const id = await newPlan('BTN-8', ['Acme One', 'Acme Two']);
+    await approve(id);
+    await setSettings({ 'limits.resume_after_wait': false });
+    qa.failWrites.add('Acme Two');
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await admin.waitForSelector('button:has-text("Resume")', { timeout: 90_000 });
+    await look(admin, 'A paused deploy', 'paused');
+    qa.failWrites.clear();
+    await admin.click('button:has-text("Roll back now")');
+    await admin.waitForTimeout(400);
+    if (await admin.getByLabel('Why roll back?').isVisible().catch(() => false)) {
+      await admin.getByLabel('Why roll back?').fill('test');
+      const also = admin.locator('label:has-text("Also delete the") input');
+      if (await also.count()) await also.check();
+      await admin.locator('button.btn-danger:has-text("Roll back now")').click();
+    }
+    await admin.waitForSelector('text=/Rolled back/', { timeout: 60_000 });
+    check('a paused deploy can be rolled back from its notice', true);
+  });
+
+  // ------------------------------------------------------------------ changes made outside the app
+  await step('drift', async () => {
+    await page('deployments');
+    const row = admin.locator('button:has-text("Check now")').first();
+    await row.click(); await admin.waitForTimeout(800); await admin.waitForSelector('button:has-text("Check now"):not([disabled])', { timeout: 60_000 });
+    qa.objects['TRANSFORM::Email Lower Case'].object.attributes = { note: 'changed by hand' };
+    await admin.locator('button:has-text("Check now")').first().click(); await admin.waitForTimeout(800); await admin.waitForSelector('button:has-text("Check now"):not([disabled])', { timeout: 60_000 });
+    await admin.waitForSelector('button:has-text("Accept as is")');
+    await admin.locator('.linklike[aria-expanded]').first().click();
+    check('a change made outside the app is found and listed', await soon(async () => (await admin.locator('main').innerText()).includes('Email Lower Case')), (await admin.locator('main').innerText()).slice(0, 1500));
+    await look(admin, 'Changes outside the app', 'drift');
+    const attention = admin.locator('main .linklike:not([aria-expanded])', { hasText: /change|see|show/i });
+    if (await attention.count()) await attention.first().click();
+    await admin.click('button:has-text("Accept as is")');
+    await admin.waitForSelector('button:has-text("Accept as is")', { state: 'detached' });
+    check('accepting makes it the new starting point', true);
+  });
+  await approver.context().close();
+};

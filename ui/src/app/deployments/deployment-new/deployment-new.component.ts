@@ -115,6 +115,8 @@ export class DeploymentNewComponent implements OnInit {
 
   /** Templates, and objects the chosen ones need. */
   readonly templates = signal<Template[]>([]);
+  /** The template last chosen, when it is one people saved (an admin's are changed in the settings file). */
+  readonly usedTemplate = signal<Template | null>(null);
   readonly templateNote = signal<string | null>(null);
   readonly saveOpen = signal(false);
   readonly templateName = signal('');
@@ -126,6 +128,7 @@ export class DeploymentNewComponent implements OnInit {
   applyTemplate(id: string): void {
     const t = this.templates().find((x) => x.id === id);
     if (!t) return;
+    this.usedTemplate.set(t.readOnly ? null : t);
     const inScan = new Set((this.scan()?.objects ?? []).map((o) => o.key));
     const found = t.keys.filter((k) => inScan.has(k));
     const missing = t.keys.filter((k) => !inScan.has(k));
@@ -160,6 +163,8 @@ export class DeploymentNewComponent implements OnInit {
     try {
       await this.api.deleteTemplate(id);
       this.templates.set(await this.api.templates());
+      this.templateNote.set(`Deleted template "${this.usedTemplate()?.name}".`);
+      this.usedTemplate.set(null);
     } catch (e) {
       this.formError.set(e instanceof Error ? e.message : 'Could not delete the template.');
     }

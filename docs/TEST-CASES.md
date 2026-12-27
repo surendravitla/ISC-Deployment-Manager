@@ -1,0 +1,202 @@
+# Test cases
+
+Every page, tab, option and feature, what should happen, the automated test that checks it, and whether it has been seen on a real tenant.
+The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
+Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
+
+135 cases. On a real tenant: 100 yes, 9 planned only, 18 not yet, 8 not needed there. A note says when only part of a case was tried.
+
+## Sign-in and header
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 1 | Sign in with single sign-on | Opens the page asked for | screens, walk | Yes |
+| 2 | Sign in with user name and password | Goes to SailPoint's own page; the app asks for no password | screens, walk | Yes |
+| 3 | Sign-in with a wrong, used, old or foreign answer | Refused | server | Not needed |
+| 4 | Sign out; session ends after no use and after its longest time | Back to the sign-in page | server, screens, walk | Yes |
+| 5 | Server restarted while a page is open | Says so; signing in returns to the same page | screens, walk | Yes |
+| 6 | Light and dark button | Switches and is remembered | screens, buttons | Not needed |
+| 7 | Server away | The page says so; Try again brings it back | screens, buttons | Not needed |
+| 8 | Header at 1060 to 2560 px wide, and with a long name | One row; name and Sign out at the right | screens, walk | Not needed |
+| 9 | Every page at 1360, 768, 390 and 320 px | Nothing too wide, overlapping or under 44 px | screens, walk | Yes |
+| 10 | Every page in light and dark | Contrast, labels and keyboard (WCAG 2.2 AA) | screens, walk | Not needed |
+
+## Deployments page
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 11 | List, search and counts | Shows what waits, what deploys and what needs attention | screens, walk | Yes |
+| 12 | Refresh, Report a problem | New data; a file with no names or secrets | server, screens, walk | Yes |
+| 13 | Changes made outside the app: Check now, list, Accept as is | Found, listed, new starting point | screens, buttons, additions | Yes. On version 1.1 |
+| 14 | Held-up deployments of the same object | The later one is held and names the first | app, screens, walk | Yes |
+| 15 | Someone who may only look | Sees deployments, nothing else | server, screens, walk | Yes |
+
+## New deployment
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 16 | Compare sandbox and target | New, changed and same objects, and what is only in the target | app, screens, walk | Yes. 1,363 objects |
+| 17 | Search, Show, Kind, Select all shown, Clear all shown | Only what is shown is chosen | screens, buttons | Yes |
+| 18 | What the chosen objects need: Add, Add all, add when planning | Added; what is in neither tenant is said | additions, screens, buttons | Yes |
+| 19 | Objects that share a name | Can't be chosen | analysis | Yes |
+| 20 | Object already in another deployment | Said before planning | app, screens, walk | Yes |
+| 21 | Delete something only in the target | Planned as a delete | screens, buttons | Yes. On version 1.1 |
+| 22 | Attach a connector file; remove it | In the plan with its checksum; or gone again | secretroute, screens, buttons | Yes. On version 1.1 |
+| 23 | Attach a finished custom connector | Created if missing, version uploaded | secretroute | Yes. On version 1.1 |
+| 24 | Replace secrets already set | Only when ticked; high risk | gitdeploy | Not yet |
+| 25 | Save, use and delete a template | Fills the page; gone after deleting | screens, buttons | Not yet. Delete is new |
+| 26 | Each check: change it, defaults back, locked by the admin | Used by this plan only; locked ones can't change | features, screens, buttons | Yes |
+| 27 | Test identities by id or name; one not found | Previewed; or the plan is blocked | platform | Yes |
+| 28 | No ticket when one is needed | Refused with the reason | app | Yes |
+| 29 | Choose Git, a branch, tag or commit | Objects of that one commit | gitdeploy, screens, walk | Not yet. Tried from the pipeline, not from this page |
+
+## A plan's page
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 30 | Tabs Plan, What changes, Who is affected, Evidence; arrow keys | Each part shown | screens, walk, screens, buttons | Yes |
+| 31 | Blockers, cautions and risk | Blocked plans can't be approved; cautions are acknowledged | analysis, coverage | Yes |
+| 32 | Choose an owner; remember; stand-in; stand-in for all | On the new plan; an earlier choice stays | owners, screens, buttons | Yes |
+| 33 | Plan again; Change and plan again | New plan under the same ticket; approval starts over | additions, screens, buttons | Yes |
+| 34 | Plan again without an object | Same deployment without it | screens, buttons | Not yet. Was making a second deployment: fixed |
+| 35 | Plan the ready ones; plan the rest next | Two waves; nothing lost | waves, screens, buttons | Yes. On version 1.1 |
+| 36 | Withdraw | Stays in the history | additions, screens, walk | Yes |
+| 37 | Change report, evidence zip, activity, problem report, template from a plan | Each saved whole | server, screens, walk, screens, buttons | Yes |
+| 38 | Copy evidence now | Files and checksums in the folder | screens, buttons | Yes. Azure, on version 1.1 |
+
+## Approving
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 39 | Approve as a second person | Recorded; deploy opens | engine, screens, walk | Yes |
+| 40 | The author approves; an approver deploys | Both refused | engine, app | Yes |
+| 41 | Reject without and with a reason | Asks why; recorded | screens, walk | Yes |
+| 42 | Several together on the Approvals page | Each checked on its own; one planned again meanwhile is refused | app, screens, walk | Yes |
+| 43 | Type the name of what is deleted | Refused until typed exactly | engine, screens, buttons | Yes. On version 1.1 |
+| 44 | Plan changed after approval | Needs approving again | e2e, additions | Yes |
+| 45 | More approvals by risk, type, people or stage | Each group has to approve | features | Plan only |
+
+## Deploying and verifying
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 46 | Deploy and verify | Written in order, checked afterwards | app, objectapi, screens, walk | Yes. Up to 150 objects |
+| 47 | Secret typed on the deploy screen | Sent once, kept nowhere | secretroute, screens, buttons | Yes. On version 1.1 |
+| 48 | Leave out a workflow that needs a new secret | Stays as it was | coverage, screens, buttons | Not yet |
+| 49 | Deploy held-back objects | Same rules as the deploy | objectapi, importparts, screens, buttons | Yes. Rules on version 1.1; workflows fixed now, not yet |
+| 50 | SailPoint slows down, or an allowance is used up | Waits, says so, starts again | ratelimit, resume | Yes |
+| 51 | SailPoint stops answering; Resume; Roll back now | Paused; nothing written twice | objectapi, screens, buttons | Yes |
+| 52 | Server stopped in the middle | Carries on, or rolls back all of it | crash, shared | Yes. On version 1.1 |
+| 53 | SailPoint refuses one object of many | The rest goes; that one is held back | importparts | Yes. On version 1.1 |
+| 54 | Identity tasks are running | Waits and tries again | importparts | Yes |
+| 55 | Target changed since the plan | Refused | objectapi | Yes |
+| 56 | Verification fails: report, roll back, roll back and delete | As chosen in Settings | e2e | Not yet. Reporting was tried |
+| 57 | Next stage | The verified bundle, with that tenant's values | features, screens, walk | Not yet. Needs a third tenant |
+
+## Rolling back
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 58 | Roll back a change | As it was before | app, objectapi | Yes. 30 roles |
+| 59 | Also delete what was added | Deleted in the right order | app, coverage | Yes |
+| 60 | A delete fails; Try the deletes again | Tried again, only what is left | app, screens, buttons | Yes. On version 1.1 |
+| 61 | Older deployment under a newer one | Refused until the newer one is rolled back | app | Not yet |
+| 62 | A schedule the deployment added | Deleted | everyfeature | Not yet. Was left running: fixed |
+
+## Settings: Features, each one off and on
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 63 | Choose owners in the target | A missing owner replaced by someone chosen | owners, screens, buttons | Yes |
+| 64 | Values per tenant | Text, part of a text, number, true or false, list, one object, whatever is there; wrong kind or none blocks | gitdeploy, coverage | Yes. Whole texts only; the new kinds not yet |
+| 65 | Sources: partial updates and secret checks | Only changed fields; no secret lost | secretroute | Yes |
+| 66 | Workflows: switch off, keep secrets, restore | Off, updated, on again; own secrets kept | coverage | Yes. A new, switched-off workflow |
+| 67 | Source schedules, attribute sync, native change detection | Each changed or added, and back | everyfeature | Yes. On version 1.1 |
+| 68 | Machine identity classification | Changed and back | everyfeature | Not yet. Needs a source that has it |
+| 69 | Connector files | Uploaded when new or changed | secretroute, gitdeploy | Yes. On version 1.1 |
+| 70 | Custom SaaS connectors | Created, version uploaded, deleted by a rollback | secretroute, gitdeploy | Yes. On version 1.1 |
+| 71 | Interactive workflow launchers | Launcher made switched off; removed by a rollback | coverage | Yes. On version 1.1 |
+| 72 | Workflow parameters by name | Target's own parameter used; a missing one blocks | everyfeature | Plan only. The block only |
+| 73 | Event trigger subscriptions | Partial updates; secrets never sent | coverage | Yes. On version 1.1 |
+| 74 | Service desk integrations | Created and updated; password never sent on an update | secretroute | Yes. On version 1.1 |
+| 75 | Session, lockout, password and public identity settings | Each changed and put back | everyfeature | Yes. Session only |
+| 76 | Network allow list | Refused if this address is cut off; confirmed at deploy; put back | coverage, everyfeature | Plan only |
+| 77 | Sign-in provider | Name typed at deploy; target's certificate and addresses kept; put back | everyfeature | Plan only. Two faults fixed |
+| 78 | Branding | Texts changed; name, sender and logo stay | everyfeature, gitdeploy | Yes. A new branding; an update not yet |
+| 79 | Access request settings | Changed and put back; fallback approver stays | everyfeature | Yes |
+| 80 | Password instructions | Read page by page, changed, removed | coverage | Not yet. Not switched on in the tenants |
+| 81 | Notification templates | Changed or added, and back | everyfeature | Yes. A change; an addition not yet |
+| 82 | Password policies | Changed or added, and back | everyfeature | Yes. An addition; a change not yet |
+| 83 | Delete in the target | Transform, connector rule, workflow, form, template, instruction: in use is refused; back after a rollback | coverage, everysetting | Yes. A form |
+| 84 | Export to Git | See Export to Git | coverage, gitdeploy | Yes |
+| 85 | Deploy from Git | See New deployment and the pipeline | gitdeploy | Yes. From the pipeline |
+| 86 | Replace secrets already set | High risk; says a rollback can't undo it | gitdeploy | Not yet |
+| 87 | Owners matched by alias | Shown on the plan; two with one alias is refused | everyfeature | Plan only. On version 1.1; rebuilt since |
+| 88 | Entitlements matched by source, attribute and value | Shown on the plan; none or two is refused | everyfeature, owners | Plan only. On version 1.1; rebuilt since |
+| 89 | Deprecation notes | Listed; never blocks | deprecations | Yes. On version 1.1 |
+| 90 | Secret safety check | Run on a sandbox copy that is removed | secretroute, screens, buttons | Yes. On version 1.1 |
+| 91 | Any of these while switched off | A deployment that needs it is blocked and says which one; nothing is written | everyfeature | Yes |
+
+## Settings: every other section
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 92 | Every field of every section | Saved, and read back as typed | everysetting | Plan only. Those the live tests used |
+| 93 | Every field with a value that makes no sense (53 cases) | Not saved; said in plain words | everysetting | Not needed |
+| 94 | Menu: open and close a group, Unsaved mark, Find a setting | One open at a time; finds any setting by name | screens, walk | Yes. Older menu; new one from rc.13 |
+| 95 | Change list, Discard, leaving with unsaved changes | Old and new value listed; asks first | screens, walk | Yes |
+| 96 | Where deployments are kept | Folder, space and key shown | screens, walk | Yes |
+| 97 | Connections: save, replace, cancel, remove, test | Secrets only shown as set | screens, buttons, connections | Yes |
+| 98 | Deployment path: add, order, remove a stage | Used by the next plan | features, screens, buttons | Plan only. One stage |
+| 99 | Checks: each default and each lock | Used and locked | features, screens, buttons | Yes |
+| 100 | Deploying: method, warnings, read-only, backups and records | Each does what it says | settings, app, secretroute | Yes. On version 1.1; read-only on 1.2 |
+| 101 | People and approvals: who may do what; how strict | All 48 requests refused to the wrong people | everysetting, server | Yes |
+| 102 | Who may open the app | Others get the no-access page | settings, screens, walk | Yes. On version 1.1 |
+| 103 | Risky-change approvals: own and suggested rules | Asked for when they apply | features, screens, buttons | Plan only |
+| 104 | Deploy windows and freezes | Deploying refused outside them | features, screens, buttons | Not yet |
+| 105 | Values per tenant: add, edit, remove, examples | As typed | screens, buttons | Yes |
+| 106 | Never deploy to a tenant | Left out, and the plan says so | coverage, gitdeploy | Yes. On version 1.1 |
+| 107 | Owners in each tenant: forget one | Not used again | screens, buttons, owners | Yes |
+| 108 | Secrets from an environment variable | Used at deploy; missing stops before writing | secretroute | Not yet |
+| 109 | Settings lock; settings changed outside the app | Everything refused until an admin saves | settings | Yes. Again on rc.13 |
+| 110 | Git: deployments from one place only | App and pipeline each refuse | gitdeploy | Yes. On rc.13, both ways |
+| 111 | Git: branch, folder, push, never export | As set | gitdeploy | Not yet |
+| 112 | Notifications: each event by email, Slack, Teams, webhook | Sent; a broken channel doesn't stop a deployment | integrations, links | Yes. Email, Slack, Teams; webhook not yet |
+| 113 | Change tickets: ServiceNow and Jira | Waits for approval; posts updates | integrations | Yes. Jira; no ServiceNow to test with |
+| 114 | Evidence: folder, Azure, S3; a web link as folder | Copied with checksums; the link is refused | features, settings, screens, buttons | Yes. Azure; S3 not yet |
+| 115 | Drift and daily summary | Checked on time; sent once a day | additions | Not yet. Check now was tried |
+| 116 | Limits and links; proxy and certificate | Kept to | ratelimit, platform | Yes |
+| 117 | SailPoint platform: Mark fixed, Restore allowance, Dismiss | Each does its own | platform, screens, buttons | Yes. On version 1.1 |
+
+## Export to Git
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 118 | Preview, download as a zip | Files, what changed, no secret in them | app, coverage, screens, walk | Yes. On version 1.1 |
+| 119 | Push to a new branch | Asks to confirm the address; never the default branch | coverage, gitdeploy | Yes. By the pipeline |
+| 120 | A sandbox value left in a file | Not saved; says where | coverage | Yes. On version 1.1 |
+| 121 | Rule code in its own file; objects never exported | Written so; left out | gitdeploy | Not yet |
+
+## Pipeline and command line
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 122 | Export, plan on a pull request | Pull request opened; plan posted on it | gitdeploy | Yes |
+| 123 | Review, merge, deploy, verify | Exactly the reviewed plan | gitdeploy | Yes. Twice |
+| 124 | Push without a pull request; review of an older commit; author approves | Refused | workflow only | Yes. The push; others not yet |
+| 125 | App set to be the only way in | Pipeline refuses, also an approved plan | gitdeploy | Yes. On rc.13 |
+| 126 | Roll back | What it added is deleted | gitdeploy | Yes |
+| 127 | Connector files, connectors and logos from Git | Uploaded; a file changed after approval is refused | gitdeploy | Not yet |
+| 128 | build | One tenant's files, no tenant contacted; missing values listed | gitdeploy | Not needed |
+| 129 | export, bundle, plan, approve, apply, verify, rollback, report, evidence, drift, sources | Each with its exit code | e2e, engine, offline | Yes |
+
+## Security and data
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 130 | SailPoint tokens and secrets | In no answer, log line or file | server, sealed, connections | Yes |
+| 131 | Snapshots on disk | Sealed; another key can't open them | sealed | Yes |
+| 132 | Activity record changed by hand | Noticed | shared | Yes. On version 1.1 |
+| 133 | Two people, or two computers, on one deployment or tenant | One at a time | shared | Yes. On version 1.1 |
+| 134 | Upgrade with the same data | Everything kept | workflow only | Yes. Ten times |
+| 135 | Nothing loaded from outside; no console errors | None | screens, walk | Not needed |

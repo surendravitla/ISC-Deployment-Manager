@@ -29,7 +29,7 @@ const ROUTES: Route[] = [
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
     replace: text(b.replace) || undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
     attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
-    owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true,
+    owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true, rememberFor: strings(b.rememberFor),
     leftForLater: Array.isArray(b.leftForLater) ? b.leftForLater : undefined,
   }), 202),
   route('POST', '/deployments/owners/find', (o, v, _p, b) => E.findOwners(o, v, { q: text(b.q), stage: text(b.stage) || undefined })),
@@ -113,3 +113,6 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
   }
   return { status: 404, body: { error: 'Not found' } };
 }
+
+/** Every request the app answers, for the tests that go through all of them. */
+export const requestList = (): string[] => ROUTES.map((r) => `${r.method} ${r.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, ':x')}`);

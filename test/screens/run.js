@@ -54,6 +54,33 @@ function layoutProblems() {
   return [...new Set(out)];
 }
 
+/** COVER=<file>: writes which functions of the screens this run used, from the browser's own record. */
+const covered = [];
+const seen = new Map();
+async function takeCover(p) {
+  if (!process.env.COVER || p.isClosed()) return;
+  for (const script of await p.coverage.stopJSCoverage().catch(() => [])) {
+    for (const f of script.functions) {
+      const r = f.ranges[0];
+      const key = `${script.url.split('/').pop()}:${r.startOffset}:${r.endOffset}`;
+      const was = seen.get(key);
+      seen.set(key, { count: (was?.count ?? 0) + r.count, name: f.functionName, text: was?.text ?? (script.source ?? '').slice(r.startOffset, r.startOffset + 400) });
+    }
+  }
+  await p.coverage.startJSCoverage({ resetOnNavigation: false }).catch(() => undefined);
+}
+async function cover(p) {
+  if (!process.env.COVER) return;
+  await p.coverage.startJSCoverage({ resetOnNavigation: false });
+  covered.push(p);
+  // What a page did is forgotten when it goes elsewhere, so it is taken before each step that can leave it.
+  for (const what of ['goto', 'reload', 'close', 'click', 'waitForURL']) { const real = p[what].bind(p); p[what] = async (...x) => { await takeCover(p); return real(...x); }; }
+}
+async function writeCover(file) {
+  for (const p of covered) await takeCover(p);
+  require('node:fs').writeFileSync(file, JSON.stringify([...seen.values()]));
+}
+
 async function main() {
   if (shots) mkdirSync(shots, { recursive: true });
   const w = await world();
@@ -65,13 +92,14 @@ async function main() {
   const open = async (options = {}) => {
     const c = await b.newContext({ viewport: { width: 1360, height: 900 }, colorScheme: 'light', acceptDownloads: true, ...options });
     const p = await c.newPage();
+    await cover(p);
     p.setDefaultTimeout(30_000);
     p.on('request', (r) => { if (/^https?:/.test(r.url()) && !own.includes(new URL(r.url()).host)) outside.add(r.url()); });
-    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of 40[1349]/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
+    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of 40[01349]/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
     p.on('pageerror', (e) => consoleErrors.push(e.message.slice(0, 300)));
     return p;
   };
-  const settle = async (p) => { await p.waitForLoadState('networkidle').catch(() => undefined); await p.waitForSelector('.loading', { state: 'detached' }).catch(() => undefined); await p.waitForTimeout(150); };
+  const settle = async (p) => { await takeCover(p); await p.waitForLoadState('networkidle').catch(() => undefined); await p.waitForSelector('.loading', { state: 'detached' }).catch(() => undefined); await p.waitForTimeout(150); };
   const signIn = async (who, options, to = '/') => {
     const p = await open(options);
     await p.goto(`${w.url}${to}`);
@@ -162,6 +190,8 @@ async function main() {
       'checks.verify_wait_seconds': 0, 'extras.features.git_export': true, 'extras.features.source_route': true, 'extras.features.owner_choice': true, 'extras.features.deletes': true,
     });
     check('settings saved', saved === '', saved);
+    // ONLY=buttons: just that part, while working on it.
+    if (process.env.ONLY === 'buttons') { await require('./buttons.js')({ admin, w, check, settle, look, setSettings, signIn, consoleErrors }); return; }
 
     // ------------------------------------------------------------------ a new deployment
     await admin.click('.links a:has-text("New deployment")');
@@ -513,17 +543,20 @@ async function main() {
     await admin.unroute('**/chunk-*.js');
     consoleErrors.length = before;
 
+    if (await setSettings({ 'people.viewers': { groups: [], users: [] }, 'people.open_listed_only': false }) === '') await require('./buttons.js')({ admin, w, check, settle, look, setSettings, signIn, consoleErrors });
+
     check('nothing is loaded from outside', outside.size === 0, [...outside].join(' '));
     check('no errors in the browser console', consoleErrors.length === 0, [...new Set(consoleErrors)].slice(0, 5).join(' | '));
   } catch (e) {
     check('the run finished', false, e.stack);
     if (shots) for (const c of b.contexts()) for (const p of c.pages()) await p.screenshot({ path: join(shots, `stopped-${b.contexts().indexOf(c)}.png`), fullPage: true }).catch(() => undefined);
   } finally {
+    if (process.env.COVER) await writeCover(process.env.COVER);
     await b.close();
     await w.close();
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exitCode = failed ? 1 : 0;
   }
-  console.log(`\n${passed} passed, ${failed} failed`);
-  process.exit(failed ? 1 : 0);
 }
 
 main();

@@ -257,6 +257,7 @@
           @if (planning()) { <div class="busy small" role="status"><span class="spin"></span>{{ planStep() || 'Starting' }}...</div> }
           @if (!saveOpen()) {
             <button type="button" class="linklike" (click)="saveOpen.set(true)" [disabled]="!selected().size"><app-icon name="bookmark" />Save as a template</button>
+            @if (usedTemplate(); as t) { <button type="button" class="linklike" (click)="deleteTemplate(t.id)"><app-icon name="trash" />Delete the template "{{ t.name }}"</button> }
           } @else {
             <label class="field"><span>Template name</span><input type="text" maxlength="120" [ngModel]="templateName()" (ngModelChange)="templateName.set($event)"></label>
             <p class="quiet small">Saves the {{ selected().size }} chosen objects, test identities and changed checks.</p>

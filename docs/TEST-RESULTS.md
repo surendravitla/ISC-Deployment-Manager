@@ -184,6 +184,12 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N32 | Sources written through their own API (partial updates) | Pass | New delimited file source, created and rolled back |
 | N33 | Change 30 roles, then at once a group, role, source, identity profile and lifecycle state (N22 again) | Pass | SailPoint refused the profile while identity tasks were in progress; the deploy said so, waited and finished verified after 192 seconds |
 | N34 | A held deployment after the first is deployed | Pass | Has to be planned again; the new plan says nothing is left to deploy |
+| N35 | Upgrade to 1.2.0-rc.13 | Pass | All deployments kept, healthy after 12 seconds |
+| N36 | "The sandbox only", then merge a pull request that was planned and approved before | Pass | The pipeline refused at its deploy step and named who set it; nothing written |
+| N37 | "The Git pipeline only" | Pass | The app refused to plan, with the reason. The same pipeline run, started again, deployed the change and verified it |
+| N38 | "Git only" with its feature off; then on, planning from the sandbox | Pass | Not saved, with the reason; then the plan was refused |
+| N39 | Read-only mode (S11 again) | Pass | Deploy and rollback refused |
+| N40 | Settings lock, then a value changed by hand in the settings file (S4 and S5 again) | Pass | The change was noticed and everything refused until an admin saved |
 
 | Run against simulated tenants | Result |
 |---|---|
@@ -203,8 +209,8 @@ is signed in; the second was run in a browser against simulated tenants before t
 | Nothing loaded from outside, no errors in the browser console | Pass |
 | Every heading, button, label and column of the earlier screens still there (`test/parts.json`) | Pass |
 
-Still to be run again on this version with the two real tenants: approval by a second person, deploy, verify and roll
-back (S7 to S9, S18 to S20, S25), messages (S12, S24), and the rows that need an admin (S4, S5, S11, S26).
+Messages (S12, S24) use the same code as in version 1.1 and were not run again. Every case, with whether it was seen on a
+real tenant, is in [TEST-CASES.md](TEST-CASES.md).
 
 ## Still to run
 

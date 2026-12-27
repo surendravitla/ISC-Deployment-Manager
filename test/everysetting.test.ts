@@ -1,0 +1,201 @@
+/** Every settings field is saved, read back and checked; every request is open to the right people only; every kind of delete works. */
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { withPseudoItems } from '../src/coverage';
+import { getSettings, saveSettings, saveTemplate, startPlan } from '../src/engine';
+import { waitForJob } from '../src/jobs';
+import { handleRequest, requestList } from '../src/requests';
+import { clearGroupCache } from '../src/roles';
+import { NOTIFY_EVENTS, Settings, validateSettings } from '../src/settings';
+import { item } from '../src/testing/fakeTenant';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
+const who = (n: string) => ({ name: n, identityId: `id-${n}` });
+const one = (n: string) => ({ groups: [], users: [n] });
+beforeEach(async () => {
+  env = await setup();
+  clearGroupCache();
+  mkdirSync(join(env.dir, 'data'), { recursive: true });
+  writeFileSync(o().policyPath, JSON.stringify({ roles: { admins: one('admin'), authors: one('author'), approvers: one('approver'), deployers: one('deployer'), viewers: one('viewer') } }));
+});
+afterEach(async () => { await env.stop(); });
+
+/** A value for every field a person can set, each different from how it starts. */
+const FULL: Settings = {
+  checks: { source_checks: 'all', source_check_depth: 'deep', sod: 'tenant', access_impact: false, test_identities: 'auto', auto_test_identities_per_group: 4, import_preview: false, config_check_after_deploy: true, verify_wait_seconds: 33, on_verify_failure: 'rollback', watch_after_hours: 5 },
+  locked_checks: ['sod', 'import_preview'],
+  deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false },
+  people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
+    min_approvals: 3, forbid_self_approval: false, forbid_approver_as_deployer: false, open_listed_only: true, require_ticket: false },
+  approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
+  change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
+  freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
+  environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
+  evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' } },
+  drift: { every_hours: 6 },
+  digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
+  notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false } },
+  ticket: { system: 'jira', require_approved: true, post_updates: false, approved_values: ['Approved', 'Ready'] },
+  stages: [{ name: 'target', target_prefix: 'ISC_DST' }, { name: 'prod', target_prefix: 'ISC_PRD', requires_previous: true }],
+  limits: { blocked_types: ['RULE'], max_objects: 321, max_searches_per_plan: 99, keep_earlier_plans: 6, rate_limits: { deploys: { per: 3, minutes: 11 } } as any, resume_after_wait: false, network: { proxy: 'http://proxy.acme.example:8080', no_proxy: 'acme.local', ca_file: '' } },
+  app_url: 'https://deploy.acme.example', links: { desktop: false, port: 50000, page: 'https://acme.example/open.html' }, default_canaries: ['u1', 'u2'],
+  extras: {} as any,
+};
+const EXTRAS = {
+  tenant_values: [{ name: 'HOST', types: ['SOURCE::HR'], path: '$..host', values: { Sandbox: 'hr-sb.acme.example', target: 'hr.acme.example' }, inside: true }, { name: 'CRON', types: [], path: '$..cron', values: { target: '1' }, any: true }],
+  never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }],
+  git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'] },
+  network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] },
+};
+
+test('every settings field is saved, and read back as it was typed', async () => {
+  const v = await getSettings(o(), who('admin'));
+  const next: any = structuredClone(FULL);
+  next.limits.rate_limits = Object.fromEntries(Object.keys(v.settings.limits.rate_limits).map((k, i) => [k, { per: 2 + i, minutes: 9 + i }]));
+  next.extras = { ...structuredClone(EXTRAS), features: Object.fromEntries(Object.keys(v.settings.extras.features).map((k) => [k, true])) };
+  // Nothing may be left out of this test: a new field has to be added above.
+  const shape = (x: any, p = ''): string[] => (x && typeof x === 'object' && !Array.isArray(x) ? Object.entries(x).flatMap(([k, y]) => shape(y, `${p}.${k}`)) : [p]);
+  const missing = shape(v.settings).filter((k) => !shape(next).includes(k) && !/^\.(environments|evidence|digest)|lock_in_tenant/.test(k));
+  assert.deepEqual(missing, []);
+  const same = shape(v.settings).filter((k) => { const at = (x: any) => k.split('.').filter(Boolean).reduce((y, z) => y?.[z], x); return JSON.stringify(at(v.settings)) === JSON.stringify(at(next)); });
+  assert.deepEqual(same.filter((k) => !/ca_file|admins.users/.test(k)), [], 'each differs from how it starts');
+  const r = await saveSettings(o(), who('admin'), next, v.version);
+  assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'schedules', 'stages', 'ticket'].filter((k) => k !== 'digest'));
+  const got = await getSettings(o(), who('admin'));
+  const { lock_in_tenant: _l, ...people } = got.settings.people as any;
+  assert.deepEqual({ ...got.settings, people }, next);
+});
+
+test('every settings field refuses what makes no sense, in plain words', () => {
+  const bad = (change: (s: any) => void, text: RegExp) => {
+    const s: any = structuredClone({ ...FULL, extras: { ...EXTRAS, features: { git_deploy: true } } });
+    change(s);
+    assert.match(validateSettings(s, ['target', 'prod']).problems.join('\n'), text);
+  };
+  assert.deepEqual(validateSettings(structuredClone({ ...FULL, extras: { ...EXTRAS, features: { git_deploy: true } } }), ['target', 'prod']).problems, []);
+  bad((s) => { s.checks.source_checks = 'x'; }, /Source checks must be one of/);
+  bad((s) => { s.checks.source_check_depth = 'x'; }, /Source check depth must be one of/);
+  bad((s) => { s.checks.sod = 'x'; }, /SoD check must be one of/);
+  bad((s) => { s.checks.test_identities = 'x'; }, /Test identities must be one of/);
+  bad((s) => { s.checks.on_verify_failure = 'x'; }, /When verification fails must be one of/);
+  bad((s) => { s.checks.verify_wait_seconds = -1; }, /Wait before verifying must be a number/);
+  bad((s) => { s.checks.auto_test_identities_per_group = 99; }, /People per group/);
+  bad((s) => { s.checks.watch_after_hours = 999; }, /Re-check after/);
+  bad((s) => { s.locked_checks = ['nope']; }, /isn't a check that can be locked/);
+  bad((s) => { s.deploy.deploy_via = 'x'; }, /Deploy method must be one of/);
+  bad((s) => { s.deploy.confighub_records_keep = 99; }, /Records to keep/);
+  bad((s) => { s.deploy.confighub_record_prefix = 'short'; }, /at least 8 characters/);
+  bad((s) => { s.deploy.confighub_backup_prefix = ' '; }, /Backup name start/);
+  bad((s) => { s.people.min_approvals = 11; }, /Approvals needed/);
+  bad((s) => { s.approval_rules[0].name = ''; }, /needs a name/);
+  bad((s) => { s.approval_rules[0].when = {}; }, /needs at least one condition/);
+  bad((s) => { s.approval_rules[0].require = { count: 1 }; }, /needs a group or person/);
+  bad((s) => { s.approval_rules[0].when.stages = ['nope']; }, /no stage called "nope"/);
+  bad((s) => { s.change_windows[0].start = '25:00'; }, /start must be a time/);
+  bad((s) => { s.change_windows[0].end = 'x'; }, /end must be a time/);
+  bad((s) => { s.change_windows[0].time_zone = 'Mars'; }, /isn't a time zone/);
+  bad((s) => { s.freeze_periods[0].from = 'x'; }, /must be dates/);
+  bad((s) => { s.freeze_periods[0].to = '2020-01-01'; }, /ends before it starts/);
+  bad((s) => { s.environments.nope = { substitutions: [] }; }, /no stage called "nope"/);
+  bad((s) => { s.environments.target.substitutions[0].find = ''; }, /"find" can't be empty/);
+  bad((s) => { s.evidence.folder = 'https://acme.sharepoint.example/x'; }, /web address/);
+  bad((s) => { s.drift.every_hours = 1000; }, /Drift check every/);
+  bad((s) => { s.digest.at = '9am'; }, /time must be like 08:30/);
+  bad((s) => { s.digest.time_zone = 'Mars'; }, /isn't a time zone/);
+  bad((s) => { s.notifications.events = ['nope']; }, /isn't an event/);
+  bad((s) => { s.notifications.email.to = ['nope']; }, /isn't an email address/);
+  bad((s) => { s.ticket.system = 'x'; }, /Change tickets must be one of/);
+  bad((s) => { s.stages[1].name = ''; }, /needs a name/);
+  bad((s) => { s.stages[1].name = 'Target'; }, /Two stages have the same name/);
+  bad((s) => { s.stages[1].target_prefix = 'ISC_SRC'; }, /can't be the sandbox's/);
+  bad((s) => { s.limits.max_objects = 0; }, /Most objects/);
+  bad((s) => { s.limits.max_searches_per_plan = 1; }, /Most searches/);
+  bad((s) => { s.limits.keep_earlier_plans = 0; }, /Earlier plans/);
+  bad((s) => { s.limits.network.proxy = 'nope'; }, /Proxy must look like/);
+  bad((s) => { s.limits.network.proxy = 'http://u:p@proxy.acme.example'; }, /leave the user name and password out/);
+  bad((s) => { s.limits.network.ca_file = '/no/such.pem'; }, /isn't a readable certificate/);
+  bad((s) => { s.app_url = 'deploy.acme.example'; }, /must start with https/);
+  bad((s) => { s.links.port = 80; }, /number from 1024/);
+  bad((s) => { s.links.page = 'http://x'; }, /https:\/\/ address/);
+  bad((s) => { s.extras.tenant_values[0].path = 'x'; }, /isn't a path/);
+  bad((s) => { s.extras.tenant_values[0].name = '1 a'; }, /must be letters, digits/);
+  bad((s) => { s.extras.tenant_values[1].name = 'HOST'; }, /listed twice/);
+  bad((s) => { s.extras.never_deploy[0].key = 'x'; }, /should be TYPE::name/);
+  bad((s) => { s.extras.git.never_export = ['x']; }, /should be TYPE::name/);
+  bad((s) => { s.extras.git.branch = 'main'; }, /not the default one/);
+  bad((s) => { s.extras.git.subfolder = '../up'; }, /Git:/);
+  bad((s) => { s.extras.git.read_branch = 'a..b'; }, /isn't a branch/);
+  bad((s) => { s.extras.features.git_deploy = false; }, /switch on "Deploy from Git"/);
+});
+
+// Who may make each request. "any": everyone who may open the app. "own": the engine decides by who made it.
+const A = 'admin'; const U = 'author'; const P = 'approver'; const D = 'deployer'; const V = 'viewer';
+const ALL = [A, U, P, D, V];
+const ALLOWED: Record<string, string[]> = {
+  'GET /deployments': ALL, 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
+  'GET /deployments/capabilities': ALL, 'GET /deployments/scan': ALL, 'GET /deployments/scan/git': ALL, 'POST /deployments/scan': [U], 'POST /deployments/estimate': ALL, 'POST /deployments/overlaps': ALL,
+  'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
+  'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'GET /deployments/platform': ALL,
+  'POST /deployments/attachments': [U], 'GET /deployments/safety': [U], 'POST /deployments/safety-check': [A], 'POST /deployments/git/preview': [U], 'GET /deployments/git/:x/zip': [U], 'POST /deployments/git/save': [U],
+  'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
+  'GET /deployments/support-bundle': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
+  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D],
+  'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
+};
+
+test('every request: refused to the wrong people, to strangers and to nobody', async () => {
+  const job = await startPlan(o(), who(U), { ticket: 'P1', title: 'P1', keys: ['TRANSFORM::New Transform'], canaries: [] } as any);
+  await waitForJob(o().dataDir, job.id);
+  assert.deepEqual(requestList().filter((r) => !(r in ALLOWED)), [], 'a new request has to say here who may make it');
+  assert.deepEqual(Object.keys(ALLOWED).filter((r) => !requestList().includes(r)), []);
+  const t = await saveTemplate(o(), who(U), { name: 'T', keys: ['TRANSFORM::New Transform'] } as any);
+  const seen: string[] = [];
+  // Refused with the reason instead of a bare 403, because what is refused depends on the deployment too.
+  const refused = (s: number, b: any) => s === 403 || (s === 409 && /^Only |can't approve|last stage/.test(String(b?.error)));
+  for (const r of requestList()) {
+    const [method, path] = r.split(' ');
+    const at = path.replace('/jobs/:x', `/jobs/${job.id}`).replace('/templates/:x', `/templates/${t.id}`).replace('/git/:x', '/git/export-20260101000000').replace(':x', 'P1');
+    assert.equal((await handleRequest(o(), null, method, at, {})).status, 401, r);
+    assert.equal((await handleRequest(o(), who('stranger') as any, method, at, {})).status, 403, `${r}: a stranger`);
+    for (const p of ALL) {
+      if (ALLOWED[r].includes(p)) continue;
+      const got = await handleRequest(o(), who(p) as any, method, at, r.endsWith('/decision') ? { decision: 'approve' } : {});
+      if (!refused(got.status, got.body)) seen.push(`${p} ${r} ${got.status} ${JSON.stringify(got.body).slice(0, 90)}`);
+    }
+    // Reading is let through to those who may.
+    if (method === 'GET') for (const p of ALLOWED[r]) { const g = await handleRequest(o(), who(p) as any, method, at, {}); if ([401, 403, 500].includes(g.status)) seen.push(`REFUSED ${p} ${r} ${JSON.stringify(g.body)}`); }
+  }
+  assert.deepEqual(seen, []);
+});
+
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+const DELETES: [string, any, string][] = [
+  ['CONNECTOR_RULE::Acme Rule', { name: 'Acme Rule', type: 'BuildMap', sourceCode: { version: '1.0', script: 'x' } }, 'deletes'],
+  ['WORKFLOW::Acme Old', { name: 'Acme Old', enabled: true, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'End', steps: { End: { type: 'success' } } } }, 'deletes'],
+  ['FORM_DEFINITION::Acme Old Form', { name: 'Acme Old Form', formElements: [] }, 'deletes'],
+  ['NOTIFICATION_TEMPLATE::old (EMAIL, en)', { key: 'old', medium: 'EMAIL', locale: 'en', name: 'Old', subject: 's', body: 'b' }, 'notification_templates'],
+];
+for (const [key, object, feature] of DELETES) {
+  test(`delete in the target, ${key.split('::')[0].toLowerCase()}: approved by name, deleted, and back after a rollback`, async () => {
+    env.prd.add(item(key.split('::')[0], key.split('::')[1], object, 'PRD-DEL'));
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { deletes: true, workflow_route: true, [feature]: true } } }));
+    process.env.ISCDM_POLICY = 'policy.json';
+    try {
+      writeFileSync('select.txt', 'TRANSFORM::Email Lower\n');
+      assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+      writeFileSync('bundle.json', JSON.stringify(withPseudoItems(json('bundle.json'), [], [key])));
+      assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/D1', '--ticket', 'D1', '--author', 'author'), 0, (json('runs/D1/plan.json').blockers ?? []).join(' | '));
+      assert.equal(json('runs/D1/plan.json').risk.level, 'high');
+      assert.equal(await cli('approve', '--run', 'runs/D1', '--approver', 'approver'), 1, 'the name has to be typed');
+      assert.equal(await cli('approve', '--run', 'runs/D1', '--approver', 'approver', '--delete-names', key.split('::')[1]), 0);
+      assert.equal(await cli('apply', '--run', 'runs/D1', '--actor', 'deployer'), 0);
+      assert.ok(!(key in env.prd.objects), 'deleted');
+      assert.equal(await cli('rollback', '--run', 'runs/D1', '--actor', 'deployer', '--reason', 'test'), 0);
+      assert.ok(key in env.prd.objects, 'back again');
+    } finally { delete process.env.ISCDM_POLICY; }
+  });
+}

@@ -61,7 +61,7 @@ function term(tok: string): Node {
     const want = v.slice(1, -1).replace(/\\(.)/g, '$1');
     return (d) => String(get(d, field) ?? '\u0000') === want;
   }
-  const re = new RegExp(`^${v.replace(/\\(.)/g, '\u0001$1').split('*').map((p) => p.replace(/\u0001(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  const re = new RegExp(`^${v.replace(/\\(.)/g, '\u0001$1').split('*').map((p) => p.replace(/\u0001(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(".*")}$`, "i");
   return (d) => re.test(String(get(d, field) ?? '\u0000'));
 }
 

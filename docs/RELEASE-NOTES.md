@@ -37,6 +37,21 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Deploy from Git.** A deployment can take its objects from one commit of a repository instead of the sandbox, on the
   server or in a pipeline that plans on a pull request, takes its review as the approval and deploys on merge. Switched
   off until tried on a tenant.
+- **Every option has a test.** [TEST-CASES.md](TEST-CASES.md) lists 135 cases: every page, tab, option and feature, its
+  automated test, and whether it was seen on a real tenant. Writing them found the faults below.
+- **Fixed: fields that belong to a tenant** inside the sign-in provider and access request settings (certificate, sign-in
+  addresses, fallback approver) were shown as staying as they are, but copied from the sandbox. They stay the target's now,
+  and no longer show as a change or block a plan.
+- **Fixed: a sign-in provider or network change couldn't be rolled back,** because the rollback asked for the deploy's
+  confirmation.
+- **Fixed: owners matched by alias, and entitlements matched by value,** took part in the deploy but not in the plan, so
+  the plan blocked what they were for. Matches are now made when planning and shown for approval.
+- **Fixed: "Plan again without it"** made a second deployment, held behind the first. It corrects the same one.
+- **Fixed: held-back workflows and sources** are deployed by the same rules as in the deploy: own secrets kept, switched off first.
+- **Fixed:** a schedule a deployment added is deleted by its rollback; a notification template keeps its own name; its
+  delete can be approved on the command line; admins who aren't authors see the remembered owners; "Plan again" keeps a
+  finished connector from Git; remembering one owner no longer remembers the others.
+- **A saved template can be deleted** on New deployment.
 - **Values per tenant do more.** A value can stand inside longer text, be a number, true or false or a whole list, be meant
   for one object only, or replace whatever the sandbox has at a place. A workflow secret already entered in the target can
   be given as a value too. The Settings page shows an example of each.

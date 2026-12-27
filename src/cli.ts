@@ -333,8 +333,10 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         if (!a.reject) {
           // Planned deletes: --delete-names "Name One,Name Two", each name typed exactly.
           const r0 = new Run(need(a, 'run'));
-          const typed = Object.fromEntries(str(a, 'delete-names').split(',').map((n) => n.trim()).filter(Boolean)
-            .flatMap((n) => (r0.load<Plan>('plan.json').coverage?.deletes ?? []).filter((d) => d.key.split('::').slice(1).join('::') === n).map((d) => [d.key, n])));
+          // A name may hold a comma itself (every notification template does), so each planned name is looked for whole.
+          const given = `,${str(a, 'delete-names').split(',').map((n) => n.trim()).join(',')},`;
+          const typed = Object.fromEntries((r0.load<Plan>('plan.json').coverage?.deletes ?? []).map((d) => [d.key, d.key.split('::').slice(1).join('::')])
+            .filter(([, n]) => given.includes(`,${n.split(',').map((x) => x.trim()).join(',')},`)));
           const wrong = untypedDeletes(r0.load<Plan>('plan.json').coverage, typed);
           if (wrong.length) throw new IscError(`Type the name of each object that will be deleted, with --delete-names: ${wrong.join(', ')}.`);
         }

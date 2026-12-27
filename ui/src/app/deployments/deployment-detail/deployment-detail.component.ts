@@ -313,8 +313,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   async planWithout(key: string): Promise<void> {
     const d = this.data();
     if (!d) return;
-    const keys = [...new Set([...d.plan.adds, ...Object.keys(d.plan.modifies)])].filter((k) => k !== key);
-    await this.router.navigate(['/deployment-new'], { state: { replan: { keys, ticket: d.plan.ticket, title: d.plan.title ?? '', without: [key] } } });
+    // The same deployment, corrected: a second one would be held behind this one.
+    await this.planAgainNow([], false, [...new Set([...(d.plan.requested ?? []), ...d.plan.adds, ...Object.keys(d.plan.modifies)])].filter((k) => k !== key));
   }
 
   readonly withdrawOpen = signal(false);
@@ -391,14 +391,16 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (!d) return;
     const kept = this.ownerFeature() ? (d.plan.ownerChoices ?? []).filter((c) => !owners.some((n) => n.from === c.from)) : [];
     this.actionError.set(null);
-    const keys = (onlyKeys ?? [...new Set([...(d.plan.requested ?? []), ...d.plan.adds, ...Object.keys(d.plan.modifies)])]).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k));
+    const keys = (onlyKeys ?? [...new Set([...(d.plan.requested ?? []), ...d.plan.adds, ...Object.keys(d.plan.modifies)])]).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO)::/.test(k)
+      // A finished connector from Git was chosen like any object; one attached by hand is kept with the deployment.
+      && (!k.startsWith('CUSTOM_CONNECTOR::') || !!d.plan.git));
     const deletes = d.plan.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length));
     try {
       this.working.set(true);
       const job = await this.api.create({
         ticket: d.plan.ticket, title: d.plan.title ?? '', keys, canaries: d.plan.requestedTestIdentities ?? [], checks: d.plan.checks ?? undefined,
         stage: d.plan.stage, replace: this.id, deletes,
-        ...(kept.length || owners.length ? { owners: [...kept, ...owners], rememberOwners } : {}),
+        ...(kept.length || owners.length ? { owners: [...kept, ...owners], rememberOwners, rememberFor: owners.map((x) => x.from) } : {}),
         ...(leftForLater ? { leftForLater } : {}),
       });
       const done = await this.api.waitForJob(job.id, (j) => this.jobStep.set(j.step));

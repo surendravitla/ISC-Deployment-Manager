@@ -7,6 +7,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { FakeTenant, item } = require('../../build-test/src/testing/fakeTenant.js');
 
+const RILEY = '0'.repeat(31) + '1';
 const root = join(__dirname, '..', '..');
 const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
 
@@ -24,18 +25,18 @@ async function tenants() {
     t.add(item('TRANSFORM', 'Email Lower Case', { type: 'lower' }));
     t.add(item('IDENTITY_PROFILE', 'Employees', { identityAttributeConfig: profile(kind) }));
     t.tokenClaims = { authorities: ['ORG_ADMIN'] };
-    t.addIdentity('u1', 'Riley Stone', 'Employees', { name: 'Riley Stone' });
+    t.addIdentity(RILEY, 'Riley Stone', 'Employees', { name: 'Riley Stone' });
   }
   sbx.add(item('TRANSFORM', 'Display Name', { type: 'upper' }));
   sbx.add(item('TRANSFORM', 'Department Code', { type: 'lower' }));
   for (let i = 1; i <= 30; i++) sbx.add(item('TRANSFORM', `Cost Center ${String(i).padStart(2, '0')}`, { type: 'static', attributes: { value: `CC-${i}` } }));
   // Access, so the plan has people who gain some: an access profile and the role that gives it to Finance.
   const ref = (type, name, id) => ({ type, name, id });
-  const owner = ref('IDENTITY', 'Riley Stone', 'u1');
+  const owner = ref('IDENTITY', 'Riley Stone', RILEY);
   const byRule = (value) => ({ type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: value } });
   for (const t of [sbx, qa, prd]) {
     t.entitlements.push({ id: `${t.name}-e1`, name: 'Ledger Read', source: 'Acme HR' });
-    ['Kim Park', 'Noor Haddad', 'Lee Santos'].forEach((n, i) => t.addIdentity(`f${i}`, n, 'Employees', { name: n, department: 'Finance' }));
+    ['Kim Park', 'Noor Haddad', 'Lee Santos'].forEach((n, i) => t.addIdentity(`${i + 1}`.padStart(32, 'f'), n, 'Employees', { name: n, department: 'Finance' }));
     for (const x of [t.objects['SOURCE::Acme HR']]) x.object.connectorName = 'Delimited File';
     t.answers.set('GET /oauth-clients/v1/x', { status: 200, body: { scope: ['sp:scopes:all'] } });
   }
@@ -118,4 +119,4 @@ async function world() {
   };
 }
 
-module.exports = { world };
+module.exports = { world, RILEY };

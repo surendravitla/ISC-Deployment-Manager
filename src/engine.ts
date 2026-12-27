@@ -1128,6 +1128,8 @@ export interface NewDeployment {
   owners?: OwnerChoice[];
   /** Remember these owner choices for the target tenant (admins only). */
   rememberOwners?: boolean;
+  /** The sandbox names of the choices to remember; all of them when not said. */
+  rememberFor?: string[];
   /**
    * First deployment in waves: objects taken out of this plan because they wait for something, with what each
    * waits for. Kept with the deployment so the next wave can be planned from the list.
@@ -1288,8 +1290,10 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   if (given.length && !featureOn(policy.extras, 'owner_choice')) throw new EngineError('Choosing owners in the target is switched off. An admin can switch on "Choose owners in the target" under Settings, Features.', 400);
   if (given.length && req.rememberOwners) {
     await mustHaveRole(o, 'admins', viewer);
-    remember(dataDirOf(o), dst.tenantName, given);
-    appendFileSync(join(dataDirOf(o), 'owner-choices.log.jsonl'), JSON.stringify({ at: new Date().toISOString(), by: who.name, remembered: given, tenant: dst.tenantName }) + '\n');
+    // Only the ones chosen now: earlier choices of this deployment were not all meant to be kept.
+    const keep = req.rememberFor?.length ? given.filter((c) => req.rememberFor!.includes(c.from)) : given;
+    remember(dataDirOf(o), dst.tenantName, keep);
+    appendFileSync(join(dataDirOf(o), 'owner-choices.log.jsonl'), JSON.stringify({ at: new Date().toISOString(), by: who.name, remembered: keep, tenant: dst.tenantName }) + '\n');
   }
   const owners = featureOn(policy.extras, 'owner_choice') ? mergeChoices(readRemembered(dataDirOf(o))[dst.tenantName] ?? [], given) : [];
   // Planning again without new files keeps the files attached to the earlier plan.
@@ -2361,7 +2365,9 @@ export async function findOwners(o: EngineOptions, viewer: Viewer | null, body: 
 
 /** Owner choices remembered for each tenant. */
 export async function rememberedOwners(o: EngineOptions, viewer: Viewer | null): Promise<Record<string, OwnerChoice[]>> {
-  await mustHaveRole(o, 'authors', viewer);
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  // Authors use them on a plan; admins see and forget them under Settings.
+  if (!(await checkRole(policyOf(o), 'admins', viewer, client(o, 'target'))).allowed) await mustHaveRole(o, 'authors', viewer);
   return readRemembered(dataDirOf(o));
 }
 
