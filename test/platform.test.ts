@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { SourcesApi, TransformsApi, WorkflowsApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from '../src/client';
-import { allowanceOf, configureGate, floorOf, noteSurprise, observationsOf, resetGateMemory, restoreAllowance } from '../src/gate';
+import { allowanceOf, configureGate, publishedUse, sameCall, floorOf, noteSurprise, observationsOf, resetGateMemory, restoreAllowance } from '../src/gate';
 import { classify, endpointKey, featureOff, loadRules, markFeatureFixed, readObservations, updateObservations, useRulesFrom } from '../src/platform';
 import { RateLimitWait, configureRateLimits } from '../src/ratelimit';
 import { FakeTenant } from '../src/testing/fakeTenant';
@@ -488,4 +488,46 @@ test('an edited rules file in the data folder is read again without a restart', 
   const later = new Date(Date.now() + 5000);
   utimesSync(f, later, later);
   assert.equal(loadRules(dir).version, 'second');
+});
+
+/** SailPoint's announcement of December 15, 2026, line by line: calls and minutes, per tenant. */
+const ANNOUNCED: [string, number, number][] = [
+  ['POST /transforms/v1', 5, 5], ['PUT /transforms/v1/{id}', 5, 5],
+  ['POST /configuration-hub/v1/deploys', 5, 10], ['POST /configuration-hub/v1/backups/uploads', 10, 20],
+  ['POST /connector-rules/v1', 10, 20], ['PUT /connector-rules/v1/{id}', 15, 10], ['DELETE /connector-rules/v1/{id}', 10, 20], ['POST /connector-rules/v1/import', 5, 20],
+  ['POST /connector-customizers/v1/{id}/versions', 5, 20], ['POST /platform-connectors/v1/{id}/versions', 5, 20],
+  ['POST /sources/v1/{id}/upload-connector-file', 20, 10], ['POST /ui-plugins/v1/{id}/asset-bundles', 5, 20],
+];
+
+test("SailPoint's published limits are the ones the app keeps to, every one of them", async () => {
+  const got = await publishedUse('acme');
+  assert.deepEqual(got.map((c) => [c.call, c.per, c.minutes]).sort(), [...ANNOUNCED].map((a) => [...a]).sort());
+  assert.deepEqual(loadRules().limits.reads_per_client, { per: 100, seconds: 10, pace_at: 0.8 });
+});
+
+for (const [call, per, minutes] of ANNOUNCED.filter(([c]) => !/configuration-hub|^DELETE/.test(c))) {
+  test(`${call}: ${per} go through, the next waits without being sent`, async () => {
+    const [method, path] = call.split(' ');
+    const url = path.replace('{id}', '2c9180867b2a34e0017b3078d60b0699');
+    const send = (u = url) => client.request('Try', method, u, { data: {} }).catch((e) => { if (e instanceof RateLimitWait) throw e; });
+    for (let i = 0; i < per; i++) await send();
+    const before = tenant.calls.length;
+    await assert.rejects(send(), (e: unknown) => e instanceof RateLimitWait && e.message.includes(`${per} calls to ${call} per ${minutes} minutes`));
+    // The older address of the same call is the same allowance.
+    await assert.rejects(send(url.replace(/^\/([a-z-]+)\/v1/, '/beta/$1')), (e: unknown) => e instanceof RateLimitWait);
+    assert.equal(tenant.calls.length, before, 'nothing sent');
+    assert.equal((await publishedUse('acme')).find((c) => c.call === call)!.used, per);
+  });
+}
+
+test('older addresses of a limited call are counted with it; other calls are left as they are', () => {
+  assert.equal(sameCall('DELETE /v2025/connector-rules/{id}'), 'DELETE /connector-rules/v1/{id}');
+  assert.equal(sameCall('POST /beta/workflows'), 'POST /beta/workflows');
+});
+
+test('the words SailPoint uses for paused HTTP actions are recognised', () => {
+  for (const message of ['Usage of the External HTTP Action is disabled for your tenant. Contact support to re-enable.', 'External HTTP action is disabled']) {
+    const c = classify({ status: 400, data: { messages: [{ text: message }] }, method: 'POST', url: '/workflows/v1', tenant: 'acme', dataDir: null });
+    assert.equal(c.category, 'feature_disabled', message);
+  }
 });

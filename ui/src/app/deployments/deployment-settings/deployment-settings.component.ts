@@ -117,6 +117,17 @@ export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   styleUrl: './deployment-settings.component.scss',
 })
 export class DeploymentSettingsComponent implements OnInit, OnDestroy {
+  /** SailPoint's limited calls in plain words. */
+  limitName(call: string): string {
+    const words: [RegExp, string][] = [
+      [/^POST \/transforms/, 'Create a transform'], [/^PUT \/transforms/, 'Change a transform'],
+      [/deploys$/, 'Configuration Hub deploy'], [/uploads$/, 'Configuration Hub upload'], [/connector-rules\/v1\/import/, 'Import connector rules'],
+      [/^POST \/connector-rules/, 'Create a connector rule'], [/^PUT \/connector-rules/, 'Change a connector rule'], [/^DELETE \/connector-rules/, 'Delete a connector rule'],
+      [/connector-customizers/, 'Upload a connector customizer'], [/platform-connectors/, 'Upload a custom connector'],
+      [/upload-connector-file/, 'Upload a connector file'], [/ui-plugins/, 'Upload a UI plugin'],
+    ];
+    return words.find(([r]) => r.test(call))?.[1] ?? call;
+  }
   readonly rateRows: { key: 'confighub_deploys' | 'confighub_uploads' | 'connector_rule_deletes'; label: string }[] = [
     { key: 'confighub_deploys', label: 'Configuration Hub deploys' },
     { key: 'confighub_uploads', label: 'Configuration Hub uploads' },

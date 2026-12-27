@@ -257,3 +257,8 @@ export async function limitedCall<T>(client: IscClient, kind: LimitKind, what: s
     throw new RateLimitWait(kind, tenant, until, true, guessed);
   }
 }
+
+/** Tests: forgets every call counted in memory. */
+export function forgetCalls(): void {
+  for (const k of Object.keys(memory)) delete memory[k];
+}

@@ -18,6 +18,7 @@ import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { observationsOf } from './gate';
+import { limitOf } from './ratelimit';
 import { featureOff } from './platform';
 import { Policy } from './policy';
 import { Run } from './run';
@@ -439,6 +440,20 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         ? (featureOn(x, 'deletes') ? 'Stays. To delete one, choose it under "Only in" when planning a deployment.' : 'Stays. It can be deleted as a planned change once an admin switches on "Delete in the target".')
         : notDeletedReason(t) });
     }
+  }
+
+  // SailPoint's own allowances, before anyone approves: how long this deployment has to wait for them.
+  const calls: Record<string, number> = {};
+  const count = (call: string, n: number) => { if (n) calls[call] = (calls[call] ?? 0) + n; };
+  const written = [...i.touched].filter((k) => cov.routes[k] === 'object');
+  count('POST /connector-rules/v1', written.filter((k) => k.startsWith('CONNECTOR_RULE::') && !current.has(k.toLowerCase())).length);
+  count('PUT /connector-rules/v1/{id}', written.filter((k) => k.startsWith('CONNECTOR_RULE::') && current.has(k.toLowerCase())).length);
+  count('POST /sources/v1/{id}/upload-connector-file', cov.files.reduce((n, f) => n + f.files.filter((a) => a.upload).length, 0));
+  count('POST /platform-connectors/v1/{id}/versions', items.filter((o) => o.self?.type === 'CUSTOM_CONNECTOR').length);
+  for (const [call, n] of Object.entries(calls)) {
+    const l = limitOf(i.target.tenantName, `call:${call}`);
+    if (!l || n <= l.per) continue;
+    cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and goes on by itself: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
   }
 
   // The order this plan runs. Configuration Hub (or the SP-Config import on its own) takes the whole bundle in one go,

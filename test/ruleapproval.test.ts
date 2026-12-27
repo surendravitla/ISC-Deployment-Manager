@@ -1,8 +1,10 @@
 /** Connector rules that SailPoint holds for an approval of its own. */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { compareForDeploy } from '../src/drift';
+import { forgetCalls, sharedDir } from '../src/ratelimit';
 import { status } from '../src/report';
 import { RuleState } from '../src/ruleapproval';
 import { Run } from '../src/run';
@@ -24,6 +26,8 @@ beforeEach(async () => {
 });
 afterEach(async () => { await env.stop(); });
 
+/** The allowances are free again. */
+const later = () => { const dir = sharedDir(); if (dir) rmSync(join(dir, 'rate-limits.json'), { force: true }); forgetCalls(); };
 const ship = async (id: string) => {
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', `runs/${id}`, '--ticket', id, '--author', 'test-author'), 0);
   assert.equal(await cli('approve', '--run', `runs/${id}`, '--approver', 'test-approver'), 0);
@@ -81,4 +85,26 @@ test('what a deployment leaves as the target has it is information: the plan can
   assert.deepEqual(p.warnings, []);
   assert.match(p.kept[0], /minUpper/);
   assert.equal(await cli('approve', '--run', 'runs/K1', '--approver', 'test-approver'), 0);
+});
+
+test('12 rules from Git: the plan says it waits; 10 are written, the deploy pauses and carries on with the last 2', async () => {
+  env.prd.ext.holdRules = false;
+  later();
+  const files = Array.from({ length: 12 }, (_, i) => `config/connector-rule/r${i}.json`);
+  files.forEach((f, i) => writeFileSync(f, JSON.stringify({ type: 'CONNECTOR_RULE', name: `Acme R${i}`, object: { name: `Acme R${i}`, type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script: 'return null;' } } })));
+  writeFileSync('changed.txt', files.join('\n'));
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/L12', '--ticket', 'L12', '--author', 'test-author'), 0);
+  const run = new Run('runs/L12');
+  assert.match(run.load<{ cautions: { text: string }[] }>('plan.json').cautions.map((c) => c.text).join(' '), /12 calls of a kind SailPoint limits to 10 per 20 minutes .* about 20 minutes/);
+  assert.equal(await cli('approve', '--run', 'runs/L12', '--approver', 'test-approver'), 0);
+  const mine = () => Object.keys(env.prd.objects).filter((k) => k.startsWith('CONNECTOR_RULE::Acme R')).length;
+  assert.notEqual(await cli('apply', '--run', 'runs/L12', '--actor', 'test-deployer'), 0);
+  assert.equal(mine(), 10);
+  assert.equal(status(run)[0], 'Deploy paused part-way');
+  // 20 minutes later.
+  later();
+  assert.equal(await cli('apply', '--run', 'runs/L12', '--actor', 'test-deployer'), 0);
+  assert.equal(mine(), 12);
+  assert.equal(env.prd.writes.filter((w) => w.op === 'create' && w.key.startsWith('CONNECTOR_RULE::Acme R')).length, 12, 'none written twice');
 });

@@ -10,6 +10,7 @@ import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
 import { plainItem } from './gitfiles';
 import { noteWait } from './slowdown';
+import { reserve } from './ratelimit';
 import { ExportDoc, keyOf, withoutRunState } from './spconfig';
 
 export interface ImportMessage {
@@ -79,6 +80,8 @@ interface ImportOptions {
   say?: (s: string) => void; onStarted?: (jobId: string) => void; followJobId?: string;
 }
 
+const RULE_IMPORT = 'call:POST /connector-rules/v1/import';
+
 async function importOnce(client: IscClient, doc: ExportDoc, o: {
   preview?: boolean; name?: string; timeoutSeconds?: number;
   say?: (s: string) => void; onStarted?: (jobId: string) => void; followJobId?: string;
@@ -90,6 +93,8 @@ async function importOnce(client: IscClient, doc: ExportDoc, o: {
   const body = JSON.stringify({ ...sent, objects: doc.objects.map((x) => { const it = plainItem(x); return it.object ? { ...it, object: withoutRunState(it.object) } : it; }) });
   const file = new NodeFile([body], `${o.name ?? 'iscdm-import'}.json`, { type: 'application/json' }) as unknown as File;
   // An earlier attempt started this import and stopped following it: follow the same job, don't import again.
+  // An import with connector rules in it uses SailPoint's own call for importing them, which has an allowance.
+  if (!preview && !o.followJobId && doc.objects.some((x) => keyOf(x).startsWith('CONNECTOR_RULE::'))) await reserve(client.tenantName, RULE_IMPORT);
   const started: any = o.followJobId ? { jobId: o.followJobId } : await client.call(`SP-Config import${preview ? ' preview' : ''}`, () =>
     // No "options" part: some tenants answer HTTP 500 to a preview that carries {excludeBackup: true}. Previews make
     // no backup anyway, and real imports keep SailPoint's default (back up first), which rollback relies on.

@@ -646,6 +646,7 @@ export interface PlatformView {
     limits: { call: string; source: 'published' | 'learned'; published: string | null; keptTo: string; refusalDays: string[]; lasting: boolean; lastSeen: string }[];
     notices: { id: string; kind: string; plain: string; next: string; firstSeen: string; lastSeen: string; count: number }[];
   }[];
+  published?: { tenant: string; calls: { call: string; per: number; minutes: number; keptTo: number; used: number }[] }[];
   rulesVersion: string;
   canChange: boolean;
 }

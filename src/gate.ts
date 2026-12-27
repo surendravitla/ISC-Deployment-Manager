@@ -37,6 +37,12 @@ const KIND_OF: Record<string, rl.LimitKind> = {
   'DELETE /connector-rules/v1/{id}': 'connector_rule_deletes',
 };
 const ENDPOINT_OF: Record<string, string> = Object.fromEntries(Object.entries(KIND_OF).map(([e, k]) => [k, e]));
+/** SailPoint counts a call the same under its older addresses (/beta, /v3, /v2025), so the app does too. */
+export function sameCall(ep: string): string {
+  const m = ep.match(/^(\w+) \/(?:beta|v3|v20\d\d)\/([a-z-]+)(\/.*)?$/);
+  const now = m ? `${m[1]} /${m[2]}/v1${m[3] ?? ''}` : ep;
+  return KIND_OF[now] || loadRules(dataDirNow()).limits.published[now] ? now : ep;
+}
 const endpointOfKey = (key: rl.Key): string => (key.startsWith('call:') ? key.slice(5) : ENDPOINT_OF[key]);
 
 const DAY = 24 * 3600_000;
@@ -212,7 +218,7 @@ function install(inst: unknown, client: IscClient): void {
   const tenant = (): string => client.tenantName;
   ax.interceptors.request.use(async (config: any) => {
     const method = String(config.method ?? 'get').toUpperCase();
-    const ep = endpointKey(method, String(config.url ?? '/'));
+    const ep = sameCall(endpointKey(method, String(config.url ?? '/')));
     config.__iscdm = { ep, method };
     // A write that is redirected could land somewhere nobody chose; stop and say so instead.
     if (isWrite(method)) config.maxRedirects = 0;
@@ -298,6 +304,18 @@ export function applyNetwork(n: NetworkSettings = {}): { caApplied: boolean } {
   // Older runtimes: covers calls made without a proxy; with a proxy the launcher sets NODE_EXTRA_CA_CERTS.
   (https.globalAgent.options as { ca?: unknown }).ca = [...tls.rootCertificates, extra];
   return { caApplied: false };
+}
+
+/** SailPoint's published allowances, and how much of each everyone sharing this app has used on a tenant right now. */
+export async function publishedUse(tenant: string): Promise<{ call: string; per: number; minutes: number; keptTo: number; used: number }[]> {
+  const out = [];
+  for (const [call, l] of Object.entries(loadRules(dataDirNow()).limits.published)) {
+    if (sameCall(call) !== call) continue;
+    const key = (KIND_OF[call] ?? `call:${call}`) as rl.Key;
+    const kept = rl.limitOf(tenant, key) ?? l;
+    out.push({ call, per: l.per, minutes: l.minutes, keptTo: kept.per, used: await rl.sentWithin(tenant, key, l.minutes * 60_000) });
+  }
+  return out;
 }
 
 /** Turns the gate on for every client. What it learns is kept in the shared data folder (or in memory without one). */

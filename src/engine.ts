@@ -51,7 +51,7 @@ import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoic
 import { PSEUDO_TYPES } from './coverage';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
 import { AuditEvent, Run, canonicalHash, now } from './run';
-import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, restoreAllowance } from './gate';
+import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, publishedUse, restoreAllowance } from './gate';
 import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
 import { countByType, namesByType } from './visibility';
 import { configureRateLimits } from './ratelimit';
@@ -2180,6 +2180,8 @@ export interface PlatformView {
     limits: { call: string; source: 'published' | 'learned'; published: string | null; keptTo: string; refusalDays: string[]; lasting: boolean; lastSeen: string }[];
     notices: { id: string; kind: string; plain: string; next: string; firstSeen: string; lastSeen: string; count: number }[];
   }[];
+  /** SailPoint's published allowances and what this app has used of them on each connected target. */
+  published: { tenant: string; calls: { call: string; per: number; minutes: number; keptTo: number; used: number }[] }[];
   rulesVersion: string;
   canChange: boolean;
 }
@@ -2213,7 +2215,9 @@ export async function getPlatform(o: EngineOptions, viewer: Viewer | null): Prom
     };
   });
   const r = await checkRole(policy, 'admins', viewer, client(o, 'target'));
-  return { tenants, rulesVersion: loadRules(dataDirOf(o)).version, canChange: r.allowed };
+  const targets = [...new Set(stages(o).map((s) => stageClient(s)?.tenantName).filter((t): t is string => !!t))];
+  const published = await Promise.all(targets.map(async (tenant) => ({ tenant, calls: await publishedUse(tenant) })));
+  return { tenants, published, rulesVersion: loadRules(dataDirOf(o)).version, canChange: r.allowed };
 }
 
 const GATE_KINDS: Record<string, 'confighub_deploys' | 'confighub_uploads' | 'connector_rule_deletes'> = {

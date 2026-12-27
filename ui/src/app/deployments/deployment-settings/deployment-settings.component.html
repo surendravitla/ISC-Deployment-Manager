@@ -810,6 +810,16 @@
           <p class="quiet">What the app has learned from SailPoint's answers on each tenant: features switched off, allowances it slowed down to, and other notices.
             Everyone sharing the deployments folder sees the same. @if (platform(); as pv) { Rules version {{ pv.rulesVersion }}. }</p>
           @if (platformNote(); as n) { <p [class.error]="!n.ok" [class.quiet]="n.ok" role="status">{{ n.text }}</p> }
+          @for (p of platform()?.published ?? []; track p.tenant) {
+            <h3>SailPoint's limits on {{ p.tenant }}</h3>
+            <p class="quiet">The app counts its own calls and waits before a limit is reached; the work then goes on by itself. Every other call: 100 in 10 seconds for each client.</p>
+            <div class="table-wrap"><table class="table w600">
+              <thead><tr><th scope="col">Call</th><th scope="col">Limit</th><th scope="col">Used now</th></tr></thead>
+              <tbody>@for (c of p.calls; track c.call) {
+                <tr><td>{{ limitName(c.call) }}<span class="sub mono">{{ c.call }}</span></td><td>{{ c.per }} in {{ c.minutes }} minutes@if (c.keptTo !== c.per) { <span class="sub">Kept to {{ c.keptTo }}</span> }</td><td>{{ c.used }}</td></tr>
+              }</tbody>
+            </table></div>
+          }
           @if (platform(); as pv) {
             @if (!pv.tenants.length) {
               <div class="noted"><app-icon name="check-circle" /><span>Nothing noted yet.</span></div>

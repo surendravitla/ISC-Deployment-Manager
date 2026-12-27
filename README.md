@@ -102,7 +102,7 @@ The rest of this page is the full reference.
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
 | Test cases | `docs/TEST-CASES.md` | Every page, tab, option and feature, and how it is tested |
-| Tests | `test/` | 351 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 364 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -407,14 +407,28 @@ the app tells the deployer to prepare the draft in Configuration Hub, then conti
 
 SailPoint limits how often some ISC write calls may be made. The limits are **per tenant**: everyone and
 everything writing to the same tenant shares one allowance, whatever account or API client they use. That
-includes people deploying in Configuration Hub's own screens, other tools and other teams. Three of these calls
-are used here:
+includes people deploying in Configuration Hub's own screens, other tools and other teams. These are the limits SailPoint
+published on December 15, 2026. They are in `rules/platform-rules.json`, so a change needs no new version, and Settings,
+SailPoint platform shows each with what is used of it now.
 
-| Call | ISC allows (per tenant) | Used by this app |
+| Call | SailPoint allows (per tenant) | Used by this app |
 |---|---|---|
 | Configuration Hub deploy (`POST /configuration-hub/v1/deploys`) | 5 per 10 minutes | Deploys and rollbacks with `"deploy_via": "confighub"` (one each; 2 when a failed verification rolls back by itself) |
 | Configuration Hub upload (`POST /configuration-hub/v1/backups/uploads`) | 10 per 20 minutes | The same deploys and rollbacks (one each), and the record of each deploy when "Record in Configuration Hub" is on |
+| Create a connector rule (`POST /connector-rules/v1`) | 10 per 20 minutes | New rules from Git, one each |
+| Change a connector rule (`PUT /connector-rules/v1/{id}`) | 15 per 10 minutes | Changed rules from Git, one each |
 | Delete a connector rule (`DELETE /connector-rules/v1/{id}`) | 10 per 20 minutes | Rollback, when deleting connector rules the deployment added |
+| Import connector rules (`POST /connector-rules/v1/import`) | 5 per 20 minutes | An import from the sandbox that has rules in it, one each |
+| Upload a connector file (`POST /sources/v1/{id}/upload-connector-file`) | 20 per 10 minutes | Each new or changed file |
+| Upload a custom connector (`POST /platform-connectors/v1/{id}/versions`) | 5 per 20 minutes | Each connector |
+| Create or change a transform (`POST`, `PUT /transforms/v1`) | 5 per 5 minutes each | Not used: transforms go in one import |
+| Connector customizer and UI plugin uploads | 5 per 20 minutes each | Not used |
+| Every other call | 100 per 10 seconds for each client and API version | Kept to 80 |
+
+A plan that needs more of these calls than fit says so, with the waiting it means. The deploy writes what fits, waits and
+goes on by itself. SailPoint has also paused creating and changing workflows that have an HTTP action. Existing ones keep
+running. The plan says which workflows have one; if the tenant refuses it, that workflow is held back before anything of it
+is switched off, and the rest deploys.
 
 The default route (`"deploy_via": "auto"`) and `"spconfig"` make **no** Configuration Hub deploys; with
 "Record in Configuration Hub" on, each deploy uses one upload. A deployment with the Configuration Hub route
@@ -1219,7 +1233,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (351 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (364 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

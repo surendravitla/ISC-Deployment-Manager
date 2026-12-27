@@ -703,7 +703,13 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
       }
       jobs += 1;
       say(`Importing ${half.length === 1 ? keyOf(half[0]) : `${half.length} objects`} again to find what SailPoint refuses (try ${jobs})`);
-      const res = await importConfig(target, { ...bundle, objects: half }, { name: `${name}-part-${jobs}` });
+      let res: ImportOutcome;
+      try { res = await importConfig(target, { ...bundle, objects: half }, { name: `${name}-part-${jobs}` }); } catch (e) {
+        if (!rl.isRateLimitWait(e)) throw e;
+        // SailPoint's allowance is used up while looking for the refused object: the rest waits instead of stopping the deploy.
+        for (const it of half) held.push({ key: keyOf(it), reason: `Not imported yet: ${e.message} Deploy the held-back objects after that.`, via: 'import' });
+        continue;
+      }
       if (res.backupJobId) backupJobIds.push(res.backupJobId);
       if (res.status === 'COMPLETE' && !res.errors.length) imported.push(...half.map(keyOf));
       else if (half.length === 1) held.push({ key: keyOf(half[0]), reason: reasonOf(res), via: 'import' });
