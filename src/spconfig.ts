@@ -216,6 +216,8 @@ export function normalize(doc: ExportDoc): Normalized {
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
     if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;
+    // No description, or an empty one: the same.
+    if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.
     if (item.self?.type === 'TRANSFORM') delete o.internal;
     // An identity attribute read from no source: SailPoint gives nothing, an empty list says the same.

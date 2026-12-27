@@ -108,6 +108,8 @@ export class FakeTenant {
   hung = 0;
   /** The status a failed write answers with (500: SailPoint unavailable; 400: the object was refused). */
   failStatus = 500;
+  /** An update that empties a field is answered with 200 and ignored: only for null, or for an empty text too. */
+  keepsFilled: false | 'null' | 'always' = false;
   /**
    * Rate limits to answer with 429, keyed by "METHOD /path" ("DELETE /connector-rules/v1/*" matches any id).
    * retryAfter is the Retry-After header's value (null: no header). times: how many calls to refuse (default: all).
@@ -509,6 +511,10 @@ export class FakeTenant {
         if (hang === 'landed') { this.hung++; return; }
         return this.send(res, 201, obj);
       }
+      if (m === 'GET' && id) {
+        const one = Object.entries(this.objects).find(([k, x]) => k.startsWith(`${type}::`) && x.self!.id === id)?.[1];
+        return one ? this.send(res, 200, one.object) : this.send(res, 404, { error: 'not found' });
+      }
       if ((m === 'PATCH' || m === 'PUT') && id) {
         const key = Object.keys(this.objects).find((k) => k.startsWith(`${type}::`) && this.objects[k].self!.id === id);
         if (!key) return this.send(res, 404, { error: 'not found' });
@@ -520,6 +526,8 @@ export class FakeTenant {
             if (op.op !== 'replace' && op.op !== 'add') return this.send(res, 400, { error: `unsupported op ${op.op}` });
             const f = String(op.path).replace(/^\//, '');
             if (f.includes('/')) return this.send(res, 400, { error: 'nested paths not supported' });
+            // SailPoint answers 200 to a field set to null and leaves some fields as they were.
+            if (this.keepsFilled && (op.value === null || (this.keepsFilled === 'always' && op.value === ''))) continue;
             it.object![f] = op.value;
           }
         } else {

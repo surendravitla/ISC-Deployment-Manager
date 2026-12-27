@@ -48,6 +48,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   trigger has credentials in that tenant. It is now created switched off, the plan says what to do, and the rest goes on.
 - **Fixed: the full configuration check** called the first object of its kind in a tenant missing, and a workflow left
   off on purpose a difference.
+- **Fixed: a rollback said a field was put back when it was not.** SailPoint can answer that an empty field was saved and
+  keep the old text. The app now reads such a field back and empties it in another way; after every rollback it compares
+  what it changed with how it was before and names what still differs. A deployment that empties a field is checked too.
 - **Fixed: every save in Settings was also noted in the settings history as a change made outside the app** and as
   accepted. Lines of that kind written by 1.2.0 release candidates at the moment of a save can be ignored.
 - **Fixed: after a rollback of an identity profile or source,** its states, change detection and classification were

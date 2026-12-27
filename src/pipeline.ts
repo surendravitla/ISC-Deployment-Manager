@@ -1543,7 +1543,13 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
   const after = ids.length ? await snapshotIdentities(target, ids) : {};
   run.save('canaries-after.json', after);
   const cls = classify(before, after, p.impact.expected ?? {});
-  const cfg = checks.config_check_after_deploy ? await configCheck(run, target, policy) : undefined;
+  let cfg = checks.config_check_after_deploy ? await configCheck(run, target, policy) : undefined;
+  // A field this deployment empties and SailPoint kept filled is a difference, also without the full check.
+  for (const c of run.load<DeployRecord | null>('deploy.json', null)?.objects ?? []) {
+    if (!c.notCleared?.length) continue;
+    cfg = cfg ?? { mismatched: {}, missing: [], otherChanges: [] };
+    cfg.mismatched[c.key] = [...new Set([...(cfg.mismatched[c.key] ?? []), ...c.notCleared])];
+  }
   const cfgOk = !cfg || (cfg.missing.length === 0 && Object.keys(cfg.mismatched).length === 0);
   const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk;
   const out: VerifyResult = {
@@ -1613,7 +1619,7 @@ export interface RollbackRecord {
   deleteFailed: CleanupResult['failed'];
   manualCleanup: string[];
   /** What could not be put back as it was, and why (a replaced connector file). */
-  notPutBack?: { key: string; reason: string }[];
+  notPutBack?: { key: string; reason: string; fields?: string[] }[];
   /** Connector rules this deployment added or changed that never were live: SailPoint still holds the requests, which only an admin there can reject. */
   requestsWaiting?: string[];
   /** Connector rules whose earlier version SailPoint holds for an approval: until then the deployed one stays live. */
@@ -1790,12 +1796,13 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const filesOff = o.deleteAdded ? await takeFilesOff(run, target, sentFiles.filter((f) => !f.replaced)) : { deleted: [], failed: [] };
   cleanup.deleted.push(...filesOff.deleted);
   cleanup.failed.push(...filesOff.failed);
-  const notPutBack = sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'This deployment replaced a file of the same name and SailPoint keeps no earlier copy. Upload the earlier one again on the source.' }));
+  const notPutBack: NonNullable<RollbackRecord['notPutBack']> = sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'This deployment replaced a file of the same name and SailPoint keeps no earlier copy. Upload the earlier one again on the source.' }));
   notPutBack.push(...cannotPutBack(run, p));
+  notPutBack.push(...await stillDifferent(run, target, actor, all.objects.filter((x) => keyOf(x) in p.modifies && !restoreWaiting.includes(keyOf(x)) && !notPutBack.some((n) => n.key === keyOf(x)))));
   const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,
-    restored: all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k)).sort(),
+    restored: all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k) && !notPutBack.some((n) => n.key === k && n.fields)).sort(),
     deploy: result,
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,
@@ -1868,6 +1875,29 @@ export function connectorFilesSent(run: Run): { key: string; source: string; nam
     if (!src) return [];
     const had = String((src.object as any)?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim());
     return [{ key: keyOf(x), source: a.source, name: a.name, replaced: had.includes(a.name) }];
+  });
+}
+
+/** Reads what a rollback put back and names what still isn't as it was: SailPoint can accept an update and keep a value. */
+async function stillDifferent(run: Run, target: IscClient, actor: string, objects: SpItem[]): Promise<{ key: string; reason: string; fields?: string[] }[]> {
+  if (!objects.length) return [];
+  let now: ExportDoc;
+  try {
+    now = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...objects.map((x) => keyOf(x).split('::')[0])])].filter((t) => !PSEUDO_TYPES.has(t)).sort(), `iscdm rollback check ${run.id}`);
+  } catch (e) {
+    run.audit('rollback-not-read-back', actor, { reason: (e as Error).message });
+    return [];
+  }
+  const keys = new Set(objects.map(keyOf));
+  // An empty text is as good as none, and SailPoint keeps an emptied correlation as one without rules.
+  const read = (d: ExportDoc) => Object.fromEntries(Object.entries(normalize(d)).map(([k, v]) => [k, Object.fromEntries(Object.entries(v as Record<string, any>).map(([f, x]) =>
+    [f, x === '' || (f === 'correlationConfigDetails' && x && !x.attributeAssignments?.length) ? null : x]))]));
+  const was = read({ objects } as ExportDoc);
+  const is = read({ ...now, objects: now.objects.filter((x) => keys.has(keyOf(x))) });
+  return Object.entries(compare(was, withoutAddedLater(was, is)).changed).flatMap(([key, ch]) => {
+    // Files of a source have lines of their own.
+    const fields = [...new Set(ch.map((c) => c.path).filter((f) => !/connector_files/.test(f)))];
+    return fields.length ? [{ key, fields, reason: `It still differs from before the deployment in ${fields.slice(0, 5).join(', ')}${fields.length > 5 ? ` and ${fields.length - 5} more` : ''}. SailPoint kept the value: set it there by hand.` }] : [];
   });
 }
 

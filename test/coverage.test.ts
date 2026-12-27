@@ -312,6 +312,33 @@ test('a new workflow whose later step fails is deleted again with its launcher',
   assert.match(audit, /deleted again, so nothing of it is left/);
 });
 
+test('a field SailPoint keeps though it is emptied: emptied in another way, else the rollback and the deploy say so', async () => {
+  const { sbx, prd } = env;
+  const role = (description: string | null, id: string) => item('ROLE', 'Acme Reader', { name: 'Acme Reader', description, accessProfiles: [] }, id);
+  const pol = { checks: { verify_wait_seconds: 0, config_check_after_deploy: false } };
+  const go = async (t: string) => { assert.equal(await plan(t, ['ROLE::Acme Reader'], pol), 0); assert.equal(await approve(t), 0); assert.equal(await apply(t), 0, readFileSync(`runs/${t}/audit.jsonl`, 'utf8').slice(-600)); };
+  const back = (t: string) => cli('rollback', '--run', `runs/${t}`, '--actor', 'test-deployer', '--reason', 'test');
+  sbx.add(role('new text', 'S-R')); prd.add(role(null, 'P-R'));
+  await go('CHG66');
+  prd.keepsFilled = 'null';
+  assert.equal(await back('CHG66'), 0);
+  assert.ok(!prd.objects['ROLE::Acme Reader'].object!.description, 'emptied with an empty text');
+
+  prd.keepsFilled = false;
+  await go('CHG67');
+  prd.keepsFilled = 'always';
+  await back('CHG67');
+  const r = json('runs/CHG67/rollback.json');
+  assert.deepEqual([r.restored, r.notPutBack.map((n: any) => [n.key, n.fields])], [[], [['ROLE::Acme Reader', ['description']]]]);
+
+  // The other way round: a deployment that empties the field and can't is not verified.
+  sbx.add(role(null, 'S-R'));
+  await go('CHG68');
+  await cli('verify', '--run', 'runs/CHG68', '--actor', 'test-deployer');
+  const v = json('runs/CHG68/verify.json');
+  assert.deepEqual([v.passed, v.configCheck.mismatched], [false, { 'ROLE::Acme Reader': ['description'] }]);
+});
+
 test('a new workflow started from outside is created switched off, and says what a person does next', async () => {
   const { sbx, prd } = env;
   const ext = (extra: object, id: string) => item('WORKFLOW', 'Acme Inbound', { name: 'Acme Inbound', enabled: true, trigger: { type: 'EXTERNAL', attributes: { id: 'idn:external-http' } }, definition: { start: 'End', steps: { End: { type: 'success' } } }, ...extra }, id);

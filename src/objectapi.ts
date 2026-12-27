@@ -69,6 +69,8 @@ export interface ObjectChange {
   id: string;
   /** Fields written on update. */
   fields?: string[];
+  /** Fields that should be empty and that SailPoint kept filled, though it accepted the update. */
+  notCleared?: string[];
 }
 
 const LIVE = new Set(['IDENTITY', 'ENTITLEMENT', 'CLUSTER']);
@@ -314,13 +316,13 @@ async function createOne(client: IscClient, type: string, body: any): Promise<st
   return id;
 }
 
-async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<string[]> {
+async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<{ fields: string[]; notCleared: string[] }> {
   const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
   if (fixed.length) throw new IscError(`${type} "${body.name}": ${fixed.join(', ')} can't be changed on an existing object. Change it in the target by hand, or delete and deploy it again.`);
   const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !same(body[f], current?.[f]));
-  if (!fields.length) return [];
-  const ops = fields.map((f) => ({ op: 'replace', path: `/${f}`, value: body[f] }));
+  if (!fields.length) return { fields: [], notCleared: [] };
   const what = `Update ${type} ${body.name}`;
+  const write = async (ops: { op: string; path: string; value?: unknown }[]): Promise<void> => {
   switch (type) {
     case 'GOVERNANCE_GROUP': await client.call(what, () => client.api(GovernanceGroupsApi).patchWorkgroupV1({ id, jsonPatchOperation: ops as any })); break;
     case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).patchAccessProfileV1({ id, jsonPatchOperation: ops as any })); break;
@@ -331,7 +333,37 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
     case 'LIFECYCLE_STATE': await client.call(what, () => client.api(LifecycleStatesApi).updateLifecycleStatesV1({ identityProfileId: body.__profileId, lifecycleStateId: id, jsonPatchOperation: ops as any } as any)); break;
     default: throw new IscError(`No update API for ${type}`);
   }
-  return fields;
+  };
+  await write(fields.map((f) => ({ op: 'replace', path: `/${f}`, value: body[f] })));
+  // SailPoint accepts an update that empties a field and can leave the field as it was: read back, and asked in another way.
+  let left = fields.filter((f) => body[f] === null);
+  const filled = async (): Promise<string[]> => {
+    const now = await readOne(client, type, id, body).catch(() => null);
+    return now ? left.filter((f) => now[f] !== null && now[f] !== undefined && now[f] !== '') : [];
+  };
+  if (left.length) left = await filled();
+  for (const how of ['remove', 'blank']) {
+    if (!left.length || type === 'WORKFLOW' || type === 'SOD_POLICY') break;
+    for (const f of left) {
+      if (how === 'blank' && typeof current?.[f] !== 'string') continue;
+      await write([how === 'remove' ? { op: 'remove', path: `/${f}` } : { op: 'replace', path: `/${f}`, value: '' }]).catch(() => undefined);
+    }
+    left = await filled();
+  }
+  return { fields, notCleared: left };
+}
+
+/** One object as the target has it now; null for a type with no call of its own here. */
+async function readOne(client: IscClient, type: string, id: string, body: any): Promise<any> {
+  const what = `Read back ${type} ${body.name}`;
+  switch (type) {
+    case 'GOVERNANCE_GROUP': return client.call(what, () => client.api(GovernanceGroupsApi).getWorkgroupV1({ id }));
+    case 'ACCESS_PROFILE': return client.call(what, () => client.api(AccessProfilesApi).getAccessProfileV1({ id }));
+    case 'ROLE': return client.call(what, () => client.api(RolesApi).getRoleV1({ id }));
+    case 'FORM_DEFINITION': return client.call(what, () => client.api(CustomFormsApi).getFormDefinitionByKeyV1({ formDefinitionID: id }));
+    case 'LIFECYCLE_STATE': return client.call(what, () => client.api(LifecycleStatesApi).getLifecycleStateV1({ identityProfileId: body.__profileId, lifecycleStateId: id }));
+    default: return null;
+  }
 }
 
 const orderOf = (k: string) => {
@@ -454,8 +486,8 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         const id = String(cur.self?.id ?? cur.object?.id);
         say(`Updating ${key}`);
         o.onWriting?.(key, 'updated');
-        const fields = await updateOne(client, type, id, body, cur.object ?? {});
-        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields });
+        const { fields, notCleared } = await updateOne(client, type, id, body, cur.object ?? {});
+        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields, ...(notCleared.length ? { notCleared } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       } else {
         say(`Creating ${key}`);
