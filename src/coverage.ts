@@ -251,7 +251,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const b = String((it.object as any).source);
       if (!current.has(`branding_config::${b.toLowerCase()}`) && !items.some((o) => keyOf(o).toLowerCase() === `branding_config::${b.toLowerCase()}`)) blockers.push(`${key}: ${i.target.tenantName} has no branding named "${b}", and this deployment doesn't add it.`);
       if (uploadedFiles(i.dataDir, i.target.tenantName, `branding ${b}`)[LOGO] !== String(it.object?.sha256)) {
-        cautions.push({ id: `logo:${key}`, key, text: `${key}: the logo of ${b} in ${i.target.tenantName} is replaced. The old picture isn't kept, so a rollback can't put it back.` });
+        const had = current.get(`branding_config::${b.toLowerCase()}`);
+        if (had) cautions.push({ id: `logo:${key}`, key, text: `${key}: the logo of ${b} in ${i.target.tenantName} is replaced. The old picture isn't kept, so a rollback can't put it back.` });
       }
     }
     if (type === 'CUSTOM_CONNECTOR') {
@@ -394,7 +395,13 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const cur: any = current.get(key.toLowerCase())?.object ?? {};
     const never = neverCopy(key, x.never_copy, i.dataDir);
     const written: any = withTargetsOwn(it.object ?? {}, cur, never);
+    // A new branding has nothing of the target's own to keep: its texts are sent as they are.
+    const fresh = it.self?.type === 'BRANDING_CONFIG' && !current.has(key.toLowerCase());
     for (const [f, v] of Object.entries(it.object ?? {})) {
+      if (fresh) {
+        if (typeof v === 'string' && v !== '' && !/logo|url/i.test(f) && !['id', 'name'].includes(f)) cov.settings.push({ key, field: f, before: undefined, after: v, neverCopied: false });
+        continue;
+      }
       if (['id', 'name', 'created', 'modified', 'modifiedBy'].includes(f)) continue;
       if (JSON.stringify(v) === JSON.stringify(cur[f])) continue;
       cov.settings.push({ key, field: f, before: cur[f], after: written[f], neverCopied: JSON.stringify(canon(written[f])) === JSON.stringify(canon(cur[f])) });
