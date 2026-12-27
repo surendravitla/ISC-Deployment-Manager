@@ -17,7 +17,7 @@ import { HOST, OWNER, acquire, lockHeld, processAlive, writeAtomic } from './sha
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
 const STOPPED_AFTER_MS = HEARTBEAT_MS * 6;
 
-export type JobKind = 'find-values' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check';
+export type JobKind = 'credential-find' | 'credential' | 'find-values' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check';
 export interface JobRecord {
   id: string;
   kind: JobKind;

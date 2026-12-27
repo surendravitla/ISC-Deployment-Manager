@@ -34,6 +34,7 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.', tried: false },
   { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.', tried: false },
   { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.', tried: false },
+  { id: 'credential_replace', label: 'Replace a credential', detail: 'Finds every workflow, source and parameter of a tenant that uses one token or password, and replaces it everywhere after an approval. Workflow steps are moved to Parameter Storage.', tried: false },
   { id: 'owner_choice', label: 'Choose owners in the target', detail: "When the owner of an object doesn't exist in the target, choose someone who does. The choice can be remembered.", tried: false },
   { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.', tried: false },
   { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.', tried: false },

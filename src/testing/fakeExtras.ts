@@ -5,6 +5,7 @@
  * is switched on can't be updated; a workflow secret can't be passed through the API; a service desk integration
  * refuses a full update without its password.
  */
+import { createDecipheriv, createECDH, createHash } from 'node:crypto';
 import { SpItem } from '../spconfig';
 
 export const MASK = '********';
@@ -50,14 +51,18 @@ export interface FakeExtraState {
   launchers: any[];
   /** Refuse switching any workflow on (as SailPoint does when a step's form is missing). */
   refuseSwitchOn?: boolean;
-  parameters: { id: string; name: string; type: string }[];
+  parameters: { id: string; name: string; type: string; publicFields?: any; ownerId?: string; /** What was sealed inside, opened as SailPoint's enclave does. */ secret?: any }[];
+  /** The tenant has no Parameter Storage. */
+  noParameters?: boolean;
+  /** The enclave's key for each key a program asked with. */
+  enclave: Map<string, { key: any; theirs: Buffer }>;
   singletons: Record<string, any>;
   nextId: number;
 }
 
 export function newExtraState(): FakeExtraState {
   return {
-    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectors: [], lastContentType: '',
+    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectors: [], lastContentType: '', enclave: new Map(),
     testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), holdRules: false, ruleDrafts: new Map(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
     singletons: {
       'network-config': { range: [], geolocation: [], whitelisted: false },
@@ -263,6 +268,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     return true;
   }
 
+  if (m === 'GET' && path === '/workflows/v1') { const from = Number(url.searchParams.get('offset') ?? 0); send(200, ofType('WORKFLOW').map((i) => ({ id: i.self!.id, name: i.self!.name, ...i.object })).slice(from, from + Number(url.searchParams.get('limit') ?? 250))); return true; }
   // Workflows: one workflow, switching on and off, and updates refused while on.
   if ((mm = path.match(/^\/workflows\/v1\/([^/]+)$/)) && ['GET', 'PUT', 'PATCH'].includes(m)) {
     const it = byId('WORKFLOW', mm[1]);
@@ -271,6 +277,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (f.failWrites.has(it.self!.name!)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
     const b = body();
     if (m === 'PATCH') {
+      if (it.object?.enabled && Array.isArray(b) && b.some((op: any) => String(op.path).startsWith('/definition'))) { send(400, { messages: [{ text: 'failed to update workflow because it is enabled: not allowed' }] }); return true; }
       // Like SailPoint: a workflow is only switched on when every form its steps show exists.
       const on = Array.isArray(b) && b.some((op: any) => op.path === '/enabled' && op.value === true);
       const formIds = new Set(ofType('FORM_DEFINITION').map((fd) => String(fd.self!.id)));
@@ -319,7 +326,49 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   }
 
   // Workflow parameters (secret values are never returned) and launchers.
-  if (m === 'GET' && path === '/parameter-storage/v1/parameters') { send(200, x.parameters.map((p) => ({ ...p, hasReferences: false }))); return true; }
+  if (path.startsWith('/parameter-storage/v1/')) {
+    if (x.noParameters) { send(404, { messages: [{ text: 'not found' }] }); return true; }
+    const shown = (p: any) => { const { secret: _s, ...rest } = p; return { ...rest, hasReferences: false }; };
+    const refuse = (text: string) => { send(400, { detailCode: 'Bad Request', messages: [{ text }] }); return null; };
+    if (m === 'GET' && path === '/parameter-storage/v1/attestation') {
+      const k = String(url.searchParams.get('key') ?? '');
+      if (k.length !== 132) { refuse('invalid recipientKey format'); return true; }
+      const e = createECDH('secp384r1'); e.generateKeys();
+      const ikid = `${id()}/+=`;
+      x.enclave.set(ikid, { key: e, theirs: Buffer.from(k, 'base64url') });
+      const doc = Buffer.concat([Buffer.from('moduleid public_key'), Buffer.from([0x58, 0x61]), e.getPublicKey(), Buffer.from(`user_data${JSON.stringify({ ikid })}`)]);
+      send(200, { attestationDocument: doc.toString('base64url') });
+      return true;
+    }
+    const open = (jwe: string): any => {
+      const [h, , iv, text, tag] = String(jwe).split('.');
+      const head = JSON.parse(Buffer.from(h, 'base64url').toString());
+      const e = x.enclave.get(head['ingress-key-id']);
+      if (!e || head.alg !== 'dir') return refuse('validation error, failed to decrypt ingress JWE');
+      try {
+        const key = createHash('sha256').update(Buffer.concat([Buffer.from([0, 0, 0, 1]), e.key.computeSecret(e.theirs), Buffer.from('parameter-storage')])).digest();
+        const d = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url')); d.setAAD(Buffer.from(h)); d.setAuthTag(Buffer.from(tag, 'base64url'));
+        return JSON.parse(Buffer.concat([d.update(Buffer.from(text, 'base64url')), d.final()]).toString());
+      } catch { return refuse('aead.Open failed: cipher: message authentication failed'); }
+    };
+    if (m === 'GET' && path === '/parameter-storage/v1/parameters') { send(200, x.parameters.map(shown)); return true; }
+    if (m === 'POST' && path === '/parameter-storage/v1/parameters') {
+      const b = body();
+      if (!b.ownerId || !b.name || !b.type) { refuse('ownerId, name and type are required'); return true; }
+      const secret = b.privateFields ? open(b.privateFields) : undefined;
+      if (secret === null) return true;
+      const p = { id: id(), name: b.name, type: b.type, ownerId: b.ownerId, publicFields: b.publicFields, ...(secret ? { secret } : {}) };
+      x.parameters.push(p); f.writes.push({ op: 'create', key: `PARAMETER::${b.name}`, body: b }); send(201, shown(p)); return true;
+    }
+    if ((mm = path.match(/^\/parameter-storage\/v1\/parameters\/([^/]+)$/)) && m === 'PATCH') {
+      const p = x.parameters.find((q) => q.id === mm![1]);
+      if (!p) { send(404, {}); return true; }
+      const b = body();
+      if (Array.isArray(b)) { refuse('merge patch is not a valid JSON object'); return true; }
+      if (b.privateFields) { const s = open(b.privateFields); if (s === null) return true; p.secret = { ...p.secret, ...s }; }
+      f.writes.push({ op: 'patch', key: `PARAMETER::${p.name}`, body: b }); send(200, shown(p)); return true;
+    }
+  }
   if ((mm = path.match(/^\/launchers\/v1\/([^/]+)$/)) && m === 'DELETE') {
     const n = x.launchers.findIndex((l) => l.id === mm![1]);
     if (n < 0) { send(404, {}); return true; }

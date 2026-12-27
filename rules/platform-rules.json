@@ -549,6 +549,14 @@
       "/parameter-storage/v1/parameters",
       "/v2025/parameter-storage/parameters"
     ],
+    "parameter": [
+      "/parameter-storage/v1/parameters/{id}",
+      "/v2025/parameter-storage/parameters/{id}"
+    ],
+    "parameter_attestation": [
+      "/parameter-storage/v1/attestation",
+      "/v2025/parameter-storage/attestation"
+    ],
     "trigger_subscriptions": [
       "/trigger-subscriptions/v1",
       "/beta/trigger-subscriptions"

@@ -24,7 +24,7 @@ import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
 import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
-import { IscClient } from './client';
+import { IscClient, IscError } from './client';
 import { compareForDeploy } from './drift';
 import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
 import { readLock, removeLock, writeLock } from './settingslock';
@@ -51,6 +51,7 @@ import { listNamed } from './endpoints';
 import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
 import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
+import { Found, Place, PlaceResult, ReplaceState, checkByHand, findPlaces, replaceIn, undoMoves } from './credentials';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
 import { AuditEvent, Run, canonicalHash, now } from './run';
 import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, publishedUse, restoreAllowance } from './gate';
@@ -2545,4 +2546,226 @@ export async function forgetOwner(o: EngineOptions, viewer: Viewer | null, body:
   const log = join(dataDirOf(o), 'owner-choices.log.jsonl');
   appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), by: who.name, forgot: from, tenant }) + '\n');
   return readRemembered(dataDirOf(o));
+}
+
+// ----------------------------------------------------------------------------- replace a credential
+
+export interface CredentialRequest {
+  id: string;
+  ticket: string;
+  title: string;
+  stage: string;
+  tenant: string;
+  /** What was searched for: an address, an account or a name. Never the secret. */
+  query: string;
+  author: string;
+  created: string;
+  places: Place[];
+  approvals: { by: string; at: string; decision: 'approve' | 'reject'; comment: string }[];
+  results: Record<string, PlaceResult & { at: string; by: string }>;
+  state: ReplaceState;
+  events: { at: string; by: string; event: string; text?: string }[];
+  withdrawn?: boolean;
+  undone?: boolean;
+}
+export interface CredentialView extends Omit<CredentialRequest, 'state'> {
+  status: 'Waiting for approval' | 'Approved' | 'Rejected' | 'Withdrawn' | 'Partly replaced' | 'Replaced' | 'Put back';
+  approvalsNeeded: number;
+  canDecide: boolean; cannotDecide: string | null;
+  canReplace: boolean; cannotReplace: string | null;
+  canUndo: boolean;
+  link: string;
+}
+
+const credentialDir = (o: EngineOptions) => join(dataDirOf(o), 'credentials');
+const credentialFile = (o: EngineOptions, id: string) => join(credentialDir(o), `${id}.json`);
+function needCredentials(o: EngineOptions): Policy {
+  const p = policyOf(o);
+  if (!featureOn(p.extras, 'credential_replace')) throw new EngineError(featureOffText('credential_replace'), 409);
+  return p;
+}
+function readCredential(o: EngineOptions, id: string): CredentialRequest {
+  const r = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id) ? readSealed<CredentialRequest | null>(dataDirOf(o), credentialFile(o, id), null) : null;
+  if (!r) throw new EngineError('There is no such request.', 404);
+  return r;
+}
+function writeCredential(o: EngineOptions, r: CredentialRequest): void {
+  mkdirSync(credentialDir(o), { recursive: true });
+  writeSealed(dataDirOf(o), credentialFile(o, r.id), r);
+}
+const stageOf = (o: EngineOptions, name: string): Stage => {
+  const st = name ? stages(o).find((s) => s.name === name) : stages(o)[0];
+  if (!st) throw new EngineError('Choose the tenant.', 400);
+  return st;
+};
+function credentialClient(o: EngineOptions, stage: string): IscClient {
+  const c = stageClient(stageOf(o, stage));
+  if (!c) throw new EngineError('The connection to this tenant isn\'t set up.', 503);
+  return c;
+}
+
+/** Where people sign in to this tenant, from the address of its API. */
+function credentialAddress(o: EngineOptions, stage: string): string {
+  try { return stageClient(stageOf(o, stage))?.tenant.baseUrl.replace('.api.', '.') ?? ''; } catch { return ''; }
+}
+
+async function credentialView(o: EngineOptions, r: CredentialRequest, viewer: Viewer | null): Promise<CredentialView> {
+  const p = policyOf(o);
+  const me = (viewer?.name ?? '').toLowerCase();
+  const yes = new Set(r.approvals.filter((a) => a.decision === 'approve').map((a) => a.by.toLowerCase()));
+  const rejected = r.approvals.some((a) => a.decision === 'reject');
+  const needed = Math.max(0, p.min_approvals - yes.size);
+  const mine = r.places.filter((x) => !x.byHand);
+  const ok = r.places.filter((x) => r.results[x.id]?.ok).length;
+  const status = r.withdrawn ? 'Withdrawn' : rejected ? 'Rejected' : r.undone ? 'Put back' : ok === r.places.length ? 'Replaced' : Object.keys(r.results).length ? 'Partly replaced' : needed ? 'Waiting for approval' : 'Approved';
+  const role = async (which: 'approvers' | 'deployers') => (viewer ? (await checkRole(p, which, viewer, client(o, 'target'))) : { allowed: false, reason: 'Sign in first.' });
+  const a = await role('approvers');
+  const cannotDecide = !['Waiting for approval'].includes(status) ? 'Nothing waits for an approval here.' : p.forbid_self_approval && me === r.author.toLowerCase() ? 'You asked for this, so somebody else has to approve it.'
+    : yes.has(me) ? 'You approved this already.' : a.allowed ? null : a.reason ?? 'You are not an approver.';
+  const d = await role('deployers');
+  const win = windowProblem(p, r.stage, new Date());
+  const cannotReplace = needed || rejected || r.withdrawn ? 'It has to be approved first.' : r.undone ? 'It was put back. Search again to start over.' : p.read_only ? READ_ONLY
+    : p.forbid_approver_as_deployer && yes.has(me) ? 'You approved this, so somebody else has to replace it.' : !mine.length ? 'Every place has to be changed in SailPoint.' : win ? win : d.allowed ? null : d.reason ?? 'You are not a deployer.';
+  const { state, ...rest } = r;
+  return { ...rest, status, approvalsNeeded: needed, canDecide: !cannotDecide, cannotDecide, canReplace: !cannotReplace, cannotReplace,
+    canUndo: !r.undone && !p.read_only && d.allowed && state.undo.length > 0, link: (credentialAddress(o, r.stage) || `https://${r.tenant}.identitynow.com`) };
+}
+
+export async function listCredentials(o: EngineOptions, viewer: Viewer | null): Promise<{ on: boolean; stages: string[]; requests: CredentialView[] }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const on = featureOn(policyOf(o).extras, 'credential_replace');
+  const ids = existsSync(credentialDir(o)) ? readdirSync(credentialDir(o)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
+  const all = await Promise.all(ids.map((id) => credentialView(o, readCredential(o, id), viewer)));
+  return { on, stages: stages(o).map((s) => s.name), requests: all.sort((x, y) => y.created.localeCompare(x.created)) };
+}
+
+export async function getCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<CredentialView> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  return credentialView(o, readCredential(o, id), viewer);
+}
+
+/** Looks for the places. With nothing typed: only the secrets that stand in a workflow as readable text. */
+export async function startFindCredential(o: EngineOptions, viewer: Viewer | null, b: { stage: string; query: string }): Promise<JobRecord> {
+  needCredentials(o);
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const q = b.query.trim().slice(0, 200);
+  if (q && q.length < 4) throw new EngineError('Type at least 4 characters of the address, the account or the name.', 400);
+  const c = credentialClient(o, b.stage);
+  return startJob(dataDirOf(o), 'credential-find', `credential-${Date.now().toString(36)}`, who.name, async (step) => {
+    const found: Found = await findPlaces(c, q, secretNames(dataDirOf(o)), step);
+    return { ...found, tenant: c.tenantName, query: q } as unknown as Record<string, unknown>;
+  });
+}
+
+/** Asks for the approval of the chosen places. They are read again, so nothing the browser sends is taken for what is there. */
+export async function requestCredential(o: EngineOptions, viewer: Viewer | null, b: { stage: string; query: string; ticket: string; title: string; places: string[] }): Promise<CredentialView> {
+  const p = needCredentials(o);
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const ticket = b.ticket.trim();
+  if (!RUN_ID.test(ticket)) throw new EngineError('Give a ticket: letters, digits, dots, dashes and underscores.', 400);
+  if (existsSync(credentialFile(o, ticket))) throw new EngineError(`There is a request ${ticket} already.`, 409);
+  if (!b.title.trim()) throw new EngineError('Say which credential this is.', 400);
+  const st = stageOf(o, b.stage);
+  const c = credentialClient(o, st.name);
+  const found = await findPlaces(c, b.query.trim().slice(0, 200), secretNames(dataDirOf(o)));
+  const want = new Set(b.places);
+  const places = found.places.filter((x) => want.has(x.id));
+  if (!places.length || places.length !== want.size) throw new EngineError('The tenant changed since the search. Search again.', 409);
+  const at = now();
+  const r: CredentialRequest = { id: ticket, ticket, title: b.title.trim().slice(0, 200), stage: st.name, tenant: c.tenantName, query: b.query.trim().slice(0, 200), author: who.name, created: at, places, approvals: [], results: {}, state: { made: {}, undo: [] },
+    events: [{ at, by: who.name, event: 'asked', text: `${places.length} place${places.length === 1 ? '' : 's'}` }] };
+  writeCredential(o, r);
+  tell(p, r, who.name, 'planned', 'Credential to replace, waiting for approval', `${places.length} place${places.length === 1 ? '' : 's'} in ${r.tenant}. The new value is typed after the approval.`);
+  return credentialView(o, r, viewer);
+}
+
+function tell(p: Policy, r: CredentialRequest, actor: string, event: 'planned' | 'approved' | 'rejected' | 'deployed' | 'failed', heading: string, summary: string): void {
+  void notify(p, { event, runId: '', ticket: r.ticket, title: r.title, target: r.tenant, actor, heading, summary, home: true }, null).catch(() => undefined);
+}
+
+async function changeCredential(o: EngineOptions, id: string, change: (r: CredentialRequest) => void | Promise<void>): Promise<CredentialRequest> {
+  return withLock(dataDirOf(o), `credential-${id}`, `Request ${id}`, async () => { const r = readCredential(o, id); await change(r); writeCredential(o, r); return r; });
+}
+
+export async function decideCredential(o: EngineOptions, viewer: Viewer | null, id: string, decision: string, comment: string): Promise<CredentialView> {
+  needCredentials(o);
+  if (decision !== 'approve' && decision !== 'reject') throw new EngineError('decision must be approve or reject', 400);
+  if (decision === 'reject' && !comment.trim()) throw new EngineError('Say why you are rejecting it.', 400);
+  const r = await changeCredential(o, id, async (x) => {
+    const v = await credentialView(o, x, viewer);
+    if (!v.canDecide) throw new EngineError(v.cannotDecide ?? 'Not allowed.', 409);
+    x.approvals.push({ by: viewer!.name, at: now(), decision, comment: comment.slice(0, 1000) });
+    x.events.push({ at: now(), by: viewer!.name, event: decision === 'approve' ? 'approved' : 'rejected', ...(comment.trim() ? { text: comment.slice(0, 1000) } : {}) });
+  });
+  tell(policyOf(o), r, viewer!.name, decision === 'approve' ? 'approved' : 'rejected', decision === 'approve' ? 'Replacing a credential was approved' : 'Replacing a credential was rejected', comment.trim() || `${r.places.length} places in ${r.tenant}.`);
+  return credentialView(o, r, viewer);
+}
+
+export async function withdrawCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<CredentialView> {
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const r = await changeCredential(o, id, (x) => {
+    if (Object.keys(x.results).length) throw new EngineError('Something was replaced already, so it can\'t be withdrawn.', 409);
+    x.withdrawn = true; x.events.push({ at: now(), by: who.name, event: 'withdrawn' });
+  });
+  return credentialView(o, r, viewer);
+}
+
+/** The new value is held by this run only: it is in no file, log or record. */
+export async function startReplaceCredential(o: EngineOptions, viewer: Viewer | null, id: string, b: { value: string; only: string[] }): Promise<JobRecord> {
+  needCredentials(o);
+  const r0 = readCredential(o, id);
+  const v = await credentialView(o, r0, viewer);
+  if (!v.canReplace) throw new EngineError(v.cannotReplace ?? 'Not allowed.', 409);
+  if (!b.value.trim()) throw new EngineError('Type the new one.', 400);
+  const c = credentialClient(o, r0.stage);
+  if (c.tenantName !== r0.tenant) throw new EngineError(`This was approved for ${r0.tenant}, and the connection is to ${c.tenantName} now. Search and ask again.`, 409);
+  const places = r0.places.filter((x) => !x.byHand && !r0.results[x.id]?.ok && (!b.only.length || b.only.includes(x.id)));
+  if (!places.length) throw new EngineError('Nothing is left to replace.', 409);
+  const who = viewer!;
+  return startJob(dataDirOf(o), 'credential', `credential-${id}`, who.name, async (step) => {
+    // A parameter needs an owner of its own tenant: the person this tenant's connection belongs to.
+    const owner = (await signedInPerson(c))?.id || who.identityId || '';
+    if (!owner && places.some((x) => x.how === 'step')) throw new IscError(`The app could not find out who its connection to ${c.tenantName} belongs to, and a parameter needs an owner there.`);
+    const r = readCredential(o, id);
+    const results = await replaceIn(c, places, b.value, { owner, label: r.title, state: r.state, save: () => writeCredential(o, r), step });
+    const at = now();
+    for (const x of results) r.results[x.id] = { ...x, text: x.text.split(b.value).join('***'), at, by: who.name };
+    const done = results.filter((x) => x.ok).length;
+    r.events.push({ at, by: who.name, event: 'replaced', text: `${done} of ${results.length}` });
+    writeCredential(o, r);
+    tell(policyOf(o), r, who.name, done === results.length ? 'deployed' : 'failed', done === results.length ? 'Credential replaced' : 'Credential not replaced everywhere', `${done} of ${results.length} places in ${r.tenant}.`);
+    return { done, failed: results.length - done };
+  }, undefined, c.tenantName);
+}
+
+export async function startCheckCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<JobRecord> {
+  needCredentials(o);
+  const who = await mustHaveRole(o, 'authors', viewer);
+  const c = credentialClient(o, readCredential(o, id).stage);
+  return startJob(dataDirOf(o), 'credential', `credential-${id}`, who.name, async (step) => {
+    step('Looking at the workflows that are changed by hand');
+    const r = readCredential(o, id);
+    const results = await checkByHand(c, r.places);
+    for (const x of results) r.results[x.id] = { ...x, at: now(), by: who.name };
+    r.events.push({ at: now(), by: who.name, event: 'checked', text: `${results.filter((x) => x.ok).length} of ${results.length} changed by hand` });
+    writeCredential(o, r);
+    return { done: results.filter((x) => x.ok).length, left: results.filter((x) => !x.ok).length };
+  });
+}
+
+export async function startUndoCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<JobRecord> {
+  needCredentials(o);
+  const r0 = readCredential(o, id);
+  if (!(await credentialView(o, r0, viewer)).canUndo) throw new EngineError('There is nothing to put back.', 409);
+  const c = credentialClient(o, r0.stage);
+  const who = viewer!;
+  return startJob(dataDirOf(o), 'credential', `credential-${id}`, who.name, async (step) => {
+    const r = readCredential(o, id);
+    const results = await undoMoves(c, r.state, step);
+    for (const x of results) r.results[x.id] = { ...x, ok: false, text: x.ok ? `${x.text} It uses the old secret again.` : x.text, at: now(), by: who.name };
+    r.undone = results.every((x) => x.ok);
+    r.events.push({ at: now(), by: who.name, event: 'put back', text: `${results.filter((x) => x.ok).length} of ${results.length}` });
+    writeCredential(o, r);
+    return { done: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length };
+  }, undefined, c.tenantName);
 }
