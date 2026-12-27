@@ -111,8 +111,9 @@ plan:
   environment: { name: deployment-approval, action: prepare }
   script:
     - |
-      for before in "approved-${OF:-}2" "approved-${OF:-}1"; do [ ! -d "$before" ] || { rm -rf runs && mv "$before" runs; break; }; done
+      # Files a runner kept from another pipeline are never taken for this one's.
       [ -z "${OF:-}" ] || TICKET="$TICKET-$NEXT_STAGE"
+      for before in "approved-${OF:-}2" "approved-${OF:-}1"; do [ ! -d "$before/$TICKET" ] || { rm -rf runs && mv "$before" runs; break; }; done
       REPOSITORY="$CI_PROJECT_URL" APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
       rm -rf "approved-${OF:-}$NUMBER" && mv runs "approved-${OF:-}$NUMBER"
 
@@ -205,7 +206,7 @@ deploy:
   environment: { name: production }
   script:
     - |
-      for last in approved-3 approved-2 approved-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
+      for last in approved-3 approved-2 approved-1; do [ ! -d "$last/$TICKET" ] || { rm -rf runs && mv "$last" runs; break; }; done
       REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
   artifacts:
     when: always
@@ -330,7 +331,7 @@ deploy-next:
   environment: { name: production }
   script:
     - |
-      for last in approved-next-3 approved-next-2 approved-next-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
+      for last in approved-next-3 approved-next-2 approved-next-1; do [ ! -d "$last/$TICKET-$NEXT_STAGE" ] || { rm -rf runs && mv "$last" runs; break; }; done
       TICKET="$TICKET-$NEXT_STAGE" REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
   artifacts:
     when: always
