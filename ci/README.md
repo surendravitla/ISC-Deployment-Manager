@@ -55,6 +55,45 @@ The app never starts, stops or rolls back a pipeline, and holds no access to one
 rollback stay with the pipeline; what is sent has anything that looks like a credential taken out. Whoever can change the
 pipeline's own file can change how it approves, so keep that right to few people.
 
+**A change from start to finish, for example with Bitbucket and Jenkins.** The tool that keeps the files needs nothing from
+us: any Git server your pipeline tool can read will do.
+
+1. Somebody opens a pull request. The pipeline plans it against the target and writes nothing. The plan is in its log (on
+   GitHub also on the pull request itself).
+2. It is reviewed and merged as always. Everything that came to the main branch since the last run is one change, also when
+   several commits were merged without a merge commit.
+3. The pipeline plans again, against the target as it is now.
+4. Somebody who wrote no part of it approves the plan: in the pipeline tool, or in the app.
+5. It is deployed, verified, and its evidence is kept with the run. If the same objects were changed in the target in the
+   meantime, nothing is written: run it again to plan again.
+6. A rollback is started with the number of the deployment.
+
+**Test, then production.** Name the tenants, in order, under `stages` in `policy.json`:
+
+```json
+"stages": [ { "name": "test", "target_prefix": "ISC_DST" },
+            { "name": "production", "target_prefix": "ISC_PRD", "requires_previous": true } ]
+```
+
+Then set `NEXT_STAGE` to `production` (GitLab, GitHub), `NEXT_STAGES` (Jenkins, several separated by commas) or the second line of
+`path` (Azure DevOps), and add `ISC_PRD_TENANT`, `ISC_PRD_CLIENT_ID` and `ISC_PRD_CLIENT_SECRET`. The same change is planned for
+production only after it was deployed and verified in the first tenant. It gets production's own values
+(`production.target.properties`), a plan and an approval of its own, and can be rolled back on its own.
+Where several properties files could be meant, `ISCDM_PROPERTIES` names the first tenant's file and
+`ISCDM_PROPERTIES_PRODUCTION` that of the stage "production".
+
+**In a closed network.** The runner needs to reach the API addresses of your tenants, the repository in `APP_REPOSITORY` and
+the npm registry. Copy our repository to your own Git server and point `APP_REPOSITORY` at the copy; point npm at your own
+registry with an `.npmrc` on the runner. For a proxy, set `"network": { "proxy": "http://proxy.example:8080" }` in `policy.json`.
+
+**How long the records are kept.** The files include GitHub 90 days, GitLab a year; Jenkins and Azure DevOps follow the
+project's own settings. A rollback needs the files of its deployment. For audits keep them longer: set `evidence` in
+`policy.json` to copy them to Amazon S3 or Azure Blob Storage, or send them to the app.
+
+**What this doesn't do.** Deleting a file doesn't delete the object. There is no ready file for Bitbucket Pipelines: use
+`ci/steps.sh` there, or Jenkins. On GitLab, Azure DevOps and Jenkins the plan of a pull request is in the job's log, not a
+comment on the request.
+
 **One key for every job.** The run files are sealed. Where the plan and the deploy run on different machines, give every
 job the same `ISCDM_SECRETS_KEY` (`openssl rand -base64 32`, kept in the tool's secret store), or the deploy stops before
 writing anything because it can't open the plan. The GitHub workflows in `ci/github/` work it out themselves.
