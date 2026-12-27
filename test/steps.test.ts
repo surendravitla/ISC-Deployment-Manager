@@ -1,7 +1,7 @@
 /** ci/steps.sh: the steps every pipeline tool runs, against two simulated tenants. */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Env, setup } from './helpers';
@@ -68,4 +68,35 @@ test('objects of the sandbox; a missing setting and a ticket that is a path are 
   assert.match((await step('plan', { SELECTION: 'select.txt', ISCDM_SECRETS_KEY: '' })).out, /ISCDM_SECRETS_KEY is not set/);
   assert.equal((await step('plan', { TICKET: '../x', SELECTION: 'select.txt' })).code, 1);
   assert.match(readFileSync(STEPS, 'utf8'), /\[ "\$rc" -eq 75 \]/);
+});
+
+test('two approvals and an exception: the rules of the plan hold in every later step, each approver counts once', { skip }, async () => {
+  const rules = (extra: object) => { writeFileSync('policy.json', JSON.stringify({ min_approvals: 2, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } }, ...extra })); git('add', '.'); git('commit', '-qm', 'rules'); };
+  const left = () => readFileSync('runs/approvals-left', 'utf8');
+  rules({});
+  file('two'); git('add', '.'); git('commit', '-qm', 'two');
+  assert.equal((await step('plan', range())).code, 0);
+  // Another machine: the run files are there, the repository isn't.
+  rmSync('policy.json');
+  const first = await step('approve', { APPROVER: 'blake' });
+  assert.deepEqual([first.code, left(), /Still needed: 1 more for "Independent approval"/.test(first.out)], [0, '1', true], first.out);
+  assert.equal((await step('approve', { APPROVER: 'Blake' })).code, 0); assert.equal(left(), '1');
+  const early = await step('deploy', { DEPLOYER: 'casey' });
+  assert.deepEqual([early.code, /has 1/.test(early.out)], [1, true], early.out);
+  // Several at once, as Azure DevOps gives them; one who wrote part of it stops them all.
+  const own = await step('approve', { APPROVER: 'drew\navery' });
+  assert.deepEqual([own.code, left()], [1, '1']);
+  assert.equal((await step('approve', { APPROVER: 'blake\ndrew' })).code, 0); assert.equal(left(), '0');
+  const done = await step('deploy', { DEPLOYER: 'casey' });
+  assert.equal(done.code, 0, done.out);
+
+  // A value the stage asks for is missing: refused, and with the exception in the commit it takes one more approval.
+  git('checkout', '--', 'policy.json');
+  rules({ min_approvals: 1, extras: { features: { git_deploy: true, tenant_values: true }, missing_values: { target: 'block' }, tenant_values: [{ name: 'LABEL', types: [], path: '', values: { target: '' } }] } });
+  file('%%LABEL%%'); git('add', '.'); git('commit', '-qm', 'three');
+  const refused = await step('plan', { ...range(), TICKET: 'CHG2' });
+  assert.equal(refused.code, 1, refused.out);
+  git('commit', '-q', '--amend', '-m', 'three\n\nException: the owner sends it on Monday');
+  const asked = await step('plan', { ...range(), TICKET: 'CHG3' });
+  assert.match(asked.out, /the owner sends it on Monday/);
 });

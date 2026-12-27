@@ -1,4 +1,5 @@
-// Prints who approved the Approvals check of one stage of this pipeline run. Usage: node record-approver.js <stage>
+// Prints who approved the Approvals check of one stage of this pipeline run. Usage: node record-approver.js <stage> [all]
+// With "all", everyone who approved, one on each line; without, the one who approved last.
 // Needs SYSTEM_ACCESSTOKEN, and the predefined SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT and BUILD_BUILDID.
 // The run's timeline holds, under the stage, a record for each approval; the approval of that id says who gave it.
 const env = process.env;
@@ -21,8 +22,8 @@ async function main() {
   const steps = approvals.flatMap((a) => a.steps || []).filter((s) => s.status === 'approved' && s.actualApprover)
     .sort((x, y) => String(y.lastModifiedOn || '').localeCompare(String(x.lastModifiedOn || '')));
   if (!steps.length) throw new Error(`Nobody approved stage "${stageName}".`);
-  const who = steps[0].actualApprover;
-  process.stdout.write(who.uniqueName || who.displayName || who.id);
+  const names = steps.map((s) => s.actualApprover.uniqueName || s.actualApprover.displayName || s.actualApprover.id);
+  process.stdout.write(process.argv[3] === 'all' ? [...new Set(names)].join('\n') : names[0]);
 }
 
 main().catch((e) => {

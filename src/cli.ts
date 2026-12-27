@@ -11,7 +11,7 @@
  *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
  *             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
- *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
+ *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"] [--left FILE]
  *   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
  *   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
  *   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
@@ -46,7 +46,7 @@ import { IscClient, IscError } from './client';
 import { compare, hasDrift, toMarkdown } from './drift';
 import { configuredChannels, notify, ticketStatus } from './integrations';
 import { deployRun, planRun, recordDecision, rollbackRun, verifyRun, watchRun } from './lifecycle';
-import { CHECK_KEYS, Checks, checkPlan, loadPolicy, resolveChecks, stagesOf } from './policy';
+import { Approval, CHECK_KEYS, Checks, checkPlan, loadPolicy, openApprovals, resolveChecks, stagesOf } from './policy';
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
@@ -74,7 +74,7 @@ Deployment lifecycle (one folder per change under runs/):
             [--replace-secrets]                                         a bundle from those files, for plan
   build     --folder config --tenant "Production" --out built           the files as that tenant would get them, no tenant contacted
   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
-  approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"]
+  approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"] [--left FILE]
   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
@@ -424,6 +424,10 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         }
         const rec = await recordDecision(new Run(need(a, 'run')), policy, null, actor(a, 'approver'), a.reject ? 'reject' : 'approve', str(a, 'comment'));
         log(`${rec.decision}d by ${rec.approver} for bundle ${rec.bundleHash.slice(0, 12)}`);
+        const left = (() => { const r = new Run(need(a, 'run')); const p = r.load<Plan>('plan.json'); return openApprovals(policy, p, r.load<Approval[]>('approvals.json', []), p.bundleHash); })();
+        left.forEach((x) => log(`Still needed: ${x.text}`));
+        // For a pipeline that asks again until there are enough.
+        if (str(a, 'left')) writeFileSync(str(a, 'left'), String(Math.max(0, ...left.filter((x) => !x.groupsOnly).map((x) => x.count))));
         return 0;
       }
       case 'apply': {

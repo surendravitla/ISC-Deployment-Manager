@@ -501,6 +501,13 @@ test('files of a type whose feature is off, and a plan that could not be made: t
   assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1240', '--changed', 'changed.txt', '--out', 'b.json'), 0);
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N1', '--ticket', 'N1', '--author', 'test-author'), 1);
   assert.match(readFileSync('runs/N1/plan.md', 'utf8'), /ORG_CONFIG::Network: .*(off|on)/);
+  // An object Settings never deploys to this tenant is left out, and the plan and the report say so.
+  writeFileSync('policy.json', JSON.stringify({ extras: { features, never_deploy: [{ key: 'TRANSFORM::Acme Never*', tenants: ['target'] }] } }));
+  for (const n of ['Acme Never Here', 'Acme Fine']) put(`config/transform/${n}.json`, JSON.stringify({ type: 'TRANSFORM', name: n, object: { name: n, type: 'static', attributes: { value: 'x' } } }));
+  writeFileSync('changed.txt', 'config/transform/Acme Never Here.json\nconfig/transform/Acme Fine.json');
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1241', '--changed', 'changed.txt', '--out', 'n.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'n.json', '--run', 'runs/N3', '--ticket', 'N3', '--author', 'test-author'), 0);
+  assert.match(readFileSync('runs/N3/plan.md', 'utf8'), /## Never deployed to this tenant\n\n- TRANSFORM::Acme Never Here/);
   writeFileSync('owners.json', JSON.stringify({ a: 'nobody' }));
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N2', '--ticket', 'N2', '--author', 'test-author', '--owners', 'owners.json'), 1);
   assert.match(readFileSync('runs/N2/plan.md', 'utf8'), /^# No plan/);

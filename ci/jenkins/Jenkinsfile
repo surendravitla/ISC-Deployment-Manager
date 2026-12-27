@@ -8,7 +8,9 @@
 //
 // Separation of duties: the approval and the deploy are "input" steps limited to two Jenkins groups or users. Jenkins
 // records who answered, and the app refuses an approver who wrote part of the change or started the build, and an
-// approver who deploys. A Jenkins administrator can answer any input step: keep that right to few people.
+// approver who deploys. It is asked again until there are as many approvals as policy.json asks for. A line "Exception: the
+// reason" in the commit or merge message, or the parameter EXCEPTION, deploys without the values the stage asks for and
+// takes one more approval. A Jenkins administrator can answer any input step: keep that right to few people.
 //
 // Credentials ("Secret text"): isc-dst-client-id, isc-dst-client-secret, iscdm-secrets-key (openssl rand -base64 32), and
 // isc-src-client-id, isc-src-client-secret for deployments from the sandbox. Tenant names are set below.
@@ -32,6 +34,7 @@ pipeline {
     string(name: 'TICKET', defaultValue: '', description: 'Change ticket, for objects of the sandbox. Empty: the last merge')
     string(name: 'TITLE', defaultValue: '', description: 'Short description')
     string(name: 'SELECTION', defaultValue: 'select.txt', description: 'Objects of the sandbox (TYPE::name per line)')
+    string(name: 'EXCEPTION', defaultValue: '', description: 'Deploy without missing values: why. Needs one more approval')
     string(name: 'DEPLOYMENT', defaultValue: '', description: 'Roll back: number of the build that deployed')
     string(name: 'REASON', defaultValue: '', description: 'Roll back: why')
     booleanParam(name: 'DELETE_ADDED', defaultValue: false, description: 'Roll back: also delete what it added')
@@ -64,7 +67,7 @@ pipeline {
       when { expression { params.ACTION == 'deploy' } }
       steps {
         script {
-          files {
+          files { withEnv(["EXCEPTION=${params.EXCEPTION ?: ''}"]) {
             if (env.FROM_GIT) {
               withEnv(["TICKET=${env.RUN_TICKET}"]) {
                 sh '''
@@ -80,7 +83,7 @@ pipeline {
                 withEnv(["TICKET=${env.RUN_TICKET}", "TITLE=${params.TITLE ?: env.RUN_TICKET}", "SELECTION=${params.SELECTION}"]) { app('plan') }
               }
             }
-          }
+          } }
           env.PLANNED = fileExists("runs/${env.RUN_TICKET}/plan.json") ? 'yes' : ''
         }
         archiveArtifacts artifacts: 'runs/*/plan.md', allowEmptyArchive: true
@@ -90,9 +93,16 @@ pipeline {
       when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS } }
       steps {
         script {
-          def who = input(message: "Approve ${env.RUN_TICKET}? Read plan.md in this build's artifacts first.", ok: 'Approve', submitter: env.APPROVERS, submitterParameter: 'APPROVER')
-          if (who == env.AUTHOR) { error("${who} started this build, so somebody else has to approve it.") }
-          files { withEnv(["TICKET=${env.RUN_TICKET}", "APPROVER=${who}", "COMMENT=Approved in Jenkins build ${env.BUILD_NUMBER}"]) { app('approve') } }
+          // Asked again until there are as many approvals as the plan needs, each from somebody else.
+          def left = 1, had = []
+          while (left > 0) {
+            def who = input(message: "Approve ${env.RUN_TICKET}? Read plan.md in this build's artifacts first.${had ? ' ' + left + ' more needed.' : ''}", ok: 'Approve', submitter: env.APPROVERS, submitterParameter: 'APPROVER')
+            if (who == env.AUTHOR) { error("${who} started this build, so somebody else has to approve it.") }
+            if (had.contains(who)) { echo "${who} approved already, so somebody else has to."; continue }
+            files { withEnv(["TICKET=${env.RUN_TICKET}", "APPROVER=${who}", "COMMENT=Approved in Jenkins build ${env.BUILD_NUMBER}"]) { app('approve') } }
+            had.add(who)
+            left = readFile('runs/approvals-left').trim().toInteger()
+          }
         }
       }
     }

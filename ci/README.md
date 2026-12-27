@@ -17,6 +17,17 @@ GitLab, Azure DevOps and Jenkins fetch the app at the version pinned in the file
 Each file deploys what a merge changed under `config/`, or objects of the sandbox under a ticket, and says at its top
 which settings and secrets it needs. Nobody who wrote part of a change can approve it.
 
+**More than one approval.** The rules of `policy.json` hold in every step, on whichever machine it runs. Where they ask
+for two approvals, GitLab has a job for each (set `APPROVALS` in the file), Azure DevOps takes everybody the check on
+`deployment-approval` names (set how many it needs there), and Jenkins asks again until there are enough. Each approval
+has to come from somebody else. Approver *groups* can only be checked by the app, which knows the groups of a person in
+SailPoint: in a pipeline, name people in `policy.json` or leave it empty, and limit who may approve in the tool itself.
+
+**Deploying without a missing value.** The last tenant of a path is not deployed to while a value or password it needs is
+missing. To deploy all the same, add a line `Exception: the reason` to the commit or merge message (GitHub: to the pull
+request's text), or fill in the field "exception" when starting by hand. The plan shows the reason and asks for one more
+approval: GitLab adds a job, Azure DevOps a check on a third environment, `exception-approval`, and Jenkins asks once more.
+
 **One key for every job.** The run files are sealed. Where the plan and the deploy run on different machines, give every
 job the same `ISCDM_SECRETS_KEY` (`openssl rand -base64 32`, kept in the tool's secret store), or the deploy stops before
 writing anything because it can't open the plan. The GitHub workflows in `ci/github/` work it out themselves.

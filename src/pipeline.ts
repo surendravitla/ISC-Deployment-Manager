@@ -480,7 +480,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
     ] : undefined,
-    coverage: cv?.coverage, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
+    coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     estimateSeconds: estimateSeconds(checks, bundle.objects.length, o.canaryIds.length, related.length),
   };
   run.save('plan.json', p);

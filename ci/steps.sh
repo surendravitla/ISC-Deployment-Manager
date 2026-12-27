@@ -3,7 +3,7 @@
 # ci/jenkins fetch the app at a pinned version and call this script:
 #
 #   steps.sh plan       what is deployed: HEAD and BASE (files in Git), or SELECTION (objects of the sandbox)
-#   steps.sh approve    records APPROVER
+#   steps.sh approve    records APPROVER (several: one on each line) and says how many approvals are still needed
 #   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
 #   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added
 #
@@ -11,7 +11,8 @@
 # ISC_SRC_* for objects of the sandbox, and ISCDM_SECRET_<NAME> for secrets the files name.
 # ISCDM_SECRETS_JSON instead of many single secrets: a JSON object of ISCDM_SECRET_<NAME> and values.
 # ISCDM_PROPERTIES=prod when several config/*.target.properties are there and none is named after the stage or tenant.
-# EXCEPTION="reason" deploys without values the stage asks for, with one more approver.
+# EXCEPTION="reason" deploys without values the stage asks for, with one more approver. For files in Git it can also be a
+# line of the commit or merge message: "Exception: the reason".
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
 # Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
 set -eu
@@ -26,6 +27,8 @@ need() { eval "v=\${$1:-}"; [ -n "$v" ] || stop "$1 is not set."; }
 need TICKET
 case "$TICKET" in *[!A-Za-z0-9._-]*) stop "TICKET may hold letters, digits, dots, dashes and underscores only.";; esac
 RUN="$RUNS/$TICKET"
+# The rules the plan was made with go along with it: a later job may have no copy of the repository, or a newer one.
+if [ "${1:-}" != plan ] && [ -f "$RUNS/policy.json" ]; then export ISCDM_POLICY="$RUNS/policy.json"; fi
 
 case "${1:-}" in
   plan)
@@ -41,6 +44,7 @@ case "${1:-}" in
       git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
       # The rules come from the branch that is deployed, so a change can't loosen them for itself.
       git show "$BASE:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $BASE. See ci/github/README.md."
+      [ -n "${EXCEPTION:-}" ] || EXCEPTION=$(git log --format=%B "$BASE..$HEAD" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
       # Values as they were, so that only the objects whose values changed are planned.
       rm -rf "$RUNS/before"; mkdir -p "$RUNS/before"
       git ls-tree --name-only "$BASE" config/ | grep -E '/values\.csv$|\.properties$' | while IFS= read -r f; do git show "$BASE:$f" > "$RUNS/before/${f##*/}"; done || true
@@ -49,6 +53,7 @@ case "${1:-}" in
       need SELECTION
       iscdm export --prefix ISC_SRC --select "$SELECTION" --out "$RUNS/bundle.json"
     fi
+    rm -f "$RUNS/policy.json"; [ ! -f policy.json ] || cp policy.json "$RUNS/policy.json"
     set -- --bundle "$RUNS/bundle.json" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
     [ -n "${EXCEPTION:-}" ] && set -- "$@" --exception "$EXCEPTION"
     [ -f owners.json ] && set -- "$@" --owners owners.json
@@ -61,14 +66,19 @@ case "${1:-}" in
   approve)
     need APPROVER
     [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to approve."; exit 0; }
-    if [ -f "$RUNS/wrote.txt" ]; then
-      for who in "$APPROVER" "${APPROVER_EMAIL:-$APPROVER}"; do
+    # One person on each line. All are checked before the first is recorded.
+    printf '%s\n' "$APPROVER" | while IFS= read -r one; do
+      [ -n "$one" ] && [ -f "$RUNS/wrote.txt" ] || continue
+      for who in "$one" "${APPROVER_EMAIL:-$one}"; do
         # The tool may know a person by an address, by the part before the @, or by name.
-        awk -v who="$who" 'BEGIN { who = tolower(who) } { line = tolower($0); part = line; sub(/@.*/, "", part); if (line == who || part == who) found = 1 } END { exit !found }' "$RUNS/wrote.txt" &&
-          stop "$APPROVER wrote part of this change, so somebody else has to approve it."
+        if awk -v who="$who" 'BEGIN { who = tolower(who) } { line = tolower($0); part = line; sub(/@.*/, "", part); if (line == who || part == who) found = 1 } END { exit !found }' "$RUNS/wrote.txt"; then
+          stop "$one wrote part of this change, so somebody else has to approve it."
+        fi
       done
-    fi
-    iscdm approve --run "$RUN" --approver "$APPROVER" --comment "${COMMENT:-Approved in the pipeline}"
+    done
+    printf '%s\n' "$APPROVER" | while IFS= read -r one; do
+      [ -z "$one" ] || iscdm approve --run "$RUN" --approver "$one" --comment "${COMMENT:-Approved in the pipeline}" --left "$RUNS/approvals-left" < /dev/null
+    done
     ;;
   deploy)
     need DEPLOYER

@@ -465,6 +465,13 @@ export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approv
   return valid;
 }
 
+/** What the approvals so far leave open, one line for each requirement. */
+export function openApprovals(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): { count: number; text: string; groupsOnly: boolean }[] {
+  const reqs = plan.approvalRequirements?.length ? plan.approvalRequirements : [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
+  return requirementStates(reqs, validApprovers(policy, plan, approvals, bundleHash), approvals).filter((r) => !r.met)
+    .map((r) => ({ count: r.count - r.have.length, text: `${r.count - r.have.length} more for "${r.name}"${r.groups.length ? ` (from ${r.groups.join(' or ')})` : ''}`, groupsOnly: r.groups.length > 0 && !r.users.length }));
+}
+
 export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[], actor: string, bundleHash: string, at = new Date()): string[] {
   const problems = checkPlan(policy, plan);
   if (plan.bundleHash !== bundleHash) problems.push('The bundle changed after it was planned. Re-run plan and get it approved again.');

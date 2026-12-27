@@ -3,9 +3,15 @@
 #
 # Files in Git      a merge request that changes config/ gets the plan as a check; nothing is written. After the merge the
 #                   same plan is made again on the main branch, and "approve" and "deploy" are started by hand.
-# From the sandbox  Build > Pipelines > Run pipeline with TICKET set: objects named in SELECTION, without files.
-# Roll back         Run pipeline with ROLLBACK_JOB set to the number of the deploy job (it is in the job's address), and
-#                   REASON. DELETE_ADDED=true also deletes what was added.
+# From the sandbox  Build > Pipelines > New pipeline, and a ticket: objects named in the selection file, without files.
+# Roll back         New pipeline, with the number of the deploy job (it is in the job's address) and a reason. "delete_added"
+#                   also deletes what was added.
+# More approvals    Set APPROVALS below to as many as policy.json asks for (1 to 3). Each has its own job and has to be
+#                   started by somebody else. A line "Exception: the reason" in the commit or merge message, or the input
+#                   "exception", deploys without the values the stage asks for, and adds one more approval.
+#
+# The fields of "New pipeline" are inputs (GitLab 17.11 or later). On an older GitLab set the variables of the same names,
+# which the project has to allow: Settings > CI/CD > Variables > minimum role to use pipeline variables.
 #
 # GitLab records who started each manual job. The app refuses an approver who wrote part of the change or merged it,
 # and an approver who deploys. Where your GitLab plan has protected environments, limit "deployment-approval" to your
@@ -18,17 +24,30 @@
 #   ISCDM_SECRET_<NAME> for each ${secret:NAME} in the files
 # A merge request can only be planned when these variables reach it: unprotected, or with a read-only client of its own.
 
+spec:
+  inputs:
+    ticket: { default: "", description: "Change ticket, for objects of the sandbox" }
+    title: { default: "", description: "Short description" }
+    selection: { default: "select.txt", description: "File that names the objects of the sandbox (TYPE::name per line)" }
+    exception: { default: "", description: "Deploy without missing values: why. Needs one more approval" }
+    rollback_job: { default: "", description: "Roll back: number of the deploy job" }
+    reason: { default: "Rolled back from the pipeline", description: "Roll back: why" }
+    delete_added: { default: "false", options: ["false", "true"], description: "Roll back: also delete what it added" }
+---
 variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
   APP_VERSION: "v1.2.0-rc.38"        # pin a version
-  TICKET: ""
-  ROLLBACK_JOB: ""
-  TITLE: ""
-  SELECTION: "select.txt"
+  APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   CANARIES: "canaries.txt"
-  REASON: "Rolled back from the pipeline"
-  DELETE_ADDED: "false"
   GIT_DEPTH: "0"
+  # What somebody typed is taken as it is: a $NAME in it is not filled in.
+  TICKET: { value: "$[[ inputs.ticket ]]", expand: false }
+  TITLE: { value: "$[[ inputs.title ]]", expand: false }
+  SELECTION: { value: "$[[ inputs.selection ]]", expand: false }
+  EXCEPTION: { value: "$[[ inputs.exception ]]", expand: false }
+  ROLLBACK_JOB: { value: "$[[ inputs.rollback_job ]]", expand: false }
+  REASON: { value: "$[[ inputs.reason ]]", expand: false }
+  DELETE_ADDED: { value: "$[[ inputs.delete_added ]]", expand: false }
 
 default:
   image: node:22
@@ -69,26 +88,75 @@ plan:
     paths: [runs/]
     expire_in: 90 days
 
-approve:
+# One job for each approval. What it adds is passed on under its own name, so the last one is what gets deployed.
+.approve:
   stage: approve
+  allow_failure: false
+  environment: { name: deployment-approval, action: prepare }
+  script:
+    - |
+      for before in approved-2 approved-1; do [ ! -d "$before" ] || { rm -rf runs && mv "$before" runs; break; }; done
+      APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
+      rm -rf "approved-$NUMBER" && mv runs "approved-$NUMBER"
+
+approve:
+  extends: .approve
   needs: [plan]
+  variables: { NUMBER: "1" }
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes: [config/**/*]
       when: manual
     - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
       when: manual
-  allow_failure: false
-  environment: { name: deployment-approval, action: prepare }
-  script:
-    - APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
   artifacts:
-    paths: [runs/]
+    paths: [approved-1/]
+    expire_in: 90 days
+
+approve-2:
+  extends: .approve
+  needs: [approve]
+  variables: { NUMBER: "2" }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS =~ /^[23]$/'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS =~ /^[23]$/'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $EXCEPTION != ""'
+      when: manual
+  artifacts:
+    paths: [approved-2/]
+    expire_in: 90 days
+
+approve-3:
+  extends: .approve
+  needs: [approve-2]
+  variables: { NUMBER: "3" }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS == "3"'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "3"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "2" && $EXCEPTION != ""'
+      when: manual
+  artifacts:
+    paths: [approved-3/]
     expire_in: 90 days
 
 deploy:
   stage: deploy
-  needs: [approve]
+  needs:
+    - approve
+    - { job: approve-2, optional: true }
+    - { job: approve-3, optional: true }
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes: [config/**/*]
@@ -100,7 +168,9 @@ deploy:
   resource_group: isc-deploy
   environment: { name: production }
   script:
-    - DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
+    - |
+      for last in approved-3 approved-2 approved-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
+      DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
   artifacts:
     when: always
     paths: [runs/]
