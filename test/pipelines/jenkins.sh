@@ -28,7 +28,9 @@ import org.jenkinsci.plugins.workflow.job.WorkflowJob; import org.jenkinsci.plug
 def j = Jenkins.get()
 def realm = new HudsonPrivateSecurityRealm(false)
 ['author', 'approver', 'deployer'].each { realm.createAccount(it, it) }
-j.setSecurityRealm(realm); j.setAuthorizationStrategy(new FullControlOnceLoggedInAuthorizationStrategy()); j.setCrumbIssuer(null)
+j.setSecurityRealm(realm); def rights = new GlobalMatrixAuthorizationStrategy()
+['author', 'approver', 'deployer'].each { u -> [Jenkins.READ, hudson.model.Item.READ, hudson.model.Item.BUILD].each { rights.add(it, u) } }
+j.setAuthorizationStrategy(rights); j.setCrumbIssuer(null)
 def store = SystemCredentialsProvider.getInstance().getStore()
 ['isc-src-client-id': 'x', 'isc-src-client-secret': 'y', 'isc-dst-client-id': 'x', 'isc-dst-client-secret': 'y', 'iscdm-secrets-key': 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc='].each { k, v ->
   store.addCredentials(Domain.global(), new StringCredentialsImpl(CredentialsScope.GLOBAL, k, k, Secret.fromString(v))) }
@@ -43,7 +45,7 @@ FROM jenkins/jenkins:lts-jdk21
 USER root
 RUN git config --system --add safe.directory '*'
 USER jenkins
-RUN jenkins-plugin-cli --plugins workflow-aggregator git credentials-binding plain-credentials copyartifact pipeline-rest-api
+RUN jenkins-plugin-cli --plugins workflow-aggregator git credentials-binding plain-credentials copyartifact pipeline-rest-api matrix-auth
 D
 docker run -d --name iscdm-jenkins --network host -v "$W:/work" -v "$W/init:/var/jenkins_home/init.groovy.d" -v "$NODE:/opt/node:ro" \
   -e PATH=/opt/node/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

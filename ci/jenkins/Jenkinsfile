@@ -8,7 +8,7 @@
 //
 // Separation of duties: the approval and the deploy are "input" steps limited to two Jenkins groups or users. Jenkins
 // records who answered, and the app refuses an approver who wrote part of the change or started the build, and an
-// approver who deploys.
+// approver who deploys. A Jenkins administrator can answer any input step: keep that right to few people.
 //
 // Credentials ("Secret text"): isc-dst-client-id, isc-dst-client-secret, iscdm-secrets-key (openssl rand -base64 32), and
 // isc-src-client-id, isc-src-client-secret for deployments from the sandbox. Tenant names are set below.

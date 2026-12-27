@@ -67,4 +67,4 @@ const ends = async (build, result) => { const r = await until(build, 'nothing as
   await ends(b, 'SUCCESS');
   assert.deepEqual(await target(), ['TRANSFORM::Acme Sandbox']);
   console.log('Jenkins: plan, approval, deploy, rollback and the refusals work.');
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch(async (e) => { console.error((await log(n).catch(() => '')).slice(-5000)); console.error(e); process.exit(1); });
