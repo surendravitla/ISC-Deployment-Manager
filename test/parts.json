@@ -51,7 +51,11 @@
   "Sandbox not set",
   "Target not set",
   "None set up",
-  "ServiceNow"
+  "ServiceNow",
+  "Export evidence",
+  "Made in the app",
+  "Made by a pipeline",
+  "Made by"
  ],
  "New deployment": [
   "New deployment",
@@ -319,7 +323,9 @@
   "Writes the rest of this deployment, then runs the checks chosen for it",
   "Deploys, then runs the checks chosen for this deployment",
   "Resume deploy to",
-  "REQUESTED"
+  "REQUESTED",
+  "Made by ~",
+  "Open the run in ~"
  ],
  "Settings": [
   "Settings",
@@ -493,7 +499,18 @@
   "Failed",
   "Not checked",
   "unsaved change",
-  "No unsaved changes"
+  "No unsaved changes",
+  "Pipelines",
+  "Name of the pipeline",
+  "Make a key",
+  "Remove the key",
+  "Approve its deployments in the app",
+  "Approved in the app",
+  "People of the pipelines",
+  "Name or email in the pipeline",
+  "User name in SailPoint",
+  "Copy the key",
+  "I have saved it"
  ],
  "Export to Git": [
   "Export to Git",

@@ -89,11 +89,26 @@ export class DeploymentsComponent implements OnInit {
     }
   }
   readonly filtered = computed(() => {
-    const q = this.query().trim().toLowerCase();
-    if (!q) return this.rows();
-    return this.rows().filter((r) =>
-      [r.ticket, r.title, r.author, r.status].some((v) => (v || '').toLowerCase().includes(q)));
+    const q = this.query().trim().toLowerCase(), by = this.madeBy();
+    return this.rows().filter((r) => (!by || !!r.pipeline === (by === 'pipeline')) && (!q ||
+      [r.ticket, r.title, r.author, r.status, r.target, r.pipeline?.tool, r.pipeline?.name].some((v) => (v || '').toLowerCase().includes(q))));
   });
+
+  /** Where the deployments shown were made: anywhere, in the app, or by a pipeline. */
+  readonly madeBy = signal<'' | 'app' | 'pipeline'>('');
+  readonly anyPipeline = computed(() => this.rows().some((r) => !!r.pipeline));
+  readonly exporting = signal(false);
+
+  /** One .zip with the evidence of every deployment the list shows now. */
+  async exportEvidence(): Promise<void> {
+    this.exporting.set(true);
+    try {
+      const f = await this.api.evidenceOf(this.filtered().map((r) => r.id));
+      saveBase64(f.name, f.base64);
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'Could not export the evidence.');
+    } finally { this.exporting.set(false); }
+  }
 
   readonly waiting = computed(() => this.rows().filter((r) => r.status === 'Waiting for approval')
     .sort((a, b) => (a.planned ?? '').localeCompare(b.planned ?? '')));

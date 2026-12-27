@@ -28,6 +28,12 @@ env:
   ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
   ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
   GH_TOKEN: ${{ github.token }}
+  # To list deployments in the app too: the variable ISCDM_APP_URL and the secret ISCDM_APP_KEY (Settings, Pipelines in the
+  # app). With the variable APPROVE_IN set to app they are approved there instead of by a review: merged before the
+  # approval, the deploy waits for it, for ISCDM_APP_WAIT minutes (60).
+  ISCDM_APP_URL: ${{ vars.ISCDM_APP_URL }}
+  ISCDM_APP_KEY: ${{ secrets.ISCDM_APP_KEY }}
+  APPROVE_IN: ${{ vars.APPROVE_IN || 'pipeline' }}
   ISCDM_PROPERTIES: ${{ vars.ISCDM_PROPERTIES }}   # which <tenant>.target.properties is this tenant's, when its name doesn't say
 
 jobs:
@@ -75,6 +81,12 @@ jobs:
           # needs one approving review more than usual.
           EXCEPTION=$(printf '%s\n' "$BODY" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
           $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json ${EXCEPTION:+--exception "$EXCEPTION"}
+      - name: Send the plan to the app
+        if: always()
+        run: |
+          [ -n "$ISCDM_APP_URL" ] && [ -f "runs/PR-$PR/plan.json" ] || exit 0
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '.[] | [.author.login // empty, .commit.author.email, .commit.author.name], [.committer.login // empty, .commit.committer.email, .commit.committer.name] | @tsv' | sort -u > runs/people.txt
+          $ISCDM send --run "runs/PR-$PR" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" || [ "$APPROVE_IN" != app ]
       - name: Show the plan on the pull request
         if: always()
         run: |
@@ -82,6 +94,7 @@ jobs:
           [ -f "$f" ] || exit 0
           cat "$f" >> "$GITHUB_STEP_SUMMARY"
           say="Approving this commit approves this plan."; [ -f "runs/PR-$PR/plan.json" ] || say="It can't be merged as it is."
+          [ "$APPROVE_IN" != app ] || [ ! -f "runs/PR-$PR/plan.json" ] || say="It is approved in the app, $ISCDM_APP_URL. Merging it deploys it, once it is approved there."
           { echo "Plan for commit \`${HEAD:0:12}\`. $say"; echo; head -c 60000 "$f"; } > comment.md
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
       - uses: actions/upload-artifact@v4
@@ -131,7 +144,11 @@ jobs:
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "plan-$head" --dir runs
           echo "PR=$pr" >> "$GITHUB_ENV"
           echo "HEAD=$head" >> "$GITHUB_ENV"
+      - name: Ask the app for the approval
+        if: env.APPROVE_IN == 'app'
+        run: $ISCDM app-approvals --run "runs/PR-$PR" --deployer "$GITHUB_ACTOR" --wait "${{ vars.ISCDM_APP_WAIT || 60 }}"
       - name: Record who approved it
+        if: env.APPROVE_IN != 'app'
         run: |
           # Each person's last word on the last commit, leaving out everyone who wrote part of the change.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '.[] | .author.login // empty, .committer.login // empty' > wrote.txt
@@ -158,6 +175,10 @@ jobs:
       - run: $ISCDM verify --run "runs/PR-$PR" --actor "$GITHUB_ACTOR"
       - if: always()
         run: '[ -f "runs/PR-$PR/plan.json" ] && $ISCDM report --run "runs/PR-$PR"'
+      - if: always()
+        run: |
+          [ -n "$ISCDM_APP_URL" ] && [ -f "runs/PR-$PR/plan.json" ] || exit 0
+          $ISCDM send --run "runs/PR-$PR" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" || echo "::warning::This is missing in the app."
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "evidence-${{ github.sha }}", path: runs/, include-hidden-files: true, retention-days: 90 }

@@ -5,6 +5,7 @@
  */
 
 import { checkFolder, checkRef } from './gitsource';
+import type { PipelinePerson } from './pipelinerecords';
 import { loadRules } from './platform';
 
 /** A switchable feature. `tried` comes from the rules file (featureList): true only once run on a real tenant. */
@@ -33,6 +34,7 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'tenant_values', label: 'Values per tenant', detail: 'For what differs between tenants, such as a host name or an email address: you give the value for each tenant and the deploy fills in the right one.', tried: false },
   { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.', tried: false },
   { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.', tried: false },
+  { id: 'pipeline_records', label: 'Pipeline deployments in the app', detail: 'Deployments made by GitHub, GitLab, Azure DevOps or Jenkins are listed here too, with their plan, approvals and evidence. Where you choose it, they are also approved here.', tried: false },
   { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.', tried: false },
   { id: 'credential_replace', label: 'Replace a credential', detail: 'Finds every workflow, source and parameter of a tenant that uses one token or password, and replaces it everywhere after an approval. Workflow steps are moved to Parameter Storage.', tried: false },
   { id: 'owner_choice', label: 'Choose owners in the target', detail: "When the owner of an object doesn't exist in the target, choose someone who does. The choice can be remembered.", tried: false },
@@ -95,6 +97,8 @@ export interface Extras {
   connector_file_approval: boolean;
   /** Tenant setting fields never copied, per setting (adds to the rules file's list). */
   never_copy: Record<string, string[]>;
+  /** People whose name in a pipeline isn't their SailPoint user name or email address. */
+  pipeline_people: PipelinePerson[];
 }
 
 export const DEFAULT_EXTRAS: Extras = {
@@ -109,6 +113,7 @@ export const DEFAULT_EXTRAS: Extras = {
   owner_match: 'name',
   connector_file_approval: true,
   never_copy: {},
+  pipeline_people: [],
 };
 
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -181,6 +186,9 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
       never_copy,
+      pipeline_people: (Array.isArray(r.pipeline_people) ? r.pipeline_people : [])
+        .map((x: any) => ({ pipeline: String(x?.pipeline ?? '').trim().slice(0, 200), person: String(x?.person ?? '').trim().slice(0, 200) }))
+        .filter((x: PipelinePerson) => x.pipeline && x.person),
     },
     problems,
   };

@@ -43,9 +43,14 @@ deploy checks this itself, so it also holds where the GitHub plan has no require
 A review of an earlier commit, or one taken back, doesn't count. The person who merges is recorded as the deployer and
 can't be the approver.
 
+To approve in the app instead, set the variables `ISCDM_APP_URL` and `APPROVE_IN` (`app`) and the secret `ISCDM_APP_KEY`: see
+"In the app too" in [ci/README.md](../README.md). The pull request then says where to approve, and merging it deploys.
+Merged before the approval, the deploy waits for it, for an hour or `ISCDM_APP_WAIT` minutes. Approved later than that,
+"Re-run failed jobs" starts it again.
+
 ## One way in
 
-The pipeline and the app don't know of each other's plans. Both refuse to deploy when the tenant changed after the plan.
+Unless the pipeline sends them to the app, the two don't know of each other's plans. Both refuse to deploy when the tenant changed after the plan.
 To let only one of them deploy, choose in the app under Settings, Git, "Deployments may come from":
 
 - **The Git pipeline only:** the app plans and deploys nothing.

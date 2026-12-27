@@ -12,7 +12,7 @@ const file = (f: string) => readFileSync(resolve(__dirname, '../../ci', f), 'utf
 
 test('each file calls the shared steps, pins the same version and passes the key the run files need', () => {
   const steps = [...file('steps.sh').matchAll(/^ {2}([a-z]+)\)$/gm)].map((m) => m[1]);
-  assert.deepEqual(steps, ['plan', 'approve', 'deploy', 'rollback']);
+  assert.deepEqual(steps, ['plan', 'approve', 'wait', 'deploy', 'rollback']);
   const version = /APP_VERSION: (\S+)/.exec(file('github/isc-deploy.yml'))![1];
   for (const f of ['gitlab/.gitlab-ci.yml', 'azure-devops/azure-pipelines.yml', 'jenkins/Jenkinsfile']) {
     const text = file(f);
@@ -21,7 +21,7 @@ test('each file calls the shared steps, pins the same version and passes the key
     assert.match(text, /ISCDM_SECRETS_KEY/);
   }
   const [head, gl] = loadAll(file('gitlab/.gitlab-ci.yml')) as any[];
-  assert.deepEqual(Object.keys(gl).filter((k) => gl[k]?.script || gl[k]?.extends), ['check', 'plan', '.approve', 'approve', 'approve-2', 'approve-3', 'deploy', 'rollback']);
+  assert.deepEqual(Object.keys(gl).filter((k) => gl[k]?.script || gl[k]?.extends), ['check', 'plan', '.approve', 'approve', 'approve-2', 'approve-3', 'wait', 'deploy', 'rollback']);
   // Each field of "New pipeline" becomes the variable of the same name, and what is typed is never filled in from another variable.
   for (const k of Object.keys(head.spec.inputs)) assert.deepEqual(gl.variables[k.toUpperCase()], { value: `$[[ inputs.${k} ]]`, expand: false });
   const az = load(file('azure-devops/azure-pipelines.yml')) as any;
@@ -30,7 +30,7 @@ test('each file calls the shared steps, pins the same version and passes the key
   const envs: any[] = [];
   const walk = (v: any): void => { if (v && typeof v === 'object') { if (/steps\.sh/.test(String(v.script))) envs.push(v.env ?? {}); Object.values(v).forEach(walk); } };
   walk(az);
-  assert.ok(envs.length === 5 && envs.every((x) => 'ISCDM_SECRETS_KEY' in x), JSON.stringify(envs));
+  assert.ok(envs.length === 6 && envs.every((x) => 'ISCDM_SECRETS_KEY' in x && 'ISCDM_APP_KEY' in x), JSON.stringify(envs));
 });
 
 test('Azure DevOps: the approver of a stage is read from the approval of that stage', async () => {

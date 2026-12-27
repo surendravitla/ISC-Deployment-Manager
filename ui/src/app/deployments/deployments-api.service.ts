@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -159,6 +159,10 @@ export class DeploymentsApiService {
     return this.post('deployments/attachments', { name: file.name, content: btoa(bin) });
   }
 
+  pipelineKeys(): Promise<PipelineKey[]> { return this.get('deployments/pipeline-keys'); }
+  addPipelineKey(name: string, approve: boolean): Promise<{ key: string; keys: PipelineKey[] }> { return this.post('deployments/pipeline-keys', { name, approve }); }
+  changePipelineKey(id: string, change: { approve?: boolean; remove?: boolean }): Promise<PipelineKey[]> { return this.post(`deployments/pipeline-keys/${encodeURIComponent(id)}`, change); }
+  evidenceOf(ids: string[]): Promise<{ name: string; base64: string; deployments: number }> { return this.post('deployments/evidence-zip', { ids }); }
   credentials(): Promise<{ on: boolean; stages: string[]; requests: CredentialRequest[] }> { return this.get('deployments/credentials'); }
   findCredential(stage: string, query: string): Promise<JobRecord> { return this.post('deployments/credentials/find', { stage, query }); }
   askCredential(b: { stage: string; query: string; ticket: string; title: string; places: string[] }): Promise<CredentialRequest> { return this.post('deployments/credentials', b); }

@@ -7,6 +7,7 @@ import { IconComponent } from '../../ui/icon.component';
 import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { when } from '../deployments.utils';
+import { PipelineKeysComponent } from '../pipeline-keys/pipeline-keys.component';
 import { ValueTableComponent, inTable } from '../value-table/value-table.component';
 
 /** One environment's values, as rows the screen can edit (saved as { name: { substitutions } }). */
@@ -22,7 +23,7 @@ export const SETTINGS_GROUPS: { id: string; label: string; sections: { id: strin
   { id: 'tenant', label: 'Per tenant', sections: [
     { id: 'env', label: 'Values per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
   { id: 'tools', label: 'Connected tools', sections: [
-    { id: 'git', label: 'Git' }, { id: 'notify', label: 'Notifications' }, { id: 'tickets', label: 'Change tickets' }, { id: 'evidence', label: 'Evidence' }] },
+    { id: 'git', label: 'Git' }, { id: 'pipelines', label: 'Pipelines' }, { id: 'notify', label: 'Notifications' }, { id: 'tickets', label: 'Change tickets' }, { id: 'evidence', label: 'Evidence' }] },
   { id: 'upkeep', label: 'Upkeep', sections: [
     { id: 'schedules', label: 'Drift and daily summary' }, { id: 'limits', label: 'Limits and links' }, { id: 'platform', label: 'SailPoint platform' }] },
 ];
@@ -31,7 +32,7 @@ export const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((g) => g.sections);
 /** Which section of the page a part of the settings belongs to, for the "Unsaved" marks. The longest match wins. */
 const SECTION_OF: [string, string][] = [
   ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
-  ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'],
+  ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
   ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
   ['change_windows', 'when'], ['freeze_periods', 'when'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
@@ -78,7 +79,7 @@ const CHANGE_LABELS: Record<string, string> = {
 
 const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
   { label: 'Most teams need these', about: 'For moving roles, sources and workflows between tenants that are not exactly alike.', ids: ['owner_choice', 'tenant_values', 'source_route', 'workflow_route'] },
-  { label: 'Git', about: 'Keep the configuration as files, and deploy from them.', ids: ['git_export', 'git_deploy'] },
+  { label: 'Git and pipelines', about: 'Keep the configuration as files, deploy from them, and see here what pipelines deploy.', ids: ['git_export', 'git_deploy', 'pipeline_records'] },
   { label: 'More kinds of objects', about: 'Switch one on when you deploy that kind.', ids: ['source_details', 'machine_classification', 'connector_files', 'custom_connectors', 'workflow_launchers', 'workflow_parameters', 'trigger_subscriptions', 'service_desk', 'password_policies', 'password_instructions', 'notification_templates', 'branding'] },
   { label: 'Settings of the whole tenant', about: 'These change things for everyone in the target tenant.', ids: ['org_settings', 'org_network', 'org_sign_in', 'access_request_settings'] },
   { label: 'Deleting and replacing', about: 'What these do can be hard or impossible to undo.', ids: ['deletes', 'secret_replace'] },
@@ -115,7 +116,7 @@ export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /** Settings for deployments: what every deployment checks, how it deploys, who approves, and when. Admins edit; others read. */
 @Component({
   selector: 'app-deployment-settings',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ValueTableComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PipelineKeysComponent, ValueTableComponent],
   templateUrl: './deployment-settings.component.html',
   styleUrl: './deployment-settings.component.scss',
 })

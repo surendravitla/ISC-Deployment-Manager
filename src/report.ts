@@ -22,6 +22,7 @@ const e = (x: unknown): string =>
 
 /** Audit events in plain words (the same as on the deployment page). */
 const EVENTS: Record<string, string> = {
+  'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
   requested: 'Plan requested', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
   're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', withdrawn: 'Withdrawn',
   'apply-blocked': 'Deploy stopped by a check', 'tasks-running': 'SailPoint tasks were running', imported: 'Imported',

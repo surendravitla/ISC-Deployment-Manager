@@ -54,3 +54,5 @@ job deploy deployer 0 CI_PIPELINE_SOURCE=push
 $LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main > "$W/list"; ! grep -q '^approve-3' "$W/list" || { cat "$W/list"; exit 1; }
 $LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main --variable "CI_COMMIT_MESSAGE=$(printf 'Another value\n\nException: the owner sends it on Monday')" > "$W/list"; grep -q '^approve-3' "$W/list" || { cat "$W/list"; exit 1; }
 echo 'GitLab: two approvals work, and an exception asks for a third.'
+$LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main --variable APPROVE_IN=app > "$W/list"; grep -q '^deploy' "$W/list" && grep -q '^wait' "$W/list" && ! grep -q '^approve' "$W/list" || { cat "$W/list"; exit 1; }
+echo 'GitLab: approved in the app, there is no approve job here.'

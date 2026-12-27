@@ -17,7 +17,7 @@
 // Plugins: Pipeline, Git, Credentials Binding, Copy Artifact. Node.js 22 or later, git and unzip on the agent.
 
 def app = { String step -> sh "sh .iscdm/ci/steps.sh ${step}" }
-def files = { all -> withCredentials([
+def files = { all -> withCredentials((env.ISCDM_APP_URL ? [string(credentialsId: 'iscdm-app-key', variable: 'ISCDM_APP_KEY')] : []) + [
   string(credentialsId: 'isc-dst-client-id', variable: 'ISC_DST_CLIENT_ID'),
   string(credentialsId: 'isc-dst-client-secret', variable: 'ISC_DST_CLIENT_SECRET'),
   string(credentialsId: 'iscdm-secrets-key', variable: 'ISCDM_SECRETS_KEY'),
@@ -46,6 +46,13 @@ pipeline {
     ISC_DST_TENANT = 'acme'
     // ISC_DST_BASE_URL = 'https://acme.api.identitynow.com'   only if the address is another one
     MAIN_BRANCH = 'main'
+    // To list deployments in the app too: its address, and the credential iscdm-app-key (Settings, Pipelines in the app).
+    // With APPROVE_IN 'app' they are also approved there: the build waits for it for ISCDM_APP_WAIT minutes and then deploys
+    // by itself, as the person who made the last commit. DEPLOY 'manual': somebody of DEPLOYERS starts the deploy.
+    // ISCDM_APP_URL = 'https://deployments.acme.example'
+    APPROVE_IN = 'pipeline'
+    DEPLOY = 'auto'
+    ISCDM_APP_WAIT = '60'
     APPROVERS = 'deployment-approvers'
     DEPLOYERS = 'deployment-deployers'
   }
@@ -73,8 +80,15 @@ pipeline {
                 sh '''
                   set -eu
                   export HEAD="$(git rev-parse HEAD)" REPOSITORY="$(git config --get remote.origin.url)" TITLE="$(git log -1 --format=%s)"
-                  # A branch is compared with where it left the main branch, a merge with what was there before it.
-                  if [ -n "$DEPLOYS" ]; then export BASE="$HEAD^1"; else export BASE="$(git merge-base "origin/$MAIN_BRANCH" HEAD)"; fi
+                  # A branch is compared with where it left the main branch, a merge with what was built before it: several
+                  # commits merged without a merge commit are one change.
+                  if [ -n "$DEPLOYS" ]; then
+                    BASE="$HEAD^1"; before="${GIT_PREVIOUS_COMMIT:-none}"
+                    [ "$before" = "$HEAD" ] || ! git merge-base --is-ancestor "$before" "$HEAD" 2>/dev/null || BASE="$before"
+                    export BASE
+                  else export BASE="$(git merge-base "origin/$MAIN_BRANCH" HEAD)"; fi
+                  # Another branch is only checked: it is no deployment yet.
+                  if [ -z "$DEPLOYS" ]; then unset ISCDM_APP_URL APPROVE_IN; fi
                   sh .iscdm/ci/steps.sh plan
                 '''
               }
@@ -90,7 +104,7 @@ pipeline {
       }
     }
     stage('Approve') {
-      when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS } }
+      when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS && env.APPROVE_IN != 'app' } }
       steps {
         script {
           // Asked again until there are as many approvals as the plan needs, each from somebody else.
@@ -106,11 +120,20 @@ pipeline {
         }
       }
     }
+    stage('Wait for the approval in the app') {
+      when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS && env.APPROVE_IN == 'app' } }
+      steps {
+        script {
+          env.STARTED_BY = env.FROM_GIT ? sh(script: 'git log -1 --format=%ae', returnStdout: true).trim() : env.AUTHOR
+          files { withEnv(["TICKET=${env.RUN_TICKET}", "DEPLOYER=${env.STARTED_BY}"]) { app('wait') } }
+        }
+      }
+    }
     stage('Deploy and verify') {
       when { expression { params.ACTION == 'deploy' && env.PLANNED && env.DEPLOYS } }
       steps {
         script {
-          def who = input(message: "Deploy ${env.RUN_TICKET} to ${env.ISC_DST_TENANT}?", ok: 'Deploy', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
+          def who = env.APPROVE_IN == 'app' && env.DEPLOY != 'manual' ? env.STARTED_BY : input(message: "Deploy ${env.RUN_TICKET} to ${env.ISC_DST_TENANT}?", ok: 'Deploy', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
           files { withEnv(["TICKET=${env.RUN_TICKET}", "DEPLOYER=${who}"]) { app('deploy') } }
         }
       }

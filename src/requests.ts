@@ -64,6 +64,10 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/credentials/:id/replace', (o, v, p, b) => E.startReplaceCredential(o, v, p.id, { value: typeof b.value === 'string' ? b.value : '', only: strings(b.only) }), 202),
   route('POST', '/deployments/credentials/:id/check', (o, v, p) => E.startCheckCredential(o, v, p.id), 202),
   route('POST', '/deployments/credentials/:id/undo', (o, v, p) => E.startUndoCredential(o, v, p.id), 202),
+  route('POST', '/deployments/evidence-zip', (o, v, _p, b) => E.evidenceOfDeployments(o, v, strings(b.ids))),
+  route('GET', '/deployments/pipeline-keys', (o, v) => E.pipelineKeys(o, v)),
+  route('POST', '/deployments/pipeline-keys', (o, v, _p, b) => E.addPipelineKey(o, v, text(b.name), b.approve === true)),
+  route('POST', '/deployments/pipeline-keys/:id', (o, v, p, b) => E.changePipelineKey(o, v, p.id, { approve: typeof b.approve === 'boolean' ? b.approve : undefined, remove: b.remove === true })),
   route('GET', '/deployments/safety', (o, v) => E.safetyResults(o, v)),
   route('POST', '/deployments/safety-check', (o, v, _p, b) => E.safetyCheck(o, v, text(b.source)), 202),
   route('POST', '/deployments/git/preview', (o, v, _p, b) => E.gitPreview(o, v, { keys: strings(b.keys), side: text(b.side) === 'target' ? 'target' : 'source' })),
@@ -125,6 +129,9 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
   }
   return { status: 404, body: { error: 'Not found' } };
 }
+
+/** The way in for pipelines, with a key instead of a sign-in (server/app.ts). */
+export { pipelineKey, handlePipeline } from './engine';
 
 /** Every request the app answers, for the tests that go through all of them. */
 export const requestList = (): string[] => ROUTES.map((r) => `${r.method} ${r.pattern.source.replace(/^\^|\$$/g, '').replace(/\\\//g, '/').replace(/\(\[\^\/\]\+\)/g, ':x')}`);

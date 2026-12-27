@@ -57,6 +57,7 @@ import { Run } from './run';
 import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
 import { useRulesFrom } from './platform';
+import { approvalsFromApp, sendRecords } from './applink';
 import { configureRateLimits, isRateLimitWait } from './ratelimit';
 import { exportConfig, keyOf, normalize, select } from './spconfig';
 
@@ -79,6 +80,8 @@ Deployment lifecycle (one folder per change under runs/):
   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
   report    --run runs/CHG1 [--out report.html]
+  send      --run runs/CHG1 [--people people.txt] [--repository URL] [--approve-in app]   a pipeline's records to the app (ISCDM_APP_URL, ISCDM_APP_KEY)
+  app-approvals --run runs/CHG1 --deployer test-deployer [--wait MINUTES]                 the approvals given there
 Operations:
   drift     LEFT.json RIGHT.json [--report drift.md]   (inputs from 'export --normalized')
   sources   [--prefix ISC_DST] [--out sources.json]
@@ -441,6 +444,21 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           for (const c of rec.objects ?? []) log(`  ${c.action} ${c.key}${c.fields?.length ? ` (${c.fields.join(', ')})` : ''}`);
         } else log(rec.method === 'spconfig' ? `Imported (SP-Config job ${rec.deploy.jobId}): ${rec.deploy.status}` : `Deployed draft ${rec.draftId}: ${rec.deploy.status}`);
         for (const w of rec.warnings ?? []) log(`  warning: ${w}`);
+        return 0;
+      }
+      case 'send': {
+        // Pipelines: this run's records to the app, where ISCDM_APP_URL names one.
+        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in') });
+        if (sent) log(`In the app: ${sent.url || sent.id}${sent.approveIn === 'app' ? '\nIt is approved there.' : ''}`);
+        if (sent?.note) log(`NOTE from the app: ${sent.note}`);
+        return 0;
+      }
+      case 'app-approvals': {
+        const run = new Run(need(a, 'run'));
+        const list = await approvalsFromApp(run, need(a, 'deployer'), Number(str(a, 'wait', '0')) || 0, log);
+        run.save('approvals.json', list);
+        run.audit('approved-in-app', str(a, 'deployer'), { approvers: list.map((x) => x.approver) });
+        log(`Approved in the app by ${list.map((x) => x.approver).join(', ')}.`);
         return 0;
       }
       case 'verify': {

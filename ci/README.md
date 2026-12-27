@@ -28,6 +28,33 @@ missing. To deploy all the same, add a line `Exception: the reason` to the commi
 request's text), or fill in the field "exception" when starting by hand. The plan shows the reason and asks for one more
 approval: GitLab adds a job, Azure DevOps a check on a third environment, `exception-approval`, and Jenkins asks once more.
 
+**In the app too.** Where a team also runs the app, a pipeline can send it the records of every deployment: the plan, who
+approved, what the deploy and the check after it said, and the rollback. They are listed under Deployments beside the
+app's own, with the name of the tool and a link to the run, and their evidence is exported with the rest. In the app,
+switch on "Pipeline deployments in the app" (Settings, Features) and make a key under Settings, Pipelines. In the
+pipeline, set:
+
+| Name | What it is |
+|---|---|
+| `ISCDM_APP_URL` | The address of the app, starting with `https://`. The pipeline has to be able to reach it |
+| `ISCDM_APP_KEY` | The key, as a secret. It hands in deployments of this pipeline and reads their approval, nothing else |
+| `APPROVE_IN` | `app` to approve in the app. Leave it out to approve in the pipeline tool, as above |
+| `ISCDM_APP_WAIT` | With `app`: minutes the pipeline waits for the approval, 60 unless you say otherwise |
+| `DEPLOY` | With `app`, GitLab and Jenkins: `manual` when somebody has to start each deploy. In Azure DevOps keep the check on `production` for that |
+
+*Approved in the app:* the approvers, groups and number of approvals of the app's settings count, on top of the rules in
+`policy.json`. Approvers get the app's emails and messages. The pipeline waits for the approval and then deploys
+by itself, exactly the plan that was approved. Nobody has to go back to it. Without an approval in time it ends and has
+written nothing; after a late one, start the waiting step again. A rejection ends it at once. While it waits it keeps one
+runner busy, but holds up no other deployment. A person who wrote part of the change can't approve it, and an
+approver can't deploy, also when the pipeline knows them by another name: the app looks for the email address or user name
+in SailPoint, and an admin adds the others under Settings, Pipelines. While somebody can't be found, nobody can approve.
+A pipeline set this way stops when the app doesn't answer. One that only sends records goes on, and says what is missing.
+
+The app never starts, stops or rolls back a pipeline, and holds no access to one. Exports of the target taken for a
+rollback stay with the pipeline; what is sent has anything that looks like a credential taken out. Whoever can change the
+pipeline's own file can change how it approves, so keep that right to few people.
+
 **One key for every job.** The run files are sealed. Where the plan and the deploy run on different machines, give every
 job the same `ISCDM_SECRETS_KEY` (`openssl rand -base64 32`, kept in the tool's secret store), or the deploy stops before
 writing anything because it can't open the plan. The GitHub workflows in `ci/github/` work it out themselves.

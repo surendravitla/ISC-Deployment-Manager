@@ -62,6 +62,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   with all of them, which is used for that deploy and not kept; a pipeline can pass them in one variable.
 - **A new object without its own values or password** is said on the plan, and blocks the last stage of a deployment path.
   An author can ask for an exception with a reason, which needs one more approver.
+- **Pipeline deployments in the app.** GitHub, GitLab, Azure DevOps and Jenkins can send their deployments to the app, where
+  they are listed with the app's own. Where you choose it, they are also approved there: the pipeline waits for the approval
+  and then deploys by itself. The app has no access to a pipeline. Off until you switch it on, and not yet tried on a tenant.
+- **Evidence of many deployments** in one file, with a list of who asked, approved and deployed.
 - **Everyone or only the people listed.** While nobody is listed under "Who can open Deployments", a server tells its
   admins that everyone who can sign in to the tenant can open the app, and whether they could approve too.
 - **Replace a credential.** One token or password that many workflows and sources use: the page finds every place in one

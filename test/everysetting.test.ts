@@ -49,7 +49,7 @@ const EXTRAS = {
   tenant_values: [{ name: 'HOST', types: ['SOURCE::HR'], path: '$..host', values: { Sandbox: 'hr-sb.acme.example', target: 'hr.acme.example' }, inside: true }, { name: 'CRON', types: [], path: '$..cron', values: { target: '1' }, any: true }],
   never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }], missing_values: { target: 'block' }, tenant_names: { uat: 'target' },
   git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'] },
-  network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] },
+  network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
 };
 
 test('every settings field is saved, and read back as it was typed', async () => {
@@ -143,6 +143,7 @@ const ALLOWED: Record<string, string[]> = {
   'POST /deployments/attachments': [U], 'GET /deployments/safety': [U], 'POST /deployments/safety-check': [A], 'POST /deployments/values/table': [A, U], 'POST /deployments/values/find': [A, U], 'POST /deployments/git/preview': [U], 'GET /deployments/git/:x/zip': [U], 'POST /deployments/git/save': [U],
   'GET /deployments/credentials': ALL, 'GET /deployments/credentials/:x': ALL, 'POST /deployments/credentials': [U], 'POST /deployments/credentials/find': [U], 'POST /deployments/credentials/:x/decision': [P], 'POST /deployments/credentials/:x/withdraw': [U],
   'POST /deployments/credentials/:x/replace': [D], 'POST /deployments/credentials/:x/check': [U], 'POST /deployments/credentials/:x/undo': [D],
+  'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
   'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],

@@ -24,6 +24,9 @@ jobs:
       ISC_DST_CLIENT_ID: ${{ secrets.ISC_DST_CLIENT_ID }}
       ISC_DST_CLIENT_SECRET: ${{ secrets.ISC_DST_CLIENT_SECRET }}
       ISCDM_DATA_DIR: runs
+      ISCDM_APP_URL: ${{ vars.ISCDM_APP_URL }}
+      ISCDM_APP_KEY: ${{ secrets.ISCDM_APP_KEY }}
+      APPROVE_IN: ${{ vars.APPROVE_IN || 'pipeline' }}
       GH_TOKEN: ${{ github.token }}
       PR: ${{ inputs.pull_request }}
       REASON: ${{ inputs.reason }}
@@ -52,6 +55,10 @@ jobs:
           [ "$DELETE_ADDED" = true ] && set -- --delete-added
           node .iscdm/dist/cli.js rollback --run "runs/PR-$PR" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
           node .iscdm/dist/cli.js report --run "runs/PR-$PR"
+      - if: always()
+        run: |
+          [ -n "$ISCDM_APP_URL" ] && [ -f "runs/PR-$PR/plan.json" ] || exit 0
+          node .iscdm/dist/cli.js send --run "runs/PR-$PR" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" || echo "::warning::This is missing in the app."
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "rollback-PR-${{ inputs.pull_request }}", path: runs/, include-hidden-files: true, retention-days: 90 }

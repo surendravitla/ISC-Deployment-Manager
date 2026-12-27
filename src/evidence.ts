@@ -84,6 +84,18 @@ export function evidenceZip(run: Run, reason: string): { name: string; data: Buf
   return { name: `evidence-${run.id}.zip`, data: zip(entries), files: entries.length, manifestHash: m.manifestHash };
 }
 
+/** The evidence of several deployments in one .zip: a folder for each, and a list of them all for an auditor. */
+export function evidenceOfMany(runs: Run[], rows: string[][], reason: string): { data: Buffer; files: number } {
+  const cell = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""');
+  const entries = [{ name: 'deployments.csv', data: Buffer.from(`\ufeff${rows.map((r) => r.map((v) => `"${cell(v)}"`).join(',')).join('\r\n')}\r\n`, 'utf8') }];
+  for (const run of runs) {
+    const m = buildManifest(run, reason);
+    for (const f of m.files) entries.push({ name: `${run.id}/${f.name}`, data: evidenceBytes(run, f.name) });
+    entries.push({ name: `${run.id}/${MANIFEST}`, data: Buffer.from(`${JSON.stringify(m, null, 2)}\n`, 'utf8') });
+  }
+  return { data: zip(entries), files: entries.length };
+}
+
 /** Checks a run folder against its manifest. Returns the files that differ or are missing. */
 export function checkManifest(run: Run): string[] {
   const m = run.load<Manifest | null>(MANIFEST, null);

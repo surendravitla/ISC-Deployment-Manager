@@ -640,6 +640,12 @@
           </div>
         </section>
 
+        <section class="panel" id="s-pipelines" [hidden]="current() !== 'pipelines'" aria-labelledby="h-pipelines">
+          <div class="panel-head"><h2 tabindex="-1" id="h-pipelines">Pipelines</h2></div>
+          <p class="panel-note">Deployments made by GitHub, GitLab, Azure DevOps or Jenkins, listed here beside the app's own: one place to look, and one place to export evidence from. A pipeline sends its records with a key. The app has no access to the pipeline: deploying and rolling back are started there.</p>
+          @if (current() === 'pipelines') { <app-pipeline-keys [settings]="d" [canEdit]="canEdit()" [on]="!!view()?.settings?.extras?.features?.['pipeline_records']" (changed)="touched()" /> }
+        </section>
+
         <section class="panel" id="s-notify" [hidden]="current() !== 'notify'" aria-labelledby="h-notify">
           <div class="panel-head"><h2 tabindex="-1" id="h-notify">Notifications</h2></div>
           <p class="panel-note">Sent by email, Teams, Slack or your webhook, whichever are set up under Connections.</p>

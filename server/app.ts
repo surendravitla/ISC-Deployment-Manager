@@ -15,6 +15,9 @@ export interface Viewer { name: string; identityId: string | null; authorities?:
 /** What the server needs of the engine (src/): one function that answers every screen request. */
 export interface Engine {
   handleRequest(o: EngineOptions, viewer: Viewer | null, method: string, path: string, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
+  /** Pipelines come with a key an admin made instead of a person's sign-in, and can hand in and read their own deployments only. */
+  pipelineKey?(o: EngineOptions, given: string): unknown | null;
+  handlePipeline?(o: EngineOptions, key: unknown, method: string, path: string, query: Record<string, string>, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
 }
 
 export interface AppParts {
@@ -40,6 +43,8 @@ const TYPES: Record<string, string> = {
 const SMALL_BODY = 5 * 1024 * 1024;
 /** Connector files are sent as base64 inside JSON. */
 const ATTACHMENT_BODY = 280 * 1024 * 1024;
+/** The records of a pipeline's deployment. */
+const RECORDS_BODY = 40 * 1024 * 1024;
 const SCREEN_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const REPORT_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; sandbox";
 
@@ -223,6 +228,15 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     json(res, r.status, r.body);
   }
 
+  async function pipeline(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const given = /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
+    const key = given && engine.pipelineKey ? engine.pipelineKey(options, given) : null;
+    if (!key || !engine.handlePipeline) throw new HttpError(401, 'This key is not known here. An admin makes one under Settings, Pipelines.');
+    const body = req.method === 'POST' ? await bodyOf(req, RECORDS_BODY) : undefined;
+    const r = await engine.handlePipeline(options, key, req.method ?? 'GET', url.pathname.slice('/api/pipeline'.length), Object.fromEntries(url.searchParams), body, (e) => log(`Deployment engine error: ${(e as Error)?.stack ?? e}`));
+    json(res, r.status, r.body);
+  }
+
   // ------------------------------------------------------------------------------------ the screens' files
 
   async function screen(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
@@ -264,6 +278,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     if (is('GET', '/api/auth/me')) return me(req, res);
     if (is('GET', '/api/auth/tenant')) return tenantState(res);
     if (is('POST', '/api/auth/logout')) return signOut(req, res);
+    if (path.startsWith('/api/pipeline/')) return pipeline(req, res, url);
     // The path is passed on as it was sent: the engine decodes the parts itself.
     if (path === '/api/deployments' || path.startsWith('/api/deployments/')) return deployments(req, res, url.pathname.replace(/\/+$/, ''));
     if (path === '/api' || path.startsWith('/api/')) throw new HttpError(404, 'Not found');

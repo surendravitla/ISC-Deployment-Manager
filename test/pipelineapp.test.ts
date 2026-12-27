@@ -1,0 +1,174 @@
+/** Deployments of a pipeline in the app: sent with a key, approved in the app where that is chosen, never run from it. */
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createServer, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { forgetPeople } from '../src/pipelinerecords';
+import { handlePipeline, handleRequest, pipelineKey } from '../src/requests';
+import { createApp } from '../server/app';
+import { Env, setup } from './helpers';
+
+const STEPS = resolve(__dirname, '../../ci/steps.sh');
+const skip = process.platform === 'win32' ? 'the pipeline tools run it on Linux' : false;
+let env: Env;
+let server: Server;
+let url = '';
+const o = () => ({ runsDir: join(env.dir, 'app/runs'), dataDir: join(env.dir, 'app'), policyPath: join(env.dir, 'app/policy.json') });
+const person = (name: string, authorities: string[] = []) => ({ name, identityId: `id-${name}`, authorities });
+const admin = person('admin', ['ORG_ADMIN']);
+const call = async (viewer: any, method: string, path: string, body: object = {}) => { const r = await handleRequest(o(), viewer, method, `/deployments${path}`, body, (e) => console.error(e)); return { status: r.status, body: r.body as any }; };
+const settings = (more: object = {}, extras: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ app_url: 'https://app.acme.example', extras: { features: { pipeline_records: true }, ...extras }, ...more }));
+const git = (...a: string[]) => execFileSync('git', a, { cwd: env.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const commit = (who: string, value: string) => {
+  mkdirSync('config/transform', { recursive: true });
+  writeFileSync('config/transform/Acme Git.json', JSON.stringify({ type: 'TRANSFORM', name: 'Acme Git', object: { name: 'Acme Git', type: 'static', attributes: { value } } }));
+  git('add', '.'); git('-c', `user.name=${who}`, '-c', `user.email=${who}@acme.example`, 'commit', '-qm', `value ${value}`);
+};
+let vars: Record<string, string> = {};
+const step = (name: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> => new Promise((done) => {
+  const p = spawn('sh', [STEPS, name], { cwd: env.dir, env: { ...process.env, GITHUB_ACTIONS: '', GITLAB_CI: 'true', CI_PIPELINE_URL: 'https://gitlab.example/acme/-/pipelines/7', TICKET: 'GL-1', TITLE: 'Acme change', AUTHOR: 'avery.git', ISCDM_SECRETS_KEY: Buffer.alloc(32, 7).toString('base64'),
+    WAIT: '0', ISCDM_POLL_SECONDS: '0', ISCDM_APP_RETRY_MS: '1', ISCDM_APP_POLL_MS: '100', BASE: git('rev-parse', 'HEAD^'), HEAD: git('rev-parse', 'HEAD'), ...vars, ...more } });
+  let out = '';
+  p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
+  p.on('close', (code) => done({ code: code ?? -1, out }));
+});
+
+beforeEach(async () => {
+  env = await setup(); forgetPeople(); vars = {};
+  mkdirSync(join(env.dir, 'app/runs'), { recursive: true });
+  settings();
+  for (const n of ['avery', 'blake', 'casey']) env.prd.addIdentity(`id-${n}`, n, 'Employees', { name: n, email: `${n}@acme.example` });
+  git('init', '--quiet', '-b', 'main');
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
+  writeFileSync('.gitignore', 'runs/\napp/\n');
+  git('add', 'policy.json', '.gitignore'); git('-c', 'user.name=x', '-c', 'user.email=x@acme.example', 'commit', '-qm', 'start');
+  commit('avery', 'one');
+  server = createApp({ config: { websiteUrl: 'http://localhost:1', dataDir: o().dataDir, runsDir: o().runsDir, policyPath: o().policyPath, publicDir: env.dir, signIn: null } as any, engine: { handleRequest, pipelineKey, handlePipeline } as any, version: 'x', log: () => undefined });
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterEach(async () => { server.closeAllConnections(); server.close(); await env.stop(); });
+const people = [{ pipeline: 'avery.git', person: 'avery' }, { pipeline: 'blake.git', person: 'blake' }, { pipeline: 'casey.git', person: 'casey' }];
+
+test('approved in the app: not by who wrote it, not deployed before it or by the approver; the whole story is in the app', { skip }, async () => {
+  assert.equal((await call(person('avery'), 'POST', '/pipeline-keys', { name: 'GitLab acme' })).status, 403);
+  const made = await call(admin, 'POST', '/pipeline-keys', { name: 'GitLab acme', approve: true });
+  assert.match(made.body.key, /^iscdm_/);
+  for (const f of readdirSync(o().dataDir)) if (f.startsWith('pipeline-keys')) assert.ok(!readFileSync(join(o().dataDir, f), 'utf8').includes(made.body.key), f);
+  vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: made.body.key, APPROVE_IN: 'app' };
+
+  const planned = await step('plan');
+  assert.equal(planned.code, 0, planned.out);
+  assert.match(planned.out, /In the app: https:\/\/app\.acme\.example\/#\/deployment\?id=GitLab-acme-GL-1/);
+  const [row] = (await call(admin, 'GET', '')).body;
+  assert.deepEqual([row.id, row.status, row.pipeline.tool, row.pipeline.approveIn, row.pipeline.url], ['GitLab-acme-GL-1', 'Waiting for approval', 'GitLab', 'app', 'https://gitlab.example/acme/-/pipelines/7']);
+
+  // The author is known by another name in the pipeline: until an admin says who that is, nobody approves.
+  const at = `/${row.id}`;
+  assert.match((await call(person('blake'), 'POST', `${at}/decision`, { decision: 'approve' })).body.error, /Nobody in SailPoint was found for avery\.git/);
+  settings({}, { pipeline_people: people }); forgetPeople();
+  assert.match((await call(person('avery'), 'POST', `${at}/decision`, { decision: 'approve' })).body.error, /You wrote part of this change/);
+
+  const early = await step('deploy', { DEPLOYER: 'casey.git' });
+  assert.deepEqual([early.code, /Not approved in the app yet: Independent approval 0 of 1/.test(early.out)], [1, true], early.out);
+  assert.ok(!env.prd.objects['TRANSFORM::Acme Git']);
+  assert.equal((await step('approve', { APPROVER: 'mallory' })).code, 0);
+  assert.ok(!existsSync('runs/GL-1/approvals.json'), 'the pipeline records no approval of its own');
+
+  // The pipeline waits while somebody reads it, and goes on by itself.
+  assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 1);
+  const waiting = step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '1' });
+  await new Promise((r) => setTimeout(r, 1500));
+  const yes = await call(person('blake'), 'POST', `${at}/decision`, { decision: 'approve', comment: 'Read it' });
+  assert.equal(yes.body.status, 'Approved, not deployed', JSON.stringify(yes.body).slice(0, 300));
+  const went = await waiting;
+  assert.deepEqual([went.code, /Waiting for up to 1 minutes/.test(went.out), /Approved in the app by blake/.test(went.out)], [0, true, true], went.out);
+  for (const [path, body] of [['deploy', {}], ['rollback', { reason: 'x' }], ['cleanup', {}], ['next-stage', {}], ['held-back', {}], ['rule-approvals', {}]] as const) {
+    assert.match((await call(admin, 'POST', `${at}/${path}`, body)).body.error, /GitLab runs this deployment/, path);
+  }
+  assert.match((await call(admin, 'POST', '', { ticket: 'x', title: 'x', keys: ['TRANSFORM::Acme Git'], replace: row.id })).body.error, /GitLab runs this deployment/);
+
+  const own = await step('deploy', { DEPLOYER: 'blake.git' });
+  assert.deepEqual([own.code, /blake approved this change and so can't deploy it/.test(own.out)], [1, true], own.out);
+  const who = await step('deploy', { DEPLOYER: 'stranger' });
+  assert.deepEqual([who.code, /Nobody in SailPoint was found for stranger/.test(who.out)], [1, true], who.out);
+  const done = await step('deploy', { DEPLOYER: 'casey.git' });
+  assert.equal(done.code, 0, done.out);
+
+  let d = (await call(admin, 'GET', at)).body;
+  assert.deepEqual([d.status, d.deployedBy, d.approvedBy, d.activityProblem, d.actions.canDeploy, d.actions.canRollback, d.actions.canChange], ['Deployed and verified', 'casey.git', ['blake'], null, false, false, false]);
+  assert.ok(d.events.some((e: any) => e.event === 'approve' && e.actor === 'blake') && d.events.some((e: any) => e.event === 'verified'));
+  const back = await step('rollback', { DEPLOYER: 'casey.git', REASON: 'test', DELETE_ADDED: 'true' });
+  assert.equal(back.code, 0, back.out);
+  d = (await call(admin, 'GET', at)).body;
+  assert.deepEqual([d.status, d.rolledBackBy], ['Rolled back', 'casey.git']);
+
+  const z = await call(admin, 'POST', '/evidence-zip', { ids: [row.id] });
+  const names = Buffer.from(z.body.base64, 'base64').toString('latin1');
+  for (const n of ['deployments.csv', 'plan.json', 'approvals.json', 'pipeline-audit.jsonl', 'report.html', 'evidence-manifest.json']) assert.ok(names.includes(n), n);
+  assert.equal((await call(person('avery'), 'POST', '/evidence-zip', { ids: [] })).status, 400);
+});
+
+test('approved in the pipeline: only shown here, and the pipeline goes on when the app is away', { skip }, async () => {
+  const { key } = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: false })).body;
+  vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: key };
+  assert.equal((await step('plan')).code, 0);
+  assert.match((await call(person('blake'), 'POST', '/Git-GL-1/decision', { decision: 'approve' })).body.error, /Approved in GitLab, not here/);
+  assert.equal((await step('approve', { APPROVER: 'blake.git' })).code, 0);
+  assert.deepEqual((await call(admin, 'GET', '/Git-GL-1')).body.approvedBy, ['blake.git']);
+  const refused = await step('plan', { APPROVE_IN: 'app' });
+  assert.deepEqual([refused.code, /that is off for the key "Git"/.test(refused.out)], [1, true], refused.out);
+  const away = { ISCDM_APP_URL: 'http://127.0.0.1:9' };
+  assert.equal((await step('plan', { ...away, APPROVE_IN: 'app' })).code, 1, 'without the app nobody could approve');
+  assert.equal((await step('plan')).code, 0);
+  assert.equal((await step('approve', { ...away, APPROVER: 'blake.git' })).code, 0);
+  const d = await step('deploy', { ...away, DEPLOYER: 'casey.git' });
+  assert.deepEqual([d.code, /missing in the app/.test(d.out)], [0, true], d.out);
+  assert.equal((await step('deploy', { ...away, APPROVE_IN: 'app', DEPLOYER: 'casey.git' })).code, 1);
+});
+
+test('a plan made again needs a new approval; rejected, withdrawn, another plan and a removed key stop the deploy', { skip }, async () => {
+  settings({}, { pipeline_people: people });
+  const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;
+  vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: made.key, APPROVE_IN: 'app' };
+  const decide = (decision: string) => call(person('blake'), 'POST', '/Git-GL-1/decision', { decision, comment: 'because' });
+  const deploy = async (why: RegExp) => { const r = await step('deploy', { DEPLOYER: 'casey.git' }); assert.equal(r.code, 1); assert.match(r.out, why); };
+  assert.equal((await step('plan')).code, 0); assert.equal((await decide('approve')).status, 200);
+  commit('avery', 'two'); assert.equal((await step('plan')).code, 0);
+  await deploy(/Not approved in the app yet/);
+  assert.equal((await decide('reject')).status, 200); await deploy(/Rejected in the app by blake: because/);
+  assert.equal((await step('plan')).code, 0);
+  assert.equal((await call(admin, 'POST', '/Git-GL-1/withdraw', { reason: 'x' })).status, 200); await deploy(/Withdrawn in the app by admin/);
+  assert.equal((await step('plan')).code, 0); assert.equal((await decide('approve')).status, 200);
+  const plan = JSON.parse(readFileSync('runs/GL-1/plan.json', 'utf8'));
+  writeFileSync('runs/GL-1/plan.json', JSON.stringify({ ...plan, bundleHash: 'f'.repeat(64) })); await deploy(/another one than the one to be deployed/);
+  writeFileSync('runs/GL-1/plan.json', JSON.stringify(plan));
+  assert.equal((await call(admin, 'POST', `/pipeline-keys/${made.keys[0].id}`, { remove: true })).body.length, 0);
+  await deploy(/This key is not known here/);
+  assert.ok(!env.prd.objects['TRANSFORM::Acme Git']);
+});
+
+test('what a pipeline sends is checked, and its key opens nothing else', { skip }, async () => {
+  const { key } = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: false })).body;
+  const ask = (path: string, body?: unknown, k = key) => fetch(url + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${k}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  assert.equal((await ask('/api/pipeline/deployments', {}, `iscdm_${'a'.repeat(43)}`)).status, 401);
+  for (const p of ['/api/deployments', '/api/deployments/settings']) assert.ok([401, 503].includes((await ask(p)).status), p);
+  assert.equal((await ask('/api/pipeline/deployments/x')).status, 404);
+  assert.equal((await step('plan')).code, 0);
+  const plan = { ...JSON.parse(readFileSync('runs/GL-1/plan.json', 'utf8')), title: '<b>x</b>' };
+  const half = { adds: ['TRANSFORM::A'], modifies: {}, warnings: [], target: 'acme', bundleHash: 'a'.repeat(64), created: new Date().toISOString() };
+  const send = (more: object, files: object = {}) => ask('/api/pipeline/deployments', { ticket: 'T1', files: { 'plan.json': plan, ...files }, ...more });
+  for (const bad of [{ ticket: '../x' }, { files: {} }, { files: { 'plan.json': { ...plan, adds: 'x' } } }, { files: { 'plan.json': half } }]) assert.equal((await send(bad)).status, 400);
+  assert.ok(!existsSync(join(o().runsDir, 'Git-T1')), 'nothing is left of one that could not be shown');
+  const ok = await send({ url: 'javascript:alert(1)' }, { '../../evil.json': {}, 'target-before.json': { a: 1 }, 'approvals.json': [] });
+  assert.equal(ok.status, 200, await ok.text());
+  const kept = readdirSync(join(o().runsDir, 'Git-T1'));
+  assert.deepEqual(kept.filter((f) => /evil|target-before/.test(f)), []);
+  assert.equal((await call(admin, 'GET', '')).body[0].pipeline.url, '');
+  assert.equal((await send({}, { 'plan.json': { ...plan, created: '2020-01-01T00:00:00Z' } })).status, 409, 'an older plan never replaces a newer one');
+  settings({ extras: { features: {} } });
+  assert.equal((await send({})).status, 409);
+});

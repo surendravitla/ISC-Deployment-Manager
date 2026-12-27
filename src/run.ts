@@ -103,7 +103,11 @@ export class Run {
    * by someone who recomputed every hash: copies kept in evidence storage are the answer to that.
    */
   activityProblem(): string | null {
-    const file = join(this.dir, 'audit.jsonl');
+    return this.chainProblem('audit.jsonl') ?? this.chainProblem('pipeline-audit.jsonl');
+  }
+
+  private chainProblem(name: string): string | null {
+    const file = join(this.dir, name);
     if (!existsSync(file)) return null;
     const lines = readText(file).split('\n').filter((l) => l.trim());
     let chained = false;
@@ -125,7 +129,14 @@ export class Run {
   }
 
   events(): AuditEvent[] {
-    const p = join(this.dir, 'audit.jsonl');
+    const own = this.eventsIn('audit.jsonl');
+    // A deployment made by a pipeline: what the pipeline did, and what was done here, in the order it happened.
+    const theirs = this.eventsIn('pipeline-audit.jsonl');
+    return theirs.length ? [...theirs, ...own].sort((a, b) => String(a.at).localeCompare(String(b.at))) : own;
+  }
+
+  private eventsIn(name: string): AuditEvent[] {
+    const p = join(this.dir, name);
     if (!existsSync(p)) return [];
     // A line cut short by the app stopping while it was written is left out instead of hiding the whole deployment.
     const out: AuditEvent[] = [];

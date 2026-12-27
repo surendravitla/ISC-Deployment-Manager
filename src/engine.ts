@@ -30,17 +30,18 @@ import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } fro
 import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
-import { deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
+import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
+import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
-import { RequirementState, partsIn, requirementGroups, requirementStates, windowProblem } from './governance';
+import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, windowProblem } from './governance';
 import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed } from './tenantdrift';
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys } from './overlaps';
-import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceZip, exportEvidence } from './evidence';
+import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
@@ -173,7 +174,7 @@ function previousState(o: EngineOptions, prevId: string): { runId: string; sourc
   const prev = openRun(o, prevId);
   if (!prev) return { runId: prevId, sourceBundleHash: '', problem: `deployment ${prevId} was not found.`, stage: '' };
   const pp = prev.load<Plan>('plan.json');
-  const hash = pp.sourceBundleHash ?? canonicalHash(prev.load('bundle.json'));
+  const hash = pp.sourceBundleHash ?? bundleHashOf(prev);
   const v = prev.load<VerifyResult | null>('verify.json', null);
   const w = prev.load<WatchState | null>('watch.json', null);
   let problem: string | null = null;
@@ -197,6 +198,19 @@ function mustRun(o: EngineOptions, id: string): Run {
   if (!r) throw new EngineError('This deployment is not in this app\'s list. It may have been made on another computer or on the team server: open it there, or use the link from that app.', 404);
   return r;
 }
+
+/** What was planned, as a hash. A pipeline keeps the bundle itself: here it is a copy without credentials. */
+const bundleHashOf = (run: Run): string => (run.has(PIPELINE_FILE) ? run.load<Plan>('plan.json').bundleHash : canonicalHash(run.load('bundle.json')));
+
+/** What stops a plan: the rules here, or for a plan of a pipeline the ones it was made with. */
+const planProblems = (policy: Policy, run: Run, p: Plan): string[] => pipelineOf(run)?.problems ?? checkPlan(policy, p);
+
+/** Deploying, rolling back and planning again are the pipeline's own: the app has no access to it. */
+function mustBeOurs(run: Run): void {
+  const l = pipelineOf(run);
+  if (l) throw new EngineError(pipelineRuns(l), 409);
+}
+const pipelineRuns = (l: PipelineMeta): string => `${l.tool} runs this deployment. Deploy it or roll it back there.`;
 
 async function mustHaveRole(o: EngineOptions, role: 'authors' | 'approvers' | 'deployers' | 'admins', viewer: Viewer | null): Promise<Viewer> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
@@ -314,6 +328,8 @@ export interface DeploymentSummary {
   doing: string | null;
   /** Another deployment changes the same objects: why this one can't be deployed yet. */
   held: string | null;
+  /** Set for a deployment a pipeline makes: where it runs, and where it is approved. */
+  pipeline: { tool: string; name: string; url: string; approveIn: 'pipeline' | 'app'; goesAround: boolean } | null;
 }
 
 function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary {
@@ -321,7 +337,8 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   const busy = isBusy(run.id, dataDir);
   let [label, tone] = status(run);
   // Stopped by the settings (a warning, a blocked type, too many objects) rather than by the plan itself.
-  const stopped = policy && label === 'Waiting for approval' ? checkPlan(policy, p) : [];
+  const link = pipelineOf(run);
+  const stopped = policy && label === 'Waiting for approval' ? planProblems(policy, run, p) : [];
   if (stopped.length) [label, tone] = ['Needs fixing', 'bad'];
   // While a step is still writing, its unfinished record reads like a stopped one, or like the state before it.
   const running = busy && dataDir ? stepsRunningHere().find((j) => j.runId === run.id) : undefined;
@@ -336,6 +353,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     planned: p.created, problems: Math.max((p.blockers ?? []).length, stopped.length),
     approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve').map((a) => a.approver),
     ...lastDone(events), held: null,
+    pipeline: link ? { tool: link.tool, name: link.keyName, url: link.url, approveIn: link.approveIn, goesAround: !!link.goesAround } : null,
     doing: running?.step ?? null,
   };
 }
@@ -714,15 +732,34 @@ export interface DeploymentDetail extends DeploymentSummary {
   laterStages: { id: string; stage: string; status: string }[];
 }
 
+/** The approvals a plan needs. For a plan of a pipeline at least as many as the rules here ask for. */
+function approvalsNeeded(policy: Policy, p: Plan, pipeline: boolean): ApprovalRequirement[] {
+  const list = p.approvalRequirements?.length || !pipeline ? p.approvalRequirements : undefined;
+  const reqs = list ?? [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
+  return pipeline ? reqs.map((r, i) => (i ? r : { ...r, count: Math.max(r.count, policy.min_approvals) })) : reqs;
+}
+
+/** Why this person can't approve a pipeline's change here, or null. Without knowing who wrote it, nobody can. */
+async function pipelineApprover(o: EngineOptions, policy: Policy, link: PipelineMeta, viewer: Viewer): Promise<string | null> {
+  if (!featureOn(policy.extras, 'pipeline_records')) return featureOffText('pipeline_records');
+  if (!readKeys(dataDirOf(o)).some((k) => k.id === link.keyId && k.approve)) return `The key of ${link.keyName} was removed, or its approvals are no longer given here.`;
+  if (!policy.forbid_self_approval) return null;
+  const w = await wroteIt(link.writers, viewer, personFinder(client(o, 'target'), policy.extras.pipeline_people));
+  if (w.wrote) return "You wrote part of this change, so you can't approve it.";
+  if (!link.writers.length) return `${link.tool} didn't say who wrote this change, so nobody can approve it here.`;
+  return w.unknown.length ? `Nobody in SailPoint was found for ${w.unknown.join(', ')}, who wrote part of this change, so the app can't tell whether that is you. An admin adds the person under Settings, Pipelines.` : null;
+}
+
 async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null): Promise<ApprovalState> {
   const policy = policyOf(o);
   const p = run.load<Plan>('plan.json');
-  const bundleHash = canonicalHash(run.load('bundle.json'));
+  const link = pipelineOf(run);
+  const bundleHash = bundleHashOf(run);
   const approvals = run.load<Approval[]>('approvals.json', []);
   const valid = validApprovers(policy, p, approvals, bundleHash);
   const author = (p.author || '').toLowerCase();
   let reason: string | null = null;
-  const problems = checkPlan(policy, p);
+  const problems = planProblems(policy, run, p);
   if (run.has('deploy.json')) reason = 'Already deployed.';
   else if (run.has('withdrawn.json')) reason = 'This deployment was withdrawn. Plan it again as a new one.';
   else if (replanningReason(p)) reason = replanningReason(p);
@@ -731,6 +768,8 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   else if (!viewer) reason = 'Sign in to approve.';
   else if (policy.forbid_self_approval && viewer.name.toLowerCase() === author) reason = "You wrote this change, so you can't approve it.";
   else if (valid.has(viewer.name.toLowerCase())) reason = "You've already approved this change.";
+  else if (link && link.approveIn !== 'app') reason = `Approved in ${link.tool}, not here.`;
+  else if (link && (reason = await pipelineApprover(o, policy, link, viewer))) { /* said */ }
   else {
     const r = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
     if (!r.allowed) {
@@ -741,7 +780,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
       if (!groups.length && !named) reason = r.reason ?? 'You are not an approver.';
     }
   }
-  const reqs = p.approvalRequirements ?? [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
+  const reqs = approvalsNeeded(policy, p, !!link);
   return {
     // Names as the approvers signed in, not lower-cased.
     needed: policy.min_approvals, have: valid.size,
@@ -781,7 +820,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   else if (!pausedJ && overlapHold(overlaps)) deployReason = overlapHold(overlaps);
   else {
     const plan = run.load<Plan>('plan.json');
-    const problems = checkApply(policy, plan, run.load<Approval[]>('approvals.json', []), viewer.name, canonicalHash(run.load('bundle.json')));
+    const problems = checkApply(policy, plan, run.load<Approval[]>('approvals.json', []), viewer.name, bundleHashOf(run));
     if (plan.previousRun) {
       const prev = previousState(o, plan.previousRun);
       if (prev.problem) problems.unshift(`Deployment path: ${prev.problem}`);
@@ -838,7 +877,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
     if (!r.allowed) heldReason = r.reason ?? 'You are not a deployer.';
     else {
-      const problems = checkApply(policy, run.load<Plan>('plan.json'), run.load<Approval[]>('approvals.json', []), viewer.name, canonicalHash(run.load('bundle.json')));
+      const problems = checkApply(policy, run.load<Plan>('plan.json'), run.load<Approval[]>('approvals.json', []), viewer.name, bundleHashOf(run));
       if (problems.length) heldReason = problems[0];
     }
   }
@@ -853,8 +892,17 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   }
   // One place only: also for a plan made before the setting. A deploy that stopped part-way may still be finished.
   if (!deployReason && !paused) deployReason = sourceRefused(policy, !!run.load<Plan>('plan.json').git);
+  const link = pipelineOf(run);
+  if (link) {
+    // Its own state, or that another deployment goes first, is still worth saying.
+    if (!run.has('deploy.json') && !run.has('withdrawn.json') && !(overlaps.length && deployReason?.startsWith('Held'))) deployReason = pipelineRuns(link);
+    deployReason ??= pipelineRuns(link);
+    rollbackReason = run.has('rollback.json') ? 'Already rolled back.' : pipelineRuns(link);
+    cleanupReason = pipelineRuns(link);
+    heldReason = pipelineRuns(link);
+  }
   // Read-only mode: nothing is written to a tenant, whoever asks.
-  if (policy.read_only) {
+  if (policy.read_only && !link) {
     deployReason = READ_ONLY;
     rollbackReason = READ_ONLY;
     cleanupReason = READ_ONLY;
@@ -890,7 +938,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
   let ts: TicketStatus | null = null;
   let ticketError: string | null = null;
   try {
-    ts = await ticketStatus(policyOf(o), p.ticket);
+    if (!run.has(PIPELINE_FILE)) ts = await ticketStatus(policyOf(o), p.ticket);
   } catch (e) {
     ticketError = (e as Error).message;
   }
@@ -901,14 +949,14 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     approval: await approvalState(o, run, viewer),
     actions: await actionState(o, run, viewer),
     leftForLater: run.load<LeftForLater[]>('left-for-later.json', []),
-    rulesNotLive: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ({ key: r.key, state: r.state, text: ruleStateText(r, runTarget(o, p).tenantName), checkedAt: r.checkedAt })) : [],
+    rulesNotLive: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ({ key: r.key, state: r.state, text: ruleStateText(r, p.target), checkedAt: r.checkedAt })) : [],
     ticketStatus: ts, ticketError,
     deploy: run.load('deploy.json', null as unknown),
     verify: run.load('verify.json', null as unknown),
     rollback: rollbackOf(run) as unknown,
     events: run.events(),
     activityProblem: run.activityProblem(),
-    rollbackPoint: run.has('target-before.json') ? { takenAt: statSync(join(run.dir, 'target-before.json')).mtime.toISOString() } : null,
+    rollbackPoint: run.has('target-before.json') && !run.has(PIPELINE_FILE) ? { takenAt: statSync(join(run.dir, 'target-before.json')).mtime.toISOString() } : null,
     lastJob: lastJobFor(o, run.id),
     watch: run.load<WatchState | null>('watch.json', null),
     evidence: run.load<EvidenceRecord[]>('evidence.json', []),
@@ -920,6 +968,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
 }
 
 function nextStageOf(o: EngineOptions, run: Run, p: Plan): DeploymentDetail['nextStage'] {
+  if (run.has(PIPELINE_FILE)) return null;
   const list = stages(o);
   const i = list.findIndex((x) => x.name === (p.stage ?? 'target'));
   if (i < 0 || i === list.length - 1) return null;
@@ -936,6 +985,8 @@ function nextStageOf(o: EngineOptions, run: Run, p: Plan): DeploymentDetail['nex
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
 export interface ApprovalItem {
+  /** The tool that makes it, for a deployment of a pipeline. */
+  tool: string | null;
   /** Another deployment changes the same objects: why this one can't be deployed yet. */
   held: string | null;
   id: string;
@@ -967,7 +1018,7 @@ export interface ApprovalItem {
 export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Promise<ApprovalItem[]> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const out: ApprovalItem[] = [];
-  for (const s of listDeployments(o).filter((x) => x.status === 'Waiting for approval')) {
+  for (const s of listDeployments(o).filter((x) => x.status === 'Waiting for approval' && x.pipeline?.approveIn !== 'pipeline')) {
     const run = openRun(o, s.id);
     if (!run) continue;
     const p = run.load<Plan>('plan.json');
@@ -983,6 +1034,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       review: (p.analysis?.findings ?? []).filter((f) => f.level === 'high').map((f) => `${f.key}: ${f.message}`),
       requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
       held: s.held,
+      tool: s.pipeline?.tool ?? null,
       notYours: state.cannotDecideReason,
       openFirst: deletes.length ? `It deletes ${deletes.length === 1 ? 'an object, so it is approved by itself: open it and type the name of what is deleted' : 'objects, so it is approved by itself: open it and type the name of each one'}.` : null,
     });
@@ -1008,7 +1060,7 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
   const state = await approvalState(o, run, viewer);
   if (!state.canDecide) throw new EngineError(state.cannotDecideReason ?? 'Not allowed.', 409);
   const policy = policyOf(o);
-  const inGroups = await viewerGroups(requirementGroups(policy), viewer, client(o, 'target'));
+  const inGroups = await viewerGroups([...new Set([...requirementGroups(policy), ...(run.load<Plan>('plan.json').approvalRequirements ?? []).flatMap((r) => r.groups)])], viewer, client(o, 'target'));
   // One decision at a time per deployment, across computers sharing the data folder.
   await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
     asSeen();
@@ -1270,6 +1322,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   const who = await mustHaveRole(o, 'authors', viewer);
   const fixing = req.replace ? mustRun(o, String(req.replace)) : null;
   if (fixing) {
+    mustBeOurs(fixing);
     const a = await actionState(o, fixing, viewer);
     if (!a.canChange) throw new EngineError(a.cannotChangeReason ?? "This deployment can't be planned again.", 409);
     req.ticket = fixing.load<Plan>('plan.json').ticket;
@@ -1294,6 +1347,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   let previous: ReturnType<typeof previousState> | undefined;
   let prevBundle: ExportDoc | undefined;
   if (req.previousRun) {
+    const before = openRun(o, String(req.previousRun));
+    if (before) mustBeOurs(before);
     previous = previousState(o, String(req.previousRun));
     if (idx === 0 || previous.stage !== list[idx - 1].name) throw new EngineError(`${req.previousRun} isn't a ${idx > 0 ? list[idx - 1].name : 'previous'}-stage deployment.`, 400);
     const prev = openRun(o, String(req.previousRun))!;
@@ -1426,6 +1481,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
 /** Starts the plan for the next stage, reusing this deployment's verified bundle and the author's checks. */
 export async function startNextStage(o: EngineOptions, id: string, viewer: Viewer | null, req: { canaries?: string[]; ticket?: string; title?: string } = {}): Promise<JobRecord & { deploymentId: string }> {
   const run = mustRun(o, id);
+  mustBeOurs(run);
   const p = run.load<Plan>('plan.json');
   const next = nextStageOf(o, run, p);
   if (!next) throw new EngineError('This deployment is already at the last stage.', 409);
@@ -1445,6 +1501,7 @@ const sourceOf = (o: EngineOptions, run: Run): IscClient | null => (run.load<Pla
 
 export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer | null, given: DeployInputs = {}): Promise<JobRecord> {
   const run = mustRun(o, id);
+  mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
   const a = await actionState(o, run, who);
   if (!a.canDeploy) throw new EngineError(a.cannotDeployReason ?? 'Not allowed.', 409);
@@ -1534,6 +1591,7 @@ function resumeLater(o: EngineOptions, run: Run, actor: string, step: 'plan' | '
 /** Deploys what the deploy held back (a feature SailPoint had switched off), under the same approval. */
 export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: Viewer | null): Promise<JobRecord> {
   const run = mustRun(o, id);
+  mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
   const a = await actionState(o, run, who);
   if (!a.canDeployHeldBack) throw new EngineError(a.cannotDeployHeldBackReason ?? 'Not allowed.', 409);
@@ -1548,6 +1606,7 @@ export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: 
 
 export async function startRollback(o: EngineOptions, id: string, viewer: Viewer | null, reason: string, deleteAdded = false): Promise<JobRecord> {
   const run = mustRun(o, id);
+  mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
   if (!reason.trim()) throw new EngineError('Say why you are rolling back.', 400);
   const a = await actionState(o, run, who);
@@ -1566,6 +1625,7 @@ export async function startRollback(o: EngineOptions, id: string, viewer: Viewer
 /** Asks SailPoint again whether the connector rules of a deployment are approved. */
 export async function checkRuleApprovals(o: EngineOptions, id: string, viewer: Viewer | null): Promise<{ rules: number; notLive: number }> {
   const run = mustRun(o, id);
+  mustBeOurs(run);
   const who = await mustApproveOrDeploy(o, viewer);
   if (!run.has('deploy.json') && !run.has('rollback.json')) throw new EngineError('This deployment is not deployed.', 409);
   if (run.has('rollback.json')) {
@@ -1580,6 +1640,7 @@ export async function checkRuleApprovals(o: EngineOptions, id: string, viewer: V
 
 export async function startRetryCleanup(o: EngineOptions, id: string, viewer: Viewer | null): Promise<JobRecord> {
   const run = mustRun(o, id);
+  mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
   const a = await actionState(o, run, who);
   if (!a.leftToDelete.length) throw new EngineError('Nothing is left to delete.', 409);
@@ -1602,7 +1663,7 @@ export async function runDueWatches(o: EngineOptions, at = new Date()): Promise<
   const policy = policyOf(o);
   for (const d of readdirSync(o.runsDir)) {
     const run = openRun(o, d);
-    if (!run || run.has('rollback.json') || isBusy(run.id, dataDirOf(o))) continue;
+    if (!run || run.has(PIPELINE_FILE) || run.has('rollback.json') || isBusy(run.id, dataDirOf(o))) continue;
     const w = run.load<WatchState | null>('watch.json', null);
     if (!w || w.status !== 'scheduled' || new Date(w.dueAt) > at) continue;
     try {
@@ -1625,7 +1686,7 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
   const policy = policyOf(o);
   for (const d of readdirSync(o.runsDir)) {
     const run = openRun(o, d);
-    if (!run || isBusy(run.id, dataDirOf(o))) continue;
+    if (!run || run.has(PIPELINE_FILE) || isBusy(run.id, dataDirOf(o))) continue;
     const j = pausedJournal(run);
     if (!j?.firstPausedAt) continue;
     const since = at.getTime() - Date.parse(j.firstPausedAt);
@@ -1697,6 +1758,207 @@ export async function evidenceZipNow(o: EngineOptions, id: string, viewer: Viewe
   run.audit('evidence-downloaded', viewer.name);
   const z = evidenceZip(run, `downloaded by ${viewer.name}`);
   return { name: z.name, base64: z.data.toString('base64'), files: z.files, manifestHash: z.manifestHash };
+}
+
+/** The evidence of several deployments as one .zip, with a list of them: who asked, approved and deployed, when, and how it ended. */
+export async function evidenceOfDeployments(o: EngineOptions, viewer: Viewer | null, ids: string[]): Promise<{ name: string; base64: string; deployments: number }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const policy = policyOf(o);
+  const target = client(o, 'target');
+  if (!(await Promise.all((['deployers', 'approvers', 'admins'] as const).map((r) => checkRole(policy, r, viewer, target)))).some((r) => r.allowed)) throw new EngineError('Only approvers, deployers and admins can export evidence.', 403);
+  const want = [...new Set(ids)];
+  if (!want.length) throw new EngineError('Choose at least one deployment.', 400);
+  if (want.length > 100) throw new EngineError('At most 100 deployments go in one file. Search for a part of them first.', 400);
+  const list = listDeployments(o).filter((s) => want.includes(s.id));
+  if (!list.length) throw new EngineError('Not found', 404);
+  const rows = [['Deployment', 'Ticket', 'Title', 'Made by', 'Author', 'Target', 'Planned', 'Approved by', 'Approved', 'Deployed by', 'Deployed', 'Rolled back by', 'Rolled back', 'Status', 'New', 'Changed', 'Deleted', 'Risk']];
+  const runs: Run[] = [];
+  for (const s of list) {
+    const run = mustRun(o, s.id);
+    const yes = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve');
+    rows.push([s.id, s.ticket, s.title, s.pipeline ? `${s.pipeline.tool} (${s.pipeline.name})` : 'App', s.author, s.target, s.planned, yes.map((a) => a.approver).join('; '), yes.map((a) => a.at).join('; '),
+      s.deployedBy ?? '', s.deployedAt ?? '', s.rolledBackBy ?? '', s.rolledBackAt ?? '', s.status, String(s.adds), String(s.modifies), String(s.deletes), s.risk ?? '']);
+    run.save('report.html', render(run));
+    run.audit('evidence-downloaded', viewer.name);
+    runs.push(run);
+  }
+  const z = evidenceOfMany(runs, rows, `downloaded by ${viewer.name}`);
+  return { name: `evidence-${new Date().toISOString().slice(0, 10)}-${runs.length}-deployments.zip`, base64: z.data.toString('base64'), deployments: runs.length };
+}
+
+// ------------------------------------------------------------------------------- deployments of pipelines
+
+export type PipelineKeyView = Omit<PipelineKey, 'hash'>;
+const shownKeys = (o: EngineOptions): PipelineKeyView[] => readKeys(dataDirOf(o)).map(({ hash: _hash, ...k }) => k);
+
+export async function pipelineKeys(o: EngineOptions, viewer: Viewer | null): Promise<PipelineKeyView[]> {
+  await mustHaveRole(o, 'admins', viewer);
+  return shownKeys(o);
+}
+
+/** Makes a key for one pipeline. The answer is the only time the key is shown. */
+export async function addPipelineKey(o: EngineOptions, viewer: Viewer | null, name: string, approve: boolean): Promise<{ key: string; keys: PipelineKeyView[] }> {
+  const who = await mustHaveRole(o, 'admins', viewer);
+  if (!featureOn(policyOf(o).extras, 'pipeline_records')) throw new EngineError(featureOffText('pipeline_records'), 409);
+  const n = name.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(n)) throw new EngineError('Give the pipeline a name of letters, digits, spaces, dots and dashes, at most 40.', 400);
+  return withLock(dataDirOf(o), 'pipeline-keys', 'The pipeline keys', () => {
+    const keys = readKeys(dataDirOf(o));
+    if (keys.some((k) => recordId(k.name, '') === recordId(n, ''))) throw new EngineError(`There is a key named "${n}" already.`, 409);
+    const k = makeKey(n, approve, who.name);
+    saveKeys(dataDirOf(o), [...keys, k.record]);
+    noteKeys(o, who.name, `key-made`, n, { approve });
+    return { key: k.key, keys: shownKeys(o) };
+  });
+}
+
+/** Changes where a pipeline's approvals are given, or removes its key. Its deployments stay in the list. */
+export async function changePipelineKey(o: EngineOptions, viewer: Viewer | null, id: string, change: { approve?: boolean; remove?: boolean }): Promise<PipelineKeyView[]> {
+  const who = await mustHaveRole(o, 'admins', viewer);
+  return withLock(dataDirOf(o), 'pipeline-keys', 'The pipeline keys', () => {
+    const keys = readKeys(dataDirOf(o));
+    const k = keys.find((x) => x.id === id);
+    if (!k) throw new EngineError('This key is no longer there.', 404);
+    saveKeys(dataDirOf(o), change.remove ? keys.filter((x) => x !== k) : keys.map((x) => (x === k ? { ...x, approve: change.approve ?? x.approve } : x)));
+    noteKeys(o, who.name, change.remove ? 'key-removed' : 'key-changed', k.name, change.remove ? {} : { approve: change.approve });
+    return shownKeys(o);
+  });
+}
+
+/** Who made, changed and removed keys. Never the key. */
+function noteKeys(o: EngineOptions, by: string, event: string, name: string, more: object): void {
+  appendFileSync(join(dataDirOf(o), 'pipeline-keys.log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), by, event, name, ...more })}\n`);
+}
+
+/** The key a pipeline showed, or null. Checked before anything it sends is read. */
+export function pipelineKey(o: EngineOptions, given: string): PipelineKey | null { return keyFor(dataDirOf(o), given); }
+
+const plainText = (v: unknown, max = 300): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
+
+const UNREADABLE = "The plan in this message can't be read. The pipeline and the app should use the same version.";
+
+/** Takes the records of a pipeline's deployment. The same plan sent again only adds what happened since. */
+async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string, any>): Promise<{ id: string; url: string; approveIn: 'app' | 'pipeline'; note: string | null }> {
+  const ticket = String(b.ticket ?? '');
+  if (!RUN_ID.test(ticket)) throw new EngineError('The deployment has no name the app can use.', 400);
+  const files = (b.files && typeof b.files === 'object' ? b.files : {}) as Record<string, any>;
+  const plan = files['plan.json'];
+  const texts = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  if (!plan || typeof plan !== 'object' || !texts(plan.adds) || !texts(plan.warnings) || !plan.modifies || typeof plan.modifies !== 'object' || !Object.values(plan.modifies).every(Array.isArray) || typeof plan.target !== 'string' || !plan.target
+    || !/^[0-9a-f]{64}$/.test(String(plan.bundleHash)) || Number.isNaN(Date.parse(plan.created)) || (plan.blockers !== undefined && !texts(plan.blockers))) throw new EngineError(UNREADABLE, 400);
+  for (const f of RECORD_TEXT) if (files[f] !== undefined && typeof files[f] !== 'string') throw new EngineError(`${f} can't be read.`, 400);
+  if (files['approvals.json'] !== undefined && !Array.isArray(files['approvals.json'])) throw new EngineError("approvals.json can't be read.", 400);
+  const policy = policyOf(o);
+  if (b.approveIn === 'app' && !key.approve) throw new EngineError(`The pipeline takes its approvals from the app, but that is off for the key "${key.name}". An admin switches it on under Settings, Pipelines.`, 409);
+  const id = recordId(key.name, ticket);
+  const link: PipelineMeta = {
+    tool: plainText(b.tool, 40) || 'Pipeline', url: /^https?:\/\/[^\s"'<>\\]+$/i.test(String(b.url ?? '')) ? String(b.url).slice(0, 500) : '', repository: plainText(b.repository),
+    keyId: key.id, keyName: key.name, ticket, approveIn: b.approveIn === 'app' ? 'app' : 'pipeline', ...(key.approve && b.approveIn !== 'app' ? { goesAround: true } : {}),
+    writers: (Array.isArray(b.writers) ? b.writers : []).filter(texts).slice(0, 200).map((w: string[]) => w.map((x) => plainText(x, 200)).filter(Boolean).slice(0, 6)),
+    problems: (texts(b.problems) ? (b.problems as string[]) : []).slice(0, 100).map((x) => plainText(x, 1000)), receivedAt: new Date().toISOString(),
+  };
+  const isNew = await withLock(dataDirOf(o), `pipeline-${id}`, `Deployment ${id}`, async () => {
+    const had = openRun(o, id);
+    if (had && pipelineOf(had)?.keyId !== key.id) throw new EngineError(`There is another deployment named ${id}. Remove or rename one of the two pipelines' keys.`, 409);
+    const before = had?.load<Plan>('plan.json');
+    const fresh = before?.created !== plan.created;
+    if (had && fresh) {
+      if (Date.parse(plan.created) < Date.parse(before!.created)) throw new EngineError('The app has a later plan of this deployment.', 409);
+      if (had.has('deploy.json')) throw new EngineError(`${ticket} was deployed already. A new change needs a name of its own.`, 409);
+      archivePlan(had, policy.keep_earlier_plans ?? 3);
+      for (const f of ['withdrawn.json', 'deploy-journal.json', 'never-reached.json']) rmSync(join(had.dir, f), { force: true });
+    } else if (had && before!.bundleHash !== plan.bundleHash) throw new EngineError('This plan is not the one the app has.', 409);
+    const run = new Run(join(o.runsDir, id));
+    const first = had && !fresh ? pipelineOf(had) : null;
+    // Who wrote a plan is said once, with the plan: a later message can't leave somebody out.
+    if (first) Object.assign(link, { writers: first.writers, problems: first.problems, approveIn: first.approveIn, repository: link.repository || first.repository });
+    run.save(PIPELINE_FILE, link);
+    for (const f of RECORD_JSON) {
+      // Approvals given here are the app's to keep, whatever the pipeline has.
+      if (files[f] === undefined || (f === 'approvals.json' && link.approveIn === 'app')) continue;
+      run.save(f, files[f]);
+    }
+    if (typeof files['plan.md'] === 'string') run.save('plan.md', files['plan.md']);
+    if (typeof files['audit.jsonl'] === 'string') run.save(PIPELINE_AUDIT, files['audit.jsonl']);
+    try { run.save('report.html', render(run)); summary(run, dataDirOf(o), policy); } catch {
+      // Something its pages need isn't there: nothing of it is kept, rather than a deployment nobody can open.
+      if (!had) rmSync(run.dir, { recursive: true, force: true });
+      throw new EngineError(UNREADABLE, 400);
+    }
+    return fresh;
+  });
+  const run = mustRun(o, id);
+  const stage = stages(o).find((s) => stageClient(s)?.tenantName.toLowerCase() === plan.target.toLowerCase());
+  const wrote = !!(files['deploy.json'] || files['deploy-journal.json'] || files['rollback.json']);
+  if (wrote && stage) markDeployed(dataDirOf(o), stage.name, [...plan.adds, ...Object.keys(plan.modifies)]);
+  if (isNew && link.approveIn === 'app' && !link.problems.length && !wrote) {
+    await notify(policy, { event: 'planned', runId: id, ticket, title: plainText(plan.title), target: plan.target, actor: plainText(plan.author),
+      summary: `Planned in ${link.tool} and waiting for approval here: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`) }, client(o, 'target')).catch(() => []);
+  }
+  if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
+  const held = listDeployments(o).find((s) => s.id === id)?.held ?? null;
+  return { id, url: pageAddress(policy, id), approveIn: link.approveIn, note: held };
+}
+
+const pageAddress = (policy: Policy, id: string): string => {
+  const base = String(policy.app_url || process.env.WEBSITE_URL || '').trim().replace(/\/+$/, '');
+  return base ? `${base}/#/deployment?id=${encodeURIComponent(id)}` : '';
+};
+
+/** Whether a pipeline may deploy a plan: approved here, by whom, and nothing in its way. */
+async function pipelineApprovals(o: EngineOptions, key: PipelineKey, ticket: string, q: Record<string, string>): Promise<Record<string, unknown>> {
+  const policy = policyOf(o);
+  const id = recordId(key.name, ticket);
+  const run = openRun(o, id);
+  const url = pageAddress(policy, id);
+  const no = (state: 'waiting' | 'refused', text: string) => ({ state, text, url });
+  const link = run && pipelineOf(run);
+  if (!run || !link || link.keyId !== key.id) return no('refused', 'The app has no plan of this deployment, so nobody could approve it. Plan it again.');
+  if (!key.approve || link.approveIn !== 'app') return no('refused', `Approvals in the app are off for "${key.name}".`);
+  const p = run.load<Plan>('plan.json');
+  if (p.created !== q.planned || p.bundleHash !== q.bundle) return no('refused', 'The plan in the app is another one than the one to be deployed. Plan it again.');
+  if (run.has('withdrawn.json')) return no('refused', `Withdrawn in the app by ${run.load<Withdrawal>('withdrawn.json').by}.`);
+  if (link.problems.length) return no('refused', `This plan needs fixing: ${link.problems[0]}`);
+  const approvals = run.load<Approval[]>('approvals.json', []);
+  const rejected = approvals.find((a) => a.decision === 'reject' && a.bundleHash === p.bundleHash);
+  if (rejected) return no('refused', `Rejected in the app by ${rejected.approver}: ${rejected.comment}`);
+  const yes = approvals.filter((a) => a.decision === 'approve' && a.bundleHash === p.bundleHash);
+  const open = requirementStates(approvalsNeeded(policy, p, true), new Set(yes.map((a) => a.approver.toLowerCase())), yes).filter((r) => !r.met);
+  if (open.length) return no('waiting', `Not approved in the app yet: ${open.map((r) => `${r.name} ${r.have.length} of ${r.count}`).join(', ')}.`);
+  const held = listDeployments(o).find((s) => s.id === id)?.held;
+  if (held) return no('waiting', held);
+  // Who deploys, under the name SailPoint has: an approver may go by another one in the pipeline.
+  const deployer = plainText(q.deployer, 200);
+  const find = personFinder(client(o, 'target'), policy.extras.pipeline_people);
+  if (policy.forbid_approver_as_deployer) {
+    const names = namesOf([deployer]);
+    const who = names.length ? await find([deployer]) : null;
+    const same = yes.find((a) => names.includes(a.approver.toLowerCase()) || (who && a.approver.toLowerCase() === who.name.toLowerCase()));
+    if (same) return no('refused', `${same.approver} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
+    if (!who) return no('refused', `Nobody in SailPoint was found for ${deployer || 'the person who deploys'}, so the app can't tell whether they approved it. An admin adds the person under Settings, Pipelines.`);
+  }
+  run.audit('approval-given-out', key.name, { deployer });
+  return { state: 'approved', text: `Approved in the app by ${yes.map((a) => a.approver).join(', ')}.`, url, approvals: yes.map((a) => ({ ...a,
+    alsoKnownAs: policy.extras.pipeline_people.filter((x) => x.person.toLowerCase() === a.approver.toLowerCase()).map((x) => x.pipeline) })) };
+}
+
+/** What a pipeline may ask with its key: hand in its records, and read whether its plan is approved. Nothing else. */
+export async function handlePipeline(o: EngineOptions, key: PipelineKey, method: string, path: string, query: Record<string, string>, body: unknown, log: (e: unknown) => void = () => undefined): Promise<{ status: number; body: unknown }> {
+  try {
+    if (!featureOn(policyOf(o).extras, 'pipeline_records')) throw new EngineError(featureOffText('pipeline_records'), 409);
+    await mustMatchLock(o);
+    if (!key.lastUsed || Date.now() - Date.parse(key.lastUsed) > 60_000) {
+      await withLock(dataDirOf(o), 'pipeline-keys', 'The pipeline keys', () => saveKeys(dataDirOf(o), readKeys(dataDirOf(o)).map((k) => (k.id === key.id ? { ...k, lastUsed: new Date().toISOString() } : k)))).catch(() => undefined);
+    }
+    if (method === 'POST' && path === '/deployments') return { status: 200, body: await takeRecords(o, key, (body ?? {}) as Record<string, any>) };
+    const hit = /^\/deployments\/([^/]+)\/approvals$/.exec(path);
+    if (method === 'GET' && hit) return { status: 200, body: await pipelineApprovals(o, key, decodeURIComponent(hit[1]), query) };
+    return { status: 404, body: { error: 'Not found' } };
+  } catch (e) {
+    const status = typeof (e as { status?: unknown }).status === 'number' && e instanceof EngineError ? (e as EngineError).status : 500;
+    if (status === 500) log(e);
+    return { status, body: { error: status === 500 ? 'The app hit an error. Check its log.' : (e as Error).message } };
+  }
 }
 
 // ------------------------------------------------------------------------------- report a problem
@@ -1930,8 +2192,8 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
     const approvals = run.load<Approval[]>('approvals.json', []);
     const target = `${s.target}${s.stage && s.stage !== 'target' ? ` (${s.stage})` : ''}`;
     if (s.status === 'Waiting for approval' || s.status === 'Approved, not deployed') {
-      const valid = validApprovers(policy, p, approvals, canonicalHash(run.load('bundle.json')));
-      const reqs = requirementStates(p.approvalRequirements ?? [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }], valid, approvals);
+      const valid = validApprovers(policy, p, approvals, bundleHashOf(run));
+      const reqs = requirementStates(approvalsNeeded(policy, p, !!s.pipeline), valid, approvals);
       const unmet = reqs.filter((r) => !r.met);
       if (unmet.length) {
         waitingApproval++;

@@ -109,6 +109,7 @@ export function plural(word: string, n: number): string {
 export const typeWords = (keys: string[]): string => typeCounts(keys).map((t) => `${t.count} ${t.label}`).join(', ');
 
 export const EVENT_LABELS: Record<string, string> = {
+  'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
   planned: 'Planned', approve: 'Approved', reject: 'Rejected', uploaded: 'Uploaded to Config Hub',
   'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'rolled-back': 'Rolled back', 'cleanup-retried': 'Deletes tried again',
   'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',

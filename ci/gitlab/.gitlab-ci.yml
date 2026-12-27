@@ -10,6 +10,11 @@
 #                   started by somebody else. A line "Exception: the reason" in the commit or merge message, or the input
 #                   "exception", deploys without the values the stage asks for, and adds one more approval.
 #
+# In the app too     Set ISCDM_APP_URL below and the masked variable ISCDM_APP_KEY (made in the app, Settings, Pipelines), and
+#                   every deployment is listed there with its records. With APPROVE_IN "app" it is also approved there:
+#                   the job "wait" waits for the approval, and "deploy" follows by itself. Approved later than
+#                   ISCDM_APP_WAIT minutes: start "wait" again. DEPLOY "manual": somebody starts the deploy.
+#
 # The fields of "New pipeline" are inputs (GitLab 17.11 or later). On an older GitLab set the variables of the same names,
 # which the project has to allow: Settings > CI/CD > Variables > minimum role to use pipeline variables.
 #
@@ -38,6 +43,10 @@ variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
   APP_VERSION: "v1.2.0-rc.43"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
+  APPROVE_IN: "pipeline"             # or "app"
+  DEPLOY: "auto"                     # approved in the app: "auto" deploys right after it, "manual" waits for somebody
+  ISCDM_APP_WAIT: "60"
+  ISCDM_APP_URL: ""                  # https://... of the app, to list deployments there
   CANARIES: "canaries.txt"
   GIT_DEPTH: "0"
   # What somebody typed is taken as it is: a $NAME in it is not filled in.
@@ -73,7 +82,7 @@ check:
       changes: [config/**/*]
   script:
     - export ISCDM_SECRETS_KEY="${ISCDM_SECRETS_KEY:-$(openssl rand -base64 32)}"
-    - TICKET="MR-$CI_MERGE_REQUEST_IID" TITLE="$CI_MERGE_REQUEST_TITLE" AUTHOR="$GITLAB_USER_LOGIN" BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA" HEAD="$CI_COMMIT_SHA" REPOSITORY="$CI_PROJECT_URL" sh .iscdm/ci/steps.sh plan
+    - ISCDM_APP_URL="" APPROVE_IN="" TICKET="MR-$CI_MERGE_REQUEST_IID" TITLE="$CI_MERGE_REQUEST_TITLE" AUTHOR="$GITLAB_USER_LOGIN" BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA" HEAD="$CI_COMMIT_SHA" REPOSITORY="$CI_PROJECT_URL" sh .iscdm/ci/steps.sh plan
 
 plan:
   stage: plan
@@ -81,7 +90,9 @@ plan:
   script:
     - |
       if [ "$CI_PIPELINE_SOURCE" = push ]; then
-        export BASE="$CI_COMMIT_SHA^1" HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
+        # What the branch was before this push: several commits merged without a merge commit are one change.
+        BASE="$CI_COMMIT_SHA^1"; git merge-base --is-ancestor "${CI_COMMIT_BEFORE_SHA:-none}" "$CI_COMMIT_SHA" 2>/dev/null && BASE="$CI_COMMIT_BEFORE_SHA"
+        export BASE HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
       fi
       AUTHOR="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh plan
   artifacts:
@@ -96,7 +107,7 @@ plan:
   script:
     - |
       for before in approved-2 approved-1; do [ ! -d "$before" ] || { rm -rf runs && mv "$before" runs; break; }; done
-      APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
+      REPOSITORY="$CI_PROJECT_URL" APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
       rm -rf "approved-$NUMBER" && mv runs "approved-$NUMBER"
 
 approve:
@@ -104,10 +115,10 @@ approve:
   needs: [plan]
   variables: { NUMBER: "1" }
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app"'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app"'
       when: manual
   artifacts:
     paths: [approved-1/]
@@ -118,15 +129,15 @@ approve-2:
   needs: [approve]
   variables: { NUMBER: "2" }
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS =~ /^[23]$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS =~ /^[23]$/'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS =~ /^[23]$/'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS =~ /^[23]$/'
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $EXCEPTION != ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $EXCEPTION != ""'
       when: manual
   artifacts:
     paths: [approved-2/]
@@ -137,27 +148,46 @@ approve-3:
   needs: [approve-2]
   variables: { NUMBER: "3" }
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS == "3"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS == "3"'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "3"'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "3"'
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "2" && $EXCEPTION != ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "2" && $EXCEPTION != ""'
       when: manual
   artifacts:
     paths: [approved-3/]
     expire_in: 90 days
 
+# Approved in the app: waits for it. It holds up no other deployment.
+wait:
+  stage: approve
+  needs: [plan]
+  rules:
+    - if: '$APPROVE_IN != "app"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: [config/**/*]
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
+  timeout: 24 hours
+  script:
+    - DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh wait
+
 deploy:
   stage: deploy
   needs:
-    - approve
+    - plan
+    - { job: wait, optional: true }
+    - { job: approve, optional: true }
     - { job: approve-2, optional: true }
     - { job: approve-3, optional: true }
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN == "app" && $DEPLOY != "manual"'
+      changes: [config/**/*]
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN == "app" && $DEPLOY != "manual"'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes: [config/**/*]
       when: manual
@@ -170,7 +200,7 @@ deploy:
   script:
     - |
       for last in approved-3 approved-2 approved-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
-      DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
+      REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
   artifacts:
     when: always
     paths: [runs/]
@@ -194,7 +224,7 @@ rollback:
         }).catch((e) => { console.error(e.message); process.exit(1); });'
       python3 -m zipfile -e deploy.zip . && rm deploy.zip
       export TICKET="$(basename "$(dirname "$(ls runs/*/plan.json | head -1)")")"
-      DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh rollback
+      REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh rollback
   artifacts:
     when: always
     paths: [runs/]

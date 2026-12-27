@@ -31,7 +31,7 @@ function layoutProblems() {
   const out = [];
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && e.checkVisibility(); };
   const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-  if (wide > 0) out.push(`the page is ${wide} px wider than the screen`);
+  if (wide > 0) out.push(`the page is ${wide} px wider than the screen: ${[...document.querySelectorAll('body *')].filter((e) => shown(e) && !e.closest('.scroll') && e.getBoundingClientRect().right > document.documentElement.clientWidth).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${e.className}`).join(', ')}`);
   const hits = [];
   for (const e of document.querySelectorAll('button, a[href], input, select, textarea, summary')) {
     if (!shown(e) || e.closest('.sr, .skip') || e.classList.contains('sr')) continue;
@@ -424,7 +424,7 @@ async function main() {
     await admin.click('.links a:has-text("Settings")');
     await settle(admin);
     const names = (await admin.locator('.toc .sec').allTextContents()).map((t) => t.trim());
-    check('settings has 19 sections in five groups', names.length === 19 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
+    check('settings has 20 sections in five groups', names.length === 20 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
     check('one group of the menu is open at first', await admin.locator('.toc .grp[aria-expanded="true"]').count() === 1 && await admin.locator('.toc .sec:visible').count() === 4);
     await admin.locator('.toc .grp', { hasText: 'Setup' }).click();
     await admin.waitForTimeout(150);
@@ -579,6 +579,52 @@ async function main() {
       await admin.click('a:has-text("All requests")'); await settle(admin);
       await admin.click('button:has-text("Check for secrets anyone can read")'); await admin.waitForSelector('h2:has-text("Secrets anyone can read")');
       check('no secret anyone can read is said plainly', /None\. No workflow step/.test(await admin.locator('main').innerText()));
+    }
+
+    // ------------------------------------------------------------------ a pipeline's deployment, approved here
+    {
+      const { readdirSync } = require('node:fs');
+      const said = await setSettings({ 'extras.features.pipeline_records': true, 'extras.pipeline_people': [{ pipeline: 'sam.git', person: 'sam.rivera' }] });
+      check('pipeline deployments can be switched on', said === '', said);
+      await admin.goto(`${w.url}/#/deployment-settings#pipelines`); await admin.reload(); await settle(admin);
+      await admin.waitForSelector('#s-pipelines >> text=No pipeline yet');
+      await admin.fill('#pl-name', 'GitLab acme'); await admin.locator('#s-pipelines .row', { hasText: 'Approve its deployments' }).locator('input').check();
+      await admin.click('button:has-text("Make a key")'); await admin.waitForSelector('text=shown only this once');
+      const key = (await admin.locator('#s-pipelines .callout code').first().innerText()).trim();
+      await admin.locator('#s-pipelines .callout code').first().evaluate((e) => { e.textContent = 'iscdm_made-up'; });
+      await look(admin, 'Settings, Pipelines, a new key', 'settings-pipelines-key');
+      await admin.click('button:has-text("I have saved it")');
+      check('the key is shown once', !(await admin.content()).includes(key) && !readFileSync(join(w.data, 'pipeline-keys.json'), 'utf8').includes(key));
+      await look(admin, 'Settings, Pipelines', 'settings-pipelines');
+
+      const from = readdirSync(join(w.data, 'runs')).map((d) => join(w.data, 'runs', d, 'plan.json')).find((f) => existsSync(f) && !JSON.parse(readFileSync(f, 'utf8')).blockers?.length);
+      const plan = { ...JSON.parse(readFileSync(from, 'utf8')), ticket: 'GL-1', title: 'Cost centres from Git', author: 'sam.git', created: new Date().toISOString() }; delete plan.replanning; delete plan.approvalRequirements;
+      const tell = (files, more = {}) => fetch(`${w.url}/api/pipeline/deployments`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket: 'GL-1', tool: 'GitLab', url: 'https://gitlab.example/acme/-/pipelines/7', approveIn: 'app', writers: [['sam.git', 'sam@acme.example']], files: { 'plan.json': plan, ...files }, ...more }) });
+      const sent = await tell({});
+      check('a pipeline hands in its deployment', sent.status === 200, await sent.text());
+      await admin.click('.links a:has-text("Deployments")'); await settle(admin);
+      const row = admin.locator('tr', { hasText: 'Cost centres from Git' });
+      check('it is in the list with the name of the tool', await row.locator('.badge:text-is("GitLab")').isVisible() && /in GitLab acme/.test(await row.innerText()));
+      await admin.selectOption('select:has(option:text-is("Made by a pipeline"))', 'pipeline');
+      check('the list can show pipelines only', await admin.locator('section[aria-labelledby=recent] tbody tr').count() === 1);
+      const [zip] = await Promise.all([admin.waitForEvent('download'), admin.click('section[aria-labelledby=recent] button:has-text("Export evidence")')]);
+      check('the evidence of what is shown is one file', /^evidence-.*-1-deployments\.zip$/.test(zip.suggestedFilename()) && statSync(await zip.path()).size > 1000, zip.suggestedFilename());
+      await look(admin, 'Deployments, made by a pipeline', 'dashboard-pipeline');
+      await admin.click('a:has-text("GL-1")'); await admin.waitForSelector('text=Made by GitLab');
+      check('it is approved here and run there', await admin.locator('a:has-text("Open the run in GitLab")').isVisible() && /GitLab runs this deployment/.test(await admin.locator('#deploy').innerText()) && !(await admin.locator('button:has-text("Plan again")').count()));
+      await look(admin, 'A deployment of a pipeline', 'deployment-pipeline');
+      const sam = await signIn('jordan-lee');
+      await sam.goto(`${w.url}/#/approvals`); await sam.reload(); await settle(sam);
+      const card = sam.locator('article', { hasText: 'Cost centres from Git' });
+      check('it waits on the Approvals page', await card.locator('.badge:text-is("GitLab")').isVisible());
+      await card.locator('input[type=checkbox]').check(); await sam.locator('aside button:has-text("Approve")').click(); await sam.waitForSelector('text=Approved:');
+      const q = new URLSearchParams({ deployer: 'sam.git', planned: plan.created, bundle: plan.bundleHash });
+      const yes = await (await fetch(`${w.url}/api/pipeline/deployments/GL-1/approvals?${q}`, { headers: { Authorization: `Bearer ${key}` } })).json();
+      check('the pipeline gets the approval', yes.state === 'approved' && yes.approvals[0].approver === 'jordan.lee', JSON.stringify(yes).slice(0, 300));
+      await admin.goto(`${w.url}/#/deployment-settings#pipelines`); await admin.reload(); await settle(admin);
+      await admin.click('#s-pipelines button:has-text("Remove") >> nth=0'); await admin.click('button:has-text("Remove the key")'); await admin.waitForSelector('#s-pipelines >> text=No pipeline yet');
+      check('a removed key opens nothing', (await tell({})).status === 401);
     }
 
     // An upgrade replaces the files of the pages: a page left open loads the app again instead of doing nothing.

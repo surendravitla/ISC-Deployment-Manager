@@ -34,7 +34,7 @@
   .links app-icon { display: inline-flex; }
   .strip { padding: 6px 16px; } .bar-in { gap: 0 4px; }
   .links { order: 3; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid #24375a; margin: 0 -16px; }
-  .links a { min-height: 48px; padding: 0 16px; }
+  .links a { min-height: 48px; padding: 0 clamp(8px, 4vw, 16px); }
   .who { margin-left: auto; gap: 0; }
   .brand { font-size: 15px; gap: 8px; }
   .name, .face { display: none; }

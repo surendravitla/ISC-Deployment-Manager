@@ -4,6 +4,7 @@
 #
 #   steps.sh plan       what is deployed: HEAD and BASE (files in Git), or SELECTION (objects of the sandbox)
 #   steps.sh approve    records APPROVER (several: one on each line) and says how many approvals are still needed
+#   steps.sh wait       with APPROVE_IN=app: waits until the deployment is approved in the app, for ISCDM_APP_WAIT minutes (60)
 #   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
 #   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added
 #
@@ -14,6 +15,8 @@
 # EXCEPTION="reason" deploys without values the stage asks for, with one more approver. For files in Git it can also be a
 # line of the commit or merge message: "Exception: the reason".
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
+# ISCDM_APP_URL and ISCDM_APP_KEY show the deployment in the app too. With APPROVE_IN=app it is approved there, and
+# deploy asks the app once more before it writes anything.
 # Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
 set -eu
 
@@ -23,6 +26,14 @@ export ISCDM_DATA_DIR="${ISCDM_DATA_DIR:-$RUNS}"
 iscdm() { node "$HERE/dist/cli.js" "$@"; }
 stop() { echo "$1" >&2; exit 1; }
 need() { eval "v=\${$1:-}"; [ -n "$v" ] || stop "$1 is not set."; }
+
+# The run's records to the app, where one is named. Only a deployment that is approved there can't go on without it.
+tell() {
+  [ -n "${ISCDM_APP_URL:-}" ] || { [ "${APPROVE_IN:-}" != app ] || stop "APPROVE_IN is app, but ISCDM_APP_URL is not set."; return 0; }
+  iscdm send --run "$RUN" --people "$RUNS/people.txt" --repository "${REPOSITORY:-}" --approve-in "${APPROVE_IN:-pipeline}" && return 0
+  [ "${APPROVE_IN:-}" = app ] && [ "$1" = plan ] && stop "The app doesn't have the plan, so nobody can approve it there. Run this again once the app answers."
+  echo "WARNING: this is missing in the app. The pipeline goes on without it."
+}
 
 need TICKET
 case "$TICKET" in *[!A-Za-z0-9._-]*) stop "TICKET may hold letters, digits, dots, dashes and underscores only.";; esac
@@ -42,6 +53,7 @@ case "${1:-}" in
       [ -s "$RUNS/changed.txt" ] || { echo "Nothing under config/ changed between $BASE and $HEAD, so there is nothing to deploy."; exit 0; }
       # Everyone who wrote part of it: none of them may approve it.
       git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
+      git log --format='%ae%x09%an%n%ce%x09%cn' "$BASE..$HEAD" | sort -u > "$RUNS/people.txt"
       # The rules come from the branch that is deployed, so a change can't loosen them for itself.
       git show "$BASE:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $BASE. See ci/github/README.md."
       [ -n "${EXCEPTION:-}" ] || EXCEPTION=$(git log --format=%B "$BASE..$HEAD" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
@@ -61,9 +73,11 @@ case "${1:-}" in
     rc=0; iscdm plan "$@" || rc=$?
     # The bundle is in the run folder too, sealed. This copy is not, and it must not be kept.
     rm -f "$RUNS/bundle.json"
+    [ ! -f "$RUN/plan.json" ] || tell plan
     exit "$rc"
     ;;
   approve)
+    [ "${APPROVE_IN:-}" != app ] || { echo "This deployment is approved in the app, not here."; exit 0; }
     need APPROVER
     [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to approve."; exit 0; }
     # One person on each line. All are checked before the first is recorded.
@@ -79,10 +93,17 @@ case "${1:-}" in
     printf '%s\n' "$APPROVER" | while IFS= read -r one; do
       [ -z "$one" ] || iscdm approve --run "$RUN" --approver "$one" --comment "${COMMENT:-Approved in the pipeline}" --left "$RUNS/approvals-left" < /dev/null
     done
+    tell approve
+    ;;
+  wait)
+    need DEPLOYER
+    [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to wait for."; exit 0; }
+    iscdm app-approvals --run "$RUN" --deployer "$DEPLOYER" --wait "${ISCDM_APP_WAIT:-60}"
     ;;
   deploy)
     need DEPLOYER
     [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to deploy."; exit 0; }
+    [ "${APPROVE_IN:-}" != app ] || iscdm app-approvals --run "$RUN" --deployer "$DEPLOYER" || exit 1
     # 75: SailPoint's allowance is used up for now and nothing more was written. Tried again, twice at most.
     tries=${TRIES:-3}; n=1; rc=0
     while :; do
@@ -92,6 +113,7 @@ case "${1:-}" in
     done
     if [ "$rc" -eq 0 ]; then iscdm verify --run "$RUN" --actor "$DEPLOYER" || rc=$?; fi
     iscdm report --run "$RUN" || true
+    tell done
     exit "$rc"
     ;;
   rollback)
@@ -100,7 +122,8 @@ case "${1:-}" in
     [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
     rc=0; iscdm rollback "$@" || rc=$?
     iscdm report --run "$RUN" || true
+    tell done
     exit "$rc"
     ;;
-  *) stop "Use: steps.sh plan | approve | deploy | rollback" ;;
+  *) stop "Use: steps.sh plan | approve | wait | deploy | rollback" ;;
 esac

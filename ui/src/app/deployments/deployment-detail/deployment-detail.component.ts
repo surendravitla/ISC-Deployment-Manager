@@ -40,6 +40,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly tab = signal<'plan' | 'changes' | 'people' | 'evidence'>('plan');
   readonly plural = plural;
   readonly source = computed(() => (this.data()?.plan.git ? 'Git' : this.frame.caps()?.tenants.source ?? 'the sandbox'));
+  /** Planned again here: never a pipeline's own. */
+  readonly canReplan = computed(() => !!this.data()?.actions.canChange && !this.data()?.pipeline);
   readonly viewOnly = computed(() => !!this.frame.caps()?.viewOnly);
 
   /** Left and right arrow keys move between the tabs, as a screen reader's user expects. */
@@ -294,7 +296,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** Values or passwords the stage asks for stand in the way, and the author can ask to go without them. */
   readonly mayAskException = computed(() => {
     const d = this.data();
-    return !!d?.plan.valuesNeeded && !d.plan.valuesException && !d.deploy && !d.actions.withdrawn && d.actions.canChange
+    return !!d?.plan.valuesNeeded && !d.plan.valuesException && !d.deploy && !d.actions.withdrawn && this.canReplan()
       && (d.approval.planBlockers.some((b) => b.includes('has no value of its own')) || (d.plan.coverage?.secrets ?? []).some((s) => s.state === 'enter' && !!s.names?.length));
   });
   readonly secretFileNote = signal('');

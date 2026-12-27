@@ -1,0 +1,65 @@
+@if (error()) { <p class="panel-note bad-text" role="alert">{{ error() }}</p> }
+@if (!on()) { <p class="panel-note">Switched off. Switch on "Pipeline deployments in the app" under Features and save.</p> }
+@if (made(); as m) {
+  <div class="panel-body">
+    <div class="callout warn" role="status"><app-icon name="key" [size]="20" /><div>
+      <p><strong>Copy the key of {{ m.name }} now. It is shown only this once.</strong> The app keeps no copy of it. Save it in the pipeline's own secrets, never in a file or a message.</p>
+      <p><code class="break">{{ m.key }}</code></p>
+      <p>Set these in the pipeline:</p>
+      <ul>
+        <li><code>ISCDM_APP_KEY</code>: the key, as a secret or masked variable</li>
+        <li><code>ISCDM_APP_URL</code>: <code>{{ address }}</code></li>
+        @if (m.approve) { <li><code>APPROVE_IN</code>: <code>app</code></li> }
+      </ul>
+      <div class="actions"><button class="btn btn-primary" type="button" (click)="copy()">{{ copied() ? 'Copied' : 'Copy the key' }}</button><button class="btn" type="button" (click)="made.set(null)">I have saved it</button></div>
+    </div></div>
+  </div>
+}
+@if (canEdit()) {
+  @if (keys().length) {
+    <div class="scroll" tabindex="0" role="region" aria-label="Pipelines">
+      <table class="table w600 edit">
+        <thead><tr><th scope="col">Pipeline</th><th scope="col">Approved in the app</th><th scope="col">Last used</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+        <tbody>
+          @for (k of keys(); track k.id) {
+            <tr><th scope="row">{{ k.name }}<span class="sub">Made by {{ k.by }}, {{ when(k.createdAt) }}</span></th>
+              <td><label class="check"><input type="checkbox" [attr.aria-label]="'Approve deployments of ' + k.name + ' in the app'" [checked]="k.approve" [disabled]="busy()" (change)="setApprove(k, $any($event.target).checked)"> {{ k.approve ? 'Yes' : 'No' }}</label></td>
+              <td>{{ k.lastUsed ? when(k.lastUsed) : 'Never' }}</td>
+              <td><div class="actions">
+                @if (removing() === k.id) { <button class="btn btn-danger" type="button" (click)="remove(k)" [disabled]="busy()">Remove the key</button><button class="btn" type="button" (click)="removing.set('')">Cancel</button> }
+                @else { <button class="btn" type="button" (click)="removing.set(k.id)" [attr.aria-label]="'Remove the key of ' + k.name">Remove</button> }
+              </div></td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (removing()) { <p class="panel-note">The pipeline can then send nothing more, and a deployment waiting for approval here can't be deployed. What it sent stays in the list.</p> }
+  } @else if (!busy()) { <p class="panel-note">No pipeline yet.</p> }
+  @if (on()) {
+    <div class="rows">
+      <div class="row"><label for="pl-name">Name of the pipeline<span class="sub">Shown with its deployments, for example "GitLab HR".</span></label>
+        <input id="pl-name" type="text" maxlength="40" [ngModel]="name()" (ngModelChange)="name.set($event)"></div>
+      <div class="row"><span class="row-label">Approve its deployments in the app<span class="sub">The pipeline waits for the approval given here and then deploys by itself. It has no approval step of its own. Off: it approves by itself, and the app only shows it.</span></span>
+        <label class="check"><input type="checkbox" [ngModel]="approve()" (ngModelChange)="approve.set($event)"> On</label></div>
+      <div class="row"><span class="row-label">Key<span class="sub">Hands in deployments of this pipeline and reads their approval. It opens nothing else.</span></span>
+        <button class="btn" type="button" (click)="add()" [disabled]="busy() || !name().trim()"><app-icon name="plus" />Make a key</button></div>
+    </div>
+  }
+}
+<div class="panel-head"><h3>People of the pipelines</h3>
+  <button class="btn" type="button" [disabled]="!canEdit()" (click)="addPerson()"><app-icon name="plus" />Person</button></div>
+<p class="panel-note">Nobody may approve their own change, also when a pipeline knows them by another name. The app looks for the pipeline's email address or user name in SailPoint. Add only the people it can't find that way.</p>
+@if (settings().extras.pipeline_people.length) {
+  <div class="scroll" tabindex="0" role="region" aria-label="People of the pipelines">
+    <table class="table w600 edit">
+      <thead><tr><th scope="col">Name or email in the pipeline</th><th scope="col">User name in SailPoint</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+      <tbody>
+        @for (x of settings().extras.pipeline_people; track $index; let i = $index) {
+          <tr><td><input type="text" aria-label="Name or email in the pipeline" [disabled]="!canEdit()" [ngModel]="x.pipeline" (ngModelChange)="x.pipeline = $event; changed.emit()"></td>
+            <td><input type="text" aria-label="User name in SailPoint" [disabled]="!canEdit()" [ngModel]="x.person" (ngModelChange)="x.person = $event; changed.emit()"></td>
+            <td><button class="btn" type="button" [disabled]="!canEdit()" (click)="removePerson(i)">Remove</button></td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+}

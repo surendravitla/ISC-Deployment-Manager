@@ -421,6 +421,8 @@ export interface Approval {
   inGroups?: string[];
   /** The plan's cautions this approval acknowledged (approving acknowledges every caution shown). */
   acknowledged?: string[];
+  /** Given in the app for a pipeline: the other names the pipeline may know this approver by. */
+  alsoKnownAs?: string[];
 }
 
 export interface PlanLike {
@@ -477,7 +479,8 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   if (plan.bundleHash !== bundleHash) problems.push('The bundle changed after it was planned. Re-run plan and get it approved again.');
   if (approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash)) problems.push('The change was rejected.');
   const approvers = validApprovers(policy, plan, approvals, bundleHash);
-  if (policy.forbid_approver_as_deployer && approvers.has(actor.toLowerCase())) {
+  const me = actor.toLowerCase();
+  if (policy.forbid_approver_as_deployer && (approvers.has(me) || approvals.some((a) => approvers.has(a.approver.toLowerCase()) && a.alsoKnownAs?.some((n) => n.toLowerCase() === me)))) {
     problems.push(`${actor} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
   }
   if (plan.approvalRequirements?.length) {

@@ -58,7 +58,7 @@
       </div>
       <div class="actions">
         <button class="btn" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
-        @if (!d.deploy && !d.actions.withdrawn && d.actions.canChange) { <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button> }
+        @if (!d.deploy && !d.actions.withdrawn && canReplan()) { <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button> }
       </div>
     </div>
     <ol class="steps" aria-label="Where this deployment is">
@@ -94,6 +94,12 @@
         @if (r.failed) { <p><strong>Planning again failed.</strong> {{ r.failed | plain }} The plan below is the earlier one; choose "Plan again" to try once more.</p> }
         @else { <p><strong>Being planned again</strong> by {{ r.by }}. The plan below is the earlier one, shown until the new plan replaces it; it can't be approved or deployed.</p> }</div></div>
     }
+    @if (d.pipeline; as p) {
+      <div class="callout" [class.info]="!p.goesAround" [class.warn]="p.goesAround" role="status"><app-icon name="flow" [size]="20" /><div>
+        <p><strong>Made by {{ p.tool }}</strong> ({{ p.name }}). {{ p.approveIn === 'app' ? 'It is approved here. ' + p.tool + ' waits for that and then deploys it. A rollback is started there too.' : 'It is approved, deployed and rolled back there. This is its record.' }}
+          @if (p.goesAround) { Settings ask for the approval of {{ p.name }} to be given in the app, but the pipeline isn't set up for it: APPROVE_IN is missing there. }</p>
+        @if (p.url) { <div class="actions"><a class="btn" [href]="p.url" target="_blank" rel="noopener noreferrer">Open the run in {{ p.tool }}</a></div> }</div></div>
+    }
     @if (!running() && d.actions.overlaps?.length && !d.rolledBackAt) {
       <div class="callout warn" role="status"><app-icon name="pause" [size]="20" /><div>
         <p><strong>{{ overlapTitle() }}</strong></p>
@@ -128,7 +134,7 @@
     } @else if (!d.deploy && d.approval.planBlockers.length) {
       <div class="callout bad" role="alert"><app-icon name="edit" [size]="20" /><div>
         <p><strong>This plan needs fixing</strong> before it can be approved, so it hasn't been sent to approvers. The problems are listed under Pre-deploy checks.</p>
-        @if (d.actions.canChange) {
+        @if (canReplan()) {
           <div class="actions"><button class="btn" [class.btn-primary]="primary() === 'replan'" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button>
             <button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button></div>
         } @else if (d.actions.cannotChangeReason) { <p>{{ d.actions.cannotChangeReason | plain }}</p> }
@@ -141,7 +147,7 @@
                   @if (g.objects.length) { <details><summary>Show the {{ g.objects.length === 1 ? 'object' : g.objects.length + ' objects' }}</summary><ul>@for (k of g.objects; track k) { <li>{{ objectName(k) }}</li> }</ul></details> }</li>
               }
             </ul>
-            @if (d.actions.canChange) {
+            @if (canReplan()) {
               <div class="actions">
                 @if (bs.ready.length) { <button class="btn" [class.btn-primary]="primary() === 'ready'" type="button" (click)="planReady()" [disabled]="running()">Plan the {{ bs.ready.length }} ready {{ plural('object', bs.ready.length) }} now</button> }
                 @if (ownerFeature() && missingOwners().length > 1) { <button class="btn" type="button" (click)="standInForAll()" [disabled]="running()">Use a stand-in for all {{ missingOwners().length }} missing owners</button> }
@@ -301,7 +307,7 @@
               @for (c of d.plan.cautions ?? []; track c.id) {
                 <li><span class="mark warn"><app-icon name="flag" [size]="14" /></span><div><strong>Approvers acknowledge:</strong> {{ c.text | plain }}
                   @if (ownerOf(c); as owner) {
-                    @if (!d.deploy && !d.actions.withdrawn && d.actions.canChange) {
+                    @if (!d.deploy && !d.actions.withdrawn && canReplan()) {
                       @if (ownerFeature()) {
                         <div class="actions"><button class="btn" type="button" (click)="openOwner(owner)" [disabled]="running()" [attr.aria-expanded]="ownerFor() === owner">{{ c.id.startsWith('owner-stand-in:') ? 'Change owner' : 'Choose owner in ' + d.target }}</button></div>
                       } @else if (ownerFeature() === false) { <span class="sub">To pick someone in {{ d.target }} here, an admin can switch on "Choose owners in the target" under Settings, Features.</span> }
@@ -344,7 +350,7 @@
                 <li><span class="mark" [class.ok]="!ic.errors.length && ic.status === 'COMPLETE'" [class.warn]="ic.errors.length || ic.status !== 'COMPLETE'"><app-icon [name]="ic.status === 'COMPLETE' ? 'check' : 'alert'" [size]="14" /></span><div><strong>SailPoint import preview:</strong> {{ ic.status === 'UNAVAILABLE' ? "couldn't run" : ic.status.toLowerCase() }}, {{ ic.errors.length }} {{ plural('error', ic.errors.length) }}, {{ ic.warnings.length }} {{ plural('warning', ic.warnings.length) }}. Nothing was changed.</div></li>
               }
               @if (analysis(); as a) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Dependencies checked:</strong> {{ a.dependencies.checked }} references, {{ a.dependencies.missing }} missing, {{ a.dependencies.ambiguous }} ambiguous, {{ a.dependencies.idOnly }} by id only.</div></li> }
-              <li><span class="mark ok"><app-icon name="shield" [size]="14" /></span><div><strong>Rollback point saved</strong> when this was planned.</div></li>
+              <li><span class="mark ok"><app-icon name="shield" [size]="14" /></span><div><strong>Rollback point saved</strong> when this was planned{{ d.pipeline ? ', with the files of the pipeline' : '' }}.</div></li>
               @if (d.plan.deprecations; as dep) {
                 <li><span class="mark info"><app-icon name="info" [size]="14" /></span><div><strong>Deprecation notes:</strong>
                   @if (dep.items.length) { {{ dep.items.length }} {{ plural('note', dep.items.length) }} about things SailPoint is retiring. Information only; this doesn't stop the deployment. } @else { nothing SailPoint is retiring was found. }
@@ -738,9 +744,10 @@
           <section class="panel" aria-labelledby="change">
             <div class="panel-head"><h2 id="change">Change this deployment</h2></div>
             <div class="panel-body">
-              <p class="quiet small">"Plan again" re-reads both tenants and plans the same objects under the same ticket. "Change and plan again" lets you change the objects first. Either way, any approval it already has won't count: the new plan is approved again.</p>
+              @if (d.pipeline) { <p class="quiet small">To change it, push another commit: {{ d.pipeline.tool }} plans it again. Withdraw it here when nobody will deploy it any more{{ d.pipeline.approveIn === 'app' ? '' : '; that only closes this entry, it stops nothing in ' + d.pipeline.tool }}.</p> }
+              @else { <p class="quiet small">"Plan again" re-reads both tenants and plans the same objects under the same ticket. "Change and plan again" lets you change the objects first. Either way, any approval it already has won't count: the new plan is approved again.</p> }
               <div class="actions">
-                <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button><button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button>
+                @if (!d.pipeline) { <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button><button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button> }
                 @if (!withdrawOpen()) { <button class="btn btn-bad" type="button" (click)="withdrawOpen.set(true)" [disabled]="running()">Withdraw</button> }
               </div>
               @if (withdrawOpen()) {
@@ -777,7 +784,7 @@
             <button class="linklike" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
             <button class="linklike" type="button" (click)="goTo('evidence', 'activity')"><app-icon name="list" />Activity for this deployment</button>
             <button class="linklike" type="button" (click)="reportProblem()" title="Saves a file on your computer to attach when you ask for help. Nothing is sent."><app-icon name="bug" />Report a problem</button>
-            @if (!templateOpen()) { @if (!viewOnly()) { <button class="linklike" type="button" (click)="templateOpen.set(true); templateName.set(d.title)"><app-icon name="bookmark" />Save as a template</button> } }
+            @if (!templateOpen()) { @if (!viewOnly() && !d.pipeline) { <button class="linklike" type="button" (click)="templateOpen.set(true); templateName.set(d.title)"><app-icon name="bookmark" />Save as a template</button> } }
             @else {
               <label class="field"><span>Template name</span><input type="text" maxlength="120" [ngModel]="templateName()" (ngModelChange)="templateName.set($event)"></label>
               <div class="actions"><button class="btn" type="button" (click)="saveAsTemplate()" [disabled]="!templateName().trim()">Save</button><button class="btn" type="button" (click)="templateOpen.set(false)">Cancel</button></div>

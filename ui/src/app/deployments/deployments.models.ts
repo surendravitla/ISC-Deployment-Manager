@@ -30,10 +30,17 @@ export interface DeploymentSummary {
   doing?: string | null;
   /** Another deployment changes the same objects: why this one can't be deployed yet. */
   held?: string | null;
+  /** Set for a deployment a pipeline makes: which tool, the page of its run, and where it is approved. */
+  pipeline?: { tool: string; name: string; url: string; approveIn: 'pipeline' | 'app'; goesAround?: boolean } | null;
 }
+
+/** A key for one pipeline, as an admin sees it. */
+export interface PipelineKey { id: string; name: string; createdAt: string; by: string; approve: boolean; lastUsed?: string }
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
 export interface ApprovalItem {
+  /** The tool that makes it, for a deployment of a pipeline. */
+  tool?: string | null;
   id: string; ticket: string; title: string; author: string; target: string; stage: string; planned: string;
   risk: { score: number; level: 'low' | 'medium' | 'high'; reasons: string[] } | null;
   adds: string[];
@@ -283,6 +290,7 @@ export interface Extras {
   owner_match: 'name' | 'alias';
   connector_file_approval: boolean;
   never_copy: Record<string, string[]>;
+  pipeline_people: { pipeline: string; person: string }[];
 }
 
 export interface Finding {

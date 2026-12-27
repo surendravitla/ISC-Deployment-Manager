@@ -110,6 +110,17 @@ Nobody edits code or settings files. The only thing needed before the app starts
 
 **Before you start:** in the tenant people sign in to, create an OAuth client (**Admin › Global › Security Settings › API Management › New**). Use grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all` (a person never gets more than their own user level allows), and redirect URL `http://localhost:3000/api/oauth/callback`, or your server's address. Keep its client ID and secret to hand. Later, on the Settings page, you'll also need an API client in the sandbox (read-only, `sp:config:read`) and one in the target; "Access needed" below lists their rights.
 
+## With the app, with a pipeline, or both
+
+The same engine plans, checks, deploys, verifies and rolls back in all three. A team can start with one and add the other
+later; the files in Git stay as they are.
+
+| | Approved in | Seen in | For |
+|---|---|---|---|
+| **The app** | The app, also on a phone | The app | Teams where not everybody works in Git. Governance groups of SailPoint decide who approves |
+| **A pipeline** (GitHub, GitLab, Azure DevOps, Jenkins), without any server | The pipeline tool | The pipeline tool, with a full report of each run | Teams that keep the configuration in Git and deploy from there |
+| **Both** | Either one, chosen for each pipeline | The app: every deployment in one list, and their evidence in one export | Teams that want one place for approvals and audits. See "In the app too" in [ci/README.md](ci/README.md) |
+
 ## Which setup to use
 
 | Setup | For | What enforces the rules |
@@ -952,6 +963,12 @@ synced to that computer. A web link is refused. Azure Blob uses a container SAS 
 in `EVIDENCE_AZURE_SAS_URL` (write and create permission). S3 uses `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`); give the key write-only access to that prefix, and turn on
 S3 Object Lock or Azure immutable storage if the evidence must be unchangeable.
+
+**Many at once.** "Export evidence" above the list of deployments puts everything the list shows, at most 100, into one .zip:
+a folder for each deployment with its manifest, and `deployments.csv`, which says for each who asked, approved, deployed and
+rolled back, when, and how it ended. Search first to choose, for example by tenant, person or pipeline. Deployments of
+pipelines that send their records to the app are in it too. The export of the target that a rollback uses stays with the
+pipeline.
 
 ## Also needed: dependencies
 

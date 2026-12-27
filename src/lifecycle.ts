@@ -16,7 +16,7 @@ import { exportEvidence } from './evidence';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
 
-async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = [], heading?: string): Promise<void> {
+export async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = [], heading?: string): Promise<void> {
   const p = run.load<Plan>('plan.json');
   const ctx: NoticeContext = { event, runId: run.id, ticket: p.ticket, title: p.title, target: p.target, actor, summary, details, ...(heading ? { heading } : {}) };
   const results = await notify(policy, ctx, client);
