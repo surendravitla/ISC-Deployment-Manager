@@ -99,7 +99,7 @@ stages:
                           before="$(node .iscdm/ci/azure-devops/previous-commit.js)"
                           [ -z "$before" ] || [ "$before" = "$BUILD_SOURCEVERSION" ] || ! git merge-base --is-ancestor "$before" "$BUILD_SOURCEVERSION" 2>/dev/null || BASE="$before"
                         fi
-                        export BASE HEAD="$BUILD_SOURCEVERSION" TITLE="$BUILD_SOURCEVERSIONMESSAGE" REPOSITORY="$BUILD_REPOSITORY_URI"
+                        export BASE MERGED="$([ "$BUILD_REASON" = PullRequest ] || echo yes)" HEAD="$BUILD_SOURCEVERSION" TITLE="$BUILD_SOURCEVERSIONMESSAGE" REPOSITORY="$BUILD_REPOSITORY_URI"
                       fi
                       # A pull request is only checked: it is no deployment yet.
                       if [ "$BUILD_REASON" = PullRequest ]; then unset ISCDM_APP_URL APPROVE_IN; fi

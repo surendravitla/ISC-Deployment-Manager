@@ -68,7 +68,17 @@ case "${1:-}" in
       git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
       git log --format='%ae%x09%an%n%ce%x09%cn' "$BASE..$HEAD" | sort -u > "$RUNS/people.txt"
       # The rules come from the branch that is deployed, so a change can't loosen them for itself.
-      git show "$BASE:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $BASE. See ci/github/README.md."
+      # After a merge that is the branch as it was just before it, with the rules merged since the last deployment. Only when
+      # one of those merges also changed config/ do the older rules stay, so that it can't have brought its own.
+      RULES="$BASE"
+      if [ "${MERGED:-}" = yes ] && git rev-parse -q --verify "$HEAD^2" > /dev/null && git merge-base --is-ancestor "$BASE" "$HEAD^1" 2>/dev/null; then
+        RULES=$(git rev-parse "$HEAD^1")
+        for c in $(git rev-list --first-parent "$BASE..$HEAD^1" -- policy.json); do
+          git diff --quiet "$c^1" "$c" -- config || RULES="$BASE"
+        done
+      fi
+      git show "$RULES:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $RULES. See ci/github/README.md."
+      git diff --quiet "$RULES" "$HEAD" -- policy.json 2>/dev/null || echo "NOTE: policy.json changed as well. Its new rules and values count from the next deployment on, so a change can't loosen the rules for itself. A value this change needs belongs in config/<tenant>.target.properties."
       [ -n "${EXCEPTION:-}" ] || EXCEPTION=$(git log --format=%B "$BASE..$HEAD" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
       # Values as they were, so that only the objects whose values changed are planned.
       rm -rf "$RUNS/before"; mkdir -p "$RUNS/before"

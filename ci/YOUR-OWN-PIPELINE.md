@@ -149,15 +149,17 @@ APPROVER="$WHO_APPROVED" sh .iscdm/ci/steps.sh approve       # who said yes, fro
 DEPLOYER="$WHO_DEPLOYS"  sh .iscdm/ci/steps.sh deploy        # deploys, verifies, writes the report
 ```
 
-Four things to get right:
+Five things to get right:
 
 1. **`BASE`.** `HEAD^1` is right when every merge makes one merge commit and every merge is deployed. Otherwise use the
    commit of your last successful deployment, or changes in between are missed.
-2. **`APPROVER` and `DEPLOYER` come from the tool**, never from a box somebody can type any name in. The app refuses
+2. **`policy.json` comes from `BASE`**, so a change can't loosen the rules for itself. Set `MERGED=yes` when the script deploys the
+   main branch after a merge: rules merged on their own before it then count at once.
+3. **`APPROVER` and `DEPLOYER` come from the tool**, never from a box somebody can type any name in. The app refuses
    an approver who wrote part of the change, and an approver who deploys.
-3. **Keep the folder `runs/`** between the jobs and afterwards, hidden files included. The deploy needs it, a rollback needs
+4. **Keep the folder `runs/`** between the jobs and afterwards, hidden files included. The deploy needs it, a rollback needs
    it, and it is your evidence.
-4. **The same `TICKET`** in plan, approve and deploy.
+5. **The same `TICKET`** in plan, approve and deploy.
 
 The script ends with 0 when all is well, 1 when it was refused or the plan needs fixing, 3 when the check after
 the deploy failed, and 75 when SailPoint's allowance is used up and it can be tried again later. Let any number but 0
@@ -242,6 +244,7 @@ It is refused until the first one was deployed and verified.
 | `There is no policy.json on ...` | Merge `policy.json` to the main branch first |
 | The plan can't be opened in the deploy job | The jobs have different `ISCDM_SECRETS_KEY` values |
 | `... wrote part of this change` | Somebody else has to approve |
+| `holds the placeholder ...`, and you just added it to `policy.json` | Values there count from the next deployment on. Put it in `config/<tenant>.target.properties` instead |
 | A value or password is missing | Add it to the properties file or the secret store. Or give a reason: `EXCEPTION="reason"`, which takes one more approval |
 | `The app doesn't have the plan` | The runner can't reach `ISCDM_APP_URL`, or the key is wrong |
 | The deploy says the target changed | Somebody changed the same object since the plan. Run it again to plan again |

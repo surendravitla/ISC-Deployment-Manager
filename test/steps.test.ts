@@ -54,6 +54,26 @@ test('files in Git: planned, approved by somebody else, deployed, rolled back wi
   assert.ok(!env.prd.objects['TRANSFORM::Acme Git']);
 });
 
+test('after a merge the rules merged before it count, unless that merge brought them along with a change of its own', { skip }, async () => {
+  const start = git('rev-parse', 'HEAD');
+  const rules = (n: number) => { writeFileSync('policy.json', JSON.stringify({ min_approvals: n, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } })); git('add', '.'); };
+  const merge = (name: string, make: () => void) => { git('checkout', '-qb', name); make(); git('commit', '-qm', name); git('checkout', '-q', 'main'); git('merge', '-q', '--no-ff', '-m', `Merge ${name}`, name); };
+  const used = () => JSON.parse(readFileSync('runs/policy.json', 'utf8')).min_approvals;
+  merge('stricter', () => rules(2));
+  merge('change', () => { file('two'); git('add', '.'); });
+  const both = { BASE: start, HEAD: git('rev-parse', 'HEAD') };
+  const p = await step('plan', { ...both, MERGED: 'yes' });
+  assert.equal(p.code, 0, p.out); assert.equal(used(), 2);
+  // A branch that is only checked may have merged anything into itself: the rules of the start stay, and it is said.
+  const q = await step('plan', { ...both, TICKET: 'CHG2' });
+  assert.equal(used(), undefined); assert.match(q.out, /count from the next deployment on/);
+  git('checkout', '-q', '--', '.');
+  merge('looser', () => { rules(1); file('three'); git('add', '.'); });
+  merge('later', () => { file('four'); git('add', '.'); });
+  await step('plan', { BASE: both.HEAD, HEAD: git('rev-parse', 'HEAD'), MERGED: 'yes', TICKET: 'CHG3' });
+  assert.equal(used(), 2);
+});
+
 test('nothing changed: every step says so and ends well', { skip }, async () => {
   writeFileSync('README.md', 'x'); git('add', '.'); git('commit', '-qm', 'no object');
   const p = await step('plan', range());
