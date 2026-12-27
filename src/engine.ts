@@ -2767,7 +2767,7 @@ export async function startUndoCredential(o: EngineOptions, viewer: Viewer | nul
     const results = await undoMoves(c, r.state, step);
     for (const x of results) r.results[x.id] = { ...x, ok: false, text: x.ok ? `${x.text} It uses the old secret again.` : x.text, at: now(), by: who.name };
     r.undone = results.every((x) => x.ok);
-    r.events.push({ at: now(), by: who.name, event: 'put back', text: `${results.filter((x) => x.ok).length} of ${results.length}` });
+    r.events.push({ at: now(), by: who.name, event: 'put back', text: `${results.filter((x) => x.ok).length} of ${results.length}.${r.undone && Object.keys(r.state.made).length ? ` ${Object.values(r.state.made).map((m) => `"${m.name}"`).join(' and ')} stays in Parameter Storage and is used by nothing now. Delete it there if you don't need it.` : ''}` });
     writeCredential(o, r);
     return { done: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length };
   }, undefined, c.tenantName);

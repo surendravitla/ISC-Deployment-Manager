@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { httpSteps } from '../src/credentials';
 import { waitForJob } from '../src/jobs';
 import { handleRequest } from '../src/requests';
+import { readSealed } from '../src/sealed';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
 
@@ -80,13 +81,18 @@ test('found by address, approved by somebody else, replaced everywhere, put back
 
   // The value is nowhere: not in the app's files, not in what it answers, not readable in what was sent.
   for (const p of everyFile('data')) assert.ok(!readFileSync(p).includes(NEW), p);
+  // The record is sealed, so it is opened first: a search of the file alone would prove nothing.
+  const kept = JSON.stringify(readSealed(resolve('data'), 'data/credentials/CHG1.json'));
+  assert.ok(kept.includes('Header one') && !kept.includes(NEW), 'not in the sealed record either');
   assert.ok(!JSON.stringify(done).includes(NEW));
   assert.ok(!JSON.stringify(env.prd.writes).includes(NEW), 'sent sealed only');
 
   const back = await call(deployer, 'POST', '/CHG1/undo');
   assert.deepEqual(back.body.result, { done: 3, failed: 0 });
   assert.deepEqual([attrs('Header one').headerAuthValue, attrs('Header one').param_header], ['$.secrets.0001', undefined]);
-  assert.equal((await call(author, 'GET', '/CHG1')).body.status, 'Put back');
+  const after = (await call(author, 'GET', '/CHG1')).body;
+  assert.equal(after.status, 'Put back');
+  assert.match(after.events[after.events.length - 1].text, /"Desk token \(Authorization\)" stays in Parameter Storage and is used by nothing/);
 });
 
 test('OAuth: the client, its token address, where it is sent and the scopes move with it', async () => {
