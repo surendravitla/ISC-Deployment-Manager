@@ -71,7 +71,7 @@ export class DeploymentsApiService {
   }
 
   /** The table of values: with other rows, or read from a file. Nothing is saved. */
-  valueTable(req: { tenant_values: TenantValue[]; secret_env: SecretEnv[]; rows?: ValueRow[]; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: 'xlsx' | 'csv' | 'properties' | 'json' }): Promise<ValueTable> {
+  valueTable(req: { tenant_values: TenantValue[]; secret_env: SecretEnv[]; rows?: ValueRow[]; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: 'table' | 'xlsx' | 'csv' | 'properties' | 'json' }): Promise<ValueTable> {
     return this.post<ValueTable>('deployments/values/table', req);
   }
 

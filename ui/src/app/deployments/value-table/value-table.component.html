@@ -7,7 +7,7 @@
 @if (busy(); as b) { <p class="panel-note" role="status">{{ b }}...</p> }
 @if (error(); as e) { <p class="panel-note bad-text" role="alert">{{ e }}</p> }
 @if (note(); as n) { <p class="panel-note" role="status">{{ n }}</p> }
-@if (problems().length) { <ul class="panel-note bad-text" role="alert">@for (p of problems(); track $index) { <li>{{ p }}</li> }</ul> }
+@if (problems().length) { <div role="alert"><ul class="panel-note bad-text">@for (p of problems(); track $index) { <li>{{ p }}</li> }</ul></div> }
 
 @if (rows().length) {
   <div class="bar">
@@ -24,7 +24,7 @@
             <tr>
               <th scope="row" class="field-name" [title]="r.field">{{ field(r) }}@if (r.secret) { <span class="sub">Secret</span> }</th>
               <td class="break">@if (r.secret) { <span class="quiet">Hidden by SailPoint</span> } @else { {{ r.now?.['Sandbox'] ?? r.values['Sandbox'] }}
-                @if (missing(r) && canEdit()) { <button class="btn small" type="button" [attr.aria-label]="'Use the sandbox value everywhere: ' + g.name + ', ' + field(r)" (click)="sameEverywhere(r)">Use everywhere</button> } }</td>
+                @if (missing(r) && canEdit()) { <button class="btn small" type="button" [attr.aria-label]="'Use everywhere: ' + g.name + ', ' + field(r)" (click)="sameEverywhere(r)">Use everywhere</button> } }</td>
               @for (s of stages(); track s) {
                 <td>
                   @if (r.secret) {

@@ -470,7 +470,7 @@ async function main() {
       if (name === 'Features') check('a feature that is off is marked in red, one that is on in green', await admin.locator('#s-features .badge.bad:has-text("Off")').count() > 0 && await admin.locator('#s-features .check:has(input:checked) .badge.bad').count() === 0);
       if (name === 'Values per tenant' || name === 'Git') check(`settings, ${name}: says so when its feature is off, and only then`, await admin.locator('.shown .callout.bad.off').count() === (name === 'Git' ? 0 : 1));
       if (name === 'Values per tenant') {
-        await admin.click('#s-env button:has-text("Value")');
+        await admin.click('#s-env .panel-head button:has-text("Value")');
         await admin.click('#s-env .help summary');
         check('replacing whatever is there needs a place first', await admin.locator('.value-form .check input').nth(1).isDisabled());
       }

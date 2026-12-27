@@ -127,7 +127,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     for (const f of ['Values per tenant', 'Connector files', 'Secret safety check', 'Deprecation notes on the plan']) await admin.locator('#s-features .row', { hasText: f }).locator('input').first().check();
     await page('deployment-settings#env');
     check('with its feature on, the red notice is gone', await admin.locator('.shown .callout.bad.off').count() === 0);
-    await admin.click('#s-env button:has-text("Value")');
+    await admin.click('#s-env .panel-head button:has-text("Value")');
     await admin.getByLabel('Placeholder', { exact: true }).fill('page_size');
     await admin.getByLabel('Types or objects').fill('SOURCE::Acme HR');
     await admin.getByLabel('Where in it (empty: anywhere)').fill('$.connectorAttributes.pageSize');
@@ -167,6 +167,27 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('#s-env button[aria-label="Edit PAGE_SIZE"]');
     check('a value can be opened again', await admin.getByLabel('Placeholder', { exact: true }).inputValue() === 'PAGE_SIZE');
     await admin.click('#s-env button:has-text("Done")');
+    // Values per application: found, from a file, typed, and every file that can be downloaded.
+    await admin.click('#s-env button:has-text("Find values")');
+    check('values are looked for in every tenant', await soon(() => admin.locator('#s-env >> text=Save the settings to keep them').isVisible()));
+    await admin.setInputFiles('#s-env input[type=file]', [{ name: 'values.csv', mimeType: 'text/csv', buffer: Buffer.from('Object,Field,Kind,Sandbox,Test\nSOURCE::Acme HR,connectorAttributes.url,value,https://hr-test.acme.example,\nSOURCE::Acme HR,connectorAttributes.username,value,svc_test,svc_qa\nSOURCE::Acme HR,connectorAttributes.password,secret,,\n') },
+      { name: 'Test.target.properties', mimeType: 'text/plain', buffer: Buffer.from('%%ACME_HR_USERNAME%%=svc_file\n%%HR_PASSWORD%%=Hunter2\n') }, { name: 'other.properties', mimeType: 'text/plain', buffer: Buffer.from('A=b') }]);
+    check('files fill the table', await soon(async () => (await admin.getByLabel('Acme HR, username, Test', { exact: true }).inputValue()) === 'svc_file'));
+    const said = await admin.locator('app-value-table').innerText();
+    check('a password in a file and a file without a tenant are named, the password is not', /HR_PASSWORD looks like a password/.test(said) && /other.properties: name the file after its tenant/.test(said) && !said.includes('Hunter2'));
+    await look(admin, 'Settings, values per application', 'settings-values');
+    for (const name of ['Download Excel', 'Names of the secrets']) { const [d] = await Promise.all([admin.waitForEvent('download'), admin.click(`#s-env button:has-text("${name}")`)]); check(`${name}: a file`, /^(values\.xlsx|secrets-to-fill-in\.json)$/.test(d.suggestedFilename())); }
+    await admin.click('#formats summary');
+    for (const [name, file] of [['Excel template', 'values-template.xlsx'], ['CSV template', 'values-template.csv'], ['Properties template', '.target.properties'], ['Secrets template', 'secrets-template.json'], ["with today's values", '.target.properties']]) {
+      const [d] = await Promise.all([admin.waitForEvent('download'), admin.locator(`#formats button:has-text("${name}")`).first().click()]);
+      check(`${name}: a file`, d.suggestedFilename().endsWith(file), d.suggestedFilename());
+    }
+    await look(admin, 'Settings, file formats', 'settings-formats');
+    await admin.locator('.missing select').first().selectOption('block');
+    await admin.fill('app-value-table .find input', 'nothing like this');
+    check('a search without a match says so', await soon(() => admin.locator('app-value-table >> text=Nothing matches').isVisible()));
+    await admin.fill('app-value-table .find input', '');
+    await admin.click('.band button:has-text("Discard")');
   });
   await step('settings, secret safety check', async () => {
     await go('secrets');

@@ -2391,8 +2391,8 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
   const checked = validateExtras({ tenant_values: extras.tenant_values, secret_env: extras.secret_env });
   const rows = rowsOf(checked.extras);
   // Files to download: the table for Excel, or an empty form with examples and what the lines mean.
-  const form = b.make && b.make !== 'xlsx' ? templates(columns).find((t) => t.name.endsWith(`.${b.make}`)) : undefined;
-  const made = b.make === 'xlsx' ? { name: 'values.xlsx', data: toXlsx(shown ?? rows, columns) } : form;
+  const form = b.make && b.make !== 'table' ? templates(columns).find((t) => t.name.endsWith(`.${b.make}`)) : undefined;
+  const made = b.make === 'table' ? { name: 'values.xlsx', data: toXlsx(shown ?? rows, columns) } : form;
   return { ...(made ? { file: { name: made.name, base64: made.data.toString('base64') } } : {}), rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
     properties: Object.fromEntries(columns.map((c) => [c, toProperties(checked.extras.tenant_values, c)])) };
 }

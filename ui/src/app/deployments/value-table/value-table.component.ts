@@ -147,7 +147,7 @@ export class ValueTableComponent implements OnInit {
   async download(): Promise<void> {
     await this.run('Making the file', async () => {
       const x = this.settings().extras;
-      const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, rows: this.rows(), make: 'xlsx' });
+      const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, rows: this.rows(), make: 'table' });
       if (r.file) saveBase64(r.file.name, r.file.base64, XLSX);
     });
   }
