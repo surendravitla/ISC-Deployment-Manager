@@ -25,7 +25,8 @@ def files = { all -> withCredentials([
 
 pipeline {
   agent any
-  options { disableConcurrentBuilds(); timeout(time: 7, unit: 'DAYS') }
+  // A rollback reads the files of the build that deployed, which Jenkins allows a job only when it says so.
+  options { disableConcurrentBuilds(); timeout(time: 7, unit: 'DAYS'); copyArtifactPermission(env.JOB_NAME) }
   parameters {
     choice(name: 'ACTION', choices: ['deploy', 'roll back'], description: 'What to do')
     string(name: 'TICKET', defaultValue: '', description: 'Change ticket, for objects of the sandbox. Empty: the last merge')
