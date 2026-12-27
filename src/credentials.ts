@@ -263,7 +263,7 @@ export async function replaceIn(client: IscClient, places: Place[], value: strin
         let scopes: { id: string; name: string } | undefined;
         if (kind === 'oauth' && str(a.oAuthScope).trim()) {
           const sid = hash(['scopes', a.oAuthScope]);
-          scopes = o.state.made[sid] ?? await create(`${o.label} scopes`, SCOPES.type, { scopes: str(a.oAuthScope) });
+          scopes = o.state.made[sid] ?? await create(`${o.label} scopes`, SCOPES.type, { scopes: str(a.oAuthScope).split(/[\s,]+/).filter(Boolean) });
           o.state.made[sid] = scopes; o.save();
         }
         // Written down first: whatever happens during the change, it can be put back.

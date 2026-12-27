@@ -357,6 +357,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
       if (!b.ownerId || !b.name || !b.type) { refuse('ownerId, name and type are required'); return true; }
       // Asked for with every kind, also one that keeps nothing secret (scopes).
       if (!b.privateFields) { refuse('validation error, failed to read ingress key id from private fields: failed to parse ingress JWE: jwe.Parse: empty buffer'); return true; }
+      if (b.type === '3.1' && !Array.isArray(b.publicFields?.scopes)) { refuse('validation error, failed to validate Parameter: public fields validation failed: json: cannot unmarshal string into Go struct field .scopes of type []string'); return true; }
       const secret = open(b.privateFields);
       if (secret === null) return true;
       const p = { id: id(), name: b.name, type: b.type, ownerId: b.ownerId, publicFields: b.publicFields, ...(secret ? { secret } : {}) };
