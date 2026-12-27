@@ -53,6 +53,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   what it changed with how it was before and names what still differs. A deployment that empties a field is checked too.
 - **Fixed: the plan of a source listed changes that would not happen:** settings a file in Git does not mention, and the
   cluster where the tenant's export leaves it out. What was written was right.
+- **Clearer after a deploy and a rollback:** a source that failed its connection test before and still does is named, and
+  an object that is back except for a secret is called not fully put back.
 - **Fixed: every save in Settings was also noted in the settings history as a change made outside the app** and as
   accepted. Lines of that kind written by 1.2.0 release candidates at the moment of a save can be ignored.
 - **Fixed: after a rollback of an identity profile or source,** its states, change detection and classification were
