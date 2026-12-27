@@ -53,6 +53,19 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   what it changed with how it was before and names what still differs. A deployment that empties a field is checked too.
 - **Fixed: the plan of a source listed changes that would not happen:** settings a file in Git does not mention, and the
   cluster where the tenant's export leaves it out. What was written was right.
+- **Values for hundreds of applications.** Settings, Values per tenant has a table of every source's and workflow's
+  address, account and secret, with a column for each tenant. The app finds the fields and fills in what is there. Excel,
+  CSV and `<tenant>.target.properties` files can be uploaded, with a template of each. Usual names for a tenant (prod, uat,
+  test, sandbox) are understood, and the app asks where one isn't clear. In Git, `config/values.csv` and the properties
+  files do the same for a pipeline. Not yet tried on a tenant.
+- **Secrets for many applications at once:** each is found by a name of its own per tenant; the deployer can choose one file
+  with all of them, which is used for that deploy and not kept; a pipeline can pass them in one variable.
+- **A new object without its own values or password** is said on the plan, and blocks the last stage of a deployment path.
+  An author can ask for an exception with a reason, which needs one more approver.
+- **Fixed: with the deploy method "SailPoint import API only", an object that import can't take** (a workflow, a role) was
+  approved, called deployed and never written. The plan refuses it now.
+- **Fixed: a rollback left settings on a source that the deployment had added.** They are taken off again.
+- **Fixed: on Azure DevOps a client id kept as a secret variable** was not passed on, and the plan stopped.
 - **Fixed: a pipeline could not put back a workflow that shows a form.** It looked for the form in the sandbox, which a
   pipeline that deploys from Git does not have.
 - **Fixed: planning a later stage again was refused,** so an owner missing in that tenant could not be replaced there.

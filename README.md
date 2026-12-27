@@ -756,6 +756,28 @@ and a plan whose target has no value for a placeholder it uses is marked Needs f
 | One object only | Under Types write the object: `SOURCE::HR` | the same |
 | A workflow secret entered in the target beforehand | Its reference there, `$.secrets.<id>`, as the target's value. The workflow can then stay on | `%%NAME%%` |
 
+**The table of applications** on the same page holds the values of each source and workflow: a row for each address,
+account and secret, a column for each tenant. "Find values" reads every tenant and lists the fields that usually differ;
+what a tenant has already is filled in. The table can be filled in as files, and the page has a template of each:
+
+| File | Form |
+|---|---|
+| Excel, or CSV | `Object, Field, Kind`, then a column for each tenant: `SOURCE::HR`, `$.connectorAttributes.url`, `value`, ... |
+| `prod.target.properties` | `%%HR_URL%%=https://hr.acme.example`, one file for each tenant |
+| Secrets, for the deploy screen only | `{ "ISCDM_SECRET_PRODUCTION_HR_PASSWORD": "..." }`, or lines of `NAME=value` |
+
+A file or column may use the stage's or tenant's name, or a usual word for it: prod, prd, production; uat; test; qa; dev;
+sandbox. Where that says too little, the app asks once and remembers (`extras.tenant_names`, `{ "uat": "QA" }`).
+
+In Git, `config/values.csv` and `config/<tenant>.target.properties` are read by a pipeline, and a change of a value plans
+the objects it is for. Where several properties files are there and none is named after the stage or tenant, set
+`ISCDM_PROPERTIES` to the one to use. The app itself uses its Settings, not those files.
+
+A new object that still has the sandbox's address or account is said on the plan. For the last stage of a deployment path
+it blocks the plan, and a missing password stops the deploy before anything is written (`extras.missing_values`,
+`{ "QA": "warn", "Production": "block" }`). The author can ask for an exception with a reason (`plan --exception`, or a line
+"Exception: ..." in a pull request on GitHub), which needs one more approver than usual.
+
 A value of the wrong kind, such as a word where a number belongs, blocks the plan. Passwords and keys are never values:
 see "Secrets for a deployment from Git".
 
@@ -837,6 +859,10 @@ A secret is never in a file. Where one belongs, the file says `${secret:NAME}`, 
 the deploy reads it from the variable `ISCDM_SECRET_HR_PASSWORD`, on the server or in the pipeline that deploys. An export
 writes these names by itself; you may change them.
 
+- A tenant's own variable comes first: `ISCDM_SECRET_PRODUCTION_HR_PASSWORD` (the stage's or the tenant's name), then
+  `ISCDM_SECRET_HR_PASSWORD`. A new source's secret is found by that name without an entry in Settings.
+- Many at once: `ISCDM_SECRETS_JSON` holds a JSON object of such names and values (on GitHub `${{ toJSON(secrets) }}`), or
+  `ISCDM_SECRETS_FILE` names a file with one. An entry named `ISCDM_SECRETS_...` may hold such an object itself.
 - Only variables that start with `ISCDM_SECRET_` can be read, so a file can't ask for the app's own credentials, and only
   a field that holds a secret can have a token.
 - The plan shows each secret's name and field, never its value. If a variable isn't set when the deploy starts, the deploy

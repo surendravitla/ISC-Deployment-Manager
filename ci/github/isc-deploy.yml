@@ -21,7 +21,7 @@ permissions:
   actions: read            # the deploy fetches the reviewed plan
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.37          # pin a version; the plan and the deploy must use the same one
+  APP_VERSION: v1.2.0-rc.38          # pin a version; the plan and the deploy must use the same one
   ISCDM: node .iscdm/dist/cli.js
   ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
   ISC_DST_BASE_URL: ${{ vars.ISC_DST_BASE_URL }}
