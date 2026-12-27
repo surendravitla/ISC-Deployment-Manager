@@ -449,14 +449,18 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.equal(first.length, bytes.readUInt32LE(22));
   assert.ok(bytes.includes(Buffer.from('evidence-manifest.json')));
 
-  // Problem report: versions, counts and scrubbed errors; no tenant name, no person.
+  // Problem report: versions, counts and scrubbed errors; no tenant, person, object or stage name, not even inside an error.
+  writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false, stages: [{ name: 'Acme Quality', target_prefix: 'ISC_DST' }], environments: { 'Acme Quality': { substitutions: [] } }, roles: { approvers: { users: ['Blake Boss'] } } }));
+  writeFileSync(join(o().dataDir, 'jobs', 'odd.json'), JSON.stringify({ id: 'odd', kind: 'deploy', runId: 'ACME-EV1', actor: 'Avery Acme', status: 'failed', step: 'Deploying New Transform to Acme Quality', startedAt: '2026-01-01T00:00:00.000Z',
+    error: 'SOURCE::HR Payroll: refused by Blake Boss at https://hr.acme.example/x (HTTP 400: bad). TRANSFORM::New Transform was written.' }));
   const sb = (await handleRequest(o(), person, 'GET', '/deployments/ACME-EV1/support-bundle', {})).body as any;
   const z = Buffer.from(sb.base64, 'base64');
   const n = z.readUInt16LE(26);
   const text = inflateRawSync(z.subarray(30 + n, 30 + n + z.readUInt32LE(18))).toString('utf8');
   const info = JSON.parse(text);
   assert.equal(info.deployment.adds, 1);
-  assert.ok(!/acme-sb|"acme"|Avery/.test(text), 'no tenant or person names');
+  assert.ok(!/acme-sb|"acme"|Avery|Blake|Acme Quality|HR Payroll|New Transform|hr\.acme|ACME-EV1/.test(text), text);
+  assert.ok(info.jobs.some((j: any) => /^SOURCE::<name>: refused by <person> at <address> \(HTTP 400: bad\)\. TRANSFORM::<name>/.test(j.error ?? '')), text);
   assert.equal(info.settings.min_approvals, 0);
 
   // Newer release: read for the repository the rules file names, unless switched off or no repository is named.

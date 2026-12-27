@@ -1706,16 +1706,33 @@ const APP_VERSION = (() => {
 export async function supportBundle(o: EngineOptions, viewer: Viewer | null, id?: string): Promise<{ name: string; base64: string }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const p = policyOf(o);
-  const tenants = [client(o, 'source')?.tenantName, client(o, 'target')?.tenantName].filter((t): t is string => !!t);
+  const all = listDeployments(o);
+  const tenants = [...new Set([client(o, 'source')?.tenantName, client(o, 'target')?.tenantName, ...stages(o).map((s) => { try { return IscClient.fromEnv(s.target_prefix).tenantName; } catch { return undefined; } }), ...all.map((d) => d.target)].filter((t): t is string => !!t))];
+  // Every name this app has written down: deployments with their people, titles and objects, stages, and people in Settings.
+  const names = new Map<string, string>();
+  const add = (word: string, ...list: unknown[]) => { for (const n of list) if (typeof n === 'string' && n.trim().length > 2) names.set(n.trim(), word); };
+  add('<stage>', ...stages(o).map((s) => s.name).filter((n) => n !== 'target'));
+  for (const d of all) {
+    let keys: string[] = [];
+    try { const q = openRun(o, d.id)!.load<Plan>('plan.json'); keys = [...q.adds, ...Object.keys(q.modifies ?? {})]; } catch { /* a run that can't be read names nothing */ }
+    for (const k of keys) add('<name>', k.split('::').slice(1).join('::'));
+    add('<title>', d.title); add('<deployment>', d.id, d.ticket);
+    add('<person>', d.author, d.deployedBy, d.rolledBackBy, ...(d.approvedBy ?? []));
+  }
+  add('<person>', viewer.name, ...Object.values(p.roles).flatMap((r) => r.users));
+  tenants.forEach((n, i) => names.set(n, `tenant-${i + 1}`));
+  const known = [...names].sort((a, b) => b[0].length - a[0].length);
   const scrub = (text: unknown): string => {
     let t = String(text ?? '');
-    tenants.forEach((n, i) => { t = t.split(n).join(`tenant-${i + 1}`); });
+    for (const [n, word] of known) t = t.split(n).join(word);
+    // An object as the app writes it: TYPE::name, up to what can't be part of the sentence's name.
+    t = t.replace(/\b([A-Z][A-Z_]+)::[^:;,()\n]+/g, '$1::<name>');
     return t.replace(/https?:\/\/[^\s"')]+/g, '<address>').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')
       .replace(/"[^"]{1,200}"/g, '"<text>"').replace(/\b[0-9a-f]{32}\b/gi, '<id>').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>');
   };
   const shape = (v: unknown): unknown => {
     if (Array.isArray(v)) return `list of ${v.length}`;
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)]));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [scrub(k), shape(x)]));
     if (typeof v === 'string') return v === '' ? 'empty' : 'set';
     return v;
   };
@@ -1740,12 +1757,12 @@ export async function supportBundle(o: EngineOptions, viewer: Viewer | null, id?
     about: 'ISC Deployment Manager problem report. No tenant, person or object names, no addresses, no secrets.',
     made: new Date().toISOString(), version: APP_VERSION, rules: (loadRules(dataDirOf(o)) as { version?: string }).version ?? null,
     node: process.version, platform: process.platform, arch: process.arch, desktop: process.env.ISCDM_WEB === '1' ? false : true,
-    tenantsConnected: tenants.length, deployments: listDeployments(o).length,
+    tenantsConnected: tenants.length, deployments: all.length,
     features: Object.entries(p.extras.features).filter(([, on]) => on).map(([k]) => k), readOnly: !!p.read_only,
     settings: shape({ ...p, extras: { ...p.extras, features: undefined } }),
     deployment, jobs,
   };
-  const readme = 'This file was made by "Report a problem" in ISC Deployment Manager.\nIt holds versions, which settings are set (not their values), counts, step names and error messages with names,\naddresses, ids and quoted text taken out. Read support.json before you attach it: it is plain text.\n';
+  const readme = 'This file was made by "Report a problem" in ISC Deployment Manager. It was saved on your computer and sent to nobody.\nAttach it when you ask for help, and write what you did and what you expected.\n\nIt holds versions, which settings are set (not their values), counts, step names and error messages with names,\naddresses, ids and quoted text taken out. Read support.json before you attach it: it is plain text.\n';
   const data = zip([{ name: 'support.json', data: Buffer.from(`${JSON.stringify(info, null, 2)}\n`) }, { name: 'READ-ME-FIRST.txt', data: Buffer.from(readme) }]);
   return { name: `iscdm-problem-report-${new Date().toISOString().slice(0, 10)}.zip`, base64: data.toString('base64') };
 }

@@ -12,7 +12,8 @@
 # the check counts: where policy.json asks for two approvals, set the check to need two.
 # "exception-approval" (your approvers again) is asked only when a deployment needs one more approval than the first check
 # gave: a line "Exception: the reason" in the commit or merge message, or the field of that name when you run it by hand,
-# deploys without the values the stage asks for. Add an Approvals check to it as well; without one that stage stops.
+# deploys without the values the stage asks for. Add an Approvals check to it as well; without one that stage stops. The
+# first run that comes to an environment asks once to "Permit" the pipeline to use it.
 #
 # Variable group "isc-deployment" (mark the secrets as secret):
 #   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY (openssl rand -base64 32)
@@ -37,7 +38,7 @@ parameters:
 variables:
   - group: isc-deployment
   - { name: APP_REPOSITORY, value: 'https://github.com/surendravitla/ISC-Deployment-Manager.git' }
-  - { name: APP_VERSION, value: v1.2.0-rc.39 }   # pin a version
+  - { name: APP_VERSION, value: v1.2.0-rc.40 }   # pin a version
   - ${{ if eq(variables['Build.Reason'], 'Manual') }}:
       - { name: RUN_TICKET, value: '${{ parameters.ticket }}' }
   - ${{ else }}:

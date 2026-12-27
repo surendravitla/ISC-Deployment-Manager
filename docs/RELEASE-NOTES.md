@@ -69,6 +69,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   `policy.json` and ran without its deployment windows and freezes.
 - **GitLab: starting by hand uses GitLab's run inputs.** New GitLab projects don't let anybody set pipeline variables, so a
   rollback could not be started.
+- **Fixed: a deploy that imported objects and stopped at a later step** noted the imported ones as never written. A rollback
+  left them in the tenant and called itself done. It counts them now, and the error names them.
+- **"Report a problem" says what it did:** a file was saved on your computer, nothing was sent, and what to do with it. Names
+  of objects, people, stages and every connected tenant are now taken out of its error messages as well.
+- **A new source without a virtual appliance cluster** is said on the plan: SailPoint refuses its password.
 - **Fixed: objects listed under "Never deploy to a tenant"** were left out without a word on the plan. It names them now.
 - **Fixed: with the deploy method "SailPoint import API only", an object that import can't take** (a workflow, a role) was
   approved, called deployed and never written. The plan refuses it now.

@@ -341,6 +341,7 @@ async function main() {
     for (const [name, sig] of [['Change report', '<!do'], ['Evidence zip', 'PK'], ['Report a problem', 'PK']]) {
       const [d] = await Promise.all([admin.waitForEvent('download'), admin.locator('.links').last().getByRole('button', { name }).click()]);
       const f = await d.path();
+      if (name === 'Report a problem') check('it says what was saved, and that nothing was sent', /Saved on your computer: iscdm-problem-report.*Nothing was sent to anyone/s.test(await admin.locator('.callout.info').allInnerTexts().then((t) => t.join(' '))));
       check(`${name} downloads whole`, statSync(f).size > 500 && readFileSync(f).subarray(0, sig.length).toString().toLowerCase() === sig.toLowerCase());
     }
 

@@ -611,11 +611,16 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** Saves the problem report file for this deployment. */
+  /** The problem report just saved, so the page says what it is. */
+  readonly reported = signal('');
+
   async reportProblem(): Promise<void> {
     this.actionError.set(null);
     try {
       const f = await this.api.supportBundle(this.id);
       saveBase64(f.name, f.base64);
+      this.reported.set(f.name);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) {
       this.actionError.set(e instanceof Error ? e.message : 'Could not make the problem report.');
     }

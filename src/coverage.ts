@@ -306,6 +306,9 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (sandboxFull && sp.route === 'object') {
       const refs: Ref[] = [];
       collectRefs(sp.key, sandboxFull, '', refs);
+      if (sp.create && !refs.some((y) => y.type === 'CLUSTER' && y.name) && sp.secrets.some((s) => s.state === 'supplied')) {
+        cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key} names no virtual appliance cluster. SailPoint then refuses its password, and the source is taken away again, unless its connector runs in SailPoint's cloud. Name a cluster of ${i.target.tenantName} in the source.` });
+      }
       for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name)) {
         clusters ??= await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null);
         const mine = clusters?.find((c) => String(c.name) === r.name);

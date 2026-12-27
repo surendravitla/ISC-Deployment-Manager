@@ -131,6 +131,8 @@ export interface Analysis {
 }
 
 export interface AnalysisInput {
+  /** Sources whose passwords go with the deployment, all of them. */
+  secretsPassedOn?: string[];
   bundle: ExportDoc;
   target: ExportDoc;
   adds: string[];
@@ -806,14 +808,14 @@ function sourceReviews(inp: AnalysisInput, findings: Finding[]): SourceReview[] 
     for (const c of inp.modifies[key] ?? []) areas.add(SOURCE_AREAS.find(([re]) => re.test(c.path))?.[1] ?? c.path.split(/[.[]/)[0]);
     row.areas = [...areas].sort();
     const attrs = bundle.get(key)?.object?.connectorAttributes ?? {};
-    if (Object.keys(attrs).some((k) => /password|secret|token|privatekey|credential/i.test(k)) || String(attrs.encrypted ?? '').trim() || areas.has('Connection credentials')) {
+    if (!inp.secretsPassedOn?.includes(key) && (Object.keys(attrs).some((k) => /password|secret|token|privatekey|credential/i.test(k)) || String(attrs.encrypted ?? '').trim() || areas.has('Connection credentials'))) {
       row.notes.push("Passwords and other secrets aren't deployed. Enter them in production after the deploy, before testing the connection.");
     }
     if (row.connectionBefore === 'failing') {
       findings.push({ level: 'high', key, message: `Source "${name}" already fails its connection test in production (${row.detail || 'no detail'}). Fix that first, or verification can't tell whether this change broke it.` });
     }
     if (isNew) {
-      row.notes.push('After the deploy: enter credentials, test the connection, run an account aggregation, then check uncorrelated accounts before anyone relies on it.');
+      row.notes.push(`After the deploy: ${inp.secretsPassedOn?.includes(key) ? '' : 'enter credentials, '}test the connection, run an account aggregation, then check uncorrelated accounts before anyone relies on it.`);
       row.notes.push('Accounts and entitlements from this source only exist after that first aggregation.');
     } else if (areas.has('Account correlation') || areas.has('Account schema')) {
       row.notes.push('Correlation or schema changes take effect on the next account aggregation: run one in the change window and check uncorrelated accounts.');

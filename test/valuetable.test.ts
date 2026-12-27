@@ -105,7 +105,8 @@ test('a pipeline: config/values.csv fills the tenant in, a secret comes by its o
   const p = JSON.parse(readFileSync('runs/V1/plan.json', 'utf8'));
   assert.deepEqual(p.substitutions.map((s: any) => [s.path, s.to]), [['connectorAttributes.url', 'https://crm.acme.test']]);
   const c = p.cautions.find((x: any) => x.id === 'same-values:SOURCE::CRM');
-  assert.match(c.text, /username \(svc-sandbox\)/);
+  assert.match(c.text, /username \(svc-sandbox\).*in config\/values\.csv/);
+  assert.doesNotMatch(readFileSync('runs/V1/plan.md', 'utf8'), /aren't deployed\. Enter them|enter credentials/);
   assert.ok(!/crm\.acme/.test(c.text));
   assert.deepEqual(p.blockers, []);
   assert.equal(await cli('approve', '--run', 'runs/V1', '--approver', 'test-approver'), 0);

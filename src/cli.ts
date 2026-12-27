@@ -404,7 +404,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-          exception: str(a, 'exception'), policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
+          exception: str(a, 'exception'), valuesInFiles: !!originOf(bundle), policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
         }, policy);
         log(readText(`${run.dir}/plan.md`));
         const problems = checkPlan(policy, p);

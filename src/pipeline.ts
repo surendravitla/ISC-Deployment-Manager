@@ -165,6 +165,8 @@ export interface PlanOptions {
   includedDependencies?: Dependency[];
   /** Why this deployment should go without values or passwords the stage asks for. Needs one more approver. */
   exception?: string;
+  /** A pipeline: values per tenant come from files beside the objects, not from the Settings page. */
+  valuesInFiles?: boolean;
   /** Count of each type in the full export of the sandbox the bundle was chosen from (null: not read this time). */
   sourceCounts?: Record<string, number> | null;
   /** Names of each type in that export, to compare with SailPoint's lists when the counts differ. */
@@ -222,7 +224,8 @@ export const secretsNeeded = (p: Plan): boolean => !!p.valuesNeeded && !p.values
  * A new object that still has the sandbox's address or account: right for a service both tenants share, and the mistake
  * that hurts most when it isn't. Said for each object, with the fields; refused where the stage asks for it.
  */
-function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubstitution[], values: TenantValue[], tenants: string[], blocks: boolean): Caution[] {
+function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubstitution[], values: TenantValue[], tenants: string[], blocks: boolean, files: boolean): Caution[] {
+  const where = files ? 'in config/values.csv or a properties file' : 'under Settings, Values per tenant';
   const have = new Set(there.objects.map((o) => keyOf(o).toLowerCase()));
   const tenant = tenants[tenants.length - 1];
   return bundle.objects.filter((o) => !have.has(keyOf(o).toLowerCase())).flatMap((o) => {
@@ -231,8 +234,8 @@ function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubst
     if (!left.length) return [];
     const shown = left.slice(0, 4).map((f) => `${pathText(f.path).replace(/^connectorAttributes\./, '')} (${f.value.length > 60 ? `${f.value.slice(0, 57)}...` : f.value})`);
     return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant} and has no value of its own there for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. ${blocks
-      ? 'Fill it in under Settings, Values per tenant ("Use everywhere" if it is the same), and plan again. Or ask for an exception, which one more approver has to agree to.'
-      : `If ${tenant} needs another one, fill it in under Settings, Values per tenant, and plan again.`}` }];
+      ? `Fill it in ${where} ("Use everywhere" if it is the same), and plan again. Or ask for an exception, which one more approver has to agree to.`
+      : `If ${tenant} needs another one, fill it in ${where}, and plan again.`}` }];
   });
 }
 
@@ -371,7 +374,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   }) : null;
   const blocksMissing = !!o.policy && blocksMissingValues(o.policy, o.stage ?? '');
   const exception = blocksMissing ? (o.exception ?? '').trim().slice(0, 500) : '';
-  const unfilled = stillTheSame(bundle, targetExport, sub.applied, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, blocksMissing && !exception);
+  const unfilled = stillTheSame(bundle, targetExport, sub.applied, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, blocksMissing && !exception, !!o.valuesInFiles);
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
   const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...filled.missing, ...tv.missing, ...(matched?.problems ?? [])];
   if (via === 'auto') {
@@ -422,6 +425,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (o.analyze !== false) say('Working out the impact (dependencies, access, SoD, workflows, lifecycle)');
   const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
     bundle: { ...bundle, objects: asWritten(bundle.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run)) }, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
+    secretsPassedOn: [...new Set((cv?.coverage.secrets ?? []).map((x) => x.key))].filter((k) => cv!.coverage.secrets.every((x) => x.key !== k || x.state !== 'enter')),
     matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles),
     options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 60 },
   });
@@ -1377,10 +1381,12 @@ ${message}`, reason, until);
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
       // What this deploy never got to is not its own: a rollback leaves an object of that name alone. The one being
       // written when it stopped may have reached the target, so it still counts.
-      const reached = new Set([...j.written.map((c) => c.key), ...(importStarted ? importable.map(keyOf) : []), ...(j.writing ? [j.writing.key] : [])]);
+      const sent = run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
+      const imported = [...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? [])];
+      const reached = new Set([...j.written.map((c) => c.key), ...imported, ...(sent ? importable.map(keyOf) : []), ...(j.writing ? [j.writing.key] : [])]);
       run.save('never-reached.json', bundle.objects.map(keyOf).filter((k) => !reached.has(k)));
-      run.audit('deploy-failed', actor, { method: 'auto', written: j.written.map((c) => `${c.action} ${c.key}`), error: out.error.slice(0, 1000) });
-      throw new IscError(`${out.error}${j.written.length ? `\nAlready written: ${j.written.map((c) => c.key).join(', ')}. Roll back to undo them.` : ''}`);
+      run.audit('deploy-failed', actor, { method: 'auto', written: [...new Set(imported)].map((k) => `imported ${k}`).concat(j.written.map((c) => `${c.action} ${c.key}`)), error: out.error.slice(0, 1000) });
+      throw new IscError(`${out.error}${any ? `\nAlready written: ${[...new Set([...imported, ...j.written.map((c) => c.key)])].join(', ')}. Roll back to undo ${imported.length + j.written.length === 1 ? 'it' : 'them'}.` : ''}`);
     }
   }
   clearDeployInputs(run.id);

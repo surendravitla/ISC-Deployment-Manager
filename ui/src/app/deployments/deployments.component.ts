@@ -24,10 +24,14 @@ export class DeploymentsComponent implements OnInit {
   readonly error = signal<string | null>(null);
 
   /** Saves the problem report file. */
+  /** The problem report just saved, so the page says what it is. */
+  readonly reported = signal('');
+
   async reportProblem(): Promise<void> {
     try {
       const f = await this.api.supportBundle();
       saveBase64(f.name, f.base64);
+      this.reported.set(f.name);
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not make the problem report.');
     }

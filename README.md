@@ -776,7 +776,7 @@ the objects it is for. Where several properties files are there and none is name
 A new object that still has the sandbox's address or account is said on the plan. For the last stage of a deployment path
 it blocks the plan, and a missing password stops the deploy before anything is written (`extras.missing_values`,
 `{ "QA": "warn", "Production": "block" }`). The author can ask for an exception with a reason (`plan --exception`, or a line
-"Exception: ..." in a pull request on GitHub), which needs one more approver than usual.
+"Exception: ..." in the commit, merge or, on GitHub, pull request message), which needs one more approver than usual.
 
 A value of the wrong kind, such as a word where a number belongs, blocks the plan. Passwords and keys are never values:
 see "Secrets for a deployment from Git".

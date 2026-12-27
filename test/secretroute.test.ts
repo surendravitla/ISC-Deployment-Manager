@@ -412,6 +412,24 @@ test('a deploy that stopped part-way: the rollback deletes what was written, and
   assert.ok('GOVERNANCE_GROUP::Acme C' in prd.objects);
 });
 
+test('a deploy that imported and then stopped: the message and the rollback count what was imported', async () => {
+  const { sbx, prd } = env;
+  sbx.add(item('TRANSFORM', 'Acme T', { name: 'Acme T', type: 'static', attributes: { value: 'x' } }));
+  sbx.add(item('WORKFLOW', 'Acme W', { name: 'Acme W', enabled: false, definition: { start: 'End', steps: { End: { type: 'success' } } } }));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { workflow_route: true } } }));
+  writeFileSync('select.txt', 'TRANSFORM::Acme T\nWORKFLOW::Acme W');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG44', '--ticket', 'CHG44', '--title', 'Both', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  prd.failWrites.add('Acme W'); prd.failStatus = 400;
+  assert.notEqual(await deploy('CHG44'), 0);
+  assert.ok('TRANSFORM::Acme T' in prd.objects, 'the import went in');
+  assert.match(readFileSync('runs/CHG44/audit.jsonl', 'utf8'), /imported TRANSFORM::Acme T/);
+  assert.equal(await cli('rollback', '--run', 'runs/CHG44', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.ok(json('runs/CHG44/rollback.json').manualCleanup.includes('TRANSFORM::Acme T'), 'left in the tenant, and said');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG44', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.ok(!('TRANSFORM::Acme T' in prd.objects));
+});
+
 test('22 connector files: 20 go up, the deploy pauses, and carries on with the last 2, none sent twice', async () => {
   const { sbx, prd } = env;
   forgetLimits();
