@@ -488,6 +488,8 @@ export interface Capabilities {
   singleUser: boolean;
   /** A newer release, when there is one and the check is on. */
   update: { current: string; latest: string; url: string } | null;
+  /** For an admin of a server: nobody is listed, so everyone who can sign in to the tenant may open the app ('open') or also approve ('approve'). */
+  openToEveryone: 'open' | 'approve' | null;
   /** What a new install still needs. */
   setup: SetupState;
 }
@@ -531,12 +533,16 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     viewOnly: !author.allowed && !deployer.allowed && !approver.allowed && !admin.allowed,
     singleUser: process.env.ISCDM_WEB !== '1',
     update: await updateCheck(o).catch(() => null),
+    openToEveryone: admin.allowed && process.env.ISCDM_WEB === '1' && !listed(p.roles.viewers) ? (listed(p.roles.approvers) ? 'open' : 'approve') : null,
     setup: setupState(o, p),
     features: { ...p.extras.features },
     deployFrom: p.extras.git.deploy_from,
     git: p.extras.features.git_deploy && !['sandbox', 'pipeline'].includes(p.extras.git.deploy_from) ? { repository: (repoAccess()?.url ?? '').replace(/^https:\/\/([^@/]*@)?/, ''), ref: p.extras.git.read_branch } : null,
   };
 }
+
+/** Whether anyone is named for a role. */
+const listed = (r?: { groups: string[]; users: string[] }) => !!(r?.groups.length || r?.users.length);
 
 /** What a new install still needs, in plain words. */
 function setupState(o: EngineOptions, p: Policy): SetupState {

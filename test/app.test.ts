@@ -1,6 +1,6 @@
 /** The app-first flow through the engine: compare, create, approve by group, deploy + verify, roll back. */
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
@@ -51,6 +51,25 @@ async function createCHG1(): Promise<string> {
   assert.equal(done.status, 'succeeded', done.error);
   return job.deploymentId;
 }
+
+test('a server with nobody listed tells its admins that everyone can open it', async () => {
+  const path = o().policyPath, before = readFileSync(path, 'utf8');
+  const admin = { name: 'tenant.admin', authorities: ['ORG_ADMIN'] };
+  const say = async (roles: object, who: { name: string; authorities?: string[] } = admin) => { writeFileSync(path, JSON.stringify({ ...JSON.parse(before), roles })); return (await capabilities(o(), who)).openToEveryone; };
+  const web = process.env.ISCDM_WEB, one = { groups: [], users: ['someone'] };
+  try {
+    delete process.env.ISCDM_WEB;
+    assert.equal(await say({}), null, 'one person at a computer');
+    process.env.ISCDM_WEB = '1';
+    assert.equal(await say({}), 'approve');
+    assert.equal(await say({ approvers: one }), 'open');
+    assert.equal(await say({ viewers: one }), null);
+    assert.equal(await say({}, mallory), null, 'only admins are told');
+  } finally {
+    if (web === undefined) delete process.env.ISCDM_WEB; else process.env.ISCDM_WEB = web;
+    writeFileSync(path, before);
+  }
+});
 
 test('roles decide who can create, approve and deploy', async () => {
   const caps = await capabilities(o(), author);

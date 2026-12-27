@@ -62,6 +62,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   with all of them, which is used for that deploy and not kept; a pipeline can pass them in one variable.
 - **A new object without its own values or password** is said on the plan, and blocks the last stage of a deployment path.
   An author can ask for an exception with a reason, which needs one more approver.
+- **Everyone or only the people listed.** While nobody is listed under "Who can open Deployments", a server tells its
+  admins that everyone who can sign in to the tenant can open the app, and whether they could approve too.
 - **Replace a credential.** One token or password that many workflows and sources use: the page finds every place in one
   tenant by its address or account, somebody else approves, and the new one is typed once. A value in Parameter Storage is
   replaced once for all its workflows. A secret inside a workflow step is moved to Parameter Storage, because SailPoint

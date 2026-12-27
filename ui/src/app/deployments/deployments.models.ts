@@ -415,6 +415,7 @@ export interface Capabilities {
   cannotAuthorReason: string | null;
   /** Feature switches from Settings, Features (older engines leave it out). */
   features?: Record<string, boolean>;
+  openToEveryone?: 'open' | 'approve' | null;
   canDeploy: boolean;
   roles: { authors: string; approvers: string; deployers: string };
   notifications: string[];

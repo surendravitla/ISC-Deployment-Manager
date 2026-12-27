@@ -160,6 +160,17 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
 
 5. Open `https://<your host>`, sign in as a SailPoint tenant admin, and continue from step 3 of the quick start.
 
+**Who can reach it.** The app has no address limits of its own; your network decides.
+
+- **On the internet**, so that people approve from anywhere, also on a phone with mobile data. Everybody signs in with
+  SailPoint first, with whatever second step it asks for. Before opening it: under Settings, People and approvals, fill in
+  "Who can open Deployments" and "Approvers". While nobody is listed, the app reminds its admins, because everyone who
+  can sign in to the tenant could open it. Open port 443 (and 80 if your certificate needs it), never port 3000.
+- **Inside your company network or VPN** only, by a rule of your firewall. Emails and chat messages then link to an
+  address that opens there alone.
+
+The app itself needs to reach your tenants' API addresses, and your Git, mail and ticket systems if you connect them.
+
 Building from this repository instead: copy `app/.env.example` to `app/.env`, fill it in, and run
 `docker compose -f app/docker-compose.yml up -d --build`.
 

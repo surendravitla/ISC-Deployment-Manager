@@ -33,6 +33,11 @@
       <p>Version {{ up.latest }} is available (this is {{ up.current }}). <a [href]="up.url" target="_blank" rel="noopener">Release notes and downloads</a>. An admin can switch this notice off under Settings, Deploying.</p>
     </div></div>
   }
+  @if (caps()?.openToEveryone; as every) {
+    <div class="callout warn" role="status"><app-icon name="people" [size]="20" /><div>
+      <p><strong>Everyone who can sign in to your SailPoint tenant can open this app{{ every === 'approve' ? ' and approve what others prepared' : '' }}.</strong> List who may open it{{ every === 'approve' ? ', and who approves,' : '' }} before people can reach it from the internet.</p>
+      <div class="actions"><a class="btn" routerLink="/deployment-settings" fragment="people">People and approvals</a></div></div></div>
+  }
   @if (caps()?.setup; as su) {
     @if (!su.complete) {
       <div class="callout warn" role="status"><app-icon name="gear" [size]="20" /><div>
