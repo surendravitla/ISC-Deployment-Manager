@@ -702,7 +702,9 @@ function workflowSummaries(inp: AnalysisInput, findings: Finding[]): WorkflowSum
     const old = target.get(key)?.object;
     const steps = Object.entries(w.definition?.steps ?? {}).map(([n, st]) => describeStep(n, st));
     const row: WorkflowSummary = {
-      key, change: old ? 'changed' : 'new', enabledBefore: old ? old.enabled !== false : null, enabledAfter: w.enabled !== false,
+      key, change: old ? 'changed' : 'new', enabledBefore: old ? old.enabled !== false : null, 
+      // SailPoint switches a new workflow started from outside on only once its trigger has credentials there.
+      enabledAfter: w.enabled !== false && !(!old && w.trigger?.type === 'EXTERNAL'),
       trigger: describeTrigger(w.trigger), steps,
       notes: ['ISC has no dry run for workflows: this describes what it will do; it is not run.'],
     };

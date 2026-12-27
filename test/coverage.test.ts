@@ -346,6 +346,8 @@ test('a new workflow started from outside is created switched off, and says what
   sbx.add(ext({}, 'SBX-EXT'));
   assert.equal(await plan('CHG64', ['WORKFLOW::Acme Inbound'], pol), 0);
   const p = json('runs/CHG64/plan.json');
+  assert.ok(!JSON.stringify(p).includes('will be switched on by the deploy'), 'it stays off, so nothing says it goes on');
+  assert.match(readFileSync('runs/CHG64/plan.md', 'utf8'), /Acme Inbound: new, created switched off and left off until/);
   assert.ok(p.cautions.some((c: any) => /created switched off: open it there, generate the credentials/.test(c.text)));
   assert.equal(await approve('CHG64'), 0);
   assert.equal(await apply('CHG64'), 0);

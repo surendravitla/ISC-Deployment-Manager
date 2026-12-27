@@ -835,7 +835,7 @@ export function coverageSections(cov: Coverage | null | undefined): { title: str
     out.push({
       title: 'Workflows: switching off and secrets',
       lines: cov.workflows.map((w) => [
-        `${w.key}: ${w.create ? 'new, created switched off' : w.switchOff ? 'on in the target, switched off for the update and switched back on' : 'off in the target'}`,
+        `${w.key}: ${w.create ? `new, created switched off${w.needsCredentials ? ' and left off until its external trigger has credentials' : w.enabledInSandbox && !w.staysOff ? ', then switched on' : ''}` : w.switchOff ? 'on in the target, switched off for the update and switched back on' : 'off in the target'}`,
         w.kept.length ? `; keeps the target's secret at ${w.kept.join(', ')}` : '',
         w.enterAfter.length ? `; secret to enter in SailPoint after the deploy at ${w.enterAfter.join(', ')}, so it stays off until then` : '',
         w.missingParameters.length ? `; parameters missing in the target: ${w.missingParameters.join(', ')}` : '',
