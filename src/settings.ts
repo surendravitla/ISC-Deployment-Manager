@@ -118,9 +118,12 @@ const sealPath = (path: string) => join(dirname(path), 'settings.seal.json');
  * own permissions do that.
  */
 export function confirmSettings(path: string, by: string): void {
-  const was = settingsChangedOutside(path);
   writeAtomic(sealPath(path), JSON.stringify({ hash: versionOf(path), at: new Date().toISOString(), by }, null, 2) + '\n');
-  if (was) appendFileSync(auditPath(path), JSON.stringify({ at: new Date().toISOString(), by, sections: ['accepted-outside-change'], changes: {}, ...madeFrom() }) + '\n');
+}
+
+/** Before a save: an edit made outside the app is noted as accepted by who saves. Asked before the save, which is no such edit. */
+export function acceptOutsideChange(path: string, by: string): void {
+  if (settingsChangedOutside(path)) appendFileSync(auditPath(path), JSON.stringify({ at: new Date().toISOString(), by, sections: ['accepted-outside-change'], changes: {}, ...madeFrom() }) + '\n');
 }
 
 /** A line in the settings history for something that isn't a change to a section. */

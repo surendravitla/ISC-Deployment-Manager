@@ -489,7 +489,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     for (const k of keys) cov.shownRoutes[k] = ph.phase === 'import1' || ph.phase === 'import2' ? 'import' : (cov.routes[k] === 'confighub' ? 'confighub' : 'object');
     if (keys.length) cov.order.push({ step: ++step, label: stepLabel[ph.phase], keys });
   }
-  for (const f of cov.features.filter((y) => y.on && !y.tried)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `${f.label} hasn't been tried on a real tenant yet (used by ${f.keys.length} object${f.keys.length === 1 ? '' : 's'}).` });
+  for (const f of cov.features.filter((y) => y.on && !y.tried)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `Not yet tried on a real tenant: ${f.label} (used by ${f.keys.length} object${f.keys.length === 1 ? '' : 's'}).` });
   i.run.save('coverage.json', cov);
   return { coverage: cov, blockers, cautions, notes, highRisk };
 }

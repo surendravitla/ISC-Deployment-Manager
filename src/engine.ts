@@ -49,7 +49,7 @@ import { HOST, holdLease, withLock } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
-import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
+import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
 import { AuditEvent, Run, canonicalHash, now } from './run';
 import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, publishedUse, restoreAllowance } from './gate';
 import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
@@ -2177,8 +2177,9 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     if (version !== versionOf(policyPath)) {
       throw new EngineError('Someone changed the settings since you opened them. Reload to see their changes, then make yours again.', 409);
     }
-    const sections = writeSettings(policyPath, settings, viewer.name);
     // A save by an admin in the app also accepts the file as it stands, after an edit made outside the app.
+    acceptOutsideChange(policyPath, viewer.name);
+    const sections = writeSettings(policyPath, settings, viewer.name);
     confirmSettings(policyPath, viewer.name);
     return sections;
   });

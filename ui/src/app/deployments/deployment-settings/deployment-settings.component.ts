@@ -105,6 +105,8 @@ const SECTION_NAMES: Record<string, string> = {
   evidence: 'evidence', schedules: 'drift check and daily summary', notifications: 'notifications',
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
   extras: 'features, values per tenant, secrets and Git',
+  'changed-outside': 'the settings file was changed outside the app', 'accepted-outside-change': 'accepted a change made outside the app',
+  'settings-lock-on': 'locked the settings', 'settings-lock-off': 'removed the settings lock',
 };
 
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];

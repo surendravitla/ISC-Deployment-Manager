@@ -339,6 +339,14 @@ test('a settings file edited outside the app is noticed, recorded once, and acce
   assert.equal((await handleRequest(o, admin, 'PUT', '/deployments/settings', { settings: view.settings, version: view.version })).status, 200);
   assert.equal(await caps(), null, 'an admin saving accepts the file as it stands');
   assert.ok(history().some((h) => h.sections.includes('accepted-outside-change') && h.by === 'Avery Acme'));
+
+  // A save in the app is no edit from outside: the history gets the change and nothing else.
+  const before = history().length;
+  const again = (await handleRequest(o, admin, 'GET', '/deployments/settings', {})).body as any;
+  again.settings.drift = { ...again.settings.drift, every_hours: 6 };
+  assert.equal((await handleRequest(o, admin, 'PUT', '/deployments/settings', { settings: again.settings, version: again.version })).status, 200);
+  assert.deepEqual(history().slice(before).map((h) => h.by), ['Avery Acme']);
+  assert.ok(!history().slice(before)[0].sections.some((x: string) => /outside/.test(x)));
 });
 
 test('settings lock: kept in the target tenant, a file edited outside the app stops every action, a tenant admin locks again', async () => {

@@ -109,7 +109,7 @@
               <label class="tick"><input type="checkbox" [ngModel]="includeDeps() !== false" (ngModelChange)="includeDeps.set($event ? 'required' : false)">
                 <span>When planning, add anything still missing automatically <span class="sub">Checked again against {{ caps()?.tenants?.target || 'the target' }} at planning time; the plan lists what was added.</span></span></label>
               @if (s.targetOnly?.length) {
-                <details><summary>Only in {{ s.target }}: {{ s.targetOnly!.length }}@if (targetOnlyVisible().length !== s.targetOnly!.length) { ({{ targetOnlyVisible().length }} match the search) }</summary>
+                <details><summary>Only in {{ s.target }}: {{ s.targetOnly!.length }}@if (targetOnlyVisible().length !== s.targetOnly!.length) { ({{ targetOnlyVisible().length }} {{ targetOnlyVisible().length === 1 ? 'matches' : 'match' }} the search) }</summary>
                   <p class="quiet">Deployments never delete these unless you choose one here{{ features()['deletes'] ? '' : ' (an admin switches deletes on under Settings, Features)' }}.</p>
                   <div class="scroll objects" tabindex="0" role="region" [attr.aria-label]="'Only in ' + s.target">
                     <table class="table">
