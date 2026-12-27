@@ -363,7 +363,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (wp.newSecretWhileOn) {
         highRisk.push(`${key} gets a step with a new secret while it is on in ${i.target.tenantName}: it will stay off until the secret is entered in SailPoint.`);
         cov.mayLeaveOut.push(key);
-      } else if (wp.staysOff) cautions.push({ id: `wf-stays-off:${key}`, key, text: `${key} needs ${wp.enterAfter.length === 1 ? 'a secret' : 'secrets'} (${wp.enterAfter.join(', ')}) the target doesn't have. It is ${wp.create ? 'created' : 'left'} switched off until someone enters ${wp.enterAfter.length === 1 ? 'it' : 'them'} in SailPoint.` });
+      } else if (wp.enterAfter.length && wp.staysOff) cautions.push({ id: `wf-stays-off:${key}`, key, text: `${key} needs ${wp.enterAfter.length === 1 ? 'a secret' : 'secrets'} (${wp.enterAfter.join(', ')}) the target doesn't have. It is ${wp.create ? 'created' : 'left'} switched off until someone enters ${wp.enterAfter.length === 1 ? 'it' : 'them'} in SailPoint.` });
+      if (wp.needsCredentials) cautions.push({ id: `wf-credentials:${key}`, key, text: `${key} is started from outside SailPoint, and SailPoint doesn't switch such a workflow on before its trigger has credentials in ${i.target.tenantName}. It is created switched off: open it there, generate the credentials of its external trigger, then switch it on. The system that starts it needs the new address and credentials.` });
       for (const k of wp.kept) cov.secrets.push({ key, field: k, state: 'kept' });
       for (const k of wp.enterAfter) cov.secrets.push({ key, field: k, state: 'enter' });
     }
@@ -690,7 +691,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
           c.audit('launcher-created', { key, id });
         },
       });
-      if (out.staysOff) c.audit('workflow-left-off', { key, reason: 'a secret must be entered in SailPoint first' });
+      if (out.staysOff) c.audit('workflow-left-off', { key, reason: out.offFor === 'credentials' ? 'its external trigger needs credentials, generated in SailPoint, first' : 'a secret must be entered in SailPoint first' });
       return { action: out.action === 'create' ? 'created' : 'updated', id: out.id };
     };
   }

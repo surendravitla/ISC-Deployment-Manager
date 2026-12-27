@@ -374,7 +374,8 @@
                 <ul class="lines">
                   @for (w of cv.workflows; track w.key) {
                     <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div><strong>{{ w.name }}</strong>:
-                      @if (w.create) { new, created switched off. }
+                      @if (w.create && w.needsCredentials) { new, created switched off. Generate the credentials of its external trigger in {{ d.target }}, then switch it on. }
+                      @else if (w.create) { new, created switched off{{ w.enabledInSandbox && !w.staysOff ? ', then switched on' : '' }}. }
                       @else if (w.switchOff && w.staysOff) { on in {{ d.target }}; switched off for the update and left off until its new secret is entered in SailPoint. }
                       @else if (w.switchOff) { on in {{ d.target }}; switched off for a few seconds while it updates, then switched back on. Events in that time are not run. }
                       @else { off in {{ d.target }}. }

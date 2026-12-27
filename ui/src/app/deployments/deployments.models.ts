@@ -207,7 +207,7 @@ export interface SourceRoute {
 }
 
 export interface WorkflowRoute {
-  key: string; name: string; create: boolean; enabledInTarget: boolean; switchOff: boolean; staysOff: boolean;
+  key: string; name: string; create: boolean; enabledInTarget: boolean; switchOff: boolean; staysOff: boolean; enabledInSandbox?: boolean; needsCredentials?: boolean;
   kept: string[]; enterAfter: string[]; newSecretWhileOn: boolean; missingParameters: string[];
 }
 

@@ -1482,7 +1482,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const p = run.load<Plan>('plan.json');
   const bundle = run.load<ExportDoc>('bundle.json');
   const before = run.load<ExportDoc>('target-before.json');
-  const types = [...new Set(before.objects.map((x) => keyOf(x).split('::')[0]))].sort();
+  // The kinds the target had, and those this deployment brought to it for the first time.
+  const types = [...new Set([...before.objects, ...bundle.objects].map((x) => keyOf(x).split('::')[0]))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const after = await exportConfig(target, types, `iscdm config check ${run.id}`);
   run.save('target-after.json', after);
   const waiting = (await checkRunRules(run, target, 'config check').catch(() => [])).filter((r) => r.state === 'waiting').map((r) => r.key);
@@ -1491,6 +1492,11 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
   const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }), normalize(pick(after, true)));
+  // A workflow the deploy left off on purpose is on in the plan only.
+  for (const e of run.events().filter((x) => x.event === 'workflow-left-off') as any[]) {
+    const left = mine.changed[e.key]?.filter((c) => c.path !== 'enabled');
+    if (left?.length) mine.changed[e.key] = left; else delete mine.changed[e.key];
+  }
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
   const others = compare(normalize(notHeld(pick(after, false))), normalize(notHeld(pick(before, false))));
   return {

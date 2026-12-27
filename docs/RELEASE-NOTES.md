@@ -44,6 +44,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: an empty network allow list would have opened the target.** It is refused where the target has a list.
 - **Fixed: a workflow was blocked when the person who made it isn't in the target.** That is history, not a setting.
 - **Shorter plans.** A person, entitlement or cluster that is missing is said once, with the reason, not three times.
+- **Fixed: a new workflow started from outside stopped the whole deployment.** SailPoint switches it on only once its
+  trigger has credentials in that tenant. It is now created switched off, the plan says what to do, and the rest goes on.
+- **Fixed: the full configuration check** called the first object of its kind in a tenant missing, and a workflow left
+  off on purpose a difference.
 - **Fixed: every save in Settings was also noted in the settings history as a change made outside the app** and as
   accepted. Lines of that kind written by 1.2.0 release candidates at the moment of a save can be ignored.
 - **Fixed: after a rollback of an identity profile or source,** its states, change detection and classification were

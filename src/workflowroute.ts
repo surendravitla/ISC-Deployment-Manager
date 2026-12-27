@@ -47,8 +47,10 @@ export interface WorkflowPlan {
   enabledInSandbox: boolean;
   /** On in the target: switched off for a few seconds while it updates; triggers in that time are lost. */
   switchOff: boolean;
-  /** Left off after the deploy, because a secret it needs has to be entered in SailPoint first. */
+  /** Left off after the deploy, because a secret it needs, or its trigger's credentials, come from SailPoint first. */
   staysOff: boolean;
+  /** New, on in the sandbox, started from outside: SailPoint switches it on only once its trigger has credentials there. */
+  needsCredentials?: boolean;
   /** Secret references carried over from the target, by step and field. */
   kept: string[];
   /** Secrets the target doesn't have at that step and field: entered in SailPoint after the deploy. */
@@ -72,10 +74,12 @@ export function planWorkflow(key: string, sandbox: any, target: any | null, targ
   const enabledInTarget = !!target?.enabled;
   const enabledInSandbox = !!sandbox?.enabled;
   const missingParameters = paramRefs(sandbox?.definition).map((id) => sandboxParams.get(id) ?? id).filter((n) => !targetParams.has(n));
+  const needsCredentials = !target && enabledInSandbox && sandbox?.trigger?.type === 'EXTERNAL';
   return {
     key, name, create: !target, enabledInTarget, enabledInSandbox,
     switchOff: !!target && enabledInTarget,
-    staysOff: enterAfter.length > 0 && enabledInSandbox,
+    staysOff: (enterAfter.length > 0 && enabledInSandbox) || needsCredentials,
+    ...(needsCredentials ? { needsCredentials } : {}),
     kept, enterAfter,
     newSecretWhileOn: enterAfter.length > 0 && enabledInTarget,
     missingParameters,
@@ -147,7 +151,7 @@ export function withOwnId(v: any, sandboxId: string, newId: string): any {
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export interface WorkflowWriteResult { id: string; action: 'create' | 'update'; staysOff: boolean; restoredAfterFailure?: boolean; launcher?: string }
+export interface WorkflowWriteResult { id: string; action: 'create' | 'update'; staysOff: boolean; /** Why it was left off. */ offFor?: 'credentials' | 'secret'; restoredAfterFailure?: boolean; launcher?: string }
 
 /**
  * Creates or updates one workflow. body: the sandbox workflow with references already translated for the target.
@@ -177,6 +181,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
     const made = (await callNamed<any>(client, `Create workflow ${plan.name}`, 'POST', 'workflows', {}, { data: b })).data;
     const id = String(made.id);
     let launcher: string | undefined;
+    let leftOff = false;
     // A new workflow is all or nothing: when a later step fails, what was just created is deleted again.
     try {
       // The trigger can name the workflow itself (an external trigger's URL, an interactive launcher's filter on
@@ -194,7 +199,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
         launcher = String(l?.id ?? '');
         if (launcher) o.onLauncher?.(launcher, plan.name);
       }
-      if (wantOn) await setEnabled(client, id, plan.name, true);
+      if (wantOn) leftOff = !(await turnOn(client, id, plan.name));
     } catch (e) {
       const left: string[] = [];
       if (launcher) {
@@ -206,7 +211,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
         : ` The new workflow${launcher ? ' and its launcher were' : ' was'} deleted again, so nothing of it is left in ${client.tenantName}.`;
       throw e;
     }
-    return { id, action: 'create', staysOff: !wantOn && plan.enabledInSandbox, launcher };
+    return { id, action: 'create', staysOff: leftOff || (!wantOn && plan.enabledInSandbox), offFor: leftOff || plan.needsCredentials ? 'credentials' : 'secret', launcher };
   }
 
   const current = await getNamed<any>(client, `Read workflow ${plan.name}`, 'workflow', { id: targetId });
@@ -237,8 +242,16 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
   if (lost.length) {
     throw new IscError(`${plan.key}: the secret reference at ${lost.join(', ')} is gone after the update. The deploy stopped; enter the secret again in SailPoint, then roll back or continue. It was left switched off.`);
   }
-  if (wantOn) await setEnabled(client, targetId, plan.name, true);
-  return { id: targetId, action: 'update', staysOff: !wantOn && plan.enabledInSandbox };
+  const leftOff = wantOn && !(await turnOn(client, targetId, plan.name));
+  return { id: targetId, action: 'update', staysOff: leftOff || (!wantOn && plan.enabledInSandbox), offFor: leftOff ? 'credentials' : 'secret' };
+}
+
+/** Switches a workflow on. False: SailPoint wants credentials for its external trigger first, which only a person makes there. */
+async function turnOn(client: IscClient, id: string, name: string): Promise<boolean> {
+  try { await setEnabled(client, id, name, true); return true; } catch (e) {
+    if (/External Trigger OAuth credentials/i.test((e as Error).message)) return false;
+    throw e;
+  }
 }
 
 async function setEnabled(client: IscClient, id: string, name: string, on: boolean): Promise<void> {

@@ -276,6 +276,8 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
       const formIds = new Set(ofType('FORM_DEFINITION').map((fd) => String(fd.self!.id)));
       const missing = on ? (JSON.stringify(it.object?.definition ?? {}).match(/"formDefinitionId":"([^"]+)"/g) ?? []).map((t) => t.split('"')[3]).filter((x2) => !formIds.has(x2)) : [];
       if (on && x.refuseSwitchOn) missing.push('refused-by-test');
+      // SailPoint: an external trigger needs credentials, made there by a person, before its workflow goes on.
+      if (on && it.object?.trigger?.type === 'EXTERNAL' && !it.object.trigger.attributes?.clientId) { send(400, { message: 'Please fix the following validation errors before updating your workflow', details: { 'Error 1': 'This workflow must have generated External Trigger OAuth credentials before it can be published or enabled.' } }); return true; }
       if (missing.length) { send(400, { message: 'Please fix the following validation errors before updating your workflow', details: { 'Error 1': `unable to find form definition by ID '${missing[0]}'` } }); return true; }
       applyPatch(it.object, b); f.writes.push({ op: 'patch', key: `WORKFLOW::${it.self!.name}`, body: b }); send(200, it.object); return true;
     }

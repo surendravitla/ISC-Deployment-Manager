@@ -312,6 +312,29 @@ test('a new workflow whose later step fails is deleted again with its launcher',
   assert.match(audit, /deleted again, so nothing of it is left/);
 });
 
+test('a new workflow started from outside is created switched off, and says what a person does next', async () => {
+  const { sbx, prd } = env;
+  const ext = (extra: object, id: string) => item('WORKFLOW', 'Acme Inbound', { name: 'Acme Inbound', enabled: true, trigger: { type: 'EXTERNAL', attributes: { id: 'idn:external-http' } }, definition: { start: 'End', steps: { End: { type: 'success' } } }, ...extra }, id);
+  const pol = { checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, ...wfPolicy };
+  sbx.add(ext({}, 'SBX-EXT'));
+  assert.equal(await plan('CHG64', ['WORKFLOW::Acme Inbound'], pol), 0);
+  const p = json('runs/CHG64/plan.json');
+  assert.ok(p.cautions.some((c: any) => /created switched off: open it there, generate the credentials/.test(c.text)));
+  assert.equal(await approve('CHG64'), 0);
+  assert.equal(await apply('CHG64'), 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Inbound'].object!.enabled, false);
+  assert.match(readFileSync('runs/CHG64/audit.jsonl', 'utf8'), /needs credentials, generated in SailPoint, first/);
+  assert.equal(await cli('verify', '--run', 'runs/CHG64', '--actor', 'test-deployer'), 0, 'left off on purpose is no mismatch');
+
+  // It is there without credentials and changes in the sandbox: updated, and still left off.
+  sbx.add(ext({ description: 'new' }, 'SBX-EXT'));
+  assert.equal(await plan('CHG65', ['WORKFLOW::Acme Inbound'], pol), 0);
+  assert.equal(await approve('CHG65'), 0);
+  assert.equal(await apply('CHG65'), 0);
+  assert.deepEqual([prd.objects['WORKFLOW::Acme Inbound'].object!.description, prd.objects['WORKFLOW::Acme Inbound'].object!.enabled], ['new', false]);
+  assert.equal(await cli('verify', '--run', 'runs/CHG65', '--actor', 'test-deployer'), 0);
+});
+
 test('rollback deletes a lifecycle state named only by its profile, and waits out a busy identity profile and its source', async () => {
   const { deleteAdded, useSourceRetrySeconds } = await import('../src/cleanup');
   const { IscClient } = await import('../src/client');
