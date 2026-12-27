@@ -36,7 +36,7 @@ spec:
 ---
 variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.38"        # pin a version
+  APP_VERSION: "v1.2.0-rc.39"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   CANARIES: "canaries.txt"
   GIT_DEPTH: "0"
@@ -64,7 +64,7 @@ stages: [plan, approve, deploy, rollback]
 .deploys: &deploys
   - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     changes: [config/**/*]
-  - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
+  - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
 
 check:
   stage: plan
@@ -107,7 +107,7 @@ approve:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
       when: manual
   artifacts:
     paths: [approved-1/]
@@ -121,12 +121,12 @@ approve-2:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS =~ /^[23]$/'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS =~ /^[23]$/'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS =~ /^[23]$/'
       when: manual
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $EXCEPTION != ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $EXCEPTION != ""'
       when: manual
   artifacts:
     paths: [approved-2/]
@@ -140,12 +140,12 @@ approve-3:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS == "3"'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "3"'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "3"'
       when: manual
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "2" && $EXCEPTION != ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVALS == "2" && $EXCEPTION != ""'
       when: manual
   artifacts:
     paths: [approved-3/]
@@ -161,7 +161,7 @@ deploy:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes: [config/**/*]
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == ""'
       when: manual
   allow_failure: false
   timeout: 3 hours
@@ -180,7 +180,7 @@ deploy:
 rollback:
   stage: rollback
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_JOB != ""'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $ROLLBACK_JOB != ""'
   resource_group: isc-deploy
   environment: { name: production }
   script:

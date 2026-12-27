@@ -62,6 +62,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   with all of them, which is used for that deploy and not kept; a pipeline can pass them in one variable.
 - **A new object without its own values or password** is said on the plan, and blocks the last stage of a deployment path.
   An author can ask for an exception with a reason, which needs one more approver.
+- **Pipelines take every approval a policy asks for.** GitLab, Azure DevOps and Jenkins recorded one approver only, so a
+  change that needed two could not be deployed there. An exception for missing values works in all four tools too: a line
+  "Exception: the reason" in the commit or merge message.
+- **Pipelines keep to the rules the plan was made with** in every later job. On Azure DevOps the deploy job had no copy of
+  `policy.json` and ran without its deployment windows and freezes.
+- **GitLab: starting by hand uses GitLab's run inputs.** New GitLab projects don't let anybody set pipeline variables, so a
+  rollback could not be started.
+- **Fixed: objects listed under "Never deploy to a tenant"** were left out without a word on the plan. It names them now.
 - **Fixed: with the deploy method "SailPoint import API only", an object that import can't take** (a workflow, a role) was
   approved, called deployed and never written. The plan refuses it now.
 - **Fixed: a rollback left settings on a source that the deployment had added.** They are taken off again.

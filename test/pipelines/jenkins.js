@@ -1,5 +1,6 @@
 // Drives the Jenkins server of jenkins.sh as three people and checks what reaches the simulated target.
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const J = 'http://127.0.0.1:8080';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const as = (who, path, method = 'GET', body) => fetch(J + path, { method, body, redirect: 'manual', headers: { authorization: `Basic ${Buffer.from(`${who}:${who}`).toString('base64')}`, ...(body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) } });
@@ -66,5 +67,16 @@ const ends = async (build, result) => { const r = await until(build, 'nothing as
   r = await until(b, 'Deploy'); await answer('deployer', b, r.input);
   await ends(b, 'SUCCESS');
   assert.deepEqual(await target(), ['TRANSFORM::Acme Sandbox']);
+
+  // A policy that asks for two approvals: asked again until two people gave one; the same person twice is one.
+  execFileSync('sh', ['-c', `sed -i 's/{"checks"/{"min_approvals":2,"checks"/' policy.json && git commit -qam 'Two approvals' && sed -i 's/"one"/"two"/' 'config/transform/Acme Git.json' && git commit -qam 'Another value'`], { cwd: process.env.CONFIG });
+  b = await start('author', { ACTION: 'deploy' });
+  r = await until(b, 'Approve'); await answer('approver', b, r.input);
+  r = await until(b, '1 more needed'); await answer('approver', b, r.input);
+  r = await until(b, '1 more needed'); await answer('second', b, r.input);
+  r = await until(b, 'Deploy'); await answer('deployer', b, r.input);
+  await ends(b, 'SUCCESS');
+  assert.match(await log(b), /approver approved already, so somebody else has to/);
+  assert.deepEqual((await target()).sort(), ['TRANSFORM::Acme Git', 'TRANSFORM::Acme Sandbox']);
   console.log('Jenkins: plan, approval, deploy, rollback and the refusals work.');
 })().catch(async (e) => { console.error((await log(n).catch(() => '')).slice(-5000)); console.error(e); process.exit(1); });
