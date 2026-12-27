@@ -54,8 +54,8 @@ stages:
             steps:
               - checkout: self
                 fetchDepth: 0
-              - task: NodeTool@0
-                inputs: { versionSpec: 22.x }
+              - task: UseNode@1
+                inputs: { version: 22.x }
               - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                 displayName: Get the app
               - script: |
@@ -97,8 +97,8 @@ stages:
                     - checkout: none
                     - download: current
                       artifact: runs-plan
-                    - task: NodeTool@0
-                      inputs: { versionSpec: 22.x }
+                    - task: UseNode@1
+                      inputs: { version: 22.x }
                     - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
@@ -132,8 +132,8 @@ stages:
                     - checkout: none
                     - download: current
                       artifact: runs-approved
-                    - task: NodeTool@0
-                      inputs: { versionSpec: 22.x }
+                    - task: UseNode@1
+                      inputs: { version: 22.x }
                     - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
@@ -162,8 +162,8 @@ stages:
                   steps:
                     - checkout: none
                     - download: current
-                    - task: NodeTool@0
-                      inputs: { versionSpec: 22.x }
+                    - task: UseNode@1
+                      inputs: { version: 22.x }
                     - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
@@ -205,8 +205,8 @@ stages:
                         runId: ${{ parameters.deploymentRun }}
                         artifact: evidence
                         path: $(Pipeline.Workspace)/evidence
-                    - task: NodeTool@0
-                      inputs: { versionSpec: 22.x }
+                    - task: UseNode@1
+                      inputs: { version: 22.x }
                     - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
