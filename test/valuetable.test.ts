@@ -8,7 +8,8 @@ import { validateExtras } from '../src/extras';
 import { envFor, loadSecretBundles, namesFor, secretVarName } from '../src/secretvars';
 import { item } from '../src/testing/fakeTenant';
 import { applyTenantValues, parsePath } from '../src/tenantvalues';
-import { ValueRow, differsByTenant, findRows, fromCsv, likelyFields, placeholderName, rowsOf, toCsv, withRows } from '../src/valuetable';
+import { ValueRow, differsByTenant, findRows, fromCsv, likelyFields, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toProperties, toXlsx, withProperties, withRows } from '../src/valuetable';
+import { zip } from '../src/zip';
 import { Env, setup } from './helpers';
 
 const src = (name: string, a: object) => item('SOURCE', name, { name, connectorAttributes: a });
@@ -116,4 +117,66 @@ test('a pipeline: config/values.csv fills the tenant in, a secret comes by its o
   assert.deepEqual([a.url, a.password], ['https://crm.acme.test', 'for acme']);
   writeFileSync('config/values.csv', 'Object,Field,acme\nSOURCE::CRM,bad field,x\n');
   assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1235', '--out', 'b.json'), 1, 'a line that cannot be used stops it');
+});
+
+test('Excel: written and read back, a workbook as Excel itself saves it, and a file that is none', () => {
+  const rows: ValueRow[] = [{ key: 'SOURCE::Acme <&> "HR"', field: url, secret: false, values: { Sandbox: ' a  b', qa: '=1+1', prod: '0012' } }];
+  assert.deepEqual(fromXlsx(toXlsx(rows, ['qa', 'prod']), ['qa', 'prod']), { rows: [{ ...rows[0], values: { Sandbox: 'a  b', qa: '=1+1', prod: '0012' } }], problems: [] });
+  const part = (name: string, t: string) => ({ name, data: Buffer.from(t) });
+  const excel = zip([
+    part('xl/workbook.xml', '<workbook><sheets><sheet name="Notes" sheetId="1" r:id="rId2"/><sheet name="values" sheetId="2" r:id="rId1"/></sheets></workbook>'),
+    part('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Target="/xl/worksheets/sheet9.xml" Id="rId1"/><Relationship Id="rId2" Target="worksheets/sheet1.xml"/></Relationships>'),
+    part('xl/sharedStrings.xml', '<sst><si><t>Object</t></si><si><t>Field</t></si><si><t>qa</t></si><si><r><t>SOURCE::</t></r><r><t>HR</t></r></si><si><t>connectorAttributes.port</t></si><si/></sst>'),
+    part('xl/worksheets/sheet9.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="D1" t="s"><v>2</v></c></row><row r="2"/><row r="3"><c r="A3" t="s"><v>3</v></c><c r="B3" t="s"><v>4</v></c><c r="C3" s="1"/><c r="D3"><v>8443</v></c></row></sheetData></worksheet>'),
+  ]);
+  assert.deepEqual(fromXlsx(excel, ['qa']), { rows: [{ key: 'SOURCE::HR', field: '$.connectorAttributes.port', secret: false, values: { qa: '8443' } }], problems: [] });
+  for (const bad of [Buffer.from('hello'), Buffer.alloc(0), excel.subarray(0, 200)]) assert.match(fromXlsx(bad, ['qa']).problems[0], /could not be read as an Excel workbook/);
+});
+
+test('every template can be read by the app that gives it, and its examples change nothing', () => {
+  const all = Object.fromEntries(templates(['qa', 'prod']).map((t) => [t.name, t.data]));
+  assert.deepEqual(Object.keys(all), ['values-template.xlsx', 'values-template.csv', 'prod.target.properties', 'secrets-template.json']);
+  assert.deepEqual(fromXlsx(all['values-template.xlsx'], ['qa', 'prod']), { rows: [], problems: [] });
+  assert.deepEqual(fromCsv(all['values-template.csv'].toString(), ['qa', 'prod']), { rows: [], problems: [] });
+  const p = fromProperties(all['prod.target.properties'].toString());
+  assert.deepEqual(p, { values: { HR_URL: 'https://hr.acme.example/api', HR_USER: 'ACME\\svc_iga', HR_PORT: '8443', HR_USE_TLS: 'true', SEARCH_BASES: '["OU=Staff,DC=acme,DC=example","OU=Partners,DC=acme,DC=example"]' }, problems: [] });
+  const env: any = { ISCDM_SECRETS_JSON: all['secrets-template.json'].toString() };
+  assert.equal(loadSecretBundles(env), 2);
+});
+
+test('target properties: read as Java reads them, written back the same, passwords left alone', () => {
+  const r = fromProperties(['! note', 'HR_URL : https://a:8443/x=1', '%%two%%=a \\', '   b', '%%U%%=\\u00e9\\tz', '%%HR_PASSWORD%%=Hunter2', 'bad name=x', '%%E%%='].join('\r\n'));
+  assert.deepEqual(r.values, { HR_URL: 'https://a:8443/x=1', TWO: 'a b', U: '\u00e9\tz', E: '' });
+  assert.equal(r.problems.length, 2);
+  assert.ok(!JSON.stringify(r).includes('Hunter2'));
+  const v = withProperties([{ name: 'HR_URL', types: ['SOURCE::HR'], path: url, any: true, values: { qa: 'q' } }], 'prod', { HR_URL: ' C:\\x\ny', NEW: 'n' });
+  assert.deepEqual(v.map((x) => [x.name, x.values]), [['HR_URL', { qa: 'q', prod: ' C:\\x\ny' }], ['NEW', { prod: 'n' }]]);
+  assert.deepEqual(fromProperties(toProperties(v, 'prod')).values, { HR_URL: ' C:\\x\ny', NEW: 'n' });
+  assert.match(toProperties(v, 'qa'), /^#%%NEW%%=$/m);
+});
+
+test('a stage that asks for values: blocked, then the same on purpose, or an exception with one more approver', async () => {
+  const pol = (missing: object, values: object[] = []) => writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true, source_route: true, tenant_values: true }, missing_values: missing, tenant_values: values } }));
+  put('config/source/CRM.json', JSON.stringify({ type: 'SOURCE', name: 'CRM', object: { name: 'CRM', connector: 'rest', connectorAttributes: { url: 'https://crm.acme.test', password: '********', encrypted: 'password' } } }));
+  pol({});
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0);
+  const plan = async (run: string, ...more: string[]) => { const code = await cli('plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'test-author', ...more); return { code, p: JSON.parse(readFileSync(`runs/${run}/plan.json`, 'utf8')) }; };
+  // One tenant alone only warns, unless Settings says otherwise.
+  let r = await plan('M1'); assert.equal(r.code, 0); assert.ok(r.p.cautions.some((c: any) => c.id === 'same-values:SOURCE::CRM'));
+  pol({ target: 'block' });
+  r = await plan('M2'); assert.equal(r.code, 1); assert.match(r.p.blockers.join(), /has no value of its own there for url .*ask for an exception/);
+  pol({ target: 'block' }, [{ name: 'CRM_URL', types: ['SOURCE::CRM'], path: url, any: true, values: { target: 'https://crm.acme.test' } }]);
+  r = await plan('M3'); assert.equal(r.code, 0, 'the same value, given on purpose');
+  assert.equal(await cli('approve', '--run', 'runs/M3', '--approver', 'a1'), 0);
+  assert.notEqual(await cli('apply', '--run', 'runs/M3', '--actor', 'test-deployer'), 0, 'its password is missing');
+  assert.ok(!('SOURCE::CRM' in env.prd.objects));
+  pol({ target: 'block' });
+  r = await plan('M4', '--exception', 'The vendor sends the account next week'); assert.equal(r.code, 0);
+  assert.match(r.p.cautions.map((c: any) => c.text).join(), /Exception asked for by test-author.*vendor sends/);
+  assert.deepEqual(r.p.approvalRequirements.map((x: any) => [x.name, x.count]), [['Independent approval', 1], ['Exception: missing values', 2]]);
+  assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a1'), 0);
+  assert.notEqual(await cli('apply', '--run', 'runs/M4', '--actor', 'test-deployer'), 0, 'one approval is not enough');
+  assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a2'), 0);
+  assert.equal(await cli('apply', '--run', 'runs/M4', '--actor', 'test-deployer'), 0);
+  assert.ok('SOURCE::CRM' in env.prd.objects);
 });

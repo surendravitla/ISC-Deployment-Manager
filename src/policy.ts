@@ -361,6 +361,13 @@ export function resolveChecks(policy: Policy, requested: Partial<Checks> = {}): 
   return { checks, chosen, refused };
 }
 
+/** Whether a new object without values of its own is refused in this stage. Only where the values can be given at all. */
+export const blocksMissingValues = (policy: Policy, stage: string): boolean => {
+  if (!policy.extras.features.tenant_values) return false;
+  const all = stagesOf(policy).map((s) => s.name);
+  return (policy.extras.missing_values[stage] ?? (all.length > 1 && all[all.length - 1] === stage ? 'block' : 'warn')) === 'block';
+};
+
 /** The stages of the deployment path (one default stage when none are configured). */
 export function stagesOf(policy: Policy): Stage[] {
   return policy.stages.length ? policy.stages : [{ name: 'target', target_prefix: 'ISC_DST' }];

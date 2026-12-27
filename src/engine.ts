@@ -31,7 +31,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
-import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
@@ -48,7 +48,7 @@ import { Viewer, checkRole, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
-import { ValueRow, automaticName, findRows, fromCsv, fromProperties, rowsOf, toCsv, toProperties, withProperties, withRows } from './valuetable';
+import { ValueRow, automaticName, findRows, fromCsv, fromProperties, fromXlsx, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows } from './valuetable';
 import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
@@ -1155,6 +1155,8 @@ export interface NewDeployment {
   gitRef?: string;
   /** Replace secrets the target's sources already have with the ones the deploy is given. */
   replaceSecrets?: boolean;
+  /** Go without values or passwords the stage asks for, and why. Needs one more approver. */
+  exception?: string;
 }
 
 export interface LeftForLater {
@@ -1392,7 +1394,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
       includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
@@ -1441,7 +1443,7 @@ export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer |
   if (!a.canDeploy) throw new EngineError(a.cannotDeployReason ?? 'Not allowed.', 409);
   // Secrets typed on the deploy screen stay in memory for this deploy only.
   const inputs = cleanInputs(given);
-  const confirm = deployChecks(run.load<Plan>('plan.json').coverage ?? null, runTarget(o, run.load<Plan>('plan.json')).tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''));
+  const confirm = deployChecks(run.load<Plan>('plan.json').coverage ?? null, runTarget(o, run.load<Plan>('plan.json')).tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''), secretsNeeded(run.load<Plan>('plan.json')));
   if (confirm.length) throw new EngineError(confirm.join(' '), 400);
   setDeployInputs(run.id, inputs);
   if (Object.keys(inputs.typed ?? {}).length) run.audit('secrets-typed', who.name, { objects: Object.keys(inputs.typed ?? {}), fields: Object.values(inputs.typed ?? {}).reduce((n: number, f) => n + Object.keys(f as object).length, 0) });
@@ -2360,7 +2362,7 @@ async function mayEditValues(o: EngineOptions, viewer: Viewer | null): Promise<V
 }
 
 /** The table of values as text for Excel and back, or with other rows: what the settings would hold. Nothing is saved here. */
-export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { tenant_values?: unknown; secret_env?: unknown; rows?: unknown; csv?: string; properties?: string; tenant?: string }): Promise<{ names: Record<string, Record<string, string>>; properties: Record<string, string>; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string }> {
+export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { tenant_values?: unknown; secret_env?: unknown; rows?: unknown; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: string }): Promise<{ file?: { name: string; base64: string };  names: Record<string, Record<string, string>>; properties: Record<string, string>; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string }> {
   await mayEditValues(o, viewer);
   const columns = stages(o).map((s) => s.name);
   const id = (r: ValueRow) => `${r.key}|${r.field}`.toLowerCase();
@@ -2374,8 +2376,8 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
     shown = rows;
     extras = withRows(extras, rows);
   }
-  if (typeof b.csv === 'string' && b.csv) {
-    const read = fromCsv(b.csv, columns);
+  if (b.csv || b.xlsx) {
+    const read = b.xlsx ? fromXlsx(Buffer.from(b.xlsx, 'base64'), columns) : fromCsv(b.csv!, columns);
     problems = read.problems;
     const mine = new Set(read.rows.map(id));
     extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...read.rows]);
@@ -2388,7 +2390,10 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
   }
   const checked = validateExtras({ tenant_values: extras.tenant_values, secret_env: extras.secret_env });
   const rows = rowsOf(checked.extras);
-  return { rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
+  // Files to download: the table for Excel, or an empty form with examples and what the lines mean.
+  const form = b.make && b.make !== 'xlsx' ? templates(columns).find((t) => t.name.endsWith(`.${b.make}`)) : undefined;
+  const made = b.make === 'xlsx' ? { name: 'values.xlsx', data: toXlsx(shown ?? rows, columns) } : form;
+  return { ...(made ? { file: { name: made.name, base64: made.data.toString('base64') } } : {}), rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
     properties: Object.fromEntries(columns.map((c) => [c, toProperties(checked.extras.tenant_values, c)])) };
 }
 

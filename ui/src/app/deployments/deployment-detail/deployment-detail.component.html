@@ -280,6 +280,13 @@
             <ul class="lines">
               @if (d.approval.planBlockers.length === 0) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>No blockers.</strong> {{ d.deploy || d.actions.withdrawn ? 'Nothing was in the way when this was planned.' : 'Nothing stops this plan from being approved.' }}</div></li> }
               @for (b of d.approval.planBlockers; track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><div>{{ b | plain }}</div></li> }
+              @if (mayAskException()) {
+                <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
+                  <strong>Can it not wait for the values?</strong> Ask for an exception. The new plan names your reason, and one more approver than usual has to agree.
+                  <label class="field"><span>Reason</span><input type="text" maxlength="500" [ngModel]="exceptionReason()" (ngModelChange)="exceptionReason.set($event)"></label>
+                  <div class="actions"><button class="btn" type="button" [disabled]="running() || working() || exceptionReason().trim().length < 5" (click)="planAgainNow([], false, undefined, undefined, exceptionReason().trim())">Plan again with an exception</button></div>
+                </div></li>
+              }
               @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="lock" [size]="14" /></span><div>{{ w | plain }}</div></li> }
               @for (w of openWarnings(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w | plain }}</div></li> }
               @for (k of leaveOutable(); track k) {

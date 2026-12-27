@@ -82,6 +82,8 @@ export interface Extras {
   tenant_values: TenantValue[];
   never_deploy: NeverDeploy[];
   secret_env: SecretEnv[];
+  /** Per stage: a new object without a value or password of its own there stops the plan, or is only said. Not listed: the last stage blocks. */
+  missing_values: Record<string, 'block' | 'warn'>;
   git: GitSettings;
   /** This computer's or server's public address, as SailPoint sees it, for the network allow list check. */
   network_address: string;
@@ -97,6 +99,7 @@ export const DEFAULT_EXTRAS: Extras = {
   tenant_values: [],
   never_deploy: [],
   secret_env: [],
+  missing_values: {},
   git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either', never_export: [] },
   network_address: '',
   owner_match: 'name',
@@ -143,6 +146,9 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     secret_env.push(e);
   }
 
+  const missing_values: Extras['missing_values'] = {};
+  for (const [t, m] of Object.entries((r.missing_values ?? {}) as Record<string, unknown>)) if (m === 'block' || m === 'warn') missing_values[t] = m;
+
   const g = r.git ?? {};
   const git: GitSettings = {
     folder: String(g.folder ?? '').trim(),
@@ -165,7 +171,7 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
   for (const [k, v] of Object.entries((r.never_copy ?? {}) as Record<string, unknown>)) never_copy[k] = strList(v);
   return {
     extras: {
-      features, tenant_values, never_deploy, secret_env, git, network_address,
+      features, tenant_values, never_deploy, secret_env, missing_values, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
       never_copy,

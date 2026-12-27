@@ -530,7 +530,7 @@ export function deployInputsOf(runId: string): DeployInputs { return inputs.get(
 export function clearDeployInputs(runId: string): void { inputs.delete(runId); }
 
 /** Checks before a deploy writes anything: confirmations the plan needs. */
-export function deployChecks(cov: Coverage | null, target: string, i: DeployInputs, stage = ''): string[] {
+export function deployChecks(cov: Coverage | null, target: string, i: DeployInputs, stage = '', needed = false): string[] {
   const out: string[] = [];
   if (!cov) return out;
   if (cov.network && !i.confirmAddress) out.push(`Confirm that ${cov.network.address || 'the address in Settings'} is still this computer's address before deploying network settings.`);
@@ -539,6 +539,9 @@ export function deployChecks(cov: Coverage | null, target: string, i: DeployInpu
   const env = envFor([stage, target]);
   const unset = cov.secrets.filter((s) => (s.state === 'supplied' || s.state === 'replaced') && s.env && !env[s.env] && !i.typed?.[s.key]?.[s.field]);
   if (unset.length) out.push(`Set ${[...new Set(unset.map((s) => s.env))].join(', ')} where the deploy runs: ${unset.map((s) => `${s.key} ${s.field}`).join(', ')} ${unset.length === 1 ? 'is' : 'are'} read from ${unset.length === 1 ? 'it' : 'them'}. Or type ${unset.length === 1 ? 'it' : 'them'} on the deploy screen.`);
+  // Where the stage asks for them, a new object isn't made without its password: its connection couldn't work.
+  const empty = needed ? cov.secrets.filter((s) => s.state === 'enter' && s.names?.length && !i.typed?.[s.key]?.[s.field] && !s.names.some((n) => env[n])) : [];
+  if (empty.length) out.push(`${empty.map((s) => `${s.key} ${s.field}`).join(', ')} ${empty.length === 1 ? 'has' : 'have'} no value yet, and ${stage || target} needs ${empty.length === 1 ? 'it' : 'them'}. Type ${empty.length === 1 ? 'it' : 'them'} on the deploy screen, choose a file with ${empty.length === 1 ? 'it' : 'them'} there, or set ${empty.slice(0, 3).map((s) => s.names![0]).join(', ')}${empty.length > 3 ? ' and the others' : ''} where the deploy runs. To deploy without, plan again and ask for an exception.`);
   const bad = (i.leaveOut ?? []).filter((k) => !cov.mayLeaveOut.includes(k));
   if (bad.length) out.push(`Only workflows that get a new secret while on can be left out at deploy time (${bad.join(', ')} can't).`);
   return out;

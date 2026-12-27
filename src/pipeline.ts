@@ -13,13 +13,14 @@ import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
 import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects } from './objectapi';
 import { basename, dirname } from 'node:path';
-import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, checkApply, checkConfigHubApproval, policyChecks } from './policy';
+import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
 import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
-import { likelyFields } from './valuetable';
+import { withoutValue } from './valuetable';
+import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
@@ -94,6 +95,9 @@ export interface Plan {
   visibility?: VisibilityCheck[];
   /** Things approvers acknowledge by approving (HTTP actions, owners, secrets the export leaves out, size). */
   cautions?: Caution[];
+  /** New objects need values and passwords of their own in this stage. */
+  valuesNeeded?: boolean;
+  valuesException?: { reason: string; by: string };
   /** Things SailPoint is retiring that this deployment or the app's own calls use. Information only. */
   deprecations?: DeprecationNotes;
   /** Routes, secrets, deploy order, connector files, tenant settings and deletes (see coverage.ts). */
@@ -159,6 +163,8 @@ export interface PlanOptions {
   /** The earlier-stage deployment this continues, and whether it may be continued. */
   previous?: { runId: string; sourceBundleHash: string; problem: string | null };
   includedDependencies?: Dependency[];
+  /** Why this deployment should go without values or passwords the stage asks for. Needs one more approver. */
+  exception?: string;
   /** Count of each type in the full export of the sandbox the bundle was chosen from (null: not read this time). */
   sourceCounts?: Record<string, number> | null;
   /** Names of each type in that export, to compare with SailPoint's lists when the counts differ. */
@@ -204,19 +210,24 @@ export function relatedSources(bundle: ExportDoc, keys: Iterable<string>): strin
 }
 
 /** Stand-in owners are deployed, but someone has to put the real owner in afterwards. */
+/** A new object's password has to be given in this stage, and nobody agreed to go without. */
+export const secretsNeeded = (p: Plan): boolean => !!p.valuesNeeded && !p.valuesException;
+
 /**
  * A new object that still has the sandbox's address or account: right for a service both tenants share, and the mistake
- * that hurts most when it isn't. Said for each object, with the fields.
+ * that hurts most when it isn't. Said for each object, with the fields; refused where the stage asks for it.
  */
-function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubstitution[], tenant: string): Caution[] {
+function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubstitution[], values: TenantValue[], tenants: string[], blocks: boolean): Caution[] {
   const have = new Set(there.objects.map((o) => keyOf(o).toLowerCase()));
-  const given = new Set(applied.map((x) => `${x.key}|${x.path}`));
+  const tenant = tenants[tenants.length - 1];
   return bundle.objects.filter((o) => !have.has(keyOf(o).toLowerCase())).flatMap((o) => {
     const key = keyOf(o);
-    const left = likelyFields(o).filter((f) => !given.has(`${key}|${pathText(f.path)}`));
+    const left = withoutValue(o, values, tenants, new Set(applied.filter((x) => x.key === key).map((x) => x.path)));
     if (!left.length) return [];
     const shown = left.slice(0, 4).map((f) => `${pathText(f.path).replace(/^connectorAttributes\./, '')} (${f.value.length > 60 ? `${f.value.slice(0, 57)}...` : f.value})`);
-    return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant} and has no value of its own there for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. If ${tenant} needs another one, fill it in under Settings, Values per tenant, and plan again.` }];
+    return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant} and has no value of its own there for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. ${blocks
+      ? 'Fill it in under Settings, Values per tenant ("Use everywhere" if it is the same), and plan again. Or ask for an exception, which one more approver has to agree to.'
+      : `If ${tenant} needs another one, fill it in under Settings, Values per tenant, and plan again.`}` }];
   });
 }
 
@@ -353,6 +364,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run, bundle, targetExport, target, source: o.source ?? null, policy: o.policy, dataDir: o.dataDir ?? dataDirOfRun(run),
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
   }) : null;
+  const blocksMissing = !!o.policy && blocksMissingValues(o.policy, o.stage ?? '');
+  const exception = blocksMissing ? (o.exception ?? '').trim().slice(0, 500) : '';
+  const unfilled = stillTheSame(bundle, targetExport, sub.applied, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, blocksMissing && !exception);
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
   const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...filled.missing, ...tv.missing, ...(matched?.problems ?? [])];
   if (via === 'auto') {
@@ -438,13 +452,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
       ...(importCheck?.errors ?? []).map((m) => `SailPoint import check: ${m}`),
       ...stageBlockers,
+      ...(blocksMissing && !exception ? unfilled.map((c) => c.text) : []),
       ...routeBlockers,
       ...visibility.flatMap((v) => v.problems.map((m) => `Visibility: ${m}`)),
       ...pc.blockers,
       ...named.problems,
     ]),
     visibility,
-    cautions: [...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions, ...standInCautions(ow.used, target.tenantName), ...stillTheSame(bundle, targetExport, sub.applied, target.tenantName), ...(cv?.cautions ?? []), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))],
+    cautions: [...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions, ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))],
     importCheck,
     ...(deprecations ? { deprecations } : {}),
     impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,
@@ -453,10 +468,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     substitutions: sub.applied, ownerChoices: ow.used, requested: sourceBundle.objects.map(keyOf).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k)), autoTestIdentities: autoPicked, requestedTestIdentities: o.canaryIds, risk, includedDependencies: o.includedDependencies ?? [],
     approvalRequirements: o.policy ? [
       ...approvalRequirements(o.policy, keys, risk, analysis, stage),
+      // One more person than usual, whoever that is among the approvers.
+      ...(exception ? [{ name: 'Exception: missing values', count: o.policy.min_approvals + 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
     ] : undefined,
-    coverage: cv?.coverage, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}),
+    coverage: cv?.coverage, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     estimateSeconds: estimateSeconds(checks, bundle.objects.length, o.canaryIds.length, related.length),
   };
   run.save('plan.json', p);
@@ -812,7 +829,7 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
   if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') return applyAuto(run, target, actor, bundle, say, source, policy);
   // Objects that can hold a secret (and attachments, deletes) go through their own API after SailPoint's import or draft.
   const cov = run.load<Coverage | null>('coverage.json', null);
-  const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id), String(run.load<Plan>('plan.json').stage ?? ''));
+  const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id), String(run.load<Plan>('plan.json').stage ?? ''), secretsNeeded(run.load<Plan>('plan.json')));
   if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
   const routed = bundle.objects.filter((it) => PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object');
   const sailpointPart: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !routed.includes(it)) };
@@ -1121,7 +1138,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const p = run.load<Plan>('plan.json');
   const cov = run.load<Coverage | null>('coverage.json', null);
   const inputs = deployInputsOf(run.id);
-  const confirm = deployChecks(cov, target.tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''));
+  const confirm = deployChecks(cov, target.tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''), secretsNeeded(run.load<Plan>('plan.json')));
   if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
   const routeOf = (it: SpItem) => {
     const type = keyOf(it).split('::')[0];

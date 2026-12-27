@@ -8,7 +8,8 @@ import { SECRET_PREFIX, secretVarName, tenantSlug } from './secretvars';
 import { Extras, SecretEnv, TenantValue } from './extras';
 import { Path, declaredSecretNames, looksSecret, pathText, secretPaths } from './secrets';
 import { SpItem, keyOf } from './spconfig';
-import { fieldPath } from './tenantvalues';
+import { fieldPath, valueFor } from './tenantvalues';
+import { readXlsx, writeXlsx } from './xlsx';
 
 export interface ValueRow {
   key: string;
@@ -92,10 +93,94 @@ function cells(text: string): string[][] {
   return out.filter((l) => l.some((x) => x.trim()));
 }
 
-/** Reads a table back. Every line that can't be used is named; the others are kept. */
-export function fromCsv(text: string, columns?: string[]): { rows: ValueRow[]; problems: string[] } {
+/** Reads a table back from text. Every line that can't be used is named; the others are kept. */
+export const fromCsv = (text: string, columns?: string[]): { rows: ValueRow[]; problems: string[] } => fromLines(cells(text), columns);
+
+/** Reads a table back from an Excel workbook: the sheet called Values, or the first one. */
+export function fromXlsx(file: Buffer, columns?: string[]): { rows: ValueRow[]; problems: string[] } {
+  let lines: string[][];
+  try { lines = readXlsx(file, SHEET); } catch { return { rows: [], problems: ['The file could not be read as an Excel workbook (.xlsx). In Excel use Save as, Excel workbook, without a password.'] }; }
+  return fromLines(lines.filter((l) => l.some((x) => x.trim())), columns);
+}
+
+const SHEET = 'Values';
+/** Lines of the template that show the form. They are skipped when a file is read. */
+const EXAMPLE = /^[A-Z_]+::Example /;
+
+/** The table as an Excel workbook, with a second sheet that says how to fill it in. */
+export function toXlsx(rows: ValueRow[], columns: string[]): Buffer {
+  const all = ['Sandbox', ...columns.filter((c) => c !== 'Sandbox')];
+  return writeXlsx([
+    { name: SHEET, head: true, widths: [34, 46, 10, ...all.map(() => 38)], rows: [[...HEAD, ...all], ...rows.map((r) => [r.key, r.field, r.secret ? 'secret' : 'value', ...all.map((c) => r.values[c] ?? '')])] },
+    { name: 'How to fill in', head: true, widths: [22, 90, 60], rows: howTo(columns) },
+  ]);
+}
+
+function howTo(columns: string[]): string[][] {
+  const c = columns[columns.length - 1] ?? 'Production';
+  return [
+    ['Column', 'What to put there', 'Example'],
+    ['Object', 'The type and the exact name, with two colons between. Types: SOURCE, WORKFLOW, SERVICE_DESK_INTEGRATION, TRIGGER_SUBSCRIPTION and every other type the app deploys.', 'SOURCE::Workday'],
+    ['Field', 'Where the value stands in the object. "Find values" on the page fills this in. A name with spaces goes in [\'...\'], an entry of a list in [0].', "$.connectorAttributes.url   or   $.definition.steps['HTTP Request'].attributes.url"],
+    ['Kind', 'value for ordinary text. secret for a password, token or key.', 'value'],
+    ['Sandbox', 'Only for your information. It is not deployed and may be empty.', 'https://workday-test.acme.example'],
+    [columns.join(', '), 'The value that tenant gets. An empty cell means it has none of its own.', 'https://workday.acme.example'],
+    ['', 'For a secret: never the password. Leave the cell empty, or give the name of the variable it is read from.', secretVarName('Workday', 'connectorAttributes.password', c)],
+    ['', 'A number, true or false is written as it is. A list or a group of fields is written as JSON.', '8443   or   true   or   ["OU=Staff","OU=Partners"]'],
+    ['', 'Keep the first line and the order of the first three columns as they are. Lines can be added, sorted and deleted. A line left out here keeps the value it has in the app.', ''],
+    ['', 'Lines whose object starts with "Example " are skipped.', 'SOURCE::Example HR'],
+  ];
+}
+
+/** The lines a template starts with, one of each kind. */
+const exampleRows = (columns: string[]): ValueRow[] => {
+  const each = (f: (c: string) => string) => Object.fromEntries(columns.map((c) => [c, f(c)]));
+  const low = (c: string) => tenantSlug(c).toLowerCase().replace(/_/g, '-');
+  return [
+    { key: 'SOURCE::Example HR', field: '$.connectorAttributes.url', secret: false, values: { Sandbox: 'https://hr-test.acme.example/api', ...each((c) => `https://hr-${low(c)}.acme.example/api`) } },
+    { key: 'SOURCE::Example HR', field: '$.connectorAttributes.username', secret: false, values: { Sandbox: 'svc_iga_test', ...each((c) => `svc_iga_${low(c)}`) } },
+    { key: 'SOURCE::Example HR', field: '$.connectorAttributes.password', secret: true, values: each((c) => secretVarName('Example HR', 'connectorAttributes.password', c)) },
+    { key: 'WORKFLOW::Example Notify', field: "$.definition.steps['HTTP Request'].attributes.url", secret: false, values: { Sandbox: 'https://desk-test.acme.example/api', ...each((c) => `https://desk-${low(c)}.acme.example/api`) } },
+  ];
+};
+
+/** Files to start from, one for each form the app reads, each with examples and what the lines mean. */
+export function templates(columns: string[]): { name: string; about: string; data: Buffer }[] {
+  const rows = exampleRows(columns);
+  const c = columns[columns.length - 1] ?? 'Production';
+  const text = (t: string) => Buffer.from(t, 'utf8');
+  return [
+    { name: 'values-template.xlsx', about: 'Excel', data: toXlsx(rows, columns) },
+    { name: 'values-template.csv', about: 'CSV, for Git and pipelines', data: text(toCsv(rows, columns)) },
+    { name: `${c}.target.properties`, about: 'Target properties', data: text([
+      `# Values of one tenant. The file's name starts with the tenant: ${columns.map((x) => `${x}.target.properties`).join(', ')}.`,
+      '#',
+      '# Each line is %%NAME%%=value. The name has letters, digits and underscores, and is the one between %% in the files',
+      '# in Git, or the name shown in the plan. Spaces after the = belong to the value only when written as \\ (backslash, space).',
+      '# A backslash in a value is written twice. A line that starts with # is not read. A name can stand here only once.',
+      '# Passwords, tokens and keys do not belong here: such lines are not read, and the app says so.',
+      '',
+      '# An address',
+      '%%HR_URL%%=https://hr.acme.example/api',
+      '# An account, with a backslash',
+      '%%HR_USER%%=ACME\\\\svc_iga',
+      '# A number, and true or false: written as they are',
+      '%%HR_PORT%%=8443',
+      '%%HR_USE_TLS%%=true',
+      '# A list, as JSON',
+      '%%SEARCH_BASES%%=["OU=Staff,DC=acme,DC=example","OU=Partners,DC=acme,DC=example"]',
+      ''].join('\n')) },
+    { name: 'secrets-template.json', about: 'Secrets, for the deploy screen or the server', data: text(`${JSON.stringify({
+      _1: 'Names and values. Keep this file where you keep passwords, and never in Git.',
+      _2: `The name is ${SECRET_PREFIX}<TENANT>_<APPLICATION>_<FIELD>, in capitals, with _ for everything else. "Names of the secrets" on the page writes them for you.`,
+      _3: 'Entries that start with _ are not read.',
+      [secretVarName('Example HR', 'connectorAttributes.password', c)]: 'the password goes here',
+      [secretVarName('Example ERP', 'connectorAttributes.client_secret', c)]: 'the client secret goes here' }, null, 2)}\n`) },
+  ];
+}
+
+function fromLines(lines: string[][], columns?: string[]): { rows: ValueRow[]; problems: string[] } {
   const problems: string[] = [];
-  const lines = cells(text);
   const head = (lines.shift() ?? []).map((h) => h.trim());
   const at = (name: string) => head.findIndex((h) => h.toLowerCase() === name.toLowerCase());
   if (at('Object') < 0 || at('Field') < 0) return { rows: [], problems: ['The first line needs the columns Object and Field, then one column for each tenant. Download the table to get a file in this form.'] };
@@ -109,6 +194,7 @@ export function fromCsv(text: string, columns?: string[]): { rows: ValueRow[]; p
     const key = get(at('Object')).trim();
     let field = get(at('Field')).trim();
     if (field && !field.startsWith('$')) field = `$.${field}`;
+    if (EXAMPLE.test(key)) return;
     const where = `Line ${n + 2}`;
     if (!/^[A-Z][A-Z_]*::.+/.test(key)) { problems.push(`${where}: "${key}" should be TYPE::name, for example SOURCE::Acme HR.`); return; }
     if (!TABLE_PATH.test(field)) { problems.push(`${where}: "${field}" isn't one place in the object, for example $.connectorAttributes.url.`); return; }
@@ -138,9 +224,9 @@ export function fromProperties(text: string): { values: Record<string, string>; 
     let l = lines[i].trimStart();
     if (!l || l.startsWith('#') || l.startsWith('!')) continue;
     while (/(^|[^\\])(\\\\)*\\$/.test(l) && i + 1 < lines.length) { i += 1; l = l.slice(0, -1) + lines[i].trimStart(); }
-    const m = /^((?:\\.|[^\\=:\s])+)\s*(?:[=:]\s*)?(.*)$/.exec(l);
+    const m = /^((?:\\.|[^\\=:\s])+)\s*[=:]\s*(.*)$/.exec(l);
     const name = m ? PLACE.exec(plain(m[1])) : null;
-    if (!m || !name) { problems.push(`Line ${at}: a name is written as %%NAME%%, with letters, digits and underscores.`); continue; }
+    if (!m || !name) { problems.push(`Line ${at}: it should read %%NAME%%=value, the name in letters, digits and underscores.`); continue; }
     const key = (name[1] ?? name[2]).toUpperCase();
     if (SECRET_NAME.test(key)) { problems.push(`Line ${at}: ${key} looks like a password or token, so it was not read. Secrets are typed or chosen as a file on the deploy screen, or come from the pipeline's own secret store.`); continue; }
     values[key] = plain(m[2]);
@@ -243,3 +329,10 @@ export function findRows(sandbox: SpItem[], stages: { name: string; items: SpIte
 
 /** The variable the app looks for by itself for a secret in one tenant. */
 export const automaticName = (key: string, field: string, tenant: string): string => secretVarName(key.split('::').slice(1).join('::'), field.replace(/^\$\./, ''), tenant);
+
+/** Likely fields of an object that nobody gave a value for in this tenant. The sandbox's own value, given on purpose, counts as one. */
+export function withoutValue(it: SpItem, values: TenantValue[], tenants: string[], replaced: Set<string>): { path: Path; value: string }[] {
+  const key = keyOf(it).toLowerCase();
+  const given = new Set(values.filter((v) => inTable(v) && v.types[0].toLowerCase() === key && valueFor(v, tenants) !== undefined).map((v) => v.path));
+  return likelyFields(it).filter((f) => !replaced.has(pathText(f.path)) && !given.has(fieldPath(f.path)));
+}

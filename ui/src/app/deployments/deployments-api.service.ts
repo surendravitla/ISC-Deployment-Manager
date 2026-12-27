@@ -38,7 +38,7 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/scan', gitRef === undefined ? {} : { from: 'git', ref: gitRef });
   }
 
-  create(req: { gitRef?: string; replaceSecrets?: boolean; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
+  create(req: { exception?: string; gitRef?: string; replaceSecrets?: boolean; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
     return this.post<JobRecord>('deployments', req);
   }
 
@@ -71,7 +71,7 @@ export class DeploymentsApiService {
   }
 
   /** The table of values: with other rows, or read from a file. Nothing is saved. */
-  valueTable(req: { tenant_values: TenantValue[]; secret_env: SecretEnv[]; rows?: ValueRow[]; csv?: string; properties?: string; tenant?: string }): Promise<ValueTable> {
+  valueTable(req: { tenant_values: TenantValue[]; secret_env: SecretEnv[]; rows?: ValueRow[]; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: 'xlsx' | 'csv' | 'properties' | 'json' }): Promise<ValueTable> {
     return this.post<ValueTable>('deployments/values/table', req);
   }
 

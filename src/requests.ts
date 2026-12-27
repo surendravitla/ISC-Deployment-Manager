@@ -27,7 +27,7 @@ const ROUTES: Route[] = [
   route('POST', '/deployments', (o, v, _p, b) => E.startPlan(o, v, {
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
-    replace: text(b.replace) || undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
+    replace: text(b.replace) || undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
     attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
     owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true, rememberFor: strings(b.rememberFor),
     leftForLater: Array.isArray(b.leftForLater) ? b.leftForLater : undefined,
@@ -53,7 +53,7 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/settings/connections/test', (o, v, _p, b) => E.testConnection(o, v, text(b.prefix))),
   route('GET', '/deployments/platform', (o, v) => E.getPlatform(o, v)),
   route('POST', '/deployments/attachments', (o, v, _p, b) => E.attachFile(o, v, { name: text(b.name), content: text(b.content) })),
-  route('POST', '/deployments/values/table', (o, v, _p, b) => E.valueTable(o, v, { tenant_values: b.tenant_values, secret_env: b.secret_env, rows: b.rows, csv: text(b.csv), properties: text(b.properties), tenant: text(b.tenant) })),
+  route('POST', '/deployments/values/table', (o, v, _p, b) => E.valueTable(o, v, { tenant_values: b.tenant_values, secret_env: b.secret_env, rows: b.rows, csv: text(b.csv), properties: text(b.properties), tenant: text(b.tenant), xlsx: text(b.xlsx), make: text(b.make) })),
   route('POST', '/deployments/values/find', (o, v, _p, b) => E.startFindValues(o, v, strings(b.keys)), 202),
   route('GET', '/deployments/safety', (o, v) => E.safetyResults(o, v)),
   route('POST', '/deployments/safety-check', (o, v, _p, b) => E.safetyCheck(o, v, text(b.source)), 202),

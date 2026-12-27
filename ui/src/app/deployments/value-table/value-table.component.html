@@ -1,7 +1,7 @@
 <div class="bar">
   <button class="btn btn-primary" type="button" [disabled]="!canEdit() || !!busy()" (click)="find()"><app-icon name="search" />Find values</button>
-  <button class="btn" type="button" [disabled]="!!busy() || !rows().length" (click)="download()"><app-icon name="download" />Download for Excel</button>
-  <label class="btn file" [class.off]="!canEdit() || !!busy()"><app-icon name="upload" />Upload<input #file type="file" class="sr" multiple accept=".csv,.properties,text/csv" [disabled]="!canEdit() || !!busy()" (change)="upload(file.files)"></label>
+  <button class="btn" type="button" [disabled]="!!busy() || !rows().length" (click)="download()"><app-icon name="download" />Download Excel</button>
+  <label class="btn file" [class.off]="!canEdit() || !!busy()"><app-icon name="upload" />Upload<input #file type="file" class="sr" multiple accept=".xlsx,.csv,.properties" [disabled]="!canEdit() || !!busy()" (change)="upload(file.files)"></label>
   @if (secrets()) { <button class="btn" type="button" [disabled]="!!busy()" (click)="downloadNames()"><app-icon name="key" />Names of the secrets</button> }
 </div>
 @if (busy(); as b) { <p class="panel-note" role="status">{{ b }}...</p> }
@@ -49,7 +49,41 @@
   @if (groups().length > shown()) { <div class="bar"><button class="btn" type="button" (click)="shown.set(shown() + 50)">Show more ({{ groups().length - shown() }} left)</button></div> }
 }
 
-<details class="help"><summary>Target properties files, one for each tenant</summary>
-  <p class="panel-note">The same values as lines of <code>%%NAME%%=value</code>, as many teams know them from IdentityIQ. Download one, or upload your own with Upload: the file's name starts with the tenant, such as <code>{{ stages()[0] }}.target.properties</code>. Passwords in it are not read.</p>
-  <div class="bar">@for (s of stages(); track s) { <button class="btn" type="button" [disabled]="!!busy()" (click)="downloadProperties(s)"><app-icon name="download" />{{ s }}.target.properties</button> }</div>
+<details class="help" id="formats"><summary>File formats: what to write, with a template of each</summary>
+  <div class="formats">
+    <section>
+      <h4>Excel (.xlsx)</h4>
+      <p>One line for each field, one column for each tenant. The second sheet explains every column.</p>
+      <div class="scroll whole" tabindex="0" role="region" aria-label="Excel example"><table class="table"><thead><tr><th scope="col">Object</th><th scope="col">Field</th><th scope="col">Kind</th><th scope="col">Sandbox</th><th scope="col">{{ last() }}</th></tr></thead>
+        <tbody><tr><td><code>SOURCE::Workday</code></td><td><code>$.connectorAttributes.url</code></td><td>value</td><td>https://wd-test...</td><td>https://wd...</td></tr>
+          <tr><td><code>SOURCE::Workday</code></td><td><code>$.connectorAttributes.password</code></td><td>secret</td><td></td><td><span class="quiet">empty, or the name of a variable</span></td></tr></tbody></table></div>
+      <ul><li>The object is TYPE::name, exactly as in SailPoint.</li><li>An empty cell: that tenant has no value of its own.</li><li>Never a password: for a secret, only a name.</li></ul>
+      <div class="bar"><button class="btn" type="button" [disabled]="!!busy()" (click)="template('xlsx')"><app-icon name="download" />Excel template</button>
+        <button class="btn" type="button" [disabled]="!!busy()" (click)="template('csv')"><app-icon name="download" />CSV template, for Git</button></div>
+    </section>
+    <section>
+      <h4>Target properties, one file for each tenant</h4>
+      <pre>%%HR_URL%%=https://hr.acme.example/api
+%%HR_USER%%=ACME\\svc_iga
+%%HR_PORT%%=8443
+# a line that starts with # is not read</pre>
+      <ul><li>The file's name starts with the tenant: <code>{{ last() }}.target.properties</code>.</li><li>The name stands between %%, as in the files in Git.</li><li>A backslash is written twice.</li><li>A line that holds a password or token is not read, and the app says which.</li></ul>
+      <div class="bar"><button class="btn" type="button" [disabled]="!!busy()" (click)="template('properties')"><app-icon name="download" />Properties template</button>
+        @for (s of stages(); track s) { <button class="btn" type="button" [disabled]="!!busy()" (click)="downloadProperties(s)"><app-icon name="download" />{{ s }}, with today's values</button> }</div>
+    </section>
+    <section>
+      <h4>Secrets (.json), for the deploy screen</h4>
+      <pre>{{ '{' }}
+  "ISCDM_SECRET_{{ slug(last()) }}_WORKDAY_PASSWORD": "the password",
+  "ISCDM_SECRET_{{ slug(last()) }}_ERP_CLIENT_SECRET": "the client secret"
+{{ '}' }}</pre>
+      <ul><li>Chosen on the deploy screen, used for that deployment and not saved.</li><li>Lines of NAME=value work as well.</li><li>"Names of the secrets" gives you this file with the right names, ready to fill in.</li><li>Keep it out of Git.</li></ul>
+      <div class="bar"><button class="btn" type="button" [disabled]="!!busy()" (click)="template('json')"><app-icon name="download" />Secrets template</button></div>
+    </section>
+  </div>
 </details>
+<div class="missing">
+  <h4>A new object without a value or password of its own</h4>
+  <p>Without them its connection test and aggregation fail there. "Block" stops the plan until they are given; an author can ask for an exception with a reason, which one more approver has to agree to.</p>
+  <div class="bar">@for (s of stages(); track s) { <label class="field"><span>{{ s }}</span><select [disabled]="!canEdit()" [ngModel]="whenMissing(s)" (ngModelChange)="setWhenMissing(s, $event)"><option value="warn">Warn</option><option value="block">Block</option></select></label> }</div>
+</div>

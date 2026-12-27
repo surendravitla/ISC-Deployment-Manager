@@ -290,6 +290,13 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.typedVersion.update((n) => n + 1);
   }
 
+  readonly exceptionReason = signal('');
+  /** Values or passwords the stage asks for stand in the way, and the author can ask to go without them. */
+  readonly mayAskException = computed(() => {
+    const d = this.data();
+    return !!d?.plan.valuesNeeded && !d.plan.valuesException && !d.deploy && !d.actions.withdrawn && d.actions.canChange
+      && (d.approval.planBlockers.some((b) => b.includes('has no value of its own')) || (d.plan.coverage?.secrets ?? []).some((s) => s.state === 'enter' && !!s.names?.length));
+  });
   readonly secretFileNote = signal('');
 
   /** Fills the secret boxes from a file the deployer has: read in the browser, sent with this deploy only, never kept. */
@@ -421,7 +428,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** Plans the same objects again under the same ticket, without leaving this page. */
-  async planAgainNow(owners: OwnerChoice[] = [], rememberOwners = false, onlyKeys?: string[], leftForLater?: { key: string; why: string }[]): Promise<void> {
+  async planAgainNow(owners: OwnerChoice[] = [], rememberOwners = false, onlyKeys?: string[], leftForLater?: { key: string; why: string }[], exception?: string): Promise<void> {
     const d = this.data();
     if (!d) return;
     const kept = this.ownerFeature() ? (d.plan.ownerChoices ?? []).filter((c) => !owners.some((n) => n.from === c.from)) : [];
@@ -436,7 +443,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         ticket: d.plan.ticket, title: d.plan.title ?? '', keys, canaries: d.plan.requestedTestIdentities ?? [], checks: d.plan.checks ?? undefined,
         stage: d.plan.stage, replace: this.id, deletes,
         ...(kept.length || owners.length ? { owners: [...kept, ...owners], rememberOwners, rememberFor: owners.map((x) => x.from) } : {}),
-        ...(leftForLater ? { leftForLater } : {}),
+        ...(leftForLater ? { leftForLater } : {}), ...(exception ? { exception } : {}),
       });
       const done = await this.api.waitForJob(job.id, (j) => this.jobStep.set(j.step));
       if (done.status === 'failed') { this.actionError.set(done.error || 'Planning failed.'); return; }

@@ -3,12 +3,13 @@ import { FormsModule } from '@angular/forms';
 import { IconComponent } from '../../ui/icon.component';
 import { Settings, TenantValue, ValueRow } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { splitKey } from '../deployments.utils';
+import { saveBase64, splitKey } from '../deployments.utils';
 
 const TABLE_PATH = /^\$(\.[A-Za-z0-9_-]+|\[\d+\]|\['[^'\]]+'\])+$/;
 /** A value for one place of one object: shown in this table and not in the list of shared values. */
 export const inTable = (v: TenantValue): boolean => v.any === true && !v.inside && v.types.length === 1 && v.types[0].includes('::') && TABLE_PATH.test(v.path);
 
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PAGE = 25;
 const id = (r: ValueRow) => `${r.key}|${r.field}`;
 
@@ -38,7 +39,7 @@ export class ValueTableComponent implements OnInit {
   /** Names of the variables the app looks for by itself, per secret and tenant. */
   readonly names = signal<Record<string, Record<string, string>>>({});
   private readonly file = viewChild<ElementRef<HTMLInputElement>>('file');
-  private last: Promise<void> = Promise.resolve();
+  private writing: Promise<void> = Promise.resolve();
 
   readonly groups = computed(() => {
     const q = this.search().trim().toLowerCase();
@@ -83,7 +84,12 @@ export class ValueTableComponent implements OnInit {
 
   /** Resolves once every edit has reached the settings. */
   settled(): Promise<void> {
-    return this.last;
+    return this.writing;
+  }
+
+  readonly last = computed(() => this.stages()[this.stages().length - 1] ?? 'Production');
+  slug(t: string): string {
+    return t.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
   }
 
   missing(r: ValueRow): boolean {
@@ -141,9 +147,28 @@ export class ValueTableComponent implements OnInit {
   async download(): Promise<void> {
     await this.run('Making the file', async () => {
       const x = this.settings().extras;
-      const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, rows: this.rows() });
-      save('values.csv', r.csv, 'text/csv');
+      const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, rows: this.rows(), make: 'xlsx' });
+      if (r.file) saveBase64(r.file.name, r.file.base64, XLSX);
     });
+  }
+
+  /** An empty form with an example of each line and what it means. */
+  async template(make: 'xlsx' | 'csv' | 'properties' | 'json'): Promise<void> {
+    await this.run('Making the file', async () => {
+      const r = await this.api.valueTable({ tenant_values: [], secret_env: [], make });
+      if (r.file) saveBase64(r.file.name, r.file.base64, make === 'xlsx' ? XLSX : 'text/plain');
+    });
+  }
+
+  whenMissing(stage: string): 'block' | 'warn' {
+    const all = this.stages();
+    return this.settings().extras.missing_values?.[stage] ?? (all.length > 1 && all[all.length - 1] === stage ? 'block' : 'warn');
+  }
+
+  setWhenMissing(stage: string, to: 'block' | 'warn'): void {
+    const x = this.settings().extras;
+    x.missing_values = { ...(x.missing_values ?? {}), [stage]: to };
+    this.changed.emit();
   }
 
   /** The names of all variables, as the file ISCDM_SECRETS_FILE points to. Its values are filled in by whoever has them. */
@@ -173,8 +198,8 @@ export class ValueTableComponent implements OnInit {
       for (const f of list) {
         const tenant = /\.properties$/i.test(f.name) ? this.stages().find((s) => f.name.toLowerCase().startsWith(`${s.toLowerCase()}.`)) : '';
         if (tenant === undefined) { problems.push(`${f.name}: name the file after its tenant, for example ${this.stages()[0]}.target.properties.`); continue; }
-        const text = await f.text();
-        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, ...(tenant ? { properties: text, tenant } : { csv: text }) });
+        const excel = /\.xls[xm]?$/i.test(f.name);
+        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, ...(excel ? { xlsx: await base64(f) } : tenant ? { properties: await f.text(), tenant } : { csv: await f.text() }) });
         this.names.update((n) => ({ ...n, ...r.names }));
         this.rows.set(this.join(r.rows, this.rows()));
         x.tenant_values = r.tenant_values;
@@ -191,7 +216,7 @@ export class ValueTableComponent implements OnInit {
   /** Puts the rows into the settings on the page. Edits made while one is on its way wait for it. */
   private write(): void {
     const rows = this.rows();
-    this.last = this.last.then(async () => {
+    this.writing = this.writing.then(async () => {
       if (rows !== this.rows()) return; // a later edit writes them all
       const x = this.settings().extras;
       try {
@@ -214,7 +239,7 @@ export class ValueTableComponent implements OnInit {
     this.problems.set([]);
     try {
       await work();
-      await this.last;
+      await this.writing;
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {
@@ -230,3 +255,10 @@ function save(name: string, text: string, type: string): void {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+const base64 = (f: File): Promise<string> => new Promise((done, failed) => {
+  const r = new FileReader();
+  r.onload = () => done(String(r.result).split(',')[1] ?? '');
+  r.onerror = () => failed(new Error(`${f.name} could not be read.`));
+  r.readAsDataURL(f);
+});

@@ -150,6 +150,8 @@ export interface Plan {
   /** The commit the objects came from, when not from the sandbox. */
   git?: GitOrigin;
   replaceSecrets?: boolean;
+  valuesNeeded?: boolean;
+  valuesException?: { reason: string; by: string };
   runId: string;
   /** Set on the earlier plan while the deployment is planned again; `failed` when the new plan didn't finish. */
   replanning?: { at: string; by: string; failed?: string };
@@ -266,6 +268,7 @@ export interface Extras {
   tenant_values: TenantValue[];
   never_deploy: { key: string; tenants: string[] }[];
   secret_env: SecretEnv[];
+  missing_values?: Record<string, 'block' | 'warn'>;
   git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline'; never_export: string[] };
   network_address: string;
   owner_match: 'name' | 'alias';
@@ -663,4 +666,4 @@ export interface SecretEnv { key: string; field: string; tenant: string; env: st
 
 /** One field of one object, with a value for each tenant. A secret holds the name of a variable. */
 export interface ValueRow { key: string; field: string; secret: boolean; values: Record<string, string>; now?: Record<string, string>; newIn?: string[] }
-export interface ValueTable { rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string; properties: Record<string, string>; names: Record<string, Record<string, string>> }
+export interface ValueTable { file?: { name: string; base64: string }; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string; properties: Record<string, string>; names: Record<string, Record<string, string>> }
