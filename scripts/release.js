@@ -41,10 +41,13 @@ const say = (m) => process.stdout.write(`${m}\n`);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+// ci/steps.sh runs the built app, so it is there before the tests.
+if (!run(npm, ['run', 'build']).ok) { say('The build failed.'); process.exit(1); }
 say('Running the tests');
 const tests = run(npm, ['test']);
 writeFileSync(join(out, 'test-results.txt'), tests.out);
 if (!tests.ok) {
+  say(tests.out.split('\n').filter((l) => /^\s*(not ok|error:|# fail)/.test(l)).slice(0, 40).join('\n'));
   say('Tests failed: see release/test-results.txt. No release was built.');
   process.exit(1);
 }
