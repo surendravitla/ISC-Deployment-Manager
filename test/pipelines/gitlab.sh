@@ -8,6 +8,8 @@ node test/pipelines/tenants.js & TENANTS=$!
 for i in $(seq 30); do ADDR=$(curl -fs http://127.0.0.1:18090/ || true); [ -n "$ADDR" ] && break; sleep 1; done
 SRC=$(node -pe "($ADDR).src"); DST=$(node -pe "($ADDR).dst")
 git clone --quiet --bare "$APP" "$W/app.git"; git -C "$W/app.git" tag -f under-test "$(git rev-parse HEAD)" >/dev/null
+# Inside the image the job runs as root, and git reads only a repository of its own user.
+[ -n "${NO_IMAGE:-}" ] || sudo chown -R root:root "$W/app.git"
 mkdir "$W/p"; cd "$W/p"; git init --quiet -b main; git config user.name 'Avery Acme'; git config user.email author@acme.example; git config commit.gpgsign false
 cp "$APP/ci/gitlab/.gitlab-ci.yml" .; [ -z "${NO_IMAGE:-}" ] || sed -i '/^  image:/d' .gitlab-ci.yml
 echo '{"checks":{"verify_wait_seconds":0},"extras":{"features":{"git_deploy":true}}}' > policy.json
