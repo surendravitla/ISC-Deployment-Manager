@@ -96,7 +96,7 @@ export function withTargetsOwn(sandbox: any, target: any, never: string[]): any 
   return out;
 }
 
-const OWN_FIELDS = new Set(['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG']);
+const OWN_FIELDS = new Set(['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG', 'PASSWORD_POLICY']);
 
 /** A deployment's settings and branding as they would be written: the fields that belong to a tenant are the target's. */
 export function asWritten(items: SpItem[], target: SpItem[], extra: Record<string, string[]>, dataDir?: string | null): SpItem[] {
@@ -295,7 +295,9 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
 
     PASSWORD_POLICY: async (c) => {
       const b = { ...c.body };
+      // Which sources use a policy is set on the source, and the ids here are the sandbox's.
       delete b.id; delete b.dateCreated; delete b.lastUpdated;
+      for (const f of neverCopy('PASSWORD_POLICY')) delete b[f];
       if (c.current) {
         const id = String(c.current.self?.id);
         const fields = changedFields(b, c.current.object, []);

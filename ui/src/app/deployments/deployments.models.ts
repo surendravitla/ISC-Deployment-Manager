@@ -522,6 +522,7 @@ export interface DriftReport {
   removed: string[];
   changed: Record<string, string[]>;
   adopted: string[];
+  started?: string[];
   accepted?: { by: string; at: string };
 }
 

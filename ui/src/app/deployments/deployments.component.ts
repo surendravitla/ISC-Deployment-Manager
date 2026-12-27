@@ -47,6 +47,15 @@ export class DeploymentsComponent implements OnInit {
     return Object.entries(d.latest?.changed ?? {});
   }
 
+  /** Changes the server left out of the list, to keep it readable. */
+  driftHidden(d: DriftStage): number {
+    const l = d.latest;
+    return l ? Math.max(0, d.count - l.added.length - l.removed.length - Object.keys(l.changed).length) : 0;
+  }
+  kinds(types: string[]): string {
+    return types.map((t) => splitKey(`${t}::`).type.toLowerCase()).join(', ');
+  }
+
   async checkDrift(stage: string): Promise<void> {
     this.driftError.set(null);
     this.driftBusy.set(stage);

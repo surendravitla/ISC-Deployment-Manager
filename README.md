@@ -102,7 +102,7 @@ The rest of this page is the full reference.
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
 | Test cases | `docs/TEST-CASES.md` | Every page, tab, option and feature, and how it is tested |
-| Tests | `test/` | 339 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 341 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -1188,8 +1188,8 @@ client limited to exactly these scopes.
 
 ## Known limits
 
-- Objects are told apart by type and name. Where several share both (a lifecycle state called "Active" in each
-  identity profile, two workflows with one name), none of them can be chosen, and a plan that holds one is blocked.
+- Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and
+  per-source settings their source. Where two objects still share a type and name, the plan is blocked and says so.
 - Configuration Hub never deletes, so rollback can't remove objects a deployment added. The report lists them.
 - Deployments never delete anything in the target unless an admin has switched deletes on and the plan lists the
   delete (see "Tenant settings, files and deletes").
@@ -1215,7 +1215,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (339 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (341 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

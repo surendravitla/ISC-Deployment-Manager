@@ -29,7 +29,7 @@ const VOLATILE_KEYS = new Set([
   'id', 'created', 'modified', 'lastUpdated', 'lastModified', 'createdAt', 'updatedAt', 'cloudExternalId',
   'connectorId', 'healthy', 'status', 'since', 'lastAggregationDate', 'jwsHeader', 'jwsSignature',
   'sourceConnected', 'cloudCacheUpdate', 'hasFullAggregationCompleted', 'connectorFileUploadHistory', 'modifiedBy',
-  'accountsFile',
+  'accountsFile', 'dateCreated',
 ]);
 
 /**
@@ -63,6 +63,25 @@ export function withoutRunState(value: any): any {
   return value;
 }
 
+/**
+ * Lifecycle states are named within their identity profile, and most profiles have an "Active". Each goes by its
+ * profile and its own name ("Employees / Active"), so two of them are never taken for one another.
+ */
+export function placeStates<T extends SpItem>(items: T[]): T[] {
+  return items.map((it) => {
+    const profile = it.self?.type === 'LIFECYCLE_STATE' ? it.object?.identityProfileRef?.name : null;
+    const name = it.self?.name ?? it.object?.name;
+    if (!profile || !name || String(name).startsWith(`${profile} / `)) return it;
+    return { ...it, self: { ...it.self, name: `${profile} / ${name}` }, object: { ...it.object, name: it.object?.name ?? name } };
+  });
+}
+
+/** How each type is read now: by SailPoint's export, or through its own call. The two write some fields differently. */
+export function readingOf(types?: string[]): Record<string, 'export' | 'own'> {
+  const own = new Set(extraReader?.types ?? []);
+  return Object.fromEntries((types ?? [...DEFAULT_TYPES, ...own]).map((t) => [t, own.has(t) ? 'own' : 'export']));
+}
+
 /** The transform that holds the settings lock (settingslock.ts): the app's own, never compared or deployed. */
 export const LOCK_NAME = 'ISC Deployment Manager settings lock';
 /** The transform that tells a pipeline to leave this tenant to the app. */
@@ -76,6 +95,7 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   const spTypes = asked.filter((t) => !extra.includes(t) && !SOURCE_DETAIL_TYPES.has(t) && !NOT_SP_CONFIG.has(t));
   const doc = spTypes.length ? await spConfigExport(client, spTypes, description, timeoutSeconds, objectOptions) : { objects: [] as SpItem[] };
   doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && (it.self?.name === LOCK_NAME || it.self?.name === APP_ONLY_NAME)));
+  doc.objects = placeStates(doc.objects);
   if (extra.length && extraReader) {
     const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => [String(o.self!.name), String(o.self!.id)]));
     doc.objects.push(...await extraReader.read(client, extra, sources));
@@ -116,7 +136,13 @@ export function keyOf(item: SpItem): string {
 
 /** Keep only the objects named as TYPE::name (TYPE::* = every object of a type). */
 export function select(doc: ExportDoc, keys: string[]): ExportDoc {
-  const wanted = new Set(keys);
+  // A lifecycle state asked for by its own name alone is found when only one identity profile has it.
+  const states = doc.objects.map(keyOf).filter((k) => k.startsWith('LIFECYCLE_STATE::'));
+  const wanted = new Set(keys.map((k) => {
+    if (!k.startsWith('LIFECYCLE_STATE::') || k.endsWith('::*') || states.includes(k)) return k;
+    const hits = states.filter((s) => s.endsWith(` / ${k.split('::')[1]}`));
+    return hits.length === 1 ? hits[0] : k;
+  }));
   const wholeTypes = new Set(keys.filter((k) => k.endsWith('::*')).map((k) => k.split('::')[0]));
   const objects = doc.objects.filter((o) => wanted.has(keyOf(o)) || wholeTypes.has(keyOf(o).split('::')[0]));
   const found = new Set(objects.map(keyOf));

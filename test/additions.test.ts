@@ -131,6 +131,21 @@ test('drift: baseline, changes outside the app, own deploys not reported, accept
   assert.equal(st.count, 0);
 });
 
+test('drift: a kind watched for the first time, or read another way since a feature was switched, is no change', async () => {
+  policy({ drift: { types: ['TRANSFORM'] } });
+  await ok(await startDriftCheck(o(), approver));
+  policy({ drift: { types: ['TRANSFORM', 'SOURCE', 'PASSWORD_POLICY'] } });
+  env.prd.add(item('TRANSFORM', 'Made By Hand', { type: 'upper' }));
+  await ok(await startDriftCheck(o(), approver));
+  let l = (await driftStatus(o(), approver))[0].latest!;
+  assert.deepEqual([l.added, l.removed, l.changed], [['TRANSFORM::Made By Hand'], [], {}]);
+  assert.ok(l.started!.includes('SOURCE'));
+  env.prd.objects['SOURCE::AD'].object!.connectorAttributes = { host: 'dc3' };
+  await ok(await startDriftCheck(o(), approver));
+  l = (await driftStatus(o(), approver))[0].latest!;
+  assert.deepEqual([Object.keys(l.changed), l.started], [['SOURCE::AD'], undefined]);
+});
+
 test('digest: what waits for approvers and deployers, once a day', async () => {
   policy({ digest: { at: '07:30', time_zone: 'UTC', days: [1, 2, 3, 4, 5, 6, 7] }, min_approvals: 1 });
   const a = await startPlan(o(), author, { ticket: 'CHG10', title: 'Waiting', keys: ['TRANSFORM::New Transform'], canaries: [] });

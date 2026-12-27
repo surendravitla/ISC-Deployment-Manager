@@ -53,6 +53,12 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a source that always looked changed** after its first deploy, because SailPoint adds settings of its own to a new
   source. Settings only the target has are named as staying, and are no change.
 - **A rollback also removes** native change detection and a machine classification that the deployment added.
+- **Lifecycle states go by their identity profile as well**, as in "Employees / Active". Most profiles have a state called
+  Active, and until now a plan with one of those was refused. The name alone still works in a pipeline when only one profile has it.
+- **Fixed: tenant changes** (drift) reported every object of a kind that a newly switched-on feature had started to read. A
+  newly watched kind starts from how it is now, and the list says how many more there are than it shows.
+- **Fixed: a password policy** always looked changed, because it lists the ids of the sources that use it. Which sources use it
+  stays as set in the target.
 - **Evidence settings** say where the storage keys go, with a button to Connections.
 - **Fixed:** a schedule a deployment added is deleted by its rollback; a notification template keeps its own name; its
   delete can be approved on the command line; admins who aren't authors see the remembered owners; "Plan again" keeps a

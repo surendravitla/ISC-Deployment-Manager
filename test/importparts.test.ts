@@ -146,11 +146,36 @@ test('an identity profile that is refused for good is held back with SailPoint\'
     const run = new Run('runs/P1');
     const d = run.load('deploy.json');
     assert.equal(d.deploy.status, 'COMPLETE');
-    assert.deepEqual(d.heldBack.map((h: { key: string; because?: string }) => [h.key, h.because]), [['IDENTITY_PROFILE::Acme Vendors', undefined], ['LIFECYCLE_STATE::Vendor Leaver', 'IDENTITY_PROFILE::Acme Vendors']]);
+    assert.deepEqual(d.heldBack.map((h: { key: string; because?: string }) => [h.key, h.because]), [['IDENTITY_PROFILE::Acme Vendors', undefined], ['LIFECYCLE_STATE::Acme Vendors / Vendor Leaver', 'IDENTITY_PROFILE::Acme Vendors']]);
     assert.ok('GOVERNANCE_GROUP::Acme Vendor Owners' in env.prd.objects, 'what does not need it is written');
     // Both go in together once SailPoint takes the profile.
     env.prd.refusedOnImport.clear();
     const out = await deployHeldBack(run, IscClient.fromEnv('ISC_DST'), null, 'test-deployer');
-    assert.deepEqual(out.deployed.sort(), ['IDENTITY_PROFILE::Acme Vendors', 'LIFECYCLE_STATE::Vendor Leaver']);
+    assert.deepEqual(out.deployed.sort(), ['IDENTITY_PROFILE::Acme Vendors', 'LIFECYCLE_STATE::Acme Vendors / Vendor Leaver']);
+  } finally { await env.stop(); }
+});
+
+test('two identity profiles each have an "Active" state: only the right one is changed, and rolled back', async () => {
+  const env = await setup();
+  const state = (profile: string, t: { objects: any }, enabled: boolean, id: string) => {
+    const it = item('LIFECYCLE_STATE', 'Active', { technicalName: 'active', enabled, description: profile, identityProfileRef: { type: 'IDENTITY_PROFILE', name: profile } }, id);
+    t.objects[`LIFECYCLE_STATE::${id}`] = it;
+  };
+  try {
+    for (const p of ['Acme Staff', 'Acme Vendors']) for (const t of [env.sbx, env.prd]) t.add(item('IDENTITY_PROFILE', p, { identityAttributeConfig: { enabled: true, attributeTransforms: [] } }));
+    state('Acme Staff', env.sbx, true, 'S-STAFF'); state('Acme Vendors', env.sbx, false, 'S-VENDORS');
+    state('Acme Vendors', env.prd, true, 'P-VENDORS'); state('Acme Staff', env.prd, true, 'P-STAFF');
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 } }));
+    writeFileSync('select.txt', 'LIFECYCLE_STATE::Acme Vendors / Active\n');
+    assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/L1', '--ticket', 'L1', '--author', 'test-author'), 0);
+    const plan = new Run('runs/L1').load('plan.json');
+    assert.deepEqual([plan.adds, Object.keys(plan.modifies)], [[], ['LIFECYCLE_STATE::Acme Vendors / Active']]);
+    assert.equal(await cli('approve', '--run', 'runs/L1', '--approver', 'test-approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/L1', '--actor', 'test-deployer'), 0);
+    const on = () => [env.prd.objects['LIFECYCLE_STATE::P-VENDORS'].object!.enabled, env.prd.objects['LIFECYCLE_STATE::P-STAFF'].object!.enabled];
+    assert.deepEqual(on(), [false, true]);
+    assert.equal(await cli('rollback', '--run', 'runs/L1', '--actor', 'test-deployer', '--reason', 'test'), 0);
+    assert.deepEqual(on(), [true, true]);
   } finally { await env.stop(); }
 });

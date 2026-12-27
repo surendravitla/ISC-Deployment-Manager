@@ -135,6 +135,7 @@
                           <button type="button" class="linklike" (click)="driftOpen.set(driftOpen() === d.stage ? null : d.stage)" [attr.aria-expanded]="driftOpen() === d.stage">
                             <span class="badge bad">{{ d.count }} object{{ d.count === 1 ? '' : 's' }}</span> since {{ when(d.latest.baselineAt) }}</button>
                         }
+                        @if (d.latest?.started?.length) { <span class="sub">Watched from now on: {{ kinds(d.latest!.started!) }}</span> }
                       </td>
                       <td><div class="actions">
                         <button class="btn" type="button" (click)="checkDrift(d.stage)" [disabled]="driftBusy() !== null || d.running">{{ driftBusy() === d.stage ? 'Checking...' : 'Check now' }}</button>
@@ -147,6 +148,7 @@
                           @for (k of d.latest.added; track k) { <li><strong>Added</strong> {{ splitKey(k).name }} <span class="sub">{{ splitKey(k).type }}</span></li> }
                           @for (k of d.latest.removed; track k) { <li><strong>Deleted</strong> {{ splitKey(k).name }} <span class="sub">{{ splitKey(k).type }}</span></li> }
                           @for (c of changedList(d); track c[0]) { <li><strong>Changed</strong> {{ splitKey(c[0]).name }} <span class="sub">{{ splitKey(c[0]).type }}: {{ c[1].slice(0, 4).join(', ') }}{{ c[1].length > 4 ? '...' : '' }}</span></li> }
+                          @if (driftHidden(d); as n) { <li class="quiet">and {{ n }} more</li> }
                         </ul>
                         <p class="quiet small">Bring these into the sandbox, deploy over them, or choose "Accept as is" once they're intended.</p>
                       </td></tr>

@@ -20,7 +20,7 @@ import { IscError } from './client';
 import { AppliedSubstitution } from './governance';
 import { TenantValue } from './extras';
 import { Path, VOLATILE, declaredSecretNames, deleteAt, getAt, looksSecret, pathText, secretPaths, setAt } from './secrets';
-import { ExportDoc, SpItem, isRunState, keyOf } from './spconfig';
+import { ExportDoc, SpItem, isRunState, keyOf, placeStates } from './spconfig';
 import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
 
 export const SECRET_PREFIX = 'ISCDM_SECRET_';
@@ -195,11 +195,11 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
   walk(object);
   object.id ??= id;
   object.name ??= f.name;
-  return {
+  return placeStates([{
     version: 1, self: { type: f.type, id, name: f.name }, object,
     ...(f.jwsHeader ? { jwsHeader: f.jwsHeader } : {}), ...(f.jwsSignature ? { jwsSignature: f.jwsSignature } : {}),
     ...(references.length ? { references } : {}), ...(api ? { api } : {}), ...(Object.keys(vars).length ? { secretVars: vars } : {}),
-  };
+  }])[0];
 }
 
 /** A connector rule's code, from the file beside it. */

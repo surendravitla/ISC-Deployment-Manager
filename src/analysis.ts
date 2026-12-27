@@ -747,6 +747,12 @@ function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
   return out;
 }
 
+/** People in a lifecycle state: those of its own identity profile, since other profiles can have a state of the same name. */
+const inState = (tech: string, st: any): string => {
+  const profile = st?.identityProfileRef?.name;
+  return `attributes.cloudLifecycleState:${q(tech)}${profile ? ` AND identityProfile.name:${q(String(profile))}` : ''}`;
+};
+
 async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Finding[]): Promise<LifecycleImpact[]> {
   const bundle = byKey(inp.bundle);
   const target = byKey(inp.target);
@@ -761,7 +767,7 @@ async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Findin
       key, change: old ? 'changed' : 'new', state: tech, peopleInState: null, does,
       changes: old ? [...minus(does, before).map((d) => `Now: ${d}`), ...minus(before, does).map((d) => `No longer: ${d}`)] : does.map((d) => `New: ${d}`),
     };
-    row.peopleInState = await s.count(`attributes.cloudLifecycleState:${q(tech)}`);
+    row.peopleInState = await s.count(inState(tech, st));
     const destructive = minus(does, before).filter((d) => /^(Delete|Disable) accounts|Remove all access/.test(d));
     if (destructive.length) {
       findings.push({ level: 'high', key, message: `Lifecycle state "${tech}" will now ${destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}. It applies to people who move into this state from now on (${row.peopleInState} are in it today and aren't re-processed by the change itself).` });
@@ -1011,7 +1017,7 @@ export async function pickTestIdentities(client: IscClient, bundle: ExportDoc, t
       await take(`identityProfile.name:${q(name)}`, `in identity profile ${name}`);
     } else if (type === 'LIFECYCLE_STATE') {
       const tech = String(after.technicalName ?? after.name ?? name);
-      await take(`attributes.cloudLifecycleState:${q(tech)}`, `in lifecycle state ${tech}`);
+      await take(inState(tech, after), `in lifecycle state ${tech}`);
     } else if (type === 'SOURCE' && before) {
       await take(`@accounts(source.name:${q(name)})`, `has an account on ${name}`);
     }

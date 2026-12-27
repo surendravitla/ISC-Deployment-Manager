@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient } from './client';
 import { compare } from './drift';
-import { ExportDoc, exportConfig, keyOf, normalize } from './spconfig';
+import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, placeStates, keyOf, normalize, readingOf } from './spconfig';
 import { now } from './run';
 import { isSealedName, open, seal } from './sealed';
 import { readText } from './text';
@@ -27,6 +27,8 @@ export interface DriftReport {
   changed: Record<string, string[]>;
   /** Objects deployments changed since the last check, taken into the baseline without being reported. */
   adopted: string[];
+  /** Kinds of objects watched for the first time by this check: nothing is reported for them yet. */
+  started?: string[];
   accepted?: { by: string; at: string };
   error?: string;
 }
@@ -58,36 +60,48 @@ export function markDeployed(dataDir: string, stage: string, keys: string[]): vo
   writeJson(f, [...list].sort());
 }
 
+/** A baseline kept before the app noted how it read each kind: what SailPoint's export gives. */
+const readingBefore: Record<string, string> = Object.fromEntries(DEFAULT_TYPES.map((t) => [t, 'export']));
+
 export async function checkDrift(client: IscClient, dataDir: string, stage: string, actor: string, types?: string[], progress: (s: string) => void = () => undefined): Promise<DriftReport> {
   const dir = dirOf(dataDir, stage);
   mkdirSync(dir, { recursive: true });
   progress(`Reading ${client.tenantName}`);
   const current = await exportConfig(client, types?.length ? types : undefined, `iscdm drift check ${stage}`);
   writeJson(join(dir, 'current.json'), current);
-  const base = readJson<{ at: string; doc: ExportDoc } | null>(join(dir, 'baseline.json'), null);
+  const reading = readingOf(types?.length ? types : undefined);
+  const base = readJson<{ at: string; doc: ExportDoc; reading?: Record<string, string> } | null>(join(dir, 'baseline.json'), null);
   let report: DriftReport;
   if (!base) {
-    writeJson(join(dir, 'baseline.json'), { at: now(), doc: current });
+    writeJson(join(dir, 'baseline.json'), { at: now(), doc: current, reading });
     report = { stage, tenant: client.tenantName, at: now(), by: actor, baselineCreated: true, baselineAt: now(), added: [], removed: [], changed: {}, adopted: [] };
   } else {
     progress('Comparing with the baseline');
+    // A kind of object watched only now, or read another way than before (a feature was switched), starts here.
+    const before: Record<string, string> = base.reading ?? readingBefore;
+    const started = Object.keys(reading).filter((t) => before[t] !== reading[t]);
+    const typeOf = (x: SpItem) => keyOf(x).split('::')[0];
+    base.doc.objects = [
+      ...placeStates(base.doc.objects).filter((x) => typeOf(x) in reading && !started.includes(typeOf(x))),
+      ...current.objects.filter((x) => started.includes(typeOf(x))),
+    ];
+    base.reading = reading;
     // Objects deployments changed since the last check: the tenant's version becomes the baseline's.
     const adopt = new Set(readJson<string[]>(join(dir, 'adopt.json'), []));
     if (adopt.size) {
-      const cur = new Map(current.objects.map((o) => [keyOf(o), o]));
       base.doc.objects = [
         ...base.doc.objects.filter((o) => !adopt.has(keyOf(o))),
-        ...[...adopt].map((k) => cur.get(k)).filter((o): o is NonNullable<typeof o> => !!o),
+        ...current.objects.filter((o) => adopt.has(keyOf(o))),
       ];
-      writeJson(join(dir, 'baseline.json'), base);
       writeJson(join(dir, 'adopt.json'), []);
     }
+    writeJson(join(dir, 'baseline.json'), base);
     const r = compare(normalize(base.doc), normalize(current));
     report = {
       stage, tenant: client.tenantName, at: now(), by: actor, baselineAt: base.at,
       added: r.onlyRight, removed: r.onlyLeft,
       changed: Object.fromEntries(Object.entries(r.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
-      adopted: [...adopt].sort(),
+      adopted: [...adopt].sort(), ...(started.length ? { started } : {}),
     };
   }
   writeJson(join(dir, 'latest.json'), report);
@@ -102,7 +116,8 @@ export function acceptDrift(dataDir: string, stage: string, actor: string): Drif
   const dir = dirOf(dataDir, stage);
   const latest = latestDrift(dataDir, stage);
   if (!latest || !existsSync(join(dir, 'current.json'))) throw new Error('Check for changes first.');
-  writeJson(join(dir, 'baseline.json'), { at: now(), doc: readJson(join(dir, 'current.json'), null) });
+  const reading = readJson<{ reading?: Record<string, string> }>(join(dir, 'baseline.json'), {}).reading;
+  writeJson(join(dir, 'baseline.json'), { at: now(), doc: readJson(join(dir, 'current.json'), null), ...(reading ? { reading } : {}) });
   writeJson(join(dir, 'adopt.json'), []);
   latest.accepted = { by: actor, at: now() };
   writeJson(join(dir, 'latest.json'), latest);
