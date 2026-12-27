@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-18.5",
+  "version": "2026-12-27.1",
   "product": {
     "about": "The GitHub repository whose releases the app looks at for a newer version (owner/name). Empty: no check.",
     "repository": "surendravitla/ISC-Deployment-Manager"
@@ -781,11 +781,8 @@
     "about": "Tenant setting fields never copied between tenants unless an admin removes them here or in Settings.",
     "ORG_CONFIG::Network": [],
     "ORG_CONFIG::Sign-in provider": [
-      "federationProtocolDetails[*].entityId",
-      "federationProtocolDetails[*].cert",
-      "federationProtocolDetails[*].signingCert",
-      "federationProtocolDetails[*].loginUrl",
-      "federationProtocolDetails[*].logoutUrl"
+      "federationProtocolDetails",
+      "samlConfigurationValid"
     ],
     "ORG_CONFIG::Session": [],
     "ORG_CONFIG::Lockout": [],

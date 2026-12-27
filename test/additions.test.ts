@@ -159,6 +159,15 @@ test('drift: the states SailPoint gives a new identity profile come with the dep
   await ok(await startDriftCheck(o(), approver));
   const l = (await driftStatus(o(), approver))[0].latest!;
   assert.deepEqual([l.added, l.adopted], [['LIFECYCLE_STATE::Acme Other / Active'], ['IDENTITY_PROFILE::Acme New', 'LIFECYCLE_STATE::Acme New / Active']]);
+
+  // Rolled back: the profile and its states go together. A state somebody deletes by hand is still a change.
+  await acceptDriftNow(o(), deployer);
+  delete env.prd.objects['IDENTITY_PROFILE::Acme New'];
+  delete env.prd.objects['LIFECYCLE_STATE::n1'];
+  delete env.prd.objects['LIFECYCLE_STATE::n2'];
+  markDeployed(o().dataDir!, 'target', ['IDENTITY_PROFILE::Acme New']);
+  await ok(await startDriftCheck(o(), approver));
+  assert.deepEqual((await driftStatus(o(), approver))[0].latest!.removed, ['LIFECYCLE_STATE::Acme Other / Active']);
 });
 
 test('drift: the source SailPoint adds to an identity attribute for a new profile comes with that profile; another one is a change', async () => {
@@ -175,6 +184,15 @@ test('drift: the source SailPoint adds to an identity attribute for a new profil
   env.prd.add(conf('HR', 'Acme Feed', 'Somebody Else'));
   await ok(await startDriftCheck(o(), approver));
   assert.deepEqual(Object.keys((await driftStatus(o(), approver))[0].latest!.changed), ['IDENTITY_OBJECT_CONFIG::Identity']);
+
+  // Rolled back: SailPoint takes the profile's source off the attribute again.
+  await acceptDriftNow(o(), deployer);
+  delete env.prd.objects['IDENTITY_PROFILE::Acme New'];
+  env.prd.add(conf('HR', 'Somebody Else'));
+  markDeployed(o().dataDir!, 'target', ['IDENTITY_PROFILE::Acme New']);
+  await ok(await startDriftCheck(o(), approver));
+  const l = (await driftStatus(o(), approver))[0].latest!;
+  assert.deepEqual([l.changed, l.removed], [{}, []]);
 });
 
 test('digest: what waits for approvers and deployers, once a day', async () => {

@@ -6,6 +6,9 @@ import { setDeployInputs } from '../src/coverage';
 import { FEATURES } from '../src/extras';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { main } from '../src/cli';
+import { withTargetsOwn } from '../src/extratypes';
+import { sayOnce } from '../src/pipeline';
+import { withoutHistory } from '../src/spconfig';
 import { Env, setup } from './helpers';
 
 let said: string[] = [];
@@ -120,8 +123,8 @@ for (const c of CASES) {
 }
 
 test('fields that belong to a tenant stay the target\'s own, also deep inside a setting, and are no change on a plan', async () => {
-  const details = (who: string, bind: string) => [{ role: 'SAASIDPCONNECTOR', entityId: `https://${who}.acme.example`, cert: `${who}-cert`, loginUrlPost: 'x', binding: bind }, { role: 'SAASLOGIN', entityId: `sp-${who}`, alias: bind }];
-  Object.assign(x(env.sbx).singletons['service-provider-config'], { federationProtocolDetails: details('sandbox', 'new') });
+  const details = (who: string, bind: string) => [{ role: 'SAASIDPCONNECTOR', entityId: `https://${who}.acme.example`, cert: `${who}-cert`, loginUrlPost: `https://${who}.acme.example/sso`, certificateName: `${who} certificate`, nameId: bind }, { role: 'SAASLOGIN', entityId: `sp-${who}`, alias: bind }];
+  Object.assign(x(env.sbx).singletons['service-provider-config'], { bypassIdp: true, federationProtocolDetails: details('sandbox', 'new') });
   Object.assign(x(env.prd).singletons['service-provider-config'], { federationProtocolDetails: details('target', 'old').reverse() });
   Object.assign(x(env.sbx).singletons['access-request-config'], { approvalReminderAndEscalationConfig: { daysUntilEscalation: 5, fallbackApproverRef: { type: 'IDENTITY', id: 'SBX-U', name: 'Sandbox Person' } } });
   Object.assign(x(env.prd).singletons['access-request-config'], { approvalReminderAndEscalationConfig: { daysUntilEscalation: 9, fallbackApproverRef: { type: 'IDENTITY', id: 'PRD-U', name: 'Target Person' } } });
@@ -134,14 +137,13 @@ test('fields that belong to a tenant stay the target\'s own, also deep inside a 
     assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
     assert.equal(await run('N1'), 0, json('runs/N1/plan.json').blockers.join(' | '));
     const shown = JSON.stringify(json('runs/N1/plan.json').modifies);
-    assert.ok(!shown.includes('sandbox-cert') && !shown.includes('Sandbox Person'), shown);
+    assert.ok(!shown.includes('sandbox') && !shown.includes('Sandbox Person'), shown);
     assert.equal(await cli('approve', '--run', 'runs/N1', '--approver', 'test-approver'), 0);
     setDeployInputs('N1', { signInAck: 'acme' } as any);
     assert.equal(await cli('apply', '--run', 'runs/N1', '--actor', 'test-deployer'), 0, said.join(' | '));
     const got = x(env.prd).singletons['service-provider-config'].federationProtocolDetails;
-    const idp = got.find((d: any) => d.role === 'SAASIDPCONNECTOR');
-    assert.deepEqual([idp.entityId, idp.cert, idp.binding], ['https://target.acme.example', 'target-cert', 'new']);
-    assert.equal(got.find((d: any) => d.role === 'SAASLOGIN').entityId, 'sp-target');
+    assert.deepEqual(got, details('target', 'old').reverse(), 'everything about the identity provider stays the target\'s own');
+    assert.equal(x(env.prd).singletons['service-provider-config'].bypassIdp, true);
     const esc = x(env.prd).singletons['access-request-config'].approvalReminderAndEscalationConfig;
     assert.deepEqual([esc.daysUntilEscalation, esc.fallbackApproverRef.name], [5, 'Target Person']);
     assert.equal(await cli('verify', '--run', 'runs/N1', '--actor', 'test-deployer'), 0, said.join(' | '));
@@ -211,4 +213,22 @@ test('workflow_parameters: found by name in the target, and one that is missing 
     const got = env.prd.objects['WORKFLOW::Acme Call'].object!.definition.steps.Call.attributes;
     assert.deepEqual([got.auth.paramID, got.body], ['prd-param', 'new']);
   } finally { delete process.env.ISCDM_POLICY; }
+});
+
+test('a field kept inside a list goes by the entry it belongs to, not by its place', () => {
+  const got = withTargetsOwn({ l: [{ role: 'A', url: 'mine-a', mode: 1 }, { role: 'B', url: 'mine-b' }] }, { l: [{ role: 'B', url: 'theirs-b' }, { role: 'A', url: 'theirs-a', mode: 0 }] }, ['l[*].url']);
+  assert.deepEqual(got, { l: [{ role: 'A', url: 'theirs-a', mode: 1 }, { role: 'B', url: 'theirs-b' }] });
+});
+
+test('who made a workflow is no reference, and a missing person is said once, with the reason', () => {
+  const who = { type: 'IDENTITY', name: 'Left Long Ago' };
+  const wf: any = { version: 1, self: { type: 'WORKFLOW', id: 'w', name: 'W' }, object: { name: 'W', creator: who, modifiedBy: who, owner: { type: 'IDENTITY', name: 'Acme Owner' } } };
+  assert.deepEqual(Object.keys(withoutHistory(wf).object as object), ['name', 'owner']);
+  const why = 'WORKFLOW::W: the person "Acme Owner" (owner) wasn\'t matched: nobody in acme has the alias "acme.owner".';
+  assert.deepEqual(sayOnce([
+    'WORKFLOW::W: Needs identity "Acme Owner" (owner), who doesn\'t exist in acme. Change the owner or create the identity first.',
+    why,
+    'Deploy check: WORKFLOW::W: owner needs identity "Acme Owner", which wasn\'t found in the target.',
+    'Something else',
+  ]), [why, 'Something else']);
 });

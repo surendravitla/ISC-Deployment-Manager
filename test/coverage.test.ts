@@ -165,6 +165,11 @@ test('network settings: refused when this address would be cut off, and need the
   setDeployInputs('CHG31', { confirmAddress: true });
   assert.equal(await apply('CHG31'), 0);
   assert.deepEqual(prd.ext.singletons['network-config'].range, ['10.0.0.0/8']);
+
+  // Without a list of its own the source would open the target to everybody.
+  sbx.ext.singletons['network-config'] = { range: null, geolocation: [], whitelisted: true };
+  await plan('CHG32', ['ORG_CONFIG::Network'], pol('10.1.2.3'));
+  assert.ok(json('runs/CHG32/plan.json').blockers.some((b: string) => /open the tenant to every address/.test(b)));
 });
 
 test('Git export: secrets blanked, sandbox values refused, default branch refused, new branch pushed', async () => {

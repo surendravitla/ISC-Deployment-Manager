@@ -386,8 +386,11 @@ Each plan shows the steps it will run, in this order:
   Settings) are never copied.
 - **Network allow list** changes are always high risk. The plan shows the address in Settings that the new list is
   checked against; a change that would shut that address out is refused, and the deployer confirms on the deploy
-  screen, each time, that it is still the address of the computer the app runs on.
-- **Sign-in provider** changes are always high risk, and the deployer types the target's name to confirm.
+  screen, each time, that it is still the address of the computer the app runs on. A deployment without a list is
+  refused where the target has one, because it would open the target to every address.
+- **Sign-in provider**: only whether single sign-on is on, and whether people may go around it, is deployed. The
+  identity provider's addresses, certificate, names and mapping always stay the target's own: with another tenant's,
+  nobody could sign in. Always high risk, and the deployer types the target's name to confirm.
 - **Connector files** (for example JDBC drivers) and **custom SaaS connector** packages are attached by hand on the
   New deployment page. The plan shows each file's name, size and SHA-256; a connector file is uploaded only when it
   is new or changed in the target. A custom connector is uploaded as a new version and never built on the

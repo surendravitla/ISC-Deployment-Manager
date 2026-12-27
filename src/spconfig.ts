@@ -110,7 +110,7 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   const spTypes = asked.filter((t) => !extra.includes(t) && !SOURCE_DETAIL_TYPES.has(t) && !NOT_SP_CONFIG.has(t));
   const doc = spTypes.length ? await spConfigExport(client, spTypes, description, timeoutSeconds, objectOptions) : { objects: [] as SpItem[] };
   doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && (it.self?.name === LOCK_NAME || it.self?.name === APP_ONLY_NAME)));
-  doc.objects = placeStates(doc.objects);
+  doc.objects = placeStates(doc.objects).map(withoutHistory);
   if (extra.length && extraReader) {
     const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE' && o.self.name).map((o) => [String(o.self!.name), String(o.self!.id)]));
     doc.objects.push(...await extraReader.read(client, extra, sources));
@@ -147,6 +147,13 @@ export function keyOf(item: SpItem): string {
   const type = self.type ?? obj.type ?? 'UNKNOWN';
   const name = self.name ?? obj.name ?? self.id ?? '?';
   return `${type}::${name}`;
+}
+
+/** Who made or last changed a workflow is history, not configuration: nothing to deploy, compare or look up in the target. */
+export function withoutHistory(it: SpItem): SpItem {
+  if (it.self?.type !== 'WORKFLOW' || !it.object) return it;
+  const { creator: _c, createdBy: _b, modifiedBy: _m, ...object } = it.object as Record<string, any>;
+  return { ...it, object };
 }
 
 /** Keep only the objects named as TYPE::name (TYPE::* = every object of a type). */
@@ -205,7 +212,7 @@ export function stable(value: unknown): string {
 export function normalize(doc: ExportDoc): Normalized {
   const out: Normalized = {};
   for (const item of doc.objects ?? []) {
-    const o = { ...(item.object ?? {}) } as Record<string, unknown>;
+    const o = { ...(withoutHistory(item).object ?? {}) } as Record<string, unknown>;
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
     if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;

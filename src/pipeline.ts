@@ -412,7 +412,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     // What stays as the target has it: worth reading, nothing to resolve.
     kept: [...(cv?.notes ?? []),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)],
-    blockers: [
+    blockers: sayOnce([
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
       ...(importCheck?.errors ?? []).map((m) => `SailPoint import check: ${m}`),
       ...stageBlockers,
@@ -420,7 +420,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...visibility.flatMap((v) => v.problems.map((m) => `Visibility: ${m}`)),
       ...pc.blockers,
       ...named.problems,
-    ],
+    ]),
     visibility,
     cautions: [...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions, ...standInCautions(ow.used, target.tenantName), ...(cv?.cautions ?? []), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))],
     importCheck,
@@ -444,6 +444,31 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     stage, risk: risk.level, checks, checksChosen: o.checksChosen ?? null, substitutions: sub.applied.length, ...(origin ? { git: origin } : {}),
   });
   return p;
+}
+
+/**
+ * The checks overlap: something missing at one place of an object is said once. The search by alias or value knows
+ * why nothing was found, so its answer goes before "it doesn't exist".
+ */
+export function sayOnce(blockers: string[]): string[] {
+  const about = (b: string): { sig: string; why: boolean } | null => {
+    const m = /^(.+?): the (?:person|entitlement) "(.+?)" \(([^()]+?)\) wasn't matched/.exec(b);
+    if (m) return { sig: JSON.stringify(m.slice(1, 4)), why: true };
+    const n = /^(.+?): Needs [\w ]+ "(.+?)" \(([^()]+?)\)/.exec(b);
+    if (n) return { sig: JSON.stringify(n.slice(1, 4)), why: false };
+    const d = /^Deploy check: (.+?): (\S+) needs [\w ]+ "(.+?)", which wasn't found/.exec(b);
+    return d ? { sig: JSON.stringify([d[1], d[3], d[2]]), why: false } : null;
+  };
+  const known = blockers.map(about);
+  const explained = new Set(known.filter((k) => k?.why).map((k) => k!.sig));
+  const said = new Set<string>();
+  return blockers.filter((_, i) => {
+    const k = known[i];
+    if (!k) return true;
+    if (said.has(k.sig) || (!k.why && explained.has(k.sig))) return false;
+    said.add(k.sig);
+    return true;
+  });
 }
 
 /** Key under impact.expected[id] holding predicted access changes ("gained:ROLE:Sales"). */

@@ -233,7 +233,10 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       const fields = changedFields(sbx, current, o.rollback ? [] : never);
       if (!Object.keys(fields).length) return { ...none, id: name };
       if (!o.rollback && name === 'Sign-in provider' && o.signInAck !== c.client.tenantName) throw new IscError(`${key}: the deployer must type the target's name (${c.client.tenantName}) to change the sign-in provider.`);
-      if (!o.rollback && name === 'Network') checkNetwork({ ...current, ...fields }, o.confirmedAddress);
+      if (!o.rollback && name === 'Network') {
+        if (current?.range?.length && !(c.body as any)?.range?.length) throw new IscError(`${key}: this deployment has no address list, so ${c.client.tenantName} would be open to every address. Refused.`);
+        checkNetwork({ ...current, ...fields }, o.confirmedAddress);
+      }
       if (s.patch) {
         await callNamed(c.client, `Update ${name} settings`, 'PATCH', s.endpoint, {}, { data: Object.entries(fields).map(([f, v]) => ({ op: 'replace', path: `/${f}`, value: v })), headers: JSON_PATCH });
       } else {

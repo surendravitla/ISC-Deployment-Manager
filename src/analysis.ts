@@ -355,7 +355,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       if (n === undefined) { s.skipped.push(`identity "${r.name}"`); continue; }
       if (n === 0) {
         stats.missing++;
-        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}" (${r.path}), who doesn't exist in production. Change the owner or create the identity first.` });
+        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}" (${r.path}), who doesn't exist in production. ${/^(.*\.)?owner$/i.test(r.path) ? 'Change the owner' : 'Take the person off the object'} or create the identity first.` });
       }
     } else if (r.type === 'ENTITLEMENT') {
       const n = ents.get(r.name.toLowerCase());

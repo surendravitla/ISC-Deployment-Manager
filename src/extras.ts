@@ -23,7 +23,7 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'service_desk', label: 'Service desk integrations', detail: 'Created with secrets passed through, updated with partial updates only.', tried: false },
   { id: 'org_settings', label: 'Session, lockout, password and public identity settings', detail: 'Tenant-wide settings, field by field.', tried: false },
   { id: 'org_network', label: 'Network allow list', detail: 'Refused unless the address in Settings stays allowed. Always high risk.', tried: false },
-  { id: 'org_sign_in', label: 'Sign-in provider (single sign-on)', detail: 'Needs a typed acknowledgement. Always high risk.', tried: false },
+  { id: 'org_sign_in', label: 'Sign-in provider (single sign-on)', detail: "Switched on or off, and whether people may go around it. The identity provider's addresses, certificate and names always stay the target's own. Needs a typed acknowledgement. Always high risk.", tried: false },
   { id: 'branding', label: 'Branding', detail: 'Colours, names and texts. A logo is uploaded when one is kept in Git for the tenant; otherwise it stays as it is.', tried: false },
   { id: 'access_request_settings', label: 'Access request settings', detail: 'Tenant-wide access request settings.', tried: false },
   { id: 'password_instructions', label: 'Password instructions', detail: 'Custom texts on the password pages.', tried: false },

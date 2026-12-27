@@ -405,6 +405,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const allowed = !restricted || (!!address && ipAllowed(address, ranges));
       cov.network = { address, ranges, allowed };
       highRisk.push(`${key}: the network allow list changes. The deployer confirms the address ${address || '(not set)'} is still this computer's before deploying.`);
+      const had: string[] = Array.isArray(cur.range) ? cur.range : [];
+      if (!ranges.length && had.length) blockers.push(`${key}: ${i.target.tenantName} only lets ${had.length} address range${had.length === 1 ? '' : 's'} in, and this deployment has no list. Deploying it would open the tenant to every address. Refused: leave it out, or change the list in SailPoint.`);
       if (restricted && !address) blockers.push(`${key}: set this computer's or server's public address under Settings before deploying network settings.`);
       else if (!allowed) blockers.push(`${key}: the new allow list (${ranges.join(', ')}) doesn't include ${address}, this computer's address. Deploying it would lock this app out. Refused.`);
     }

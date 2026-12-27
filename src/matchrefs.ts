@@ -49,7 +49,7 @@ export async function matchReferences(bundle: ExportDoc, source: IscClient, targ
       const sig = `${kind}|${node.id}`;
       if (!found.has(sig)) found.set(sig, kind === 'person' ? await person(node.id, node.name) : await entitlement(node.id, node.name));
       const hit = found.get(sig)!;
-      if (typeof hit === 'string') { problems.add(`${key}: ${kind === 'person' ? 'the person' : 'the entitlement'} "${node.name}" (${pathText(p)}) wasn't matched: ${hit}.`); return node; }
+      if (typeof hit === 'string') { problems.add(`${key}: ${kind === 'person' ? 'the person' : 'the entitlement'} "${node.name}" (${pathText(p)}) wasn't matched: ${hit}. ${kind === 'entitlement' ? 'Aggregate its source, or take the entitlement off' : /(^|\.)owner$/i.test(pathText(p)) ? 'Choose another owner, or create the person there first' : 'Take the person off, or create the person there first'}.`); return node; }
       if (hit.name !== node.name) applied.push({ key, path: pathText(p), from: node.name, to: hit.name, value: kind === 'person' ? 'Matched by alias' : 'Matched by source, attribute and value' });
       return { ...node, id: hit.id, name: hit.name };
     }

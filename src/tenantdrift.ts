@@ -50,14 +50,16 @@ export function driftHistory(dataDir: string, stage: string): DriftReport[] {
   return readJson<DriftReport[]>(join(dirOf(dataDir, stage), 'history.json'), []);
 }
 
-/** Adds the attribute sources of these sources to the starting point, as they are in the tenant now. */
+/** Brings the attribute sources of these sources in the starting point to what the tenant has now: added or taken off. */
 function takeSources(was: SpItem, now: SpItem | undefined, sources: Set<string>): void {
   const nameOf = (s: any) => String(s?.applicationRef?.name ?? '');
   for (const d of (was.object?.objectAttributeDetails ?? []) as any[]) {
     const there = ((now?.object?.objectAttributeDetails ?? []) as any[]).find((x) => x.name === d.name)?.attributeSources ?? [];
     const had = new Set((d.attributeSources ?? []).map(nameOf));
     const more = there.filter((s: any) => sources.has(nameOf(s)) && !had.has(nameOf(s)));
-    if (more.length) d.attributeSources = [...(d.attributeSources ?? []), ...more];
+    const has = new Set(there.map(nameOf));
+    const gone = (s: any) => sources.has(nameOf(s)) && !has.has(nameOf(s));
+    if (more.length || (d.attributeSources ?? []).some(gone)) d.attributeSources = [...(d.attributeSources ?? []).filter((s: any) => !gone(s)), ...more];
   }
 }
 
@@ -107,17 +109,19 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
     // Objects deployments changed since the last check: the tenant's version becomes the baseline's.
     const adopt = new Set(readJson<string[]>(join(dir, 'adopt.json'), []));
     if (adopt.size) {
-      // SailPoint gives a new identity profile states of its own (Active, Terminated and so on): part of adding it.
       const had = new Set(base.doc.objects.map(keyOf));
-      for (const x of current.objects) {
-        const profile = `IDENTITY_PROFILE::${x.object?.identityProfileRef?.name}`;
-        if (typeOf(x) === 'LIFECYCLE_STATE' && adopt.has(profile) && !had.has(profile)) adopt.add(keyOf(x));
-        // And a new source its own change detection and classification.
-        const source = `SOURCE::${x.object?.source?.name}`;
-        if (SOURCE_PARTS.has(typeOf(x)) && adopt.has(source) && !had.has(source)) adopt.add(keyOf(x));
-      }
-      // SailPoint also adds the profile's source to the identity attributes it can be read from.
-      const fed = new Set(current.objects.filter((x) => typeOf(x) === 'IDENTITY_PROFILE' && adopt.has(keyOf(x))).map((x) => String(x.object?.authoritativeSource?.name ?? '')));
+      // SailPoint gives a new identity profile states of its own (Active, Terminated and so on) and a new source
+      // its own change detection and classification, and takes them away with it: part of adding or removing it.
+      const has = new Set(current.objects.map(keyOf));
+      const comesWith = (x: SpItem, others: Set<string>) => {
+        const owner = typeOf(x) === 'LIFECYCLE_STATE' ? `IDENTITY_PROFILE::${x.object?.identityProfileRef?.name}`
+          : SOURCE_PARTS.has(typeOf(x)) ? `SOURCE::${x.object?.source?.name}` : '';
+        return adopt.has(owner) && !others.has(owner);
+      };
+      const together = [...current.objects.filter((x) => comesWith(x, had)), ...base.doc.objects.filter((x) => comesWith(x, has))].map(keyOf);
+      for (const k of together) adopt.add(k);
+      // SailPoint also adds the profile's source to the identity attributes it can be read from, and takes it off again.
+      const fed = new Set([...current.objects, ...base.doc.objects].filter((x) => typeOf(x) === 'IDENTITY_PROFILE' && adopt.has(keyOf(x))).map((x) => String(x.object?.authoritativeSource?.name ?? '')));
       if (fed.size) for (const x of base.doc.objects.filter((y) => typeOf(y) === 'IDENTITY_OBJECT_CONFIG')) takeSources(x, current.objects.find((y) => keyOf(y) === keyOf(x)), fed);
       base.doc.objects = [
         ...base.doc.objects.filter((o) => !adopt.has(keyOf(o))),
