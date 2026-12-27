@@ -102,7 +102,7 @@ The rest of this page is the full reference.
 | Container and Windows edition | `app/` | One Node.js container with all three; the start script of the signed Windows edition |
 | Pipeline templates | `.github/workflows/`, `ci/` | GitHub Actions, GitLab CI/CD, Azure DevOps, Jenkins |
 | Test cases | `docs/TEST-CASES.md` | Every page, tab, option and feature, and how it is tested |
-| Tests | `test/` | 346 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
+| Tests | `test/` | 350 tests against simulated ISC tenants (with role rules, entitlements, search and sign-in) and simulated ServiceNow, Jira, Slack, Teams and webhook endpoints |
 
 ## Set up
 
@@ -1190,6 +1190,8 @@ client limited to exactly these scopes.
 
 ## Known limits
 
+- SailPoint holds a connector rule made or changed through its API until an admin of that tenant approves it (Approvals,
+  Connector Rules). By default the person whose access the app uses can't approve it. The deployment shows that it waits.
 - Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and
   per-source settings their source. Where two objects still share a type and name, the plan is blocked and says so.
 - Configuration Hub never deletes, so rollback can't remove objects a deployment added. The report lists them.
@@ -1217,7 +1219,7 @@ client limited to exactly these scopes.
 
 ## Development
 
-Node.js 22 or later: `npm ci`, `npm test` (346 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
+Node.js 22 or later: `npm ci`, `npm test` (350 tests), `npm run build` (engine and server), `npm run build:ui` (screens),
 `npm run test:screens` (the screens in Chrome or Edge, against simulated tenants). To start what you built: `./app/run-local.sh`.
 
 ## License

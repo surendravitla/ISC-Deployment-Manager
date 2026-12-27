@@ -37,6 +37,8 @@ export interface FakeExtraState {
   refuseEnabledUpdate: boolean;
   /** Source ids whose next import or update loses list secrets (to prove the read-back catches it). */
   dropSecretsOnPatch: Set<string>;
+  holdRules: boolean;
+  ruleDrafts: Map<string, { status: string; body: any; by?: string; comment?: string }>;
   /** A new source with any of these fields is refused in one piece, and says nothing about which. */
   refuseOnCreate: Set<string>;
   /** A setting refused in a partial update. */
@@ -54,7 +56,7 @@ export interface FakeExtraState {
 export function newExtraState(): FakeExtraState {
   return {
     secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectors: [], lastContentType: '',
-    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
+    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), holdRules: false, ruleDrafts: new Map(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
     singletons: {
       'network-config': { range: [], geolocation: [], whitelisted: false },
       'session-config': { maxIdleTime: 15, maxSessionTime: 480, rememberMe: false },
@@ -340,7 +342,20 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     return true;
   }
 
-  // Connector rules through their own call.
+  // Connector rules through their own call. With approvals on, a change waits as a draft until it is approved.
+  if ((mm = path.match(/^\/connector-rules\/v1\/([^/]+)\/draft$/)) && m === 'GET') {
+    const d = x.ruleDrafts.get(mm[1]);
+    send(d ? 200 : 404, d ? { id: mm[1], status: d.status, draft: { approval: { decidedBy: d.by ?? null, comments: d.comment ? [{ comment: d.comment }] : [] } } } : {});
+    return true;
+  }
+  if (m === 'GET' && path === '/connector-rules/v1') { send(200, ofType('CONNECTOR_RULE').map((i) => ({ ...i.object, id: i.self!.id, name: i.self!.name }))); return true; }
+  if (x.holdRules && (mm = path.match(/^\/connector-rules\/v1(?:\/([^/]+))?$/)) && (m === 'POST' || m === 'PUT')) {
+    const rid = mm[1] ?? id();
+    if (/^PENDING/.test(x.ruleDrafts.get(rid)?.status ?? '')) { send(400, { detailCode: '400.1.409 Reference conflict', messages: [{ text: 'REFERENCE_CONFLICT' }] }); return true; }
+    x.ruleDrafts.set(rid, { status: 'PENDING_APPROVAL', body: body() });
+    send(202, { id: rid, status: 'PENDING_APPROVAL' });
+    return true;
+  }
   if ((mm = path.match(/^\/connector-rules\/v1(?:\/([^/]+))?$/)) && (m === 'POST' || m === 'PUT')) {
     const it = mm[1] ? byId('CONNECTOR_RULE', mm[1]) : null;
     if (mm[1] && !it) { send(404, {}); return true; }

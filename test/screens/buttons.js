@@ -373,6 +373,21 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await replan(seven, () => admin.click('button:has-text("Plan again without it")'));
     check('Plan again without it leaves it out', (await plan(seven)).plan.requested.join() === 'TRANSFORM::Cost Center 28', JSON.stringify((await plan(seven)).plan.requested));
   });
+  await step('rule approval', async () => {
+    const rule = (id, script) => item('CONNECTOR_RULE', 'Acme After Create', { name: 'Acme After Create', type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script } }, id);
+    sbx.add(rule('SBX-RULE', 'return 2;')); qa.add(rule('QA-RULE', 'return 1;'));
+    qa.ext.ruleDrafts.set('QA-RULE', { status: 'PENDING_APPROVAL', body: {} });
+    const id = await newPlan('BTN-R', ['Acme After Create']);
+    await approve(id);
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying(); await admin.reload(); await settle(admin);
+    const text = () => admin.locator('main').innerText();
+    check('a rule SailPoint holds for approval is said on the deployment', /not live yet/.test(await text()) && /waits for approval/.test(await text()), (await text()).slice(0, 900));
+    await look(admin, 'A rule waiting for approval in SailPoint', 'rule-approval');
+    qa.ext.ruleDrafts.clear();
+    await admin.click('button:has-text("Check again")');
+    check('Check again sees that it is live', await soon(async () => !/not live yet/.test(await text())));
+  });
   await step('paused', async () => {
     sbx.add(item('GOVERNANCE_GROUP', 'Acme One', { name: 'Acme One', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
     sbx.add(item('GOVERNANCE_GROUP', 'Acme Two', { name: 'Acme Two', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));

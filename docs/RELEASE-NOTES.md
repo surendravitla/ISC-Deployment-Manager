@@ -63,6 +63,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   names it and the unfinished source is removed.
 - **Rolling back a deploy that stopped part-way** deletes only what it wrote. An object of the same name that it never got to
   is left alone and not listed as deleted.
+- **Connector rules waiting for approval in SailPoint.** SailPoint now holds a rule made or changed through its API until an
+  admin approves it. The deployment says so, asks again when you press Check again, and isn't called deployed, or carried on to
+  the next stage, until the rule is live. A refusal is shown with who and why.
+- **Fixed: a logo or connector file** was not sent again after its branding or source had been deleted and made anew.
+- **Fixed: schedules, machine classifications and password policies from Git** looked changed after they were deployed.
 - **A new branding with a sender address the tenant has not verified** is created without that address, and says so.
 - **Tenant changes** no longer list the states SailPoint adds to an identity profile the app deployed.
 - **Lifecycle states go by their identity profile as well**, as in "Employees / Active". Most profiles have a state called

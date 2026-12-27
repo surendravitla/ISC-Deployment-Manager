@@ -26,6 +26,7 @@ import {
   uploadedFiles, writeSource,
   uploadConnectorFile,
 } from './sourceroute';
+import { writeRule } from './ruleapproval';
 import { ExportDoc, SpItem, keyOf, useExtraTypes } from './spconfig';
 import { SPCONFIG_IMPORTABLE } from './spimport';
 import { WorkflowPlan, formRefs, parameters, planWorkflow, secretRefs, writeWorkflow } from './workflowroute';
@@ -675,15 +676,18 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const rule = { name: b.name, description: b.description ?? null, type: b.type, signature: b.signature ?? null, attributes: b.attributes ?? {}, sourceCode: { version: b.sourceCode?.version ?? '1.0', script: b.sourceCode?.script ?? '' } };
     if (!rule.type || !rule.sourceCode.script) throw new IscError(`${keyOf(w.item)}: a connector rule needs a type and its code.`);
     const id = w.current ? String(w.current.self?.id ?? (w.current.object as any)?.id) : null;
-    if (id) await callNamed(c.target, `Update connector rule ${rule.name}`, 'PUT', 'connector_rule', { id }, { data: { id, ...rule } });
-    const made = id ? null : (await callNamed<any>(c.target, `Create connector rule ${rule.name}`, 'POST', 'connector_rules', {}, { data: rule })).data;
-    return id ? { action: 'updated', id, fields: ['sourceCode'] } : { action: 'created', id: String(made?.id ?? '') };
+    const out = await writeRule(c.target, rule.name, id, rule);
+    if (/^PENDING/.test(out.status)) w.say?.(`SailPoint holds connector rule ${rule.name} until an admin of ${c.target.tenantName} approves it (Approvals, Connector Rules)`);
+    return id ? { action: 'updated', id, fields: ['sourceCode'] } : { action: 'created', id: out.id };
   };
 
   handlers.BRANDING_LOGO = async (w) => {
     const a = w.item.object as unknown as Attachment;
     const b = String(a.source);
-    if (c.rollback || uploadedFiles(c.dataDir, c.target.tenantName, `branding ${b}`)[LOGO] === a.sha256) return { action: 'unchanged', id: String(w.item.self?.id) };
+    if (c.rollback) return { action: 'unchanged', id: String(w.item.self?.id) };
+    // Sent before is not enough: a branding deleted since (by a rollback, say) and made again has no logo.
+    if (uploadedFiles(c.dataDir, c.target.tenantName, `branding ${b}`)[LOGO] === a.sha256
+      && (await getNamed<any>(c.target, `Read branding ${b}`, 'branding', { name: b }).catch(() => null))?.standardLogoURL) return { action: 'unchanged', id: String(w.item.self?.id) };
     const bytes = attachmentBytes(c.run, c.dataDir, a);
     if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new IscError(`${a.name} isn't a PNG picture.`);
     const now = (await getNamed<any>(c.target, `Read branding ${b}`, 'branding', { name: b }));

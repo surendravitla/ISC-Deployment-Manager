@@ -96,6 +96,12 @@
           <details><summary>Show the {{ x.keys.length === 1 ? 'object' : x.keys.length + ' objects' }}</summary><ul>@for (k of x.keys; track k) { <li>{{ objectName(k) }}</li> }</ul></details>
         }</div></div>
     }
+    @if (d.rulesNotLive?.length) {
+      <div class="callout" [class.warn]="!ruleRefused()" [class.bad]="ruleRefused()" role="status"><app-icon name="clock" [size]="20" /><div>
+        <p><strong>{{ d.rulesNotLive!.length === 1 ? 'A connector rule is' : d.rulesNotLive!.length + ' connector rules are' }} not live yet.</strong> SailPoint holds a connector rule made through its API until an admin approves it there.</p>
+        <ul>@for (r of d.rulesNotLive!; track r.key) { <li>{{ r.text }}</li> }</ul>
+        <div class="actions"><button class="btn" type="button" (click)="checkRules()" [disabled]="running() || rulesBusy()">{{ rulesBusy() ? 'Checking...' : 'Check again' }}</button></div></div></div>
+    }
     @if (d.leftForLater?.length) {
       <div class="callout info" role="status"><app-icon name="calendar" [size]="20" /><div>
         <p><strong>{{ d.leftForLater!.length }} {{ d.leftForLater!.length === 1 ? 'object was' : 'objects were' }} left for a later deployment.</strong> They were taken out of this one because they wait for something; nothing was lost.</p>

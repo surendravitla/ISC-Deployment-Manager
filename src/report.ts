@@ -1,4 +1,5 @@
 /** Self-contained HTML change report for the change board and auditors. */
+import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
 import { Plan, RollbackRecord, VerifyResult, DeployRecord, WatchState } from './pipeline';
@@ -28,7 +29,7 @@ const EVENTS: Record<string, string> = {
   'deploy-paused': 'Deploy paused part-way', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
   'paused-reminder': 'Reminder: deploy still paused', 'still-running': 'Still running at SailPoint',
   'held-back': 'Held back (refused by the target)', 'ticket-checked': 'Change ticket checked', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated', 'ticket-update-failed': 'Change ticket not updated', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'app-closed-while-running': 'App closed while a step was running',
-  'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified',
+  'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified', 'rule-approval': 'Connector rule approval in SailPoint',
   'rolled-back': 'Rolled back', 'rollback-waiting': 'Rollback waiting for ISC rate limit', 'restored-objects': 'Objects restored',
   'evidence-exported': 'Evidence copied', 'draft-waiting': 'Waiting for a Configuration Hub draft',
 };
@@ -40,6 +41,10 @@ export function status(run: Run): [string, Tone] {
   if (w && (w.status === 'failed' || w.status === 'error')) return ['Needs attention after deploy', 'bad'];
   const held = (run.load<{ heldBack?: { deployedAt?: string }[] } | null>('deploy.json', null)?.heldBack ?? []).filter((h) => !h.deployedAt).length;
   const heldText = held ? `, ${held} held back` : '';
+  const rules = run.has('deploy.json') ? rulesNotLive(run) : [];
+  if (rules.length && (!run.has('verify.json') || run.load<VerifyResult>('verify.json').passed)) {
+    return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a rule is not live', 'bad'] : ['Deployed, waiting for a rule approval in SailPoint', 'warn'];
+  }
   if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Verification failed', 'bad'];
   if (run.has('deploy.json')) {
     const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;

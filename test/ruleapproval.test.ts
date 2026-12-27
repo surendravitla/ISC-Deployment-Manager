@@ -1,0 +1,70 @@
+/** Connector rules that SailPoint holds for an approval of its own. */
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { compareForDeploy } from '../src/drift';
+import { status } from '../src/report';
+import { RuleState } from '../src/ruleapproval';
+import { Run } from '../src/run';
+import { IscClient } from '../src/client';
+import { checkRunRules } from '../src/ruleapproval';
+import { item } from '../src/testing/fakeTenant';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+beforeEach(async () => {
+  env = await setup();
+  env.prd.ext.holdRules = true;
+  mkdirSync('config/connector-rule', { recursive: true });
+  writeFileSync('config/connector-rule/acme.json', JSON.stringify({ type: 'CONNECTOR_RULE', name: 'Acme Rule', object: { name: 'Acme Rule', type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script: 'return null;' } } }));
+  writeFileSync('changed.txt', 'config/connector-rule/acme.json');
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true } }, checks: { verify_wait_seconds: 0 } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+});
+afterEach(async () => { await env.stop(); });
+
+const ship = async (id: string) => {
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', `runs/${id}`, '--ticket', id, '--author', 'test-author'), 0);
+  assert.equal(await cli('approve', '--run', `runs/${id}`, '--approver', 'test-approver'), 0);
+  assert.equal(await cli('apply', '--run', `runs/${id}`, '--actor', 'test-deployer'), 0);
+  assert.equal(await cli('verify', '--run', `runs/${id}`, '--actor', 'test-deployer'), 0);
+  return new Run(`runs/${id}`);
+};
+const kept = (run: Run) => run.load<RuleState[]>('rule-approvals.json')[0];
+
+test('a new rule waits for approval in SailPoint: not called deployed until it is live', async () => {
+  const run = await ship('R1');
+  assert.equal(kept(run).state, 'waiting');
+  assert.deepEqual(status(run), ['Deployed, waiting for a rule approval in SailPoint', 'warn']);
+  const target = IscClient.fromEnv('ISC_DST');
+  const [id, draft] = [...env.prd.ext.ruleDrafts.entries()][0];
+  env.prd.ext.ruleDrafts.clear();
+  env.prd.add(item('CONNECTOR_RULE', 'Acme Rule', draft.body, id));
+  await checkRunRules(run, target, 'test');
+  assert.equal(kept(run).state, 'live');
+  assert.equal(status(run)[0], 'Deployed and verified');
+});
+
+test('a rule refused in SailPoint is said, with who and why', async () => {
+  const run = await ship('R2');
+  const d = [...env.prd.ext.ruleDrafts.values()][0];
+  Object.assign(d, { status: 'APPROVAL_REJECTED', by: 'Acme Admin', comment: 'Not this one' });
+  await checkRunRules(run, IscClient.fromEnv('ISC_DST'), 'test');
+  assert.deepEqual([kept(run).state, kept(run).by, kept(run).comment], ['refused', 'Acme Admin', 'Not this one']);
+  assert.deepEqual(status(run), ['Deployed, but a rule is not live', 'bad']);
+});
+
+test('a rollback says when a rule still waits, since it would appear once approved', async () => {
+  const run = await ship('R3');
+  assert.equal(await cli('rollback', '--run', 'runs/R3', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 1, 'something is left to do by hand');
+  const r = run.load<{ deleted: string[]; deleteFailed: { key: string; reason: string }[] }>('rollback.json');
+  assert.deepEqual(r.deleted, []);
+  assert.match(r.deleteFailed[0].reason, /still waits for approval/);
+});
+
+test('only the fields a file in Git holds count as a change to a password policy', () => {
+  const r = compareForDeploy({ 'PASSWORD_POLICY::A': { name: 'A', minLength: 14 } }, { 'PASSWORD_POLICY::A': { name: 'A', minLength: 12, minUpper: 0, useDictionary: false } });
+  assert.deepEqual(r.changed['PASSWORD_POLICY::A'].map((c) => c.path), ['minLength']);
+  assert.deepEqual(r.stays['PASSWORD_POLICY::A'], ['minUpper', 'useDictionary']);
+});

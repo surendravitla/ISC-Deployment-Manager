@@ -196,6 +196,11 @@ export class DeploymentsApiService {
     return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/rollback`, { reason, deleteAdded });
   }
 
+  /** Asks SailPoint again whether this deployment's connector rules are approved. */
+  checkRuleApprovals(id: string): Promise<{ rules: number; notLive: number }> {
+    return this.post(`deployments/${encodeURIComponent(id)}/rule-approvals`, {});
+  }
+
   /** After a rollback: tries again to delete the objects this deployment added that are still there. */
   retryCleanup(id: string): Promise<JobRecord> {
     return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/cleanup`, {});

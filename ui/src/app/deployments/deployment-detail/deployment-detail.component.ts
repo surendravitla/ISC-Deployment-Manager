@@ -751,6 +751,20 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly canRetryCleanup = computed(() => !!this.data()?.actions.canRetryCleanup);
   readonly cannotRetryCleanupReason = computed(() => this.data()?.actions.cannotRetryCleanupReason ?? null);
 
+  readonly rulesBusy = signal(false);
+  readonly ruleRefused = computed(() => (this.data()?.rulesNotLive ?? []).some((r) => r.state !== 'waiting'));
+  async checkRules(): Promise<void> {
+    this.actionError.set(null);
+    this.rulesBusy.set(true);
+    try {
+      await this.api.checkRuleApprovals(this.id);
+      await this.load();
+    } catch (e) {
+      this.actionError.set(e instanceof Error ? e.message : 'SailPoint could not be asked.');
+    }
+    this.rulesBusy.set(false);
+  }
+
   async retryCleanup(): Promise<void> {
     this.actionError.set(null);
     try {

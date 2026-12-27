@@ -23,6 +23,7 @@ import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
 import { SecretLost, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
 import { secretPaths } from './secrets';
+import { checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
@@ -1643,7 +1644,11 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   // Objects still held back were never written, so there is nothing of them to delete or to list.
   const neverWritten = new Set([...(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []), ...(run.load<string[] | null>('never-reached.json', null) ?? [])]);
   const addedHere = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !neverWritten.has(k));
-  const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere) : { deleted: [], failed: [] };
+  // A rule still waiting for approval isn't in the tenant yet and can't be deleted: approved later, it would appear.
+  const waitingRules = o.deleteAdded ? (await checkRunRules(run, target, actor).catch(() => [])).filter((r) => r.state === 'waiting') : [];
+  const held = new Set(waitingRules.map((r) => r.key));
+  const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere.filter((k) => !held.has(k))) : { deleted: [], failed: [] };
+  cleanup.failed.push(...waitingRules.map((r) => ({ key: r.key, reason: `Its change still waits for approval in ${target.tenantName}. Refuse it there under Approvals, Connector Rules, or it appears once approved.` })));
   cleanup.deleted.unshift(...launchersDeleted);
   cleanup.failed.unshift(...launchersFailed);
   // Custom connectors this deployment created (a version uploaded to an existing one can't be taken back).

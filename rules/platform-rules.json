@@ -636,6 +636,9 @@
       "/connector-rules/v1",
       "/beta/connector-rules"
     ],
+    "connector_rule_draft": [
+      "/connector-rules/v1/{id}/draft"
+    ],
     "connector_rule": [
       "/connector-rules/v1/{id}",
       "/beta/connector-rules/{id}"

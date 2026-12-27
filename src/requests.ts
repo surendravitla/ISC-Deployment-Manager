@@ -80,6 +80,7 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/:id/held-back', (o, v, p) => E.startDeployHeldBack(o, p.id, v), 202),
   route('POST', '/deployments/:id/withdraw', (o, v, p, b) => E.withdraw(o, p.id, v, text(b.reason))),
   route('POST', '/deployments/:id/rollback', (o, v, p, b) => E.startRollback(o, p.id, v, text(b.reason), b.deleteAdded === true), 202),
+  route('POST', '/deployments/:id/rule-approvals', (o, v, p) => E.checkRuleApprovals(o, p.id, v)),
   route('POST', '/deployments/:id/cleanup', (o, v, p) => E.startRetryCleanup(o, p.id, v), 202),
   route('POST', '/deployments/:id/next-stage', (o, v, p, b) => E.startNextStage(o, p.id, v, { canaries: strings(b.canaries) }), 202),
   route('POST', '/deployments/:id/evidence', (o, v, p) => E.exportEvidenceNow(o, p.id, v)),

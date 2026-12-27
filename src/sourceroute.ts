@@ -263,7 +263,7 @@ export function planSource(i: SourcePlanInput): SourcePlan {
   for (const a of i.attachments ?? []) {
     const inTarget = history.includes(a.name);
     const before = i.uploadedBefore?.[a.name];
-    const changed = before ? before !== a.sha256 : !inTarget;
+    const changed = !inTarget || (!!before && before !== a.sha256);
     const upload = changed || !!a.reupload;
     p.files.push({ ...a, inTarget, upload, note: upload ? (inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : 'Already in the target with the same checksum: not uploaded.' });
   }

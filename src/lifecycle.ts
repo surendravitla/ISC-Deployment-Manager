@@ -2,6 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
+import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan } from './policy';
 import { IscClient, IscError } from './client';
 import { NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
@@ -140,13 +141,14 @@ async function close(run: Run, policy: Policy, actor: string, reason: string): P
 
 export async function verifyRun(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number): Promise<pipeline.VerifyResult> {
   const v = await pipeline.verify(run, target, policy, actor, waitSeconds);
+  const rules = v.rollback ? [] : (await checkRunRules(run, target, actor).catch(() => [])).filter((r) => r.state !== 'live');
   await close(run, policy, actor, v.passed ? 'verified' : v.rollback ? 'verification failed, rolled back' : 'verification failed');
   const unexpected = Object.keys(v.unexpectedChanges).length;
   if (v.passed) {
     const waiting = v.waitingForSecrets ?? [];
-    await announce(run, policy, target, 'verify_passed', actor, 'Verification passed: no unexpected changes, no new source failures.'
+    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + 'Verification passed: no unexpected changes, no new source failures.'
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
-      waiting.map((s) => `Waiting for secrets: ${s.name}`));
+      [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`)]);
   } else {
     await announce(run, policy, target, 'verify_failed', actor,
       `Verification failed: ${unexpected} identities with unexpected changes, ${v.newlyFailingSources.length} sources newly failing`

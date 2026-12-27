@@ -7,6 +7,7 @@
  *   scan/             latest sandbox-vs-target comparison used by "New deployment"
  *   jobs/             background job records
  */
+import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
@@ -178,6 +179,7 @@ function previousState(o: EngineOptions, prevId: string): { runId: string; sourc
   else if (!v.passed) problem = `${prevId} failed verification in ${pp.stage ?? pp.target}.`;
   else if (prev.has('rollback.json')) problem = `${prevId} was rolled back in ${pp.stage ?? pp.target}.`;
   else if (w && (w.status === 'failed' || w.status === 'error')) problem = `${prevId}'s re-check after deploy ${w.status === 'failed' ? 'found problems' : 'could not run'}.`;
+  else if (rulesNotLive(prev).length) problem = `${prevId} has a connector rule that isn't live in ${pp.target} yet: SailPoint holds it for an approval there.`;
   return { runId: prevId, sourceBundleHash: hash, problem, stage: pp.stage ?? 'target' };
 }
 
@@ -672,6 +674,8 @@ export interface DeploymentDetail extends DeploymentSummary {
   actions: ActionState;
   /** Objects taken out of this deployment to wait for a later one (first deployment in waves). */
   leftForLater: LeftForLater[];
+  /** Connector rules written but not live: SailPoint holds them for an approval of its own, or it was refused. */
+  rulesNotLive: { key: string; state: string; text: string; checkedAt: string }[];
   ticketStatus: TicketStatus | null;
   ticketError: string | null;
   deploy: unknown;
@@ -879,6 +883,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     approval: await approvalState(o, run, viewer),
     actions: await actionState(o, run, viewer),
     leftForLater: run.load<LeftForLater[]>('left-for-later.json', []),
+    rulesNotLive: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ({ key: r.key, state: r.state, text: ruleStateText(r, runTarget(o, p).tenantName), checkedAt: r.checkedAt })) : [],
     ticketStatus: ts, ticketError,
     deploy: run.load('deploy.json', null as unknown),
     verify: run.load('verify.json', null as unknown),
@@ -1517,6 +1522,16 @@ export async function startRollback(o: EngineOptions, id: string, viewer: Viewer
 }
 
 /** After a rollback, tries again to delete the objects this deployment added that are still in the target. */
+/** Asks SailPoint again whether the connector rules of a deployment are approved. */
+export async function checkRuleApprovals(o: EngineOptions, id: string, viewer: Viewer | null): Promise<{ rules: number; notLive: number }> {
+  const run = mustRun(o, id);
+  const who = await mustApproveOrDeploy(o, viewer);
+  if (!run.has('deploy.json') || run.has('rollback.json')) throw new EngineError('This deployment is not deployed.', 409);
+  const r = await checkRunRules(run, runTarget(o, run.load<Plan>('plan.json')), who.name);
+  run.save('report.html', render(run));
+  return { rules: r.length, notLive: r.filter((x) => x.state !== 'live').length };
+}
+
 export async function startRetryCleanup(o: EngineOptions, id: string, viewer: Viewer | null): Promise<JobRecord> {
   const run = mustRun(o, id);
   const who = await mustHaveRole(o, 'deployers', viewer);

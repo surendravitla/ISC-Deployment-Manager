@@ -167,7 +167,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
   for (const [name, id] of sources) {
     if (want.has('SOURCE_SCHEDULE')) {
       for (const s of await safe(() => getNamed<any[]>(client, `Read schedules of ${name}`, 'source_schedules', { id }), [])) {
-        out.push(item('SOURCE_SCHEDULE', `${name} / ${s.type}`, { ...s, source: { type: 'SOURCE', name } }, `${id}-${s.type}`));
+        out.push(item('SOURCE_SCHEDULE', `${name} / ${s.type}`, { ...s, name: `${name} / ${s.type}`, source: { type: 'SOURCE', name } }, `${id}-${s.type}`));
       }
     }
     for (const [type, endpoint] of [['SOURCE_ATTR_SYNC', 'source_attr_sync'], ['SOURCE_NCD', 'source_ncd'], ['MACHINE_CLASSIFICATION', 'source_machine_classification']] as const) {
@@ -183,7 +183,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
   return out;
 }
 
-const stripSourceRef = (v: any) => { const c = { ...v }; delete c.source; return c; };
+const stripSourceRef = (v: any) => { const c = { ...v }; delete c.source; delete c.sourceId; return c; };
 
 // ------------------------------------------------------------------------------------------------- writing
 

@@ -356,6 +356,7 @@ export interface DeploymentDetail extends DeploymentSummary {
   actions: ActionState;
   /** Objects taken out of this deployment to wait for a later one (first deployment in waves). */
   leftForLater?: { key: string; why: string }[];
+  rulesNotLive?: { key: string; state: string; text: string; checkedAt: string }[];
   ticketStatus: TicketStatus | null;
   ticketError: string | null;
   lastJob: JobRecord | null;
