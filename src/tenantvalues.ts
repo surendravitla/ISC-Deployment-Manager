@@ -3,7 +3,7 @@
  * sandbox's value with the target's; Git exports replace it with %%NAME%%, so the same files fit every tenant.
  * A value can also stand inside longer text (when asked for), and for a number, true or false, or a list at its own path;
  * in files those are %%NAME:number%%, %%NAME:boolean%% and %%NAME:json%%.
- * Paths are a small JSONPath subset: $.a.b, $..b (any depth), $.a[*].b and $.a[0].
+ * Paths are a small JSONPath subset: $.a.b, $..b (any depth), $.a[*].b, $.a[0] and $.a['a name with spaces'].
  */
 import { TenantValue } from './extras';
 import { AppliedSubstitution } from './governance';
@@ -12,19 +12,29 @@ import { ExportDoc, SpItem, keyOf, stable } from './spconfig';
 
 type Tok = { key: string } | { any: true } | { index: number } | { deep: string };
 
+const parsedPaths = new Map<string, Tok[]>();
+
 export function parsePath(p: string): Tok[] {
+  const known = parsedPaths.get(p);
+  if (known) return known;
   const out: Tok[] = [];
-  const re = /\.\.([A-Za-z0-9_-]+)|\.([A-Za-z0-9_-]+)|\[\*\]|\[(\d+)\]/g;
+  const re = /\.\.([A-Za-z0-9_-]+)|\.([A-Za-z0-9_-]+)|\[\*\]|\[(\d+)\]|\['([^'\]]+)'\]/g;
   let m: RegExpExecArray | null;
   const body = p.replace(/^\$/, '');
   while ((m = re.exec(body))) {
     if (m[1]) out.push({ deep: m[1] });
     else if (m[2]) out.push({ key: m[2] });
     else if (m[3]) out.push({ index: Number(m[3]) });
+    else if (m[4]) out.push({ key: m[4] });
     else out.push({ any: true });
   }
+  if (parsedPaths.size > 5000) parsedPaths.clear();
+  parsedPaths.set(p, out);
   return out;
 }
+
+/** The path of one field as a value per tenant writes it. */
+export const fieldPath = (p: Path): string => p.reduce<string>((s, k) => s + (typeof k === 'number' ? `[${k}]` : /^[A-Za-z0-9_-]+$/.test(k) ? `.${k}` : `['${k}']`), '$');
 
 /** True when a concrete path matches the pattern. */
 export function pathMatches(pattern: Tok[], p: Path): boolean {
@@ -50,6 +60,12 @@ export const valueFor = (v: TenantValue, names: string[]): string | undefined =>
 export const applies = (v: TenantValue, key: string): boolean => {
   const type = key.split('::')[0];
   return !v.types.length || v.types.some((t) => (t.includes('::') ? t.toLowerCase() === key.toLowerCase() : t === type));
+};
+
+/** The values for an object: first those for one place of just this object, which win over shared ones. */
+const forObject = (values: TenantValue[], key: string): TenantValue[] => {
+  const own = (v: TenantValue) => (v.any && v.types.length && v.types.every((t) => t.includes('::')) ? 0 : 1);
+  return values.filter((v) => applies(v, key)).sort((a, b) => own(a) - own(b));
 };
 
 type Kind = 'text' | 'number' | 'boolean' | 'json';
@@ -112,9 +128,10 @@ export function applyTenantValues(bundle: ExportDoc, values: TenantValue[], targ
   const missing = new Set<string>();
   const objects = bundle.objects.map((it: SpItem) => {
     const key = keyOf(it);
-    const object = rewriteAll(it.object, (node, p) => {
+    const mine = forObject(values, key);
+    const object = !mine.length ? it.object : rewriteAll(it.object, (node, p) => {
       let text = typeof node === 'string' ? node : null;
-      for (const v of values) {
+      for (const v of mine) {
         const kind = hits(v, key, text ?? node, p);
         if (!kind) continue;
         const from = v.any ? said(node) : v.values.Sandbox;
@@ -123,7 +140,7 @@ export function applyTenantValues(bundle: ExportDoc, values: TenantValue[], targ
         if (kind === 'inside') { text = text!.split(from).join(to); applied.push({ key, path: pathText(p), from, to, value: v.name }); continue; }
         const t = typedValue(kind, to);
         if (t === undefined) { missing.add(wrongKind(v.name, key, p, kind, target[target.length - 1])); return undefined; }
-        if (stable(t) === stable(node)) return undefined;
+        if (stable(t) === stable(node)) return v.any ? { to: node } : undefined; // its own value is the sandbox's: a shared one doesn't change it
         applied.push({ key, path: pathText(p), from, to, value: v.name });
         return { to: t };
       }
@@ -138,9 +155,10 @@ export function applyTenantValues(bundle: ExportDoc, values: TenantValue[], targ
 export function toPlaceholders(it: SpItem, values: TenantValue[]): { object: unknown; replaced: { name: string; value: string; path: string }[] } {
   const key = keyOf(it);
   const replaced: { name: string; value: string; path: string }[] = [];
+  const mine = forObject(values, key);
   const object = rewriteAll(it.object, (node, p) => {
     let text = typeof node === 'string' ? node : null;
-    for (const v of values) {
+    for (const v of mine) {
       const kind = hits(v, key, text ?? node, p);
       if (!kind) continue;
       replaced.push({ name: v.name, value: v.any ? said(node) : v.values.Sandbox, path: pathText(p) });

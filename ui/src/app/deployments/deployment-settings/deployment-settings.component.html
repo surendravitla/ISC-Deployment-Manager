@@ -458,11 +458,14 @@
         </section>
 
         <section class="panel" id="s-env" [hidden]="current() !== 'env'" aria-labelledby="h-env">
+          <div class="panel-head"><h2 tabindex="-1" id="h-env">Values per tenant</h2></div>
+          <p class="panel-note">One copy of each application works in every tenant: its address, account and other values are filled in for the tenant it goes to, before anything is sent to SailPoint. This holds for deployments from the sandbox, through Configuration Hub, from Git and in a pipeline. Needs "Values per tenant" under Features.</p>
+          @if (current() === 'env') { <app-value-table [settings]="d" [stages]="view()?.stages ?? []" [canEdit]="canEdit()" (changed)="touched()" /> }
           <div class="panel-head">
-            <h2 tabindex="-1" id="h-env">Values per tenant</h2>
+            <h3 id="h-shared">Shared values</h3>
             <button class="btn" type="button" [disabled]="!canEdit()" (click)="addTenantValue()"><app-icon name="plus" />Value</button>
           </div>
-          <p class="panel-note">Values that differ between tenants, such as hosts, URLs, email addresses and group names. Each gets a placeholder name and a value for every tenant. Deploys fill in the target's value, and Git exports keep the placeholder, so one copy works everywhere. Needs "Values per tenant" under Features.</p>
+          <p class="panel-note">For a value that many applications use, such as one host or one email domain. It gets a name once, and files in Git hold <code>%%NAME%%</code>.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="Values per tenant">
             <table class="table w860 edit">
               <thead><tr><th scope="col">Placeholder</th><th scope="col">Types or objects</th><th scope="col">Where in it</th>
@@ -470,7 +473,7 @@
                 <th scope="col"><span class="sr">Change</span></th></tr></thead>
               <tbody>
                 @for (v of d.extras.tenant_values; track $index; let i = $index) {
-                  @if (editingValue() === i) {
+                  @if (inTable(v) && editingValue() !== i) {} @else if (editingValue() === i) {
                     <tr class="editing"><td [attr.colspan]="tenantColumns().length + 4">
                       <div class="value-form">
                         <label class="field"><span>Placeholder</span><input type="text" class="mono" placeholder="HR_HOST" [ngModel]="v.name" (ngModelChange)="v.name = $event.toUpperCase(); touched()"></label>
@@ -502,9 +505,8 @@
                       </td>
                     </tr>
                   }
-                } @empty {
-                  <tr><td [attr.colspan]="tenantColumns().length + 4" class="quiet">No values yet.</td></tr>
                 }
+                @if (!hasShared(d)) { <tr><td [attr.colspan]="tenantColumns().length + 4" class="quiet">No shared values yet.</td></tr> }
               </tbody>
             </table>
           </div>

@@ -11,14 +11,14 @@ import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
-import { asWritten } from './extratypes';
+import { EXTRA_TYPES, asWritten } from './extratypes';
 import { secretNames, uploadedFiles, withClusters } from './sourceroute';
 import { readText } from './text';
 import { readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
-import { type DeployFrom, featureList, featureOffText, featureOn } from './extras';
+import { type DeployFrom, type SecretEnv, type TenantValue, validateExtras, featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
@@ -47,6 +47,8 @@ import { render, status, Tone } from './report';
 import { Viewer, checkRole, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
+import { listNamed } from './endpoints';
+import { ValueRow, automaticName, findRows, fromCsv, fromProperties, rowsOf, toCsv, toProperties, withProperties, withRows } from './valuetable';
 import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
@@ -55,7 +57,7 @@ import { allowanceOf, applyNetwork, changeObservations, configureGate, observati
 import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
 import { countByType, namesByType } from './visibility';
 import { configureRateLimits } from './ratelimit';
-import { DEFAULT_TYPES, ExportDoc, exportConfig, keyOf, normalize, select } from './spconfig';
+import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, keyOf, normalize, select } from './spconfig';
 
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 
@@ -1439,7 +1441,7 @@ export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer |
   if (!a.canDeploy) throw new EngineError(a.cannotDeployReason ?? 'Not allowed.', 409);
   // Secrets typed on the deploy screen stay in memory for this deploy only.
   const inputs = cleanInputs(given);
-  const confirm = deployChecks(run.load<Plan>('plan.json').coverage ?? null, runTarget(o, run.load<Plan>('plan.json')).tenantName, inputs);
+  const confirm = deployChecks(run.load<Plan>('plan.json').coverage ?? null, runTarget(o, run.load<Plan>('plan.json')).tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''));
   if (confirm.length) throw new EngineError(confirm.join(' '), 400);
   setDeployInputs(run.id, inputs);
   if (Object.keys(inputs.typed ?? {}).length) run.audit('secrets-typed', who.name, { objects: Object.keys(inputs.typed ?? {}), fields: Object.values(inputs.typed ?? {}).reduce((n: number, f) => n + Object.keys(f as object).length, 0) });
@@ -2345,6 +2347,72 @@ export async function safetyCheck(o: EngineOptions, viewer: Viewer | null, sourc
       async (doc) => { const res = await importConfig(src, doc as ExportDoc, { name: `iscdm-safety-${Date.now()}` }); if (res.status !== 'COMPLETE') throw new EngineError(`Import ended ${res.status}`, 500); },
       async (name) => (await exportConfig(src, ['SOURCE'], 'iscdm safety check', 1800, { SOURCE: { includedNames: [name] } })).objects.find((x) => x.self?.name === name) ?? null);
     return r as unknown as Record<string, unknown>;
+  });
+}
+
+/** The variable's name for each secret of the table, by tenant. */
+const automaticNames = (rows: ValueRow[], columns: string[]) => Object.fromEntries(rows.filter((r) => r.secret).map((r) => [`${r.key}|${r.field}`, Object.fromEntries(columns.map((c) => [c, automaticName(r.key, r.field, c)]))]));
+
+/** Admins, who can save them, and authors, who want to see what is missing. */
+async function mayEditValues(o: EngineOptions, viewer: Viewer | null): Promise<Viewer> {
+  if (viewer && (await checkRole(policyOf(o), 'admins', viewer, client(o, 'target'))).allowed) return viewer;
+  return mustHaveRole(o, 'authors', viewer);
+}
+
+/** The table of values as text for Excel and back, or with other rows: what the settings would hold. Nothing is saved here. */
+export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { tenant_values?: unknown; secret_env?: unknown; rows?: unknown; csv?: string; properties?: string; tenant?: string }): Promise<{ names: Record<string, Record<string, string>>; properties: Record<string, string>; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string }> {
+  await mayEditValues(o, viewer);
+  const columns = stages(o).map((s) => s.name);
+  const id = (r: ValueRow) => `${r.key}|${r.field}`.toLowerCase();
+  let { extras } = validateExtras({ tenant_values: b.tenant_values, secret_env: b.secret_env });
+  let problems: string[] = [];
+  let shown: ValueRow[] | null = null;
+  if (Array.isArray(b.rows)) {
+    const rows = b.rows.filter((r: any) => typeof r?.key === 'string' && typeof r?.field === 'string').map((r: any): ValueRow => ({ key: r.key, field: r.field, secret: r.secret === true,
+      values: Object.fromEntries(Object.entries(r.values ?? {}).filter(([, v]) => typeof v === 'string' && v !== '')) as Record<string, string> }));
+    // Rows still without a value are in the file, so that they can be filled in there.
+    shown = rows;
+    extras = withRows(extras, rows);
+  }
+  if (typeof b.csv === 'string' && b.csv) {
+    const read = fromCsv(b.csv, columns);
+    problems = read.problems;
+    const mine = new Set(read.rows.map(id));
+    extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...read.rows]);
+  }
+  if (typeof b.properties === 'string' && b.properties) {
+    if (!columns.includes(b.tenant ?? '')) throw new EngineError(`Choose the tenant the file is for: ${columns.join(', ')}.`, 400);
+    const read = fromProperties(b.properties);
+    problems.push(...read.problems);
+    extras = { ...extras, tenant_values: withProperties(extras.tenant_values, b.tenant!, read.values) };
+  }
+  const checked = validateExtras({ tenant_values: extras.tenant_values, secret_env: extras.secret_env });
+  const rows = rowsOf(checked.extras);
+  return { rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
+    properties: Object.fromEntries(columns.map((c) => [c, toProperties(checked.extras.tenant_values, c)])) };
+}
+
+/** Reads the sandbox and every stage and lists the fields that usually differ between tenants. Writes nothing. */
+export async function startFindValues(o: EngineOptions, viewer: Viewer | null, keys: string[] = []): Promise<JobRecord> {
+  const who = await mayEditValues(o, viewer);
+  const policy = policyOf(o);
+  const src = needClient(o, 'source');
+  const list = stages(o).map((st) => ({ st, client: stageClient(st) })).filter((x): x is { st: Stage; client: IscClient } => !!x.client);
+  const types = ['WORKFLOW', ...(['SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'] as const).filter((t) => featureOn(policy.extras, EXTRA_TYPES[t].feature as never))];
+  return startJob(dataDirOf(o), 'find-values', `values-${Date.now().toString(36)}`, who.name, async (step) => {
+    const read = async (c: IscClient): Promise<SpItem[]> => {
+      step(`Reading sources and workflows of ${c.tenantName}`);
+      const sources = await listNamed<any>(c, 'Read all sources', 'sources');
+      const others = (await exportConfig(c, types, 'iscdm values per tenant')).objects;
+      return [...sources.map((s): SpItem => ({ version: 1, self: { type: 'SOURCE', id: String(s.id), name: String(s.name) }, object: s })), ...others];
+    };
+    const want = new Set(keys.map((k) => k.toLowerCase()));
+    const sandbox = (await read(src)).filter((i) => !want.size || want.has(keyOf(i).toLowerCase()));
+    const there: { name: string; items: SpItem[] }[] = [];
+    for (const x of list) there.push({ name: x.st.name, items: await read(x.client) });
+    const rows = findRows(sandbox, there, rowsOf(policy.extras), secretNames(dataDirOf(o)));
+    const names = automaticNames(rows, there.map((s) => s.name));
+    return { rows, names, objects: new Set(rows.map((r) => r.key)).size } as unknown as Record<string, unknown>;
   });
 }
 

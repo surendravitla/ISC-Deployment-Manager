@@ -19,6 +19,8 @@ import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSec
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
+import { likelyFields } from './valuetable';
+import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
 import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
@@ -202,6 +204,22 @@ export function relatedSources(bundle: ExportDoc, keys: Iterable<string>): strin
 }
 
 /** Stand-in owners are deployed, but someone has to put the real owner in afterwards. */
+/**
+ * A new object that still has the sandbox's address or account: right for a service both tenants share, and the mistake
+ * that hurts most when it isn't. Said for each object, with the fields.
+ */
+function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubstitution[], tenant: string): Caution[] {
+  const have = new Set(there.objects.map((o) => keyOf(o).toLowerCase()));
+  const given = new Set(applied.map((x) => `${x.key}|${x.path}`));
+  return bundle.objects.filter((o) => !have.has(keyOf(o).toLowerCase())).flatMap((o) => {
+    const key = keyOf(o);
+    const left = likelyFields(o).filter((f) => !given.has(`${key}|${pathText(f.path)}`));
+    if (!left.length) return [];
+    const shown = left.slice(0, 4).map((f) => `${pathText(f.path).replace(/^connectorAttributes\./, '')} (${f.value.length > 60 ? `${f.value.slice(0, 57)}...` : f.value})`);
+    return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant} and has no value of its own there for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. If ${tenant} needs another one, fill it in under Settings, Values per tenant, and plan again.` }];
+  });
+}
+
 function standInCautions(used: OwnerChoice[], tenant: string): { id: string; key: string; text: string }[] {
   return used.filter((c) => c.standIn).map((c) => ({ id: `owner-stand-in:${c.from}`, key: '',
     text: `${c.to} is a stand-in owner in ${tenant} for "${c.from}". Change the owner to the right person after the deploy.` }));
@@ -426,7 +444,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    cautions: [...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions, ...standInCautions(ow.used, target.tenantName), ...(cv?.cautions ?? []), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))],
+    cautions: [...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions, ...standInCautions(ow.used, target.tenantName), ...stillTheSame(bundle, targetExport, sub.applied, target.tenantName), ...(cv?.cautions ?? []), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))],
     importCheck,
     ...(deprecations ? { deprecations } : {}),
     impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,
@@ -794,7 +812,7 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
   if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') return applyAuto(run, target, actor, bundle, say, source, policy);
   // Objects that can hold a secret (and attachments, deletes) go through their own API after SailPoint's import or draft.
   const cov = run.load<Coverage | null>('coverage.json', null);
-  const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id));
+  const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id), String(run.load<Plan>('plan.json').stage ?? ''));
   if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
   const routed = bundle.objects.filter((it) => PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object');
   const sailpointPart: ExportDoc = { ...bundle, objects: bundle.objects.filter((it) => !routed.includes(it)) };
@@ -1103,7 +1121,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const p = run.load<Plan>('plan.json');
   const cov = run.load<Coverage | null>('coverage.json', null);
   const inputs = deployInputsOf(run.id);
-  const confirm = deployChecks(cov, target.tenantName, inputs);
+  const confirm = deployChecks(cov, target.tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''));
   if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
   const routeOf = (it: SpItem) => {
     const type = keyOf(it).split('::')[0];

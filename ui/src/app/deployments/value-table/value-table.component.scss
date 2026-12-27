@@ -1,0 +1,17 @@
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 20px 14px; }
+.find { flex: 1 1 260px; }
+.find input { width: 100%; }
+.file { cursor: pointer; position: relative; }
+.file.off { opacity: .55; pointer-events: none; }
+.app th { background: var(--shade); padding-left: 20px; }
+.name { font-size: 12px; overflow-wrap: anywhere; }
+.check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.help { padding: 6px 20px 14px; }
+.help summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.help .panel-note, .help .bar { padding-left: 0; padding-right: 0; }
+.empty { border-color: var(--warn, currentColor); }
+td input[type='text'] { width: 100%; min-width: 170px; }
+.row-actions { white-space: nowrap; }
+ul.panel-note { padding-left: 38px; }
+.field-name { min-width: 150px; overflow-wrap: anywhere; }
+.small { display: flex; margin-top: 6px; font-size: 13px; padding: 0 10px; }

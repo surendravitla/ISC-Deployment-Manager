@@ -4,6 +4,7 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
+import { envFor, namesFor, secretVarName } from './secretvars';
 import { GitItem, originOf, repoFiles, secretEnvOf } from './gitfiles';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
-import { canon } from './secrets';
+import { canon, declaredSecretNames, pathText, secretPaths } from './secrets';
 import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
@@ -144,7 +145,7 @@ export interface Coverage {
   shownRoutes: Record<string, 'import' | 'object' | 'confighub'>;
   sources: SourcePlan[];
   workflows: WorkflowPlan[];
-  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'replaced' | 'enter'; how?: string; env?: string }[];
+  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'replaced' | 'enter'; how?: string; env?: string; names?: string[] }[];
   deletes: { key: string; usedBy: string[]; limits: string; effect?: string }[];
   /** Objects only in the target (of this deployment's types): what can happen to them. */
   targetOnly: { key: string; deletable: boolean; reason: string }[];
@@ -278,13 +279,19 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   // Sources: route, secrets, kept lists, connector files.
   const names = secretNames(i.dataDir);
   let clusters: any[] | null = null;
+  const here = envFor(i.names);
   // A source with attached files is planned even when nothing else in it changed, so its files are compared.
   for (const it of items.filter((o) => o.self?.type === 'SOURCE' && (i.touched.has(keyOf(o)) || att.some((a) => a.source === o.self?.name)))) {
     const name = String(it.self?.name);
     const targetFull = current.has(`source::${name.toLowerCase()}`) ? await readSource(i.target, name, i.dataDir).catch(() => null) : null;
     const fromSandbox = (it as GitItem).api ?? (i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null);
     const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names) : null;
-    const envNames = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
+    const envNames: Record<string, string> = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
+    // A variable with the name the app gives it needs no entry in Settings.
+    for (const p of secretPaths(sandboxFull ?? it.object ?? {}, new Set([...names, ...declaredSecretNames(sandboxFull)]))) {
+      const auto = secretVarName(name, pathText(p));
+      if (!envNames[pathText(p)] && here[auto]) envNames[pathText(p)] = auto;
+    }
     const replaceSecrets = !!(i.bundle as { replaceSecrets?: boolean }).replaceSecrets;
     if (replaceSecrets && targetFull && Object.keys(envNames).length) useFeature('secret_replace', keyOf(it));
     const sp = planSource({
@@ -375,19 +382,21 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const it of items.filter((o) => ['SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
     const key = keyOf(it);
     const cur = current.get(key.toLowerCase())?.object;
-    const { secretPaths, pathText } = await import('./secrets');
     if (cur) for (const p of secretPaths(cur, names)) cov.secrets.push({ key, field: pathText(p), state: 'kept' });
     else {
       const env = [...x.secret_env.filter((e) => e.key === key && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())),
         ...Object.entries(secretEnvOf(it)).map(([field, name]) => ({ field, env: name }))];
       for (const p of secretPaths(it.object ?? {}, names)) {
         const f = pathText(p);
-        const e = env.find((y) => y.field === f);
+        const auto = secretVarName(String(it.self?.name), f);
+        const e = env.find((y) => y.field === f) ?? (here[auto] ? { field: f, env: auto } : undefined);
         cov.secrets.push({ key, field: f, state: e ? 'supplied' : 'enter', how: e ? 'environment' : undefined, env: e?.env });
       }
     }
     if (it.self?.type === 'TRIGGER_SUBSCRIPTION') cautions.push({ id: `trigger:${key}`, key, text: `${key}: event trigger subscriptions are "not checked" for secrets, so it is written with partial updates only and read back after the write.` });
   }
+
+  for (const x of cov.secrets) if (['enter', 'supplied'].includes(x.state) && !x.key.startsWith('WORKFLOW::')) x.names = namesFor(x.env ?? secretVarName(x.key.split('::').slice(1).join('::'), x.field), i.names);
 
   // Tenant settings: field by field, never-copy fields, network and sign-in checks.
   for (const it of items.filter((o) => ['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
@@ -521,13 +530,14 @@ export function deployInputsOf(runId: string): DeployInputs { return inputs.get(
 export function clearDeployInputs(runId: string): void { inputs.delete(runId); }
 
 /** Checks before a deploy writes anything: confirmations the plan needs. */
-export function deployChecks(cov: Coverage | null, target: string, i: DeployInputs): string[] {
+export function deployChecks(cov: Coverage | null, target: string, i: DeployInputs, stage = ''): string[] {
   const out: string[] = [];
   if (!cov) return out;
   if (cov.network && !i.confirmAddress) out.push(`Confirm that ${cov.network.address || 'the address in Settings'} is still this computer's address before deploying network settings.`);
   if (cov.signIn && i.signInAck !== target) out.push(`Type the target's name (${target}) to confirm the sign-in provider change.`);
   // Said before anything is written, so a source isn't made without the password the plan promised.
-  const unset = cov.secrets.filter((s) => (s.state === 'supplied' || s.state === 'replaced') && s.env && !process.env[s.env] && !i.typed?.[s.key]?.[s.field]);
+  const env = envFor([stage, target]);
+  const unset = cov.secrets.filter((s) => (s.state === 'supplied' || s.state === 'replaced') && s.env && !env[s.env] && !i.typed?.[s.key]?.[s.field]);
   if (unset.length) out.push(`Set ${[...new Set(unset.map((s) => s.env))].join(', ')} where the deploy runs: ${unset.map((s) => `${s.key} ${s.field}`).join(', ')} ${unset.length === 1 ? 'is' : 'are'} read from ${unset.length === 1 ? 'it' : 'them'}. Or type ${unset.length === 1 ? 'it' : 'them'} on the deploy screen.`);
   const bad = (i.leaveOut ?? []).filter((k) => !cov.mayLeaveOut.includes(k));
   if (bad.length) out.push(`Only workflows that get a new secret while on can be left out at deploy time (${bad.join(', ')} can't).`);
@@ -625,8 +635,10 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   const here = [stage, c.target.tenantName].filter(Boolean).map((n) => n.toLowerCase());
   for (const it of c.bundle.objects) if ((it as GitItem).secretVars) envByKey[keyOf(it)] = secretEnvOf(it);
   for (const e of x.secret_env) if (here.includes(e.tenant.toLowerCase())) (envByKey[e.key] ??= {})[e.field] = e.env;
+  for (const s of cov?.secrets ?? []) if (s.state === 'supplied' && s.env) (envByKey[s.key] ??= {})[s.field] ??= s.env;
+  const env = envFor([stage, c.target.tenantName]);
   const extra = extraHandlers({
-    dataDir: c.dataDir, rollback: c.rollback === true, neverCopy: x.never_copy, typed: c.inputs.typed, envNames: envByKey, onSecret, sourceId,
+    dataDir: c.dataDir, rollback: c.rollback === true, neverCopy: x.never_copy, typed: c.inputs.typed, envNames: envByKey, env, onSecret, sourceId,
     confirmedAddress: c.inputs.confirmAddress ? cov?.network?.address : undefined, signInAck: c.inputs.signInAck,
     testedSources: new Set([...testedFailed].map((n) => `!${n}`)),
   });
@@ -655,7 +667,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean))
       : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true }) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
-      dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
+      dataDir: c.dataDir, typed: c.inputs.typed?.[key], env, resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
     });

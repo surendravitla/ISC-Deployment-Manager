@@ -122,7 +122,7 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     if (seen.has(name)) { problems.push(`Value ${name} is listed twice.`); continue; }
     seen.add(name);
     const path = String(v?.path ?? '').trim();
-    if (path && !/^\$(\.\.?[A-Za-z0-9_-]+|\[\*\]|\[\d+\])+$/.test(path)) problems.push(`Value ${name}: "${path}" isn't a path the app understands (for example $.connectorAttributes.host or $..host).`);
+    if (path && !/^\$(\.\.?[A-Za-z0-9_-]+|\[\*\]|\[\d+\]|\['[^'\]]+'\])+$/.test(path)) problems.push(`Value ${name}: "${path}" isn't a path the app understands (for example $.connectorAttributes.host or $..host).`);
     const values: Record<string, string> = {};
     for (const [t, x] of Object.entries((v?.values ?? {}) as Record<string, unknown>)) if (String(x ?? '') !== '') values[String(t)] = String(x);
     if (v?.inside === true && (values.Sandbox ?? '').length <= 3 && values.Sandbox) problems.push(`Value ${name}: "${values.Sandbox}" is too short to be replaced inside longer text; it would be found almost anywhere.`);

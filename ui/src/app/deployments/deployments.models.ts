@@ -217,7 +217,7 @@ export interface PlanCoverage {
   shownRoutes?: Record<string, 'import' | 'object' | 'confighub'>;
   sources: SourceRoute[];
   workflows: WorkflowRoute[];
-  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'replaced' | 'enter'; how?: string; env?: string }[];
+  secrets: { key: string; field: string; state: 'kept' | 'supplied' | 'replaced' | 'enter'; how?: string; env?: string; names?: string[] }[];
   deletes: { key: string; usedBy: string[]; limits: string; effect?: string }[];
   targetOnly: { key: string; deletable: boolean; reason: string }[];
   network?: { address: string; ranges: string[]; allowed: boolean };
@@ -265,7 +265,7 @@ export interface Extras {
   features: Record<string, boolean>;
   tenant_values: TenantValue[];
   never_deploy: { key: string; tenants: string[] }[];
-  secret_env: { key: string; field: string; tenant: string; env: string }[];
+  secret_env: SecretEnv[];
   git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline'; never_export: string[] };
   network_address: string;
   owner_match: 'name' | 'alias';
@@ -658,3 +658,9 @@ export interface OwnerChoice { from: string; to: string; id: string; standIn?: b
 export interface Person { id: string; name: string; displayName: string; email: string; state: string }
 
 export interface OwnerSearch { people: Person[]; signedIn: Person | null; tenant: string }
+
+export interface SecretEnv { key: string; field: string; tenant: string; env: string }
+
+/** One field of one object, with a value for each tenant. A secret holds the name of a variable. */
+export interface ValueRow { key: string; field: string; secret: boolean; values: Record<string, string>; now?: Record<string, string>; newIn?: string[] }
+export interface ValueTable { rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string; properties: Record<string, string>; names: Record<string, Record<string, string>> }

@@ -1,0 +1,232 @@
+import { Component, ElementRef, OnInit, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { IconComponent } from '../../ui/icon.component';
+import { Settings, TenantValue, ValueRow } from '../deployments.models';
+import { DeploymentsApiService } from '../deployments-api.service';
+import { splitKey } from '../deployments.utils';
+
+const TABLE_PATH = /^\$(\.[A-Za-z0-9_-]+|\[\d+\]|\['[^'\]]+'\])+$/;
+/** A value for one place of one object: shown in this table and not in the list of shared values. */
+export const inTable = (v: TenantValue): boolean => v.any === true && !v.inside && v.types.length === 1 && v.types[0].includes('::') && TABLE_PATH.test(v.path);
+
+const PAGE = 25;
+const id = (r: ValueRow) => `${r.key}|${r.field}`;
+
+/** Values per application: a row for each address, account and secret, a column for each tenant. */
+@Component({
+  selector: 'app-value-table',
+  imports: [FormsModule, IconComponent],
+  templateUrl: './value-table.component.html',
+  styleUrl: './value-table.component.scss',
+})
+export class ValueTableComponent implements OnInit {
+  private readonly api = inject(DeploymentsApiService);
+  readonly settings = input.required<Settings>();
+  readonly stages = input.required<string[]>();
+  readonly canEdit = input(false);
+  /** The settings hold other values now. */
+  readonly changed = output<void>();
+
+  readonly rows = signal<ValueRow[]>([]);
+  readonly busy = signal('');
+  readonly error = signal<string | null>(null);
+  readonly note = signal<string | null>(null);
+  readonly problems = signal<string[]>([]);
+  readonly search = signal('');
+  readonly onlyMissing = signal(false);
+  readonly shown = signal(PAGE);
+  /** Names of the variables the app looks for by itself, per secret and tenant. */
+  readonly names = signal<Record<string, Record<string, string>>>({});
+  private readonly file = viewChild<ElementRef<HTMLInputElement>>('file');
+  private last: Promise<void> = Promise.resolve();
+
+  readonly groups = computed(() => {
+    const q = this.search().trim().toLowerCase();
+    const by = new Map<string, ValueRow[]>();
+    for (const r of this.rows()) {
+      if (q && !`${r.key} ${r.field} ${Object.values(r.values).join(' ')}`.toLowerCase().includes(q)) continue;
+      if (this.onlyMissing() && !this.missing(r)) continue;
+      by.set(r.key, [...(by.get(r.key) ?? []), r]);
+    }
+    return [...by].map(([key, rows]) => ({ key, ...splitKey(key), rows, newIn: rows[0].newIn ?? [] }));
+  });
+  readonly objects = computed(() => new Set(this.rows().map((r) => r.key)).size);
+  readonly missingCount = computed(() => this.rows().filter((r) => this.missing(r)).length);
+  readonly secrets = computed(() => this.rows().filter((r) => r.secret).length);
+
+  ngOnInit(): void {
+    void this.load();
+  }
+
+  /** Reads the rows from the settings on the page again. After saving, rows still without a value stay on the page. */
+  async load(keep = false): Promise<void> {
+    await new Promise((r) => setTimeout(r)); // the settings on the page are replaced first
+    const x = this.settings().extras;
+    try {
+      const t = x.tenant_values.some(inTable) || x.secret_env.length ? await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env }) : null;
+      const read = t?.rows ?? [];
+      this.names.update((n) => ({ ...n, ...(t?.names ?? {}) }));
+      const before = new Map(this.rows().map((r) => [id(r), r]));
+      this.rows.set(keep ? this.join(read, this.rows()) : read.map((r) => ({ ...r, now: before.get(id(r))?.now, newIn: before.get(id(r))?.newIn })));
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+  }
+
+  /** The new rows, with what is known of the tenants, and the older ones they don't replace. */
+  private join(rows: ValueRow[], older: ValueRow[]): ValueRow[] {
+    const before = new Map(older.map((o) => [id(o), o]));
+    const now = new Set(rows.map(id));
+    return [...rows.map((n) => ({ ...n, now: before.get(id(n))?.now ?? n.now, newIn: before.get(id(n))?.newIn ?? n.newIn })), ...older.filter((o) => !now.has(id(o)))]
+      .sort((a, b) => a.key.localeCompare(b.key) || Number(a.secret) - Number(b.secret) || a.field.localeCompare(b.field));
+  }
+
+  /** Resolves once every edit has reached the settings. */
+  settled(): Promise<void> {
+    return this.last;
+  }
+
+  missing(r: ValueRow): boolean {
+    return !r.secret && this.stages().some((s) => !r.values[s]);
+  }
+
+  field(r: ValueRow): string {
+    return r.field.replace(/^\$\.(connectorAttributes\.|definition\.steps)?/, '').replace(/^\['([^']+)'\]\.attributes\./, '$1: ').replace(/^\.([^.]+)\.attributes\./, '$1: ');
+  }
+
+  autoName(r: ValueRow, stage: string): string {
+    return this.names()[id(r)]?.[stage] ?? '';
+  }
+
+  set(r: ValueRow, stage: string, value: string): void {
+    const v = value.trim();
+    if ((r.values[stage] ?? '') === v) return;
+    r.values = { ...r.values, [stage]: v };
+    this.rows.update((all) => [...all]);
+    this.write();
+  }
+
+  /** The sandbox's value for every tenant that has none. */
+  sameEverywhere(r: ValueRow): void {
+    const v = r.now?.['Sandbox'] ?? r.values['Sandbox'] ?? '';
+    if (!v) return;
+    r.values = { ...r.values, ...Object.fromEntries(this.stages().filter((s) => !r.values[s]).map((s) => [s, v])) };
+    this.rows.update((all) => [...all]);
+    this.write();
+  }
+
+  remove(r: ValueRow): void {
+    this.rows.update((all) => all.filter((x) => x !== r));
+    this.write();
+  }
+
+  async find(): Promise<void> {
+    await this.run('Starting', async () => {
+      const job = await this.api.findValues();
+      const done = await this.api.waitForJob(job.id, (j) => this.busy.set(j.step || 'Reading'));
+      if (done.status === 'failed') throw new Error(done.error || 'The tenants could not be read.');
+      const found = (done.result?.rows ?? []) as ValueRow[];
+      // What was typed on this page since it was opened stays.
+      const mine = new Map(this.rows().map((r) => [id(r), r]));
+      const rows = found.map((r) => ({ ...r, values: { ...r.values, ...(mine.get(id(r))?.values ?? {}) } }));
+      this.names.set(done.result?.names ?? {});
+      this.rows.set([...rows, ...this.rows().filter((r) => !found.some((f) => id(f) === id(r)))]);
+      this.shown.set(PAGE);
+      this.write();
+      const empty = this.missingCount();
+      this.note.set(`${this.objects()} ${this.objects() === 1 ? 'object has' : 'objects have'} fields that differ or usually do. ${empty ? `${empty} ${empty === 1 ? 'row still needs' : 'rows still need'} a value.` : 'Nothing is missing.'} Save the settings to keep them.`);
+    });
+  }
+
+  async download(): Promise<void> {
+    await this.run('Making the file', async () => {
+      const x = this.settings().extras;
+      const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, rows: this.rows() });
+      save('values.csv', r.csv, 'text/csv');
+    });
+  }
+
+  /** The names of all variables, as the file ISCDM_SECRETS_FILE points to. Its values are filled in by whoever has them. */
+  downloadNames(): void {
+    const out: Record<string, string> = {};
+    for (const r of this.rows().filter((x) => x.secret)) for (const s of this.stages()) { const n = r.values[s] || this.autoName(r, s); if (n && r.now?.[s] !== 'set') out[n] = ''; }
+    save('secrets-to-fill-in.json', `${JSON.stringify(out, null, 2)}\n`, 'application/json');
+  }
+
+  /** One tenant's values as <tenant>.target.properties. */
+  async downloadProperties(stage: string): Promise<void> {
+    await this.run('Making the file', async () => {
+      const x = this.settings().extras;
+      const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env });
+      save(`${stage}.target.properties`, r.properties[stage] ?? '', 'text/plain');
+    });
+  }
+
+  /** The table as Excel saved it, or properties files: each says in its name which tenant it is for. */
+  async upload(files: FileList | null): Promise<void> {
+    const list = [...(files ?? [])];
+    const el = this.file()?.nativeElement;
+    if (!list.length) return;
+    await this.run('Reading the file', async () => {
+      const x = this.settings().extras;
+      const problems: string[] = [];
+      for (const f of list) {
+        const tenant = /\.properties$/i.test(f.name) ? this.stages().find((s) => f.name.toLowerCase().startsWith(`${s.toLowerCase()}.`)) : '';
+        if (tenant === undefined) { problems.push(`${f.name}: name the file after its tenant, for example ${this.stages()[0]}.target.properties.`); continue; }
+        const text = await f.text();
+        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, ...(tenant ? { properties: text, tenant } : { csv: text }) });
+        this.names.update((n) => ({ ...n, ...r.names }));
+        this.rows.set(this.join(r.rows, this.rows()));
+        x.tenant_values = r.tenant_values;
+        x.secret_env = r.secret_env;
+        problems.push(...r.problems.map((p) => (list.length > 1 ? `${f.name}, ${p}` : p)));
+      }
+      this.problems.set(problems);
+      this.changed.emit();
+      this.note.set(`${list.map((f) => f.name).join(', ')} read. Look through the table, then save the settings.`);
+    });
+    if (el) el.value = '';
+  }
+
+  /** Puts the rows into the settings on the page. Edits made while one is on its way wait for it. */
+  private write(): void {
+    const rows = this.rows();
+    this.last = this.last.then(async () => {
+      if (rows !== this.rows()) return; // a later edit writes them all
+      const x = this.settings().extras;
+      try {
+        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, rows });
+        x.tenant_values = r.tenant_values;
+        x.secret_env = r.secret_env;
+        this.problems.set(r.problems);
+        this.error.set(null);
+        this.changed.emit();
+      } catch (e) {
+        this.error.set((e as Error).message);
+      }
+    });
+  }
+
+  private async run(step: string, work: () => Promise<void>): Promise<void> {
+    this.busy.set(step);
+    this.error.set(null);
+    this.note.set(null);
+    this.problems.set([]);
+    try {
+      await work();
+      await this.last;
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.busy.set('');
+    }
+  }
+}
+
+function save(name: string, text: string, type: string): void {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}

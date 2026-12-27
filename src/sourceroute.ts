@@ -292,6 +292,8 @@ export interface SourceWriteOptions {
   dataDir: string;
   /** Secret values typed on the deploy screen, by field path. Held in memory only. */
   typed?: Record<string, string>;
+  /** The environment as this tenant's deployment sees it (secretvars.envFor). */
+  env?: NodeJS.ProcessEnv;
   /** The source as planned, in the form of SailPoint's export: its schemas, provisioning policies and correlation have calls of their own. */
   planned?: any;
   /** A rollback: `planned` is the source as it was, so parts added since are taken out. */
@@ -409,7 +411,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     const problems = await translateRefs(body, o.resolve);
     if (problems.length) throw new IscError(`${plan.key}: ${problems.join(' ')}`);
     const needed = plan.needed.map((n) => toPath(n.path));
-    const sup = suppliedSecretOps(needed, o.typed, envNames);
+    const sup = suppliedSecretOps(needed, o.typed, envNames, o.env);
     for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
     o.say?.(`Creating source ${plan.name}`);
     const asCsv = o.planned?.provisionAsCsv === true ? { params: { provisionAsCsv: true } } : {};
@@ -450,7 +452,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
       if (lost.length) throw new SecretLost(plan.key, lost);
     }
     if (fresh.newSecrets.length) {
-      const sup = suppliedSecretOps(fresh.newSecrets, o.typed, envNames);
+      const sup = suppliedSecretOps(fresh.newSecrets, o.typed, envNames, o.env);
       if (sup.ops.length) {
         await callNamed(target, `Set new secrets of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: sup.ops, headers: JSON_PATCH });
         for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
@@ -459,7 +461,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     }
     const replace = plan.needed.filter((n) => n.replace);
     if (replace.length) {
-      const sup = suppliedSecretOps(replace.map((n) => toPath(n.path)), o.typed, envNames);
+      const sup = suppliedSecretOps(replace.map((n) => toPath(n.path)), o.typed, envNames, o.env);
       if (sup.missing.length) throw new IscError(`${plan.key}: no value was given for ${sup.missing.join(', ')}, so the secret in the target was left as it is.`);
       o.say?.(`Replacing ${replace.length === 1 ? 'a secret' : `${replace.length} secrets`} of source ${plan.name}`);
       await callNamed(target, `Replace secrets of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: sup.ops.map((x) => ({ ...x, op: 'replace' })), headers: JSON_PATCH });

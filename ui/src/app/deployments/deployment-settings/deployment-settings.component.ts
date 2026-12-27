@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
@@ -7,6 +7,7 @@ import { IconComponent } from '../../ui/icon.component';
 import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { when } from '../deployments.utils';
+import { ValueTableComponent, inTable } from '../value-table/value-table.component';
 
 /** One environment's values, as rows the screen can edit (saved as { name: { substitutions } }). */
 interface EnvRows { name: string; substitutions: Substitution[]; }
@@ -114,7 +115,7 @@ export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /** Settings for deployments: what every deployment checks, how it deploys, who approves, and when. Admins edit; others read. */
 @Component({
   selector: 'app-deployment-settings',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ValueTableComponent],
   templateUrl: './deployment-settings.component.html',
   styleUrl: './deployment-settings.component.scss',
 })
@@ -330,7 +331,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
 
   discard(): void {
     const v = this.view();
-    if (v) this.take(v);
+    if (v) { this.take(v); void this.table()?.load(); }
     this.problems.set([]);
   }
 
@@ -353,16 +354,20 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     return { ...d, environments, evidence, digest };
   }
 
+  private readonly table = viewChild(ValueTableComponent);
+
   async save(): Promise<void> {
     const v = this.view();
     const d = this.draft();
     if (!v || !d) return;
     this.saving.set(true);
+    await this.table()?.settled();
     this.problems.set([]);
     this.savedNote.set(null);
     try {
       const r = await this.api.saveSettings(this.toSave(d, this.envRows()), v.version);
       this.take(r);
+      void this.table()?.load(true);
       const changed = (r.changed ?? []).map((k) => SECTION_NAMES[k] ?? k);
       void this.frame.load().catch(() => undefined);
       this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.` : 'Nothing had changed.');
@@ -490,6 +495,11 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly deleteLimits = 'Only transforms, connector rules, workflows, forms, notification templates and password instructions can be deleted, '
     + 'after the approver types the object\'s name. Sources, identity profiles, roles, access profiles and governance groups are never deleted: '
     + 'a rollback could not bring back their accounts, access or memberships.';
+
+  readonly inTable = inTable;
+  hasShared(d: Settings): boolean {
+    return d.extras.tenant_values.some((v, i) => !inTable(v) || this.editingValue() === i);
+  }
 
   addTenantValue(): void {
     this.draft()!.extras.tenant_values.push({ name: '', types: [], path: '', values: {} });

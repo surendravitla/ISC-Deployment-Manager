@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch } from './deployments.models';
+import { Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -68,6 +68,15 @@ export class DeploymentsApiService {
 
   acceptDrift(stage: string): Promise<unknown> {
     return this.post<unknown>('deployments/drift/accept', { stage });
+  }
+
+  /** The table of values: with other rows, or read from a file. Nothing is saved. */
+  valueTable(req: { tenant_values: TenantValue[]; secret_env: SecretEnv[]; rows?: ValueRow[]; csv?: string; properties?: string; tenant?: string }): Promise<ValueTable> {
+    return this.post<ValueTable>('deployments/values/table', req);
+  }
+
+  findValues(): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/values/find', {});
   }
 
   digest(): Promise<Digest> {

@@ -667,7 +667,9 @@
             @if (d.plan.coverage; as cv) {
               @if (typedFields().length) {
                 <fieldset class="group"><legend>New secrets for {{ d.target }} (optional)</legend><p class="quiet small">Sent with this deploy only and never saved. Leave one empty to enter it in SailPoint afterwards.</p>
-                  @for (f of typedFields(); track f.key + f.field) { <label class="field"><span>{{ splitKey(f.key).name }}: {{ f.field }}</span><input type="password" autocomplete="new-password" [ngModel]="typedValue(f.key, f.field)" (ngModelChange)="setTyped(f.key, f.field, $event)"></label> }
+                  <div class="actions"><label class="btn file"><app-icon name="upload" />Fill in from a file<input #secretFile type="file" class="sr" accept=".json,.properties" (change)="secretsFromFile(secretFile)"></label></div>
+                  <p class="quiet small" role="status">{{ secretFileNote() || 'One file can hold the secrets of every application: names and values, as Settings, Values per tenant writes the names. It is read in this browser and not kept.' }}</p>
+                  @for (f of typedFields(); track f.key + f.field) { <label class="field"><span>{{ splitKey(f.key).name }}: {{ f.field }}@if (f.names?.length) { <span class="sub break mono">{{ f.names![0] }}</span> }</span><input type="password" autocomplete="new-password" [ngModel]="typedValue(f.key, f.field)" (ngModelChange)="setTyped(f.key, f.field, $event)"></label> }
                 </fieldset>
               }
               @if (cv.mayLeaveOut.length) {

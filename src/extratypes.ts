@@ -194,6 +194,7 @@ export interface ExtraWriteOptions {
   typed?: Record<string, Record<string, string>>;
   /** Environment variable names for secrets of new objects, by key then field path. */
   envNames?: Record<string, Record<string, string>>;
+  env?: NodeJS.ProcessEnv;
   onSecret?: (key: string, field: string, how: 'typed' | 'environment') => void;
   /** Source names to target ids (new sources included once created). */
   sourceId: (name: string) => Promise<string | null>;
@@ -372,7 +373,7 @@ async function secretSafeWrite(c: Parameters<ObjectHandler>[0], listName: string
     const body: any = withoutSecrets(c.body, names);
     delete body.id;
     const needed = secretPaths(c.item.object ?? {}, names);
-    const sup = suppliedSecretOps(needed, o.typed?.[key], o.envNames?.[key] ?? {});
+    const sup = suppliedSecretOps(needed, o.typed?.[key], o.envNames?.[key] ?? {}, o.env);
     for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
     const made = (await callNamed<any>(c.client, `Create ${key}`, 'POST', listName, {}, { data: body })).data;
     for (const s of sup.supplied) o.onSecret?.(key, s.path, s.how);

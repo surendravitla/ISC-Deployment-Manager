@@ -10,6 +10,17 @@ import { DeploymentsApiService } from '../deployments-api.service';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
+/** The names and values of a secrets file: a JSON object, or lines of NAME=value. */
+function secretsIn(text: string): Map<string, string> | null {
+  try {
+    const o = JSON.parse(text.replace(/^\ufeff/, ''));
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    return new Map(Object.entries(o).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch { /* not JSON */ }
+  const lines = text.replace(/^\ufeff/, '').split(/\r?\n/).map((l) => /^\s*(?:%%)?([A-Za-z_][A-Za-z0-9_]*)(?:%%)?\s*=(.*)$/.exec(l)).filter((m): m is RegExpExecArray => !!m);
+  return lines.length ? new Map(lines.map((m) => [m[1].toUpperCase(), m[2]])) : null;
+}
+
 @Component({
   selector: 'app-deployment-detail',
   imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
@@ -277,6 +288,24 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   setTyped(key: string, field: string, value: string): void {
     (this.typed[key] ??= {})[field] = value;
     this.typedVersion.update((n) => n + 1);
+  }
+
+  readonly secretFileNote = signal('');
+
+  /** Fills the secret boxes from a file the deployer has: read in the browser, sent with this deploy only, never kept. */
+  async secretsFromFile(el: HTMLInputElement): Promise<void> {
+    const f = el.files?.[0];
+    if (!f) return;
+    const given = secretsIn(await f.text());
+    el.value = '';
+    if (!given) { this.secretFileNote.set(`${f.name} could not be read. It has to be JSON with names and values, or lines of NAME=value.`); return; }
+    const wanted = (this.data()?.plan.coverage?.secrets ?? []).filter((x) => x.names?.length && this.typedAllowed(x.key));
+    let filled = 0;
+    for (const x of wanted) {
+      const v = x.names!.map((n) => given.get(n)).find((y) => !!y);
+      if (v) { this.setTyped(x.key, x.field, v); filled += 1; }
+    }
+    this.secretFileNote.set(`${filled} of ${wanted.length} filled in from ${f.name}.${filled < wanted.length ? ' The others are still empty: check their names in the file.' : ''}`);
   }
 
   setDeleteName(key: string, value: string): void {

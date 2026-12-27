@@ -1,0 +1,55 @@
+<div class="bar">
+  <button class="btn btn-primary" type="button" [disabled]="!canEdit() || !!busy()" (click)="find()"><app-icon name="search" />Find values</button>
+  <button class="btn" type="button" [disabled]="!!busy() || !rows().length" (click)="download()"><app-icon name="download" />Download for Excel</button>
+  <label class="btn file" [class.off]="!canEdit() || !!busy()"><app-icon name="upload" />Upload<input #file type="file" class="sr" multiple accept=".csv,.properties,text/csv" [disabled]="!canEdit() || !!busy()" (change)="upload(file.files)"></label>
+  @if (secrets()) { <button class="btn" type="button" [disabled]="!!busy()" (click)="downloadNames()"><app-icon name="key" />Names of the secrets</button> }
+</div>
+@if (busy(); as b) { <p class="panel-note" role="status">{{ b }}...</p> }
+@if (error(); as e) { <p class="panel-note bad-text" role="alert">{{ e }}</p> }
+@if (note(); as n) { <p class="panel-note" role="status">{{ n }}</p> }
+@if (problems().length) { <ul class="panel-note bad-text" role="alert">@for (p of problems(); track $index) { <li>{{ p }}</li> }</ul> }
+
+@if (rows().length) {
+  <div class="bar">
+    <label class="find"><span class="sr">Search the values</span><input type="text" placeholder="Search an application, a field or a value" [ngModel]="search()" (ngModelChange)="search.set($event); shown.set(25)"></label>
+    <label class="check"><input type="checkbox" [ngModel]="onlyMissing()" (ngModelChange)="onlyMissing.set($event)"> Only missing ({{ missingCount() }})</label>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Values per application">
+    <table class="table w860 edit">
+      <thead><tr><th scope="col">Field</th><th scope="col">Sandbox now</th>@for (s of stages(); track s) { <th scope="col">{{ s }}</th> }<th scope="col"><span class="sr">Change</span></th></tr></thead>
+      @for (g of groups().slice(0, shown()); track g.key) {
+        <tbody>
+          <tr class="app"><th scope="rowgroup" [attr.colspan]="stages().length + 3">{{ g.name }}<span class="sub">{{ g.type }}@if (g.newIn.length) {, new in {{ g.newIn.join(', ') }} }</span></th></tr>
+          @for (r of g.rows; track r.field) {
+            <tr>
+              <th scope="row" class="field-name" [title]="r.field">{{ field(r) }}@if (r.secret) { <span class="sub">Secret</span> }</th>
+              <td class="break">@if (r.secret) { <span class="quiet">Hidden by SailPoint</span> } @else { {{ r.now?.['Sandbox'] ?? r.values['Sandbox'] }}
+                @if (missing(r) && canEdit()) { <button class="btn small" type="button" [attr.aria-label]="'Use the sandbox value everywhere: ' + g.name + ', ' + field(r)" (click)="sameEverywhere(r)">Use everywhere</button> } }</td>
+              @for (s of stages(); track s) {
+                <td>
+                  @if (r.secret) {
+                    @if (r.now?.[s] === 'set') { <span class="badge">Set there</span><span class="sub">It stays as it is</span> }
+                    @else { <code class="name">{{ r.values[s] || autoName(r, s) }}</code> }
+                  } @else {
+                    <input type="text" [class.empty]="!r.values[s]" [disabled]="!canEdit()" [attr.aria-label]="g.name + ', ' + field(r) + ', ' + s" placeholder="Not set"
+                      [ngModel]="r.values[s]" [ngModelOptions]="{ updateOn: 'blur' }" (ngModelChange)="set(r, s, $event)">
+                  }
+                </td>
+              }
+              <td class="row-actions">
+                <button class="btn btn-icon" type="button" [disabled]="!canEdit()" [attr.aria-label]="'Remove ' + g.name + ', ' + field(r)" (click)="remove(r)"><app-icon name="trash" [size]="18" /></button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      } @empty { <tbody><tr><td [attr.colspan]="stages().length + 3" class="quiet">Nothing matches.</td></tr></tbody> }
+    </table>
+  </div>
+  @if (secrets()) { <p class="panel-note">A secret is never typed here. The table shows the name it is looked for by: as a variable where the app or the pipeline runs, or in a file chosen on the deploy screen. "Names of the secrets" downloads such a file to fill in.</p> }
+  @if (groups().length > shown()) { <div class="bar"><button class="btn" type="button" (click)="shown.set(shown() + 50)">Show more ({{ groups().length - shown() }} left)</button></div> }
+}
+
+<details class="help"><summary>Target properties files, one for each tenant</summary>
+  <p class="panel-note">The same values as lines of <code>%%NAME%%=value</code>, as many teams know them from IdentityIQ. Download one, or upload your own with Upload: the file's name starts with the tenant, such as <code>{{ stages()[0] }}.target.properties</code>. Passwords in it are not read.</p>
+  <div class="bar">@for (s of stages(); track s) { <button class="btn" type="button" [disabled]="!!busy()" (click)="downloadProperties(s)"><app-icon name="download" />{{ s }}.target.properties</button> }</div>
+</details>

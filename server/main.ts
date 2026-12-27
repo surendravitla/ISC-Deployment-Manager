@@ -7,6 +7,7 @@ import { readConfig } from './config';
 // Activity entries name no computer here: it would be this server for everyone.
 process.env.ISCDM_WEB = '1';
 
+const { loadSecretBundles } = require('../secretvars.js') as { loadSecretBundles(): number };
 const engine = require('../index.js') as Engine & { startWatchScheduler(o: EngineOptions): () => void };
 
 function versionOf(): string {
@@ -14,6 +15,7 @@ function versionOf(): string {
 }
 
 async function main(): Promise<void> {
+  loadSecretBundles();
   const config = readConfig();
   process.env.WEBSITE_URL = config.websiteUrl;
   mkdirSync(config.runsDir, { recursive: true });

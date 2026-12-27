@@ -8,7 +8,7 @@ import { AddressInfo } from 'node:net';
 import { IncomingMessage, Server, ServerResponse, createServer } from 'node:http';
 import { SpItem } from '../spconfig';
 import { compile } from './searchQuery';
-import { FakeExtraState, handleExtras, importMerge, newExtraState, stripped } from './fakeExtras';
+import { FakeExtraState, handleExtras, importMerge, masked, newExtraState, stripped } from './fakeExtras';
 
 /** This app's own entries and per-source details, which SP-Config refuses in an export. */
 const NOT_EXPORTABLE = new Set(['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION', 'DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
@@ -367,7 +367,7 @@ export class FakeTenant {
     // Sources
     if (m === 'GET' && path === '/sources/v1') {
       const all = Object.values(this.objects).filter((i) => i.self!.type === 'SOURCE')
-        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', connector: i.object?.connector, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}) }));
+        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', connector: i.object?.connector, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}), connectorAttributes: masked(i.object?.connectorAttributes, this.ext.secretNames) }));
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Math.min(Number(url.searchParams.get('limit') ?? 250), this.pageCap);
       const data = JSON.stringify(all.slice(offset, offset + limit));

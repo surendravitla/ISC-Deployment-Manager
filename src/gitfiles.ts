@@ -20,10 +20,11 @@ import { IscError } from './client';
 import { AppliedSubstitution } from './governance';
 import { TenantValue } from './extras';
 import { Path, VOLATILE, declaredSecretNames, deleteAt, getAt, looksSecret, pathText, secretPaths, setAt } from './secrets';
+import { SECRET_PREFIX, secretPart } from './secretvars';
 import { ExportDoc, SpItem, isRunState, keyOf, placeStates, withoutHistory } from './spconfig';
 import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
 
-export const SECRET_PREFIX = 'ISCDM_SECRET_';
+export { SECRET_PREFIX };
 const MASK = '********';
 const TOKEN = /^\$\{secret:([A-Z][A-Z0-9_]{0,99})\}$/;
 const ANY_TOKEN = /\$\{secret:/;
@@ -81,11 +82,7 @@ export function withoutVolatile(v: unknown): unknown {
   return walk(v, true);
 }
 
-const varName = (name: string, p: Path): string => {
-  const parts = [name, ...p.filter((k) => k !== 'connectorAttributes')].map((x) => String(x).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
-  const n = parts.filter(Boolean).join('_').slice(0, 100).replace(/_+$/, '');
-  return /^[A-Z]/.test(n) ? n : `S_${n}`.slice(0, 100);
-};
+const varName = (name: string, p: Path): string => secretPart(name, pathText(p));
 
 /** The types a deploy can hand a secret to. A new secret in a workflow step is entered in SailPoint. */
 const TAKES_SECRETS = new Set(['SOURCE', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION']);
