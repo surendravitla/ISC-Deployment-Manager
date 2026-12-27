@@ -5,6 +5,9 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
+import { ListTypesComponent } from '../../ui/list-types.component';
+import { ListView } from '../../ui/list-view';
+import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, typeLabel, typeWords, when } from '../deployments.utils';
@@ -23,7 +26,7 @@ function secretsIn(text: string): Map<string, string> | null {
 
 @Component({
   selector: 'app-deployment-detail',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
@@ -644,6 +647,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   readonly scope = computed(() => (this.data() ? scopeRows(this.data()!.plan) : []));
+  readonly scopeList = new ListView(() => this.scope(), (r) => `${r.objectName} ${r.field}`, (r) => r.objectType);
   readonly impact = computed(() => (this.data() ? impactRows(this.data()!.plan) : []));
   readonly profiles = computed(() => Object.entries(this.data()?.plan.impact?.profiles ?? {}));
   readonly changedPeople = computed(() =>

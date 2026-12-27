@@ -5,6 +5,9 @@ import { RouterModule } from '@angular/router';
 import { FrameService, stageKind } from '../frame.service';
 import { PlainPipe } from './plain.pipe';
 import { IconComponent } from '../ui/icon.component';
+import { ListTypesComponent } from '../ui/list-types.component';
+import { ListView } from '../ui/list-view';
+import { PagerComponent } from '../ui/pager.component';
 import { Digest, DriftStage, DeploymentSummary, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
 import { plural, saveBase64, splitKey, when } from './deployments.utils';
@@ -12,7 +15,7 @@ import { plural, saveBase64, splitKey, when } from './deployments.utils';
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
   selector: 'app-deployments',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
   templateUrl: './deployments.component.html',
   styleUrl: './deployments.component.scss',
 })
@@ -39,7 +42,6 @@ export class DeploymentsComponent implements OnInit {
   readonly rows = signal<DeploymentSummary[]>([]);
   readonly caps = this.frame.caps;
   readonly scan = signal<ScanResult | null>(null);
-  readonly query = signal('');
   readonly drift = signal<DriftStage[]>([]);
   readonly digest = signal<Digest | null>(null);
   readonly driftOpen = signal<string | null>(null);
@@ -88,11 +90,11 @@ export class DeploymentsComponent implements OnInit {
       this.driftBusy.set(null);
     }
   }
-  readonly filtered = computed(() => {
-    const q = this.query().trim().toLowerCase(), by = this.madeBy();
-    return this.rows().filter((r) => (!by || !!r.pipeline === (by === 'pipeline')) && (!q ||
-      [r.ticket, r.title, r.author, r.status, r.target, r.pipeline?.tool, r.pipeline?.name].some((v) => (v || '').toLowerCase().includes(q))));
-  });
+  /** The deployments: by where they were made, then by search, status and page. */
+  readonly list = new ListView<ReturnType<typeof this.rows>[number]>(
+    () => { const by = this.madeBy(); return this.rows().filter((r) => !by || !!r.pipeline === (by === 'pipeline')); },
+    (r) => [r.ticket, r.id, r.title, r.author, r.target, r.pipeline?.tool, r.pipeline?.name].filter(Boolean).join(' '), (r) => r.status);
+  readonly filtered = this.list.rows;
 
   /** Where the deployments shown were made: anywhere, in the app, or by a pipeline. */
   readonly madeBy = signal<'' | 'app' | 'pipeline'>('');

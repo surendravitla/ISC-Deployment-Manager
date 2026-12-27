@@ -81,25 +81,26 @@
         <h2 id="recent">Recent deployments</h2>
         <div class="find"><span class="key new">New</span><span class="key chg">Changed</span>@if (anyDeletes()) { <span class="key del">Deleted</span> }
           @if (anyPipeline()) {
-            <label><span class="sr">Made by</span><select [ngModel]="madeBy()" (ngModelChange)="madeBy.set($event)"><option value="">Made anywhere</option><option value="app">Made in the app</option><option value="pipeline">Made by a pipeline</option></select></label>
+            <label><span class="sr">Made by</span><select [ngModel]="madeBy()" (ngModelChange)="madeBy.set($event); list.page.set(0)"><option value="">Made anywhere</option><option value="app">Made in the app</option><option value="pipeline">Made by a pipeline</option></select></label>
           }
           @if (caps()?.canApprove || caps()?.canDeploy || caps()?.canAdmin) {
-            <button class="btn" type="button" (click)="exportEvidence()" [disabled]="exporting() || !filtered().length || filtered().length > 100" [title]="filtered().length > 100 ? 'At most 100 at once. Search for a part of them first.' : 'One .zip with the evidence of every deployment shown here, and a list of who asked, approved and deployed.'"><app-icon name="download" />{{ exporting() ? 'Exporting...' : 'Export evidence' }}</button>
+            <button class="btn" type="button" (click)="exportEvidence()" [disabled]="exporting() || !filtered().length || filtered().length > 100" [title]="filtered().length > 100 ? 'At most 100 at once. Search for a part of them first.' : 'One .zip with the evidence of every deployment in this list, and a list of who asked, approved and deployed.'"><app-icon name="download" />{{ exporting() ? 'Exporting...' : 'Export evidence' }}</button>
           }
-          <label><span class="sr">Search deployments</span><input type="search" placeholder="Ticket, change, author or status" [ngModel]="query()" (ngModelChange)="query.set($event)"></label></div>
+          <label><span class="sr">Search deployments</span><input type="search" placeholder="Ticket, change, author or status" [ngModel]="list.query()" (ngModelChange)="list.search($event)"></label></div>
       </div>
+      <app-list-types [list]="list" label="recent deployments" all="All statuses" />
       @if (filtered().length === 0) {
         <p class="panel-note">
           @if (rows().length === 0) {
             No deployments yet. @if (caps()?.canAuthor) { Choose <strong>New deployment</strong> to compare the tenants and plan the first one. }
-          } @else { Nothing matches{{ query() ? ' "' + query() + '"' : '' }}. }
+          } @else { Nothing matches{{ list.query() ? ' "' + list.query() + '"' : '' }}. }
         </p>
       } @else {
         <div class="scroll whole" tabindex="0" role="region" aria-label="Recent deployments">
           <table class="table w860">
             <thead><tr><th scope="col">Change</th><th scope="col">Summary</th><th scope="col">Target</th><th scope="col" class="num">Objects</th><th scope="col">Status</th><th scope="col">Updated</th></tr></thead>
             <tbody>
-              @for (r of filtered(); track r.id) {
+              @for (r of list.shown(); track r.id) {
                 <tr>
                   <th scope="row"><a class="mono open" routerLink="/deployment" [queryParams]="{ id: r.id }">{{ r.ticket || r.id }}</a>@if (r.ticket && r.id !== r.ticket) { <span class="sub">Run {{ r.id }}</span> }</th>
                   <td><strong class="t">{{ r.title || 'No title' }}</strong><span class="sub">{{ about(r) }}@if (r.pipeline; as p) {, in {{ p.name }}}</span></td>
@@ -112,6 +113,7 @@
             </tbody>
           </table>
         </div>
+        <app-pager [list]="list" label="recent deployments" />
       }
     </section>
 

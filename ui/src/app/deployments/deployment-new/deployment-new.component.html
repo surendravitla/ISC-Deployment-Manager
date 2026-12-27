@@ -42,18 +42,18 @@
             <p class="panel-note">Compared {{ when(s.at) }} by {{ s.by }}: <strong>{{ counts().new | number }} new</strong> and <strong>{{ counts().changed | number }} changed</strong> in {{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }}.
               {{ s.onlyInTarget | number }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>
             <div class="filters">
-              <label class="field"><span>Search by name or type</span><input type="search" [ngModel]="query()" (ngModelChange)="query.set($event)"></label>
+              <label class="field"><span>Search by name or type</span><input type="search" [ngModel]="list.query()" (ngModelChange)="list.search($event)"></label>
               <label class="field"><span>Show</span>
-                <select [ngModel]="filter()" (ngModelChange)="filter.set($event)">
+                <select [ngModel]="filter()" (ngModelChange)="filter.set($event); list.page.set(0)">
                   <option value="changes">New or changed ({{ counts().new + counts().changed }})</option><option value="new">New ({{ counts().new }})</option>
-                  <option value="changed">Changed ({{ counts().changed }})</option><option value="all">All ({{ counts().all }})</option>
+                  <option value="changed">Changed ({{ counts().changed }})</option><option value="all">All ({{ counts().all }})</option><option value="chosen">Chosen ({{ selected().size }})</option>
                 </select></label>
               <label class="field"><span>Kind</span>
-                <select [ngModel]="kind()" (ngModelChange)="kind.set($event)">
+                <select [ngModel]="kind()" (ngModelChange)="kind.set($event); list.page.set(0)">
                   <option value="all">All kinds</option>
                   @for (k of kinds(); track k.id) { <option [value]="k.id">{{ k.label }} ({{ k.count }})</option> }
                 </select></label>
-              <button class="btn" type="button" (click)="toggleAllVisible(!allVisibleSelected())" [disabled]="!visible().length">{{ allVisibleSelected() ? 'Clear all shown' : 'Select all shown' }}</button>
+              <button class="btn" type="button" (click)="toggleAllVisible(!allVisibleSelected())" [disabled]="!visible().length">{{ (allVisibleSelected() ? 'Clear all ' : 'Select all ') + (list.pages() > 1 ? (visible().length | number) : 'shown') }}</button>
               @if (templates().length) {
                 <label class="field"><span>Start from a template</span>
                   <select #tpl (change)="applyTemplate(tpl.value); tpl.value = ''">
@@ -62,14 +62,15 @@
                   </select></label>
               }
             </div>
+            <app-list-types [list]="list" label="objects" />
             @if (visible().length === 0) {
-              <p class="panel-note edge">Nothing to show. {{ filter() === 'changes' && !query() ? (s.git ? 'The files match ' : 'The sandbox matches ') + s.target + '.' : '' }}</p>
+              <p class="panel-note edge">Nothing to show. {{ filter() === 'changes' && !list.query() ? (s.git ? 'The files match ' : 'The sandbox matches ') + s.target + '.' : '' }}</p>
             } @else {
               <div class="scroll objects" tabindex="0" role="region" aria-label="Objects">
                 <table class="table w600">
                   <thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Compared with {{ s.target }}</th></tr></thead>
                   <tbody>
-                    @for (o of visible(); track o.key) {
+                    @for (o of list.shown(); track o.key) {
                       <tr>
                         <th scope="row"><label class="pick"><input type="checkbox" [disabled]="!!o.shared" [checked]="selected().has(o.key)" (change)="toggle(o.key, $any($event.target).checked)">
                           <span class="break">{{ o.name }}@if (isTenantSetting(o.type) && o.status !== 'new') { <span class="sub">One per tenant: replaces {{ s.target }}'s setting</span> }@if (o.shared) { <span class="sub">{{ o.shared }} share this name, so the app can't tell them apart and none can be chosen</span> }</span></label></th>
@@ -82,6 +83,7 @@
                   </tbody>
                 </table>
               </div>
+              <app-pager [list]="list" label="objects" />
             }
             @if (depsMissing().length || depsDiffer().length || deps()?.unresolved?.length) {
               <div class="needs" role="region" aria-label="Objects the chosen ones need">
@@ -109,21 +111,25 @@
               <label class="tick"><input type="checkbox" [ngModel]="includeDeps() !== false" (ngModelChange)="includeDeps.set($event ? 'required' : false)">
                 <span>When planning, add anything still missing automatically <span class="sub">Checked again against {{ caps()?.tenants?.target || 'the target' }} at planning time; the plan lists what was added.</span></span></label>
               @if (s.targetOnly?.length) {
-                <details><summary>Only in {{ s.target }}: {{ s.targetOnly!.length }}@if (targetOnlyVisible().length !== s.targetOnly!.length) { ({{ targetOnlyVisible().length }} {{ targetOnlyVisible().length === 1 ? 'matches' : 'match' }} the search) }</summary>
+                <details><summary>Only in {{ s.target }}: {{ s.targetOnly!.length | number }}</summary>
                   <p class="quiet">Deployments never delete these unless you choose one here{{ features()['deletes'] ? '' : ' (an admin switches deletes on under Settings, Features)' }}.</p>
+                  <label class="field"><span>Search these by name or type</span><input type="search" [ngModel]="targetOnly.query()" (ngModelChange)="targetOnly.search($event)"></label>
+                  <app-list-types [list]="targetOnly" [label]="'only in ' + s.target" />
+                  @if (!targetOnly.rows().length) { <p class="quiet">Nothing matches "{{ targetOnly.query() }}".</p> } @else {
                   <div class="scroll objects" tabindex="0" role="region" [attr.aria-label]="'Only in ' + s.target">
                     <table class="table">
                       <thead><tr><th scope="col">Delete</th><th scope="col">Kind</th></tr></thead>
                       <tbody>
-                        @for (t of targetOnlyVisible(); track t.key) {
+                        @for (t of targetOnly.shown(); track t.key) {
                           <tr><th scope="row"><label class="pick"><input type="checkbox" [disabled]="!t.deletable || !features()['deletes']" [checked]="deletes().has(t.key)" (change)="toggleDelete(t.key, $any($event.target).checked)">
                             <span class="break">{{ t.name }}@if (!t.deletable) { <span class="sub">{{ t.reason | plain }}</span> }</span></label></th><td class="quiet">{{ typeLabel(t.type) }}</td></tr>
                         }
                       </tbody>
                     </table>
                   </div>
+                  <app-pager [list]="targetOnly" [label]="'only in ' + s.target" /> }
                 </details>
-                @if (deletes().size) { <p class="warn-text"><strong>{{ deletes().size }} to delete.</strong> The plan checks that nothing in {{ s.target }} still uses each one, saves it first, and the approver types its name.</p> }
+                @if (deletes().size) { <p class="warn-text"><strong>{{ deletes().size }} to delete:</strong> {{ deleteNames() }}. The plan checks that nothing in {{ s.target }} still uses each one, saves it first, and the approver types its name.</p> }
               }
             </div>
           } @else if (!scanning()) {

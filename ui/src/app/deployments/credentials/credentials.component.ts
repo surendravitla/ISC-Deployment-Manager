@@ -4,6 +4,9 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { IconComponent } from '../../ui/icon.component';
+import { ListTypesComponent } from '../../ui/list-types.component';
+import { ListView } from '../../ui/list-view';
+import { PagerComponent } from '../../ui/pager.component';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { CredentialFound, CredentialPlace, CredentialRequest, JobRecord } from '../deployments.models';
 import { when } from '../deployments.utils';
@@ -12,7 +15,7 @@ import { PlainPipe } from '../plain.pipe';
 /** One token or password that many workflows and sources use, replaced everywhere after an approval. */
 @Component({
   selector: 'app-credentials',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
   templateUrl: './credentials.component.html',
   styleUrl: './credentials.component.scss',
 })
@@ -36,7 +39,6 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   readonly query = signal('');
   readonly found = signal<CredentialFound | null>(null);
   readonly chosen = signal<Set<string>>(new Set());
-  readonly filter = signal('');
   readonly ticket = signal('');
   readonly title = signal('');
   // The approval and the new value
@@ -46,7 +48,8 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   readonly firstOnly = signal(true);
 
   readonly tenantOf = computed(() => this.frame.caps()?.stages?.find((s) => s.name === this.stage())?.tenant ?? this.stage());
-  readonly shown = computed(() => { const q = this.filter().trim().toLowerCase(); return (this.found()?.places ?? []).filter((p) => !q || `${p.name} ${p.where} ${p.account} ${p.address}`.toLowerCase().includes(q)); });
+  readonly list = new ListView(() => this.found()?.places ?? [], (p) => `${p.name} ${p.where} ${p.account} ${p.address}`, (p) => (p.how === 'parameter' ? 'Parameter' : p.how === 'step' ? 'Workflow' : 'Source'));
+  readonly shown = this.list.rows;
   readonly picked = computed(() => (this.found()?.places ?? []).filter((p) => this.chosen().has(p.id)));
   readonly moves = computed(() => this.picked().filter((p) => p.how === 'step' && !p.byHand).length);
   readonly byHand = computed(() => this.picked().filter((p) => p.byHand).length);

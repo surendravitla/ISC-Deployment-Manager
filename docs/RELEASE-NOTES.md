@@ -26,6 +26,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the
   people affected and its evidence on four tabs. Every page works at phone width and with a keyboard, in light and dark.
+- **Long lists stay short.** Objects to choose, objects only in the target, files to export, deployments, changes of a plan
+  and places of a credential come 25 to a page, with a search and a button for each type.
 - **Approvals on one page.** Everything waiting for an approver, with its risk, what changes and who is affected; several
   can be approved or rejected together. Each is still checked and recorded on its own.
 - **The same object in two deployments.** The one planned first goes first; the later one is held, with a warning from

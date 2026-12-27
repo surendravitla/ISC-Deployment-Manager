@@ -461,11 +461,13 @@
           <section class="panel" aria-labelledby="scope">
             <div class="panel-head"><h2 id="scope">What changes in {{ d.target }}</h2><span class="quiet">{{ countAdds(d.plan.adds, 'add') }} added, {{ (d.plan.modifies | keyvalue).length }} modified@if (countAdds(d.plan.adds, 'delete')) {, {{ countAdds(d.plan.adds, 'delete') }} deleted }</span></div>
             <p class="panel-note">{{ d.plan.notInBundle | number }} {{ plural('object', d.plan.notInBundle) }} in {{ d.target }} {{ d.plan.notInBundle === 1 ? "isn't in this change and stays as it is." : "aren't in this change and stay as they are." }}</p>
+            @if (scope().length > 25) { <div class="panel-body"><label class="field"><span>Search by name, type or field</span><input type="search" [ngModel]="scopeList.query()" (ngModelChange)="scopeList.search($event)"></label></div> }
+            <app-list-types [list]="scopeList" label="changes" />
             <div class="scroll" tabindex="0" role="region" aria-label="What changes">
               <table class="table w860">
                 <thead><tr><th scope="col">Object</th><th scope="col">Change</th><th scope="col">Field</th><th scope="col">Now in {{ d.target }}</th><th scope="col">After the deploy</th></tr></thead>
                 <tbody>
-                  @for (r of scope(); track $index) {
+                  @for (r of scopeList.shown(); track $index) {
                     <tr><th scope="row">{{ r.objectName }}<span class="sub">{{ r.objectType }}</span></th>
                       <td><span class="badge" [class.ok]="r.change === 'Add'" [class.warn]="r.change === 'Modify'" [class.bad]="r.change === 'Delete'" [class.info]="r.change === 'Upload'">{{ r.change === 'Add' ? 'New' : r.change === 'Modify' ? 'Changed' : r.change }}</span></td>
                       <td class="mono break">{{ r.field }}</td>
@@ -475,6 +477,7 @@
                 </tbody>
               </table>
             </div>
+            <app-pager [list]="scopeList" label="changes" />
           </section>
           @if (d.plan.coverage; as cv) {
             @if (cv.settings.length || cv.network || cv.signIn) {

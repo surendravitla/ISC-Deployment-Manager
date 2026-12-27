@@ -5,6 +5,9 @@ import { RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
+import { ListTypesComponent } from '../../ui/list-types.component';
+import { ListView } from '../../ui/list-view';
+import { PagerComponent } from '../../ui/pager.component';
 import { splitKey, saveBase64 } from '../deployments.utils';
 import { GitPreview, GitResult, ScanResult } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -12,7 +15,7 @@ import { DeploymentsApiService } from '../deployments-api.service';
 /** Saves a tenant's configuration as files, with values per tenant as placeholders, and optionally pushes them. */
 @Component({
   selector: 'app-deployment-export',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
   templateUrl: './deployment-export.component.html',
   styleUrl: './deployment-export.component.scss',
 })
@@ -29,6 +32,7 @@ export class DeploymentExportComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly preview = signal<GitPreview | null>(null);
   readonly shown = signal(0);
+  readonly list = new ListView(() => (this.preview()?.files ?? []).map((f, i) => ({ ...f, i })), (f) => f.path, (f) => splitKey(f.key).type);
   readonly file = computed(() => this.preview()?.files[this.shown()] ?? null);
   readonly branch = signal('');
   readonly remoteConfirmed = signal(false);
@@ -79,6 +83,7 @@ export class DeploymentExportComponent implements OnInit {
       this.preview.set(p);
       this.branch.set(p.branch);
       this.shown.set(0);
+      this.list.page.set(0);
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'The export could not be prepared.');
     } finally {

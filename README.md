@@ -24,7 +24,8 @@ Nothing in these steps changes a tenant.
 3. **Connect your tenants, read-only.** Settings › Connections: add the sandbox and the target, each with a
    connection that may only read ([Least privilege](#least-privilege)). Press **Test** on each. Under
    Settings › Deploying switch on **Read-only mode**.
-4. **Compare.** New deployment reads both tenants and lists what is new or changed.
+4. **Compare.** New deployment reads both tenants and lists what is new or changed. Long lists come 25 to a page, with a
+   search and a button for each type.
 5. **Plan one small thing.** Tick one transform, give it a ticket and a title, **Make the plan**. The plan shows
    every field that would change, who would be affected, and what the sign-ins can and can't see.
 6. **When you are ready to deploy,** give the target connection the rights to change what you deploy, switch
@@ -68,7 +69,8 @@ install or upgrade ISC itself. People sign in with their ISC account and:
 5. **Roll back** with one click if needed, and download the change report for the change board.
 
 No Git or CI tool is needed. Teams that prefer GitHub, GitLab, Azure DevOps or Jenkins can run the same
-steps there (see [ci/README.md](ci/README.md)).
+steps there (see [ci/README.md](ci/README.md)). To keep scripts
+you already have, see [ci/YOUR-OWN-PIPELINE.md](ci/YOUR-OWN-PIPELINE.md).
 
 What is covered, and how far each object type and feature has been proven on a real tenant, is listed in
 [SUPPORTED.md](SUPPORTED.md). The app works alongside SailPoint's Configuration Hub: it can deploy through a

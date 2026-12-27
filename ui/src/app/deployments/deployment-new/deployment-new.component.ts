@@ -5,16 +5,19 @@ import { Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
+import { ListTypesComponent } from '../../ui/list-types.component';
+import { ListView } from '../../ui/list-view';
+import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DependencyResult, Estimate, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, typeCounts, typeWords, when } from '../deployments.utils';
 
-type Filter = 'changes' | 'new' | 'changed' | 'all';
+type Filter = 'changes' | 'new' | 'changed' | 'all' | 'chosen';
 
 /** New deployment: compare sandbox with the target, choose objects, enter the ticket, plan. */
 @Component({
   selector: 'app-deployment-new',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
   templateUrl: './deployment-new.component.html',
   styleUrl: './deployment-new.component.scss',
 })
@@ -47,7 +50,6 @@ export class DeploymentNewComponent implements OnInit {
   readonly scanning = signal(false);
   readonly scanStep = signal('');
   readonly filter = signal<Filter>('changes');
-  readonly query = signal('');
   /** Which kind of object is shown: all, or one of TYPE_KINDS. */
   readonly kind = signal('all');
   readonly isTenantSetting = (t: string) => TENANT_SETTING_TYPES.has(t);
@@ -252,24 +254,21 @@ export class DeploymentNewComponent implements OnInit {
     return this.canaries().split(/[\n,;]+/).map((c) => c.trim()).filter(Boolean);
   }
 
-  readonly visible = computed<ScanObject[]>(() => {
-    const s = this.scan();
-    if (!s) return [];
-    const q = this.query().trim().toLowerCase();
-    const f = this.filter();
-    const types = this.kindTypes();
-    return s.objects.filter((o) => (!types || types.includes(o.type)) &&
-      (f === 'all' || (f === 'changes' ? o.status !== 'same' : o.status === f)) &&
-      (!q || o.name.toLowerCase().includes(q) || this.typeLabel(o.type).toLowerCase().includes(q)));
-  });
-  /** Objects only in the target, narrowed by the same search and kind as the list above; deletable ones first. */
-  readonly targetOnlyVisible = computed(() => {
-    const s = this.scan();
-    const q = this.query().trim().toLowerCase();
-    const types = this.kindTypes();
-    return (s?.targetOnly ?? [])
-      .filter((t) => (!types || types.includes(t.type)) && (!q || t.name.toLowerCase().includes(q) || this.typeLabel(t.type).toLowerCase().includes(q)))
-      .sort((a, b) => Number(b.deletable) - Number(a.deletable));
+  /** The objects of the comparison: narrowed by status and kind here, by search, type and page in the list. */
+  readonly list = new ListView<ScanObject>(() => {
+    const f = this.filter(), types = this.kindTypes(), chosen = this.selected();
+    return (this.scan()?.objects ?? []).filter((o) => (!types || types.includes(o.type)) &&
+      (f === 'all' || (f === 'chosen' ? chosen.has(o.key) : f === 'changes' ? o.status !== 'same' : o.status === f)));
+  }, (o) => o.name, (o) => this.typeLabel(o.type));
+  readonly visible = this.list.rows;
+  /** Objects only in the target, with a search, types and pages of their own; deletable ones first. */
+  readonly targetOnly = new ListView<NonNullable<ScanResult['targetOnly']>[number]>(
+    () => [...(this.scan()?.targetOnly ?? [])].sort((a, b) => Number(b.deletable) - Number(a.deletable)),
+    (t) => t.name, (t) => this.typeLabel(t.type));
+  /** The names of what is chosen to delete: they may be on different pages. */
+  readonly deleteNames = computed(() => {
+    const names = [...this.deletes()].map((k) => splitKey(k).name);
+    return names.slice(0, 10).join(', ') + (names.length > 10 ? ` and ${names.length - 10} more` : '');
   });
   readonly counts = computed(() => {
     const objs = this.scan()?.objects ?? [];

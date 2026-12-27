@@ -12,6 +12,8 @@ template runs the same `iscdm` commands, so the plan, the safety rules and the r
 | Jenkins | `ci/jenkins/Jenkinsfile` | `input` steps limited to `APPROVERS` and `DEPLOYERS` | Whoever answers each step |
 | Anything else | `ci/steps.sh`, or the `iscdm` commands from any script | Run the `approve` step where your tool records an approval | The name you pass |
 
+**Have your own scripts already?** [YOUR-OWN-PIPELINE.md](YOUR-OWN-PIPELINE.md) says step by step what changes in them.
+
 GitLab, Azure DevOps and Jenkins fetch the app at the version pinned in the file and run `ci/steps.sh`: `plan`,
 `approve`, `deploy` (which waits when SailPoint's allowance is used up, verifies and writes the report) and `rollback`.
 Each file deploys what a merge changed under `config/`, or objects of the sandbox under a ticket, and says at its top

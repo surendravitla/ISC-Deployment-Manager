@@ -28,13 +28,16 @@
       <section class="panel" aria-labelledby="files">
         <div class="panel-head"><h2 id="files">Files</h2>@if (preview(); as p) { <span class="quiet"><strong>{{ p.files.length | number }}</strong> file{{ p.files.length === 1 ? '' : 's' }}</span> }</div>
         @if (preview(); as p) {
+          @if (p.files.length > 25) { <div class="panel-body"><label class="field"><span>Search by path or type</span><input type="search" [ngModel]="list.query()" (ngModelChange)="list.search($event)"></label></div> }
+          <app-list-types [list]="list" label="files" />
+          @if (!list.rows().length) { <p class="panel-note">Nothing matches "{{ list.query() }}".</p> }
           <div class="scroll all" tabindex="0" role="region" aria-label="Files">
             <table class="table w600">
               <thead><tr><th scope="col">Path</th><th scope="col">Kind</th>@if (since()) { <th scope="col">Against the Git folder</th> }</tr></thead>
               <tbody>
-                @for (f of p.files; track f.path; let i = $index) {
-                  <tr [class.on]="shown() === i">
-                    <th scope="row"><button type="button" class="linklike mono" [attr.aria-pressed]="shown() === i" (click)="shown.set(i)"><app-icon name="file" />{{ f.path }}</button></th>
+                @for (f of list.shown(); track f.path) {
+                  <tr [class.on]="shown() === f.i">
+                    <th scope="row"><button type="button" class="linklike mono" [attr.aria-pressed]="shown() === f.i" (click)="shown.set(f.i)"><app-icon name="file" />{{ f.path }}</button></th>
                     <td class="quiet">{{ splitKey(f.key).type }}</td>
                     @if (since()) { <td><span class="badge" [class.ok]="f.since === 'new'" [class.warn]="f.since === 'changed'">{{ f.since === 'new' ? 'New' : f.since === 'changed' ? 'Changed' : 'Same' }}</span></td> }
                   </tr>
@@ -42,6 +45,7 @@
               </tbody>
             </table>
           </div>
+          <app-pager [list]="list" label="files" />
         } @else { <p class="panel-note">Prepare the files to see what will be written.</p> }
       </section>
       @if (preview() && file(); as f) {

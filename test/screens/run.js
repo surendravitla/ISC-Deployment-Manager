@@ -196,8 +196,13 @@ async function main() {
     // ------------------------------------------------------------------ a new deployment
     await admin.click('.links a:has-text("New deployment")');
     await admin.click('button:has-text("Compare")');
-    await admin.waitForSelector('text=Display Name', { timeout: 60_000 });
-    for (const name of ['Display Name', 'Department Code', 'Acme HR', 'Finance Analyst', 'Ledger Read']) await admin.getByRole('checkbox', { name, exact: false }).first().check();
+    // The list comes 25 to a page: each is found by its name, as a person would.
+    const pick = async (name) => {
+      await admin.getByLabel('Search by name or type').fill(name, { timeout: 60_000 });
+      await admin.getByRole('checkbox', { name, exact: false }).first().check();
+      await admin.getByLabel('Search by name or type').fill('');
+    };
+    for (const name of ['Display Name', 'Department Code', 'Acme HR', 'Finance Analyst', 'Ledger Read']) await pick(name);
     await admin.getByLabel('Change ticket').fill('CHG-1042');
     await admin.getByLabel('Title', { exact: true }).fill('Department codes and HR page size');
     await admin.waitForTimeout(600);
@@ -247,7 +252,7 @@ async function main() {
     // ------------------------------------------------------------------ the same object in two deployments
     await admin.goto(`${w.url}/#/deployment-new`);
     await settle(admin);
-    await admin.getByRole('checkbox', { name: 'Display Name' }).check();
+    await pick('Display Name');
     check('choosing an object that is in another deployment is said before planning', await admin.waitForSelector('text=already in CHG-1042', { timeout: 8000 }).then(() => true, () => false));
     await admin.getByLabel('Change ticket').fill('CHG-1060');
     await admin.getByLabel('Title', { exact: true }).fill('Display name again');
