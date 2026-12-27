@@ -207,7 +207,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
   configureExtras(policy);
   try { applyNetwork(policy.network); } catch { /* a missing certificate file is reported by Settings */ }
   try {
-    if (str(a, 'run') && !str(a, 'bundle')) {
+    if (['apply', 'verify', 'watch', 'rollback'].includes(cmd) && str(a, 'run')) {
       const r = new Run(str(a, 'run'));
       if (r.has('bundle-source.json')) policy = withBundleValues(policy, r.load('bundle-source.json'));
     }
