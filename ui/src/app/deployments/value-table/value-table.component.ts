@@ -220,7 +220,7 @@ export class ValueTableComponent implements OnInit {
       this.waiting = [];
       for (const f of list) {
         const what = /\.xls[xm]?$/i.test(f.name) ? { xlsx: await base64(f) } : /\.properties$/i.test(f.name) ? { properties: await f.text(), tenant: f.name } : { csv: await f.text() };
-        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, tenant_names: x.tenant_names, ...what });
+        const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, tenant_names: x.tenant_names, rows: this.rows(), ...what });
         if (r.ask?.length) { r.ask.forEach((w) => ask.add(w)); this.waiting.push(f); continue; }
         this.names.update((n) => ({ ...n, ...r.names }));
         this.rows.set(this.join(r.rows, this.rows()));

@@ -68,7 +68,9 @@ stages:
                 env:
                   RUN_TITLE: ${{ parameters.title }}
                   RUN_SELECTION: ${{ parameters.selection }}
+                  ISC_SRC_CLIENT_ID: $(ISC_SRC_CLIENT_ID)
                   ISC_SRC_CLIENT_SECRET: $(ISC_SRC_CLIENT_SECRET)
+                  ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
                   ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
                   ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
               - publish: runs
@@ -132,6 +134,7 @@ stages:
                       displayName: Deploy and verify
                       env:
                         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                        ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
                         ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
                         ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
                         # ISCDM_SECRET_HR_PASSWORD: $(ISCDM_SECRET_HR_PASSWORD)
@@ -177,6 +180,7 @@ stages:
                         RUN_REASON: ${{ parameters.reason }}
                         RUN_DELETE: ${{ parameters.deleteAdded }}
                         SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                        ISC_DST_CLIENT_ID: $(ISC_DST_CLIENT_ID)
                         ISC_DST_CLIENT_SECRET: $(ISC_DST_CLIENT_SECRET)
                         ISCDM_SECRETS_KEY: $(ISCDM_SECRETS_KEY)
                     - publish: runs

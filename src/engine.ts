@@ -48,7 +48,7 @@ import { Viewer, checkRole, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
-import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
+import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
 import { OwnerChoice, Person, applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople, signedInPerson } from './owners';
 import { PSEUDO_TYPES } from './coverage';
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
@@ -2384,6 +2384,8 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
     const read = b.xlsx ? fromXlsx(Buffer.from(b.xlsx, 'base64'), find) : fromCsv(b.csv!, find);
     problems = read.problems;
     ask = read.ask ?? [];
+    // Rows the file leaves without a value stay in the table, so that they can be filled in there.
+    if (!ask.length) shown = [...(shown ?? rowsOf(extras)).filter((r) => !read.rows.some((x) => id(x) === id(r))), ...read.rows];
     const mine = new Set(read.rows.map(id));
     extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...read.rows]);
   }
@@ -2395,15 +2397,20 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
       tenant = to;
       const read = fromProperties(b.properties);
       problems.push(...read.problems);
+      // A row without a value has no placeholder yet: the name it would get stands for it.
+      const has = new Set(extras.tenant_values.map((v) => v.name));
+      const filled = (shown ?? []).filter((r) => !r.secret).map((r) => ({ r, name: placeholderName(r.key, r.field, new Set()) })).filter((x) => read.values[x.name] && !has.has(x.name) && !rowsOf(extras).some((y) => id(y) === id(x.r)));
+      if (filled.length) extras = withRows(extras, [...rowsOf(extras), ...filled.map((x) => ({ ...x.r, values: { ...x.r.values, [to]: read.values[x.name] } }))]);
       extras = { ...extras, tenant_values: withProperties(extras.tenant_values, to, read.values) };
     }
   }
   const checked = validateExtras({ tenant_values: extras.tenant_values, secret_env: extras.secret_env });
-  const rows = rowsOf(checked.extras);
+  const saved = rowsOf(checked.extras);
+  const rows = [...saved, ...(shown ?? []).filter((r) => !saved.some((x) => id(x) === id(r)))].sort((a, b) => a.key.localeCompare(b.key) || Number(a.secret) - Number(b.secret) || a.field.localeCompare(b.field));
   // Files to download: the table for Excel, or an empty form with examples and what the lines mean.
   const form = b.make && b.make !== 'table' ? templates(columns).find((t) => t.name.endsWith(`.${b.make}`)) : undefined;
-  const made = b.make === 'table' ? { name: 'values.xlsx', data: toXlsx(shown ?? rows, columns) } : form;
-  return { ...(ask.length ? { ask } : {}), ...(tenant ? { tenant } : {}), ...(made ? { file: { name: made.name, base64: made.data.toString('base64') } } : {}), rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(shown ?? rows, columns), names: automaticNames(shown ?? rows, columns),
+  const made = b.make === 'table' ? { name: 'values.xlsx', data: toXlsx(rows, columns) } : form;
+  return { ...(ask.length ? { ask } : {}), ...(tenant ? { tenant } : {}), ...(made ? { file: { name: made.name, base64: made.data.toString('base64') } } : {}), rows, problems: [...problems, ...checked.problems], tenant_values: checked.extras.tenant_values, secret_env: checked.extras.secret_env, csv: toCsv(rows, columns), names: automaticNames(rows, columns),
     properties: Object.fromEntries(columns.map((c) => [c, toProperties(checked.extras.tenant_values, c)])) };
 }
 

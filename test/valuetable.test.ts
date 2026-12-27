@@ -316,3 +316,17 @@ test('SailPoint\'s import alone: a type it cannot import blocks the plan, and is
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/X', '--ticket', 'X', '--author', 'a'), 1);
   assert.match(JSON.parse(readFileSync('runs/X/plan.json', 'utf8')).blockers.join(), /WORKFLOW::Flow: SailPoint's import API can't import workflow objects.*Choose "Automatic"/);
 });
+
+test('the table on the page: a file with empty cells keeps its rows, and properties fill a row that has no value yet', async () => {
+  const { valueTable } = await import('../src/engine');
+  mkdirSync('data', { recursive: true });
+  writeFileSync('data/policy.json', JSON.stringify({ stages: [{ name: 'QA', target_prefix: 'ISC_DST' }] }));
+  const o = { runsDir: 'data/runs', dataDir: 'data', policyPath: 'data/policy.json' };
+  const who = { name: 'test-admin', identityId: 'id-test-admin', authorities: ['ORG_ADMIN'] } as any;
+  const one = await valueTable(o as any, who, { tenant_values: [], secret_env: [], csv: 'Object,Field,Kind,Sandbox,QA\nSOURCE::HR,connectorAttributes.url,value,https://s,\nSOURCE::HR,connectorAttributes.username,value,s,q\n' });
+  assert.deepEqual(one.rows.map((r) => [r.field, r.values.QA ?? '']), [['$.connectorAttributes.url', ''], ['$.connectorAttributes.username', 'q']]);
+  assert.deepEqual(one.tenant_values.map((v) => v.name), ['HR_USERNAME'], 'only what has a value is kept in the settings');
+  const two = await valueTable(o as any, who, { tenant_values: one.tenant_values, secret_env: [], rows: one.rows, properties: 'HR_URL=https://q\nHR_USERNAME=new\n', tenant: 'qa.target.properties' });
+  assert.deepEqual(two.rows.map((r) => [r.field, r.values.QA]), [['$.connectorAttributes.url', 'https://q'], ['$.connectorAttributes.username', 'new']]);
+  assert.deepEqual(two.tenant_values.map((v) => `${v.name} ${v.types}`).sort(), ['HR_URL SOURCE::HR', 'HR_USERNAME SOURCE::HR']);
+});
