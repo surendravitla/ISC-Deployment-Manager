@@ -68,3 +68,17 @@ test('only the fields a file in Git holds count as a change to a password policy
   assert.deepEqual(r.changed['PASSWORD_POLICY::A'].map((c) => c.path), ['minLength']);
   assert.deepEqual(r.stays['PASSWORD_POLICY::A'], ['minUpper', 'useDictionary']);
 });
+
+test('what a deployment leaves as the target has it is information: the plan can be approved', async () => {
+  mkdirSync('config/password-policy', { recursive: true });
+  writeFileSync('config/password-policy/acme.json', JSON.stringify({ type: 'PASSWORD_POLICY', name: 'Acme Policy', object: { name: 'Acme Policy', minLength: 14 } }));
+  env.prd.add(item('PASSWORD_POLICY', 'Acme Policy', { name: 'Acme Policy', minLength: 12, minUpper: 0 }));
+  writeFileSync('changed.txt', 'config/password-policy/acme.json');
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, password_policies: true } }, checks: { verify_wait_seconds: 0 } }));
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/K1', '--ticket', 'K1', '--author', 'test-author'), 0);
+  const p = new Run('runs/K1').load<{ warnings: string[]; kept: string[] }>('plan.json');
+  assert.deepEqual(p.warnings, []);
+  assert.match(p.kept[0], /minUpper/);
+  assert.equal(await cli('approve', '--run', 'runs/K1', '--approver', 'test-approver'), 0);
+});

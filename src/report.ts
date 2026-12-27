@@ -115,6 +115,7 @@ export function render(run: Run): string {
   if (p.blockers?.length) o.push('<h2>Blockers</h2><ul>', ...p.blockers.map((w) => `<li class="bad">${e(w)}</li>`), '</ul>');
   const high = (p.analysis?.findings ?? []).filter((f) => f.level === 'high');
   if (high.length) o.push('<h2>Reviewed before approval</h2><ul>', ...high.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.message)}</li>`), '</ul>');
+  if (p.kept?.length) o.push('<h2>Kept as the target has it</h2><ul>', ...p.kept.map((w) => `<li>${e(w)}</li>`), '</ul>');
   if (p.warnings.length) o.push('<h2>Warnings</h2><ul>', ...p.warnings.map((w) => `<li>${e(w)}</li>`), '</ul>');
   const realAdds = p.adds.filter((k) => !['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR'].includes(k.split('::')[0]));
   if (realAdds.length) o.push('<h3>Added</h3><ul>', ...realAdds.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');

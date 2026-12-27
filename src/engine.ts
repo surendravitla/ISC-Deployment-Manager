@@ -311,10 +311,13 @@ export interface DeploymentSummary {
   held: string | null;
 }
 
-function summary(run: Run, dataDir?: string): DeploymentSummary {
+function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary {
   const p = run.load<Plan>('plan.json');
   const busy = isBusy(run.id, dataDir);
   let [label, tone] = status(run);
+  // Stopped by the settings (a warning, a blocked type, too many objects) rather than by the plan itself.
+  const stopped = policy && label === 'Waiting for approval' ? checkPlan(policy, p) : [];
+  if (stopped.length) [label, tone] = ['Needs fixing', 'bad'];
   // While a step is still writing, its unfinished record reads like a stopped one, or like the state before it.
   const running = busy && dataDir ? stepsRunningHere().find((j) => j.runId === run.id) : undefined;
   if (running?.kind === 'rollback' || running?.kind === 'cleanup') [label, tone] = ['Rolling back', 'info'];
@@ -325,7 +328,7 @@ function summary(run: Run, dataDir?: string): DeploymentSummary {
     adds: p.adds.length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
-    planned: p.created, problems: (p.blockers ?? []).length,
+    planned: p.created, problems: Math.max((p.blockers ?? []).length, stopped.length),
     approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve').map((a) => a.approver),
     ...lastDone(events), held: null,
     doing: running?.step ?? null,
@@ -401,7 +404,7 @@ function openPlans(o: EngineOptions): OpenPlan[] {
   return readdirSync(o.runsDir).flatMap((d) => {
     try {
       const r = openRun(o, d);
-      return r ? [openPlan(r, summary(r, dataDirOf(o)))] : [];
+      return r ? [openPlan(r, summary(r, dataDirOf(o), policyOf(o)))] : [];
     } catch { return []; }
   });
 }
@@ -422,12 +425,13 @@ export function overlapsForKeys(o: EngineOptions, keys: string[], stage?: string
 
 export function listDeployments(o: EngineOptions): DeploymentSummary[] {
   if (!existsSync(o.runsDir)) return [];
+  const policy = policyOf(o);
   return readdirSync(o.runsDir)
     .filter((d) => statSync(join(o.runsDir, d)).isDirectory())
     .map((d) => openRun(o, d))
     .filter((r): r is Run => r !== null)
     // One deployment whose files can't be read never hides the others; opening it says what is wrong.
-    .flatMap((r) => { try { return [{ r, s: summary(r, dataDirOf(o)) }]; } catch { return []; } })
+    .flatMap((r) => { try { return [{ r, s: summary(r, dataDirOf(o), policy) }]; } catch { return []; } })
     .map(({ r, s }, _i, all) => {
       // Plans are only compared when there is one that could be held.
       if (!OPEN_LABELS.has(s.status)) return s;
@@ -877,7 +881,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     ticketError = (e as Error).message;
   }
   return {
-    ...summary(run, dataDirOf(o)),
+    ...summary(run, dataDirOf(o), policyOf(o)),
     plan: p,
     approvals: run.load<Approval[]>('approvals.json', []),
     approval: await approvalState(o, run, viewer),

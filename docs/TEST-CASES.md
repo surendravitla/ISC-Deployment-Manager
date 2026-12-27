@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-135 cases. On a real tenant: 100 yes, 9 planned only, 18 not yet, 8 not needed there. A note says when only part of a case was tried.
+135 cases. On a real tenant: 108 yes, 8 planned only, 11 not yet, 8 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -48,7 +48,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 26 | Each check: change it, defaults back, locked by the admin | Used by this plan only; locked ones can't change | features, screens, buttons | Yes |
 | 27 | Test identities by id or name; one not found | Previewed; or the plan is blocked | platform | Yes |
 | 28 | No ticket when one is needed | Refused with the reason | app | Yes |
-| 29 | Choose Git, a branch, tag or commit | Objects of that one commit | gitdeploy, screens, walk | Not yet. Tried from the pipeline, not from this page |
+| 29 | Choose Git, a branch, tag or commit | Objects of that one commit | gitdeploy, screens, walk | Yes. A branch, from this page |
 
 ## A plan's page
 
@@ -90,8 +90,8 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 53 | SailPoint refuses one object of many | The rest goes; that one is held back | importparts | Yes. On version 1.1 |
 | 54 | Identity tasks are running | Waits and tries again | importparts | Yes |
 | 55 | Target changed since the plan | Refused | objectapi | Yes |
-| 56 | Verification fails: report, roll back, roll back and delete | As chosen in Settings | e2e | Not yet. Reporting was tried |
-| 57 | Next stage | The verified bundle, with that tenant's values | features, screens, walk | Not yet. Needs a third tenant |
+| 56 | Verification fails: report, roll back, roll back and delete | As chosen in Settings | e2e | Yes. Report; roll back and delete by itself |
+| 57 | Next stage | The verified bundle, with that tenant's values | features, screens, walk | Yes. Third tenant: two objects, then rolled back |
 
 ## Rolling back
 
@@ -108,11 +108,11 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 63 | Choose owners in the target | A missing owner replaced by someone chosen | owners, screens, buttons | Yes |
-| 64 | Values per tenant | Text, part of a text, number, true or false, list, one object, whatever is there; wrong kind or none blocks | gitdeploy, coverage | Yes. Whole texts only; the new kinds not yet |
+| 64 | Values per tenant | Text, part of a text, number, true or false, list, one object, whatever is there; wrong kind or none blocks | gitdeploy, coverage | Yes. Every kind of value |
 | 65 | Sources: partial updates and secret checks | Only changed fields; no secret lost | secretroute | Yes |
 | 66 | Workflows: switch off, keep secrets, restore | Off, updated, on again; own secrets kept | coverage | Yes. A new, switched-off workflow |
 | 67 | Source schedules, attribute sync, native change detection | Each changed or added, and back | everyfeature | Yes. On version 1.1 |
-| 68 | Machine identity classification | Changed and back | everyfeature | Not yet. Needs a source that has it |
+| 68 | Machine identity classification | Changed and back | everyfeature | Yes. Changed; putting it back not yet |
 | 69 | Connector files | Uploaded when new or changed | secretroute, gitdeploy | Yes. On version 1.1 |
 | 70 | Custom SaaS connectors | Created, version uploaded, deleted by a rollback | secretroute, gitdeploy | Yes. On version 1.1 |
 | 71 | Interactive workflow launchers | Launcher made switched off; removed by a rollback | coverage | Yes. On version 1.1 |
@@ -147,7 +147,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 95 | Change list, Discard, leaving with unsaved changes | Old and new value listed; asks first | screens, walk | Yes |
 | 96 | Where deployments are kept | Folder, space and key shown | screens, walk | Yes |
 | 97 | Connections: save, replace, cancel, remove, test | Secrets only shown as set | screens, buttons, connections | Yes |
-| 98 | Deployment path: add, order, remove a stage | Used by the next plan | features, screens, buttons | Plan only. One stage |
+| 98 | Deployment path: add, order, remove a stage | Used by the next plan | features, screens, buttons | Yes. Two stages |
 | 99 | Checks: each default and each lock | Used and locked | features, screens, buttons | Yes |
 | 100 | Deploying: method, warnings, read-only, backups and records | Each does what it says | settings, app, secretroute | Yes. On version 1.1; read-only on 1.2 |
 | 101 | People and approvals: who may do what; how strict | All 48 requests refused to the wrong people | everysetting, server | Yes |
@@ -157,13 +157,13 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 105 | Values per tenant: add, edit, remove, examples | As typed | screens, buttons | Yes |
 | 106 | Never deploy to a tenant | Left out, and the plan says so | coverage, gitdeploy | Yes. On version 1.1 |
 | 107 | Owners in each tenant: forget one | Not used again | screens, buttons, owners | Yes |
-| 108 | Secrets from an environment variable | Used at deploy; missing stops before writing | secretroute | Not yet |
+| 108 | Secrets from an environment variable | Used at deploy; missing stops before writing | secretroute | Yes. A missing variable not yet |
 | 109 | Settings lock; settings changed outside the app | Everything refused until an admin saves | settings | Yes. Again on rc.13 |
 | 110 | Git: deployments from one place only | App and pipeline each refuse | gitdeploy | Yes. On rc.13, both ways |
 | 111 | Git: branch, folder, push, never export | As set | gitdeploy | Not yet |
 | 112 | Notifications: each event by email, Slack, Teams, webhook | Sent; a broken channel doesn't stop a deployment | integrations, links | Yes. Email, Slack, Teams; webhook not yet |
 | 113 | Change tickets: ServiceNow and Jira | Waits for approval; posts updates | integrations | Yes. Jira; no ServiceNow to test with |
-| 114 | Evidence: folder, Azure, S3; a web link as folder | Copied with checksums; the link is refused | features, settings, screens, buttons | Yes. Azure; S3 not yet |
+| 114 | Evidence: folder, Azure, S3; a web link as folder | Copied with checksums; the link is refused | features, settings, screens, buttons | Yes. Azure and S3 |
 | 115 | Drift and daily summary | Checked on time; sent once a day | additions | Not yet. Check now was tried |
 | 116 | Limits and links; proxy and certificate | Kept to | ratelimit, platform | Yes |
 | 117 | SailPoint platform: Mark fixed, Restore allowance, Dismiss | Each does its own | platform, screens, buttons | Yes. On version 1.1 |
@@ -175,7 +175,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 118 | Preview, download as a zip | Files, what changed, no secret in them | app, coverage, screens, walk | Yes. On version 1.1 |
 | 119 | Push to a new branch | Asks to confirm the address; never the default branch | coverage, gitdeploy | Yes. By the pipeline |
 | 120 | A sandbox value left in a file | Not saved; says where | coverage | Yes. On version 1.1 |
-| 121 | Rule code in its own file; objects never exported | Written so; left out | gitdeploy | Not yet |
+| 121 | Rule code in its own file; objects never exported | Written so; left out | gitdeploy | Yes. Rule code; never exported not yet |
 
 ## Pipeline and command line
 
@@ -186,7 +186,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 124 | Push without a pull request; review of an older commit; author approves | Refused | workflow only | Yes. The push; others not yet |
 | 125 | App set to be the only way in | Pipeline refuses, also an approved plan | gitdeploy | Yes. On rc.13 |
 | 126 | Roll back | What it added is deleted | gitdeploy | Yes |
-| 127 | Connector files, connectors and logos from Git | Uploaded; a file changed after approval is refused | gitdeploy | Not yet |
+| 127 | Connector files, connectors and logos from Git | Uploaded; a file changed after approval is refused | gitdeploy | Yes. A connector file; logo and connector not yet |
 | 128 | build | One tenant's files, no tenant contacted; missing values listed | gitdeploy | Not needed |
 | 129 | export, bundle, plan, approve, apply, verify, rollback, report, evidence, drift, sources | Each with its exit code | e2e, engine, offline | Yes |
 

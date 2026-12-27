@@ -751,6 +751,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly canRetryCleanup = computed(() => !!this.data()?.actions.canRetryCleanup);
   readonly cannotRetryCleanupReason = computed(() => this.data()?.actions.cannotRetryCleanupReason ?? null);
 
+  /** Warnings that don't stop the plan: one that does is already listed as a blocker. */
+  readonly openWarnings = computed(() => {
+    const d = this.data();
+    return (d?.plan.warnings ?? []).filter((w) => !d!.approval.planBlockers.some((b) => b.startsWith(w)));
+  });
   readonly rulesBusy = signal(false);
   readonly ruleRefused = computed(() => (this.data()?.rulesNotLive ?? []).some((r) => r.state !== 'waiting'));
   async checkRules(): Promise<void> {

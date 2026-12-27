@@ -446,7 +446,7 @@ export function checkPlan(policy: Policy, plan: PlanLike): string[] {
     if (blocked.has(k.split('::')[0])) problems.push(`${k}: type is blocked by policy.`);
   }
   for (const b of plan.blockers ?? []) problems.push(b);
-  if (plan.warnings.length && !policy.allow_warnings) problems.push(`${plan.warnings.length} plan warning(s) must be resolved or allowed by policy.`);
+  if (plan.warnings.length && !policy.allow_warnings) problems.push(...plan.warnings.map((w) => `${w} (A warning blocks the plan unless an admin allows warnings under Settings, Deploying.)`));
   return problems;
 }
 

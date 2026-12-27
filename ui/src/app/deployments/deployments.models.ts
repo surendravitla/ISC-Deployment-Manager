@@ -163,6 +163,7 @@ export interface Plan {
   modifies: Record<string, FieldChange[]>;
   notInBundle: number;
   warnings: string[];
+  kept?: string[];
   impact: { profiles: Record<string, ProfileImpact>; expected: Record<string, Record<string, unknown>> };
   sourcesBefore: SourceCheck[];
   blockers?: string[];

@@ -298,8 +298,10 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name)) {
         clusters ??= await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null);
         const mine = clusters?.find((c) => String(c.name) === r.name);
-        if (mine && sp.create && sp.needed.length && clusterTrouble(mine)) {
-          cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}, so SailPoint may refuse the source's secrets and its connection can't work. Choose a working cluster.` });
+        if (mine && sp.create && clusterTrouble(mine) && sp.secrets.some((s) => s.state === 'supplied')) {
+          blockers.push(`${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}. SailPoint refuses the secrets of a source whose cluster doesn't work. Choose a working cluster.`);
+        } else if (mine && sp.create && sp.needed.length && clusterTrouble(mine)) {
+          cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}, so SailPoint refuses the source's secrets and its connection can't work. Choose a working cluster.` });
         }
         if (clusters && !mine) {
           // The ones that work first: those are the ones to choose from.

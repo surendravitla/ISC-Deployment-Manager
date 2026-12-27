@@ -52,6 +52,8 @@ export interface Plan {
   modifies: Record<string, FieldChange[]>;
   notInBundle: number;
   warnings: string[];
+  /** What a deployment leaves as the target has it. Information, never something to resolve. */
+  kept?: string[];
   /** Problems that stop the deploy whatever the policy says (missing dependencies). */
   blockers: string[];
   impact: Impact;
@@ -406,7 +408,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author,
     target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
     adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
-    warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule')), ...(cv?.notes ?? []),
+    warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
+    // What stays as the target has it: worth reading, nothing to resolve.
+    kept: [...(cv?.notes ?? []),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)],
     blockers: [
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
@@ -489,6 +493,7 @@ export function planMarkdown(p: Plan): string {
   for (const sec of coverageSections(p.coverage)) L.push(`## ${sec.title}`, '', ...sec.lines.map((l) => (/^\d+\. /.test(l) ? l : `- ${l}`)), '');
   if (p.cautions?.length) L.push('## Approvers acknowledge these by approving', '', ...p.cautions.map((c) => `- ${c.text}`), '');
   if (p.blockers?.length) L.push('## ⛔ Blockers', '', ...p.blockers.map((w) => `- ${w}`), '');
+  if (p.kept?.length) L.push('## Kept as the target has it', '', ...p.kept.map((w) => `- ${w}`), '');
   if (p.warnings.length) L.push('## ⚠️ Warnings', '', ...p.warnings.map((w) => `- ${w}`), '');
   const high = (p.analysis?.findings ?? []).filter((f) => f.level === 'high');
   if (high.length) L.push('## Review before approving', '', ...high.map((f) => `- \`${f.key}\`: ${f.message}`), '');
