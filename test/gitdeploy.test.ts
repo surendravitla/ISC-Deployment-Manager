@@ -432,6 +432,17 @@ test('files kept in Git go with their objects: connector files, finished connect
     assert.ok(JSON.stringify(logo.body).includes('own'), 'its own logo, not the default one');
     assert.equal(logo.body.productName, 'Acme Access');
     assert.ok(existsSync('runs/F1/files'));
+    // Another colour of a branding that is there: its logo didn't change, so it isn't sent again.
+    const brand = JSON.parse(readFileSync('../config/branding-config/Acme.json', 'utf8'));
+    brand.object.actionButtonColor = '1F5FD0';
+    writeFileSync('../config/branding-config/Acme.json', JSON.stringify(brand));
+    process.chdir('..');
+    writeFileSync('changed.txt', 'config/branding-config/Acme.json');
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1236', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F3', '--ticket', 'F3', '--author', 'test-author'), 0);
+    const f3 = JSON.parse(readFileSync('runs/F3/plan.json', 'utf8'));
+    assert.deepEqual([f3.adds, Object.keys(f3.modifies)], [[], ['BRANDING_CONFIG::Acme']]);
+    process.chdir('other');
     // A file changed after the approval is refused.
     process.chdir('..');
     writeFileSync('changed.txt', 'config/connector-files/Acme Ledger/driver.jar');

@@ -257,6 +257,8 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const commit = need(a, 'commit');
         const git = { repository: str(a, 'repository') || 'local folder', ref: str(a, 'ref') || commit, commit, folder: need(a, 'folder') };
         const chosen = keys.length ? select(doc, withFilesOf(doc, keys)) : doc;
+        // A logo that didn't change goes along only for a branding the target doesn't have yet: no tenant says which logo it has.
+        if (str(a, 'changed')) chosen.objects = chosen.objects.map((o) => (o.self?.type === 'BRANDING_LOGO' && !keys.includes(keyOf(o)) ? { ...o, object: { ...o.object, unchanged: true } } : o));
         if (a['replace-secrets'] && !policy.extras.features.secret_replace) throw new IscError(featureOffText('secret_replace'));
         write(need(a, 'out'), { ...chosen, git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}) });
         log(`${chosen.objects.length} object${chosen.objects.length === 1 ? '' : 's'} from ${git.commit.slice(0, 12)} -> ${need(a, 'out')}`);

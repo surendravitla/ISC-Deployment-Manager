@@ -261,6 +261,10 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const typeOf = (k: string) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0]);
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`);
+  // A logo that didn't change in Git stays as the target has it, once its branding is there.
+  const brands = new Set(targetExport.objects.map(keyOf).filter((k) => k.startsWith('BRANDING_CONFIG::')).map((k) => k.toLowerCase()));
+  bundle = { ...bundle, objects: bundle.objects.filter((x) => !(x.object?.unchanged && brands.has(`branding_config::${String((x.object as any).source).toLowerCase()}`))) };
+  run.save('bundle.json', bundle);
   run.save('target-before.json', targetExport);
   const matchOn = { alias: !!o.policy && featureOn(o.policy.extras, 'owner_alias'), value: !!o.policy && featureOn(o.policy.extras, 'entitlement_values') };
   let matched: Matched | null = null;
