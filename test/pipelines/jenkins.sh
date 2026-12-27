@@ -40,9 +40,12 @@ chmod -R a+rX "$W"
 NODE=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
 docker build --quiet -t iscdm-jenkins-test - <<'D'
 FROM jenkins/jenkins:lts-jdk21
+USER root
+RUN git config --system --add safe.directory '*'
+USER jenkins
 RUN jenkins-plugin-cli --plugins workflow-aggregator git credentials-binding plain-credentials copyartifact pipeline-rest-api
 D
 docker run -d --name iscdm-jenkins --network host -v "$W:/work" -v "$W/init:/var/jenkins_home/init.groovy.d" -v "$NODE:/opt/node:ro" \
-  -e PATH=/opt/node/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e "GIT_CONFIG_VALUE_0=*" \
+  -e PATH=/opt/node/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   -e JAVA_OPTS="-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true" iscdm-jenkins-test >/dev/null
 node test/pipelines/jenkins.js
