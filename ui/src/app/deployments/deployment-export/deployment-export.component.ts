@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
+import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
 import { splitKey, saveBase64 } from '../deployments.utils';
 import { GitPreview, GitResult, ScanResult } from '../deployments.models';
@@ -11,7 +12,7 @@ import { DeploymentsApiService } from '../deployments-api.service';
 /** Saves a tenant's configuration as files, with values per tenant as placeholders, and optionally pushes them. */
 @Component({
   selector: 'app-deployment-export',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
   templateUrl: './deployment-export.component.html',
   styleUrl: './deployment-export.component.scss',
 })

@@ -50,6 +50,16 @@ export function driftHistory(dataDir: string, stage: string): DriftReport[] {
   return readJson<DriftReport[]>(join(dirOf(dataDir, stage), 'history.json'), []);
 }
 
+/** Adds the attribute sources of these sources to the starting point, as they are in the tenant now. */
+function takeSources(was: SpItem, now: SpItem | undefined, sources: Set<string>): void {
+  const nameOf = (s: any) => String(s?.applicationRef?.name ?? '');
+  for (const d of (was.object?.objectAttributeDetails ?? []) as any[]) {
+    const there = ((now?.object?.objectAttributeDetails ?? []) as any[]).find((x) => x.name === d.name)?.attributeSources ?? [];
+    const had = new Set((d.attributeSources ?? []).map(nameOf));
+    d.attributeSources = [...(d.attributeSources ?? []), ...there.filter((s: any) => sources.has(nameOf(s)) && !had.has(nameOf(s)))];
+  }
+}
+
 /** Settings SailPoint keeps apart from the source they belong to. */
 const SOURCE_PARTS = new Set(['SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'SOURCE_ATTR_SYNC', 'SOURCE_SCHEDULE']);
 
@@ -105,6 +115,9 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
         const source = `SOURCE::${x.object?.source?.name}`;
         if (SOURCE_PARTS.has(typeOf(x)) && adopt.has(source) && !had.has(source)) adopt.add(keyOf(x));
       }
+      // SailPoint also adds the profile's source to the identity attributes it can be read from.
+      const fed = new Set(current.objects.filter((x) => typeOf(x) === 'IDENTITY_PROFILE' && adopt.has(keyOf(x))).map((x) => String(x.object?.authoritativeSource?.name ?? '')));
+      if (fed.size) for (const x of base.doc.objects.filter((y) => typeOf(y) === 'IDENTITY_OBJECT_CONFIG')) takeSources(x, current.objects.find((y) => keyOf(y) === keyOf(x)), fed);
       base.doc.objects = [
         ...base.doc.objects.filter((o) => !adopt.has(keyOf(o))),
         ...current.objects.filter((o) => adopt.has(keyOf(o))),

@@ -268,7 +268,7 @@ export function planSource(i: SourcePlanInput): SourcePlan {
     const before = i.uploadedBefore?.[a.name];
     const changed = !inTarget || (!!before && before !== a.sha256);
     const upload = changed || !!a.reupload;
-    p.files.push({ ...a, inTarget, upload, note: upload ? (inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : 'Already in the target with the same checksum: not uploaded.' });
+    p.files.push({ ...a, inTarget, upload, note: upload ? (inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : before ? 'Already in the target with the same checksum: not uploaded.' : 'The source in the target already has a file of this name. It was not sent by this app, so the app can\'t tell whether it is the same one, and leaves it.' });
   }
   for (const f of listed) if (!(i.attachments ?? []).some((a) => a.name === f) && !history.includes(f)) p.problems.push(`${key}: the source needs the connector file ${f}, which isn't in the target. Attach it when planning.`);
   return p;
@@ -330,6 +330,27 @@ const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== 
  * SailPoint refuses some new sources in one piece without saying which field it minds. They are made the way its own
  * page does it: the source first, then its settings. When a setting is refused, it is named and the source is removed.
  */
+/** Sources without a name and owner: what SailPoint can leave behind when it refuses a new source half-way. */
+async function unnamed(target: IscClient): Promise<{ id: string; connector: string }[]> {
+  const list = await listNamed<any>(target, 'List sources', 'sources');
+  return list.filter((s) => !s.name && !s.owner).map((s) => ({ id: String(s.id), connector: String(s.connector ?? s.connectorScriptName ?? '') }));
+}
+
+/**
+ * SailPoint can answer a new source with a refusal and keep an empty one without a name. Only one that wasn't there before
+ * this call, of the same connector, is this deployment's own: it is removed, or named so that someone can.
+ */
+async function removeLeftover(target: IscClient, name: string, connector: string, before: Set<string> | null, say?: (s: string) => void): Promise<string> {
+  if (!before) return '';
+  const mine = (await unnamed(target).catch(() => [])).filter((s) => !before.has(s.id) && s.connector === connector);
+  const left: string[] = [];
+  for (const s of mine) {
+    await callNamed(target, `Remove what SailPoint left of the refused source ${name}`, 'DELETE', 'source', { id: s.id })
+      .then(() => say?.(`SailPoint kept an empty source without a name after refusing ${name}: removed`)).catch(() => left.push(s.id));
+  }
+  return left.length ? ` SailPoint kept an empty source without a name (${left.join(', ')}) and would not delete it: remove it there under Sources.` : '';
+}
+
 async function createInSteps(target: IscClient, sandboxFull: any, body: any, secrets: PatchOp[], plan: SourcePlan, o: SourceWriteOptions,
   names: Set<string>, asCsv: object, first: IscError): Promise<string> {
   o.say?.(`SailPoint refused ${plan.name} in one piece: creating it first, then adding its settings`);
@@ -380,11 +401,19 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     for (const op of sup.ops) setAt(body, op.path.split('/').slice(1).map((x) => (/^\d+$/.test(x) ? Number(x) : x)), op.value);
     o.say?.(`Creating source ${plan.name}`);
     const asCsv = o.planned?.provisionAsCsv === true ? { params: { provisionAsCsv: true } } : {};
-    const whole = await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...asCsv }).then((r) => r.data, (e) => {
+    const before = await unnamed(target).then((l) => new Set(l.map((s) => s.id)), () => null);
+    const tidy = async (e: unknown): Promise<string> => (e instanceof IscError && (e.status ?? 0) >= 400 ? removeLeftover(target, plan.name, String(body.connector ?? ''), before, o.say) : '');
+    const whole = await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...asCsv }).then((r) => r.data, async (e) => {
+      const left = await tidy(e);
+      if (e instanceof IscError) e.message += left;
       if (!(e instanceof IscError) || e.status !== 400) throw e;
       return e;
     });
-    res.id = whole instanceof IscError ? await createInSteps(target, sandboxFull, body, sup.ops, plan, o, names, asCsv, whole) : String(whole.id);
+    res.id = whole instanceof IscError ? await createInSteps(target, sandboxFull, body, sup.ops, plan, o, names, asCsv, whole).catch(async (e) => {
+      const left = await tidy(e);
+      if (e instanceof IscError) e.message += left;
+      throw e;
+    }) : String(whole.id);
     res.action = 'create';
     for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
     const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });

@@ -10,8 +10,13 @@ const TYPE_LABELS: Record<string, string> = {
   ACCESS_REQUEST_CONFIG: 'Access request settings', PASSWORD_INSTRUCTION: 'Password instructions',
   SERVICE_DESK_INTEGRATION: 'Service desk integration', CONNECTOR_FILE: 'Connector file', CUSTOM_CONNECTOR: 'Custom connector', BRANDING_LOGO: 'Branding logo',
   SOURCE_SCHEDULE: 'Source schedule', SOURCE_ATTR_SYNC: 'Attribute sync', SOURCE_NCD: 'Native change detection',
-  MACHINE_CLASSIFICATION: 'Machine classification', DELETE: 'Delete',
+  MACHINE_CLASSIFICATION: 'Machine classification', DELETE: 'Delete', LAUNCHER: 'Launcher',
 };
+
+/** "Transform Email Lower is used" for "TRANSFORM::Email Lower is used". Words that aren't an object type stay as they are. */
+export function plainKeys(text: string | null | undefined): string {
+  return (text ?? '').replace(/\b(DELETE::)?([A-Z][A-Z_]{2,})::/g, (all, del, type) => (TYPE_LABELS[type] ? `${del ? 'Delete of ' : ''}${TYPE_LABELS[type]} ` : all));
+}
 
 export function typeLabel(type: string): string {
   return TYPE_LABELS[type] ?? type;
@@ -106,7 +111,7 @@ export const typeWords = (keys: string[]): string => typeCounts(keys).map((t) =>
 export const EVENT_LABELS: Record<string, string> = {
   planned: 'Planned', approve: 'Approved', reject: 'Rejected', uploaded: 'Uploaded to Config Hub',
   'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'rolled-back': 'Rolled back', 'cleanup-retried': 'Deletes tried again',
-  'apply-blocked': 'Deploy blocked by policy', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
+  'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
   'deploy-waiting': 'Deploy waiting for ISC rate limit', 'rollback-waiting': 'Rollback waiting for ISC rate limit',
   'deploy-paused': 'Deploy paused part-way', 'withdrawn': 'Withdrawn', 're-planned': 'Fixed and planned again', 'owners-chosen': 'Owner chosen in the target', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
   'still-running': 'Still running at SailPoint', 'held-back': 'Held back (refused by the target)',

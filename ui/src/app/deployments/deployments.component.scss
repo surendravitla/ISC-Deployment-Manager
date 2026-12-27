@@ -1,7 +1,7 @@
 .find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; color: var(--quiet); }
 .find { flex: 1 1 420px; justify-content: flex-end; } .find label { flex: 0 1 300px; }
 @media (max-width: 640px) { .find { flex-basis: 100%; justify-content: flex-start; } .find label { flex: 1 1 100%; } }
-.key { display: inline-flex; align-items: center; gap: 6px; } .key::before { content: ''; width: 10px; height: 10px; border-radius: 2px; background: var(--ok); } .key.chg::before { background: var(--warn); }
+.key { display: inline-flex; align-items: center; gap: 6px; } .key::before { content: ''; width: 10px; height: 10px; border-radius: 2px; background: var(--ok); } .key.chg::before { background: var(--warn); } .key.del::before { background: var(--bad); }
 .open { display: inline-block; font-weight: 600; white-space: nowrap; padding: 12px 0; margin: -8px 0; min-width: 44px; } .t { font-weight: 600; }
 .go { display: inline-block; padding: 12px 0; margin-bottom: -8px; min-width: 44px; }
 .objects { display: inline-flex; align-items: center; justify-content: flex-end; gap: 12px; } .objects strong { min-width: 32px; }

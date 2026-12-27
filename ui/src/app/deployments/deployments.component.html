@@ -53,7 +53,7 @@
   @if (loading()) {
     <div class="loading" role="status"><span class="spin"></span> Loading deployments</div>
   } @else if (error()) {
-    <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div>
+    <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div>
   } @else {
     @if (caps()?.settingsLock?.on && !caps()?.settingsLock?.matches) {
       <div class="callout bad" role="alert"><app-icon name="lock" [size]="20" /><div>
@@ -68,7 +68,7 @@
     <section class="panel" aria-labelledby="recent">
       <div class="panel-head">
         <h2 id="recent">Recent deployments</h2>
-        <div class="find"><span class="key new">New</span><span class="key chg">Changed</span>
+        <div class="find"><span class="key new">New</span><span class="key chg">Changed</span>@if (anyDeletes()) { <span class="key del">Deleted</span> }
           <label><span class="sr">Search deployments</span><input type="search" placeholder="Ticket, change, author or status" [ngModel]="query()" (ngModelChange)="query.set($event)"></label></div>
       </div>
       @if (filtered().length === 0) {
@@ -87,7 +87,7 @@
                   <th scope="row"><a class="mono open" routerLink="/deployment" [queryParams]="{ id: r.id }">{{ r.ticket || r.id }}</a>@if (r.ticket && r.id !== r.ticket) { <span class="sub">Run {{ r.id }}</span> }</th>
                   <td><strong class="t">{{ r.title || 'No title' }}</strong><span class="sub">{{ about(r) }}</span></td>
                   <td><span class="tenant" [class]="'tenant ' + kindOf(r)"><span><span class="mono">{{ r.target }}</span>@if (r.stage && r.stage !== 'target') { <span class="sub">{{ r.stage }}</span> }</span></span></td>
-                  <td class="num"><span class="objects" [title]="r.adds + ' new, ' + r.modifies + ' changed'"><span class="meter" aria-hidden="true"><i [style.flex]="r.adds"></i><i [style.flex]="r.modifies"></i></span><strong>{{ r.adds + r.modifies }}</strong><span class="sr">objects, {{ r.adds }} new and {{ r.modifies }} changed</span></span></td>
+                  <td class="num"><span class="objects" [title]="counts(r)"><span class="meter" aria-hidden="true"><i [style.flex]="r.adds"></i><i [style.flex]="r.modifies"></i>@if (r.deletes) { <i class="gone" [style.flex]="r.deletes"></i> }</span><strong>{{ r.adds + r.modifies + (r.deletes ?? 0) }}</strong><span class="sr">objects: {{ counts(r) }}</span></span></td>
                   <td><span class="badge" [class]="'badge ' + (r.status === 'Rolled back' ? '' : r.tone)">{{ r.status }}</span>@if (r.held) {&ngsp;<span class="badge warn">Held</span> }</td>
                   <td class="quiet">{{ when(r.updated) }}</td>
                 </tr>
@@ -117,7 +117,7 @@
           <section class="panel" aria-labelledby="drift">
             <div class="panel-head"><h2 id="drift">Changes made outside the app</h2></div>
             <p class="panel-note">Compares each tenant with how the app last knew it. Deployments' own changes are never counted.{{ drift()[0].everyHours ? ' Checked every ' + drift()[0].everyHours + ' hours.' : '' }}</p>
-            @if (driftError()) { <p class="panel-note bad-text" role="alert">{{ driftError() }}</p> }
+            @if (driftError()) { <p class="panel-note bad-text" role="alert">{{ driftError() | plain }}</p> }
             <div class="scroll" tabindex="0" role="region" aria-label="Changes made outside the app">
               <table class="table w600">
                 <thead><tr><th scope="col">Tenant</th><th scope="col">Last checked</th><th scope="col">Changed outside the app</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>

@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
+import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
 import { Checks, DependencyResult, Estimate, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -13,7 +14,7 @@ type Filter = 'changes' | 'new' | 'changed' | 'all';
 /** New deployment: compare sandbox with the target, choose objects, enter the ticket, plan. */
 @Component({
   selector: 'app-deployment-new',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
   templateUrl: './deployment-new.component.html',
   styleUrl: './deployment-new.component.scss',
 })

@@ -9,6 +9,7 @@ export interface DeploymentSummary {
   author: string;
   target: string;
   adds: number;
+  deletes?: number;
   modifies: number;
   warnings: number;
   status: string;

@@ -86,6 +86,22 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   connector files this app sent are no longer listed as changes, and no longer stop a deploy.
 - **Many people behind one address,** as in an office, no longer share one allowance of requests to the app: people who are signed in are counted one by
   one.
+- **What the app says is what is so.** Every status and result was checked against what is really in the tenant, and these were wrong or unclear:
+  - Rolling back a connector rule SailPoint still holds said it couldn't delete it, once per rule. The rule never was live: the page says that in one
+    line, with what to do, and Check again clears it once the request is rejected.
+  - Rolling back a changed connector rule said it was put back while SailPoint still held the change, or held the earlier version for an approval of its
+    own. The page now says which version is live and what is open.
+  - A rollback said "Everything put back" though a replaced secret, logo, connector file or connector version can't be put back. Each is named now, with
+    what to do.
+  - Objects a deployment added, left there because the rollback wasn't asked to delete them, were shown as if a delete had failed.
+  - A planned delete was counted as something new on Deployments, in the report and in messages.
+  - With the full configuration check on, a rule that waits for SailPoint's approval failed the verification, and could roll the deployment back.
+  - A waiting rollback said that nothing was changed. A held-back object said that everything else was deployed, also when it wasn't yet.
+  - A connector file of the same name was called the same file, though the app hadn't sent it and can't know.
+- **Messages name objects in words,** such as Transform Email Lower instead of TRANSFORM::Email Lower: on the pages, by email and in chat. Files, the change
+  report and the command line keep the exact form. The message about outside changes says that SailPoint can have made them too.
+- **Fixed: a source SailPoint refused left an empty one behind.** SailPoint can answer a new source with an error and keep a source without a name or
+  owner. The app now removes it right away, only if it wasn't there before its own call, or says its id if SailPoint won't delete it.
 - Times in waiting messages name their time zone.
 - **SailPoint's limits, all twelve in view.** Settings, SailPoint platform lists every call SailPoint limits per tenant, as published
   on December 15, 2026, with what is used of it now. A plan that needs more than fits says how long it will wait. Imports with

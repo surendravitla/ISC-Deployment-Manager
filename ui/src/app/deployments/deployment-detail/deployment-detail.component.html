@@ -41,7 +41,7 @@
   <main class="wrap page"><div class="loading" role="status"><span class="spin"></span> Loading this deployment</div></main>
 } @else if (!data()) {
   <div class="band"><div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><a routerLink="/deployments">Deployments</a></nav><h1>Deployment</h1></div></div>
-  <main class="wrap page"><div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p>
+  <main class="wrap page"><div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p>
     <div class="actions"><button class="btn" type="button" (click)="load()">Try again</button><a class="btn" routerLink="/deployments">All deployments</a></div></div></div></main>
 } @else if (data(); as d) {
   <div class="band"><div class="wrap">
@@ -54,7 +54,7 @@
           @if (d.plan.git; as g) { <br><span class="break">{{ g.repository.replace('https://', '') }}, {{ g.ref === g.commit ? '' : g.ref + ', ' }}commit <span class="mono">{{ g.commit.slice(0, 12) }}</span></span> }</p>
         <div class="actions pills"><span class="badge" [class]="'badge ' + (deploying() ? 'info' : d.status === 'Rolled back' ? '' : d.tone)">{{ deploying() ? 'Deploying' : d.status }}</span>
           @if (d.actions.cannotDeployReason?.startsWith('Read-only mode')) { <span class="badge bad" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }
-          @if (d.plan.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="rk.reasons.join('; ')">Risk {{ rk.level }}</span> }</div>
+          @if (d.plan.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="rk.reasons.join('; ') | plain">Risk {{ rk.level }}</span> }</div>
       </div>
       <div class="actions">
         <button class="btn" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
@@ -69,23 +69,23 @@
   </div></div>
 
   <main class="wrap page">
-    @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
-    @if (actionError()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ actionError() }}</p></div></div> }
+    @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
+    @if (actionError()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ actionError() | plain }}</p></div></div> }
     @if (running()) {
       @if (progress()?.job?.slow; as slow) {
         <div class="callout warn" role="status"><app-icon name="clock" [size]="20" /><div><strong>{{ slow.tenant }} asked the app to slow down</strong>
           <p>It carries on by itself in {{ slowFor() }} seconds, from the same place. Nothing is lost and nothing is written twice.</p></div></div>
       } @else if (!deploying()) {
-        <div class="callout" role="status"><span class="spin"></span><div><p>{{ jobStep() || progress()?.job?.step || 'Working' }}...</p></div></div>
+        <div class="callout" role="status"><span class="spin"></span><div><p>{{ (jobStep() || progress()?.job?.step || 'Working') | plain }}...</p></div></div>
       }
     }
     @if (!running() && d.waiting; as w) {
       <div class="callout warn" role="status"><app-icon name="clock" [size]="20" /><div>
-        <p><strong>{{ w.step === 'deploy' ? 'Deploy' : w.step === 'plan' ? 'Plan' : 'Rollback' }} waiting.</strong> {{ localTimes(w.message, w.until) }} Nothing was changed{{ w.resumes ? '; it starts again by itself then, while the app is open.' : '; start it again from then.' }}</p></div></div>
+        <p><strong>{{ w.step === 'deploy' ? 'Deploy' : w.step === 'plan' ? 'Plan' : 'Rollback' }} waiting.</strong> {{ localTimes(w.message, w.until) | plain }} {{ w.step === 'rollback' ? 'The rollback is not finished' : 'Nothing was changed' }}{{ w.resumes ? '; it starts again by itself then, while the app is open.' : '; start it again from then.' }}</p></div></div>
     }
     @if (!running() && d.plan.replanning; as r) {
       <div class="callout" [class.bad]="!!r.failed" role="status"><app-icon [name]="r.failed ? 'error' : 'refresh'" [size]="20" /><div>
-        @if (r.failed) { <p><strong>Planning again failed.</strong> {{ r.failed }} The plan below is the earlier one; choose "Plan again" to try once more.</p> }
+        @if (r.failed) { <p><strong>Planning again failed.</strong> {{ r.failed | plain }} The plan below is the earlier one; choose "Plan again" to try once more.</p> }
         @else { <p><strong>Being planned again</strong> by {{ r.by }}. The plan below is the earlier one, shown until the new plan replaces it; it can't be approved or deployed.</p> }</div></div>
     }
     @if (!running() && d.actions.overlaps?.length && !d.rolledBackAt) {
@@ -110,22 +110,22 @@
     }
     @if (d.actions.heldBack?.length) {
       <div class="callout warn" role="status"><app-icon name="pause" [size]="20" /><div>
-        <p><strong>{{ d.actions.heldBack!.length }} held back.</strong> {{ d.target }} refused {{ d.actions.heldBack!.length === 1 ? 'this object' : 'these objects' }}, so everything else was deployed and {{ d.actions.heldBack!.length === 1 ? 'it was left as it was' : 'they were left as they were' }}:</p>
-        <ul>@for (h of d.actions.heldBack!; track h.key) { <li><strong>{{ splitKey(h.key).name }}</strong> ({{ splitKey(h.key).type | lowercase }}): {{ h.reason }}@if (h.triedAgainAt) { <em> Tried again {{ when(h.triedAgainAt) }}: refused again.</em> }</li> }</ul>
+        <p><strong>{{ d.actions.heldBack!.length }} held back.</strong> {{ d.target }} refused {{ d.actions.heldBack!.length === 1 ? 'this object' : 'these objects' }}, and {{ d.actions.heldBack!.length === 1 ? 'it was left as it was' : 'they were left as they were' }}. The deployment went on without {{ d.actions.heldBack!.length === 1 ? 'it' : 'them' }}:</p>
+        <ul>@for (h of d.actions.heldBack!; track h.key) { <li><strong>{{ splitKey(h.key).name }}</strong> ({{ splitKey(h.key).type | lowercase }}): {{ h.reason | plain }}@if (h.triedAgainAt) { <em> Tried again {{ when(h.triedAgainAt) }}: refused again.</em> }</li> }</ul>
         <p>When SailPoint allows it again (for example after a Support request), or if the refusal was passing, deploy {{ d.actions.heldBack!.length === 1 ? 'it' : 'them' }} under the same approval. The app first checks that {{ d.actions.heldBack!.length === 1 ? "it hasn't" : "they haven't" }} changed in the sandbox and that {{ d.target }} hasn't changed since the plan. If an object itself is at fault, fix it in the sandbox and plan it again in a new deployment.</p>
         @if (d.actions.canDeployHeldBack) { <div class="actions"><button class="btn" [class.btn-primary]="primary() === 'held'" type="button" (click)="deployHeldBack()" [disabled]="running()">Deploy held-back objects</button></div> }
-        @else if (d.actions.cannotDeployHeldBackReason) { <p>{{ d.actions.cannotDeployHeldBackReason }}</p> }</div></div>
+        @else if (d.actions.cannotDeployHeldBackReason) { <p>{{ d.actions.cannotDeployHeldBackReason | plain }}</p> }</div></div>
     }
     @if (d.actions.withdrawn; as wd) {
       <div class="callout" role="status"><app-icon name="block" [size]="20" /><div>
-        <p><strong>Withdrawn</strong> by {{ wd.by }}, {{ localDateTime(wd.at) }}.@if (wd.reason) { "{{ wd.reason }}" } It can't be approved or deployed. It stays here as a record.</p></div></div>
+        <p><strong>Withdrawn</strong> by {{ wd.by }}, {{ localDateTime(wd.at) }}.@if (wd.reason) { "{{ wd.reason | plain }}" } It can't be approved or deployed. It stays here as a record.</p></div></div>
     } @else if (!d.deploy && d.approval.planBlockers.length) {
       <div class="callout bad" role="alert"><app-icon name="edit" [size]="20" /><div>
         <p><strong>This plan needs fixing</strong> before it can be approved, so it hasn't been sent to approvers. The problems are listed under Pre-deploy checks.</p>
         @if (d.actions.canChange) {
           <div class="actions"><button class="btn" [class.btn-primary]="primary() === 'replan'" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button>
             <button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button></div>
-        } @else if (d.actions.cannotChangeReason) { <p>{{ d.actions.cannotChangeReason }}</p> }
+        } @else if (d.actions.cannotChangeReason) { <p>{{ d.actions.cannotChangeReason | plain }}</p> }
         @if (d.approval.blockerSummary; as bs) {
           @if (bs.blocked.length > 1) {
             <p><strong>{{ bs.ready.length }} of {{ bs.ready.length + bs.blocked.length }} objects are ready now; {{ bs.blocked.length }} wait for something.</strong> A first deployment to a tenant usually goes in waves.</p>
@@ -149,10 +149,10 @@
       <div class="callout bad" role="alert"><app-icon name="pause" [size]="20" /><div>
         <p><strong>Deploy paused part-way</strong> because {{ pauseWhy(pz.reason) }}.
           {{ pz.written.length }} object{{ pz.written.length === 1 ? ' was' : 's were' }} written before it stopped.@if (pz.importing) { An import of {{ pz.importing }} {{ plural('object', pz.importing) }} was under way, so some of them may already be in {{ d.target }}; resuming takes those as this deployment's own. }</p>
-        @if (pz.written.length) { <details><summary>Show what was written</summary><p>{{ pz.written.join(', ') }}</p></details> }
+        @if (pz.written.length) { <details><summary>Show what was written</summary><p>{{ pz.written | plain }}</p></details> }
         <p>@if (pz.until) { It can resume from {{ localDateTime(pz.until) }}. } Resume it by {{ localDateTime(pz.resumeBy) }}, inside the change window if there is one; after that it has to be rolled back and planned again. Resuming first checks that nothing in {{ d.target }} changed since the plan, and carries on after the last object written.</p>
         <div class="actions">
-          @if (d.actions.canDeploy) { <button class="btn" [class.btn-primary]="primary() === 'resume'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />Resume</button> } @else { <span>{{ d.actions.cannotDeployReason }}</span> }
+          @if (d.actions.canDeploy) { <button class="btn" [class.btn-primary]="primary() === 'resume'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />Resume</button> } @else { <span>{{ d.actions.cannotDeployReason | plain }}</span> }
           @if (d.actions.canRollback) { <button class="btn btn-bad" type="button" (click)="rollBackPaused()" [disabled]="running()">Roll back now</button> }
         </div></div></div>
     }
@@ -175,13 +175,13 @@
                     <span class="badge" [class.ok]="s.done >= s.total" [class.info]="s.done < s.total && (s.done > 0 || i === 0 || p.steps[i - 1].done >= p.steps[i - 1].total)">{{ s.done >= s.total ? 'Written' : s.done > 0 || i === 0 || p.steps[i - 1].done >= p.steps[i - 1].total ? 'Writing' : 'Waiting' }}</span></li>
                 }
               </ul>
-              <p class="panel-foot quiet small" role="status">{{ p.job?.step }}...</p>
+              <p class="panel-foot quiet small" role="status">{{ p.job?.step | plain }}...</p>
             </section>
           }
           @if (running() && progress()?.job?.log?.length) {
             <section class="panel" aria-labelledby="log">
               <div class="panel-head"><h2 id="log">Live log</h2></div>
-              <div class="panel-body"><ol class="log" tabindex="0" aria-label="Live log">@for (l of progress()!.job!.log; track $index) { <li [class.warn]="l.text.includes('slow down')">{{ clock(l.at) }} {{ l.text }}</li> }</ol></div>
+              <div class="panel-body"><ol class="log" tabindex="0" aria-label="Live log">@for (l of progress()!.job!.log; track $index) { <li [class.warn]="l.text.includes('slow down')">{{ clock(l.at) }} {{ l.text | plain }}</li> }</ol></div>
             </section>
           }
 
@@ -195,20 +195,31 @@
 
           @if (rollbackInfo(); as r) {
             <section class="panel" aria-labelledby="rolled">
-              <div class="panel-head"><h2 id="rolled">Rolled back</h2><span class="badge" [class.warn]="r.manualCleanup.length" [class.ok]="!r.manualCleanup.length">{{ r.manualCleanup.length ? 'Some objects are still there' : 'Everything put back' }}</span></div>
-              <p class="panel-note">Reason: {{ r.reason }}. @if (r.restored.length) { {{ r.restored.length }} {{ r.restored.length === 1 ? 'object was put back as it was' : 'objects were put back as they were' }} when this was planned. } @else { Nothing to restore: this deployment only added objects. }</p>
+              <div class="panel-head"><h2 id="rolled">Rolled back</h2><span class="badge" [class.warn]="r.manualCleanup.length || r.notPutBack?.length || r.requestsWaiting?.length || r.restoreWaiting?.length" [class.ok]="!r.manualCleanup.length && !r.notPutBack?.length && !r.requestsWaiting?.length && !r.restoreWaiting?.length">{{ r.restoreWaiting?.length ? 'Not put back yet' : r.notPutBack?.length ? 'Not everything could be put back' : r.manualCleanup.length ? 'Some added objects are still there' : r.requestsWaiting?.length ? 'Requests still open in SailPoint' : 'Everything put back' }}</span></div>
+              <p class="panel-note">Reason: {{ r.reason }}. @if (r.restored.length) { {{ r.restored.length }} {{ r.restored.length === 1 ? 'object was put back as it was' : 'objects were put back as they were' }} when this was planned. } @else if (!r.restoreWaiting?.length) { Nothing had to be put back{{ (d.plan.modifies | keyvalue).length ? '' : ': this deployment changed no object that was there' }}. }</p>
               <ul class="lines">
-                @if (r.deleted?.length) { <li><span class="mark ok"><app-icon name="trash" [size]="14" /></span><div><strong>Deleted again</strong> (added by this deployment): {{ r.deleted!.join(', ') }}</div></li> }
-                @for (f of r.deleteFailed ?? []; track f.key) { <li><span class="mark bad"><app-icon name="error" [size]="14" /></span><div><strong>Couldn't delete {{ f.key }}</strong>: {{ f.reason }}</div></li> }
-                @if (r.manualCleanup.length) { <li><span class="mark warn"><app-icon name="trash" [size]="14" /></span><div><strong>Still in the target</strong>: {{ r.manualCleanup.join(', ') }}. Delete them by hand, or try the deletes again here (for example once whatever used them is gone).</div></li> }
+                @if (r.deleted?.length) { <li><span class="mark ok"><app-icon name="trash" [size]="14" /></span><div><strong>No longer in {{ d.target }}</strong> (added by this deployment): {{ r.deleted! | plain }}</div></li> }
+                @for (f of r.deleteFailed ?? []; track f.key) { <li><span class="mark bad"><app-icon name="error" [size]="14" /></span><div><strong>Couldn't delete {{ objectName(f.key) }}</strong>: {{ f.reason | plain }}</div></li> }
+                @for (f of r.notPutBack ?? []; track f.key) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Not put back: {{ objectName(f.key) }}</strong>. {{ f.reason | plain }}</div></li> }
+                @if (r.requestsWaiting; as q) { @if (q.length) {
+                  <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ q.length === 1 ? 'A connector rule of this deployment never was live' : q.length + ' connector rules of this deployment never were live' }}, so there was nothing to take out.</strong> SailPoint still holds the {{ q.length === 1 ? 'request for it. Reject it there (Approvals, Connector Rules), or it goes' : 'requests for them. Reject them there (Approvals, Connector Rules), or they go' }} live once approved.
+                    <details><summary>Show the {{ q.length === 1 ? 'rule' : q.length + ' rules' }}</summary><ul>@for (k of q; track k) { <li>{{ objectName(k) }}</li> }</ul></details></div></li>
+                } }
+                @if (r.restoreWaiting; as q) { @if (q.length) {
+                  <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>Not put back yet: {{ names(q) }}.</strong> SailPoint holds the earlier version for approval (Approvals, Connector Rules). Until an admin approves it there, the deployed version stays live.</div></li>
+                } }
+                @if (r.requestsWaiting?.length || r.restoreWaiting?.length) {
+                  <li><span class="mark"><app-icon name="refresh" [size]="14" /></span><div>Done in SailPoint? <div class="actions"><button class="btn" type="button" (click)="checkRules()" [disabled]="running() || rulesBusy()">{{ rulesBusy() ? 'Checking...' : 'Check again' }}</button></div></div></li>
+                }
+                @if (r.manualCleanup.length) { <li><span class="mark warn"><app-icon name="trash" [size]="14" /></span><div><strong>Still in {{ d.target }}</strong> (added by this deployment): {{ r.manualCleanup | plain }}. {{ r.deleteFailed?.length ? 'Try the deletes again here, for example once whatever used them is gone, or delete them by hand.' : 'The rollback was not asked to delete them. Delete them here or by hand, or leave them.' }}</div></li> }
               </ul>
               @if (leftToDelete().length) {
                 <div class="panel-body">
                   @if (!cleanupOpen()) {
-                    <div class="actions"><button class="btn btn-bad" type="button" (click)="cleanupOpen.set(true)" [disabled]="running() || !canRetryCleanup()">Try the deletes again</button></div>
-                    @if (!canRetryCleanup() && cannotRetryCleanupReason()) { <p class="quiet">{{ cannotRetryCleanupReason() }}</p> }
+                    <div class="actions"><button class="btn btn-bad" type="button" (click)="cleanupOpen.set(true)" [disabled]="running() || !canRetryCleanup()">{{ rollbackInfo()?.deleteFailed?.length ? 'Try the deletes again' : 'Delete what it added' }}</button></div>
+                    @if (!canRetryCleanup() && cannotRetryCleanupReason()) { <p class="quiet">{{ cannotRetryCleanupReason() | plain }}</p> }
                   } @else {
-                    <p>Deletes {{ leftToDelete().join(', ') }} in the target. Only objects this deployment added. This can't be undone.</p>
+                    <p>Deletes {{ leftToDelete() | plain }} in the target. Only objects this deployment added. This can't be undone.</p>
                     <div class="actions"><button class="btn btn-danger" type="button" (click)="retryCleanup()" [disabled]="running()">Delete now</button><button class="btn" type="button" (click)="cleanupOpen.set(false)">Cancel</button></div>
                   }
                 </div>
@@ -221,14 +232,15 @@
               <div class="panel-head"><h2 id="verified">Verification after deploy</h2><span class="badge" [class.ok]="v.passed" [class.bad]="!v.passed">{{ v.passed ? 'Passed' : 'Failed' }}</span></div>
               <ul class="lines">
                 <li><span class="mark" [class.ok]="v.passed" [class.bad]="!v.passed"><app-icon [name]="v.passed ? 'check' : 'x'" [size]="14" /></span><div>{{ expectedCount() }} {{ expectedCount() === 1 ? 'identity' : 'identities' }} changed as planned, {{ unexpected().length }} changed unexpectedly, {{ v.newlyFailingSources.length }} {{ plural('source', v.newlyFailingSources.length) }} failing after the deploy.</div></li>
-                @for (s of v.newlyFailingSources; track s.name) { <li><span class="mark bad"><app-icon name="unlink" [size]="14" /></span><div><strong>{{ s.name }}</strong> can't connect: {{ s.detail }}</div></li> }
+                @for (s of v.newlyFailingSources; track s.name) { <li><span class="mark bad"><app-icon name="unlink" [size]="14" /></span><div><strong>{{ s.name }}</strong> can't connect: {{ s.detail | plain }}</div></li> }
                 @for (s of v.waitingForSecrets ?? []; track s.name) { <li><span class="mark warn"><app-icon name="key" [size]="14" /></span><div><strong>{{ s.name }}</strong> is new and waits for its secrets: its connection test fails until they are entered in SailPoint.</div></li> }
                 @for (u of unexpected(); track u[0]) { <li><span class="mark warn"><app-icon name="person" [size]="14" /></span><div><strong>{{ u[0] }}</strong>: {{ u[1].join('; ') }}</div></li> }
                 @if (configCheck(); as cc) {
-                  @if (!cc.missing.length && !mismatched().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Configuration check:</strong> every deployed object in {{ d.target }} matches the plan.</div></li> }
+                  @if (!cc.missing.length && !mismatched().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Configuration check:</strong> every {{ cc.waiting?.length ? 'other ' : '' }}deployed object in {{ d.target }} matches the plan.</div></li> }
+                  @for (k of cc.waiting ?? []; track k) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> is not live yet: SailPoint waits for an admin's approval.</div></li> }
                   @for (k of cc.missing; track k) { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> isn't in {{ d.target }} after deploy.</div></li> }
                   @for (m of mismatched(); track m[0]) { <li><span class="mark bad"><app-icon name="compare" [size]="14" /></span><div><strong>{{ splitKey(m[0]).name }}</strong> differs from the plan: {{ m[1].join(', ') }}</div></li> }
-                  @if (cc.otherChanges.length) { <li><span class="mark warn"><app-icon name="people" [size]="14" /></span><div><strong>{{ cc.otherChanges.length }} other {{ plural('object', cc.otherChanges.length) }}</strong> changed in {{ d.target }} since planning (not by this deployment): {{ cc.otherChanges.slice(0, 5).join(', ') }}{{ cc.otherChanges.length > 5 ? '...' : '' }}</div></li> }
+                  @if (cc.otherChanges.length) { <li><span class="mark warn"><app-icon name="people" [size]="14" /></span><div><strong>{{ cc.otherChanges.length }} other {{ plural('object', cc.otherChanges.length) }}</strong> changed in {{ d.target }} since planning (not by this deployment): {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? '...' : '' }}</div></li> }
                 }
                 @if (onFailure() && !v.passed) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div>The checks for this deployment said: {{ onFailure() === 'report' ? 'report only, no automatic rollback' : onFailure() === 'rollback' ? 'roll back' : 'roll back and delete added objects' }}.</div></li> }
                 @if (d.watch; as w) {
@@ -266,15 +278,15 @@
             <div class="panel-head"><h2 id="checks">Pre-deploy checks</h2>
               <span class="badge" [class]="'badge ' + (d.approval.planBlockers.length ? 'bad' : checksToReview() ? 'warn' : 'ok')">{{ d.approval.planBlockers.length ? d.approval.planBlockers.length + ' to fix' : checksToReview() ? checksToReview() + ' to review' : 'Nothing to review' }}</span></div>
             <ul class="lines">
-              @if (d.approval.planBlockers.length === 0) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>No blockers.</strong> Nothing in the bundle needs handling by hand.</div></li> }
-              @for (b of d.approval.planBlockers; track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><div>{{ b }}</div></li> }
-              @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="lock" [size]="14" /></span><div>{{ w }}</div></li> }
-              @for (w of openWarnings(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w }}</div></li> }
+              @if (d.approval.planBlockers.length === 0) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>No blockers.</strong> Nothing stops this plan from being approved.</div></li> }
+              @for (b of d.approval.planBlockers; track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><div>{{ b | plain }}</div></li> }
+              @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="lock" [size]="14" /></span><div>{{ w | plain }}</div></li> }
+              @for (w of openWarnings(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w | plain }}</div></li> }
               @for (k of leaveOutable(); track k) {
                 <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div>{{ splitKey(k).name }} can be left out. <div class="actions"><button class="btn" type="button" (click)="planWithout(k)">Plan again without it</button></div></div></li>
               }
               @for (c of d.plan.cautions ?? []; track c.id) {
-                <li><span class="mark warn"><app-icon name="flag" [size]="14" /></span><div><strong>Approvers acknowledge:</strong> {{ c.text }}
+                <li><span class="mark warn"><app-icon name="flag" [size]="14" /></span><div><strong>Approvers acknowledge:</strong> {{ c.text | plain }}
                   @if (ownerOf(c); as owner) {
                     @if (!d.deploy && !d.actions.withdrawn && d.actions.canChange) {
                       @if (ownerFeature()) {
@@ -308,7 +320,7 @@
                   }</div></li>
               }
               @for (v of d.plan.visibility ?? []; track v.tenant + v.side) {
-                @for (w of v.warnings ?? []; track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Sign-in scopes:</strong> {{ w }}</div></li> }
+                @for (w of v.warnings ?? []; track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Sign-in scopes:</strong> {{ w | plain }}</div></li> }
                 @if (!v.problems.length) {
                   <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>{{ v.tenant }} ({{ v.side === 'source' ? 'sandbox' : 'target' }}) sign-in:</strong> user level {{ v.level?.join(', ') ?? 'not given' }}@if (v.counts.length) {; counts agree for {{ agreeingTypes(v) }}}.
                     @if (v.notes.length) { <span class="sub">Not checked: {{ v.notes.join(' ') }}</span> }</div></li>
@@ -329,9 +341,9 @@
                         <li>@if (x.key) { <strong>{{ splitKey(x.key).name }}</strong> ({{ splitKey(x.key).type | lowercase }}), {{ x.where }}: {{ x.what }}. {{ x.note }} } @else { <strong>The app's own calls to {{ x.where }}:</strong> {{ x.what }} {{ x.note }} }</li>
                       }</ul></details>
                   }
-                  @for (n of dep.notChecked; track $index) { <span class="sub">Not checked: {{ n }}</span> }</div></li>
+                  @for (n of dep.notChecked; track $index) { <span class="sub">Not checked: {{ n | plain }}</span> }</div></li>
               }
-              @for (s of failingSources(); track s.name) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>{{ s.name }} was already failing</strong> before this change: {{ s.detail }}. It won't count against this deploy.</div></li> }
+              @for (s of failingSources(); track s.name) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>{{ s.name }} was already failing</strong> before this change: {{ s.detail | plain }}. It won't count against this deploy.</div></li> }
             </ul>
           </section>
 
@@ -351,7 +363,7 @@
                     <li><span class="mark"><app-icon name="server" [size]="14" /></span><div><strong>{{ s.name }}</strong>&ngsp;<span class="quiet">({{ s.connectorType }})</span>: {{ s.routeReason }}
                       @if (sourceChanges(s); as ch) { @if (ch.length) { <span class="sub">Changes: {{ ch.join('; ') }}</span> } }
                       @if (s.keptLists.length) { <span class="sub">Kept as in {{ d.target }} and changed inside by path: {{ s.keptLists.join(', ') }}</span> }
-                      @for (n of s.notes; track $index) { <span class="sub">{{ n }}</span> }</div></li>
+                      @for (n of s.notes; track $index) { <span class="sub">{{ n | plain }}</span> }</div></li>
                   }
                 </ul>
               </section>
@@ -540,7 +552,7 @@
                     <tbody>@for (r of impact(); track $index) { <tr><th scope="row">{{ r.identity }}<span class="sub">{{ r.profile }}</span></th><td class="mono">{{ r.attribute }}</td><td><span class="was">{{ r.now }}</span></td><td><span class="will">{{ r.after }}</span></td></tr> }</tbody></table>
                 </div>
               }
-              @for (n of notPreviewable(); track $index) { <p class="panel-note"><app-icon name="info" /> Not previewable: {{ n }}. Verification checks it after deploy.</p> }
+              @for (n of notPreviewable(); track $index) { <p class="panel-note"><app-icon name="info" /> Not previewable: {{ n | plain }}. Verification checks it after deploy.</p> }
             }
             @if (d.plan.autoTestIdentities?.length) {
               <p class="panel-foot">Test identities picked automatically: @for (x of d.plan.autoTestIdentities!; track x.id; let last = $last) { <strong>{{ x.name }}</strong> ({{ x.reason }}){{ last ? '.' : ', ' }} }</p>
@@ -564,17 +576,17 @@
                     <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div><strong>Workflow: {{ splitKey(w.key).name }}</strong>&ngsp;<span class="badge" [class.ok]="w.enabledAfter">{{ w.enabledAfter ? 'On after deploy' : 'Off after deploy' }}</span>
                       <div>{{ w.trigger }}</div>
                       <ol class="plain">@for (st of w.steps; track $index) { <li [class.warn-text]="st.risky">{{ st.name }} <span class="quiet">({{ st.action }})</span></li> }</ol>
-                      @for (n of w.notes; track $index) { <span class="sub">{{ n }}</span> }</div></li>
+                      @for (n of w.notes; track $index) { <span class="sub">{{ n | plain }}</span> }</div></li>
                   }
                   @for (r of a.lifecycle; track r.key) {
                     <li><span class="mark"><app-icon name="refresh" [size]="14" /></span><div><strong>Lifecycle state: {{ r.state }}</strong>
                       <div>{{ r.peopleInState ?? '?' }} {{ r.peopleInState === 1 ? 'person is' : 'people are' }} in this state today. Changes apply to people who move into it from now on.</div>
-                      <ul class="plain">@for (c of r.changes; track $index) { <li>{{ c }}</li> } @empty { <li>No change in what it does.</li> }</ul></div></li>
+                      <ul class="plain">@for (c of r.changes; track $index) { <li>{{ c | plain }}</li> } @empty { <li>No change in what it does.</li> }</ul></div></li>
                   }
                   @for (r of a.sources; track r.key) {
                     <li><span class="mark"><app-icon name="server" [size]="14" /></span><div><strong>Source: {{ splitKey(r.key).name }}</strong>&ngsp;<span class="badge" [class.ok]="r.connectionBefore === 'ok'">Connection before: {{ r.connectionBefore }}</span>
                       @if (r.areas.length) { <div>Changes: {{ r.areas.join(', ') }}</div> }
-                      <ul class="plain">@for (n of r.notes; track $index) { <li>{{ n }}</li> }</ul></div></li>
+                      <ul class="plain">@for (n of r.notes; track $index) { <li>{{ n | plain }}</li> }</ul></div></li>
                   }
                 </ul>
               </section>
@@ -597,7 +609,7 @@
               </div>
               @if (evidenceNote()) { <p role="status">{{ evidenceNote() }}</p> }
               @if (!d.evidenceStores?.length) { <p class="quiet">Evidence storage isn't set up. An admin can set it up under Settings, Evidence.</p> }
-              @if (d.rollbackPoint) { <p class="quiet">Rollback point taken {{ when(d.rollbackPoint.takenAt) }}. It is kept as long as this deployment's files are; back up the data folder to keep it. A rollback puts back what this deployment changed, except an uploaded connector file, which SailPoint has no way to take out.</p> }
+              @if (d.rollbackPoint) { <p class="quiet">Rollback point taken {{ when(d.rollbackPoint.takenAt) }}. It is kept as long as this deployment's files are; back up the data folder to keep it. A rollback puts back what this deployment changed. It can't bring back a connector file or a secret that was replaced: SailPoint gives neither out.</p> }
             </div>
           </section>
           @if (analysis()?.coverage?.length) {
@@ -607,7 +619,7 @@
               <div class="scroll" tabindex="0" role="region" aria-label="What was checked">
                 <table class="table top w760"><thead><tr><th scope="col">Object</th><th scope="col">Checked</th><th scope="col">Not checked before deploy</th></tr></thead>
                   <tbody>@for (c of analysis()!.coverage; track c.key) { <tr><th scope="row">{{ splitKey(c.key).name }}<span class="sub">{{ splitKey(c.key).type }}</span></th>
-                    <td>@for (x of c.checks; track $index) { <div class="has"><app-icon name="check" class="ok-text" [size]="14" /> {{ x }}</div> }</td><td class="quiet">@for (x of c.gaps; track $index) { <div>{{ x }}</div> } @empty { - }</td></tr> }</tbody></table>
+                    <td>@for (x of c.checks; track $index) { <div class="has"><app-icon name="check" class="ok-text" [size]="14" /> {{ x | plain }}</div> }</td><td class="quiet">@for (x of c.gaps; track $index) { <div>{{ x | plain }}</div> } @empty { - }</td></tr> }</tbody></table>
               </div>
             </section>
           }
@@ -666,7 +678,7 @@
               @if (cv.signIn) { <label class="field"><span>Type {{ d.target }} to confirm the sign-in provider change</span><input type="text" autocomplete="off" [ngModel]="signInAck()" (ngModelChange)="signInAck.set($event)"></label> }
             }
             <button class="btn" [class.btn-primary]="primary() === 'deploy'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />{{ d.actions.paused ? 'Resume deploy to ' : 'Deploy to ' }}{{ d.target }}</button>
-          } @else if (d.actions.cannotDeployReason && !running()) { <p class="quiet">{{ d.actions.cannotDeployReason }}</p> }
+          } @else if (d.actions.cannotDeployReason && !running()) { <p class="quiet">{{ d.actions.cannotDeployReason | plain }}</p> }
 
           @if (d.nextStage || d.laterStages?.length) {
             <h3>Deployment path</h3>
@@ -735,7 +747,7 @@
             <div><dt>Author</dt><dd>{{ d.author }}</dd></div>
             <div><dt>Planned</dt><dd>{{ when(d.plan.created) }}</dd></div>
             <div><dt>Objects</dt><dd>{{ d.adds + d.modifies | number }}</dd></div>
-            @if (d.plan.risk; as rk) { <div><dt>Risk</dt><dd>{{ rk.level }} ({{ rk.score }})@if (rk.reasons.length) { <span class="sub">{{ rk.reasons.join('; ') }}</span> }</dd></div> }
+            @if (d.plan.risk; as rk) { <div><dt>Risk</dt><dd>{{ rk.level }} ({{ rk.score }})@if (rk.reasons.length) { <span class="sub">{{ rk.reasons.join('; ') | plain }}</span> }</dd></div> }
             <div><dt>Bundle</dt><dd class="mono">{{ shortHash() }}</dd></div>
             @if (d.plan.previousRun) { <div><dt>Continues</dt><dd><a routerLink="/deployment" [queryParams]="{ id: d.plan.previousRun }">{{ d.plan.previousRun }}</a></dd></div> }
           </dl>

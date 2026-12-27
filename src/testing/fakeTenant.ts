@@ -365,7 +365,7 @@ export class FakeTenant {
     // Sources
     if (m === 'GET' && path === '/sources/v1') {
       const all = Object.values(this.objects).filter((i) => i.self!.type === 'SOURCE')
-        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', ...(i.object?.internal ? { internal: true } : {}) }));
+        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', connector: i.object?.connector, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}) }));
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Math.min(Number(url.searchParams.get('limit') ?? 250), this.pageCap);
       const data = JSON.stringify(all.slice(offset, offset + limit));
@@ -623,6 +623,11 @@ export class FakeTenant {
         }
         r.importedObjects.push({ type: t, id: it.self!.id, name: it.self!.name });
         const key = `${t}::${it.self!.name}`;
+        // With approvals on, an imported rule waits like one written by itself, and the live one stays.
+        if (t === 'CONNECTOR_RULE' && this.ext.holdRules) {
+          this.ext.ruleDrafts.set(this.objects[key]?.self?.id ?? String(it.self!.id), { status: 'PENDING_APPROVAL', body: it.object });
+          continue;
+        }
         const keep = this.objects[key]?.self?.id ?? newId();
         const copy = structuredClone(it);
         copy.self!.id = keep;

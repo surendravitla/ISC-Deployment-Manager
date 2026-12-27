@@ -78,7 +78,7 @@ test('a failed verification rolls back automatically', async () => {
   assert.deepEqual(rb.manualCleanup, ['TRANSFORM::New Transform']);
   assert.ok('TRANSFORM::New Transform' in prd.objects); // needs deleting by hand
   await cli('report', '--run', 'runs/CHG1');
-  assert.match(readFileSync('runs/CHG1/report.html', 'utf8'), /Delete these by hand/);
+  assert.match(readFileSync('runs/CHG1/report.html', 'utf8'), /Still in the target/);
 });
 
 test('a Non-Employee source blocks the plan and the deploy', async () => {

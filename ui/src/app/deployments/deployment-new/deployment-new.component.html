@@ -11,7 +11,7 @@
   } @else if (caps() && !caps()!.canAuthor) {
     <div class="callout"><app-icon name="lock" [size]="20" /><div><p>{{ caps()!.cannotAuthorReason || "You can't create deployments." }}</p></div></div>
   } @else {
-    @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p></div></div> }
+    @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p></div></div> }
     @if (templateNote()) { <div class="callout info" role="status"><app-icon name="info" [size]="20" /><div><p>{{ templateNote() }}</p></div></div> }
 
     <div class="cols">
@@ -117,7 +117,7 @@
                       <tbody>
                         @for (t of targetOnlyVisible(); track t.key) {
                           <tr><th scope="row"><label class="pick"><input type="checkbox" [disabled]="!t.deletable || !features()['deletes']" [checked]="deletes().has(t.key)" (change)="toggleDelete(t.key, $any($event.target).checked)">
-                            <span class="break">{{ t.name }}@if (!t.deletable) { <span class="sub">{{ t.reason }}</span> }</span></label></th><td class="quiet">{{ typeLabel(t.type) }}</td></tr>
+                            <span class="break">{{ t.name }}@if (!t.deletable) { <span class="sub">{{ t.reason | plain }}</span> }</span></label></th><td class="quiet">{{ typeLabel(t.type) }}</td></tr>
                         }
                       </tbody>
                     </table>

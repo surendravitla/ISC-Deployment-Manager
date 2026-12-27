@@ -161,6 +161,22 @@ test('drift: the states SailPoint gives a new identity profile come with the dep
   assert.deepEqual([l.added, l.adopted], [['LIFECYCLE_STATE::Acme Other / Active'], ['IDENTITY_PROFILE::Acme New', 'LIFECYCLE_STATE::Acme New / Active']]);
 });
 
+test('drift: the source SailPoint adds to an identity attribute for a new profile comes with that profile; another one is a change', async () => {
+  policy({ drift: { types: ['IDENTITY_PROFILE', 'IDENTITY_OBJECT_CONFIG'] } });
+  const src = (name: string) => ({ applicationRef: { type: 'SOURCE', name } });
+  const conf = (...names: string[]) => item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'manager', attributeSources: names.map(src) }] });
+  env.prd.add(conf('HR'));
+  await ok(await startDriftCheck(o(), approver));
+  env.prd.add(item('IDENTITY_PROFILE', 'Acme New', { authoritativeSource: { type: 'SOURCE', name: 'Acme Feed' } }));
+  env.prd.add(conf('HR', 'Acme Feed'));
+  markDeployed(o().dataDir!, 'target', ['IDENTITY_PROFILE::Acme New']);
+  await ok(await startDriftCheck(o(), approver));
+  assert.deepEqual((await driftStatus(o(), approver))[0].latest!.changed, {});
+  env.prd.add(conf('HR', 'Acme Feed', 'Somebody Else'));
+  await ok(await startDriftCheck(o(), approver));
+  assert.deepEqual(Object.keys((await driftStatus(o(), approver))[0].latest!.changed), ['IDENTITY_OBJECT_CONFIG::Identity']);
+});
+
 test('digest: what waits for approvers and deployers, once a day', async () => {
   policy({ digest: { at: '07:30', time_zone: 'UTC', days: [1, 2, 3, 4, 5, 6, 7] }, min_approvals: 1 });
   const a = await startPlan(o(), author, { ticket: 'CHG10', title: 'Waiting', keys: ['TRANSFORM::New Transform'], canaries: [] });

@@ -3,6 +3,7 @@ import { Component, OnInit, OnDestroy, computed, effect, inject, signal } from '
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
+import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
 import { Checks, DeployProgress, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -11,7 +12,7 @@ import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase6
 /** Plan review and approval for one deployment. */
 @Component({
   selector: 'app-deployment-detail',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
@@ -96,6 +97,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     else if (d.deploy) Object.assign(deploy, { state: 'bad', note: d.status });
     else if (approve.state === 'done' && !dead) Object.assign(deploy, { state: 'now', note: 'Ready' });
     if (v) Object.assign(verify, v.passed ? { state: 'done', note: 'Passed' } : { state: 'bad', note: 'Failed' });
+    if (v?.passed && d.rulesNotLive?.length && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.ruleRefused() ? 'A rule is not live' : 'Waits for SailPoint' });
     else if (d.deployedAt && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.running() ? 'Running' : 'Not verified' });
     if (d.rolledBackAt) Object.assign(close, { state: 'done', note: `Rolled back ${when(d.rolledBackAt)}` });
     else if (d.laterStages?.length) Object.assign(close, { state: 'done', note: `Moved on to ${d.laterStages[0].stage}` });
@@ -350,6 +352,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** "Access profile: Acme Users" for an object key. */
+  names(keys: string[]): string {
+    return keys.map((k) => this.splitKey(k).name).join(', ');
+  }
   objectName(full: string): string {
     const key = full.replace(/^DELETE::/, '');
     const [, ...rest] = key.split('::');
@@ -528,7 +533,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         };
       });
   });
-  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; missing: string[]; otherChanges: string[] } } | null)?.configCheck ?? null);
+  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; missing: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly mismatched = computed(() => Object.entries(this.configCheck()?.mismatched ?? {}));
   readonly onFailure = computed(() => (this.data()?.verify as { onFailure?: string } | null)?.onFailure ?? null);
   readonly requirements = computed(() => this.data()?.approval.requirements ?? []);
@@ -612,7 +617,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly unexpected = computed(() => Object.entries(this.verify()?.unexpectedChanges ?? {}));
   readonly expectedCount = computed(() => Object.keys(this.verify()?.expectedChanges ?? {}).length);
   readonly rollbackInfo = computed(() => this.data()?.rollback as {
-    restored: string[]; manualCleanup: string[]; reason: string; deleted?: string[]; deleteFailed?: { key: string; reason: string }[];
+    restored: string[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[];
   } | null);
   readonly analysis = computed(() => this.data()?.plan.analysis ?? null);
   readonly reviewItems = computed(() => (this.analysis()?.findings ?? []).filter((f) => f.level === 'high'));

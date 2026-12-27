@@ -5,6 +5,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { compare } from '../src/drift';
 import { matcher } from '../src/extras';
+import { cannotPutBack, planCounts } from '../src/pipeline';
+import { Run } from '../src/run';
+import { plainKeys } from '../src/words';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { loadRules } from '../src/platform';
 import { normalize, withoutAddedLater } from '../src/spconfig';
 import { item } from '../src/testing/fakeTenant';
@@ -52,4 +57,28 @@ test('what SailPoint adds to a source by itself later is no change; the same set
   assert.deepEqual(changed.changed['SOURCE::A'].map((c) => c.path), ['connectorAttributes.healthCheckTimeout']);
   const old = normalize({ objects: [item('MACHINE_CLASSIFICATION', 'A', { sourceId: '1', enabled: true })] } as any);
   assert.deepEqual(old, normalize({ objects: [item('MACHINE_CLASSIFICATION', 'A', { enabled: true })] } as any));
+});
+
+test('a planned delete is never counted as something added', () => {
+  assert.equal(planCounts({ adds: ['TRANSFORM::A', 'DELETE::TRANSFORM::B'], modifies: { 'SOURCE::C': [] } }), '1 to add, 1 to change, 1 to delete');
+  assert.equal(planCounts({ adds: ['TRANSFORM::A'], modifies: {} }), '1 to add, 0 to change');
+});
+
+test('what a rollback cannot put back is named: a replaced secret, a logo, a version of a connector that was there', () => {
+  const run = new Run(join(mkdtempSync(join(tmpdir(), 'iscdm-back-')), 'R'));
+  run.save('deploy.json', { objects: [
+    { key: 'SOURCE::A', action: 'updated' }, { key: 'BRANDING_LOGO::Old brand / default.png', action: 'updated' }, { key: 'BRANDING_LOGO::New brand / default.png', action: 'updated' },
+    { key: 'BRANDING_LOGO::Same / default.png', action: 'unchanged' }, { key: 'CUSTOM_CONNECTOR::Was there', action: 'updated' }, { key: 'CUSTOM_CONNECTOR::Made here', action: 'created' }] });
+  run.save('connectors-created.json', [{ id: '1', alias: 'Made here' }]);
+  run.audit('secret-supplied', 'x', { key: 'SOURCE::A', field: 'connectorAttributes.password', how: 'typed' });
+  run.audit('secret-supplied', 'x', { key: 'SOURCE::New', field: 'connectorAttributes.password', how: 'typed' });
+  const plan = { adds: ['SOURCE::New', 'BRANDING_CONFIG::New brand', 'BRANDING_LOGO::New brand / default.png', 'BRANDING_LOGO::Old brand / default.png'], modifies: { 'SOURCE::A': [] } } as any;
+  const got = cannotPutBack(run, plan);
+  assert.deepEqual(got.map((x) => x.key), ['SOURCE::A', 'BRANDING_LOGO::Old brand / default.png', 'CUSTOM_CONNECTOR::Was there']);
+  assert.match(got[0].reason, /connectorAttributes\.password/);
+});
+
+test('messages name objects in words; anything else that looks like a key stays', () => {
+  assert.equal(plainKeys('TRANSFORM::Email Lower is used by SOURCE::Acme HR.'), 'Transform Email Lower is used by Source Acme HR.');
+  assert.equal(plainKeys('DELETE::TRANSFORM::Old; std::string; NOT_A_TYPE::x'), 'Delete of Transform Old; std::string; NOT_A_TYPE::x');
 });

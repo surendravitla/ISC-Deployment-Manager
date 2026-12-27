@@ -8,7 +8,7 @@
 </div></div>
 
 <main class="wrap page">
-  @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
+  @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
   @if (done(); as d) { <div class="callout info" role="status"><app-icon name="check-circle" [size]="20" /><div><p><strong>{{ d.decision === 'approve' ? 'Approved' : 'Rejected' }}:</strong> {{ d.names.join(', ') }}.</p></div></div> }
 
   @if (loading() && !items().length) {
@@ -37,13 +37,13 @@
                   @if (a.deletes.length) { <li><span class="badge bad">{{ a.deletes.length | number }} deleted</span> {{ typeWords(a.deletes) }}</li> }
                   @if (a.gained || a.lost) { <li><span class="badge" [class.bad]="a.lost">Access</span> {{ a.gained | number }} gained, {{ a.lost | number }} lost</li> }
                 </ul>
-                @if (a.risk?.reasons?.length) { <p class="quiet small">Why this risk: {{ a.risk!.reasons.join('; ') }}.</p> }
-                @for (c of a.cautions; track $index) { <p class="warn-text"><app-icon name="flag" /> <strong>You acknowledge:</strong> {{ c }}</p> }
-                @for (w of a.warnings; track $index) { <p class="warn-text"><app-icon name="alert" /> {{ w }}</p> }
-                @for (r of a.review; track $index) { <p class="warn-text"><app-icon name="eye" /> <strong>Review:</strong> {{ r }}</p> }
+                @if (a.risk?.reasons?.length) { <p class="quiet small">Why this risk: {{ a.risk!.reasons.join('; ') | plain }}.</p> }
+                @for (c of a.cautions; track $index) { <p class="warn-text"><app-icon name="flag" /> <strong>You acknowledge:</strong> {{ c | plain }}</p> }
+                @for (w of a.warnings; track $index) { <p class="warn-text"><app-icon name="alert" /> {{ w | plain }}</p> }
+                @for (r of a.review; track $index) { <p class="warn-text"><app-icon name="eye" /> <strong>Review:</strong> {{ r | plain }}</p> }
                 @for (r of a.requirements; track r.name) { @if (r.count > 1 || a.requirements.length > 1) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
-                @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held }}</p> }
-                @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why }}</p> }
+                @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held | plain }}</p> }
+                @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why | plain }}</p> }
                 <details><summary>Show the objects</summary>
                   <ul class="plain small objects">
                     @for (k of a.deletes; track k) { <li><strong class="bad-text">Deleted</strong> {{ splitKey(k).name }} <span class="quiet">({{ splitKey(k).type }})</span></li> }

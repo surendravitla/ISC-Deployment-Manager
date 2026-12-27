@@ -2,7 +2,7 @@
 import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
-import { Plan, RollbackRecord, VerifyResult, DeployRecord, WatchState } from './pipeline';
+import { Plan, rollbackOf, addedKeys, deletedKeys, VerifyResult, DeployRecord, WatchState } from './pipeline';
 import { EvidenceRecord } from './evidence';
 import { Approval } from './policy';
 import { Run } from './run';
@@ -78,7 +78,7 @@ export function render(run: Run): string {
     `<p><span class="pill ${tone}">${e(label)}</span></p>`,
     ...(p.risk ? [`<p>Risk <span class="pill ${p.risk.level === 'high' ? 'bad' : p.risk.level === 'medium' ? 'warn' : 'ok'}">${e(p.risk.level)}</span> score ${p.risk.score}${p.risk.reasons.length ? ` - ${e(p.risk.reasons.join('; '))}` : ''}</p>`] : []),
     '<h2>Scope</h2>',
-    `<p>${p.adds.length} added · ${Object.keys(p.modifies).length} modified · ${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
+    `<p>${addedKeys(p).length} added · ${Object.keys(p.modifies).length} modified · ${deletedKeys(p).length ? `${deletedKeys(p).length} deleted · ` : ''}${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
   ];
   if (p.checks) {
     const by = (k: string) => {
@@ -234,12 +234,15 @@ export function render(run: Run): string {
     }
   }
   if (run.has('rollback.json')) {
-    const r = run.load<RollbackRecord>('rollback.json');
+    const r = rollbackOf(run)!;
     o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}. Restored ${r.restored.length} object(s).</p>`);
-    if (r.deleted?.length) o.push('<p>Deleted again (added by the deployment):</p><ul>', ...r.deleted.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    if (r.deleted?.length) o.push('<p>No longer in the target (added by the deployment):</p><ul>', ...r.deleted.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.deleteFailed?.length) o.push("<p>Couldn't delete:</p><ul>", ...r.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    if (r.notPutBack?.length) o.push('<p>Not put back:</p><ul>', ...r.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    if (r.requestsWaiting?.length) o.push('<p>Never live: SailPoint still holds the requests for these connector rules. Reject them there (Approvals, Connector Rules), or they go live once approved.</p><ul>', ...r.requestsWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    if (r.restoreWaiting?.length) o.push('<p>The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live.</p><ul>', ...r.restoreWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.manualCleanup.length) {
-      o.push("<p><b>Delete these by hand</b> (added by the deployment and not deleted by the rollback):</p><ul>",
+      o.push("<p><b>Still in the target</b> (added by the deployment and not deleted by the rollback):</p><ul>",
         ...r.manualCleanup.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     }
   }

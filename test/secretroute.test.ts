@@ -364,17 +364,23 @@ test('a new source SailPoint refuses in one piece is made first and set up after
   sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
   Object.assign(sbx.objects['SOURCE::Acme AD'].object!, parts(['dn'], 'new', 'S'), { connector: 'active-directory' });
   prd.ext.refuseOnCreate.add('connectorAttributes');
+  // SailPoint keeps an empty source without a name when it refuses one; another was there before and is not this deployment's.
+  prd.ext.keepRefused = true;
+  prd.objects['SOURCE::theirs'] = { version: 1, self: { type: 'SOURCE', id: '2c9180867a7c4f3b017a7c4f3b0199aa' }, object: { id: '2c9180867a7c4f3b017a7c4f3b0199aa', name: null, owner: null, connector: 'active-directory' } } as any;
+  const unnamed = () => Object.values(prd.objects).filter((x: any) => x.self.type === 'SOURCE' && !x.object.name).map((x: any) => x.self.id);
   assert.equal(await plan('CHG42', { source_route: true }), 0);
   prd.ext.refuseOnPatch.add('/connectorAttributes/pageSize');
   prd.ext.refuseOnPatch.add('/connectorAttributes');
   assert.notEqual(await deploy('CHG42'), 0);
   assert.ok(!('SOURCE::Acme AD' in prd.objects), 'the unfinished source is removed');
   assert.match(readFileSync('runs/CHG42/audit.jsonl', 'utf8'), /refused this setting: connectorAttributes/);
+  assert.deepEqual(unnamed(), ['2c9180867a7c4f3b017a7c4f3b0199aa'], 'what SailPoint kept is removed, and nothing of anybody else');
   prd.ext.refuseOnPatch.clear();
   assert.equal(await cli('apply', '--run', 'runs/CHG42', '--actor', 'test-deployer'), 0);
   const o = prd.objects['SOURCE::Acme AD'].object as any;
   assert.equal(o.connectorAttributes.pageSize, 100);
   assert.equal(o.schemas.length, 2);
+  assert.deepEqual(unnamed(), ['2c9180867a7c4f3b017a7c4f3b0199aa']);
 });
 
 test('a deploy that stopped part-way: the rollback deletes what was written, and leaves alone what it never got to', async () => {
@@ -427,4 +433,20 @@ test('22 connector files: 20 go up, the deploy pauses, and carries on with the l
   assert.equal(json('runs/F22/rollback.json').deleted.length, 22);
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F23', '--ticket', 'F23', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
   assert.equal(json('runs/F23/plan.json').coverage.sources[0].files.filter((f: any) => f.upload).length, 22);
+  // A file that replaces one of the same name can't be put back: said, and never called put back or deleted.
+  for (const f of files.slice(1)) rmSync(`config/connector-files/Acme Ledger/${f}`);
+  writeFileSync('changed.txt', 'config/source/ledger.json\nconfig/connector-files/Acme Ledger/f00.jar');
+  const ship = async (id: string, text: string) => {
+    writeFileSync('config/connector-files/Acme Ledger/f00.jar', text);
+    forgetLimits();
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', id, '--changed', 'changed.txt', '--out', `${id}.json`), 0);
+    assert.equal(await cli('plan', '--bundle', `${id}.json`, '--run', `runs/${id}`, '--ticket', id, '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+    assert.equal(await deploy(id), 0);
+  };
+  await ship('abc1235', 'PK\u0003\u0004 first');
+  await ship('abc1236', 'PK\u0003\u0004 second');
+  assert.equal(await cli('rollback', '--run', 'runs/abc1236', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 1);
+  const back = json('runs/abc1236/rollback.json');
+  assert.deepEqual([back.deleted, back.deleteFailed, back.manualCleanup, back.notPutBack.map((f: any) => f.key)], [[], [], [], ['CONNECTOR_FILE::Acme Ledger / f00.jar']]);
+  assert.deepEqual(listed(), ['f00.jar']);
 });

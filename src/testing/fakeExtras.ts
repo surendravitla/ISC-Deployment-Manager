@@ -41,6 +41,8 @@ export interface FakeExtraState {
   ruleDrafts: Map<string, { status: string; body: any; by?: string; comment?: string }>;
   /** A new source with any of these fields is refused in one piece, and says nothing about which. */
   refuseOnCreate: Set<string>;
+  /** Like SailPoint: a refused new source can stay behind, empty and without a name. */
+  keepRefused?: boolean;
   /** A setting refused in a partial update. */
   refuseOnPatch: Set<string>;
   /** Lets a firewall refuse import files that contain SQL. */
@@ -181,7 +183,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if (m === 'POST' && path === '/sources/v1') {
     const b = body();
     if (f.failWrites.has(b.name)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
-    if ([...x.refuseOnCreate].some((k) => k in b)) { send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'its content is semantically invalid.' }] }); return true; }
+    if ([...x.refuseOnCreate].some((k) => k in b)) { if (x.keepRefused) { const sid = id(); f.objects[`SOURCE::${sid}`] = { version: 1, self: { type: 'SOURCE', id: sid, name: null as any }, object: { id: sid, name: null, owner: null, connector: b.connector } } as any; } send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'its content is semantically invalid.' }] }); return true; }
     if (f.objects[`SOURCE::${b.name}`]) { send(400, { error: 'exists' }); return true; }
     const obj = { ...b, id: id() };
     store('SOURCE', b.name, obj);

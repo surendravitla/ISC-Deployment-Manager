@@ -391,9 +391,24 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     const text = () => admin.locator('main').innerText();
     check('a rule SailPoint holds for approval is said on the deployment', /not live yet/.test(await text()) && /waits for approval/.test(await text()), (await text()).slice(0, 900));
     await look(admin, 'A rule waiting for approval in SailPoint', 'rule-approval');
+    const drafts = [...qa.ext.ruleDrafts.entries()];
     qa.ext.ruleDrafts.clear();
     await admin.click('button:has-text("Check again")');
     check('Check again sees that it is live', await soon(async () => !/not live yet/.test(await text())));
+    // The same, rolled back while SailPoint still holds the request: nothing to delete, and the page says what is open.
+    const live = Object.entries(qa.objects).filter(([k]) => k.startsWith('CONNECTOR_RULE::') && drafts.some(([, d]) => k.endsWith(`::${d.body.name}`)));
+    for (const [k] of live) delete qa.objects[k];
+    for (const [k, d] of drafts) qa.ext.ruleDrafts.set(k, d);
+    await admin.click('button:has-text("Roll back") >> nth=0');
+    await admin.getByLabel('Why roll back?').fill('test');
+    check('nothing is offered for deleting that is not there', await admin.locator('label:has-text("Also delete the")').count() === 0);
+    await admin.click('button:has-text("Roll back now")');
+    check('a rollback of a rule that never was live says so', await soon(async () => /never was live, so there was nothing to take out/.test(await text()) && !/Couldn't delete/.test(await text())), (await text()).slice(0, 900));
+    await look(admin, 'Rolled back, a request still open in SailPoint', 'rule-rolled-back');
+    for (const [, d] of drafts) d.status = 'APPROVAL_REJECTED';
+    await idle();
+    await admin.click('button:has-text("Check again")');
+    check('Check again clears it once the request is rejected', await soon(async () => /Everything put back/.test(await text())));
   });
   await step('paused', async () => {
     sbx.add(item('GOVERNANCE_GROUP', 'Acme One', { name: 'Acme One', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));

@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { FrameService, stageKind } from '../frame.service';
+import { PlainPipe } from './plain.pipe';
 import { IconComponent } from '../ui/icon.component';
 import { Digest, DriftStage, DeploymentSummary, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
@@ -11,7 +12,7 @@ import { plural, saveBase64, splitKey, when } from './deployments.utils';
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
   selector: 'app-deployments',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
   templateUrl: './deployments.component.html',
   styleUrl: './deployments.component.scss',
 })
@@ -119,6 +120,11 @@ export class DeploymentsComponent implements OnInit {
   kindOf(r: { stage?: string; target: string }): string { return stageKind(this.caps(), r.stage, r.target); }
 
   /** One line on who did what last. */
+  readonly anyDeletes = computed(() => this.rows().some((r) => !!r.deletes));
+  /** "2 new, 1 changed, 1 deleted" */
+  counts(r: DeploymentSummary): string {
+    return `${r.adds} new, ${r.modifies} changed${r.deletes ? `, ${r.deletes} deleted` : ''}`;
+  }
   about(r: DeploymentSummary): string {
     if (r.busy) return r.doing || 'Working...';
     if (r.held) return r.held;

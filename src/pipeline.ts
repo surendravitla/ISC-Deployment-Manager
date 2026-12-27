@@ -8,7 +8,7 @@ import { Analysis, PickedIdentity, accessLabel, analyze, emptyAnalysis, pickTest
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
-import { callNamed } from './endpoints';
+import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
 import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects } from './objectapi';
@@ -23,7 +23,7 @@ import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
 import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
 import { secretPaths } from './secrets';
-import { checkRunRules } from './ruleapproval';
+import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
@@ -454,7 +454,7 @@ const show = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) 
 export function planMarkdown(p: Plan): string {
   const L = [`# Deployment plan ${p.runId} → ${p.target}`, '',
     `Ticket **${p.ticket || '-'}** · author **${p.author}** · bundle \`${p.bundleHash.slice(0, 12)}\``, '',
-    `**Adds:** ${p.adds.length} · **Modifies:** ${Object.keys(p.modifies).length} · **Left untouched in target:** ${p.notInBundle}`, ''];
+    `**Adds:** ${addedKeys(p).length}${deletedKeys(p).length ? ` · **Deletes:** ${deletedKeys(p).length}` : ''} · **Modifies:** ${Object.keys(p.modifies).length} · **Left untouched in target:** ${p.notInBundle}`, ''];
   if (p.stage && p.stage !== 'target') L.push(`Stage **${p.stage}**${p.previousRun ? ` · continues ${p.previousRun}` : ''}`, '');
   if (p.git) L.push(`From Git: \`${p.git.repository}\`, ${p.git.ref}, commit \`${p.git.commit}\`${p.git.folder ? `, folder ${p.git.folder}` : ''}`, '');
   if (p.risk) L.push(`Risk **${p.risk.level}** (score ${p.risk.score})${p.risk.reasons.length ? `: ${p.risk.reasons.join('; ')}` : ''}`, '');
@@ -1318,6 +1318,15 @@ ${message}`, reason, until);
   return record;
 }
 
+/** What a plan adds and what it deletes: planned deletes are listed among the adds. */
+export const addedKeys = (p: { adds: string[] }): string[] => p.adds.filter((k) => !k.startsWith('DELETE::'));
+export const deletedKeys = (p: { adds: string[] }): string[] => p.adds.filter((k) => k.startsWith('DELETE::'));
+/** "2 to add, 1 to change, 1 to delete" */
+export function planCounts(p: { adds: string[]; modifies: Record<string, unknown> }): string {
+  const n = [[addedKeys(p).length, 'to add'], [Object.keys(p.modifies).length, 'to change'], [deletedKeys(p).length, 'to delete']] as [number, string][];
+  return n.filter(([c, w]) => c || w !== 'to delete').map(([c, w]) => `${c} ${w}`).join(', ');
+}
+
 export interface ConfigCheck {
   /** Deployed objects that don't match what was planned, with the differing fields. */
   mismatched: Record<string, string[]>;
@@ -1325,6 +1334,8 @@ export interface ConfigCheck {
   missing: string[];
   /** Objects the deployment didn't touch that changed in the target since planning (someone else's change). */
   otherChanges: string[];
+  /** Connector rules SailPoint still holds for an approval: not in the target yet, which is no fault. */
+  waiting?: string[];
 }
 
 export interface WatchState {
@@ -1441,7 +1452,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const types = [...new Set(before.objects.map((x) => keyOf(x).split('::')[0]))].sort();
   const after = await exportConfig(target, types, `iscdm config check ${run.id}`);
   run.save('target-after.json', after);
-  const held = new Set(stillHeld(run).map((h) => h.key));
+  const waiting = (await checkRunRules(run, target, 'config check').catch(() => [])).filter((r) => r.state === 'waiting').map((r) => r.key);
+  const held = new Set([...stillHeld(run).map((h) => h.key), ...waiting]);
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
@@ -1452,6 +1464,7 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
     missing: mine.onlyLeft,
     otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].sort(),
+    ...(waiting.length ? { waiting } : {}),
   };
 }
 
@@ -1560,6 +1573,47 @@ export interface RollbackRecord {
   deleted: string[];
   deleteFailed: CleanupResult['failed'];
   manualCleanup: string[];
+  /** What could not be put back as it was, and why (a replaced connector file). */
+  notPutBack?: { key: string; reason: string }[];
+  /** Connector rules this deployment added or changed that never were live: SailPoint still holds the requests, which only an admin there can reject. */
+  requestsWaiting?: string[];
+  /** Connector rules whose earlier version SailPoint holds for an approval: until then the deployed one stays live. */
+  restoreWaiting?: string[];
+}
+
+/** What a rollback did. Records of earlier versions listed a rule that was still waiting as one that couldn't be deleted. */
+export function rollbackOf(run: Run): RollbackRecord | null {
+  const r = run.load<RollbackRecord | null>('rollback.json', null);
+  if (!r) return null;
+  const waiting = (r.deleteFailed ?? []).filter((f) => f.key.startsWith('CONNECTOR_RULE::') && /still waits for approval/.test(f.reason)).map((f) => f.key);
+  if (!waiting.length) return r;
+  return { ...r, requestsWaiting: [...new Set([...(r.requestsWaiting ?? []), ...waiting])], deleteFailed: r.deleteFailed.filter((f) => !waiting.includes(f.key)), manualCleanup: r.manualCleanup.filter((k) => !waiting.includes(k)) };
+}
+
+/** After a rollback: asks SailPoint again about rules whose requests it still held. One approved meanwhile is in the tenant and has to be deleted. */
+export async function checkRequestsWaiting(run: Run, target: IscClient, actor: string): Promise<RollbackRecord> {
+  const rec = rollbackOf(run);
+  if (!rec) throw new IscError("This deployment hasn't been rolled back.");
+  const now = new Map((await checkRunRules(run, target, actor)).map((r) => [r.key, r.state]));
+  const asked = rec.requestsWaiting ?? [];
+  const p = run.load<Plan>('plan.json');
+  const live = asked.filter((k) => now.get(k) === 'live');
+  const restoring = rec.restoreWaiting ?? [];
+  // A change approved after the rollback is live now, unless what is there is what was there before.
+  const code = new Map<string, unknown>();
+  if (live.some((k) => !p.adds.includes(k))) for (const r of await listNamed<any>(target, 'List connector rules', 'connector_rules')) code.set(`CONNECTOR_RULE::${r.name}`, r.sourceCode?.script ?? null);
+  const earlier = new Map(run.load<ExportDoc>('target-before.json').objects.map((o) => [keyOf(o), (o.object as any)?.sourceCode?.script ?? null]));
+  const changedAfter = live.filter((k) => !p.adds.includes(k) && code.get(k) !== earlier.get(k));
+  const refused = restoring.filter((k) => now.get(k) === 'refused');
+  const notPutBack = [...(rec.notPutBack ?? []),
+    ...changedAfter.map((key) => ({ key, reason: "SailPoint's request for this change was approved after the rollback, so the change is live now. Put the earlier version back with a new deployment." })),
+    ...refused.map((key) => ({ key, reason: "The earlier version was refused in SailPoint, so the deployed one is still live. Put it back with a new deployment." }))];
+  const next: RollbackRecord = {
+    ...rec, requestsWaiting: asked.filter((k) => now.get(k) === 'waiting'), restoreWaiting: restoring.filter((k) => ['waiting', 'missing'].includes(now.get(k) ?? 'missing')),
+    manualCleanup: [...new Set([...rec.manualCleanup, ...live.filter((k) => p.adds.includes(k))])], ...(notPutBack.length ? { notPutBack } : {}),
+  };
+  run.save('rollback.json', next);
+  return next;
 }
 
 export interface RollbackOptions {
@@ -1578,8 +1632,12 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)]);
   // Objects a planned delete removed: created again from the saved copy.
   const deletedKeys = new Set(p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
+  // A changed connector rule that SailPoint still holds, or refused, never went live: the earlier one is still there, and
+  // SailPoint takes no second change while one waits.
+  const rulesBefore = await checkRunRules(run, target, actor).catch(() => []);
+  const neverChanged = new Set(rulesBefore.filter((r) => r.key in p.modifies && ['waiting', 'refused'].includes(r.state)).map((r) => r.key));
   // Restore only what this deployment touched, so unrelated production changes made since aren't reverted.
-  const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase())) };
+  const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => !neverChanged.has(keyOf(o)) && (touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase()))) };
   // Objects that can hold a secret, and types the app writes itself, are restored with the same rules as a deploy:
   // partial updates, never an import that carries a secret-holding list, the target's own workflow secrets.
   const own = (k: string) => SECRET_TYPES_ROLLBACK.has(k.split('::')[0]) || !!EXTRA_TYPES[k.split('::')[0]];
@@ -1661,12 +1719,17 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   // Config Hub never deletes, so objects the deployment added stay unless deleting them was confirmed.
   // Objects still held back were never written, so there is nothing of them to delete or to list.
   const neverWritten = new Set([...(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []), ...(run.load<string[] | null>('never-reached.json', null) ?? [])]);
-  const addedHere = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !neverWritten.has(k));
   // A rule still waiting for approval isn't in the tenant yet and can't be deleted: approved later, it would appear.
-  const waitingRules = o.deleteAdded ? (await checkRunRules(run, target, actor).catch(() => [])).filter((r) => r.state === 'waiting') : [];
+  const rulesNow = rulesBefore.filter((r) => p.adds.includes(r.key));
+  // An earlier version put back is a change like any other: SailPoint may hold it for an approval too.
+  const putBack = all.objects.map(keyOf).filter((k) => k.startsWith('CONNECTOR_RULE::'));
+  const restoreWaiting = putBack.length ? (await checkRules(target, putBack, {}).catch(() => [])).filter((r) => r.state !== 'live').map((r) => r.key) : [];
+  const waitingRules = rulesNow.filter((r) => r.state === 'waiting');
+  // Refused, or gone: never in the tenant, so nothing of it is deleted or left.
+  for (const r of rulesNow) if (r.state === 'refused') neverWritten.add(r.key);
+  const addedHere = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !neverWritten.has(k));
   const held = new Set(waitingRules.map((r) => r.key));
   const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere.filter((k) => !held.has(k))) : { deleted: [], failed: [] };
-  cleanup.failed.push(...waitingRules.map((r) => ({ key: r.key, reason: `Its change still waits for approval in ${target.tenantName}. Refuse it there under Approvals, Connector Rules, or it appears once approved.` })));
   cleanup.deleted.unshift(...launchersDeleted);
   cleanup.failed.unshift(...launchersFailed);
   // Custom connectors this deployment created (a version uploaded to an existing one can't be taken back).
@@ -1686,15 +1749,20 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const sentFiles = connectorFilesSent(run);
   const filesOff = o.deleteAdded ? await takeFilesOff(run, target, sentFiles.filter((f) => !f.replaced)) : { deleted: [], failed: [] };
   cleanup.deleted.push(...filesOff.deleted);
-  cleanup.failed.push(...filesOff.failed, ...sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'SailPoint keeps no earlier copy of a file that was replaced. Upload the earlier one again on the source.' })));
+  cleanup.failed.push(...filesOff.failed);
+  const notPutBack = sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'This deployment replaced a file of the same name and SailPoint keeps no earlier copy. Upload the earlier one again on the source.' }));
+  notPutBack.push(...cannotPutBack(run, p));
   const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,
-    restored: all.objects.map(keyOf).sort(),
+    restored: all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k)).sort(),
     deploy: result,
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,
-    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k)), ...connectorsLeft, ...filesLeft],
+    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k) && !held.has(k)), ...connectorsLeft, ...filesLeft],
+    ...(notPutBack.length ? { notPutBack } : {}),
+    ...(held.size || neverChanged.size ? { requestsWaiting: [...held, ...rulesBefore.filter((r) => r.state === 'waiting' && neverChanged.has(r.key)).map((r) => r.key)].sort() } : {}),
+    ...(restoreWaiting.length ? { restoreWaiting } : {}),
   };
   run.save('rollback.json', rec);
   run.audit('rolled-back', actor, { reason, restored: rec.restored.length, deleted: rec.deleted.length, manualCleanup: rec.manualCleanup.length });
@@ -1707,7 +1775,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
  * that has since been deleted, a rate limit), so this is safe to run more than once.
  */
 export async function retryCleanup(run: Run, target: IscClient, actor: string): Promise<RollbackRecord> {
-  const rec = run.load<RollbackRecord | null>('rollback.json', null);
+  const rec = rollbackOf(run);
   if (!rec) throw new IscError('This deployment hasn\'t been rolled back.');
   const p = run.load<Plan>('plan.json');
   const added = new Set(p.adds);
@@ -1761,6 +1829,28 @@ export function connectorFilesSent(run: Run): { key: string; source: string; nam
     const had = String((src.object as any)?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim());
     return [{ key: keyOf(x), source: a.source, name: a.name, replaced: had.includes(a.name) }];
   });
+}
+
+/** What this deployment replaced and SailPoint gives nobody back: secrets, logos, and versions of a custom connector that was there. */
+export function cannotPutBack(run: Run, p: Plan): { key: string; reason: string }[] {
+  const written = run.load<DeployJournal | null>('deploy-journal.json', null)?.written ?? run.load<DeployRecord | null>('deploy.json', null)?.objects ?? [];
+  const did = (type: string) => written.filter((c) => c.key.startsWith(`${type}::`) && c.action !== 'unchanged').map((c) => c.key);
+  const out: { key: string; reason: string }[] = [];
+  const fields = new Map<string, string[]>();
+  for (const e of run.events().filter((x) => x.event === 'secret-supplied') as unknown as { key: string; field: string }[]) {
+    if (e.key in p.modifies) fields.set(e.key, [...new Set([...(fields.get(e.key) ?? []), String(e.field)])]);
+  }
+  for (const [key, f] of fields) out.push({ key, reason: `This deployment set ${f.join(', ')}. SailPoint never gives a secret out, so an earlier value can't be put back. Enter it again in SailPoint if you need it.` });
+  const added = new Set(p.adds);
+  for (const key of did('BRANDING_LOGO')) {
+    const brand = key.slice('BRANDING_LOGO::'.length).replace(/ \/ [^/]*$/, '');
+    if (!added.has(`BRANDING_CONFIG::${brand}`)) out.push({ key, reason: 'This deployment replaced the logo and the earlier picture was not kept. Upload it again in SailPoint.' });
+  }
+  const made = new Set(run.load<{ alias: string }[]>('connectors-created.json', []).map((c) => c.alias));
+  for (const key of did('CUSTOM_CONNECTOR')) {
+    if (!made.has(key.slice('CUSTOM_CONNECTOR::'.length))) out.push({ key, reason: 'This deployment uploaded a new version. SailPoint has no call to take a version back: upload the earlier one again.' });
+  }
+  return out;
 }
 
 async function takeFilesOff(run: Run, target: IscClient, files: { key: string; source: string; name: string }[]): Promise<CleanupResult> {

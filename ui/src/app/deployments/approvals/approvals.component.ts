@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 import { FrameService, stageKind } from '../../frame.service';
+import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { ApprovalItem } from '../deployments.models';
@@ -11,7 +12,7 @@ import { plural, splitKey, typeWords, when } from '../deployments.utils';
 /** Every deployment waiting for approval on one page. Each one ticked is still decided, and recorded, on its own. */
 @Component({
   selector: 'app-approvals',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PlainPipe],
   templateUrl: './approvals.component.html',
   styleUrl: './approvals.component.scss',
 })

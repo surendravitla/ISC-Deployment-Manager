@@ -14,7 +14,7 @@
   @if (caps() && !enabled()) {
     <div class="callout bad off" role="status"><app-icon name="block" [size]="20" /><div><p><strong>Export to Git is off.</strong> An admin switches it on under Settings, Features, and sets the folder under Settings, Git.</p></div></div>
   }
-  @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p></div></div> }
+  @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p></div></div> }
   @if (result(); as r) {
     <div class="callout info" role="status"><app-icon name="check-circle" [size]="20" /><div>
       <p>Saved {{ r.saved }} file{{ r.saved === 1 ? '' : 's' }}.

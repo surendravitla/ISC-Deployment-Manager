@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { compareForDeploy } from '../src/drift';
 import { forgetCalls, sharedDir } from '../src/ratelimit';
+import { checkRequestsWaiting, rollbackOf } from '../src/pipeline';
 import { status } from '../src/report';
 import { RuleState } from '../src/ruleapproval';
 import { Run } from '../src/run';
@@ -62,9 +63,22 @@ test('a rule refused in SailPoint is said, with who and why', async () => {
 test('a rollback says when a rule still waits, since it would appear once approved', async () => {
   const run = await ship('R3');
   assert.equal(await cli('rollback', '--run', 'runs/R3', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 1, 'something is left to do by hand');
-  const r = run.load<{ deleted: string[]; deleteFailed: { key: string; reason: string }[] }>('rollback.json');
-  assert.deepEqual(r.deleted, []);
-  assert.match(r.deleteFailed[0].reason, /still waits for approval/);
+  const r = rollbackOf(run)!;
+  assert.deepEqual([r.deleted, r.deleteFailed, r.manualCleanup, r.requestsWaiting], [[], [], [], ['CONNECTOR_RULE::Acme Rule']]);
+  // A record of an earlier version said it couldn't be deleted: read the same way.
+  run.save('rollback.json', { ...r, requestsWaiting: undefined, manualCleanup: ['CONNECTOR_RULE::Acme Rule'], deleteFailed: [{ key: 'CONNECTOR_RULE::Acme Rule', reason: 'Its change still waits for approval in acme.' }] });
+  assert.deepEqual([rollbackOf(run)!.requestsWaiting, rollbackOf(run)!.manualCleanup], [['CONNECTOR_RULE::Acme Rule'], []]);
+  const target = IscClient.fromEnv('ISC_DST');
+  assert.equal((await checkRequestsWaiting(run, target, 'test')).requestsWaiting!.length, 1, 'still waiting');
+  const [id, draft] = [...env.prd.ext.ruleDrafts.entries()][0];
+  Object.assign(draft, { status: 'APPROVAL_REJECTED' });
+  assert.deepEqual((({ requestsWaiting, manualCleanup }) => [requestsWaiting, manualCleanup])(await checkRequestsWaiting(run, target, 'test')), [[], []], 'rejected: nothing is left');
+  // Approved after all: it is in the tenant, so it is left to delete.
+  run.save('rollback.json', { ...r });
+  env.prd.ext.ruleDrafts.clear();
+  env.prd.add(item('CONNECTOR_RULE', 'Acme Rule', draft.body, id));
+  const after = await checkRequestsWaiting(run, target, 'test');
+  assert.deepEqual([after.requestsWaiting, after.manualCleanup], [[], ['CONNECTOR_RULE::Acme Rule']]);
 });
 
 test('only the fields a file in Git holds count as a change to a password policy', () => {
@@ -125,4 +139,50 @@ test('12 connector rules: 10 are sent, the deploy pauses, and carries on though 
   assert.deepEqual([...env.prd.ext.ruleDrafts.values()].map((d: any) => d.body.name).sort(), names, 'each one once');
   assert.equal(await cli('verify', '--run', 'runs/R12', '--actor', 'test-deployer'), 0);
   assert.equal(status(new Run('runs/R12'))[0], 'Deployed, waiting for a rule approval in SailPoint');
+});
+
+test('the configuration check after a deploy does not fail for a rule SailPoint still holds, nor roll it back', async () => {
+  env.prd.ext.holdRules = true;
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true } }, checks: { verify_wait_seconds: 0, config_check_after_deploy: true, on_verify_failure: 'rollback_delete' } }));
+  env.prd.add(item('CONNECTOR_RULE', 'Acme Other', { name: 'Acme Other', type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script: 'x' } }));
+  const run = await ship('R20');
+  const v = run.load<any>('verify.json');
+  assert.equal(v.passed, true);
+  assert.deepEqual([v.configCheck.missing, v.configCheck.waiting], [[], ['CONNECTOR_RULE::Acme Rule']]);
+  assert.equal(run.has('rollback.json'), false);
+});
+
+const changeRule = async (id: string) => {
+  const old = item('CONNECTOR_RULE', 'Acme Rule', { name: 'Acme Rule', type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script: 'return 1;' } }, '2c9180867a7c4f3b017a7c4f3b0188aa');
+  env.prd.add(old);
+  return ship(id);
+};
+const script = () => (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script;
+
+test('a changed rule SailPoint still holds: the rollback leaves the live one alone and says the request is open', async () => {
+  const run = await changeRule('R21');
+  assert.equal(await cli('rollback', '--run', 'runs/R21', '--actor', 'test-deployer', '--reason', 'test'), 1);
+  const r = rollbackOf(run)!;
+  assert.deepEqual([r.restored, r.requestsWaiting, r.restoreWaiting], [[], ['CONNECTOR_RULE::Acme Rule'], undefined], 'nothing is called put back');
+  assert.equal(script(), 'return 1;');
+  // Approved after the rollback all the same: the change is live, and that is said.
+  const target = IscClient.fromEnv('ISC_DST');
+  env.prd.ext.ruleDrafts.clear();
+  (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script = 'return null;';
+  const after = await checkRequestsWaiting(run, target, 'test');
+  assert.deepEqual([after.requestsWaiting, after.manualCleanup], [[], []]);
+  assert.match(after.notPutBack![0].reason, /approved after the rollback, so the change is live/);
+});
+
+test('an earlier rule put back waits for approval itself: not called put back until SailPoint has it live', async () => {
+  env.prd.ext.holdRules = false;
+  const run = await changeRule('R22');
+  assert.equal(script(), 'return null;');
+  env.prd.ext.holdRules = true;
+  assert.equal(await cli('rollback', '--run', 'runs/R22', '--actor', 'test-deployer', '--reason', 'test'), 1);
+  const r = rollbackOf(run)!;
+  assert.deepEqual([r.restored, r.restoreWaiting], [[], ['CONNECTOR_RULE::Acme Rule']]);
+  env.prd.ext.ruleDrafts.clear();
+  const after = await checkRequestsWaiting(run, IscClient.fromEnv('ISC_DST'), 'test');
+  assert.deepEqual([after.restoreWaiting, after.notPutBack ?? []], [[], []]);
 });

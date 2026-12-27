@@ -39,7 +39,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
     return p;
   }
   await announce(run, policy, target, 'planned', o.author,
-    `Planned: ${p.adds.length} to add, ${Object.keys(p.modifies).length} to modify. Waiting for approval.`,
+    `Planned: ${pipeline.planCounts(p)}. Waiting for approval.`,
     p.warnings.map((w) => `Warning: ${w}`));
   return p;
 }
@@ -162,7 +162,10 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord): Promise<void> {
   await announce(run, policy, client, 'rolled_back', actor,
     `Rolled back: ${r.restored.length} objects restored${r.deleted?.length ? `, ${r.deleted.length} added objects deleted` : ''}. Reason: ${r.reason}`,
-    r.manualCleanup.length ? [`Delete by hand: ${r.manualCleanup.join(', ')}`] : []);
+    [...(r.manualCleanup.length ? [`Added by this deployment and still in ${client.tenantName}: ${r.manualCleanup.join(', ')}`] : []),
+      ...(r.notPutBack?.length ? [`Not put back: ${r.notPutBack.map((x) => x.key).join(', ')}`] : []),
+      ...(r.requestsWaiting?.length ? [`Reject in SailPoint (Approvals, Connector Rules), or they go live once approved: ${r.requestsWaiting.join(', ')}`] : []),
+      ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${r.restoreWaiting.join(', ')}`] : [])]);
 }
 
 export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false) {

@@ -31,7 +31,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
-import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
@@ -286,6 +286,8 @@ export interface DeploymentSummary {
   author: string;
   target: string;
   adds: number;
+  /** Objects this deployment deletes in the target. */
+  deletes: number;
   modifies: number;
   warnings: number;
   status: string;
@@ -325,7 +327,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   const events = run.events();
   return {
     id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: p.target,
-    adds: p.adds.length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
+    adds: addedKeys(p).length, deletes: deletedKeys(p).length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
     planned: p.created, problems: Math.max((p.blockers ?? []).length, stopped.length),
@@ -793,7 +795,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     if (!r.allowed) rollbackReason = r.reason ?? 'You are not a deployer.';
   }
   // Planned deletes and attached files sit in adds too, but the deployment didn't add them: rollback can't remove them.
-  const notWritten = new Set(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []);
+  // Nor is a connector rule there that SailPoint still holds, or refused.
+  const notWritten = new Set(run.has('deploy.json') ? [...stillHeld(run).map((h) => h.key), ...rulesNotLive(run).filter((r) => r.state !== 'missing').map((r) => r.key)] : []);
   const addedObjects = [
     ...(run.load<Plan>('plan.json').adds ?? []).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !notWritten.has(k)).map((key) => ({ key, warning: deleteWarning(key) })),
     // Connector files it put on sources that were there: taken off again.
@@ -830,7 +833,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
       if (problems.length) heldReason = problems[0];
     }
   }
-  const leftToDelete = run.load<{ manualCleanup?: string[] } | null>('rollback.json', null)?.manualCleanup ?? [];
+  const leftToDelete = rollbackOf(run)?.manualCleanup ?? [];
   let cleanupReason: string | null = null;
   if (!leftToDelete.length) cleanupReason = 'Nothing is left to delete.';
   else if (busy) cleanupReason = busyText;
@@ -893,7 +896,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     ticketStatus: ts, ticketError,
     deploy: run.load('deploy.json', null as unknown),
     verify: run.load('verify.json', null as unknown),
-    rollback: run.load('rollback.json', null as unknown),
+    rollback: rollbackOf(run) as unknown,
     events: run.events(),
     activityProblem: run.activityProblem(),
     rollbackPoint: run.has('target-before.json') ? { takenAt: statSync(join(run.dir, 'target-before.json')).mtime.toISOString() } : null,
@@ -1546,7 +1549,12 @@ export async function startRollback(o: EngineOptions, id: string, viewer: Viewer
 export async function checkRuleApprovals(o: EngineOptions, id: string, viewer: Viewer | null): Promise<{ rules: number; notLive: number }> {
   const run = mustRun(o, id);
   const who = await mustApproveOrDeploy(o, viewer);
-  if (!run.has('deploy.json') || run.has('rollback.json')) throw new EngineError('This deployment is not deployed.', 409);
+  if (!run.has('deploy.json') && !run.has('rollback.json')) throw new EngineError('This deployment is not deployed.', 409);
+  if (run.has('rollback.json')) {
+    const back = await checkRequestsWaiting(run, runTarget(o, run.load<Plan>('plan.json')), who.name);
+    run.save('report.html', render(run));
+    return { rules: back.requestsWaiting?.length ?? 0, notLive: back.requestsWaiting?.length ?? 0 };
+  }
   const r = await checkRunRules(run, runTarget(o, run.load<Plan>('plan.json')), who.name);
   run.save('report.html', render(run));
   return { rules: r.length, notLive: r.filter((x) => x.state !== 'live').length };
@@ -1812,11 +1820,12 @@ async function runDrift(o: EngineOptions, st: Stage, actor: string, step: (s: st
   // Alert when something changed outside the app, once per distinct set of changes.
   const sig = (x: DriftReport | null) => (x ? JSON.stringify([x.added, x.removed, Object.keys(x.changed)]) : '');
   if (n && (sig(r) !== sig(before) || before?.accepted)) {
-    const items = [...r.added.map((k) => `Added: ${k}`), ...r.removed.map((k) => `Deleted: ${k}`), ...Object.entries(r.changed).map(([k, f]) => `Changed: ${k} (${f.slice(0, 3).join(', ')}${f.length > 3 ? ', ...' : ''})`)];
+    const items = [...r.added.map((k) => `New: ${k}`), ...r.removed.map((k) => `Gone: ${k}`), ...Object.entries(r.changed).map(([k, f]) => `Changed: ${k} (${f.slice(0, 3).join(', ')}${f.length > 3 ? ', ...' : ''})`)];
     await notify(policy, {
       event: 'drift_found', runId: '', ticket: '', title: '', target: r.tenant, actor: '',
-      summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed outside Deployment Manager since ${r.baselineAt.slice(0, 10)}.`,
-      details: [...items.slice(0, 15), ...(items.length > 15 ? [`and ${items.length - 15} more`] : [])],
+      summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed since ${r.baselineAt.slice(0, 10)}, and not through a deployment: someone changed them there, or SailPoint did.`,
+      // An object SailPoint holds without a name is known by its id only.
+      details: [...items.map((x) => x.replace(/::[0-9a-f]{32}(?= |$)/, (id) => `${id} (it has no name)`)).slice(0, 15), ...(items.length > 15 ? [`and ${items.length - 15} more`] : [])],
       home: true,
     }, needStageClient(st)).catch(() => []);
   }

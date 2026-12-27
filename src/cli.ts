@@ -47,6 +47,7 @@ import { deployRun, planRun, recordDecision, rollbackRun, verifyRun, watchRun } 
 import { CHECK_KEYS, Checks, checkPlan, loadPolicy, resolveChecks, stagesOf } from './policy';
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
+import { ruleStateText, rulesNotLive } from './ruleapproval';
 import { Plan, VerifyResult } from './pipeline';
 import { canonicalHash } from './run';
 import { render } from './report';
@@ -361,6 +362,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const run = new Run(need(a, 'run'));
         const v = await verifyRun(run, targetOf(a, policy, run), policy, actor(a, 'actor'), str(a, 'wait') ? Number(str(a, 'wait')) : undefined);
         log(`Verification ${v.passed ? 'PASSED' : 'FAILED'}: ${Object.keys(v.unexpectedChanges).length} identities with unexpected changes, ${v.newlyFailingSources.length} newly failing sources`);
+        for (const r of rulesNotLive(run)) log(`Not live yet: ${ruleStateText(r, targetOf(a, policy, run).tenantName)}`);
         if (v.configCheck) log(`Config check: ${Object.keys(v.configCheck.mismatched).length} deployed objects differ from the plan, ${v.configCheck.missing.length} missing, ${v.configCheck.otherChanges.length} other objects changed since planning.`);
         if (v.watch) log(`Re-check scheduled for ${v.watch.dueAt} (run "iscdm watch" then, or keep the app running).`);
         if (v.rollback) log(`Rolled back automatically (${v.rollback.restored.length} objects restored).`);
@@ -370,14 +372,20 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const rbRun = new Run(need(a, 'run'));
         const r = await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, a['delete-added'] === true || a['delete-added'] === 'true');
         log(`Restored ${r.restored.length} objects.`);
-        if (r.deleted.length) log(`Deleted ${r.deleted.length} objects this deployment added: ${r.deleted.join(', ')}`);
+        if (r.deleted.length) log(`No longer in the target, of what this deployment added: ${r.deleted.join(', ')}`);
+        for (const f of r.notPutBack ?? []) log(`Not put back: ${f.key}: ${f.reason}`);
         for (const f of r.deleteFailed) log(`Couldn't delete ${f.key}: ${f.reason}`);
         if (r.manualCleanup.length) {
-          log(r.deleted.length || r.deleteFailed.length ? 'Delete by hand:' : "Delete by hand (Config Hub can't remove added objects; or re-run with --delete-added):");
+          log(`Added by this deployment and still in the target${a['delete-added'] ? '' : ' (delete them by hand, or use --delete-added when rolling back)'}:`);
           r.manualCleanup.forEach((k) => log(`  ${k}`));
         }
         // A pipeline must not show a rollback as done while something it was asked to delete is still there.
-        return r.deleteFailed.length ? 1 : 0;
+        if (r.requestsWaiting?.length) {
+          log('Never live, but SailPoint still holds the requests. Reject them there (Approvals, Connector Rules), or they go live once approved:');
+          r.requestsWaiting.forEach((k) => log(`  ${k}`));
+        }
+        if (r.restoreWaiting?.length) log(`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${r.restoreWaiting.join(', ')}`);
+        return r.deleteFailed.length || r.restoreWaiting?.length || r.notPutBack?.length || r.requestsWaiting?.length ? 1 : 0;
       }
       case 'report': {
         const run = new Run(need(a, 'run'));

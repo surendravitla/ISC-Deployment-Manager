@@ -614,7 +614,7 @@
           <div class="panel-head"><h2 tabindex="-1" id="h-git">Git</h2></div>
           <p class="panel-note">The repository's address and access token are under Connections. Values per tenant are saved as placeholders, and secrets are never written. Needs "Export to Git" or "Deploy from Git" under Features.</p>
           <div class="rows">
-            <div class="row"><label for="git-from">Deployments may come from<span class="sub">One place only keeps two people from changing the same tenant in two ways. The others are refused, also for plans made before. A pipeline follows this too: it looks for a marker this app keeps in the target tenant. Rolling back always works.</span></label>
+            <div class="row"><label for="git-from">Deployments may come from<span class="sub">One place only keeps two people from changing the same tenant in two ways. The others are refused, also for plans made before. A pipeline follows this too: it looks for a marker this app keeps in the target tenant. Rolling back isn't affected by this.</span></label>
               <select id="git-from" [disabled]="!canEdit()" [ngModel]="d.extras.git.deploy_from" (ngModelChange)="d.extras.git.deploy_from = $event; touched()">
                 <option value="either">The sandbox or Git, chosen each time</option><option value="sandbox">The sandbox only</option><option value="git">Git only, planned in this app</option><option value="pipeline">The Git pipeline only</option>
               </select></div>

@@ -96,7 +96,7 @@ test('full app flow: create, approve, deploy and verify, roll back, report', asy
   const html = reportHtml(o(), id);
   assert.match(html, /Rolled back/);
   assert.match(html, /HR team asked to wait/);
-  assert.match(html, /Delete these by hand/);
+  assert.match(html, /Still in the target/);
 });
 
 test('one step at a time, and inputs are checked', async () => {
