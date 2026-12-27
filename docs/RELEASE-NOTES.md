@@ -68,6 +68,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   the next stage, until the rule is live. A refusal is shown with who and why.
 - **Fixed: a logo or connector file** was not sent again after its branding or source had been deleted and made anew.
 - **Fixed: schedules, machine classifications and password policies from Git** looked changed after they were deployed.
+- **Virtual appliance clusters:** a plan says when the cluster of a new source has no working appliance, and lists the working
+  ones first when the source's own cluster isn't in the tenant.
 - **A new branding with a sender address the tenant has not verified** is created without that address, and says so.
 - **Tenant changes** no longer list the states SailPoint adds to an identity profile the app deployed.
 - **Lifecycle states go by their identity profile as well**, as in "Employees / Active". Most profiles have a state called

@@ -273,7 +273,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
 
   // Sources: route, secrets, kept lists, connector files.
   const names = secretNames(i.dataDir);
-  let clusters: string[] | null = null;
+  let clusters: any[] | null = null;
   // A source with attached files is planned even when nothing else in it changed, so its files are compared.
   for (const it of items.filter((o) => o.self?.type === 'SOURCE' && (i.touched.has(keyOf(o)) || att.some((a) => a.source === o.self?.name)))) {
     const name = String(it.self?.name);
@@ -296,9 +296,15 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const refs: Ref[] = [];
       collectRefs(sp.key, sandboxFull, '', refs);
       for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name)) {
-        clusters ??= (await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null))?.map((c) => String(c.name)) ?? null;
-        if (clusters && !clusters.includes(r.name!)) {
-          const have = clusters.length ? ` Clusters there: ${clusters.slice(0, 5).join(', ')}${clusters.length > 5 ? ', ...' : ''}.` : '';
+        clusters ??= await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null);
+        const mine = clusters?.find((c) => String(c.name) === r.name);
+        if (mine && sp.create && sp.needed.length && clusterTrouble(mine)) {
+          cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}, so SailPoint may refuse the source's secrets and its connection can't work. Choose a working cluster.` });
+        }
+        if (clusters && !mine) {
+          // The ones that work first: those are the ones to choose from.
+          const list = [...clusters].sort((a, b) => Number(!!clusterTrouble(a)) - Number(!!clusterTrouble(b))).map((c) => `${c.name}${clusterTrouble(c) ? ` (${clusterTrouble(c)})` : ''}`);
+          const have = list.length ? ` Clusters there: ${list.slice(0, 8).join(', ')}${list.length > 8 ? ', ...' : ''}.` : '';
           blockers.push(`${sp.key}: needs virtual appliance cluster "${r.name}" (${r.path}), which ${i.target.tenantName} doesn't have.${have} Add a value per tenant for the cluster name (Settings, Values per tenant), or point the source at a cluster there.`);
         }
       }
@@ -537,6 +543,15 @@ export function withPlanned(full: any, planned: any, o: { listsWin?: boolean } =
   }
   if (typeof planned === 'object' || typeof full === 'object') return full;
   return planned === '' ? full : planned;
+}
+
+/** Why a virtual appliance cluster can't serve a source, in words; null when nothing says so. */
+export function clusterTrouble(c: any): string | null {
+  const st = String(c?.status ?? '');
+  if (st === 'NO_CLIENTS') return 'has no virtual appliance';
+  if (st === 'FAILED') return 'has failed';
+  if (st === 'CONFIGURING') return 'is still being set up';
+  return null;
 }
 
 export interface CustomConnector { id: string; alias?: string; name?: string }
