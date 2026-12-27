@@ -366,6 +366,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         if (v.configCheck) log(`Config check: ${Object.keys(v.configCheck.mismatched).length} deployed objects differ from the plan, ${v.configCheck.missing.length} missing, ${v.configCheck.otherChanges.length} other objects changed since planning.`);
         for (const [k, f] of Object.entries(v.configCheck?.mismatched ?? {})) log(`  differs: ${k} (${f.join(', ')})`);
         for (const k of v.configCheck?.missing ?? []) log(`  missing: ${k}`);
+        for (const k of v.configCheck?.otherChanges ?? []) log(`  also changed since planning: ${k}`);
         for (const s of v.newlyFailingSources) log(`  source failing: ${s.name}: ${s.detail}`);
         for (const k of Object.keys(v.unexpectedChanges)) log(`  unexpected changes: ${k}`);
         if (v.watch) log(`Re-check scheduled for ${v.watch.dueAt} (run "iscdm watch" then, or keep the app running).`);

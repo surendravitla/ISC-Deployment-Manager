@@ -58,6 +58,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a good deployment from Git could be called failed by the full configuration check.** Ids that differ in every
   tenant, and what SailPoint fills in by itself (where a form is used, the name of a correlation), are no difference any
   more. A comparison shows the name of what an id points to. The command line now names the objects and fields that differ.
+- **GitLab, Azure DevOps and Jenkins do what GitHub does:** they deploy from files in Git by merge, roll back, wait for
+  SailPoint's allowance, and refuse an approval by anyone who wrote part of the change. All run the same steps
+  (`ci/steps.sh`). On Azure DevOps the approval had no key to open the plan with; fixed.
+- **Fixed: the full configuration check** called connector files and logos missing, and settings a new source comes with
+  a change by somebody else.
 - **Fixed: every save in Settings was also noted in the settings history as a change made outside the app** and as
   accepted. Lines of that kind written by 1.2.0 release candidates at the moment of a save can be ignored.
 - **Fixed: after a rollback of an identity profile or source,** its states, change detection and classification were

@@ -6,18 +6,23 @@ template runs the same `iscdm` commands, so the plan, the safety rules and the r
 
 | Tool | Template | How approval works | Who is recorded |
 |---|---|---|---|
-| GitHub Actions | `.github/workflows/deploy.yml` | Environment `production` with required reviewers and *Prevent self-review* | The reviewer, read from the run's approvals |
-| GitLab CI/CD | `ci/gitlab/.gitlab-ci.yml` | Manual `approve` and `deploy` jobs, restricted by protected environments | Whoever clicks each job (`GITLAB_USER_LOGIN`) |
-| Azure DevOps | `ci/azure-devops/azure-pipelines.yml` | Approvals checks on environments `deployment-approval` and `production` | The approver, from the Approvals API (`record-approver.js`) |
-| Jenkins | `ci/jenkins/Jenkinsfile` | `input` steps limited to `deployment-approvers` and `deployment-deployers` | Whoever answers each step |
-| Anything else | Call `npx iscdm ...` from any script | Run `iscdm approve --approver <name>` where your tool records approval | The name you pass |
+| GitHub Actions | [`ci/github/`](github/README.md) | An approving review of the last commit | The reviewer |
+| GitLab CI/CD | `ci/gitlab/.gitlab-ci.yml` | Manual `approve` and `deploy` jobs; with protected environments limited to your groups | Whoever starts each job |
+| Azure DevOps | `ci/azure-devops/azure-pipelines.yml` | Approvals checks on the environments `deployment-approval` and `production` | The approver of each stage, from Azure DevOps |
+| Jenkins | `ci/jenkins/Jenkinsfile` | `input` steps limited to `APPROVERS` and `DEPLOYERS` | Whoever answers each step |
+| Anything else | `ci/steps.sh`, or the `iscdm` commands from any script | Run the `approve` step where your tool records an approval | The name you pass |
+
+GitLab, Azure DevOps and Jenkins fetch the app at the version pinned in the file and run `ci/steps.sh`: `plan`,
+`approve`, `deploy` (which waits when SailPoint's allowance is used up, verifies and writes the report) and `rollback`.
+Each file deploys what a merge changed under `config/`, or objects of the sandbox under a ticket, and says at its top
+which settings and secrets it needs. Nobody who wrote part of a change can approve it.
 
 **One key for every job.** The run files are sealed. Where the plan and the deploy run on different machines, give every
 job the same `ISCDM_SECRETS_KEY` (`openssl rand -base64 32`, kept in the tool's secret store), or the deploy stops before
 writing anything because it can't open the plan. The GitHub workflows in `ci/github/` work it out themselves.
 
-**Deploying from files in Git** instead of straight from the sandbox: see [github/README.md](github/README.md) for ready
-workflows. In another tool, use the same commands:
+**Deploying from files in Git**: the repository holds `config/`, `policy.json` and, if you need it, `owners.json`, as
+[github/README.md](github/README.md) describes. Without `ci/steps.sh` the commands are:
 
 ```sh
 npx iscdm files  --out config                                    # the sandbox's objects as files
@@ -33,6 +38,3 @@ after approval. Notifications and change-ticket checks (see the main README) wor
 
 The run folder (`runs/<ticket>/`) is passed between steps as a pipeline artifact. Keep it: it is the
 evidence (plan, approvals, deploy, verification, audit trail, `report.html`).
-
-**Check on first use:** Azure DevOps' `record-approver.js` matches approvals to the run by its build id;
-confirm it prints the right person on your first run.

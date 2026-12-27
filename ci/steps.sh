@@ -1,0 +1,89 @@
+#!/bin/sh
+# The steps of a deployment, the same for every pipeline tool. The templates in ci/gitlab, ci/azure-devops and
+# ci/jenkins fetch the app at a pinned version and call this script:
+#
+#   steps.sh plan       what is deployed: HEAD and BASE (files in Git), or SELECTION (objects of the sandbox)
+#   steps.sh approve    records APPROVER
+#   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
+#   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added
+#
+# From the tool: TICKET, TITLE, AUTHOR, ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY,
+# ISC_SRC_* for objects of the sandbox, and ISCDM_SECRET_<NAME> for secrets the files name.
+# REPLACE_SECRETS=yes also replaces secrets the target already has.
+# Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
+set -eu
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+RUNS=${RUNS:-runs}
+export ISCDM_DATA_DIR="${ISCDM_DATA_DIR:-$RUNS}"
+iscdm() { node "$HERE/dist/cli.js" "$@"; }
+stop() { echo "$1" >&2; exit 1; }
+need() { eval "v=\${$1:-}"; [ -n "$v" ] || stop "$1 is not set."; }
+
+need TICKET
+case "$TICKET" in *[!A-Za-z0-9._-]*) stop "TICKET may hold letters, digits, dots, dashes and underscores only.";; esac
+RUN="$RUNS/$TICKET"
+
+case "${1:-}" in
+  plan)
+    need AUTHOR
+    # What the check on a pull request shows must open in the deploy, which may run on another machine.
+    need ISCDM_SECRETS_KEY
+    mkdir -p "$RUNS"
+    if [ -n "${HEAD:-}" ]; then
+      need BASE
+      git -c core.quotePath=false diff --name-only "$BASE" "$HEAD" -- config > "$RUNS/changed.txt"
+      [ -s "$RUNS/changed.txt" ] || { echo "Nothing under config/ changed between $BASE and $HEAD, so there is nothing to deploy."; exit 0; }
+      # Everyone who wrote part of it: none of them may approve it.
+      git log --format='%ae%n%ce%n%an' "$BASE..$HEAD" | sort -u > "$RUNS/wrote.txt"
+      # The rules come from the branch that is deployed, so a change can't loosen them for itself.
+      git show "$BASE:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $BASE. See ci/github/README.md."
+      iscdm bundle --folder config --changed "$RUNS/changed.txt" --commit "$HEAD" ${REPLACE_SECRETS:+--replace-secrets} --ref "${REF:-$TICKET}" ${REPOSITORY:+--repository "$REPOSITORY"} --out "$RUNS/bundle.json"
+    else
+      need SELECTION
+      iscdm export --prefix ISC_SRC --select "$SELECTION" --out "$RUNS/bundle.json"
+    fi
+    set -- --bundle "$RUNS/bundle.json" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
+    [ -f owners.json ] && set -- "$@" --owners owners.json
+    [ -n "${CANARIES:-}" ] && [ -f "$CANARIES" ] && set -- "$@" --canaries "$CANARIES"
+    rc=0; iscdm plan "$@" || rc=$?
+    # The bundle is in the run folder too, sealed. This copy is not, and it must not be kept.
+    rm -f "$RUNS/bundle.json"
+    exit "$rc"
+    ;;
+  approve)
+    need APPROVER
+    [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to approve."; exit 0; }
+    if [ -f "$RUNS/wrote.txt" ]; then
+      for who in "$APPROVER" "${APPROVER_EMAIL:-$APPROVER}"; do
+        # The tool may know a person by an address, by the part before the @, or by name.
+        awk -v who="$who" 'BEGIN { who = tolower(who) } { line = tolower($0); part = line; sub(/@.*/, "", part); if (line == who || part == who) found = 1 } END { exit !found }' "$RUNS/wrote.txt" &&
+          stop "$APPROVER wrote part of this change, so somebody else has to approve it."
+      done
+    fi
+    iscdm approve --run "$RUN" --approver "$APPROVER" --comment "${COMMENT:-Approved in the pipeline}"
+    ;;
+  deploy)
+    need DEPLOYER
+    [ -f "$RUN/plan.json" ] || { echo "Nothing was planned, so there is nothing to deploy."; exit 0; }
+    # 75: SailPoint's allowance is used up for now and nothing more was written. Tried again, twice at most.
+    tries=${TRIES:-3}; n=1; rc=0
+    while :; do
+      rc=0; iscdm apply --run "$RUN" --actor "$DEPLOYER" || rc=$?
+      [ "$rc" -eq 75 ] && [ "$n" -lt "$tries" ] || break
+      n=$((n + 1)); echo "Waiting ${WAIT:-600} seconds for SailPoint's allowance."; sleep "${WAIT:-600}"
+    done
+    if [ "$rc" -eq 0 ]; then iscdm verify --run "$RUN" --actor "$DEPLOYER" || rc=$?; fi
+    iscdm report --run "$RUN" || true
+    exit "$rc"
+    ;;
+  rollback)
+    need DEPLOYER; need REASON
+    set -- --run "$RUN" --actor "$DEPLOYER" --reason "$REASON"
+    [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
+    rc=0; iscdm rollback "$@" || rc=$?
+    iscdm report --run "$RUN" || true
+    exit "$rc"
+    ;;
+  *) stop "Use: steps.sh plan | approve | deploy | rollback" ;;
+esac

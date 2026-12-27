@@ -1,26 +1,26 @@
-// Prints who approved this pipeline run's check for an environment, using the Azure DevOps
-// Approvals API (GET _apis/pipelines/approvals, $expand=steps). Usage: node record-approver.js <environment>
-// Needs SYSTEM_ACCESSTOKEN, and the predefined SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_BUILDID.
-// Verify on your first run: the approval's pipeline-run fields are matched by the run id below.
+// Prints who approved the Approvals check of one stage of this pipeline run. Usage: node record-approver.js <stage>
+// Needs SYSTEM_ACCESSTOKEN, and the predefined SYSTEM_COLLECTIONURI, SYSTEM_TEAMPROJECT and BUILD_BUILDID.
+// The run's timeline holds, under the stage, a record for each approval; the approval of that id says who gave it.
 const env = process.env;
-const envName = process.argv[2] || '';
+const stageName = process.argv[2] || '';
+
+async function get(path) {
+  const r = await fetch(`${env.SYSTEM_COLLECTIONURI}${encodeURIComponent(env.SYSTEM_TEAMPROJECT)}/_apis/${path}`, { headers: { Authorization: `Bearer ${env.SYSTEM_ACCESSTOKEN}` } });
+  if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) throw new Error(`Azure DevOps answered HTTP ${r.status} to ${path.split('?')[0]}. The pipeline's own token has to be allowed to read builds.`);
+  return r.json();
+}
 
 async function main() {
-  const base = `${env.SYSTEM_COLLECTIONURI}${encodeURIComponent(env.SYSTEM_TEAMPROJECT)}`;
-  const url = `${base}/_apis/pipelines/approvals?state=approved&$expand=steps&api-version=7.1`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${env.SYSTEM_ACCESSTOKEN}` } });
-  if (!r.ok) throw new Error(`Approvals API answered HTTP ${r.status}`);
-  const runId = String(env.BUILD_BUILDID);
-  const approvals = ((await r.json()).value || []).filter((a) => {
-    const owner = a.pipeline && a.pipeline.owner ? String(a.pipeline.owner.id) : '';
-    return owner === runId || JSON.stringify(a).includes(`/${runId}`) || JSON.stringify(a).includes(`buildId=${runId}`);
-  });
-  const steps = approvals
-    .filter((a) => !envName || JSON.stringify(a).toLowerCase().includes(envName.toLowerCase()) || approvals.length === 1)
-    .flatMap((a) => a.steps || [])
-    .filter((s) => s.status === 'approved' && s.actualApprover)
+  const records = (await get(`build/builds/${env.BUILD_BUILDID}/timeline?api-version=7.1`)).records || [];
+  const stage = records.find((x) => x.type === 'Stage' && [x.identifier, x.name].includes(stageName));
+  if (!stage) throw new Error(`This run has no stage "${stageName}".`);
+  const under = (x) => { for (let r = x, n = 0; r && n < 20; r = records.find((y) => y.id === r.parentId), n += 1) if (r.id === stage.id) return true; return false; };
+  const ids = records.filter((x) => x.type === 'Checkpoint.Approval' && under(x)).map((x) => x.id);
+  if (!ids.length) throw new Error(`Stage "${stageName}" has no Approvals check. Add one to its environment, so somebody has to approve it.`);
+  const approvals = (await get(`pipelines/approvals?approvalIds=${ids.join(',')}&$expand=steps&api-version=7.1`)).value || [];
+  const steps = approvals.flatMap((a) => a.steps || []).filter((s) => s.status === 'approved' && s.actualApprover)
     .sort((x, y) => String(y.lastModifiedOn || '').localeCompare(String(x.lastModifiedOn || '')));
-  if (!steps.length) throw new Error(`No approval found for environment "${envName}" in run ${runId}.`);
+  if (!steps.length) throw new Error(`Nobody approved stage "${stageName}".`);
   const who = steps[0].actualApprover;
   process.stdout.write(who.uniqueName || who.displayName || who.id);
 }

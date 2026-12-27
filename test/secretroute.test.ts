@@ -207,7 +207,7 @@ test('connector files: uploaded when new, with their checksum checked; not again
   process.env.ISCDM_DATA_DIR = dataDir;
   const a = saveAttachment(dataDir, 'acme-driver.jar', Buffer.from('driver bytes v1'));
   const go = async (t: string) => {
-    writeFileSync('policy.json', JSON.stringify({ extras: { features: { source_route: true, connector_files: true }, connector_file_approval: false } }));
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { source_route: true, connector_files: true }, connector_file_approval: false } }));
     writeFileSync('select.txt', 'SOURCE::Acme DB\n');
     assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
     const b = withPseudoItems(json('bundle.json'), [{ kind: 'connector-file', source: 'Acme DB', name: a.name, bytes: a.bytes, sha256: a.sha256 }], []);
@@ -221,6 +221,12 @@ test('connector files: uploaded when new, with their checksum checked; not again
   assert.equal(prd.ext.uploads['PRD-DB']?.length, 1);
   const journal = json('runs/CHG18/deploy-journal.json');
   assert.equal(journal.written.find((x: any) => x.key.startsWith('CONNECTOR_FILE::'))?.action, 'created', 'the uploaded file is reported as uploaded');
+  // The export holds no files and, on some tenants, no cluster: the full check calls neither a difference.
+  prd.exportDropsCluster = true;
+  await cli('verify', '--run', 'runs/CHG18', '--actor', 'test-deployer');
+  const cc = json('runs/CHG18/verify.json').configCheck;
+  assert.deepEqual([cc.missing, cc.mismatched, cc.otherChanges], [[], {}, []]);
+  prd.exportDropsCluster = false;
   const p2 = await go('CHG19');
   assert.equal(p2.coverage.files[0].files[0].upload, false);
   // A new version of the file for a source that is otherwise unchanged is still uploaded.

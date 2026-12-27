@@ -1,0 +1,70 @@
+// Drives the Jenkins server of jenkins.sh as three people and checks what reaches the simulated target.
+const assert = require('node:assert/strict');
+const J = 'http://127.0.0.1:8080';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const as = (who, path, method = 'GET', body) => fetch(J + path, { method, body, redirect: 'manual', headers: { authorization: `Basic ${Buffer.from(`${who}:${who}`).toString('base64')}`, ...(body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) } });
+const json = async (who, path) => { const r = await as(who, path); return r.ok ? r.json() : null; };
+const target = async () => (await fetch('http://127.0.0.1:18090/objects')).json();
+let n = 0;
+
+async function start(who, params = {}) {
+  const before = (await json(who, '/job/isc/api/json?tree=lastBuild[number]'))?.lastBuild?.number ?? 0;
+  // The very first build has no parameters yet: Jenkins learns them from the file.
+  const r = await as(who, before ? '/job/isc/buildWithParameters' : '/job/isc/build', 'POST', new URLSearchParams(params).toString() || undefined);
+  assert.ok(r.status < 400, `start: HTTP ${r.status}`);
+  n = before + 1;
+  return n;
+}
+async function until(build, what) {
+  for (let i = 0; i < 200; i += 1) {
+    const b = await json('author', `/job/isc/${build}/api/json?tree=building,result`);
+    if (b && !b.building) return { result: b.result };
+    const p = b && await json('author', `/job/isc/${build}/wfapi/pendingInputActions`);
+    if (p?.length && (!what || new RegExp(what).test(p[0].message))) return { input: p[0] };
+    await wait(3000);
+  }
+  throw new Error(`build ${build} neither ended nor asked`);
+}
+const answer = async (who, build, input) => { const r = await as(who, `/job/isc/${build}/input/${input.id}/proceedEmpty`, 'POST'); await wait(4000); return r.status; };
+const log = async (build) => (await as('author', `/job/isc/${build}/consoleText`)).text();
+const ends = async (build, result) => { const r = await until(build, 'nothing asks this'); if (r.result !== result) console.log((await log(build)).slice(-6000)); assert.equal(r.result, result, `build ${build}`); };
+
+(async () => {
+  for (let i = 0; i < 100; i += 1) { if ((await as('author', '/job/isc/api/json').catch(() => null))?.ok) break; await wait(3000); }
+
+  // The last merge: planned, not approved by its author, approved and deployed by two others.
+  let b = await start('author');
+  let r = await until(b, 'Approve');
+  assert.ok(r.input, `no approval was asked: ${(await log(b)).slice(-6000)}`);
+  await answer('author', b, r.input);
+  await ends(b, 'FAILURE');
+  assert.match(await log(b), /started this build, so somebody else has to approve it/);
+  assert.deepEqual(await target(), []);
+
+  b = await start('author', { ACTION: 'deploy' });
+  r = await until(b, 'Approve'); assert.ok((await answer('deployer', b, r.input)) >= 400, 'who may not approve is refused by Jenkins');
+  r = await until(b, 'Approve'); await answer('approver', b, r.input);
+  r = await until(b, 'Deploy'); await answer('deployer', b, r.input);
+  await ends(b, 'SUCCESS');
+  assert.deepEqual(await target(), ['TRANSFORM::Acme Git']);
+  assert.ok(!/client-secret|BwcHBwc/.test(await log(b)), 'no secret in the log');
+  const deployed = b;
+
+  b = await start('author', { ACTION: 'roll back', DEPLOYMENT: String(deployed), REASON: 'test', DELETE_ADDED: 'true' });
+  r = await until(b, 'Roll back'); await answer('deployer', b, r.input);
+  await ends(b, 'SUCCESS');
+  assert.deepEqual(await target(), []);
+
+  // Objects of the sandbox under a ticket; the approver doesn't deploy.
+  b = await start('author', { ACTION: 'deploy', TICKET: 'CHG7', TITLE: "Acme's change" });
+  r = await until(b, 'Approve'); await answer('approver', b, r.input);
+  r = await until(b, 'Deploy'); await answer('approver', b, r.input);
+  await ends(b, 'FAILURE');
+  assert.deepEqual(await target(), []);
+  b = await start('author', { ACTION: 'deploy', TICKET: 'CHG8', TITLE: "Acme's change" });
+  r = await until(b, 'Approve'); await answer('approver', b, r.input);
+  r = await until(b, 'Deploy'); await answer('deployer', b, r.input);
+  await ends(b, 'SUCCESS');
+  assert.deepEqual(await target(), ['TRANSFORM::Acme Sandbox']);
+  console.log('Jenkins: plan, approval, deploy, rollback and the refusals work.');
+})().catch((e) => { console.error(e); process.exit(1); });

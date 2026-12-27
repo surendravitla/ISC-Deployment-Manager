@@ -1486,6 +1486,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const types = [...new Set([...before.objects, ...bundle.objects].map((x) => keyOf(x).split('::')[0]))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const after = await exportConfig(target, types, `iscdm config check ${run.id}`);
   run.save('target-after.json', after);
+  // Some tenants leave the cluster out of an export: read from the sources themselves.
+  after.objects = await withClusters(target, bundle.objects, after.objects);
   const waiting = (await checkRunRules(run, target, 'config check').catch(() => [])).filter((r) => r.state === 'waiting').map((r) => r.key);
   const held = new Set([...stillHeld(run).map((h) => h.key), ...waiting]);
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
@@ -1498,11 +1500,18 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     if (left?.length) mine.changed[e.key] = left; else delete mine.changed[e.key];
   }
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
+  // SailPoint gives a new source change detection and classification of its own, and a new profile its first states.
+  const cameWith = (k: string): boolean => {
+    const [type, name] = [k.split('::')[0], k.slice(k.indexOf('::') + 2)];
+    const owner = type === 'LIFECYCLE_STATE' ? 'IDENTITY_PROFILE' : /^(SOURCE_|MACHINE_CLASSIFICATION$)/.test(type) ? 'SOURCE' : '';
+    return !!owner && p.adds.some((x) => x === `${owner}::${name}` || (x.startsWith(`${owner}::`) && name.startsWith(`${x.slice(owner.length + 2)} / `)));
+  };
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
-    missing: mine.onlyLeft,
-    otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].sort(),
+    // Files and logos are in no export, so they can't be missing from one.
+    missing: mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])),
+    otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].filter((k) => !cameWith(k)).sort(),
     ...(waiting.length ? { waiting } : {}),
   };
 }

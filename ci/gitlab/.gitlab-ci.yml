@@ -1,34 +1,70 @@
 # ISC Deployment Manager for GitLab CI/CD.
-# Copy to the repo root as .gitlab-ci.yml. Start it from Build > Pipelines > Run pipeline, with TICKET set.
+# Copy to the top of the project that holds the configuration, as .gitlab-ci.yml. Needs policy.json there.
 #
-# Separation of duties:
-#   - "approve" and "deploy" are manual jobs. GitLab records who clicked each one ($GITLAB_USER_LOGIN),
-#     and iscdm refuses an author approving or an approver deploying.
-#   - Restrict who can click them with protected environments: "deployment-approval" (allowed: your
-#     approvers) and "production" (allowed: your deployers). Settings > CI/CD > Protected environments.
-# CI/CD variables (masked): ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET,
-#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY (openssl rand -base64 32), plus any notification/ticket settings.
+# Files in Git      a merge request that changes config/ gets the plan as a check; nothing is written. After the merge the
+#                   same plan is made again on the main branch, and "approve" and "deploy" are started by hand.
+# From the sandbox  Build > Pipelines > Run pipeline with TICKET set: objects named in SELECTION, without files.
+# Roll back         Run pipeline with ROLLBACK_JOB set to the number of the deploy job (it is in the job's address), and
+#                   REASON. DELETE_ADDED=true also deletes what was added.
+#
+# GitLab records who started each manual job. The app refuses an approver who wrote part of the change or merged it,
+# and an approver who deploys. Where your GitLab plan has protected environments, limit "deployment-approval" to your
+# approvers and "production" to your deployers.
+#
+# Settings > CI/CD > Variables, masked and protected where your branches are:
+#   ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY (openssl rand -base64 32)
+#   ISC_DST_BASE_URL only if it isn't https://<tenant>.api.identitynow.com
+#   ISC_SRC_TENANT, ISC_SRC_CLIENT_ID, ISC_SRC_CLIENT_SECRET for deployments from the sandbox
+#   ISCDM_SECRET_<NAME> for each ${secret:NAME} in the files
+# A merge request can only be planned when these variables reach it: unprotected, or with a read-only client of its own.
 
 variables:
+  APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
+  APP_VERSION: "v1.2.0-rc.35"        # pin a version
   TICKET: ""
+  ROLLBACK_JOB: ""
   TITLE: ""
   SELECTION: "select.txt"
   CANARIES: "canaries.txt"
+  REASON: "Rolled back from the pipeline"
+  DELETE_ADDED: "false"
+  GIT_DEPTH: "0"
 
 default:
   image: node:22
   before_script:
-    - npm ci && npm run build
+    - git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm
+    - (cd .iscdm && npm ci --no-audit --no-fund && npm run build)
+    - |
+      # The ticket of a merge is its commit: one deployment for each.
+      export TICKET="${TICKET:-GL-$CI_COMMIT_SHORT_SHA}"
 
-stages: [plan, approve, deploy]
+stages: [plan, approve, deploy, rollback]
+
+# Only what changed under config/ on the main branch, or a pipeline started by hand with a ticket.
+.deploys: &deploys
+  - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    changes: [config/**/*]
+  - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
+
+check:
+  stage: plan
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [config/**/*]
+  script:
+    - export ISCDM_SECRETS_KEY="${ISCDM_SECRETS_KEY:-$(openssl rand -base64 32)}"
+    - TICKET="MR-$CI_MERGE_REQUEST_IID" TITLE="$CI_MERGE_REQUEST_TITLE" AUTHOR="$GITLAB_USER_LOGIN" BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA" HEAD="$CI_COMMIT_SHA" REPOSITORY="$CI_PROJECT_URL" sh .iscdm/ci/steps.sh plan
 
 plan:
   stage: plan
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != ""'
+  rules: *deploys
   script:
-    - npx iscdm export --prefix ISC_SRC --select "$SELECTION" --out bundle.json
-    - npx iscdm plan --bundle bundle.json --run "runs/$TICKET" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$GITLAB_USER_LOGIN" --canaries "$CANARIES"
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = push ]; then
+        export BASE="$CI_COMMIT_SHA^1" HEAD="$CI_COMMIT_SHA" TITLE="$CI_COMMIT_TITLE" REPOSITORY="$CI_PROJECT_URL"
+      fi
+      AUTHOR="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh plan
   artifacts:
     paths: [runs/]
     expire_in: 90 days
@@ -37,12 +73,15 @@ approve:
   stage: approve
   needs: [plan]
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != ""'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
       when: manual
   allow_failure: false
   environment: { name: deployment-approval, action: prepare }
   script:
-    - npx iscdm approve --run "runs/$TICKET" --approver "$GITLAB_USER_LOGIN" --comment "Approved in GitLab pipeline $CI_PIPELINE_ID"
+    - APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
   artifacts:
     paths: [runs/]
     expire_in: 90 days
@@ -51,15 +90,41 @@ deploy:
   stage: deploy
   needs: [approve]
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != ""'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: [config/**/*]
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TICKET != "" && $ROLLBACK_JOB == ""'
       when: manual
   allow_failure: false
+  timeout: 3 hours
+  resource_group: isc-deploy
   environment: { name: production }
   script:
-    - npx iscdm apply --run "runs/$TICKET" --actor "$GITLAB_USER_LOGIN"
-    - npx iscdm verify --run "runs/$TICKET" --actor "$GITLAB_USER_LOGIN"
-  after_script:
-    - npx iscdm report --run "runs/$TICKET" || true
+    - DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
+  artifacts:
+    when: always
+    paths: [runs/]
+    expire_in: 1 year
+
+# By its own pipeline, so it can also be started for a deploy that failed.
+rollback:
+  stage: rollback
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_JOB != ""'
+  resource_group: isc-deploy
+  environment: { name: production }
+  script:
+    - |
+      case "$ROLLBACK_JOB" in *[!0-9]*) echo "ROLLBACK_JOB is the number of a deploy job."; exit 1;; esac
+      node -e '
+        const { CI_API_V4_URL: api, CI_PROJECT_ID: id, ROLLBACK_JOB: job, CI_JOB_TOKEN: token } = process.env;
+        fetch(`${api}/projects/${id}/jobs/${job}/artifacts`, { headers: { "JOB-TOKEN": token } }).then(async (r) => {
+          if (!r.ok) throw new Error(`There are no files of deploy job ${job} (HTTP ${r.status}).`);
+          require("fs").writeFileSync("deploy.zip", Buffer.from(await r.arrayBuffer()));
+        }).catch((e) => { console.error(e.message); process.exit(1); });'
+      python3 -m zipfile -e deploy.zip . && rm deploy.zip
+      export TICKET="$(basename "$(dirname "$(ls runs/*/plan.json | head -1)")")"
+      DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh rollback
   artifacts:
     when: always
     paths: [runs/]
