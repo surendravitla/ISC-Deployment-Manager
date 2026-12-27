@@ -24,7 +24,7 @@ export function repoAccess(env: NodeJS.ProcessEnv = process.env): RepoAccess | n
 /** The address, checked. A sign-in inside it is refused, so a token can't end up in a plan or a log. */
 export function checkUrl(url: string): string {
   // Local folders are for this app's own tests and never set on a server.
-  if (process.env.ISCDM_GIT_LOCAL === 'yes' && url.startsWith('/')) return url;
+  if (process.env.ISCDM_GIT_LOCAL === 'yes' && /^(\/|[A-Za-z]:[\\/])/.test(url)) return url;
   let u: URL;
   try { u = new URL(url); } catch { throw new IscError(`The repository address "${url.slice(0, 100)}" isn't an address. Use https, for example https://github.com/acme/isc-config.`); }
   if (u.protocol !== 'https:') throw new IscError('The repository address must start with https://.');
