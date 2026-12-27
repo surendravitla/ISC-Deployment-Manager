@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { compare } from '../src/drift';
+import { matcher } from '../src/extras';
 import { loadRules } from '../src/platform';
+import { normalize, withoutAddedLater } from '../src/spconfig';
+import { item } from '../src/testing/fakeTenant';
 
 const root = join(__dirname, '..', '..');
 const plain = (p: string) => p.replace(/\{[^}]+\}/g, '{}').split('?')[0];
@@ -32,4 +36,20 @@ test("methods and addresses match SailPoint's SDK", () => {
     return !(endpoints[name] ?? []).some((p) => sdk.has(`${method} ${plain(p)}`));
   });
   assert.deepEqual(wrong, []);
+});
+
+test('objects named under Never export and Never deploy: any case, * for any text, everything else as typed', () => {
+  const m = matcher(['TRANSFORM::Test*', 'WORKFLOW::Old (1)']);
+  assert.deepEqual(['TRANSFORM::test A', 'TRANSFORM::My Test', 'WORKFLOW::old (1)', 'WORKFLOW::Old 1', 'RULE::Test A'].map(m), [true, false, true, false, false]);
+  assert.equal(matcher([])('TRANSFORM::A'), false);
+});
+
+test('what SailPoint adds to a source by itself later is no change; the same setting changed by someone is', () => {
+  const src = (more: object) => ({ 'SOURCE::A': { name: 'A', connectorAttributes: { url: 'x', ...more } } });
+  const added = compare(src({}), withoutAddedLater(src({}), src({ healthCheckTimeout: 30 })));
+  assert.deepEqual(added.changed, {});
+  const changed = compare(src({ healthCheckTimeout: 30 }), withoutAddedLater(src({ healthCheckTimeout: 30 }), src({ healthCheckTimeout: 60 })));
+  assert.deepEqual(changed.changed['SOURCE::A'].map((c) => c.path), ['connectorAttributes.healthCheckTimeout']);
+  const old = normalize({ objects: [item('MACHINE_CLASSIFICATION', 'A', { sourceId: '1', enabled: true })] } as any);
+  assert.deepEqual(old, normalize({ objects: [item('MACHINE_CLASSIFICATION', 'A', { enabled: true })] } as any));
 });

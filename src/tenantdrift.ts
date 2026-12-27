@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient } from './client';
 import { compare } from './drift';
-import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, placeStates, keyOf, normalize, readingOf } from './spconfig';
+import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, placeStates, keyOf, normalize, readingOf, withoutAddedLater } from './spconfig';
 import { now } from './run';
 import { isSealedName, open, seal } from './sealed';
 import { readText } from './text';
@@ -50,13 +50,20 @@ export function driftHistory(dataDir: string, stage: string): DriftReport[] {
   return readJson<DriftReport[]>(join(dirOf(dataDir, stage), 'history.json'), []);
 }
 
+/** Settings SailPoint keeps apart from the source they belong to. */
+const SOURCE_PARTS = new Set(['SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'SOURCE_ATTR_SYNC', 'SOURCE_SCHEDULE']);
+
 /** Called after a deploy or rollback: these objects changed through the app. */
 export function markDeployed(dataDir: string, stage: string, keys: string[]): void {
   const dir = dirOf(dataDir, stage);
   if (!existsSync(join(dir, 'baseline.json'))) return;
   const f = join(dir, 'adopt.json');
   const list = new Set(readJson<string[]>(f, []));
-  keys.forEach((k) => list.add(k));
+  for (const k of keys) {
+    list.add(k);
+    // A connector file is a setting of its source.
+    if (k.startsWith('CONNECTOR_FILE::')) list.add(`SOURCE::${k.slice('CONNECTOR_FILE::'.length).replace(/ \/ [^/]*$/, '')}`);
+  }
   writeJson(f, [...list].sort());
 }
 
@@ -94,6 +101,9 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
       for (const x of current.objects) {
         const profile = `IDENTITY_PROFILE::${x.object?.identityProfileRef?.name}`;
         if (typeOf(x) === 'LIFECYCLE_STATE' && adopt.has(profile) && !had.has(profile)) adopt.add(keyOf(x));
+        // And a new source its own change detection and classification.
+        const source = `SOURCE::${x.object?.source?.name}`;
+        if (SOURCE_PARTS.has(typeOf(x)) && adopt.has(source) && !had.has(source)) adopt.add(keyOf(x));
       }
       base.doc.objects = [
         ...base.doc.objects.filter((o) => !adopt.has(keyOf(o))),
@@ -102,7 +112,8 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
       writeJson(join(dir, 'adopt.json'), []);
     }
     writeJson(join(dir, 'baseline.json'), base);
-    const r = compare(normalize(base.doc), normalize(current));
+    const was = normalize(base.doc);
+    const r = compare(was, withoutAddedLater(was, normalize(current)));
     report = {
       stage, tenant: client.tenantName, at: now(), by: actor, baselineAt: base.at,
       added: r.onlyRight, removed: r.onlyLeft,

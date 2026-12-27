@@ -52,6 +52,21 @@ export function isRunState(key: string): boolean {
   return key === 'cloudCacheUpdate' || key === 'identityCount' || /deltatoken$/i.test(key);
 }
 
+/** Settings SailPoint adds to a source some time after it was made, when it first checks its connection. */
+const ADDED_LATER = ['healthCheckTimeout'];
+
+/** `now` without what SailPoint added by itself since `before`: that isn't a change anybody made. */
+export function withoutAddedLater(before: Normalized, now: Normalized): Normalized {
+  const out: Normalized = {};
+  for (const [k, v] of Object.entries(now)) {
+    const was = before[k]?.connectorAttributes;
+    const is = (v as any)?.connectorAttributes;
+    const extra = k.startsWith('SOURCE::') && was && is ? ADDED_LATER.filter((f) => f in is && !(f in was)) : [];
+    out[k] = extra.length ? { ...(v as any), connectorAttributes: Object.fromEntries(Object.entries(is).filter(([f]) => !extra.includes(f))) } : v;
+  }
+  return out;
+}
+
 /** A copy of an object without the values SailPoint maintains by itself (see isRunState). Order is kept. */
 export function withoutRunState(value: any): any {
   if (Array.isArray(value)) return value.map(withoutRunState);
@@ -97,7 +112,7 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && (it.self?.name === LOCK_NAME || it.self?.name === APP_ONLY_NAME)));
   doc.objects = placeStates(doc.objects);
   if (extra.length && extraReader) {
-    const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => [String(o.self!.name), String(o.self!.id)]));
+    const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE' && o.self.name).map((o) => [String(o.self!.name), String(o.self!.id)]));
     doc.objects.push(...await extraReader.read(client, extra, sources));
   }
   return doc;
@@ -189,6 +204,12 @@ export function stable(value: unknown): string {
 /** {"TYPE::name": normalized object} keyed by type and name, because ids differ between tenants. */
 export function normalize(doc: ExportDoc): Normalized {
   const out: Normalized = {};
-  for (const item of doc.objects ?? []) out[keyOf(item)] = strip(item.object ?? {});
+  for (const item of doc.objects ?? []) {
+    const o = { ...(item.object ?? {}) } as Record<string, unknown>;
+    // Settings of a source are kept under its name; an id or a name of their own says nothing more.
+    if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
+    if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;
+    out[keyOf(item)] = strip(o);
+  }
   return out;
 }

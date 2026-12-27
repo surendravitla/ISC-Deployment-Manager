@@ -418,4 +418,13 @@ test('22 connector files: 20 go up, the deploy pauses, and carries on with the l
   forgetLimits();
   assert.equal(await cli('apply', '--run', 'runs/F22', '--actor', 'test-deployer'), 0);
   assert.deepEqual([...up()].sort(), files, 'the last 2 follow, none twice');
+  // Rolled back: the source no longer uses them, and the next plan would send them again.
+  const listed = () => String((prd.objects['SOURCE::Acme Ledger'].object as any).connectorAttributes.connector_files ?? '').split(',').filter(Boolean);
+  assert.equal(listed().length, 22);
+  forgetLimits();
+  assert.equal(await cli('rollback', '--run', 'runs/F22', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.deepEqual(listed(), []);
+  assert.equal(json('runs/F22/rollback.json').deleted.length, 22);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F23', '--ticket', 'F23', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  assert.equal(json('runs/F23/plan.json').coverage.sources[0].files.filter((f: any) => f.upload).length, 22);
 });

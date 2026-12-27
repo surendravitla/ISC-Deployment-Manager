@@ -31,7 +31,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
-import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
@@ -796,6 +796,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   const notWritten = new Set(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : []);
   const addedObjects = [
     ...(run.load<Plan>('plan.json').adds ?? []).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !notWritten.has(k)).map((key) => ({ key, warning: deleteWarning(key) })),
+    // Connector files it put on sources that were there: taken off again.
+    ...(run.has('deploy.json') || run.has('deploy-journal.json') ? connectorFilesSent(run) : []).filter((f) => !f.replaced).map((f) => ({ key: f.key, warning: null })),
     // Custom connectors the deploy created: deleting one also removes its versions.
     ...run.load<{ alias: string }[]>('connectors-created.json', []).map((c) => ({ key: `CUSTOM_CONNECTOR::${c.alias}`, warning: 'Deleting a custom connector also removes its versions; sources that use it stop working.' })),
     // Launchers the deploy created for new interactive workflows.
@@ -970,7 +972,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
       held: s.held,
       notYours: state.cannotDecideReason,
-      openFirst: deletes.length ? 'It deletes objects. Open it to type the name of each one.' : null,
+      openFirst: deletes.length ? `It deletes ${deletes.length === 1 ? 'an object, so it is approved by itself: open it and type the name of what is deleted' : 'objects, so it is approved by itself: open it and type the name of each one'}.` : null,
     });
   }
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));
@@ -1603,6 +1605,8 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
     const since = at.getTime() - Date.parse(j.firstPausedAt);
     const due = REMINDERS.filter(([name, ms]) => since >= ms && !j.alerts.includes(name)).pop();
     if (!due) continue;
+    // It goes on by itself at a time already set: nobody has to do anything.
+    if (resumeTimers.has(`${run.id}:deploy`)) continue;
     // Only the latest reminder that is due: a computer that was off doesn't send three at once.
     for (const [name, ms] of REMINDERS) if (ms <= due[1] && !j.alerts.includes(name)) j.alerts.push(name);
     run.save('deploy-journal.json', j);

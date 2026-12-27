@@ -259,7 +259,10 @@ export function planSource(i: SourcePlanInput): SourcePlan {
 
   // Connector files: attached by hand, compared with what the target lists as uploaded.
   const listed = String(sbx?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  const history: string[] = (i.targetFull?.connectorFileUploadHistory ?? []).map((h: any) => String(h.fileName ?? h.name ?? ''));
+  // An upload stays in SailPoint's history after its file was taken off the source, so the source's own list counts when it has one.
+  const own = i.targetFull?.connectorAttributes?.connector_files;
+  const history: string[] = (i.targetFull?.connectorFileUploadHistory ?? []).map((h: any) => String(h.fileName ?? h.name ?? ''))
+    .filter((n: string) => typeof own !== 'string' || listOf(own).includes(n));
   for (const a of i.attachments ?? []) {
     const inTarget = history.includes(a.name);
     const before = i.uploadedBefore?.[a.name];
@@ -591,6 +594,31 @@ export async function patchKeptLists(target: IscClient, sandboxFull: any, plan: 
 
 export function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+const listOf = (v: unknown): string[] => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+
+/**
+ * Takes connector files off a source, for a rollback: SailPoint keeps the upload but the source no longer uses it, so a
+ * later deployment sends it again. Returns once the source's list doesn't name them.
+ */
+export async function detachFiles(target: IscClient, source: string, names: string[], dataDir: string): Promise<void> {
+  const now = await readSource(target, source, dataDir);
+  if (!now) return;
+  const gone = new Set(names);
+  const listed = listOf(now.connectorAttributes?.connector_files);
+  const left = listed.filter((n) => !gone.has(n));
+  if (left.length !== listed.length) {
+    await callNamed(target, `Take connector files off source ${source}`, 'PATCH', 'source', { id: String(now.id) },
+      { data: [{ op: 'replace', path: '/connectorAttributes/connector_files', value: left.join(',') }], headers: JSON_PATCH });
+    const after = listOf((await readSource(target, source, dataDir))?.connectorAttributes?.connector_files).filter((n) => gone.has(n));
+    if (after.length) throw new IscError(`SailPoint still lists ${after.join(', ')} on source ${source}. Remove ${after.length === 1 ? 'it' : 'them'} there.`);
+  }
+  const f = join(dataDir, 'connector-files.json');
+  if (!existsSync(f)) return;
+  const all = JSON.parse(readFileSync(f, 'utf8'));
+  for (const n of names) delete all?.[target.tenantName]?.[source]?.[n];
+  writeFileSync(f, JSON.stringify(all, null, 2));
 }
 
 /** Checksums this app uploaded per tenant, source and file, to upload only new or changed files next time. */

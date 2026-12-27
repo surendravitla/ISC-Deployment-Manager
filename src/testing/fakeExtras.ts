@@ -228,6 +228,12 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if (m === 'POST' && (mm = path.match(/^\/sources\/v1\/([^/]+)\/upload-connector-file$/))) {
     const name = /filename="([^"]+)"/.exec(raw.toString('latin1'))?.[1] ?? 'file';
     (x.uploads[mm[1]] ??= []).push({ fileName: name, bytes: raw.length, at: new Date().toISOString() });
+    // As SailPoint does: the source's own list names the file from now on.
+    const src = byId('SOURCE', mm[1]);
+    if (src) {
+      const ca = ((src.object as any).connectorAttributes ??= {});
+      ca.connector_files = [...new Set([...String(ca.connector_files ?? '').split(',').filter(Boolean), name])].join(',');
+    }
     f.writes.push({ op: 'create', key: `CONNECTOR_FILE::${mm[1]}/${name}`, body: { bytes: raw.length } });
     send(200, { id: mm[1] });
     return true;

@@ -77,7 +77,7 @@ Configuration Hub draft and respects Configuration Hub approvals.
 ## Requirements
 
 - Two or more ISC tenants: a sandbox you build in and at least one target (QA, production).
-- An OAuth client for signing in, and API clients for the sandbox and each target (see [Access needed](#access-needed)).
+- An OAuth client for signing in, and a personal access token of a service identity for the sandbox and each target (see [Access needed](#access-needed)).
 - One of:
   - Docker, to run it on a server for the team;
   - a Windows computer and the signed zip from the Releases page, with nothing to install;
@@ -1119,8 +1119,8 @@ next stage. Inside the container: `docker compose -f app/docker-compose.yml run 
 
 ## Least privilege
 
-The connections are API clients (or personal access tokens) you create in each tenant under
-**Admin › Global › Security Settings › API Management**. SailPoint limits a client to what its owner may do, so
+The connections are personal access tokens of a service identity in each tenant (its **Preferences › Personal Access
+Tokens**; see [Access needed](#access-needed)). SailPoint limits a token to what its owner may do, so
 the owner must be a tenant admin for the plan to see the whole tenant; the scopes then narrow it down.
 
 **To plan, see impact and check drift (read-only mode).** On both tenants:
@@ -1145,6 +1145,16 @@ The read-only list has been checked against the app's own scope rules and not ye
 client limited to exactly these scopes.
 
 ## Access needed
+
+**Use a personal access token of a service identity for each tenant.** Make an identity that isn't a person, give it the
+Admin user level, sign in as it once and create its token. A client made under API Management with the Client Credentials grant
+has no user behind it, and SailPoint refuses many administrative calls without one.
+
+**Then people need no admin rights in the tenant.** Everyone plans, approves and deploys through the app with an ordinary user
+level and a role under Settings, People and approvals, so every change has a plan, an approval and a record. Keep one or two
+admins for emergencies and for what the app doesn't do, such as virtual appliances. Switch on the check for changes made outside the
+app: it lists what they change. A connector rule needs one of them too, since SailPoint waits for an admin
+other than the one who sent it. Limit who can reach the app's server and its data folder: they hold the connections.
 
 - **Sandbox client:** `sp:config:read`; read governance groups (to name the groups that approval steps use).
 - **Target client:** `sp:config:manage` (SP-Config import and its preview); for the per-object route, create and

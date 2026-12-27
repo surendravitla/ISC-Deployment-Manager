@@ -76,6 +76,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   compared with SailPoint's own SDK before a release.
 - **Configuration Hub on a tenant without the licence for scheduled actions:** the deploy says so at once and goes on with a
   draft prepared by hand, instead of failing.
+- **Approvals:** a deployment that deletes something has an Open to approve button instead of a box that can't be ticked.
+- **Never export and Never deploy** take a * for any text, such as TRANSFORM::Test*. Before, it was accepted and did nothing.
+- **Rolling back connector files:** with "Also delete", files a deployment put on a source are taken off it again, and a later plan sends them again. A file
+  that replaced one of the same name can't be put back; the rollback says so. Before, nothing was said.
+- A deploy stopped because the target changed since the plan names the fields that changed.
+- No reminder that a deploy is paused while it goes on by itself at a time already set.
+- **Changes made outside the app:** settings SailPoint adds to a source by itself, a new source's own change detection and classification, and
+  connector files this app sent are no longer listed as changes, and no longer stop a deploy.
 - Times in waiting messages name their time zone.
 - **SailPoint's limits, all twelve in view.** Settings, SailPoint platform lists every call SailPoint limits per tenant, as published
   on December 15, 2026, with what is used of it now. A plan that needs more than fits says how long it will wait. Imports with

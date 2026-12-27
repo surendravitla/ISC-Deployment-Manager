@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
-import { Extras, featureList, featureOffText, featureOn, ipAllowed } from './extras';
+import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
 import { canon } from './secrets';
 import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
@@ -203,9 +203,9 @@ const stepLabel: Record<string, string> = {
 
 export function neverDeployFilter(bundle: ExportDoc, x: Extras, names: string[]): { bundle: ExportDoc; left: string[] } {
   const lower = names.map((n) => n.toLowerCase());
-  const skip = new Set(x.never_deploy.filter((n) => n.tenants.some((t) => lower.includes(t.toLowerCase()))).map((n) => n.key.toLowerCase()));
-  const left = bundle.objects.filter((o) => skip.has(keyOf(o).toLowerCase())).map(keyOf);
-  return { bundle: { ...bundle, objects: bundle.objects.filter((o) => !skip.has(keyOf(o).toLowerCase())) }, left };
+  const skip = matcher(x.never_deploy.filter((n) => n.tenants.some((t) => lower.includes(t.toLowerCase()))).map((n) => n.key));
+  const left = bundle.objects.map(keyOf).filter(skip);
+  return { bundle: { ...bundle, objects: bundle.objects.filter((o) => !skip(keyOf(o))) }, left };
 }
 
 export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {

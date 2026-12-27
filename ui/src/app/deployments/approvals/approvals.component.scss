@@ -4,3 +4,4 @@
 .sums { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .go { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; margin-bottom: -10px; }
 .objects { max-height: 300px; overflow: auto; } .stay { position: sticky; top: 16px; } .busy { display: flex; align-items: center; gap: 12px; }
 @media (max-width: 960px) { .stay { position: static; } } @media (max-width: 640px) { .item { padding: 16px; } }
+.item .lock { flex: none; width: 20px; color: var(--bad); padding-top: 2px; } .open { justify-self: start; }

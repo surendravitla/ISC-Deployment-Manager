@@ -21,11 +21,11 @@ import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
 import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
-import { SecretLost, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
+import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
 import { secretPaths } from './secrets';
 import { checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
-import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize } from './spconfig';
+import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
 import { Caution, httpSteps, planChecks, sharedNames } from './planchecks';
 import { classify as classifyAnswer } from './platform';
@@ -1021,7 +1021,7 @@ export const resumeByOf = (j: DeployJournal): Date => new Date(Date.parse(j.firs
  */
 export function targetChanges(tenant: string, planned: ExportDoc, current: ExportDoc, keys: string[], written: Set<string>): string[] {
   const before = normalize(planned);
-  const now = normalize(current);
+  const now = withoutAddedLater(before, normalize(current));
   const lower = (n: Record<string, unknown>) => new Map(Object.entries(n).map(([k, v]) => [k.toLowerCase(), v]));
   const b = lower(before);
   const c = lower(now);
@@ -1042,7 +1042,10 @@ export function targetChanges(tenant: string, planned: ExportDoc, current: Expor
     else if (!b.has(k) && c.has(k)) out.push(`${key} didn't exist in ${tenant} when planned and exists now.`);
     else if (b.has(k) && c.has(k)) {
       if (bid.get(k) && cid.get(k) && bid.get(k) !== cid.get(k)) out.push(`${key} has a different id in ${tenant} than when planned; the tenant may have been refreshed.`);
-      else if (canonicalHash(b.get(k)) !== canonicalHash(c.get(k))) out.push(`${key} was changed in ${tenant} after the plan.`);
+      else if (canonicalHash(b.get(k)) !== canonicalHash(c.get(k))) {
+        const paths = [...new Set(Object.values(compare({ x: b.get(k) }, { x: c.get(k) }).changed).flat().map((d) => d.path))];
+        out.push(`${key} was changed in ${tenant} after the plan${paths.length ? `: ${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}` : ''}.`);
+      }
     }
   }
   return out;
@@ -1680,13 +1683,18 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
       connectorsLeft.push(key);
     }
   }
+  const sentFiles = connectorFilesSent(run);
+  const filesOff = o.deleteAdded ? await takeFilesOff(run, target, sentFiles.filter((f) => !f.replaced)) : { deleted: [], failed: [] };
+  cleanup.deleted.push(...filesOff.deleted);
+  cleanup.failed.push(...filesOff.failed, ...sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'SailPoint keeps no earlier copy of a file that was replaced. Upload the earlier one again on the source.' })));
+  const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,
     restored: all.objects.map(keyOf).sort(),
     deploy: result,
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,
-    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k)), ...connectorsLeft],
+    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k)), ...connectorsLeft, ...filesLeft],
   };
   run.save('rollback.json', rec);
   run.audit('rolled-back', actor, { reason, restored: rec.restored.length, deleted: rec.deleted.length, manualCleanup: rec.manualCleanup.length });
@@ -1712,7 +1720,10 @@ export async function retryCleanup(run: Run, target: IscClient, actor: string): 
     const r = await deleteLauncher(target, launchers.find((l) => `LAUNCHER::${l.name}` === k)!);
     if (r === true) first.deleted.push(k); else first.failed.push({ key: k, reason: r });
   }
-  const objects = left.filter((k) => !k.startsWith('CUSTOM_CONNECTOR::') && !k.startsWith('LAUNCHER::'));
+  const off = await takeFilesOff(run, target, connectorFilesSent(run).filter((f) => left.includes(f.key)));
+  first.deleted.push(...off.deleted);
+  first.failed.push(...off.failed);
+  const objects = left.filter((k) => !/^(CUSTOM_CONNECTOR|LAUNCHER|CONNECTOR_FILE)::/.test(k));
   const cleanup: CleanupResult = objects.length ? await deleteAdded(target, objects) : { deleted: [], failed: [] };
   cleanup.deleted.unshift(...first.deleted);
   cleanup.failed.unshift(...first.failed);
@@ -1735,6 +1746,35 @@ export async function retryCleanup(run: Run, target: IscClient, actor: string): 
   run.save('rollback.json', next);
   run.audit('cleanup-retried', actor, { deleted: cleanup.deleted, failed: cleanup.failed.map((f) => f.key), left: next.manualCleanup.length });
   return next;
+}
+
+/** Connector files this deployment sent to sources that were there before; `replaced` when the source had one of that name. */
+export function connectorFilesSent(run: Run): { key: string; source: string; name: string; replaced: boolean }[] {
+  const written = run.load<DeployJournal | null>('deploy-journal.json', null)?.written ?? run.load<DeployRecord | null>('deploy.json', null)?.objects ?? [];
+  const keys = new Set(written.filter((c) => c.action === 'created' && c.key.startsWith('CONNECTOR_FILE::')).map((c) => c.key));
+  if (!keys.size) return [];
+  const before = run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects.filter((x) => x.self?.type === 'SOURCE');
+  return run.load<ExportDoc>('bundle.json').objects.filter((x) => keys.has(keyOf(x))).flatMap((x) => {
+    const a = x.object as unknown as { source: string; name: string };
+    const src = before.find((s) => s.self?.name === a.source);
+    if (!src) return [];
+    const had = String((src.object as any)?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim());
+    return [{ key: keyOf(x), source: a.source, name: a.name, replaced: had.includes(a.name) }];
+  });
+}
+
+async function takeFilesOff(run: Run, target: IscClient, files: { key: string; source: string; name: string }[]): Promise<CleanupResult> {
+  const out: CleanupResult = { deleted: [], failed: [] };
+  for (const source of new Set(files.map((f) => f.source))) {
+    const mine = files.filter((f) => f.source === source);
+    try {
+      await detachFiles(target, source, mine.map((f) => f.name), dataDirOfRun(run));
+      out.deleted.push(...mine.map((f) => f.key));
+    } catch (e) {
+      out.failed.push(...mine.map((f) => ({ key: f.key, reason: (e as Error).message.slice(0, 300) })));
+    }
+  }
+  return out;
 }
 
 /** Deletes a launcher the deploy created: true when it is gone (already gone counts), or why not. */

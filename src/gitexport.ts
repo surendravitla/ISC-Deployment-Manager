@@ -7,11 +7,11 @@
  * by the host's compare page in the browser, by a GitLab push option, or by GitHub's own command line tool when
  * it is installed and signed in.
  */
+import { TenantValue, matcher } from './extras';
 import { execFile } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { TenantValue } from './extras';
 import { IscClient, IscError } from './client';
 import { getNamed } from './endpoints';
 import { Reference, SECRET_PREFIX, idIndex, isSecretToken, mustBlank, referencesIn, tokenize, withoutVolatile } from './gitfiles';
@@ -52,8 +52,8 @@ function scan(obj: unknown, file: string, values: TenantValue[], key?: string): 
 
 /** The objects an export may write: all but those Settings keeps out of Git. */
 export function exportable(items: SpItem[], never: string[]): SpItem[] {
-  const skip = new Set(never.map((k) => k.toLowerCase()));
-  return items.filter((it) => !skip.has(keyOf(it).toLowerCase()));
+  const skip = matcher(never);
+  return items.filter((it) => !skip(keyOf(it)));
 }
 
 /** Blanks secret-looking values, so nothing that looks like a secret ever reaches a file. */

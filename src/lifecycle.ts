@@ -128,7 +128,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
 
 /** A reminder that a deploy is still paused part-way (sent after 15 minutes, 1 hour and 4 hours). */
 export async function remindPaused(run: Run, policy: Policy, client: IscClient | null, after: string, summary: string): Promise<void> {
-  await announce(run, policy, client, 'failed', 'reminder', summary);
+  await announce(run, policy, client, 'failed', 'reminder', summary, [], 'Deployment still paused');
   run.audit('paused-reminder', 'reminder', { after });
 }
 

@@ -523,7 +523,7 @@
           <div class="card">
             <div class="card-head"><strong>Never deploy to a tenant</strong>
               <button class="btn" type="button" [disabled]="!canEdit()" (click)="addNeverDeploy()"><app-icon name="plus" />Object</button></div>
-            <span class="sub">Objects that exist for one tenant only, such as test workflows. They never appear in plans for the tenants listed.</span>
+            <span class="sub">Objects that exist for one tenant only, such as test workflows. They never appear in plans for the tenants listed. A * in the name stands for any text: WORKFLOW::Test*.</span>
             <div class="scroll" tabindex="0" role="region" aria-label="Values per tenant"><table class="table w600 edit">
               <thead><tr><th scope="col">Object</th><th scope="col">Never deploy to</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
               <tbody>
@@ -626,7 +626,7 @@
               <input id="git-folder" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.folder" (ngModelChange)="d.extras.git.folder = $event; touched()"></div>
             <div class="row"><span class="row-label">Push to the repository<span class="sub">Pushes to the repository under Connections, or to the folder's own remote. The address is shown on the export screen for you to confirm. Never to the default branch.</span></span>
               <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.push" (ngModelChange)="d.extras.git.push = $event; touched()"> Push after exporting</label></div>
-            <div class="row"><label for="git-never">Never export<span class="sub">Objects an export always leaves out, as TYPE::name, separated by commas.</span></label>
+            <div class="row"><label for="git-never">Never export<span class="sub">Objects an export always leaves out, as TYPE::name, separated by commas. A * stands for any text: TRANSFORM::Test*.</span></label>
               <input id="git-never" type="text" placeholder="e.g. WORKFLOW::Sandbox Data Reset" [disabled]="!canEdit()" [ngModel]="listText(d.extras.git.never_export)" (ngModelChange)="d.extras.git.never_export = textList($event); touched()"></div>
             @if (d.extras.git.push) {
               <div class="row"><label for="git-branch">New branch<span class="sub">{{ '{' }}date{{ '}' }} and {{ '{' }}ticket{{ '}' }} are filled in.</span></label>

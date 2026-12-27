@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-153 cases. On a real tenant: 117 yes, 8 planned only, 19 not yet, 9 not needed there. A note says when only part of a case was tried.
+153 cases. On a real tenant: 125 yes, 8 planned only, 11 not yet, 9 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -43,8 +43,8 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 21 | Delete something only in the target | Planned as a delete | screens, buttons | Yes. On version 1.1 |
 | 22 | Attach a connector file; remove it | In the plan with its checksum; or gone again | secretroute, screens, buttons | Yes. On version 1.1 |
 | 23 | Attach a finished custom connector | Created if missing, version uploaded | secretroute | Yes. On version 1.1 |
-| 24 | Replace secrets already set | Only when ticked; high risk | gitdeploy | Not yet |
-| 25 | Save, use and delete a template | Fills the page; gone after deleting | screens, buttons | Not yet. Delete is new |
+| 24 | Replace secrets already set | Only when ticked; high risk | gitdeploy | Yes |
+| 25 | Save, use and delete a template | Fills the page; gone after deleting | screens, buttons | Yes |
 | 26 | Each check: change it, defaults back, locked by the admin | Used by this plan only; locked ones can't change | features, screens, buttons | Yes |
 | 27 | Test identities by id or name; one not found | Previewed; or the plan is blocked | platform | Yes |
 | 28 | No ticket when one is needed | Refused with the reason | app | Yes |
@@ -100,7 +100,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 58 | Roll back a change | As it was before | app, objectapi | Yes. 30 roles |
 | 59 | Also delete what was added | Deleted in the right order | app, coverage | Yes |
 | 60 | A delete fails; Try the deletes again | Tried again, only what is left | app, screens, buttons | Yes. On version 1.1 |
-| 61 | Older deployment under a newer one | Refused until the newer one is rolled back | app | Not yet |
+| 61 | Older deployment under a newer one | Refused until the newer one is rolled back | app | Yes |
 | 62 | A schedule the deployment added | Deleted | everyfeature | Not yet. Was left running: fixed |
 
 ## Settings: Features, each one off and on
@@ -130,7 +130,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 83 | Delete in the target | Transform, connector rule, workflow, form, template, instruction: in use is refused; back after a rollback | coverage, everysetting | Yes. A form |
 | 84 | Export to Git | See Export to Git | coverage, gitdeploy | Yes |
 | 85 | Deploy from Git | See New deployment and the pipeline | gitdeploy | Yes. From the pipeline |
-| 86 | Replace secrets already set | High risk; says a rollback can't undo it | gitdeploy | Not yet |
+| 86 | Replace secrets already set | High risk; says a rollback can't undo it | gitdeploy | Yes |
 | 87 | Owners matched by alias | Shown on the plan; two with one alias is refused | everyfeature | Plan only. On version 1.1; rebuilt since |
 | 88 | Entitlements matched by source, attribute and value | Shown on the plan; none or two is refused | everyfeature, owners | Plan only. On version 1.1; rebuilt since |
 | 89 | Deprecation notes | Listed; never blocks | deprecations | Yes. On version 1.1 |
@@ -153,14 +153,14 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 101 | People and approvals: who may do what; how strict | All 48 requests refused to the wrong people | everysetting, server | Yes |
 | 102 | Who may open the app | Others get the no-access page | settings, screens, walk | Yes. On version 1.1 |
 | 103 | Risky-change approvals: own and suggested rules | Asked for when they apply | features, screens, buttons | Plan only |
-| 104 | Deploy windows and freezes | Deploying refused outside them | features, screens, buttons | Not yet |
+| 104 | Deploy windows and freezes | Deploying refused outside them | features, screens, buttons | Yes |
 | 105 | Values per tenant: add, edit, remove, examples | As typed | screens, buttons | Yes |
 | 106 | Never deploy to a tenant | Left out, and the plan says so | coverage, gitdeploy | Yes. On version 1.1 |
 | 107 | Owners in each tenant: forget one | Not used again | screens, buttons, owners | Yes |
 | 108 | Secrets from an environment variable | Used at deploy; missing stops before writing | secretroute | Yes. A missing variable not yet |
 | 109 | Settings lock; settings changed outside the app | Everything refused until an admin saves | settings | Yes. Again on rc.13 |
 | 110 | Git: deployments from one place only | App and pipeline each refuse | gitdeploy | Yes. On rc.13, both ways |
-| 111 | Git: branch, folder, push, never export | As set | gitdeploy | Not yet |
+| 111 | Git: branch, folder, push, never export | As set | gitdeploy | Yes |
 | 112 | Notifications: each event by email, Slack, Teams, webhook | Sent; a broken channel doesn't stop a deployment | integrations, links | Yes. Email, Slack, Teams; webhook not yet |
 | 113 | Change tickets: ServiceNow and Jira | Waits for approval; posts updates | integrations | Yes. Jira; no ServiceNow to test with |
 | 114 | Evidence: folder, Azure, S3; a web link as folder | Copied with checksums; the link is refused | features, settings, screens, buttons | Yes. Azure and S3 |
@@ -206,8 +206,8 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 136 | All 12 published limits are the ones the app keeps to | The numbers of SailPoint's announcement of Dec 15, 2026 | platform | Yes. Listed on the server under SailPoint platform |
-| 137 | Connector rules: create 10 in 20 minutes, change 15 in 10, delete 10 in 20, import 5 in 20 | Waits before the limit; nothing sent twice | platform, ratelimit, ruleapproval | Not yet |
-| 138 | 22 connector files: 20 in 10 minutes | 20 go up, the deploy waits, then sends the last 2 by itself; none twice | secretroute | Not yet. The wait yes; the last 2 not yet |
+| 137 | Connector rules: create 10 in 20 minutes, change 15 in 10, delete 10 in 20, import 5 in 20 | Waits before the limit; nothing sent twice | platform, ratelimit, ruleapproval | Yes. Create and the wait; change, delete and import not yet |
+| 138 | 22 connector files: 20 in 10 minutes | 20 go up, the deploy waits, then sends the last 2 by itself; none twice | secretroute | Yes |
 | 139 | Custom connector uploads: 5 in 20 minutes | Waits before the sixth | platform | Not yet |
 | 140 | Transforms: 5 in 5 minutes | Not used: all go in one import | platform | Yes. 40 transforms at once |
 | 141 | Configuration Hub deploys: 5 in 10 minutes | Waits; keeps room for the rollback | ratelimit | Yes. On version 1.1. A tenant without the licence for scheduled actions is told to prepare the draft by hand |

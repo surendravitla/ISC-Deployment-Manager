@@ -190,10 +190,17 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N38 | "Git only" with its feature off; then on, planning from the sandbox | Pass | Not saved, with the reason; then the plan was refused |
 | N39 | Read-only mode (S11 again) | Pass | Deploy and rollback refused |
 | N40 | Settings lock, then a value changed by hand in the settings file (S4 and S5 again) | Pass | The change was noticed and everything refused until an admin saved |
-| N41 | 22 connector files on one source; SailPoint takes 20 in 10 minutes | Fixed, to repeat | 20 went up and the deploy waited with the time it goes on. It counted them as none and would have sent them again; fixed |
-| N42 | A changed source schedule | Fixed, to repeat | SailPoint answered 405: a schedule takes a partial update only. Fixed |
+| N41 | 22 connector files on one source; SailPoint takes 20 in 10 minutes | Pass | 20 went up, the deploy waited 10 minutes and sent the last 2 by itself. The first try counted them as none; fixed |
+| N42 | A changed source schedule, with a branding and a password policy | Pass | The first try was refused (405: a partial update only); fixed |
 | N43 | Deploy through Configuration Hub on a tenant without the licence for scheduled actions | Fixed, to repeat | SailPoint refused to prepare a draft; nothing was deployed. The same deployment then went through the default route |
-| N44 | A new workflow with an HTTP action, with a transform | Pass | The tenant accepted both, so nothing had to be held back |
+| N44 | A new workflow with an HTTP action, then a change of it, then back | Pass | The tenant accepted all three, so nothing had to be held back |
+| N45 | 12 connector rules; SailPoint takes 10 in 20 minutes | Pass | 10 were sent, the deploy waited 20 minutes and sent the last 2, also though another deployment was being written when its time came |
+| N46 | Rolling back rules that still wait for approval in SailPoint | Pass | Each is named, with what to do in SailPoint |
+| N47 | Delete a transform in the target, then roll back | Pass | Gone, then there again |
+| N48 | A secret already set on a source, replaced from a variable | Pass | Only the password was sent |
+| N49 | A freeze, then a change window | Pass | Both refused the deploy, with the reason |
+| N50 | A deployment under a newer one | Pass | Its rollback is held and names the newer one |
+| N51 | The check for outside changes, by itself every hour | Fixed, to repeat | It ran; settings SailPoint adds by itself were listed as changes, fixed |
 
 | Run against simulated tenants | Result |
 |---|---|

@@ -231,3 +231,9 @@ export function featureList(dataDir?: string | null): FeatureInfo[] {
   try { tried = loadRules(dataDir).features_tried?.ids ?? []; } catch { /* the bundled file is checked by the tests */ }
   return FEATURES.map((f) => ({ ...f, tried: tried.includes(f.id) }));
 }
+
+/** Whether an object is one of these: TYPE::name, in any case, where * stands for any text (TRANSFORM::Test*). */
+export function matcher(patterns: string[]): (key: string) => boolean {
+  const all = patterns.map((p) => new RegExp(`^${p.trim().split('*').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'is'));
+  return (key) => all.some((r) => r.test(key));
+}
