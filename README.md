@@ -1191,9 +1191,11 @@ other than the one who sent it. Limit who can reach the app's server and its dat
 ## Check on a real tenant first
 
 1. Draft creation. Configuration Hub's API can only create a draft through a one-time `CREATE_DRAFT`
-   scheduled action. On some tenants that action is accepted and runs but produces no draft. The app then tells the deployer, after 2 minutes, to open
-   Configuration Hub › Uploaded Configurations › `iscdm-<deployment>` › Prepare Draft for Deployment, and
+   scheduled action. On some tenants that action is accepted and runs but produces no draft. A tenant without the licence for scheduled actions refuses it. The app then tells the deployer (after 2 minutes, or at once without the licence) to open
+   Configuration Hub › Uploads › `iscdm-<deployment>` › Prepare Draft for Deployment, and
    continues by itself once the draft exists.
+   Seen on a tenant without the licence: the draft made by hand is picked up within seconds.
+   A tenant holds 10 uploads; when all places are taken, the app removes the oldest upload of its own deploys, never anyone else's.
    Rollbacks that only remove added objects don't need a draft.
 2. `sourceTenant` for drafts made from uploads defaults to the target tenant's name.
 3. Governance group members are matched to the signed-in person by identity id from their ISC token, then by

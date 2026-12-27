@@ -56,7 +56,8 @@ function takeSources(was: SpItem, now: SpItem | undefined, sources: Set<string>)
   for (const d of (was.object?.objectAttributeDetails ?? []) as any[]) {
     const there = ((now?.object?.objectAttributeDetails ?? []) as any[]).find((x) => x.name === d.name)?.attributeSources ?? [];
     const had = new Set((d.attributeSources ?? []).map(nameOf));
-    d.attributeSources = [...(d.attributeSources ?? []), ...there.filter((s: any) => sources.has(nameOf(s)) && !had.has(nameOf(s)))];
+    const more = there.filter((s: any) => sources.has(nameOf(s)) && !had.has(nameOf(s)));
+    if (more.length) d.attributeSources = [...(d.attributeSources ?? []), ...more];
   }
 }
 

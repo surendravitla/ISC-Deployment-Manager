@@ -371,7 +371,7 @@ async function createInSteps(target: IscClient, sandboxFull: any, body: any, sec
         if (!refusedOne(e)) throw e;
         const refused: string[] = [];
         for (const x of ops) await send([x]).catch((e1) => { if (!refusedOne(e1)) throw e1; refused.push(`${x.path.slice(1).replace(/\//g, '.')} (${(e1 as Error).message.slice(0, 300)})`); });
-        if (refused.length) throw new IscError(`${plan.key}: SailPoint refused ${refused.length === 1 ? 'this setting' : 'these settings'}: ${refused.join('; ')}. ${ops.some((x) => secrets.includes(x) && refused.some((r) => r.startsWith(x.path.slice(1).replace(/\//g, '.')))) ? 'SailPoint takes a secret only when the source has a virtual appliance cluster that works: check the cluster. ' : ''}The new source was removed again.`, 400);
+        if (refused.length) throw new IscError(`${plan.key}: SailPoint refused ${refused.length === 1 ? 'this setting' : 'these settings'}: ${refused.join('; ')}. ${ops.some((x) => secrets.includes(x) && refused.some((r) => r.startsWith(x.path.slice(1).replace(/\//g, '.')))) ? (start.cluster ? 'SailPoint takes a secret only when the virtual appliance cluster of the source works: check the cluster. ' : 'SailPoint takes a secret only on a source with a working virtual appliance cluster, and this one has none. ') : ''}The new source was removed again.`, 400);
       });
     }
     return id;

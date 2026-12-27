@@ -472,7 +472,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         hold({ key, reason: why });
         continue;
       }
-      return { changes, heldBack, error: `${key}: ${(e as Error).message}`, cause: e };
+      return { changes, heldBack, error: (e as Error).message.startsWith(`${key}: `) ? (e as Error).message : `${key}: ${(e as Error).message}`, cause: e };
     }
   }
   return { changes, heldBack };

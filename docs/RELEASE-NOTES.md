@@ -102,6 +102,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   report and the command line keep the exact form. The message about outside changes says that SailPoint can have made them too.
 - **Fixed: a source SailPoint refused left an empty one behind.** SailPoint can answer a new source with an error and keep a source without a name or
   owner. The app now removes it right away, only if it wasn't there before its own call, or says its id if SailPoint won't delete it.
+- **Configuration Hub:** a rollback that waits for a draft says so on the page, as a deploy does. The app frees a place among the tenant's 10 uploads by
+  removing the oldest of its own, and an upload nothing came of is removed.
 - Times in waiting messages name their time zone.
 - **SailPoint's limits, all twelve in view.** Settings, SailPoint platform lists every call SailPoint limits per tenant, as published
   on December 15, 2026, with what is used of it now. A plan that needs more than fits says how long it will wait. Imports with

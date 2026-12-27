@@ -209,6 +209,10 @@ export function normalize(doc: ExportDoc): Normalized {
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
     if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;
+    // An identity attribute read from no source: SailPoint gives nothing, an empty list says the same.
+    if (item.self?.type === 'IDENTITY_OBJECT_CONFIG' && Array.isArray(o.objectAttributeDetails)) {
+      o.objectAttributeDetails = o.objectAttributeDetails.map((d: any) => (Array.isArray(d?.attributeSources) && !d.attributeSources.length ? { ...d, attributeSources: null } : d));
+    }
     out[keyOf(item)] = strip(o);
   }
   return out;

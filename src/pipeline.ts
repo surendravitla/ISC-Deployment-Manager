@@ -803,9 +803,11 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
     say('Asking Configuration Hub to prepare a draft');
     draft = await hub.createDraft(target, backupId, `iscdm-${run.id}`, undefined, 1800, (why) => {
       run.audit('draft-waiting', actor, { backupId, upload: `iscdm-${run.id}`, ...(why ? { why } : {}) });
-      say(`Waiting for a draft. ${why ? `${target.tenantName} isn't licensed for scheduled actions, which this app needs to prepare one` : "Configuration Hub hasn't prepared one through its API"}. In Configuration Hub on ${target.tenantName}, `
-        + `open Uploaded Configurations, choose "iscdm-${run.id}" and select Prepare Draft for Deployment. `
-        + 'This deploy continues by itself once the draft exists (it waits up to 30 minutes).');
+      say(hub.draftByHand(target.tenantName, `iscdm-${run.id}`, why, 'deploy'));
+    }).catch(async (e) => {
+      // No draft, so nothing was deployed and the upload serves nobody.
+      await hub.removeUpload(target, backupId);
+      throw e;
     });
     say('Deploying the draft');
     draftId = hub.jobIdOf(draft);
@@ -1619,6 +1621,8 @@ export async function checkRequestsWaiting(run: Run, target: IscClient, actor: s
 export interface RollbackOptions {
   /** Also delete the objects this deployment added (Configuration Hub can't). */
   deleteAdded?: boolean;
+  /** Where to say what it is doing or waiting for. */
+  say?: (s: string) => void;
   /** Settings, for restoring objects the app writes itself. */
   policy?: Policy;
   /** How to restore changed objects; defaults to the route the deploy used. */
@@ -1678,10 +1682,9 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     await rl.checkRoom(target.tenantName, 'confighub_deploys', 1);
     if (!draftId) {
       const backupId = await hub.uploadBundle(target, restore, `iscdm-rollback-${run.id}`);
-      draftId = hub.jobIdOf(await hub.createDraft(target, backupId, `iscdm-rollback-${run.id}`, undefined, 1800, () => {
+      draftId = hub.jobIdOf(await hub.createDraft(target, backupId, `iscdm-rollback-${run.id}`, undefined, 1800, (why) => {
         run.audit('draft-waiting', actor, { backupId, upload: `iscdm-rollback-${run.id}` });
-        console.warn(`Waiting for a draft: in Configuration Hub on ${target.tenantName}, open Uploaded Configurations, `
-          + `choose "iscdm-rollback-${run.id}" and select Prepare Draft for Deployment. The rollback continues once it exists.`);
+        (o.say ?? console.warn)(hub.draftByHand(target.tenantName, `iscdm-rollback-${run.id}`, why, 'rollback'));
       }));
     }
     const job = sailpointJob(run, 'rollback-confighub');

@@ -164,7 +164,7 @@ test('drift: the states SailPoint gives a new identity profile come with the dep
 test('drift: the source SailPoint adds to an identity attribute for a new profile comes with that profile; another one is a change', async () => {
   policy({ drift: { types: ['IDENTITY_PROFILE', 'IDENTITY_OBJECT_CONFIG'] } });
   const src = (name: string) => ({ applicationRef: { type: 'SOURCE', name } });
-  const conf = (...names: string[]) => item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'manager', attributeSources: names.map(src) }] });
+  const conf = (...names: string[]) => item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'manager', attributeSources: names.map(src) }, { name: 'lastLogin', attributeSources: null }, { name: 'bundles' }] });
   env.prd.add(conf('HR'));
   await ok(await startDriftCheck(o(), approver));
   env.prd.add(item('IDENTITY_PROFILE', 'Acme New', { authoritativeSource: { type: 'SOURCE', name: 'Acme Feed' } }));

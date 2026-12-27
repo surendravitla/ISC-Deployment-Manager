@@ -1537,7 +1537,7 @@ export async function startRollback(o: EngineOptions, id: string, viewer: Viewer
   const dst = runTarget(o, run.load<Plan>('plan.json'));
   return startJob(dataDirOf(o), 'rollback', run.id, who.name, async (step) => {
     step(deleteAdded ? 'Restoring changed objects and deleting added ones' : 'Restoring the objects this deployment changed');
-    const r = await rollbackRun(run, dst, policyOf(o), who.name, reason.slice(0, 500), undefined, deleteAdded === true);
+    const r = await rollbackRun(run, dst, policyOf(o), who.name, reason.slice(0, 500), undefined, deleteAdded === true, step);
     const planned = run.load<Plan>('plan.json');
     markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
     return { restored: r.restored.length, deleted: r.deleted, deleteFailed: r.deleteFailed, manualCleanup: r.manualCleanup };

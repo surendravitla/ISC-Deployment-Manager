@@ -168,10 +168,10 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
       ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${r.restoreWaiting.join(', ')}`] : [])]);
 }
 
-export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false) {
+export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void) {
   let r: pipeline.RollbackRecord;
   try {
-    r = await pipeline.rollback(run, target, actor, reason, draftId, { deleteAdded, policy });
+    r = await pipeline.rollback(run, target, actor, reason, draftId, { deleteAdded, policy, say });
   } catch (e) {
     if (isRateLimitWait(e)) {
       run.audit('rollback-waiting', actor, e.record);

@@ -53,7 +53,36 @@ async function waitFor(fetch: () => Promise<Job>, what: string, timeoutSeconds: 
   }
 }
 
+/** Uploads a tenant holds at most, as Configuration Hub shows them ("2 of your 10 available uploads are in use"). */
+const UPLOAD_PLACES = 10;
+/** What this app names the uploads of its own deploys and rollbacks. */
+const OWN_UPLOAD = /^iscdm-[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Frees a place when all are taken: the oldest upload of an earlier deploy by this app goes, never anyone else's. Never throws. */
+async function makeRoom(client: IscClient): Promise<void> {
+  const api = client.api(ConfigurationHubApi);
+  try {
+    const all = ((await client.call('Config Hub uploads', () => api.listUploadedConfigurationsV1({} as any))) ?? []) as any[];
+    const ours = all.filter((u) => OWN_UPLOAD.test(String(u.name ?? ''))).sort((a, b) => String(a.created ?? '').localeCompare(String(b.created ?? '')));
+    for (const u of ours.slice(0, Math.max(0, all.length - UPLOAD_PLACES + 1))) await removeUpload(client, jobIdOf(u));
+  } catch { /* the upload itself says when there is no place */ }
+}
+
+/** Removes an upload nothing came of. Never throws. */
+export async function removeUpload(client: IscClient, id: string): Promise<void> {
+  const api = client.api(ConfigurationHubApi);
+  await client.call('Config Hub delete upload', () => api.deleteUploadedConfigurationV1({ id })).catch(() => undefined);
+}
+
+/** What someone does by hand when the app can't have a draft prepared. */
+export function draftByHand(tenant: string, upload: string, why: 'licence' | undefined, what: 'deploy' | 'rollback'): string {
+  return `Waiting for a draft. ${why ? `${tenant} isn't licensed for scheduled actions, which this app needs to prepare one` : "Configuration Hub hasn't prepared one through its API"}. `
+    + `In Configuration Hub on ${tenant}, open Uploads, choose "${upload}" and select Prepare Draft for Deployment, then Create Draft. `
+    + `This ${what} continues by itself once the draft exists (it waits up to 30 minutes). SailPoint's own page may then show an error, because the draft is already used: close it.`;
+}
+
 export async function uploadBundle(client: IscClient, bundle: ExportDoc, name: string, timeoutSeconds = 1800): Promise<string> {
+  await makeRoom(client);
   const api = client.api(ConfigurationHubApi);
   // node:buffer's File works on Node 20, where the global File isn't guaranteed.
   const file = new NodeFile([JSON.stringify({ ...bundle, git: undefined, replaceSecrets: undefined, objects: bundle.objects.map(plainItem) })], `${name}.json`, { type: 'application/json' }) as unknown as File;
