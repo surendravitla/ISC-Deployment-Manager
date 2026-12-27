@@ -146,6 +146,42 @@ test('a tenant that drops CREATE_DRAFT actions: the app says what to do and cont
   }
 });
 
+test('a tenant not licensed for scheduled actions: the deploy says so at once and uses a draft prepared by hand', async () => {
+  const { setup: setupEnv } = await import('./helpers');
+  const env2 = await setupEnv();
+  try {
+    process.env.ISCDM_DRAFT_SLOW_SECONDS = '600';
+    const { cli: run } = await import('./helpers');
+    const { readFileSync, writeFileSync } = await import('node:fs');
+    const { FakeTenant, item } = await import('../src/testing/fakeTenant');
+    env2.sbx.add(item('TRANSFORM', 'Only In Sandbox', { type: 'lower', attributes: {} }));
+    writeFileSync('select.txt', 'TRANSFORM::Only In Sandbox\n');
+    writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+    assert.equal(await run('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await run('plan', '--bundle', 'bundle.json', '--run', 'runs/D1L', '--ticket', 'D1L', '--author', 'test-author'), 0);
+    assert.equal(await run('approve', '--run', 'runs/D1L', '--approver', 'test-approver'), 0);
+    const prd: InstanceType<typeof FakeTenant> = env2.prd;
+    prd.noScheduledActions = true;
+    // Someone prepares the draft by hand in Configuration Hub a moment later.
+    const timer = setInterval(() => {
+      const ups = prd.uploadIds();
+      if (ups.length) {
+        prd.prepareDraft(ups[ups.length - 1], 'by hand');
+        clearInterval(timer);
+      }
+    }, 50);
+    assert.equal(await run('apply', '--run', 'runs/D1L', '--actor', 'test-deployer'), 0);
+    clearInterval(timer);
+    const audit = readFileSync('runs/D1L/audit.jsonl', 'utf8');
+    assert.match(audit, /draft-waiting.*licence/);
+    assert.match(audit, /"deployed"|deploy/);
+    assert.ok('TRANSFORM::Only In Sandbox' in prd.objects);
+  } finally {
+    delete process.env.ISCDM_DRAFT_SLOW_SECONDS;
+    await env2.stop();
+  }
+});
+
 test('default deploy uses SP-Config import: no draft, SailPoint preview at planning, rollback by import', async () => {
   const { setup: setupEnv, cli: run } = await import('./helpers');
   const env3 = await setupEnv();

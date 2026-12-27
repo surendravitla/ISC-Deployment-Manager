@@ -1,6 +1,8 @@
 /** Sources with secrets, through the real CLI against two simulated tenants. */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { forgetCalls, sharedDir } from '../src/ratelimit';
 import { afterEach, beforeEach, test } from 'node:test';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
@@ -9,6 +11,8 @@ let env: Env;
 beforeEach(async () => { env = await setup(); });
 afterEach(async () => { await env.stop(); });
 
+/** SailPoint's allowances are free again. */
+const forgetLimits = () => { const dir = sharedDir(); if (dir) rmSync(join(dir, 'rate-limits.json'), { force: true }); forgetCalls(); };
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 
 const ad = (desc: string, pw: string, domainPw: string, id: string) => item('SOURCE', 'Acme AD', {
@@ -388,4 +392,30 @@ test('a deploy that stopped part-way: the rollback deletes what was written, and
   assert.equal(await cli('rollback', '--run', 'runs/CHG43', '--actor', 'test-deployer', '--reason', 'test', '--delete-added', '--delete-names', 'Acme A', 'Acme B', 'Acme C'), 0);
   assert.ok(!('GOVERNANCE_GROUP::Acme A' in prd.objects));
   assert.ok('GOVERNANCE_GROUP::Acme C' in prd.objects);
+});
+
+test('22 connector files: 20 go up, the deploy pauses, and carries on with the last 2, none sent twice', async () => {
+  const { sbx, prd } = env;
+  forgetLimits();
+  sbx.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', connectorAttributes: { url: 'x' } }, '2c9180867a7c4f3b017a7c4f3b0166aa'));
+  prd.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', connectorAttributes: { url: 'x' } }, '2c9180867a7c4f3b017a7c4f3b0177aa'));
+  mkdirSync('config/connector-files/Acme Ledger', { recursive: true });
+  mkdirSync('config/source', { recursive: true });
+  writeFileSync('config/source/ledger.json', JSON.stringify({ type: 'SOURCE', name: 'Acme Ledger', object: { name: 'Acme Ledger', connectorName: 'JDBC', connectorAttributes: { url: 'x' } } }));
+  const files = Array.from({ length: 22 }, (_, i) => `f${String(i).padStart(2, '0')}.jar`);
+  for (const f of files) writeFileSync(`config/connector-files/Acme Ledger/${f}`, `PK\u0003\u0004 ${f}`);
+  writeFileSync('changed.txt', ['config/source/ledger.json', ...files.map((f) => `config/connector-files/Acme Ledger/${f}`)].join('\n'));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, source_route: true, connector_files: true } } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F22', '--ticket', 'F22', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  assert.notEqual(await deploy('F22'), 0);
+  const up = () => (prd.ext.uploads['2c9180867a7c4f3b017a7c4f3b0177aa'] ?? []).map((u: any) => u.fileName);
+  assert.equal(up().length, 20);
+  const paused = json('runs/F22/deploy.json');
+  assert.equal(paused.deploy.status, 'PAUSED');
+  assert.equal(paused.objects.filter((x: any) => x.key.startsWith('CONNECTOR_FILE::')).length, 20, 'each file that went is on record');
+  forgetLimits();
+  assert.equal(await cli('apply', '--run', 'runs/F22', '--actor', 'test-deployer'), 0);
+  assert.deepEqual([...up()].sort(), files, 'the last 2 follow, none twice');
 });

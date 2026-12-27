@@ -108,3 +108,21 @@ test('12 rules from Git: the plan says it waits; 10 are written, the deploy paus
   assert.equal(mine(), 12);
   assert.equal(env.prd.writes.filter((w) => w.op === 'create' && w.key.startsWith('CONNECTOR_RULE::Acme R')).length, 12, 'none written twice');
 });
+
+test('12 connector rules: 10 are sent, the deploy pauses, and carries on though none of them is live yet', async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `Acme Rule ${String(i).padStart(2, '0')}`);
+  names.forEach((name, i) => writeFileSync(`config/connector-rule/r${i}.json`, JSON.stringify({ type: 'CONNECTOR_RULE', name, object: { name, type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script: 'return null;' } } })));
+  writeFileSync('changed.txt', names.map((_, i) => `config/connector-rule/r${i}.json`).join('\n'));
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R12', '--ticket', 'R12', '--author', 'test-author'), 0);
+  assert.equal(await cli('approve', '--run', 'runs/R12', '--approver', 'test-approver'), 0);
+  const go = () => cli('apply', '--run', 'runs/R12', '--actor', 'test-deployer');
+  later();
+  assert.notEqual(await go(), 0);
+  assert.equal(env.prd.ext.ruleDrafts.size, 10);
+  later();
+  assert.equal(await go(), 0);
+  assert.deepEqual([...env.prd.ext.ruleDrafts.values()].map((d: any) => d.body.name).sort(), names, 'each one once');
+  assert.equal(await cli('verify', '--run', 'runs/R12', '--actor', 'test-deployer'), 0);
+  assert.equal(status(new Run('runs/R12'))[0], 'Deployed, waiting for a rule approval in SailPoint');
+});

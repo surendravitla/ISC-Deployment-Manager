@@ -79,6 +79,8 @@ export class FakeTenant {
   draftIssues: string[] | null = null;
   /** Like some real tenants: accept CREATE_DRAFT scheduled actions but never produce the draft. */
   dropDraftActions = false;
+  /** Like a tenant whose licence leaves scheduled actions out. */
+  noScheduledActions = false;
   imports: Record<string, { status: string; results: any; preview: boolean }> = {};
   /** Count of non-preview SP-Config imports, for tests. */
   importCount = 0;
@@ -682,6 +684,7 @@ export class FakeTenant {
       return this.uploads[mm[1]] ? this.send(res, 200, { jobId: mm[1], status: 'COMPLETE' }) : this.send(res, 404, {});
     }
     if (m === 'POST' && path === '/configuration-hub/v1/scheduled-actions') {
+      if (this.noScheduledActions) return this.send(res, 500, { detailCode: '500.2.0 Invalid or unsupported configuration', messages: [{ text: 'Scheduled Actions license not enabled for this tenant' }] });
       const r = json();
       if (r.jobType === 'BACKUP') {
         const id = newId();

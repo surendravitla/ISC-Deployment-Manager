@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-135 cases. On a real tenant: 108 yes, 8 planned only, 11 not yet, 8 not needed there. A note says when only part of a case was tried.
+153 cases. On a real tenant: 117 yes, 8 planned only, 19 not yet, 9 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -200,3 +200,26 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 133 | Two people, or two computers, on one deployment or tenant | One at a time | shared | Yes. On version 1.1 |
 | 134 | Upgrade with the same data | Everything kept | workflow only | Yes. Ten times |
 | 135 | Nothing loaded from outside; no console errors | None | screens, walk | Not needed |
+
+## SailPoint's limits
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 136 | All 12 published limits are the ones the app keeps to | The numbers of SailPoint's announcement of Dec 15, 2026 | platform | Yes. Listed on the server under SailPoint platform |
+| 137 | Connector rules: create 10 in 20 minutes, change 15 in 10, delete 10 in 20, import 5 in 20 | Waits before the limit; nothing sent twice | platform, ratelimit, ruleapproval | Not yet |
+| 138 | 22 connector files: 20 in 10 minutes | 20 go up, the deploy waits, then sends the last 2 by itself; none twice | secretroute | Not yet. The wait yes; the last 2 not yet |
+| 139 | Custom connector uploads: 5 in 20 minutes | Waits before the sixth | platform | Not yet |
+| 140 | Transforms: 5 in 5 minutes | Not used: all go in one import | platform | Yes. 40 transforms at once |
+| 141 | Configuration Hub deploys: 5 in 10 minutes | Waits; keeps room for the rollback | ratelimit | Yes. On version 1.1. A tenant without the licence for scheduled actions is told to prepare the draft by hand |
+| 142 | Configuration Hub uploads: 10 in 20 minutes | Waits; a skipped record never fails a deploy | ratelimit | Yes. On version 1.1 |
+| 143 | 100 calls in 10 seconds for each client | Kept to 80 | platform | Yes. 1,363 objects compared, no refusal |
+| 144 | SailPoint refuses a call: short wait, long wait, no time given | Waited out, or stopped with the time; never called a failure | ratelimit | Yes. On version 1.1 |
+| 145 | A waiting step starts again by itself; at most 3 times; switched off in Settings | As set | resume | Yes. On version 1.1 |
+| 146 | Several people, computers and older addresses of a call | One shared count | ratelimit, platform | Not needed |
+| 147 | SailPoint refuses earlier than published | Slower for a day; after 3 different days until an admin restores it | platform | Not yet |
+| 148 | The plan says when a deployment needs more than fits | How many calls, which limit, how long it waits | ruleapproval | Yes |
+| 149 | Rollback reaches the limit for deleting rules | Says when; Try the deletes again finishes it | ratelimit | Not yet |
+| 150 | New workflow with an HTTP action, which SailPoint has paused | Held back with SailPoint's reason; the rest deploys | platform, objectapi | Not yet. The test tenant still accepts one |
+| 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Not yet |
+| 152 | The HTTP action is allowed again: Mark fixed, Deploy held-back objects | Deployed under the same approval | platform, screens, buttons | Not yet. SailPoint has given no date |
+| 153 | Searches in a large plan | 40 names in a search; counts stop at the setting | features, platform | Yes. 217 objects |

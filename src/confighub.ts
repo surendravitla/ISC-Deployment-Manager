@@ -80,14 +80,16 @@ export async function getDraft(client: IscClient, draftId: string): Promise<Job>
  * Asks Configuration Hub to prepare a draft from an upload or backup, and waits for it. The API's only
  * way to do this is a one-time CREATE_DRAFT scheduled action. On some tenants that action runs and
  * produces nothing, so a draft someone prepares by hand in Configuration Hub from the same upload
- * is picked up too. `onSlow` is called once if no draft has appeared after `slowAfterSeconds`.
+ * is picked up too, and so it is on a tenant whose licence leaves that action out (told at once). `onSlow` is called once if no draft has appeared after `slowAfterSeconds`.
  */
 export async function createDraft(client: IscClient, backupId: string, name: string, sourceTenant?: string, timeoutSeconds = 1800,
-  onSlow?: () => void, slowAfterSeconds = Number(process.env.ISCDM_DRAFT_SLOW_SECONDS ?? '120')): Promise<Job> {
+  onSlow?: (why?: 'licence') => void, slowAfterSeconds = Number(process.env.ISCDM_DRAFT_SLOW_SECONDS ?? '120')): Promise<Job> {
   const api = client.api(ConfigurationHubApi);
   // Drafts that already exist for this upload count too (someone may have prepared one by hand already).
   const before = new Set((await listDrafts(client)).filter((x) => x.sourceBackupId !== backupId).map(jobIdOf));
   const startTime = new Date(Date.now() + 30_000).toISOString();
+  const started = Date.now();
+  let warned = false;
   await client.call('Config Hub CREATE_DRAFT scheduled action', () =>
     api.createScheduledActionV1({
       scheduledActionPayload: {
@@ -96,9 +98,11 @@ export async function createDraft(client: IscClient, backupId: string, name: str
         timeZoneId: 'UTC',
         content: { name, sourceBackupId: backupId, sourceTenant: sourceTenant ?? client.tenantName },
       } as any,
-    }));
-  const started = Date.now();
-  let warned = false;
+    })).catch((e: Error) => {
+    if (!onSlow || !/licen[cs]e/i.test(e.message)) throw e;
+    warned = true;
+    onSlow('licence');
+  });
   // Not a job SailPoint is running: the draft may need someone to prepare it by hand, so this wait keeps its limit.
   for (;;) {
     const d = (await listDrafts(client)).find((x) => !before.has(jobIdOf(x)) && x.sourceBackupId === backupId);

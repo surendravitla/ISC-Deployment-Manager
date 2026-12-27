@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, startDeploy, startPlan } from '../src/engine';
-import { waitForJob } from '../src/jobs';
+import { startJob, waitForJob } from '../src/jobs';
 import { configureRateLimits, reserve } from '../src/ratelimit';
 import { noteSurprise } from '../src/gate';
 import { clearGroupCache } from '../src/roles';
@@ -70,6 +70,26 @@ test('a deploy held by the allowance starts again by itself and finishes', async
   assert.ok(after.includes('resumed-automatically'), after.join(', '));
   assert.ok(after.includes('deployed'), after.join(', '));
   assert.equal((await getDeployment(o(), id, deployer)).waiting, null, 'the wait is no longer shown');
+});
+
+test('a deploy whose time has come while another one writes to the tenant goes on after it', async () => {
+  process.env.ISCDM_BUSY_RETRY_SECONDS = '1';
+  try {
+    policy();
+    const id = await approvedPlan();
+    configureRateLimits({ dir: o().dataDir, limits: QUICK });
+    await reserve('acme', 'confighub_deploys');
+    const first = await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+    assert.equal(first.status, 'waiting');
+    let done = () => {};
+    const other = startJob(o().dataDir, 'rollback', 'OTHER', 'test-deployer', () => new Promise<void>((r) => { done = r; }), undefined, 'acme');
+    await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(first.wait!.until) + 7000 - Date.now())));
+    assert.ok(!(await names(id)).some((e) => e === 'resume-skipped' || e === 'resumed-automatically'), 'still trying');
+    done();
+    await waitForJob(o().dataDir, other.id);
+    for (let i = 0; i < 200 && !(await names(id)).includes('deployed'); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok((await names(id)).includes('deployed'));
+  } finally { delete process.env.ISCDM_BUSY_RETRY_SECONDS; }
 });
 
 test('with "start again by itself" off, the deploy waits for a person', async () => {

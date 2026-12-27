@@ -329,7 +329,7 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       const b: any = { type, cronExpression: c.body.cronExpression };
       if (c.current) {
         if (c.current.object?.cronExpression === b.cronExpression) return { ...none, id: `${sid}-${type}` };
-        await callNamed(c.client, `Update ${type} schedule of ${srcName}`, 'PUT', 'source_schedule', { id: sid, type }, { data: b });
+        await callNamed(c.client, `Update ${type} schedule of ${srcName}`, 'PATCH', 'source_schedule', { id: sid, type }, { data: [{ op: 'replace', path: '/cronExpression', value: b.cronExpression }], headers: JSON_PATCH });
         return { action: 'updated', id: `${sid}-${type}`, fields: ['cronExpression'] };
       }
       await callNamed(c.client, `Create ${type} schedule of ${srcName}`, 'POST', 'source_schedules', { id: sid }, { data: b });

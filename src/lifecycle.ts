@@ -16,9 +16,9 @@ import { exportEvidence } from './evidence';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
 
-async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = []): Promise<void> {
+async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = [], heading?: string): Promise<void> {
   const p = run.load<Plan>('plan.json');
-  const ctx: NoticeContext = { event, runId: run.id, ticket: p.ticket, title: p.title, target: p.target, actor, summary, details };
+  const ctx: NoticeContext = { event, runId: run.id, ticket: p.ticket, title: p.title, target: p.target, actor, summary, details, ...(heading ? { heading } : {}) };
   const results = await notify(policy, ctx, client);
   if (results.length) run.audit('notified', actor, { notice: event, results });
   try {
@@ -87,7 +87,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     } else if ((e as Error).name === 'StillRunning') {
       // Not a failure: SailPoint is still working on it, and deploying again follows the same job.
     } else if (pipeline.isDeployPaused(e)) {
-      await announce(run, policy, target, 'failed', actor, `Deploy paused: ${(e as Error).message.split('\n')[0].slice(0, 300)}`);
+      await announce(run, policy, target, 'failed', actor, `Deploy paused: ${(e as Error).message.split('\n')[0].slice(0, 300)}`, [], 'Deployment paused');
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`);
     }

@@ -84,9 +84,9 @@ export function sailpointLimitOf(tenant: string, key: Key): Limit | null {
 const wordsOf = (key: Key): { one: string; many: string } =>
   isKind(key) ? WORDS[key] : { one: `call to ${key.slice(5)}`, many: `calls to ${key.slice(5)}` };
 
-/** 14:32 in the computer's own time zone. */
+/** 14:32 in the computer's own time zone, which is named: on a server it is seldom the reader's. */
 export function clock(d: Date): string {
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false, timeZoneName: 'short' });
 }
 
 /** "ISC allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32." */

@@ -98,12 +98,12 @@ export function isBusy(runId: string, dataDir?: string): boolean {
 export function startJob(dataDir: string, kind: JobKind, runId: string | null, actor: string,
   work: (step: (s: string) => void) => Promise<unknown>, after?: (job: JobRecord) => void, writesTo?: string): JobRecord {
   const lockKey = runId ?? `__${kind}`;
-  if (busyRuns.has(lockKey)) throw Object.assign(new Error('Another step is already running for this deployment. Wait for it to finish.'), { status: 409 });
+  if (busyRuns.has(lockKey)) throw Object.assign(new Error('Another step is already running for this deployment. Wait for it to finish.'), { status: 409, busy: true });
   let lock: ReturnType<typeof acquire>;
   try {
     lock = acquire(dataDir, lockName(lockKey), runId ? `Deployment ${runId}` : 'This step', STOPPED_AFTER_MS);
   } catch (e) {
-    throw Object.assign(new Error(`Another step is already running for this deployment${(e as Error).message.includes(' on ') ? (e as Error).message.replace(/^.* is in use( on [^(]+).*$/, '$1') : ''}. Wait for it to finish.`), { status: 409 });
+    throw Object.assign(new Error(`Another step is already running for this deployment${(e as Error).message.includes(' on ') ? (e as Error).message.replace(/^.* is in use( on [^(]+).*$/, '$1') : ''}. Wait for it to finish.`), { status: 409, busy: true });
   }
   // Two deployments are never written to the same tenant at once: each checked the tenant as it was before the other.
   let tenantLock: ReturnType<typeof acquire> | null = null;
@@ -114,7 +114,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
       tenantLock = acquire(dataDir, `writes-${writesTo.toLowerCase().replace(/[^a-z0-9-]+/g, '_')}`, `Tenant ${writesTo}`, STOPPED_AFTER_MS);
     } catch {
       lock.release();
-      throw Object.assign(new Error(`Another deployment is being written to ${writesTo} right now. Wait for it to finish, then try again.`), { status: 409 });
+      throw Object.assign(new Error(`Another deployment is being written to ${writesTo} right now. Wait for it to finish, then try again.`), { status: 409, busy: true });
     }
   }
   if (tenantKey) busyTenants.add(tenantKey);

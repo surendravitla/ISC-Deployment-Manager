@@ -801,9 +801,9 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
     const backupId = await hub.uploadBundle(target, sailpointPart, `iscdm-${run.id}`);
     run.audit('uploaded', actor, { backupId });
     say('Asking Configuration Hub to prepare a draft');
-    draft = await hub.createDraft(target, backupId, `iscdm-${run.id}`, undefined, 1800, () => {
-      run.audit('draft-waiting', actor, { backupId, upload: `iscdm-${run.id}` });
-      say(`Waiting for a draft. Configuration Hub hasn't prepared one through its API. In Configuration Hub on ${target.tenantName}, `
+    draft = await hub.createDraft(target, backupId, `iscdm-${run.id}`, undefined, 1800, (why) => {
+      run.audit('draft-waiting', actor, { backupId, upload: `iscdm-${run.id}`, ...(why ? { why } : {}) });
+      say(`Waiting for a draft. ${why ? `${target.tenantName} isn't licensed for scheduled actions, which this app needs to prepare one` : "Configuration Hub hasn't prepared one through its API"}. In Configuration Hub on ${target.tenantName}, `
         + `open Uploaded Configurations, choose "iscdm-${run.id}" and select Prepare Draft for Deployment. `
         + 'This deploy continues by itself once the draft exists (it waits up to 30 minutes).');
     });
@@ -1032,7 +1032,10 @@ export function targetChanges(tenant: string, planned: ExportDoc, current: Expor
   for (const key of keys) {
     const k = key.toLowerCase();
     if (written.has(k)) {
-      if (!c.has(k)) out.push(`${key} was written by this deploy but is no longer in ${tenant}.`);
+      // Not in SailPoint's export however well they were written: files and logos, objects this deploy deleted, and a
+      // connector rule that waits for an approval in SailPoint.
+      const type = key.split('::')[0];
+      if (!c.has(k) && !PSEUDO_TYPES.has(type) && type !== 'CONNECTOR_RULE') out.push(`${key} was written by this deploy but is no longer in ${tenant}.`);
       continue;
     }
     if (b.has(k) && !c.has(k)) out.push(`${key} was in ${tenant} when planned and is gone now.`);
@@ -1153,7 +1156,8 @@ ${message}`, reason, until);
 
   // A write SailPoint answered with an error didn't happen; only one left without any answer may have.
   const forgetAnswered = (e: unknown) => {
-    if (j.writing && (e as { status?: number })?.status !== undefined) { delete j.writing; run.save('deploy-journal.json', j); }
+    // A source is written in several calls: one refused for rate leaves the ones before it done.
+    if (j.writing && (e as { status?: number })?.status !== undefined && !(j.writing.key.startsWith('SOURCE::') && pauseReasonOf(e))) { delete j.writing; run.save('deploy-journal.json', j); }
   };
   const dataDir = dataDirOfRun(run);
   const handlers = deployHandlers({

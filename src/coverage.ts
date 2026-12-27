@@ -63,6 +63,8 @@ async function readWithSources(client: IscClient, types: string[], sources: Map<
 export interface Attachment { kind: 'connector-file' | 'custom-connector' | 'logo'; source?: string; tenant?: string; repo?: boolean; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean }
 
 const LOGO = 'logo';
+/** Connector files this deploy has sent, kept so that a paused one doesn't send them twice. */
+const FILES_SENT = 'files-sent.json';
 const attachDir = (dataDir: string) => join(dataDir, 'attachments');
 
 /** Keeps an uploaded file by its checksum, so a plan can refer to it. Returns its name, size and checksum. */
@@ -624,7 +626,13 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   };
 
   const handlers: Record<string, ObjectHandler> = { ...extra };
-  const uploadedNow = new Set<string>();
+  // Kept with the deployment: one that paused half-way doesn't send them again.
+  const uploadedNow = new Set<string>(c.rollback ? [] : c.run.load<string[] | null>(FILES_SENT, null) ?? []);
+  const sent = (source: string, f: { name: string; sha256: string }) => {
+    recordUploaded(c.dataDir, c.target.tenantName, source, [f]);
+    uploadedNow.add(`${source}/${f.name}`);
+    if (!c.rollback) c.run.save(FILES_SENT, [...uploadedNow]);
+  };
 
   handlers.SOURCE = async (w) => {
     const key = keyOf(w.item);
@@ -637,13 +645,11 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean))
       : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true }) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
-      dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
+      dataDir: c.dataDir, typed: c.inputs.typed?.[key], resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
     });
     sourceIds.set(plan.name, out.id);
-    if (out.uploaded.length) recordUploaded(c.dataDir, c.target.tenantName, plan.name, plan.files.filter((f) => out.uploaded.includes(f.name)));
-    for (const n of out.uploaded) uploadedNow.add(`${plan.name}/${n}`);
     if (out.test && out.test.status !== 'SUCCESS') testedFailed.add(plan.name);
     if (out.action === 'create' && !out.test) testedFailed.add(plan.name);
     if (out.enterAfter.length) c.audit('secrets-to-enter', { key, fields: out.enterAfter });
@@ -698,8 +704,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const id = await sourceId(plan.name);
     if (!id) throw new IscError(`${keyOf(w.item)}: source ${plan.name} isn't in ${c.target.tenantName}.`);
     await uploadConnectorFile(c.target, id, plan, f, attachmentBytes(c.run, c.dataDir, { name: f.name, sha256: f.sha256 }), w.say);
-    recordUploaded(c.dataDir, c.target.tenantName, plan.name, [f]);
-    uploadedNow.add(`${plan.name}/${f.name}`);
+    sent(plan.name, f);
     return { action: 'created', id: String(w.item.self?.id) };
   };
 

@@ -68,6 +68,15 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   the next stage, until the rule is live. A refusal is shown with who and why.
 - **Fixed: a logo or connector file** was not sent again after its branding or source had been deleted and made anew.
 - **Fixed: schedules, machine classifications and password policies from Git** looked changed after they were deployed.
+- **A deploy that waits for a limit goes on where it stopped.** Each connector file counts by itself, so a file that went up is
+  not sent again, and the deployment says how far it is. Resuming no longer takes files, deletes or a connector rule that
+  waits for approval in SailPoint for something that disappeared.
+  A deploy whose time has come while something else is written to the tenant goes on after that, instead of staying paused.
+- **Source schedules** are changed the way SailPoint takes it (it refuses a replacement). Every call the app makes is now
+  compared with SailPoint's own SDK before a release.
+- **Configuration Hub on a tenant without the licence for scheduled actions:** the deploy says so at once and goes on with a
+  draft prepared by hand, instead of failing.
+- Times in waiting messages name their time zone.
 - **SailPoint's limits, all twelve in view.** Settings, SailPoint platform lists every call SailPoint limits per tenant, as published
   on December 15, 2026, with what is used of it now. A plan that needs more than fits says how long it will wait. Imports with
   connector rules count against their own limit, and an older address of a call counts with the current one.

@@ -190,6 +190,10 @@ is signed in; the second was run in a browser against simulated tenants before t
 | N38 | "Git only" with its feature off; then on, planning from the sandbox | Pass | Not saved, with the reason; then the plan was refused |
 | N39 | Read-only mode (S11 again) | Pass | Deploy and rollback refused |
 | N40 | Settings lock, then a value changed by hand in the settings file (S4 and S5 again) | Pass | The change was noticed and everything refused until an admin saved |
+| N41 | 22 connector files on one source; SailPoint takes 20 in 10 minutes | Fixed, to repeat | 20 went up and the deploy waited with the time it goes on. It counted them as none and would have sent them again; fixed |
+| N42 | A changed source schedule | Fixed, to repeat | SailPoint answered 405: a schedule takes a partial update only. Fixed |
+| N43 | Deploy through Configuration Hub on a tenant without the licence for scheduled actions | Fixed, to repeat | SailPoint refused to prepare a draft; nothing was deployed. The same deployment then went through the default route |
+| N44 | A new workflow with an HTTP action, with a transform | Pass | The tenant accepted both, so nothing had to be held back |
 
 | Run against simulated tenants | Result |
 |---|---|

@@ -286,6 +286,9 @@ export interface SourceWriteOptions {
   /** Connector files by name, read when uploading. */
   fileBytes?: (name: string) => Buffer;
   say?: (s: string) => void;
+  /** Connector files an earlier attempt of this deploy already sent, and a note of each one sent now. */
+  sent?: (name: string) => boolean;
+  onSent?: (f: ConnectorFilePlan) => void;
   /** Records that a secret was supplied and how (never its value). */
   onSecret?: (field: string, how: 'typed' | 'environment') => void;
 }
@@ -432,9 +435,11 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     }
   }
 
-  // Connector files: only new or changed ones.
-  for (const f of plan.files.filter((x) => x.upload)) {
+  // Connector files of a new source go up now, before its connection is tested with them. Those of a source that is
+  // there are objects of the deployment by themselves, so a deploy that has to wait half-way knows which ones went.
+  for (const f of res.action === 'create' || res.enterAfter.length || o.restoring ? plan.files.filter((x) => x.upload && !o.sent?.(x.name)) : []) {
     await uploadConnectorFile(target, res.id, plan, f, o.fileBytes?.(f.name), o.say);
+    o.onSent?.(f);
     res.uploaded.push(f.name);
   }
 

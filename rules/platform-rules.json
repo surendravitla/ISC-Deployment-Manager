@@ -21,9 +21,10 @@
     {
       "id": "feature-not-licensed",
       "status": [
-        403
+        403,
+        500
       ],
-      "message": "not licensed|license (is )?required|does not have (a )?licen[cs]e|feature is not enabled",
+      "message": "not licensed|license not enabled|license (is )?required|does not have (a )?licen[cs]e|feature is not enabled",
       "category": "feature_disabled",
       "feature": "licence:{path}",
       "plain": "{tenant} isn't licensed for this feature ({call}).",

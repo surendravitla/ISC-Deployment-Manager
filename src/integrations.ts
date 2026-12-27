@@ -26,6 +26,8 @@ export interface NoticeContext {
   actor: string;
   summary: string;
   details?: string[];
+  /** Instead of the usual words for the event, e.g. a deploy that paused and didn't fail. */
+  heading?: string;
   /** Link to the Deployments page instead of the deployment (drift and digest messages). */
   home?: boolean;
 }
@@ -160,7 +162,7 @@ export interface NotifyResult {
 
 export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
   if (!policy.notifications.events.includes(ctx.event)) return [];
-  const title = ctx.ticket || ctx.runId ? `${TITLES[ctx.event]}: ${ctx.ticket || ctx.runId}` : TITLES[ctx.event];
+  const title = ctx.ticket || ctx.runId ? `${(ctx.heading ?? TITLES[ctx.event])}: ${ctx.ticket || ctx.runId}` : (ctx.heading ?? TITLES[ctx.event]);
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
   const text = [...(ctx.title ? [`${ctx.title}${ctx.target ? ` → ${ctx.target}` : ''}`] : []), ctx.summary, ...(ctx.details ?? []), ...(ctx.actor ? [`By ${ctx.actor}`] : [])];
   const lines = [...text, ...links.map((l) => `${l.label}: ${l.url}`)];

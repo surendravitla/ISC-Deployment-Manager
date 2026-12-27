@@ -289,7 +289,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   localTimes(message: string, until?: string): string {
     if (!until || Number.isNaN(Date.parse(until))) return message;
     const t = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-    return message.replace(/\b\d\d:\d\d\b/, t);
+    return message.replace(/\b\d\d:\d\d( (UTC|GMT[-+\d:]*|[A-Z]{2,5}))?\b/, t);
   }
   /** A date and time in this person's own clock, e.g. "16 Dec, 09:30". */
   localDateTime(iso: string): string {

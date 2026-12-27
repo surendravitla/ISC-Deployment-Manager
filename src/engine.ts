@@ -1459,6 +1459,11 @@ const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Automatic starts in a row of one step that keeps waiting. */
 const resumeTries = new Map<string, number>();
 const MAX_AUTOMATIC_STARTS = 3;
+/** Objects written when a deploy last waited: one that gets further each time isn't going round in circles. */
+const resumeAt = new Map<string, number>();
+/** Something else is being written to the tenant just then: tried again this often, for up to an hour. */
+const busyRetry = () => Number(process.env.ISCDM_BUSY_RETRY_SECONDS ?? '30') * 1000;
+const BUSY_RETRY_FOR_MS = 3600_000;
 /** The longest wait the app keeps a timer for; a longer one is left for a person to start again. */
 const RESUME_WITHIN_MS = 6 * 3600_000;
 
@@ -1477,6 +1482,8 @@ function resumeLater(o: EngineOptions, run: Run, actor: string, step: 'plan' | '
   const old = resumeTimers.get(key);
   if (old) clearTimeout(old);
   // A step that keeps running into the limit (it needs more than one allowance holds) is left for a person after a few tries.
+  const reached = step === 'deploy' ? run.load<{ written?: unknown[] } | null>('deploy-journal.json', null)?.written?.length ?? 0 : 0;
+  if (reached > (resumeAt.get(key) ?? 0)) { resumeAt.set(key, reached); resumeTries.delete(key); }
   const tries = (resumeTries.get(key) ?? 0) + 1;
   if (tries > MAX_AUTOMATIC_STARTS) {
     resumeTries.delete(key);
@@ -1485,13 +1492,20 @@ function resumeLater(o: EngineOptions, run: Run, actor: string, step: 'plan' | '
   }
   resumeTries.set(key, tries);
   run.audit('resume-scheduled', actor, { step, until });
-  const t = setTimeout(() => {
-    resumeTimers.delete(key);
-    again().then((j) => run.audit('resumed-automatically', actor, { step, job: j.id }))
-      .catch((e) => run.audit('resume-skipped', actor, { step, reason: String((e as Error).message ?? e).slice(0, 300) }));
-  }, delay);
-  t.unref?.();
-  resumeTimers.set(key, t);
+  const giveUp = Date.now() + delay + BUSY_RETRY_FOR_MS;
+  const arm = (ms: number) => {
+    const t = setTimeout(() => {
+      resumeTimers.delete(key);
+      again().then((j) => run.audit('resumed-automatically', actor, { step, job: j.id })).catch((e) => {
+        // Another deployment is being written to the same tenant: this one goes on when that is done.
+        if ((e as { busy?: boolean }).busy && Date.now() < giveUp && !resumeTimers.has(key)) return arm(busyRetry());
+        run.audit('resume-skipped', actor, { step, reason: String((e as Error).message ?? e).slice(0, 300) });
+      });
+    }, ms);
+    t.unref?.();
+    resumeTimers.set(key, t);
+  };
+  arm(delay);
 }
 
 /** Deploys what the deploy held back (a feature SailPoint had switched off), under the same approval. */

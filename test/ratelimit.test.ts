@@ -50,7 +50,7 @@ test('a deploy refused with a 9-minute Retry-After waits, says when, and is not 
   assert.ok(!existsSync('runs/CHG1/deploy.json'), 'nothing recorded as deployed');
   const wait = events().find((e) => e.event === 'deploy-waiting');
   assert.ok(wait, 'recorded as a wait');
-  assert.match(wait!.message!, /^ISC refused this deploy because the tenant's allowance is used up\. ISC allows 5 deploys per 10 minutes on acme\. The next deploy can start at \d\d:\d\d\. After refusals the app keeps to 4 per 10 minutes there for now\.$/);
+  assert.match(wait!.message!, /^ISC refused this deploy because the tenant's allowance is used up\. ISC allows 5 deploys per 10 minutes on acme\. The next deploy can start at \d\d:\d\d \S+\. After refusals the app keeps to 4 per 10 minutes there for now\.$/);
   // The record keeps the allowance in use: slowed by one for a day, because the app's own count had room.
   assert.deepEqual(wait!.limit, { per: 4, minutes: 10 });
   assert.ok(Math.abs(minutesFromNow(wait!.until!) - 9) < 0.5);
@@ -77,7 +77,7 @@ test('an upload refused with an 18-minute Retry-After changes nothing and says w
   env.prd.rateLimit.set(UPLOADS, { retryAfter: '1080' });
   assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 75);
   const wait = events().find((e) => e.event === 'deploy-waiting')!;
-  assert.match(wait.message!, /ISC allows 10 uploads to Configuration Hub per 20 minutes on acme\. The next upload to Configuration Hub can start at \d\d:\d\d\./);
+  assert.match(wait.message!, /ISC allows 10 uploads to Configuration Hub per 20 minutes on acme\. The next upload to Configuration Hub can start at \d\d:\d\d \S+\./);
   assert.ok(Math.abs(minutesFromNow(wait.until!) - 18) < 0.5);
   assert.equal(count(UPLOADS), 1);
   assert.equal(count(DEPLOYS), 0);
@@ -92,7 +92,7 @@ test('a 429 without Retry-After is tried twice more, then waits until the window
   assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 75);
   assert.equal(count(DEPLOYS), 3);
   const wait = events().find((e) => e.event === 'deploy-waiting')!;
-  assert.match(wait.message!, /ISC allows 5 deploys per 10 minutes on acme\. ISC didn't say when to try again; the next deploy can start by \d\d:\d\d at the latest\./);
+  assert.match(wait.message!, /ISC allows 5 deploys per 10 minutes on acme\. ISC didn't say when to try again; the next deploy can start by \d\d:\d\d \S+ at the latest\./);
   assert.ok(Math.abs(minutesFromNow(wait.until!) - 10) < 0.5);
 });
 
@@ -147,7 +147,7 @@ test('an automatic rollback that has to wait is recorded as waiting, with the ti
   assert.equal(await cli('verify', '--run', 'runs/CHG1', '--actor', 'test-deployer', '--wait', '0'), 3);
   const v = json('runs/CHG1/verify.json');
   assert.equal(v.rollback, undefined);
-  assert.match(v.rollbackWaiting.message, /ISC allows 5 deploys per 10 minutes on acme\. The next deploy can start at \d\d:\d\d\./);
+  assert.match(v.rollbackWaiting.message, /ISC allows 5 deploys per 10 minutes on acme\. The next deploy can start at \d\d:\d\d \S+\./);
   assert.ok(events().some((e) => e.event === 'rollback-waiting'));
 });
 
@@ -159,7 +159,7 @@ test('the allowance is spaced per tenant: a sixth deploy inside 10 minutes waits
   const e = await reserve('acme', 'confighub_deploys').catch((x) => x);
   assert.ok(e instanceof RateLimitWait);
   assert.ok(Math.abs(minutesFromNow(e.until.toISOString()) - 10) < 0.2);
-  assert.match(e.message, /^ISC allows 5 deploys per 10 minutes on acme\. The next deploy can start at \d\d:\d\d\.$/);
+  assert.match(e.message, /^ISC allows 5 deploys per 10 minutes on acme\. The next deploy can start at \d\d:\d\d \S+\.$/);
   // Everyone sharing the folder reads the same record.
   assert.equal(json(join(dir, 'rate-limits.json')).acme.confighub_deploys.sent.length, 5);
   // A deploy that keeps room for its own rollback needs 2 free.

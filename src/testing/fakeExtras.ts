@@ -204,11 +204,13 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (m === 'GET' && !mm[2]) { send(200, list); return true; }
     const b = body();
     if (m === 'POST') { list.push(b); f.writes.push({ op: 'create', key: `SOURCE_SCHEDULE::${sid}/${b.type}`, body: b }); send(201, b); return true; }
-    if (m === 'PUT' || m === 'PATCH') {
+    // Like SailPoint: a schedule takes no PUT.
+    if (m === 'PUT') { send(405, { errorName: 'NotAllowedException' }); return true; }
+    if (m === 'PATCH') {
       const i = list.findIndex((s) => s.type === mm![2]);
       if (i < 0) { send(404, {}); return true; }
-      if (m === 'PUT') list[i] = b; else applyPatch(list[i], b);
-      f.writes.push({ op: m === 'PUT' ? 'put' : 'patch', key: `SOURCE_SCHEDULE::${sid}/${mm[2]}`, body: b });
+      applyPatch(list[i], b);
+      f.writes.push({ op: 'patch', key: `SOURCE_SCHEDULE::${sid}/${mm[2]}`, body: b });
       send(200, list[i]);
       return true;
     }
