@@ -55,6 +55,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   cluster where the tenant's export leaves it out. What was written was right.
 - **Clearer after a deploy and a rollback:** a source that failed its connection test before and still does is named, and
   an object that is back except for a secret is called not fully put back.
+- **Fixed: a good deployment from Git could be called failed by the full configuration check.** Ids that differ in every
+  tenant, and what SailPoint fills in by itself (where a form is used, the name of a correlation), are no difference any
+  more. A comparison shows the name of what an id points to. The command line now names the objects and fields that differ.
 - **Fixed: every save in Settings was also noted in the settings history as a change made outside the app** and as
   accepted. Lines of that kind written by 1.2.0 release candidates at the moment of a save can be ignored.
 - **Fixed: after a rollback of an identity profile or source,** its states, change detection and classification were

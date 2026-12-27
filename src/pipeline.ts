@@ -698,8 +698,8 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
   const same = (it: SpItem): boolean => {
     const t = there.get(keyOf(it).toLowerCase());
     if (!t) return false;
-    const a = normalize({ ...bundle, objects: [it] });
-    const b = normalize({ ...after, objects: [t] });
+    const a = normalize({ ...bundle, objects: [it] }, bundle.objects);
+    const b = normalize({ ...after, objects: [t] }, after.objects);
     return canonicalHash(Object.values(a)[0]) === canonicalHash(Object.values(b)[0]);
   };
   const failedTypes = new Set(first.errors.map((e) => e.type));
@@ -1428,8 +1428,8 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
     say(`Checking that the held-back objects are unchanged in ${source.tenantName}`);
     const planned = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : bundle;
     const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`);
-    const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) });
-    const b = normalize({ ...now0, objects: now0.objects.filter((it) => keys.includes(keyOf(it))) });
+    const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) }, planned.objects);
+    const b = normalize({ ...now0, objects: now0.objects.filter((it) => keys.includes(keyOf(it))) }, now0.objects);
     for (const k of keys) {
       const x = Object.entries(a).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
       const y = Object.entries(b).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
@@ -1491,14 +1491,14 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
-  const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }), normalize(pick(after, true)));
+  const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }, bundle.objects), normalize(pick(after, true), after.objects));
   // A workflow the deploy left off on purpose is on in the plan only.
   for (const e of run.events().filter((x) => x.event === 'workflow-left-off') as any[]) {
     const left = mine.changed[e.key]?.filter((c) => c.path !== 'enabled');
     if (left?.length) mine.changed[e.key] = left; else delete mine.changed[e.key];
   }
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
-  const others = compare(normalize(notHeld(pick(after, false))), normalize(notHeld(pick(before, false))));
+  const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
     missing: mine.onlyLeft,

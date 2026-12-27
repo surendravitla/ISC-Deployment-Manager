@@ -112,3 +112,22 @@ test('settings SailPoint adds to a new source, and its other spelling of the typ
   assert.deepEqual([w.changed['SOURCE::W'].map((c) => c.path), w.stays['SOURCE::W'].length], [['schemas[account].attributes[old]'], 3]);
   assert.equal(compareForDeploy(sandbox, src('Active Directory', { delimiter: ',', rules: [{ name: 'a' }] })).changed['SOURCE::HR'][0].path, 'type');
 });
+
+test('what SailPoint fills in by itself, and ids that differ in every tenant, are no difference', async () => {
+  const { compareForDeploy } = await import('../src/drift');
+  const { normalize } = await import('../src/spconfig');
+  const doc = (form: string, wf: string, x: { usedBy: any[]; corr: any; attrs: any; refs?: boolean }) => ({ objects: [
+    { version: 1, self: { type: 'FORM_DEFINITION', id: form, name: 'F' }, object: { name: 'F', usedBy: x.usedBy } },
+    { version: 1, self: { type: 'WORKFLOW', id: wf, name: 'W' }, object: { name: 'W', trigger: { attributes: { 'filter.$': `$[?(@.workflowId == '${wf}')]` } }, definition: { steps: { S: { attributes: { formDefinitionId: form } } } } } },
+    { version: 1, self: { type: 'WORKFLOW', id: `${wf.slice(0, -1)}9`, name: 'E' }, object: { name: 'E', trigger: { type: 'EXTERNAL', attributes: x.attrs } } },
+    { version: 1, self: { type: 'SOURCE', id: 's', name: 'S' }, object: { name: 'S', correlationConfigDetails: x.corr } },
+  ] }) as any;
+  const rule = { property: 'email', value: 'mail' };
+  const mine = doc('5d3f7a10-0000-4000-8000-0000000000f2', '5d3f7a10-0000-4000-8000-0000000000e2', { usedBy: [], attrs: {}, corr: { name: 'S correlation', attributeAssignments: [rule, { ...rule, property: 'uid' }] } });
+  const there = doc('8bdc02cf-cadd-4d98-8aa8-ce587bd63b85', '84294b6a-cd20-4fee-994d-ec9222859d3a', { usedBy: [{ type: 'WORKFLOW', name: 'W' }], attrs: null, corr: { name: '8ed2 Account Correlation Config', attributeAssignments: [{ ...rule, property: 'uid', sequence: 2 }, { ...rule, sequence: 1 }] } });
+  assert.deepEqual(compareForDeploy(normalize(mine), normalize(there)).changed, {});
+  // Another form is a difference, and it is shown by its name.
+  there.objects[1].object.definition.steps.S.attributes.formDefinitionId = '11111111-2222-4333-8444-555555555555';
+  there.objects.push({ version: 1, self: { type: 'FORM_DEFINITION', id: '11111111-2222-4333-8444-555555555555', name: 'Other' }, object: { name: 'Other' } });
+  assert.deepEqual(compareForDeploy(normalize(mine), normalize(there)).changed['WORKFLOW::W'].map((c) => [c.left, c.right]), [['FORM_DEFINITION::F', 'FORM_DEFINITION::Other']]);
+});

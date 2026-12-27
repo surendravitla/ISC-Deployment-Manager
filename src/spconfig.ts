@@ -209,8 +209,26 @@ export function stable(value: unknown): string {
 }
 
 /** {"TYPE::name": normalized object} keyed by type and name, because ids differ between tenants. */
-export function normalize(doc: ExportDoc): Normalized {
+const AN_ID = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
+
+/**
+ * Objects in a form to compare across tenants. An id written as plain text (the form a workflow shows, the workflow a
+ * trigger filters on) is another one in every tenant, so it reads as the name of what it points to. `known` holds the
+ * objects whose ids are looked up, when that is more than the ones compared.
+ */
+export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): Normalized {
   const out: Normalized = {};
+  const names = new Map<string, string>();
+  const plainId = (id: unknown) => String(id ?? '').replace(/-/g, '').toLowerCase();
+  for (const x of [...known, ...(doc.objects ?? [])]) {
+    for (const id of [x.self?.id, x.object?.id]) if (id) names.set(plainId(id), keyOf(x));
+    for (const r of (x as { references?: { id: string; type: string; name: string }[] }).references ?? []) names.set(plainId(r.id), `${r.type}::${r.name}`);
+  }
+  const named = (v: any): any => {
+    if (typeof v === 'string') return v.length < 32 ? v : v.replace(AN_ID, (id) => names.get(plainId(id)) ?? id);
+    if (Array.isArray(v)) return v.map(named);
+    return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' ? x : named(x)])) : v;
+  };
   for (const item of doc.objects ?? []) {
     const o = { ...(withoutHistory(item).object ?? {}) } as Record<string, unknown>;
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
@@ -220,11 +238,18 @@ export function normalize(doc: ExportDoc): Normalized {
     if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.
     if (item.self?.type === 'TRANSFORM') delete o.internal;
+    // Where a form is used is for SailPoint to say.
+    if (item.self?.type === 'FORM_DEFINITION') delete o.usedBy;
+    // SailPoint names the correlation of a source and numbers its rules, in the order they stand in.
+    const corr = o.correlationConfigDetails as any;
+    if (item.self?.type === 'SOURCE' && Array.isArray(corr?.attributeAssignments)) {
+      o.correlationConfigDetails = { ...corr, name: null, attributeAssignments: [...corr.attributeAssignments].sort((a, b) => Number(a?.sequence ?? 0) - Number(b?.sequence ?? 0)).map((a: any) => ({ ...a, sequence: null })) };
+    }
     // An identity attribute read from no source: SailPoint gives nothing, an empty list says the same.
     if (item.self?.type === 'IDENTITY_OBJECT_CONFIG' && Array.isArray(o.objectAttributeDetails)) {
       o.objectAttributeDetails = o.objectAttributeDetails.map((d: any) => (Array.isArray(d?.attributeSources) && !d.attributeSources.length ? { ...d, attributeSources: null } : d));
     }
-    out[keyOf(item)] = strip(o);
+    out[keyOf(item)] = strip(named(o));
   }
   return out;
 }

@@ -41,7 +41,7 @@ export function findDependencies(sandbox: ExportDoc, target: ExportDoc, keys: st
   const visited = new Set<string>();
   const differs = (k: string): boolean => {
     const one = (d: Map<string, any>) => ({ version: 1, objects: [d.get(k)] }) as ExportDoc;
-    const r = compareForDeploy(normalize(one(src)), normalize(one(dst)));
+    const r = compareForDeploy(normalize(one(src), [...src.values()]), normalize(one(dst), [...dst.values()]));
     return Object.keys(r.changed).length > 0;
   };
   while (queue.length) {

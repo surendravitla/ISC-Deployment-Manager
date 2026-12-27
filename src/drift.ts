@@ -34,7 +34,11 @@ function listKey(a: unknown[], b: unknown[]): string | null {
 
 const label = (v: unknown): string => (typeof v === 'string' ? v : stable(v));
 
+const nothing = (v: unknown): boolean => v === null || v === undefined || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length);
+
 function diff(a: unknown, b: unknown, path = ''): Change[] {
+  // No settings, or an empty set of them: the same.
+  if (path && nothing(a) && nothing(b)) return [];
   if (Array.isArray(a) && Array.isArray(b) && stable(a) !== stable(b)) {
     const k = listKey(a, b);
     if (k) {
@@ -56,8 +60,8 @@ function diff(a: unknown, b: unknown, path = ''): Change[] {
     for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
       const p = path ? `${path}.${k}` : k;
       // A field one side leaves out and the other holds as empty is the same thing: nothing there.
-      if (!(k in a)) { if (b[k] !== null && b[k] !== undefined) out.push({ path: p, left: null, right: b[k] }); }
-      else if (!(k in b)) { if (a[k] !== null && a[k] !== undefined) out.push({ path: p, left: a[k], right: null }); }
+      if (!(k in a)) { if (!nothing(b[k])) out.push({ path: p, left: null, right: b[k] }); }
+      else if (!(k in b)) { if (!nothing(a[k])) out.push({ path: p, left: a[k], right: null }); }
       else out.push(...diff(a[k], b[k], p));
     }
     return out;
