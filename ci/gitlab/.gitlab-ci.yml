@@ -45,7 +45,7 @@ spec:
 ---
 variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.43"        # pin a version
+  APP_VERSION: "v1.2.0-rc.44"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
@@ -111,10 +111,10 @@ plan:
   environment: { name: deployment-approval, action: prepare }
   script:
     - |
-      for before in approved-2 approved-1; do [ ! -d "$before" ] || { rm -rf runs && mv "$before" runs; break; }; done
+      for before in "approved-${OF:-}2" "approved-${OF:-}1"; do [ ! -d "$before" ] || { rm -rf runs && mv "$before" runs; break; }; done
       [ -z "${OF:-}" ] || TICKET="$TICKET-$NEXT_STAGE"
       REPOSITORY="$CI_PROJECT_URL" APPROVER="$GITLAB_USER_LOGIN" APPROVER_EMAIL="$GITLAB_USER_EMAIL" COMMENT="Approved in GitLab pipeline $CI_PIPELINE_ID" sh .iscdm/ci/steps.sh approve
-      rm -rf "approved-$NUMBER" && mv runs "approved-$NUMBER"
+      rm -rf "approved-${OF:-}$NUMBER" && mv runs "approved-${OF:-}$NUMBER"
 
 approve:
   extends: .approve
@@ -233,7 +233,7 @@ approve-next:
   extends: .approve
   stage: next approve
   needs: [plan-next]
-  variables: { NUMBER: "1", OF: "next" }
+  variables: { NUMBER: "1", OF: "next-" }
   rules:
     - if: '$NEXT_STAGE == ""'
       when: never
@@ -243,14 +243,14 @@ approve-next:
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app"'
       when: manual
   artifacts:
-    paths: [approved-1/]
+    paths: [approved-next-1/]
     expire_in: 90 days
 
 approve-2-next:
   extends: .approve
   stage: next approve
   needs: [approve-next]
-  variables: { NUMBER: "2", OF: "next" }
+  variables: { NUMBER: "2", OF: "next-" }
   rules:
     - if: '$NEXT_STAGE == ""'
       when: never
@@ -265,14 +265,14 @@ approve-2-next:
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $EXCEPTION != ""'
       when: manual
   artifacts:
-    paths: [approved-2/]
+    paths: [approved-next-2/]
     expire_in: 90 days
 
 approve-3-next:
   extends: .approve
   stage: next approve
   needs: [approve-2-next]
-  variables: { NUMBER: "3", OF: "next" }
+  variables: { NUMBER: "3", OF: "next-" }
   rules:
     - if: '$NEXT_STAGE == ""'
       when: never
@@ -287,7 +287,7 @@ approve-3-next:
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "2" && $EXCEPTION != ""'
       when: manual
   artifacts:
-    paths: [approved-3/]
+    paths: [approved-next-3/]
     expire_in: 90 days
 
 wait-next:
@@ -330,7 +330,7 @@ deploy-next:
   environment: { name: production }
   script:
     - |
-      for last in approved-3 approved-2 approved-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
+      for last in approved-next-3 approved-next-2 approved-next-1; do [ ! -d "$last" ] || { rm -rf runs && mv "$last" runs; break; }; done
       TICKET="$TICKET-$NEXT_STAGE" REPOSITORY="$CI_PROJECT_URL" DEPLOYER="$GITLAB_USER_LOGIN" sh .iscdm/ci/steps.sh deploy
   artifacts:
     when: always
