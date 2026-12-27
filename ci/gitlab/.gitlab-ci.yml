@@ -33,7 +33,7 @@ variables:
 default:
   image: node:22
   before_script:
-    - git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm
+    - rm -rf .iscdm && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm
     - (cd .iscdm && npm ci --no-audit --no-fund && npm run build)
     - |
       # The ticket of a merge is its commit: one deployment for each.

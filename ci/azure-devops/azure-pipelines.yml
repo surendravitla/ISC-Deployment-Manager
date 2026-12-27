@@ -50,7 +50,7 @@ stages:
                 fetchDepth: 0
               - task: NodeTool@0
                 inputs: { versionSpec: 22.x }
-              - script: git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+              - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                 displayName: Get the app
               - script: |
                   set -eu
@@ -89,7 +89,7 @@ stages:
                       artifact: runs-plan
                     - task: NodeTool@0
                       inputs: { versionSpec: 22.x }
-                    - script: git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                    - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
                         set -eu
@@ -119,7 +119,7 @@ stages:
                       artifact: runs-approved
                     - task: NodeTool@0
                       inputs: { versionSpec: 22.x }
-                    - script: git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                    - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
                         set -eu
@@ -160,7 +160,7 @@ stages:
                         path: $(Pipeline.Workspace)/evidence
                     - task: NodeTool@0
                       inputs: { versionSpec: 22.x }
-                    - script: git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
+                    - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
                     - script: |
                         set -eu
