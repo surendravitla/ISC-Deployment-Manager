@@ -214,6 +214,8 @@ export function render(run: Run): string {
   if (run.has('verify.json')) {
     const v = run.load<VerifyResult>('verify.json');
     o.push(`<h2>Verification</h2><p><span class="pill ${v.passed ? 'ok' : 'bad'}">${v.passed ? 'Passed' : 'Failed'}</span></p>`);
+    const before = (v.sourcesAfter ?? []).filter((s) => s.ok === false && ![...v.newlyFailingSources, ...(v.waitingForSecrets ?? [])].some((x) => x.name === s.name));
+    if (before.length) o.push('<p>Failing before the deploy and still failing:</p><ul>', ...before.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
     if (v.newlyFailingSources.length) o.push('<p>Sources failing after the deploy:</p><ul>', ...v.newlyFailingSources.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
     if (v.waitingForSecrets?.length) o.push('<p>New sources waiting for their secrets (their connection test fails until the secrets are entered in SailPoint):</p><ul>', ...v.waitingForSecrets.map((s) => `<li>${e(s.name)}</li>`), '</ul>');
     if (v.configCheck) {
@@ -238,7 +240,7 @@ export function render(run: Run): string {
     o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}. Restored ${r.restored.length} object(s).</p>`);
     if (r.deleted?.length) o.push('<p>No longer in the target (added by the deployment):</p><ul>', ...r.deleted.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.deleteFailed?.length) o.push("<p>Couldn't delete:</p><ul>", ...r.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
-    if (r.notPutBack?.length) o.push('<p>Not put back:</p><ul>', ...r.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    if (r.notPutBack?.length) o.push('<p>Not put back, or not fully:</p><ul>', ...r.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
     if (r.requestsWaiting?.length) o.push('<p>Never live: SailPoint still holds the requests for these connector rules. Reject them there (Approvals, Connector Rules), or they go live once approved.</p><ul>', ...r.requestsWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.restoreWaiting?.length) o.push('<p>The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live.</p><ul>', ...r.restoreWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.manualCleanup.length) {

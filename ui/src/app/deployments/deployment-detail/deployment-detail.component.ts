@@ -610,14 +610,23 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly failingSources = computed(() => (this.data()?.plan.sourcesBefore ?? []).filter((s) => !s.ok));
   readonly shortHash = computed(() => (this.data()?.plan.bundleHash ?? '').slice(0, 12));
   readonly verify = computed(() => this.data()?.verify as {
-    passed: boolean; newlyFailingSources: { name: string; detail: string }[];
+    passed: boolean; newlyFailingSources: { name: string; detail: string }[]; sourcesAfter?: { name: string; ok: boolean | null }[]
     waitingForSecrets?: { name: string; detail: string }[];
     expectedChanges: Record<string, string[]>; unexpectedChanges: Record<string, string[]>;
   } | null);
   readonly unexpected = computed(() => Object.entries(this.verify()?.unexpectedChanges ?? {}));
+  /** Sources whose connection test failed before the deploy too: no fault of it, but not working either. */
+  readonly failedBefore = computed(() => {
+    const v = this.verify();
+    const said = new Set([...(v?.newlyFailingSources ?? []), ...(v?.waitingForSecrets ?? [])].map((x) => x.name));
+    return (v?.sourcesAfter ?? []).filter((x) => x.ok === false && !said.has(x.name)).map((x) => x.name);
+  });
+  partly(r: { restored: string[]; notPutBack?: { key: string }[] }): boolean {
+    return (r.notPutBack ?? []).some((f) => r.restored.includes(f.key));
+  }
   readonly expectedCount = computed(() => Object.keys(this.verify()?.expectedChanges ?? {}).length);
   readonly rollbackInfo = computed(() => this.data()?.rollback as {
-    restored: string[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[];
+    restored: string[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string; fields?: string[] }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[];
   } | null);
   readonly analysis = computed(() => this.data()?.plan.analysis ?? null);
   readonly reviewItems = computed(() => (this.analysis()?.findings ?? []).filter((f) => f.level === 'high'));

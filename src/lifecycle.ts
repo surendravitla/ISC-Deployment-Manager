@@ -163,7 +163,7 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
   await announce(run, policy, client, 'rolled_back', actor,
     `Rolled back: ${r.restored.length} objects restored${r.deleted?.length ? `, ${r.deleted.length} added objects deleted` : ''}. Reason: ${r.reason}`,
     [...(r.manualCleanup.length ? [`Added by this deployment and still in ${client.tenantName}: ${r.manualCleanup.join(', ')}`] : []),
-      ...(r.notPutBack?.length ? [`Not put back: ${r.notPutBack.map((x) => x.key).join(', ')}`] : []),
+      ...(r.notPutBack?.length ? [`Not put back, or not fully: ${r.notPutBack.map((x) => x.key).join(', ')}`] : []),
       ...(r.requestsWaiting?.length ? [`Reject in SailPoint (Approvals, Connector Rules), or they go live once approved: ${r.requestsWaiting.join(', ')}`] : []),
       ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${r.restoreWaiting.join(', ')}`] : [])]);
 }
