@@ -478,8 +478,7 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   if (approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash)) problems.push('The change was rejected.');
   const approvers = validApprovers(policy, plan, approvals, bundleHash);
   if (policy.forbid_approver_as_deployer && approvers.has(actor.toLowerCase())) {
-    problems.push(`${actor} approved this change and so can't deploy it.`);
-    approvers.delete(actor.toLowerCase());
+    problems.push(`${actor} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
   }
   if (plan.approvalRequirements?.length) {
     for (const r of requirementStates(plan.approvalRequirements, approvers, approvals)) {

@@ -225,7 +225,7 @@ export async function replaceIn(client: IscClient, places: Place[], value: strin
     const taken = new Set((await parameters()).map((p) => String(p.name).toLowerCase()));
     let free = name.slice(0, 110);
     for (let n = 2; taken.has(free.toLowerCase()); n += 1) free = `${name.slice(0, 110)} ${n}`;
-    const r = (await callNamed<any>(client, `Create parameter ${free}`, 'POST', 'parameters', {}, { data: { ownerId: o.owner, name: free, description: 'Made by ISC Deployment Manager', type, publicFields, ...(secret ? { privateFields: await sealFor(client, secret) } : {}) } })).data;
+    const r = (await callNamed<any>(client, `Create parameter ${free}`, 'POST', 'parameters', {}, { data: { ownerId: o.owner, name: free, description: 'Made by ISC Deployment Manager', type, publicFields, privateFields: await sealFor(client, secret ?? {}) } })).data;
     const made = { id: String(r.id), name: String(r.name ?? free) };
     params!.push({ ...made, type });
     return made;

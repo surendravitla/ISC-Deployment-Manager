@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { JSON_PATCH, callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { loadRules } from './platform';
+import { describe } from './sanity';
 import { stable } from './spconfig';
 import {
   Path, PatchOp, declaredSecretNames, deleteAt, diffPatch, getAt, lostSecrets, looksLikeSql, pathText, secretLists, secretPaths, setAt,
@@ -604,7 +605,7 @@ export async function uploadConnectorFile(target: IscClient, sourceId: string, p
 export async function testSource(target: IscClient, id: string, name: string): Promise<{ status: string; details: string }> {
   try {
     const r = (await callNamed<any>(target, `Test connection of ${name}`, 'POST', 'source_test', { id })).data;
-    return { status: String(r?.status ?? 'UNKNOWN'), details: String(r?.details ?? '').slice(0, 300) };
+    return { status: String(r?.status ?? 'UNKNOWN'), details: r?.details ? describe(r) : '' };
   } catch (e) {
     return { status: 'ERROR', details: (e as Error).message.slice(0, 300) };
   }

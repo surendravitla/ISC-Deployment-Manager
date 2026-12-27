@@ -19,13 +19,13 @@ export interface SourceCheck {
   cluster?: { ok: boolean; detail: string };
 }
 
-/** A readable one-line detail from a connection test answer, whatever shape it has. */
 /** A connector's error as one readable line: an HTML error page in it is reduced to its text. */
 function plain(text: string): string {
   return text.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
-function describe(body: any): string {
+/** A readable one-line detail from a connection test answer, whatever shape it has. */
+export function describe(body: any): string {
   const d = body?.details;
   if (d === undefined || d === null || d === '') return String(body?.status ?? '');
   if (typeof d === 'string') return plain(d);

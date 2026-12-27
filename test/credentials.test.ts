@@ -102,7 +102,7 @@ test('OAuth: the client, its token address, where it is sent and the scopes move
   assert.deepEqual((await call(deployer, 'POST', '/CHG1/replace', { value: NEW })).body.result, { done: 1, failed: 0 });
   const [client, scopes] = x().parameters.slice(2);
   assert.deepEqual([client.type, client.publicFields, client.secret], ['1.4', { clientId: 'desk-client', tokenURL: 'https://acme.desk.example/token', credentialLocation: 'HEADER' }, { clientSecret: NEW }]);
-  assert.deepEqual([scopes.type, scopes.publicFields, scopes.secret], ['3.1', { scopes: 'read write' }, undefined]);
+  assert.deepEqual([scopes.type, scopes.publicFields, scopes.secret], ['3.1', { scopes: 'read write' }, {}]);
   const a = attrs('Client');
   assert.deepEqual([a.param_oauth.paramID, a.param_oauth_scopes.paramID, Object.keys(a).some((k) => k.startsWith('oAuth'))], [client.id, scopes.id, false]);
 });
@@ -163,6 +163,12 @@ test('a source: its password is replaced and its connection tested', async () =>
   assert.deepEqual(r.body.result, { done: 1, failed: 0 }, JSON.stringify(v.results));
   assert.equal((env.prd.objects['SOURCE::Desk'].object as any).connectorAttributes.password, NEW);
   for (const p of everyFile('data')) assert.ok(!readFileSync(p).includes(NEW), p);
+  // A failed test says why, in words, whatever shape SailPoint's answer has.
+  x().testFails.add('Desk');
+  await ask('acme.desk', f, 'CHG2'); await call(approver, 'POST', '/CHG2/decision', { decision: 'approve' });
+  await call(deployer, 'POST', '/CHG2/replace', { value: NEW });
+  const w = (await call(author, 'GET', '/CHG2')).body;
+  assert.equal(w.results[f[0].id].text, 'Replaced, but the connection test failed: Missing connection');
 });
 
 test('off, too short a text, a second ticket, a reject without a reason, read-only', async () => {

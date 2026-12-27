@@ -202,7 +202,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     const declared = String(it.object?.connectorAttributes?.encrypted ?? '').split(',').filter(Boolean);
     const missing = declared.filter((n) => !it.object?.connectorAttributes?.[n]);
     const ok = !missing.length && !x.testFails.has(it.self!.name!) && !(f as any).misconfiguredSources?.has(it.self!.name!);
-    send(200, { status: ok ? 'SUCCESS' : 'FAILURE', details: ok ? 'Test connection succeeded' : `Missing ${missing.join(', ') || 'connection'}` });
+    send(200, { status: ok ? 'SUCCESS' : 'FAILURE', details: ok ? 'Test connection succeeded' : { error: `Missing ${missing.join(', ') || 'connection'}` } });
     return true;
   }
   if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/schedules(?:\/([^/]+))?$/))) {
@@ -355,7 +355,9 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (m === 'POST' && path === '/parameter-storage/v1/parameters') {
       const b = body();
       if (!b.ownerId || !b.name || !b.type) { refuse('ownerId, name and type are required'); return true; }
-      const secret = b.privateFields ? open(b.privateFields) : undefined;
+      // Asked for with every kind, also one that keeps nothing secret (scopes).
+      if (!b.privateFields) { refuse('validation error, failed to read ingress key id from private fields: failed to parse ingress JWE: jwe.Parse: empty buffer'); return true; }
+      const secret = open(b.privateFields);
       if (secret === null) return true;
       const p = { id: id(), name: b.name, type: b.type, ownerId: b.ownerId, publicFields: b.publicFields, ...(secret ? { secret } : {}) };
       x.parameters.push(p); f.writes.push({ op: 'create', key: `PARAMETER::${b.name}`, body: b }); send(201, shown(p)); return true;
