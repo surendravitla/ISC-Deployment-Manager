@@ -255,6 +255,12 @@ test('a new source whose cluster the target lacks is blocked at plan; a value pe
   const o = prd.objects['SOURCE::Acme AD'].object!;
   assert.equal(o.cluster.name, 'Acme QA VA');
   assert.equal(o.connectorAttributes.domainSettings[0].servers[0], 'dc1-qa.acme.example', 'values per tenant reach a source written through its own API');
+
+  // The target's export leaves the cluster out too: read from the source itself, it is no change.
+  prd.exportDropsCluster = true;
+  await plan('CHG33', { source_route: true }, values);
+  const again = json('runs/CHG33/plan.json').modifies['SOURCE::Acme AD'] ?? [];
+  assert.ok(!again.some((c: any) => c.path === 'cluster'), JSON.stringify(again));
 });
 
 test('a custom connector the target lacks is created, its .zip uploaded as the CLI sends it, and deleted by a rollback that deletes what was added', async () => {

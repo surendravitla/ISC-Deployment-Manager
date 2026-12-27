@@ -21,7 +21,7 @@ import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
 import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
-import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists } from './sourceroute';
+import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
@@ -288,7 +288,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
   // Fields that belong to a tenant are never written, so they are no change either.
   compared.objects = asWritten(compared.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run));
-  const res = compareForDeploy(normalize(compared), normalize(targetExport));
+  const res = compareForDeploy(normalize(compared), normalize({ ...targetExport, objects: await withClusters(target, compared.objects, targetExport.objects) }));
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));

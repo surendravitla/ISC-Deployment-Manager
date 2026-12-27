@@ -105,5 +105,10 @@ test('settings SailPoint adds to a new source, and its other spelling of the typ
   target['SOURCE::HR'].connectorAttributes.delimiter = ';';
   target['SOURCE::HR'].connectorAttributes.rules.push({ name: 'b' });
   assert.deepEqual(compareForDeploy(sandbox, target).changed['SOURCE::HR'].map((c) => c.path), ['connectorAttributes.delimiter', 'connectorAttributes.rules[b]']);
+  // What a file in Git doesn't mention isn't written, so it is no change; a removed schema attribute is.
+  const git = { 'SOURCE::W': { name: 'W', schemas: [{ name: 'account', attributes: [{ name: 'id' }] }] } };
+  const there = { 'SOURCE::W': { name: 'W', provisionAsCsv: false, schemas: [{ name: 'account', attributes: [{ name: 'id', isManaged: false }, { name: 'old' }] }, { name: 'group', attributes: [] }] } };
+  const w = compareForDeploy(git as any, there as any);
+  assert.deepEqual([w.changed['SOURCE::W'].map((c) => c.path), w.stays['SOURCE::W'].length], [['schemas[account].attributes[old]'], 3]);
   assert.equal(compareForDeploy(sandbox, src('Active Directory', { delimiter: ',', rules: [{ name: 'a' }] })).changed['SOURCE::HR'][0].path, 'type');
 });

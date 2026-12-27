@@ -114,7 +114,18 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
       continue;
     }
     if (!key.startsWith('SOURCE::')) continue;
-    const onlyThere = changes.filter((c) => c.left === null && c.path.startsWith('connectorAttributes.') && !c.path.endsWith(']'));
+    // A field the deployment's copy doesn't mention (a file in Git may hold a few), or a schema it doesn't have, is not written.
+    const mine = sandbox[key] as Record<string, any> ?? {};
+    const unsaid = (path: string): boolean => {
+      if (/^schemas\[[^\]]+\]$/.test(path)) return true;
+      if (path.endsWith(']')) return false;
+      const m = /^schemas\[([^\]]+)\](?:\.attributes\[([^\]]+)\])?\.([^.[\]]+)$/.exec(path);
+      if (!m) return /^[^.[]+$/.test(path) && !(path in mine);
+      const schema = (mine.schemas ?? []).find((s: any) => s?.name === m[1]);
+      const at = m[2] ? (schema?.attributes ?? []).find((a: any) => a?.name === m[2]) : schema;
+      return !!at && !(m[3] in at);
+    };
+    const onlyThere = changes.filter((c) => c.left === null && (unsaid(c.path) || (c.path.startsWith('connectorAttributes.') && !c.path.endsWith(']'))));
     const left = changes.filter((c) => !onlyThere.includes(c) && !PROFILE_PATHS.has(c.path) && !(c.path === 'type' && plainWord(c.left) === plainWord(c.right)));
     if (onlyThere.length) stays[key] = onlyThere.map((c) => c.path);
     if (left.length) res.changed[key] = left; else delete res.changed[key];

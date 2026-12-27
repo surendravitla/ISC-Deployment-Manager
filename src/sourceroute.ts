@@ -89,6 +89,18 @@ export async function readSource(client: IscClient, name: string, dataDir?: stri
   return getNamed(client, `Read source ${name}`, 'source', { id: String(hit.id) });
 }
 
+/** Some tenants leave the cluster out of exported sources. Where the deployment names one, the target's own is read. */
+export async function withClusters(target: IscClient, planned: SpItem[], there: SpItem[]): Promise<SpItem[]> {
+  const named = new Set(planned.filter((x) => x.self?.type === 'SOURCE' && x.object?.cluster?.name).map((x) => String(x.self!.name)));
+  const missing = there.filter((x) => x.self?.type === 'SOURCE' && named.has(String(x.self!.name)) && !x.object?.cluster?.name);
+  if (!missing.length) return there;
+  const list = await listNamed<any>(target, 'Read the clusters of sources', 'sources').catch(() => [] as any[]);
+  return there.map((x) => {
+    const cluster = missing.includes(x) ? list.find((s) => s.name === x.self!.name)?.cluster : null;
+    return cluster?.name ? { ...x, object: { ...x.object, cluster } } : x;
+  });
+}
+
 export const connectorTypeOf = (s: any): string => String(s?.connectorName ?? s?.type ?? s?.connector ?? 'unknown');
 
 // ----------------------------------------------------------------------------------- Secret safety check

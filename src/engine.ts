@@ -12,7 +12,7 @@ import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
 import { asWritten } from './extratypes';
-import { secretNames, uploadedFiles } from './sourceroute';
+import { secretNames, uploadedFiles, withClusters } from './sourceroute';
 import { readText } from './text';
 import { readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
@@ -1089,7 +1089,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
     const mine = owners.length ? applyOwners(sandbox, owners).bundle : sandbox;
-    const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize(target));
+    const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
     const many = new Map<string, number>();
     for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
     const inTarget = new Map<string, number>();

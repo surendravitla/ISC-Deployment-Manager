@@ -13,7 +13,7 @@ permissions:
 concurrency: { group: isc-deploy, cancel-in-progress: false }
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.31
+  APP_VERSION: v1.2.0-rc.32
 jobs:
   rollback:
     runs-on: ubuntu-latest
