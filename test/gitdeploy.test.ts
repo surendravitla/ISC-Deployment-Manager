@@ -425,6 +425,9 @@ test('files kept in Git go with their objects: connector files, finished connect
     assert.equal(await cli('apply', '--run', 'runs/F1', '--actor', 'test-deployer'), 0);
     const wrote = env.prd.writes.map((w: any) => w.key);
     assert.ok(wrote.some((k: string) => k.startsWith('CONNECTOR_FILE::') && k.endsWith('driver.jar')), wrote.join('|'));
+    const rule = env.prd.writes.find((w: any) => w.key === 'CONNECTOR_RULE::Acme Rule') as any;
+    assert.equal(rule.op, 'create', 'written through its own call: the import wants a signature a file from Git has not');
+    assert.equal(rule.body.sourceCode.script, 'import java.util.*;\nreturn "a";\n');
     const logo = env.prd.writes.filter((w: any) => w.key === 'BRANDING_CONFIG::Acme').pop() as any;
     assert.ok(JSON.stringify(logo.body).includes('own'), 'its own logo, not the default one');
     assert.equal(logo.body.productName, 'Acme Access');

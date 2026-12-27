@@ -93,3 +93,17 @@ test('the id of a source named beside it is no difference between tenants; anoth
   assert.notDeepEqual(normalize(map('1', 'HR')), normalize(map('1', 'Other')));
   assert.notDeepEqual(normalize(map('1', '')), normalize(map('2', '')));
 });
+
+test('settings SailPoint adds to a new source, and its other spelling of the type, are no change to deploy; they are drift', async () => {
+  const { compareForDeploy } = await import('../src/drift');
+  const src = (type: string, connectorAttributes: object) => ({ 'SOURCE::HR': { type, connectorAttributes } }) as any;
+  const sandbox = src('Delimited File', { delimiter: ',', rules: [{ name: 'a' }] });
+  const target = src('DelimitedFile', { delimiter: ',', rules: [{ name: 'a' }], indexColumns: ['id'], group: { mergeColumns: ['groups'] } });
+  const r = compareForDeploy(sandbox, target);
+  assert.deepEqual(r.changed, {});
+  assert.deepEqual(r.stays, { 'SOURCE::HR': ['connectorAttributes.group', 'connectorAttributes.indexColumns'] });
+  target['SOURCE::HR'].connectorAttributes.delimiter = ';';
+  target['SOURCE::HR'].connectorAttributes.rules.push({ name: 'b' });
+  assert.deepEqual(compareForDeploy(sandbox, target).changed['SOURCE::HR'].map((c) => c.path), ['connectorAttributes.delimiter', 'connectorAttributes.rules[b]']);
+  assert.equal(compareForDeploy(sandbox, src('Active Directory', { delimiter: ',', rules: [{ name: 'a' }] })).changed['SOURCE::HR'][0].path, 'type');
+});

@@ -3,7 +3,7 @@ import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
-import { Change, compare } from './drift';
+import { Change, compare, compareForDeploy } from './drift';
 import { Analysis, PickedIdentity, accessLabel, analyze, emptyAnalysis, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
@@ -285,7 +285,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
   // Fields that belong to a tenant are never written, so they are no change either.
   compared.objects = asWritten(compared.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run));
-  const res = compare(normalize(compared), normalize(targetExport));
+  const res = compareForDeploy(normalize(compared), normalize(targetExport));
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
@@ -405,7 +405,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author,
     target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
     adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
-    warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule')), ...(cv?.notes ?? [])],
+    warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule')), ...(cv?.notes ?? []),
+      ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)],
     blockers: [
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
       ...(importCheck?.errors ?? []).map((m) => `SailPoint import check: ${m}`),
@@ -1420,7 +1421,7 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
-  const mine = compare(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }), normalize(pick(after, true)));
+  const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }), normalize(pick(after, true)));
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
   const others = compare(normalize(notHeld(pick(after, false))), normalize(notHeld(pick(before, false))));
   return {

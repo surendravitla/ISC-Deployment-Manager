@@ -48,6 +48,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   the plan blocked what they were for. Matches are now made when planning and shown for approval.
 - **Fixed: "Plan again without it"** made a second deployment, held behind the first. It corrects the same one.
 - **Fixed: held-back workflows and sources** are deployed by the same rules as in the deploy: own secrets kept, switched off first.
+- **Fixed: a connector rule written or edited in Git** was refused by SailPoint's import for having no signature. Rules from
+  Git are written through SailPoint's own call for them.
+- **Fixed: a source that always looked changed** after its first deploy, because SailPoint adds settings of its own to a new
+  source. Settings only the target has are named as staying, and are no change.
+- **A rollback also removes** native change detection and a machine classification that the deployment added.
 - **Fixed:** a schedule a deployment added is deleted by its rollback; a notification template keeps its own name; its
   delete can be approved on the command line; admins who aren't authors see the remembered owners; "Plan again" keeps a
   finished connector from Git; remembering one owner no longer remembers the others.

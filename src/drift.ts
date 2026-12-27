@@ -91,6 +91,26 @@ export function compare(left: Normalized, right: Normalized): DriftResult {
   return res;
 }
 
+const plainWord = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+
+/**
+ * The same comparison for a deployment: what it would change. A source keeps every setting the sandbox doesn't have,
+ * whichever way it is written, and SailPoint adds some of its own to a new source. Those are no change; neither is the
+ * connector type, which SailPoint writes "Delimited File" on one source and "DelimitedFile" on another.
+ */
+export function compareForDeploy(sandbox: Normalized, target: Normalized): DriftResult & { stays: Record<string, string[]> } {
+  const res = compare(sandbox, target);
+  const stays: Record<string, string[]> = {};
+  for (const [key, changes] of Object.entries(res.changed)) {
+    if (!key.startsWith('SOURCE::')) continue;
+    const onlyThere = changes.filter((c) => c.left === null && c.path.startsWith('connectorAttributes.') && !c.path.endsWith(']'));
+    const left = changes.filter((c) => !onlyThere.includes(c) && !(c.path === 'type' && plainWord(c.left) === plainWord(c.right)));
+    if (onlyThere.length) stays[key] = onlyThere.map((c) => c.path);
+    if (left.length) res.changed[key] = left; else delete res.changed[key];
+  }
+  return { ...res, stays };
+}
+
 function short(v: unknown, n = 120): string {
   const s = typeof v === 'string' ? v : stable(v);
   return s.length <= n ? s : `${s.slice(0, n - 1)}...`;

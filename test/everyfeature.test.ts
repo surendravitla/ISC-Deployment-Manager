@@ -62,6 +62,10 @@ const CASES: Case[] = [
   { feature: 'source_details', name: 'schedule, new', key: 'SOURCE_SCHEDULE::HR / ACCOUNT_AGGREGATION',
     prepare: () => { x(env.sbx).schedules['SBX-HR'] = [{ type: 'ACCOUNT_AGGREGATION', cronExpression: '0 0 2 * * ?' }]; },
     read: () => structuredClone(x(env.prd).schedules['PRD-HR'] ?? []) },
+  { feature: 'machine_classification', name: 'machine classification, new', key: 'MACHINE_CLASSIFICATION::HR',
+    prepare: () => { x(env.sbx).machineClassification['SBX-HR'] = { enabled: true, classificationMethod: 'SOURCE' }; }, read: () => x(env.prd).machineClassification['PRD-HR'] ?? null },
+  { feature: 'source_details', name: 'native change detection, new', key: 'SOURCE_NCD::HR',
+    prepare: () => { x(env.sbx).ncd['SBX-HR'] = { enabled: true, operations: ['ACCOUNT_CREATED'] }; }, read: () => x(env.prd).ncd['PRD-HR'] ?? null },
   { feature: 'machine_classification', name: 'machine classification', key: 'MACHINE_CLASSIFICATION::HR', ...detail('machineClassification', { enabled: true, classificationMethod: 'SOURCE' }, { enabled: false, classificationMethod: 'SOURCE' }) },
 ];
 

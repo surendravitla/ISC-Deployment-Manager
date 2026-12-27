@@ -632,6 +632,10 @@
       "/transforms/v1/{id}",
       "/v3/transforms/{id}"
     ],
+    "connector_rules": [
+      "/connector-rules/v1",
+      "/beta/connector-rules"
+    ],
     "connector_rule": [
       "/connector-rules/v1/{id}",
       "/beta/connector-rules/{id}"

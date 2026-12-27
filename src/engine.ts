@@ -24,7 +24,7 @@ import { importConfig } from './spimport';
 import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
-import { compare } from './drift';
+import { compareForDeploy } from './drift';
 import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
 import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
@@ -1075,7 +1075,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     const target = await exportConfig(dst, types, 'iscdm compare (target)');
     step('Comparing');
     const mine = owners.length ? applyOwners(sandbox, owners).bundle : sandbox;
-    const res = compare(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize(target));
+    const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize(target));
     const many = new Map<string, number>();
     for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
     const inTarget = new Map<string, number>();

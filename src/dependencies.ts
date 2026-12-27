@@ -6,7 +6,7 @@
  * be added may itself need others.
  */
 import { EXPORT_REF_TYPES, Ref, collectRefs, usedInTarget } from './analysis';
-import { compare } from './drift';
+import { compareForDeploy } from './drift';
 import { ExportDoc, keyOf, normalize } from './spconfig';
 
 export interface Dependency {
@@ -41,7 +41,7 @@ export function findDependencies(sandbox: ExportDoc, target: ExportDoc, keys: st
   const visited = new Set<string>();
   const differs = (k: string): boolean => {
     const one = (d: Map<string, any>) => ({ version: 1, objects: [d.get(k)] }) as ExportDoc;
-    const r = compare(normalize(one(src)), normalize(one(dst)));
+    const r = compareForDeploy(normalize(one(src)), normalize(one(dst)));
     return Object.keys(r.changed).length > 0;
   };
   while (queue.length) {

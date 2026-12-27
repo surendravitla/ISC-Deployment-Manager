@@ -190,7 +190,7 @@ export interface CoverageInput {
 }
 
 const stepLabel: Record<string, string> = {
-  before: 'Tenant settings, branding, password instructions, governance groups, password policies, custom connectors',
+  before: 'Connector rules from Git, tenant settings, branding, password instructions, governance groups, password policies, custom connectors',
   import1: "SailPoint's import: rules, connector rules, transforms and sources",
   sources: 'Sources through their own API (partial updates), their files and details, service desk integrations',
   import2: "SailPoint's import: identity attribute config and identity profiles",
@@ -240,6 +240,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       && ![it.object, current.get(key.toLowerCase())?.object].some((o) => /BASIC_AUTH|BEARER_TOKEN/.test(String((o as any)?.httpConfig?.httpAuthenticationType ?? '')));
     if (plainTrigger) cov.routes[key] = 'import';
     else if (feat && EXTRA_TYPES[type] || type === 'ORG_CONFIG') { if (useFeature(feat!, key)) cov.routes[key] = 'object'; }
+    // SailPoint's import takes a rule only with the signature its own export gave it. One written or edited in Git has none.
+    if (type === 'CONNECTOR_RULE' && originOf(i.bundle)) cov.routes[key] = 'object';
     if (type === 'CONNECTOR_FILE') useFeature('connector_files', key);
     if (type === 'BRANDING_LOGO' && useFeature('branding', key)) {
       const b = String((it.object as any).source);
@@ -666,6 +668,16 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     recordUploaded(c.dataDir, c.target.tenantName, plan.name, [f]);
     uploadedNow.add(`${plan.name}/${f.name}`);
     return { action: 'created', id: String(w.item.self?.id) };
+  };
+
+  handlers.CONNECTOR_RULE = async (w) => {
+    const b = w.body as any;
+    const rule = { name: b.name, description: b.description ?? null, type: b.type, signature: b.signature ?? null, attributes: b.attributes ?? {}, sourceCode: { version: b.sourceCode?.version ?? '1.0', script: b.sourceCode?.script ?? '' } };
+    if (!rule.type || !rule.sourceCode.script) throw new IscError(`${keyOf(w.item)}: a connector rule needs a type and its code.`);
+    const id = w.current ? String(w.current.self?.id ?? (w.current.object as any)?.id) : null;
+    if (id) await callNamed(c.target, `Update connector rule ${rule.name}`, 'PUT', 'connector_rule', { id }, { data: { id, ...rule } });
+    const made = id ? null : (await callNamed<any>(c.target, `Create connector rule ${rule.name}`, 'POST', 'connector_rules', {}, { data: rule })).data;
+    return id ? { action: 'updated', id, fields: ['sourceCode'] } : { action: 'created', id: String(made?.id ?? '') };
   };
 
   handlers.BRANDING_LOGO = async (w) => {

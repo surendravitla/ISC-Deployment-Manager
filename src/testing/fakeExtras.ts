@@ -187,6 +187,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   for (const [seg, storeOf] of [['attribute-sync-config', x.attrSync], ['native-change-detection-config', x.ncd], ['machine-classification-config', x.machineClassification]] as [string, Record<string, any>][]) {
     if ((mm = path.match(new RegExp(`^/sources/v1/([^/]+)/${seg}$`)))) {
       if (m === 'GET') { send(storeOf[mm[1]] ? 200 : 404, storeOf[mm[1]] ?? {}); return true; }
+      if (m === 'DELETE' && seg !== 'attribute-sync-config') { delete storeOf[mm[1]]; send(204, null); return true; }
       // Like SailPoint: an attribute sync with an empty list is refused.
       if (m === 'PUT' && seg === 'attribute-sync-config' && Array.isArray(body()?.attributes) && body().attributes.length === 0) { send(400, { messages: [{ text: 'Required field "attributes" was missing or empty.' }] }); return true; }
       if (m === 'PUT') { storeOf[mm[1]] = body(); f.writes.push({ op: 'put', key: `${seg}::${mm[1]}`, body: storeOf[mm[1]] }); send(200, storeOf[mm[1]]); return true; }
@@ -308,6 +309,18 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
       if (it) { delete f.objects[`NOTIFICATION_TEMPLATE::${it.self!.name}`]; f.deleted.push(`NOTIFICATION_TEMPLATE::${it.self!.name}`); }
     }
     send(204, {});
+    return true;
+  }
+
+  // Connector rules through their own call.
+  if ((mm = path.match(/^\/connector-rules\/v1(?:\/([^/]+))?$/)) && (m === 'POST' || m === 'PUT')) {
+    const it = mm[1] ? byId('CONNECTOR_RULE', mm[1]) : null;
+    if (mm[1] && !it) { send(404, {}); return true; }
+    const b = body();
+    const obj = { ...b, id: it?.self?.id ?? id() };
+    store('CONNECTOR_RULE', b.name, obj);
+    f.writes.push({ op: it ? 'put' : 'create', key: `CONNECTOR_RULE::${b.name}`, body: b });
+    send(it ? 200 : 201, obj);
     return true;
   }
 

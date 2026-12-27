@@ -359,8 +359,8 @@ test('a source setting counts as deleted when its source is gone, and is left wh
   const { deleteAdded } = await import('../src/cleanup');
   const { IscClient } = await import('../src/client');
   assert.ok(env.prd.objects['SOURCE::HR']);
-  const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE_ATTR_SYNC::Acme Gone', 'SOURCE_NCD::HR']);
-  assert.deepEqual(r.deleted, ['SOURCE_ATTR_SYNC::Acme Gone']);
+  const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['SOURCE_ATTR_SYNC::Acme Gone', 'SOURCE_ATTR_SYNC::HR', 'SOURCE_NCD::HR']);
+  assert.deepEqual(r.deleted, ['SOURCE_ATTR_SYNC::Acme Gone', 'SOURCE_NCD::HR']);
   assert.equal(r.failed.length, 1);
   assert.match(r.failed[0].reason, /no call that removes this setting/);
 });
