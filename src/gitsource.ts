@@ -21,10 +21,12 @@ export function repoAccess(env: NodeJS.ProcessEnv = process.env): RepoAccess | n
   return url ? { url, token: env.ISCDM_GIT_TOKEN || undefined } : null;
 }
 
+const isLocal = (url: string): boolean => /^(\/|[A-Za-z]:[\\/])/.test(url);
+
 /** The address, checked. A sign-in inside it is refused, so a token can't end up in a plan or a log. */
 export function checkUrl(url: string): string {
   // Local folders are for this app's own tests and never set on a server.
-  if (process.env.ISCDM_GIT_LOCAL === 'yes' && /^(\/|[A-Za-z]:[\\/])/.test(url)) return url;
+  if (process.env.ISCDM_GIT_LOCAL === 'yes' && isLocal(url)) return url;
   let u: URL;
   try { u = new URL(url); } catch { throw new IscError(`The repository address "${url.slice(0, 100)}" isn't an address. Use https, for example https://github.com/acme/isc-config.`); }
   if (u.protocol !== 'https:') throw new IscError('The repository address must start with https://.');
@@ -42,7 +44,7 @@ export function checkRef(ref: string): string {
 
 /** Git's own environment: nothing from this process but the path and proxy, and the token when there is one. */
 export function gitEnv(a: RepoAccess): NodeJS.ProcessEnv {
-  const local = a.url.startsWith('/');
+  const local = isLocal(a.url);
   const cfg: [string, string][] = [
     ['core.hooksPath', '/dev/null'], ['core.symlinks', 'false'], ['protocol.allow', 'never'], [local ? 'protocol.file.allow' : 'protocol.https.allow', 'always'],
     ['http.followRedirects', 'false'], ['credential.helper', ''], ['advice.detachedHead', 'false'],
