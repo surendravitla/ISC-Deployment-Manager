@@ -459,10 +459,16 @@ export function sayOnce(blockers: string[]): string[] {
     const d = /^Deploy check: (.+?): (\S+) needs [\w ]+ "(.+?)", which wasn't found/.exec(b);
     return d ? { sig: JSON.stringify([d[1], d[3], d[2]]), why: false } : null;
   };
-  const known = blockers.map(about);
+  const cluster = (b: string, how: 'Needs' | 'needs') => new RegExp(`^(.+?): ${how} virtual appliance cluster "(.+?)"`).exec(b)?.slice(1, 3).join('|');
+  const clusters = new Set(blockers.map((b) => cluster(b, 'needs')).filter(Boolean));
+  const unfilled = blockers.some((b) => b.includes(' holds the placeholder '));
+  // A placeholder without a value is the one thing to put right; what can't be found under its name is no second one.
+  // Of two lines about a cluster, the one that lists the clusters there stays.
+  const list = blockers.filter((b) => !(unfilled && /"%%[^"%]+%%"/.test(b)) && !clusters.has(cluster(b, 'Needs')));
+  const known = list.map(about);
   const explained = new Set(known.filter((k) => k?.why).map((k) => k!.sig));
   const said = new Set<string>();
-  return blockers.filter((_, i) => {
+  return list.filter((_, i) => {
     const k = known[i];
     if (!k) return true;
     if (said.has(k.sig) || (!k.why && explained.has(k.sig))) return false;

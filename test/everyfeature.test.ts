@@ -231,4 +231,8 @@ test('who made a workflow is no reference, and a missing person is said once, wi
     'Deploy check: WORKFLOW::W: owner needs identity "Acme Owner", which wasn\'t found in the target.',
     'Something else',
   ]), [why, 'Something else']);
+  const at = 'SOURCE::S (cluster.name) holds the placeholder VA_CLUSTER, which has no value for acme.';
+  assert.deepEqual(sayOnce(['SOURCE::S: Needs virtual appliance cluster "%%VA_CLUSTER%%", which acme doesn\'t have.', 'SOURCE::S: needs virtual appliance cluster "%%VA_CLUSTER%%" (cluster), which acme doesn\'t have.', at]), [at]);
+  const there = 'SOURCE::S: needs virtual appliance cluster "Old" (cluster), which acme doesn\'t have. Clusters there: New.';
+  assert.deepEqual(sayOnce(['SOURCE::S: Needs virtual appliance cluster "Old", which acme doesn\'t have.', there]), [there]);
 });

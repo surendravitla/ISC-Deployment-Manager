@@ -39,6 +39,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   off until tried on a tenant.
 - **Every option has a test.** [TEST-CASES.md](TEST-CASES.md) lists 135 cases: every page, tab, option and feature, its
   automated test, and whether it was seen on a real tenant. Writing them found the faults below.
+- **Fixed: a sign-in provider change would have written the other tenant's addresses.** Everything about the identity
+  provider now stays the target's own; only whether single sign-on is on is deployed. The feature was, and is, off.
+- **Fixed: an empty network allow list would have opened the target.** It is refused where the target has a list.
+- **Fixed: a workflow was blocked when the person who made it isn't in the target.** That is history, not a setting.
+- **Shorter plans.** A person, entitlement or cluster that is missing is said once, with the reason, not three times.
+- **Fixed: after a rollback of an identity profile or source,** its states, change detection and classification were
+  reported as deleted outside the app.
 - **Fixed: fields that belong to a tenant** inside the sign-in provider and access request settings (certificate, sign-in
   addresses, fallback approver) were shown as staying as they are, but copied from the sandbox. They stay the target's now,
   and no longer show as a change or block a plan.
