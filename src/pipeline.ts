@@ -253,7 +253,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const ow = applyOwners(tv.bundle, o.owners ?? []);
   const sub = { bundle: ow.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied] };
   let bundle = sub.bundle;
-  if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'} never deployed to ${tenantNames[0]}`);
+  if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'}: Settings never deploy ${nd.left.length === 1 ? 'it' : 'them'} to ${target.tenantName}`);
   if (sub.applied.length) say(`Replaced ${sub.applied.length} environment-specific value${sub.applied.length === 1 ? '' : 's'} for ${o.stage ?? target.tenantName}`);
   run.save('bundle.json', bundle);
   say(`Reading the current configuration of ${target.tenantName}`);
