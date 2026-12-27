@@ -450,7 +450,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       case 'send': {
         // Pipelines: this run's records to the app, where ISCDM_APP_URL names one.
         const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in') });
-        if (sent) log(`In the app: ${sent.url || sent.id}${sent.approveIn === 'app' ? '\nIt is approved there.' : ''}`);
+        if (sent) log(`In the app: ${sent.url || sent.id}${sent.approveIn === 'app' && !['deploy.json', 'deploy-journal.json', 'approvals.json'].some((f) => new Run(need(a, 'run')).has(f)) ? '\nIt has to be approved there.' : ''}`);
         if (sent?.note) log(`NOTE from the app: ${sent.note}`);
         return 0;
       }
