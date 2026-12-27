@@ -67,5 +67,5 @@ two=(CI_PIPELINE_SOURCE=push NEXT_STAGE=production CI_COMMIT_BEFORE_SHA=$before 
 job plan author 0 "${two[@]}"; job approve approver 0 "${two[@]}"; job deploy deployer 0 "${two[@]}"
 job plan-next author 0 "${two[@]}"
 job approve-next approver 0 "${two[@]}"; job deploy-next deployer 0 "${two[@]}"
-now=$(curl -fs http://127.0.0.1:18090/second); [ "$now" = '["TRANSFORM::Acme First","TRANSFORM::Acme Second"]' ] || { echo "The second tenant holds $now"; exit 1; }
+now=$(curl -fs http://127.0.0.1:18090/second); [ "$now" = '["TRANSFORM::Acme First","TRANSFORM::Acme Second"]' ] || { grep -hE '> ' "$W/deploy.log" "$W/plan-next.log" | grep -v "npm\|git switch" | tail -60; echo "The second tenant holds $now"; exit 1; }
 echo 'GitLab: both commits of one push reach the second tenant, after an approval of its own.'
