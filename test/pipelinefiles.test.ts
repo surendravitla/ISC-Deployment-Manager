@@ -28,6 +28,12 @@ test('each file calls the shared steps, pins the same version and passes the key
   assert.ok(!/^\s*- [*&]/m.test(file('azure-devops/azure-pipelines.yml')), 'Azure DevOps reads no YAML anchors');
   // succeeded() is false once any stage before was skipped, and one of the two ways to approve always is: a second tenant was never reached.
   assert.ok(!/condition:.*succeeded\(\)/.test(file('azure-devops/azure-pipelines.yml')));
+  // Approved in the app: nobody is asked in Azure DevOps as well, so neither its approval stages nor the environment with the check are used.
+  const each = az.stages[0]["${{ if eq(parameters.action, 'deploy') }}"][0]['${{ each s in parameters.path }}'];
+  const tool = each.find((x: any) => x["${{ if ne(variables['APPROVE_IN'], 'app') }}"]), app = each.find((x: any) => x["${{ if eq(variables['APPROVE_IN'], 'app') }}"]);
+  assert.deepEqual(Object.values<any>(tool)[0].map((x: any) => x.stage), ['Approve${{ s.id }}', 'Exception${{ s.id }}']);
+  assert.deepEqual(Object.values<any>(app)[0].map((x: any) => x.stage), ['Wait${{ s.id }}']);
+  assert.match(each.find((x: any) => x.stage === 'Deploy${{ s.id }}').jobs[0].environment, /-approved-in-app/);
   // Every step that opens the run files gets their key.
   const envs: any[] = [];
   const walk = (v: any): void => { if (v && typeof v === 'object') { if (/steps\.sh/.test(String(v.script))) envs.push(v.env ?? {}); Object.values(v).forEach(walk); } };

@@ -267,7 +267,11 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "plan-next-$GITHUB_SHA" --dir runs
           pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number')
           export TICKET="PR-$pr-$NEXT_STAGE" DEPLOYER="$GITHUB_ACTOR"
-          if [ "$APPROVE_IN" = app ]; then sh .iscdm/ci/steps.sh wait; else
+          if [ "$APPROVE_IN" = app ]; then
+            sh .iscdm/ci/steps.sh wait
+            asked=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq 'length' 2>/dev/null || echo 0)
+            [ "${asked:-0}" = 0 ] || echo "::notice::This was approved in the app, and GitHub asked for a review of the environment $NEXT_STAGE as well. Take its required reviewers off to be asked once."
+          else
             gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/commits" --jq '.[] | .author.login // empty, .committer.login // empty' > runs/wrote.txt
             gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .user.login >> runs/wrote.txt
             APPROVER=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq "[.[] | select(.state == \"approved\" and any(.environments[]; .name == \"$NEXT_STAGE\")) | .user.login] | unique | .[]")

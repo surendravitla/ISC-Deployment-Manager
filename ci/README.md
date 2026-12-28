@@ -40,9 +40,14 @@ pipeline, set:
 |---|---|
 | `ISCDM_APP_URL` | The address of the app, starting with `https://`. The pipeline has to be able to reach it |
 | `ISCDM_APP_KEY` | The key, as a secret. It hands in deployments of this pipeline and reads their approval, nothing else |
-| `APPROVE_IN` | `app` to approve in the app. Leave it out to approve in the pipeline tool, as above. Choose one of the two: with `app`, take the approval off the tool's own production environment, or people are asked twice |
+| `APPROVE_IN` | `app` to approve in the app. Leave it out to approve in the pipeline tool, as above. With `app` nobody is asked in the tool as well: see below |
 | `ISCDM_APP_WAIT` | With `app`: minutes the pipeline waits for the approval, 60 unless you say otherwise |
-| `DEPLOY` | With `app`, GitLab and Jenkins: `manual` when somebody has to start each deploy. In Azure DevOps keep the check on `production` for that |
+| `DEPLOY` | With `app`, GitLab, Azure DevOps and Jenkins: `manual` when somebody has to start each deploy in the tool as well |
+
+*One approval, in one place:* with `app`, GitLab and Jenkins leave their own approval out, and Azure DevOps deploys through the
+environment `production-approved-in-app`, so a check on `production` doesn't ask again. In Azure DevOps, `APPROVE_IN` and `DEPLOY` are
+set under `variables` in the file. In GitHub, take the required reviewers off the environment; in GitLab, the approvals of a protected
+environment, if you set any. Those belong to the tool, and no file can switch them off.
 
 *Approved in the app:* the approvers, groups and number of approvals of the app's settings count, on top of the rules in
 `policy.json`. Approvers get the app's emails and messages. The pipeline waits for the approval and then deploys
