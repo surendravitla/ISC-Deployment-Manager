@@ -244,7 +244,10 @@
                 @for (u of unexpected(); track u[0]) { <li><span class="mark warn"><app-icon name="person" [size]="14" /></span><div><strong>{{ u[0] }}</strong>: {{ u[1].join('; ') }}</div></li> }
                 @if (configCheck(); as cc) {
                   @if (!cc.missing.length && !mismatched().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Configuration check:</strong> every {{ cc.waiting?.length ? 'other ' : '' }}deployed object in {{ d.target }} matches the plan.</div></li> }
-                  @for (k of cc.waiting ?? []; track k) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> is not live yet: SailPoint waits for an admin's approval.</div></li> }
+                  @for (k of cc.waiting ?? []; track k) {
+                    @if (ruleWaits(k)) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> is not live yet: SailPoint waits for an admin's approval.</div></li> }
+                    @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> waited for an admin's approval in SailPoint when this was checked, and is live now.</div></li> }
+                  }
                   @for (k of cc.missing; track k) { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> isn't in {{ d.target }} after deploy.</div></li> }
                   @for (m of mismatched(); track m[0]) { <li><span class="mark bad"><app-icon name="compare" [size]="14" /></span><div><strong>{{ splitKey(m[0]).name }}</strong> differs from the plan: {{ m[1].join(', ') }}</div></li> }
                   @if (cc.otherChanges.length) { <li><span class="mark warn"><app-icon name="people" [size]="14" /></span><div><strong>{{ cc.otherChanges.length }} other {{ plural('object', cc.otherChanges.length) }}</strong> changed in {{ d.target }} since planning (not by this deployment): {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? '...' : '' }}</div></li> }

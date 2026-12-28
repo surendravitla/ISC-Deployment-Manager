@@ -399,6 +399,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** "Access profile: Acme Users" for an object key. */
+  /** SailPoint still holds this connector rule for approval, going by the last time it was asked. */
+  ruleWaits(key: string): boolean { return (this.data()?.rulesNotLive ?? []).some((r) => r.key === key); }
   names(keys: string[]): string {
     return keys.map((k) => this.splitKey(k).name).join(', ');
   }
