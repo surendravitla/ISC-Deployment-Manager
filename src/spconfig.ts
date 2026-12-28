@@ -267,9 +267,15 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (item.self?.type === 'GOVERNANCE_GROUP') { delete o.memberCount; delete o.connectionCount; }
     // SailPoint fills this in when a workflow doesn't say it.
     if (item.self?.type === 'WORKFLOW' && (o.trigger as any)?.mode === 'advanced') { const { mode: _, ...trigger } = o.trigger as Record<string, unknown>; o.trigger = trigger; }
+    if (item.self?.type === 'LIFECYCLE_STATE') {
+      // Said a second time by name, and what SailPoint fills in when an action names its sources.
+      delete o.accountActionRefs; delete o.accessProfileRefs;
+      if (Array.isArray(o.accountActions)) o.accountActions = (o.accountActions as any[]).map((a) => Object.fromEntries(Object.entries(a ?? {}).filter(([, v]) => v !== null && v !== false && !(Array.isArray(v) && !v.length))));
+    }
     if (item.self?.type === 'ROLE' || item.self?.type === 'ACCESS_PROFILE') {
+      delete o.segmentRefs;
       // How privileged it is follows from its entitlements, and dimensions are objects of their own: neither is written.
-      delete o.privilegeLevel; delete o.dimensional; delete o.dimensionRefs;
+      delete o.privilegeLevel; delete o.dimensional; delete o.dimensionRefs; delete o.dimensions;
       // What an attribute of the access model is called and says belongs to the tenant; which values an object has is its own.
       const meta = ((o.accessModelMetadata as any)?.attributes ?? []) as any[];
       o.accessModelMetadata = meta.length ? Object.fromEntries(meta.map((a) => [String(a?.key), (a?.values ?? []).map((v: any) => String(v?.value ?? v)).sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))) : null;

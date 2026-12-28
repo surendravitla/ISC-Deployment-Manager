@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-213 cases. On a real tenant: 151 yes, 8 planned only, 44 not yet, 10 not needed there. A note says when only part of a case was tried.
+213 cases. On a real tenant: 165 yes, 8 planned only, 30 not yet, 10 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -58,7 +58,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 31 | Blockers, cautions and risk | Blocked plans can't be approved; cautions are acknowledged | analysis, coverage | Yes |
 | 32 | Choose an owner; remember; stand-in; stand-in for all | On the new plan; an earlier choice stays | owners, screens, buttons | Yes |
 | 33 | Plan again; Change and plan again | New plan under the same ticket; approval starts over | additions, screens, buttons | Yes |
-| 34 | Plan again without an object | Same deployment without it | screens, buttons | Not yet. Was making a second deployment: fixed |
+| 34 | Plan again without an object | Same deployment without it | screens, buttons | Yes |
 | 35 | Plan the ready ones; plan the rest next | Two waves; nothing lost | waves, screens, buttons | Yes. On version 1.1 |
 | 36 | Withdraw | Stays in the history | additions, screens, walk | Yes |
 | 37 | Change report, evidence zip, activity, problem report, template from a plan | Each saved whole | server, screens, walk, screens, buttons | Yes |
@@ -126,7 +126,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 79 | Access request settings | Changed and put back; fallback approver stays | everyfeature | Yes |
 | 80 | Password instructions | Read page by page, changed, removed | coverage | Not yet. Not switched on in the tenants |
 | 81 | Notification templates | Changed or added, and back | everyfeature | Yes. A change; an addition not yet |
-| 82 | Password policies | Changed or added, and back | everyfeature | Yes. An addition; a change not yet |
+| 82 | Password policies | Changed or added, and back | everyfeature | Yes. An addition and a change, and back |
 | 83 | Delete in the target | Transform, connector rule, workflow, form, template, instruction: in use is refused; back after a rollback | coverage, everysetting | Yes. A form |
 | 84 | Export to Git | See Export to Git | coverage, gitdeploy | Yes |
 | 85 | Deploy from Git | See New deployment and the pipeline | gitdeploy | Yes. From the pipeline |
@@ -252,7 +252,7 @@ For GitHub, GitLab, Azure DevOps and Jenkins (GH, GL, AZ, JK).
 | 168 | One tenant, then the next | Planned again with that tenant's values, approved again | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
 | 169 | Roll back the first tenant | As it was | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
 | 170 | Roll back only the second tenant: delete what was added | The first stays | steps | Yes. GH, GL, AZ; JK not yet |
-| 171 | Roll back only the second tenant: put back what was changed | The first stays | steps | Not yet |
+| 171 | Roll back only the second tenant: put back what was changed | The first stays | steps | Yes, in the app; not yet through a pipeline |
 | 172 | Stopped halfway, then rolled back | What was written is undone | steps | Yes. GL |
 | 173 | Freeze, missing secret, approver who deploys | Refused before anything is written | steps | Yes |
 | 174 | The app is updated while a pipeline waits | It goes on waiting | pipelineapp | Yes. JK |
@@ -265,26 +265,26 @@ How most customers work: two tenants, developed in one and deployed to the other
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 177 | Transform | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 177 | Transform | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 178 | Cloud rule | Created, changed, rolled back; its values, owner and secrets are production's own (planned and reviewed by SailPoint) | e2e, everyfeature, importparts | Not yet between the two |
-| 179 | Connector rule | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 179 | Connector rule | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created: waits for an admin of the tenant, as SailPoint wants |
+| 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed; detection and schedules not yet |
 | 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 182 | Identity profile, lifecycle state | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 182 | Identity profile, lifecycle state | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed |
 | 183 | Identity attributes | Created, changed, rolled back; its values, owner and secrets are production's own (plan only on a shared tenant) | e2e, everyfeature, importparts | Not yet between the two |
 | 184 | Access profile | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 185 | Role | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 186 | Governance group | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 188 | Workflow, launcher | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 189 | Form | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 185 | Role | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
+| 186 | Governance group | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
+| 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet. Its query was not sent: fixed |
+| 188 | Workflow, launcher | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Workflows yes; a launcher not yet |
+| 189 | Form | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes, after a fix of the rollback |
 | 190 | Notification template | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 191 | Password policy, password instructions | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 192 | Event trigger subscription | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 191 | Password policy, password instructions | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Password policy yes; instructions not yet |
+| 192 | Event trigger subscription | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 193 | Service desk integration | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 194 | Organization settings, access request settings, branding | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 194 | Organization settings, access request settings, branding | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Branding yes; the others not between the two |
 | 195 | One application whole: source, rules, transforms, profiles, roles, workflow, form | One deployment, in the right order | e2e | Not yet |
-| 196 | The same again with nothing changed | Nothing to deploy | e2e | Not yet |
+| 196 | The same again with nothing changed | Nothing to deploy | e2e | Yes |
 | 197 | Three tenants: development, test, production | The same change in each, in order | features, screens | Yes. Few objects |
 
 ## Size

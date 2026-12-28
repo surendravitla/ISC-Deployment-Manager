@@ -103,7 +103,8 @@ export function compare(left: Normalized, right: Normalized): DriftResult {
 /** Set by SailPoint when an identity profile starts to use a source: never written by a deployment. */
 const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdentityProfileName', 'cloudExternalId'].map((f) => `connectorAttributes.${f}`));
 /** Written by adding the deployment's fields to what the target has. */
-const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG']);
+/** Types written field by field: one the deployment's copy doesn't mention stays as the target has it. */
+const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG', 'GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
 const plainWord = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
 /**
@@ -117,7 +118,9 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
   for (const [key, changes] of Object.entries(res.changed)) {
     if (MERGED.has(key.split('::')[0])) {
       // Only the fields the deployment has are written, so a file in Git may hold a few of them.
-      const own = changes.filter((c) => !(c.left === null && /^[^.[]+$/.test(c.path) && !(c.path in (sandbox[key] ?? {}))));
+      const own = changes.filter((c) => !(c.left === null && /^[^.[]+$/.test(c.path) && (!(c.path in (sandbox[key] ?? {}))
+        // SailPoint gives a lifecycle state one of these when it has none.
+        || c.path === 'identityState')));
       if (own.length < changes.length) stays[key] = changes.filter((c) => !own.includes(c)).map((c) => c.path);
       if (own.length) res.changed[key] = own; else delete res.changed[key];
       continue;

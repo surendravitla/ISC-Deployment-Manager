@@ -74,7 +74,7 @@
     @if (actionError()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ actionError() | plain }}</p></div></div> }
     @if (running()) {
       @if (progress()?.job?.slow; as slow) {
-        <div class="callout warn" role="status"><app-icon name="clock" [size]="20" /><div><strong>{{ slow.tenant }} asked the app to slow down</strong>
+        <div class="callout warn" role="status"><app-icon name="clock" [size]="20" /><div><strong>{{ slow.tenant }} {{ slow.what === 'identity tasks in progress' ? 'is still working through its identities' : 'asked the app to slow down' }}</strong>
           <p>It carries on by itself in {{ slowFor() }} seconds, from the same place. Nothing is lost and nothing is written twice.</p></div></div>
       } @else if (!deploying()) {
         <div class="callout" role="status"><span class="spin"></span><div><p>{{ (jobStep() || progress()?.job?.step || 'Working') | plain }}...</p></div></div>

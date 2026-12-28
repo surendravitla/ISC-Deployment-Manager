@@ -442,10 +442,18 @@ export async function preflightObjects(client: IscClient, items: SpItem[], targe
   r.own = new Set(items.map((it) => String(it.self?.id ?? '')));
   r.fromSandbox = true;
   const existing = new Set(target.objects.map((o) => keyOf(o).toLowerCase()));
+  const leftOutStates: string[] = [];
+  for (const it of items.filter((x) => x.self?.type === 'LIFECYCLE_STATE' && !existing.has(keyOf(x).toLowerCase()))) {
+    // The export can leave a state out that is there. Planned as new, a rollback would delete it.
+    const profile = target.objects.find((o) => o.self?.type === 'IDENTITY_PROFILE' && o.self.name === it.object?.identityProfileRef?.name);
+    if (profile && await stateThere(client, { ...it.object, name: it.object?.name ?? it.self?.name, __profileId: String(profile.self?.id ?? profile.object?.id) }).catch(() => undefined)) {
+      leftOutStates.push(`${keyOf(it)} is in ${client.tenantName}, but SailPoint's export left it out. Plan again.`);
+    }
+  }
   // New objects of this deployment (including ones imported before these are written) count as found.
   for (const k of [...items.map(keyOf), ...alsoNew]) if (!existing.has(k.toLowerCase())) r.pending.add(k);
   await r.prefetch(items);
-  const problems: string[] = await missingMetadata(client, items);
+  const problems: string[] = [...leftOutStates, ...await missingMetadata(client, items)];
   for (const it of [...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b)))) {
     const { body, problems: p } = await translate(it, r, true);
     problems.push(...p);

@@ -242,6 +242,8 @@ test('a deployment that only deletes plans, approves and deletes', async () => {
   assert.equal(await cli('approve', '--run', 'runs/CHG27', '--approver', 'test-approver', '--delete-names', 'Acme Only Delete'), 0);
   assert.equal(await apply('CHG27'), 0);
   assert.ok(!('TRANSFORM::Acme Only Delete' in prd.objects));
+  assert.equal(await cli('verify', '--run', 'runs/CHG27', '--actor', 'test-deployer'), 0);
+  assert.deepEqual(json('runs/CHG27/verify.json').configCheck.otherChanges, [], 'what it deleted is not somebody else\'s change');
 });
 
 test('password instructions are read page by page, deployed, and removed again on rollback', async () => {

@@ -5,6 +5,7 @@
  * Objects the app deployed or rolled back are taken into the baseline at the next check without being
  * reported, so the app's own changes never show as drift. "Accept" makes the tenant as it is now the baseline.
  */
+import { whole } from './leftout';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient } from './client';
@@ -185,7 +186,7 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
   const dir = dirOf(dataDir, stage);
   mkdirSync(dir, { recursive: true });
   progress(`Reading ${client.tenantName}`);
-  const current = await exportConfig(client, types?.length ? types : undefined, `iscdm drift check ${stage}`);
+  let current = await exportConfig(client, types?.length ? types : undefined, `iscdm drift check ${stage}`);
   writeJson(join(dir, 'current.json'), current);
   const reading = readingOf(types?.length ? types : undefined);
   const base = readJson<{ at: string; doc: ExportDoc; reading?: Record<string, string> } | null>(join(dir, 'baseline.json'), null);
@@ -204,6 +205,8 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
       ...current.objects.filter((x) => started.includes(typeOf(x))),
     ];
     base.reading = reading;
+    const all = await whole(client, base.doc.objects, current);
+    if (all !== current) { current = all; writeJson(join(dir, 'current.json'), current); }
     // Objects deployments changed since the last check: the tenant's version becomes the baseline's.
     const adopt = new Set(readJson<string[]>(join(dir, 'adopt.json'), []));
     if (adopt.size) {
@@ -228,8 +231,10 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
       writeJson(join(dir, 'adopt.json'), []);
     }
     writeJson(join(dir, 'baseline.json'), base);
-    const was = normalize(base.doc);
-    const r = compare(was, withoutAddedLater(was, normalize(current)));
+    // One tenant, so each reading knows the names of the other's ids: a baseline of an earlier version kept fewer.
+    const known = [...base.doc.objects, ...current.objects];
+    const was = normalize(base.doc, known);
+    const r = compare(was, withoutAddedLater(was, normalize(current, known)));
     report = {
       stage, tenant: client.tenantName, at: now(), by: actor, baselineAt: base.at,
       added: r.onlyRight, removed: r.onlyLeft,

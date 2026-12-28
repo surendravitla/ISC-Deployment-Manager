@@ -9,7 +9,7 @@ import { File as NodeFile } from 'node:buffer';
 import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
 import { plainItem } from './gitfiles';
-import { noteWait } from './slowdown';
+import { BUSY_IDENTITIES, noteWait } from './slowdown';
 import { reserve } from './ratelimit';
 import { ExportDoc, keyOf, withoutRunState } from './spconfig';
 
@@ -57,7 +57,7 @@ function messageText(m: any): string {
  * That passes by itself, so the import waits and is sent again, without what already went in.
  */
 const BUSY = /while identity tasks? (is|are) in progress/i;
-const BUSY_TRIES = 20;
+const BUSY_TRIES = 40;
 
 export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportOptions = {}): Promise<ImportOutcome> {
   let out = await importOnce(client, doc, o);
@@ -65,7 +65,7 @@ export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportO
   for (let i = 0; i < BUSY_TRIES && !out.preview && out.errors.length && out.errors.every((e) => BUSY.test(e.text)); i++) {
     const seconds = Math.min(30, getPollSeconds() * 10);
     o.say?.(`${client.tenantName} is working through identities and takes no identity profile until that is done; trying again in ${seconds} seconds`);
-    noteWait({ seconds, tenant: client.tenantName, what: 'identity tasks in progress' });
+    noteWait({ seconds, tenant: client.tenantName, what: BUSY_IDENTITIES });
     await sleep(seconds);
     const rest = doc.objects.filter((it) => !imported.has(keyOf(it)));
     out = await importOnce(client, { ...doc, objects: rest }, { ...o, followJobId: undefined });

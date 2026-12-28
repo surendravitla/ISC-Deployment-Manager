@@ -253,6 +253,29 @@ Each change is one transform with a value of its own for each tenant. "Test" and
 | D4 | A deploy with more connector files than SailPoint allows in ten minutes | Failed, then fixed | It paused and started again by itself as meant, then stopped: it took the identity profile, not yet written, for one that had gone, and the details SailPoint gives each new source for somebody else's change |
 | D5 | Time to read a tenant with 409 sources | Fixed | 23 to 33 seconds for SailPoint's export, over 3 minutes with the details of every source. A plan and a deploy read them for their own sources only since |
 
+### Two partner tenants, one developed in and one deployed to (December 28)
+
+Version 1.2.0-rc.55, from one tenant to the other and from Git, with the approvals switched off for the night. Every object was a test object,
+and everything was rolled back.
+
+| # | What | Result | Notes |
+|---|---|---|---|
+| E1 | 35 objects of most kinds, new to the target | Pass, after fixes | It paused at SailPoint's limit for uploads and went on by itself. The checks failed only for the provisioning policy SailPoint gives a new source. Rolled back completely |
+| E2 | 701 objects chosen | Fixed | 200 access profiles need entitlements that come with an aggregation, and 100 roles need them. The plan names both groups at once now |
+| E3 | 396 objects in one deployment | Pass | 6 minutes. The comparison afterwards named 5 as changed; three of them only had this tenant's own values. Fixed |
+| E4 | 31 objects changed, then rolled back | Failed, then fixed | Transforms, groups, roles and workflows were as before. SailPoint had accepted the form and kept the deployment's text: the app writes it once more now |
+| E5 | The earlier of two deployments of one object rolled back | Pass | Refused, with the name of the later one |
+| E6 | Names with quotes, tags, other alphabets, 120 characters | Pass | SailPoint refuses such transforms. They were held back one by one with SailPoint's reason, the others were deployed |
+| E7 | A name with a placeholder that has no value | Pass | Blocked, with where to enter it |
+| E8 | A general SoD policy | Failed, then fixed | Its query was not sent |
+| E9 | An event trigger subscription, a password policy and a branding: new, changed, put back | Pass, after fixes | An empty filter is refused by SailPoint and is left out now |
+| E10 | A connector rule | Pass | It waits for an admin of the tenant. SailPoint refused the type BuildMap; the deployment said so and was rolled back |
+| E11 | Additional owners and access model metadata of roles and access profiles | Fixed | They were compared but not written |
+| E12 | Two transforms deleted, then rolled back | Pass | Both came back |
+| E13 | Any deployment after five roles were deleted | Failed, then fixed | SailPoint's search counted them for more than half an hour, and every plan was blocked. SailPoint's own list decides now |
+| E14 | Three sources, two groups, six workflows and a password policy, new | Pass, after the fix of E1 | Secrets that have to be entered are listed |
+| E15 | Three lifecycle states of other identity profiles reported as deleted after a deployment | Failed, then fixed | They were there all the time: SailPoint's export had left them out. What an export lacks is asked for by its id now |
+
 ### Capacity: objects from Git to one tenant
 
 Transforms, roles, governance groups and workflows, all new, on a server with 2 processors and 8 GB of memory. The tenant held

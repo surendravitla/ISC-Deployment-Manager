@@ -674,6 +674,22 @@
       "/entitlements/v1/{id}",
       "/beta/entitlements/{id}"
     ],
+    "role": [
+      "/roles/v1/{id}",
+      "/v3/roles/{id}"
+    ],
+    "identity_profile": [
+      "/identity-profiles/v1/{id}",
+      "/v3/identity-profiles/{id}"
+    ],
+    "lifecycle_state": [
+      "/identity-profiles/v1/{profile}/lifecycle-states/{id}",
+      "/v3/identity-profiles/{profile}/lifecycle-states/{id}"
+    ],
+    "sod_policy": [
+      "/sod-policies/v1/{id}",
+      "/v3/sod-policies/{id}"
+    ],
     "access_profile": [
       "/access-profiles/v1/{id}",
       "/v3/access-profiles/{id}"

@@ -13,6 +13,7 @@ import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
 import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, typesNeeded } from './objectapi';
+import { leftOut, whole } from './leftout';
 import { plainIds } from './plainids';
 import { basename, dirname } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
@@ -1138,8 +1139,9 @@ export const resumeByOf = (j: DeployJournal): Date => new Date(Date.parse(j.firs
  * already wrote are only checked to still be there.
  */
 export function targetChanges(tenant: string, planned: ExportDoc, current: ExportDoc, keys: string[], written: Set<string>): string[] {
-  const before = normalize(planned);
-  const now = withoutAddedLater(before, normalize(current));
+  const known = [...planned.objects, ...current.objects];
+  const before = normalize(planned, known);
+  const now = withoutAddedLater(before, normalize(current, known));
   const lower = (n: Record<string, unknown>) => new Map(Object.entries(n).map(([k, v]) => [k.toLowerCase(), v]));
   const b = lower(before);
   const c = lower(now);
@@ -1263,7 +1265,9 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const sentKeys = j.importing?.keys ?? (runningStep === 'deploy-import' && !j.importDone ? partOf(1) : runningStep === 'deploy-import-2' && !j.import2Done ? partOf(2) : []);
   // Sent before a stop, outcome unknown: each of these may or may not be in the target, and either is this deploy's own.
   const maybeImported = new Set(sentKeys.map((k) => k.toLowerCase()));
-  const now0 = allTypes.length && run.has('target-before.json') ? await exportConfig(target, allTypes, `iscdm deploy check ${run.id}`, undefined, undefined, bundle.objects.map(keyOf)) : null;
+  const inBundle = new Set(bundle.objects.map((x) => keyOf(x).toLowerCase()));
+  const now0 = allTypes.length && run.has('target-before.json') ? await whole(target, run.load<ExportDoc>('target-before.json').objects.filter((x) => inBundle.has(keyOf(x).toLowerCase())),
+    await exportConfig(target, allTypes, `iscdm deploy check ${run.id}`, undefined, undefined, bundle.objects.map(keyOf))) : null;
   // Stopped mid-write: the object being written may have reached the target. A create that did is this deploy's own
   // (recorded, so it isn't created twice and rollback knows it); an update is simply written again.
   const inFlight = paused ? j.writing : undefined;
@@ -1651,6 +1655,15 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const after = await exportConfig(target, types, `iscdm config check ${run.id}`, undefined, undefined,
     // What the rollback point holds of other sources (a plan of an earlier version) is read again as well.
     [...bundle.objects.map(keyOf), ...before.objects.map(keyOf).filter((k) => !k.startsWith('SOURCE::'))]);
+  // What it deleted itself is gone; anything else the export lacks is looked for. What it wrote is read a second time.
+  const own = new Set([...p.adds, ...Object.keys(p.modifies)].map((k) => k.toLowerCase()));
+  const lacks = (list: ExportDoc): string[] => { const has = new Set(list.objects.map((x) => keyOf(x).toLowerCase())); return bundle.objects.map(keyOf).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && own.has(k.toLowerCase()) && !has.has(k.toLowerCase())); };
+  const unseen = new Set(lacks(after).map((k) => k.toLowerCase()));
+  if (unseen.size && run.has('deploy.json')) {
+    const second = await exportConfig(target, types, `iscdm config check again ${run.id}`, undefined, undefined, [...bundle.objects.map(keyOf)]);
+    after.objects.push(...second.objects.filter((x) => unseen.has(keyOf(x).toLowerCase())));
+  }
+  after.objects.push(...await leftOut(target, before.objects, after.objects, (k) => own.has(k.toLowerCase()) || own.has(`delete::${k.toLowerCase()}`)));
   // As it was right after the deploy: checks run again later leave it, so a rollback still sees what was changed since.
   if (!run.has('target-after.json')) run.save('target-after.json', after);
   // Some tenants leave the cluster out of an export: read from the sources themselves.
@@ -1675,7 +1688,10 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   }
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
   // SailPoint gives a new source change detection and classification of its own, and a new profile its first states.
-  const cameWith = (k: string): boolean => cameWithNew(k, p.adds);
+  const deleted = new Set(p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
+  const cameWith = (k: string): boolean => cameWithNew(k, p.adds) || deleted.has(k.toLowerCase())
+    // A profile's mappings are listed as sources of the identity attributes too: SailPoint writes that itself.
+    || (k === 'IDENTITY_OBJECT_CONFIG::Identity' && [...touched].some((t) => t.startsWith('IDENTITY_PROFILE::')) && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)));
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
@@ -2116,7 +2132,7 @@ export async function changedSinceDeploy(run: Run, target: IscClient): Promise<L
   const pick = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((x) => mine.has(keyOf(x))) });
   const after = pick(run.load<ExportDoc>('target-after.json'));
   const all = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...[...mine].map((k) => k.split('::')[0])])].sort(), `iscdm changed since ${run.id}`, undefined, undefined, mine);
-  const now = pick({ ...all, objects: await withClusters(target, after.objects, all.objects) });
+  const now = await whole(target, after.objects, pick({ ...all, objects: await withClusters(target, after.objects, all.objects) }));
   run.save('before-rollback.json', now);
   const c = compare(normalize(after), normalize(now));
   return [...Object.entries(c.changed).map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]

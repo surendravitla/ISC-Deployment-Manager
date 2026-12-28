@@ -51,6 +51,16 @@ export async function nameIds(client: IscClient, objects: SpItem[]): Promise<voi
   const names = new Map<string, string>();
   for (const o of objects) if (o.self?.name) for (const id of [o.self.id, o.object?.id]) if (id) names.set(`${o.self.type}:${plain(id)}`, String(o.self.name));
   const key = (x: PlainId): string => `${x.type}:${plain(x.id)}`;
+  // Some exports say it elsewhere in the same object (segmentRefs, accessProfileRefs).
+  for (const { it, ids } of holders) {
+    const walk = (n: any): void => {
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (!n || typeof n !== 'object') return;
+      if (typeof n.id === 'string' && typeof n.name === 'string' && n.name) for (const x of ids) if (plain(x.id) === plain(n.id) && !names.has(key(x))) names.set(key(x), n.name);
+      Object.values(n).forEach(walk);
+    };
+    walk(it.object);
+  }
   const open = [...new Map(holders.flatMap((h) => h.ids).filter((x) => !names.has(key(x))).map((x) => [key(x), x])).values()];
   if (open.some((x) => x.type === 'SEGMENT')) {
     for (const s of await listNamed<any>(client, 'List segments', 'segments').catch(() => [] as any[])) names.set(`SEGMENT:${plain(s.id)}`, String(s.name ?? ''));

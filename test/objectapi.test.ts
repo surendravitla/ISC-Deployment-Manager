@@ -314,8 +314,8 @@ test('a state SailPoint gives a new profile a moment later is updated, not creat
   try {
     const prof = sbx.objects['IDENTITY_PROFILE::Employees'].self!;
     sbx.add(item('LIFECYCLE_STATE', 'Leave of Absence', { technicalName: 'leaveOfAbsence', enabled: true, description: 'ours', identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
-    prd.lateStates.push({ name: 'Leave of Absence', technicalName: 'leaveOfAbsence', enabled: false, description: null });
     assert.equal(await planAndApprove('O9', ['LIFECYCLE_STATE::Leave of Absence'], ['--skip-analysis']), 0);
+    prd.lateStates.push({ name: 'Leave of Absence', technicalName: 'leaveOfAbsence', enabled: false, description: null });
     assert.equal(await run('apply', '--run', 'runs/O9', '--actor', 'test-deployer'), 0);
     const states = Object.values(prd.objects).filter((o) => (o.object as any)?.technicalName === 'leaveOfAbsence');
     assert.deepEqual(states.map((o) => [(o.object as any).description, (o.object as any).enabled]), [['ours', true]]);
@@ -385,6 +385,32 @@ test('what an object names by id alone becomes the target\'s own: access profile
     const missing = JSON.parse(readFileSync('runs/O9/plan.json', 'utf8')).blockers.join('\n');
     assert.match(missing, /segment "Acme West"/);
     assert.match(missing, /"Risk"/);
+  } finally {
+    await env.stop();
+  }
+});
+
+test('an object SailPoint leaves out of an export, though it is there, is not taken for new or for deleted', async () => {
+  const { env } = await world();
+  const { sbx, prd } = env;
+  try {
+    const of = (t: typeof sbx) => { const p = t.objects['IDENTITY_PROFILE::Employees'].self!; return { type: 'IDENTITY_PROFILE', id: p.id, name: p.name }; };
+    const state = (t: typeof sbx, name: string, description: string) => t.add(item('LIFECYCLE_STATE', name, { technicalName: name.replace(/ /g, '').toLowerCase(), enabled: true, description, identityProfileRef: of(t) }));
+    state(sbx, 'ZZ Leave', 'new');
+    state(prd, 'ZZ Leave', 'old');
+    state(prd, 'ZZ Hire', 'x');
+    prd.hiddenFromExport.add('LIFECYCLE_STATE::ZZ Leave');
+    await planAndApprove('L1', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']);
+    assert.match(JSON.parse(readFileSync('runs/L1/plan.json', 'utf8')).blockers.join(' '), /export left it out\. Plan again/);
+    prd.hiddenFromExport.clear();
+    assert.equal(await planAndApprove('L2', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0);
+    prd.hiddenFromExport.add('LIFECYCLE_STATE::ZZ Hire');
+    assert.equal(await run('apply', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
+    assert.equal(await run('verify', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
+    assert.deepEqual(JSON.parse(readFileSync('runs/L2/verify.json', 'utf8')).configCheck.otherChanges, []);
+    delete prd.objects['LIFECYCLE_STATE::ZZ Hire'];
+    assert.equal(await run('verify', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
+    assert.deepEqual(JSON.parse(readFileSync('runs/L2/verify.json', 'utf8')).configCheck.otherChanges, ['LIFECYCLE_STATE::Employees / ZZ Hire'], 'one that is really gone is still said');
   } finally {
     await env.stop();
   }
