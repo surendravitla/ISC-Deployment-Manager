@@ -202,7 +202,7 @@ export interface Plan {
   autoTestIdentities?: { id: string; name: string; reason: string }[];
   risk?: Risk;
   approvalRequirements?: ApprovalRequirement[];
-  estimateSeconds?: number;
+  tookSeconds?: number;
   includedDependencies?: { key: string; reason: 'missing' | 'differs'; neededBy: { key: string; path: string }[] }[];
   /** How each object is written, secrets, deletes, files and tenant settings (null on older plans). */
   coverage?: PlanCoverage | null;

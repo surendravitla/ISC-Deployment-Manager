@@ -257,6 +257,12 @@ test('a new source whose cluster the target lacks is blocked at plan; a value pe
   assert.equal(await plan('CHG31', { source_route: true }, values), 0);
   const q = json('runs/CHG31/plan.json');
   assert.ok(!q.blockers.some((b: string) => /cluster/.test(b)), q.blockers.join(' | '));
+  assert.deepEqual(q.substitutions.filter((s: any) => /cluster|servers/.test(s.path)).map((s: any) => [s.path, s.to]).sort(), [['cluster.name', 'Acme QA VA'], ['connectorAttributes.domainSettings[0].servers[0]', 'dc1-qa.acme.example']],
+    'the plan shows a value put into a field that only the source itself holds, and each once');
+  const none = structuredClone(values); delete (none.extras.tenant_values[0].values as any).acme;
+  await plan('CHG32', { source_route: true }, none);
+  assert.equal(json('runs/CHG32/plan.json').blockers.filter((b: string) => /^VA_CLUSTER is used in SOURCE::Acme AD \(cluster\.name\) but has no value/.test(b)).length, 1);
+  assert.equal(await plan('CHG31', { source_route: true }, values), 0);
   assert.equal(await deploy('CHG31'), 0);
   const o = prd.objects['SOURCE::Acme AD'].object!;
   assert.equal(o.cluster.name, 'Acme QA VA');

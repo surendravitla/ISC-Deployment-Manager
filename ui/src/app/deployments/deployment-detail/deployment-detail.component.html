@@ -447,7 +447,7 @@
           @if (checkRows().length) {
             <section class="panel" aria-labelledby="chosen">
               <div class="panel-head"><h2 id="chosen">Checks for this deployment</h2>
-                @if (d.plan.estimateSeconds) { <span class="quiet">Plan took about {{ d.plan.estimateSeconds < 90 ? d.plan.estimateSeconds + ' s' : (d.plan.estimateSeconds / 60 | number: '1.0-0') + ' min' }} (estimate)</span> }</div>
+                @if (d.plan.tookSeconds) { <span class="quiet">Making this plan took {{ d.plan.tookSeconds < 90 ? d.plan.tookSeconds + ' s' : (d.plan.tookSeconds / 60 | number: '1.0-0') + ' min' }}</span> }</div>
               @if (d.plan.checksRefused?.length) { <p class="panel-note">Locked by your admin, so the author's change was not used: {{ d.plan.checksRefused!.join(', ') }}.</p> }
               <div class="scroll" tabindex="0" role="region" aria-label="Checks for this deployment">
                 <table class="table w600"><thead><tr><th scope="col">Check</th><th scope="col">Setting</th><th scope="col">Chosen by</th></tr></thead>

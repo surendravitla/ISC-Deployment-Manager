@@ -1295,9 +1295,13 @@ export function estimate(o: EngineOptions, req: { checks?: Partial<Checks>; obje
   const policy = policyOf(o);
   const r = resolveChecks(policy, cleanChecks(req.checks));
   const n = Math.max(1, Number(req.objects) || 1);
+  // How long SailPoint takes to hand out a tenant's configuration differs a lot, so the last plans for it say more than a formula.
+  const tenant = (() => { try { return stageClient(stages(o)[0])?.tenantName; } catch { return undefined; } })();
+  const last = listDeployments(o).filter((d) => d.target === tenant && !d.pipeline).slice(0, 3)
+    .map((d) => { try { return Number(openRun(o, d.id)!.load<Plan>('plan.json').tookSeconds) || 0; } catch { return 0; } }).filter((t) => t > 0).sort((a, b) => a - b);
   return {
     checks: r.checks, locked: policy.locked_checks, refused: r.refused,
-    planSeconds: estimateSeconds(r.checks, n, Math.max(0, Number(req.canaries) || 0)),
+    planSeconds: Math.max(estimateSeconds(r.checks, n, Math.max(0, Number(req.canaries) || 0)), last[Math.floor(last.length / 2)] ?? 0),
     deploySeconds: estimateDeploySeconds(r.checks, n),
   };
 }
@@ -1417,6 +1421,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   if (given.length) run.audit('owners-chosen', who.name, { owners: given.map((c) => ({ from: c.from, to: c.to, standIn: !!c.standIn })), remembered: !!req.rememberOwners });
   run.audit('requested', who.name, { objects: keys.length, stage: stage.name, previousRun: previous?.runId ?? null, checksChanged: Object.keys(cleanChecks(req.checks)) });
   const work = async (step: (s: string) => void) => {
+    const startedAt = Date.now();
     let bundle: ExportDoc;
     let included: Dependency[] = [];
     let sourceCounts: Record<string, number> | null = null;
@@ -1473,7 +1478,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
-      includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
+      startedAt, includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
   };

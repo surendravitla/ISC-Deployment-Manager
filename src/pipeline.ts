@@ -89,7 +89,8 @@ export interface Plan {
   requestedTestIdentities?: string[];
   risk?: Risk;
   approvalRequirements?: ApprovalRequirement[];
-  estimateSeconds?: number;
+  /** How long making this plan took. */
+  tookSeconds?: number;
   /** Objects added because the chosen ones need them. */
   includedDependencies?: Dependency[];
   /** Whether the sign-ins could see all of each tenant (user level, scopes, and counts from two sources). */
@@ -163,6 +164,8 @@ export interface PlanOptions {
   substitutions?: Substitution[];
   /** The earlier-stage deployment this continues, and whether it may be continued. */
   previous?: { runId: string; sourceBundleHash: string; problem: string | null };
+  /** When the work for this plan began (reading the sandbox comes before it). */
+  startedAt?: number;
   includedDependencies?: Dependency[];
   /** Why this deployment should go without values or passwords the stage asks for. Needs one more approver. */
   exception?: string;
@@ -282,6 +285,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const tenantNames = [o.stage ?? '', target.tenantName].filter(Boolean);
   const nd = o.policy ? neverDeployFilter(sourceBundle, o.policy.extras, tenantNames) : { bundle: sourceBundle, left: [] as string[] };
   nd.bundle = logosFor(nd.bundle, tenantNames);
+  const began = o.startedAt ?? Date.now();
   const origin = originOf(sourceBundle);
   const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames)
     : { bundle: nd.bundle, applied: [], missing: [] as string[] };
@@ -373,11 +377,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run, bundle, targetExport, target, source: o.source ?? null, policy: o.policy, dataDir: o.dataDir ?? dataDirOfRun(run),
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
   }) : null;
+  const shown = new Set(sub.applied.map((a) => `${a.key}|${a.path}`));
+  // Fields only a source's own API returns are filled in there, so the plan says those too.
+  sub.applied.push(...(cv?.replaced ?? []).filter((a) => !shown.has(`${a.key}|${a.path}`)));
   const blocksMissing = !!o.policy && blocksMissingValues(o.policy, o.stage ?? '');
   const exception = blocksMissing ? (o.exception ?? '').trim().slice(0, 500) : '';
   const unfilled = stillTheSame(bundle, targetExport, sub.applied, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, blocksMissing && !exception, !!o.valuesInFiles);
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
-  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...filled.missing, ...tv.missing, ...(matched?.problems ?? [])];
+  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
@@ -486,7 +493,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
     ] : undefined,
     coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
-    estimateSeconds: estimateSeconds(checks, bundle.objects.length, o.canaryIds.length, related.length),
+    tookSeconds: Math.max(1, Math.round((Date.now() - began) / 1000)),
   };
   run.save('plan.json', p);
   run.save('plan.md', planMarkdown(p));

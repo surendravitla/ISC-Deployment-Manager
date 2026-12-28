@@ -23,6 +23,7 @@ import { observationsOf } from './gate';
 import { limitOf } from './ratelimit';
 import { featureOff } from './platform';
 import { Policy } from './policy';
+import { AppliedSubstitution } from './governance';
 import { Run } from './run';
 import {
   ConnectorFilePlan, SafetyStatus, SourcePlan, connectorTypeOf, planSource, readSource, recordUploaded, safetyStatus, secretNames, sha256,
@@ -165,7 +166,11 @@ export interface Coverage {
   features: { id: string; label: string; on: boolean; tried: boolean; here?: boolean; keys: string[] }[];
 }
 
-export interface CoverageResult { coverage: Coverage; blockers: string[]; cautions: Caution[]; notes: string[]; highRisk: string[] }
+export interface CoverageResult {
+  coverage: Coverage; blockers: string[]; cautions: Caution[]; notes: string[]; highRisk: string[];
+  /** Values per tenant put into fields that no export holds (a source's cluster), and those without a value here. */
+  replaced: AppliedSubstitution[]; missing: string[];
+}
 
 /** The name of a form a workflow from Git shows. */
 const formNameOf = (it: SpItem, id: string): string | undefined => (it as GitItem).references?.find((r) => r.type === 'FORM_DEFINITION' && r.id === id)?.name;
@@ -295,13 +300,15 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   // Sources: route, secrets, kept lists, connector files.
   const names = secretNames(i.dataDir);
   let clusters: any[] | null = null;
+  const filled = { applied: [] as AppliedSubstitution[], missing: [] as string[] };
   const here = envFor(i.names);
   // A source with attached files is planned even when nothing else in it changed, so its files are compared.
   for (const it of items.filter((o) => o.self?.type === 'SOURCE' && (i.touched.has(keyOf(o)) || att.some((a) => a.source === o.self?.name)))) {
     const name = String(it.self?.name);
     const targetFull = current.has(`source::${name.toLowerCase()}`) ? await readSource(i.target, name, i.dataDir).catch(() => null) : null;
     const fromSandbox = (it as GitItem).api ?? (i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null);
-    const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names) : null;
+    const mine = { applied: [] as AppliedSubstitution[], missing: [] as string[] };
+    const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names, mine) : null;
     const envNames: Record<string, string> = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
     // A variable with the name the app gives it needs no entry in Settings.
     for (const p of secretPaths(sandboxFull ?? it.object ?? {}, new Set([...names, ...declaredSecretNames(sandboxFull)]))) {
@@ -320,6 +327,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     cov.routes[sp.key] = viaHub ? 'object' : sp.route;
     blockers.push(...sp.problems);
     if (sandboxFull && sp.route === 'object') {
+      filled.applied.push(...mine.applied); filled.missing.push(...mine.missing);
       const refs: Ref[] = [];
       collectRefs(sp.key, sandboxFull, '', refs);
       if (sp.create && !refs.some((y) => y.type === 'CLUSTER' && y.name) && sp.secrets.some((s) => s.state === 'supplied')) {
@@ -530,7 +538,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const f of untried) f.here = !!proven.get(f.id)?.some((t) => sameTenant(t, i.target.tenantName));
   for (const f of untried.filter((y) => !y.here)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `First use in ${i.target.tenantName}: ${f.label} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'}). Look at the result after the deploy. This is said until a deployment with it was verified there.` });
   i.run.save('coverage.json', cov);
-  return { coverage: cov, blockers, cautions, notes, highRisk };
+  return { coverage: cov, blockers, cautions, notes, highRisk, replaced: filled.applied, missing: filled.missing };
 }
 
 // ------------------------------------------------------------------------------------- deploying
@@ -641,11 +649,11 @@ export function findConnector(list: CustomConnector[], name: string): CustomConn
 }
 
 /** The sandbox's full source with values per tenant filled in, then the planned copy laid over it. */
-function fullPlanned(full: any, it: SpItem, x: Extras, names: string[]): any {
-  const filled = featureOn(x, 'tenant_values') && x.tenant_values.length
-    ? applyTenantValues({ version: 1, objects: [{ ...it, object: full }] } as unknown as ExportDoc, x.tenant_values, names).bundle.objects[0].object
-    : full;
-  return withPlanned(filled, it.object);
+function fullPlanned(full: any, it: SpItem, x: Extras, names: string[], told?: { applied: AppliedSubstitution[]; missing: string[] }): any {
+  if (!featureOn(x, 'tenant_values') || !x.tenant_values.length) return withPlanned(full, it.object);
+  const r = applyTenantValues({ version: 1, objects: [{ ...it, object: full }] } as unknown as ExportDoc, x.tenant_values, names);
+  told?.applied.push(...r.applied); told?.missing.push(...r.missing);
+  return withPlanned(r.bundle.objects[0].object, it.object);
 }
 
 export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler> {

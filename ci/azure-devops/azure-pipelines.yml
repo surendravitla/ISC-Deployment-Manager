@@ -54,7 +54,7 @@ variables:
   - group: isc-deployment
   # A private copy: 'https://$(APP_REPOSITORY_KEY)@github.com/acme/deployment-manager.git', with that key as a secret in the group.
   - { name: APP_REPOSITORY, value: 'https://github.com/surendravitla/ISC-Deployment-Manager.git' }
-  - { name: APP_VERSION, value: v1.2.0-rc.49 }   # pin a version
+  - { name: APP_VERSION, value: v1.2.0-rc.50 }   # pin a version
   - ${{ if eq(variables['Build.Reason'], 'Manual') }}:
       - { name: RUN_TICKET, value: '${{ parameters.ticket }}' }
   - ${{ else }}:

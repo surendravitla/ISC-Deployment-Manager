@@ -189,6 +189,12 @@ test('deep source check, config check after deploy, watch after deploy', async (
   let d = await getDeployment(o(), id, deployer);
   const hr = d.plan.sourcesBefore.find((s) => s.name === 'HR')!;
   assert.ok(hr.config && hr.cluster, 'deep checks ran');
+  // The plan says how long it really took, and the next one is estimated from it.
+  assert.ok(d.plan.tookSeconds! >= 1);
+  const file = join(o().runsDir, id, 'plan.json'); const saved = readFileSync(file, 'utf8');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), tookSeconds: 400 }));
+  assert.equal(estimate(o(), { objects: 1 }).planSeconds, 400);
+  writeFileSync(file, saved);
   await decide(o(), id, approver, 'approve');
   await deploy(id);
   d = await getDeployment(o(), id, deployer);
