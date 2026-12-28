@@ -200,7 +200,7 @@ export interface SourcePlanInput {
   /** The author chose to replace secrets the target already has with the ones the deploy is given. */
   replaceSecrets?: boolean;
   /** Connector files attached for this source. */
-  attachments?: { name: string; bytes: number; sha256: string; reupload?: boolean }[];
+  attachments?: { name: string; bytes: number; sha256: string; reupload?: boolean; repo?: boolean }[];
   /** Checksums this app uploaded before, by file name, on this tenant. */
   uploadedBefore?: Record<string, string>;
 }
@@ -282,8 +282,10 @@ export function planSource(i: SourcePlanInput): SourcePlan {
     const inTarget = history.includes(a.name);
     const before = i.uploadedBefore?.[a.name];
     const changed = !inTarget || (!!before && before !== a.sha256);
-    const upload = changed || !!a.reupload;
-    p.files.push({ ...a, inTarget, upload, note: upload ? (inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : before ? 'Already in the target with the same checksum: not uploaded.' : 'The source in the target already has a file of this name. It was not sent by this app, so the app can\'t tell whether it is the same one, and leaves it.' });
+    // SailPoint doesn't tell what is in a file it has. One attached by hand, or changed in the commit being deployed, is meant to go in.
+    const unknown = inTarget && !before;
+    const upload = changed || !!a.reupload || (unknown && !a.repo);
+    p.files.push({ ...a, inTarget, upload, note: upload ? (unknown ? 'Replaces the file of this name in the target. A rollback can\'t put the old one back.' : inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : before ? 'Already in the target with the same checksum: not uploaded.' : 'The source in the target already has a file of this name. It was not sent by this app, so the app can\'t tell whether it is the same one, and leaves it. To replace it, attach the file by hand when planning.' });
   }
   const lacking = listed.filter((f) => !(i.attachments ?? []).some((a) => a.name === f) && !history.includes(f));
   // One line for all of them, so a source with many files doesn't bury what else needs fixing.

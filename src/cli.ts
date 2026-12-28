@@ -346,6 +346,8 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const chosen = keys.length ? select(doc, withFilesOf(doc, keys)) : doc;
         // A logo that didn't change goes along only for a branding the target doesn't have yet: no tenant says which logo it has.
         if (str(a, 'changed')) chosen.objects = chosen.objects.map((o) => (o.self?.type === 'BRANDING_LOGO' && !keys.includes(keyOf(o)) ? { ...o, object: { ...o.object, unchanged: true } } : o));
+        // A connector file that did change replaces the target's: a pipeline remembers nothing of what it sent earlier.
+        if (str(a, 'changed')) chosen.objects = chosen.objects.map((o) => (o.self?.type === 'CONNECTOR_FILE' && keys.includes(keyOf(o)) ? { ...o, object: { ...o.object, reupload: true } } : o));
         if (a['replace-secrets'] && !policy.extras.features.secret_replace) throw new IscError(featureOffText('secret_replace'));
         const table = join(folder, VALUES_FILE);
         const values = existsSync(table) ? readValues(table).filter((r) => chosen.objects.some((o) => keyOf(o).toLowerCase() === r.key.toLowerCase())) : [];

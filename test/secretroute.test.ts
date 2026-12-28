@@ -171,6 +171,18 @@ test('service desk integrations: partial updates, the password is never sent', a
   assert.ok(mine.length && mine.every((w) => w.op === 'patch') && !JSON.stringify(mine).includes('sbx-pw'));
 });
 
+test('a new ServiceNow service desk integration without a cluster is stopped in the plan', async () => {
+  const { sbx } = env;
+  sbx.add(item('SERVICE_DESK_INTEGRATION', 'Acme New Desk', { name: 'Acme New Desk', type: 'ServiceNowSDIM', attributes: { url: 'https://desk.acme.example' } }, 'SBX-ND'));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { service_desk: true } } }));
+  writeFileSync('select.txt', 'SERVICE_DESK_INTEGRATION::Acme New Desk\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG17C', '--ticket', 'CHG17C', '--title', 'sd', '--author', 'test-author'), 1);
+  const why = json('runs/CHG17C/plan.json').blockers.join('|');
+  assert.match(why, /names none. Add its clusterRef/);
+  assert.match(why, /no kind of service desk integration named "ServiceNowSDIM". It has ServiceNow SDIM/);
+});
+
 test('service desk update: source ids inside its settings and an unset field written two ways are not changes', async () => {
   const { sbx, prd } = env;
   sbx.add(item('SOURCE', 'Acme Desk Source', { connectorName: 'Delimited File', type: 'DelimitedFile' }, 'aaaa1111aaaa1111aaaa1111aaaa1111'));
@@ -206,13 +218,13 @@ test('connector files: uploaded when new, with their checksum checked; not again
   const dataDir = process.cwd();
   process.env.ISCDM_DATA_DIR = dataDir;
   const a = saveAttachment(dataDir, 'acme-driver.jar', Buffer.from('driver bytes v1'));
-  const go = async (t: string) => {
+  const go = async (t: string, code = 0) => {
     writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { source_route: true, connector_files: true }, connector_file_approval: false } }));
     writeFileSync('select.txt', 'SOURCE::Acme DB\n');
     assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
     const b = withPseudoItems(json('bundle.json'), [{ kind: 'connector-file', source: 'Acme DB', name: a.name, bytes: a.bytes, sha256: a.sha256 }], []);
     writeFileSync('bundle.json', JSON.stringify(b));
-    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${t}`, '--ticket', t, '--title', 'db', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${t}`, '--ticket', t, '--title', 'db', '--author', 'test-author', '--canaries', 'canaries.txt'), code);
     return json(`runs/${t}/plan.json`);
   };
   const p1 = await go('CHG18');
@@ -227,7 +239,7 @@ test('connector files: uploaded when new, with their checksum checked; not again
   const cc = json('runs/CHG18/verify.json').configCheck;
   assert.deepEqual([cc.missing, cc.mismatched, cc.otherChanges], [[], {}, []]);
   prd.exportDropsCluster = false;
-  const p2 = await go('CHG19');
+  const p2 = await go('CHG19', 1);
   assert.equal(p2.coverage.files[0].files[0].upload, false);
   // A new version of the file for a source that is otherwise unchanged is still uploaded.
   const b2 = saveAttachment(dataDir, 'acme-driver.jar', Buffer.from('driver bytes v2'));

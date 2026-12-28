@@ -2,6 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
+import { fieldList } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan } from './policy';
 import { IscClient, IscError } from './client';
@@ -201,7 +202,8 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
       `Verification failed: ${unexpected} identities with unexpected changes, ${v.newlyFailingSources.length} sources newly failing`
       + `${v.configCheck ? `, ${Object.keys(v.configCheck.mismatched).length + v.configCheck.missing.length} deployed objects not as planned` : ''}.`,
       [...v.newlyFailingSources.map((s) => `Source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `Somebody changed unexpectedly: ${k}`),
-        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `Not as planned: ${k} (${f.slice(0, 3).join(', ')})`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `Not there: ${k}`)],
+        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `Not as planned: ${k}: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `Not there: ${k}`),
+        ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The page of the deployment has the full list.'] : [])],
       { facts: [['What was done', deployed(run)], ['Deployed by', actor]], detailsTitle: 'What the checks found',
         ...(v.rollback ? { todo: 'Nothing right now: the app rolled it back by itself. A second message says what was undone.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);

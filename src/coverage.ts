@@ -171,6 +171,8 @@ export interface CoverageResult {
   coverage: Coverage; blockers: string[]; cautions: Caution[]; notes: string[]; highRisk: string[];
   /** Values per tenant put into fields that no export holds (a source's cluster), and those without a value here. */
   replaced: AppliedSubstitution[]; missing: string[];
+  /** Connector files and logos the target already has: listed as unchanged. */
+  same: Set<string>;
 }
 
 /** The name of a form a workflow from Git shows. */
@@ -218,6 +220,10 @@ export function neverDeployFilter(bundle: ExportDoc, x: Extras, names: string[])
   const left = bundle.objects.map(keyOf).filter(skip);
   return { bundle: { ...bundle, objects: bundle.objects.filter((o) => !skip(keyOf(o))) }, left };
 }
+
+/** Whether a branding in the tenant shows a logo of its own right now. */
+const brandHasLogo = async (c: IscClient, name: string): Promise<boolean> =>
+  !!(await getNamed<any>(c, `Read branding ${name}`, 'branding', { name }).catch(() => null))?.standardLogoURL;
 
 export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   const x = i.policy.extras;
@@ -350,7 +356,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (sp.keptLists.length && sp.route === 'object') notes.push(`${sp.key}: ${sp.keptLists.join(', ')} hold${sp.keptLists.length === 1 ? 's' : ''} secrets, so ${sp.keptLists.length === 1 ? 'it is' : 'they are'} kept as in the target and changed inside by path.`);
     for (const s of sp.secrets.filter((s2) => s2.state === 'enter')) cautions.push({ id: `secret:${sp.key}:${s.field}`, key: sp.key, text: `${sp.key}: ${s.field} must be entered in SailPoint after the deploy${sp.route === 'object' ? ', or typed on the deploy screen' : ''}.` });
   }
-  for (const f of cov.files) highRisk.push(`Connector files for ${f.source}: ${f.files.filter((y) => y.upload).map((y) => `${y.name} (${y.bytes} bytes, ${y.sha256.slice(0, 12)})`).join(', ') || 'none uploaded'}.`);
+  for (const f of cov.files.filter((y) => y.files.some((z) => z.upload))) highRisk.push(`Connector files for ${f.source}: ${f.files.filter((y) => y.upload).map((y) => `${y.name} (${y.bytes} bytes, ${y.sha256.slice(0, 12)})`).join(', ')}.`);
 
   // Workflows: switching off, secrets, parameters.
   const wfItems = items.filter((o) => o.self?.type === 'WORKFLOW' && i.touched.has(keyOf(o)));
@@ -396,9 +402,17 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   }
 
   // Service desk integrations and event trigger subscriptions: secrets kept or entered.
+  let deskTypes: string[] | undefined;
   for (const it of items.filter((o) => ['SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
     const key = keyOf(it);
     const cur = current.get(key.toLowerCase())?.object;
+    if (!cur && it.self?.type === 'SERVICE_DESK_INTEGRATION') {
+      // SailPoint creates only the kinds it lists; one written differently is refused halfway through the deploy.
+      deskTypes ??= await getNamed<any[]>(i.target, 'Kinds of service desk integration', 'service_desk_types').then((l) => (Array.isArray(l) ? l.flatMap((t) => [t?.type, t?.name]).filter(Boolean).map(String) : []), () => []);
+      const kind = String((it.object as any)?.type ?? '');
+      if (deskTypes.length && !deskTypes.some((t) => t.toLowerCase() === kind.toLowerCase())) blockers.push(`${key}: ${i.target.tenantName} has no kind of service desk integration named "${kind}". It has ${[...new Set(deskTypes)].join(', ')}.`);
+    }
+    if (!cur && /SDIM$/i.test(String((it.object as any)?.type ?? '')) && !(it.object as any)?.clusterRef) blockers.push(`${key}: SailPoint creates this kind of service desk integration only with a virtual appliance cluster, and it names none. Add its clusterRef and plan again.`);
     if (cur) for (const p of secretPaths(cur, names)) cov.secrets.push({ key, field: pathText(p), state: 'kept' });
     else {
       const env = [...x.secret_env.filter((e) => e.key === key && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())),
@@ -494,12 +508,23 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and goes on by itself: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
   }
 
+  // A file or picture that isn't sent isn't a change: it stays out of the plan's list and of the order.
+  const left = cov.sources.flatMap((s) => s.files.filter((f) => !f.upload).map((f) => ({ key: `CONNECTOR_FILE::${s.name} / ${f.name}`, note: f.note })));
+  const same = new Set<string>(items.map(keyOf).filter((k) => left.some((f) => f.key === k)));
+  for (const f of left.filter((x2) => !/same checksum/.test(x2.note)).slice(0, 8)) notes.push(`${f.key}: ${f.note}`);
+  const known = left.filter((f) => /same checksum/.test(f.note)).map((f) => f.key);
+  for (const it of items.filter((o) => o.self?.type === 'BRANDING_LOGO')) {
+    const b = String((it.object as any).source);
+    if (uploadedFiles(i.dataDir, i.target.tenantName, `branding ${b}`)[LOGO] === String(it.object?.sha256) && await brandHasLogo(i.target, b)) { same.add(keyOf(it)); known.push(keyOf(it)); }
+  }
+  if (known.length) notes.push(`Not sent again, because ${i.target.tenantName} already has ${known.length === 1 ? 'it' : 'them'}: ${known.map((k) => k.slice(k.indexOf('::') + 2)).slice(0, 8).join(', ')}${known.length > 8 ? ` and ${known.length - 8} more` : ''}.`);
+
   // The order this plan runs. Configuration Hub (or the SP-Config import on its own) takes the whole bundle in one go,
   // and what has to go through its own API follows.
   let step = 0;
   const via = i.policy.deploy_via ?? 'auto';
   if (via !== 'auto') {
-    const touched = items.filter((o) => i.touched.has(keyOf(o)) || PSEUDO_TYPES.has(String(o.self?.type)));
+    const touched = items.filter((o) => !same.has(keyOf(o)) && (i.touched.has(keyOf(o)) || PSEUDO_TYPES.has(String(o.self?.type))));
     const own = touched.filter((o) => PSEUDO_TYPES.has(String(o.self?.type)) || cov.routes[keyOf(o)] === 'object').map(keyOf);
     const bulk = touched.map(keyOf).filter((k) => !own.includes(k));
     if (bulk.length) cov.order.push({ step: ++step, label: via === 'confighub'
@@ -513,7 +538,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const keys = items.filter((o) => {
       const k = keyOf(o);
       const t = String(o.self?.type);
-      if (!(i.touched.has(k) || PSEUDO_TYPES.has(t))) return false;
+      if (same.has(k) || !(i.touched.has(k) || PSEUDO_TYPES.has(t))) return false;
       const route = cov.routes[k] ?? (OBJECT_ROUTE_TYPES.has(t) || !SPCONFIG_IMPORTABLE.has(t) ? 'object' : 'import');
       // The deploy's second import takes every importable object the first one didn't.
       if (ph.phase === 'import1') return route === 'import' && ph.types.includes(t);
@@ -524,7 +549,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (keys.length) cov.order.push({ step: ++step, label: stepLabel[ph.phase], keys });
   }
   i.run.save('coverage.json', cov);
-  return { coverage: cov, blockers, cautions, notes, highRisk, replaced: filled.applied, missing: filled.missing };
+  return { coverage: cov, blockers, cautions, notes, highRisk, replaced: filled.applied, missing: filled.missing, same };
 }
 
 // ------------------------------------------------------------------------------------- deploying
@@ -815,7 +840,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     if (c.rollback) return { action: 'unchanged', id: String(w.item.self?.id) };
     // Sent before is not enough: a branding deleted since (by a rollback, say) and made again has no logo.
     if (uploadedFiles(c.dataDir, c.target.tenantName, `branding ${b}`)[LOGO] === a.sha256
-      && (await getNamed<any>(c.target, `Read branding ${b}`, 'branding', { name: b }).catch(() => null))?.standardLogoURL) return { action: 'unchanged', id: String(w.item.self?.id) };
+      && await brandHasLogo(c.target, b)) return { action: 'unchanged', id: String(w.item.self?.id) };
     const bytes = attachmentBytes(c.run, c.dataDir, a);
     if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new IscError(`${a.name} isn't a PNG picture.`);
     const now = (await getNamed<any>(c.target, `Read branding ${b}`, 'branding', { name: b }));

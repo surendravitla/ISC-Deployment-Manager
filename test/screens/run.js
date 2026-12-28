@@ -305,6 +305,19 @@ async function main() {
     await second.click('nav.links a:has-text("Approvals")');
     await second.waitForSelector('.item >> nth=2');
     check('nothing is ticked to begin with', await second.locator('.item input:checked').count() === 0 && await second.locator('.btn-primary').isDisabled());
+    // With two of three high risk, the button stays and says what it leaves out.
+    const risky = async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: (await r.json()).map((a) => (a.ticket === 'CHG-1050' ? a : { ...a, risk: { ...a.risk, level: 'high' } })) });
+    };
+    await second.route('**/api/deployments/approvals', risky);
+    await second.reload(); await settle(second);
+    await second.click('button:has-text("Select all except high risk")');
+    await second.waitForSelector('button:has-text("Clear them")');
+    check('select all leaves out what is high risk, and says so', await second.locator('.item input:checked').count() === 1 && await second.locator('text=ticked one by one').count() === 1);
+    await look(second, 'Approvals, some high risk', 'approvals-high-risk');
+    await second.unroute('**/api/deployments/approvals', risky);
+    await second.reload(); await settle(second);
     await second.click('button:has-text("Select all")');
     await look(second, 'Approvals', 'approvals');
     await second.getByRole('checkbox', { name: 'Select CHG-1052' }).uncheck();

@@ -434,3 +434,12 @@ test('earlier plans beyond the number kept lose their tenant exports but stay as
   assert.equal(d.plan.title, 'Third');
   assert.equal(d.status, 'Waiting for approval');
 });
+
+test('fields are named in plain words with the name SailPoint uses next to them', async () => {
+  const { fieldWords, fieldList } = await import('../src/words');
+  assert.equal(fieldWords('managementWorkgroup'), 'Management group (managementWorkgroup)');
+  assert.equal(fieldWords('connectorAttributes.idleTimeout'), 'Connection settings, idle timeout (connectorAttributes.idleTimeout)');
+  assert.equal(fieldWords('description'), 'Description');
+  assert.equal(fieldWords('steps[2].displayName'), 'Steps, display name (steps[2].displayName)');
+  assert.match(fieldList(Array.from({ length: 12 }, (_x, i) => `f${i}`)), / and 2 more$/);
+});

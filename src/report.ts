@@ -1,4 +1,5 @@
 /** Self-contained HTML change report for the change board and auditors. */
+import { fieldList } from './words';
 import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
@@ -231,7 +232,7 @@ export function render(run: Run): string {
       const bad = Object.entries(c.mismatched);
       o.push(`<h3>Configuration check after deploy</h3><p>${bad.length || c.missing.length ? '' : 'Every deployed object matches the plan. '}${c.otherChanges.length} other object${c.otherChanges.length === 1 ? '' : 's'} changed in the target since planning.</p>`);
       if (c.missing.length) o.push('<p>Missing after deploy:</p><ul>', ...c.missing.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
-      if (bad.length) o.push('<p>Not as planned:</p><ul>', ...bad.map(([k, f]) => `<li><code>${e(k)}</code>: ${e(f.join(', '))}</li>`), '</ul>');
+      if (bad.length) o.push('<p>Not as planned:</p><ul>', ...bad.map(([k, f]) => `<li><code>${e(k)}</code>: ${e(fieldList(f, 1000))}</li>`), '</ul>');
       if (c.otherChanges.length) o.push('<p class="meta">Changed by someone else:</p><ul>', ...c.otherChanges.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     }
     if (!v.passed && v.onFailure) o.push(`<p>On failure the checks said: <b>${e({ report: 'report only', rollback: 'roll back', rollback_delete: 'roll back and delete added objects' }[v.onFailure])}</b>.</p>`);

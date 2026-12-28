@@ -16,3 +16,25 @@ export const TYPE_LABELS: Record<string, string> = {
 export function plainKeys(text: string): string {
   return text.replace(/\b(DELETE::)?([A-Z][A-Z_]{2,})::/g, (all, del, type) => (TYPE_LABELS[type] ? `${del ? 'Delete of ' : ''}${TYPE_LABELS[type]} ` : all));
 }
+
+/** Fields whose name in SailPoint says little to somebody who doesn't write code. */
+const FIELD_LABELS: Record<string, string> = {
+  managementWorkgroup: 'Management group', managerCorrelationMapping: 'Manager correlation', accountCorrelationConfig: 'Account correlation',
+  managerCorrelationRule: 'Manager correlation rule', accountCorrelationRule: 'Account correlation rule', beforeProvisioningRule: 'Before provisioning rule',
+  connectorAttributes: 'Connection settings', cluster: 'Virtual appliance cluster', clusterRef: 'Virtual appliance cluster', owner: 'Owner', ownerRef: 'Owner',
+  accessProfileIds: 'Access profiles', deleteThreshold: 'Delete threshold', cronExpression: 'Schedule', policyQuery: 'Query', passwordPolicies: 'Password policies',
+};
+
+/** "Management group (managementWorkgroup)": the plain words, and the name SailPoint's API and the files in Git use. */
+export function fieldWords(path: string): string {
+  const words = path.split('.').map((part) => {
+    const bare = part.replace(/\[.*$/, '');
+    const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_all, a, b) => `${a} ${b.toLowerCase()}`);
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }).join(', ').replace(/, ([A-Z])(?=[a-z])/g, (_all, c) => `, ${c.toLowerCase()}`);
+  return words.toLowerCase() === path.toLowerCase() ? words : `${words} (${path})`;
+}
+
+/** Fields that differ, as one text. */
+export const fieldList = (paths: string[], max = 10): string =>
+  paths.slice(0, max).map(fieldWords).join(', ') + (paths.length > max ? ` and ${paths.length - max} more` : '');

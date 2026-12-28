@@ -571,6 +571,10 @@
       "/service-desk-integrations/v1",
       "/v3/service-desk-integrations"
     ],
+    "service_desk_types": [
+      "/service-desk-integrations/v1/types",
+      "/v3/service-desk-integrations/types"
+    ],
     "service_desk": [
       "/service-desk-integrations/v1/{id}",
       "/v3/service-desk-integrations/{id}"
@@ -776,6 +780,9 @@
       "X-SailPoint-Experimental": "true"
     },
     "service_desks": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "service_desk_types": {
       "X-SailPoint-Experimental": "true"
     },
     "service_desk": {

@@ -12,7 +12,7 @@ import { NamesComponent } from '../../ui/names.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 /** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
@@ -596,7 +596,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         };
       });
   });
-  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; missing: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
+  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
+  readonly fieldWords = fieldWords;
+  planned(key: string, path: string) { return this.configCheck()?.values?.[key]?.find((x) => x.path === path); }
   readonly mismatched = computed(() => Object.entries(this.configCheck()?.mismatched ?? {}));
   readonly onFailure = computed(() => (this.data()?.verify as { onFailure?: string } | null)?.onFailure ?? null);
   readonly requirements = computed(() => this.data()?.approval.requirements ?? []);

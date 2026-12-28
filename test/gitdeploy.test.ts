@@ -442,6 +442,18 @@ test('files kept in Git go with their objects: connector files, finished connect
     assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F3', '--ticket', 'F3', '--author', 'test-author'), 0);
     const f3 = JSON.parse(readFileSync('runs/F3/plan.json', 'utf8'));
     assert.deepEqual([f3.adds, Object.keys(f3.modifies)], [[], ['BRANDING_CONFIG::Acme']]);
+    // The commit changed the driver: it goes in although nothing here remembers what was sent before.
+    writeFileSync('changed.txt', 'config/connector-files/Acme Ledger/driver.jar');
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1237', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F4', '--ticket', 'F4', '--author', 'test-author'), 0);
+    const f4 = JSON.parse(readFileSync('runs/F4/plan.json', 'utf8'));
+    assert.deepEqual([f4.adds, f4.coverage.files[0].files.map((x: any) => x.upload)], [['CONNECTOR_FILE::Acme Ledger / driver.jar'], [true]]);
+    // Without a change to it, a file the target has already is no change, and the plan says so.
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1237', '--out', 'b.json'), 0);
+    await cli('plan', '--bundle', 'b.json', '--run', 'runs/F5', '--ticket', 'F5', '--author', 'test-author');
+    const f5 = JSON.parse(readFileSync('runs/F5/plan.json', 'utf8'));
+    assert.deepEqual([f5.adds.filter((k: string) => /^CONNECTOR_FILE/.test(k)), f5.coverage.order.flatMap((x: any) => x.keys).filter((k: string) => /^CONNECTOR_FILE/.test(k))], [[], []]);
+    assert.ok(f5.kept.some((t: string) => /driver\.jar: The source in the target already has a file of this name/.test(t)), f5.kept.join('|'));
     process.chdir('other');
     // A file changed after the approval is refused.
     process.chdir('..');

@@ -29,7 +29,7 @@ import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
 import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
-import { secretPaths } from './secrets';
+import { looksSecret, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater } from './spconfig';
@@ -422,6 +422,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
     modified: Object.fromEntries(Object.entries(modifies).map(([k, f]) => [k, f.map((c) => c.path)])),
   }) : null;
+  if (cv?.same.size) res.onlyLeft = res.onlyLeft.filter((k) => !cv.same.has(k));
   const shown = new Set(sub.applied.map((a) => `${a.key}|${a.path}`));
   // Fields only a source's own API returns are filled in there, so the plan says those too.
   sub.applied.push(...(cv?.replaced ?? []).filter((a) => !shown.has(`${a.key}|${a.path}`)));
@@ -1558,9 +1559,20 @@ export function planCounts(p: { adds: string[]; modifies: Record<string, unknown
   return n.filter(([c, w]) => c || w !== 'to delete').map(([c, w]) => `${c} ${w}`).join(', ');
 }
 
+/** A value for a person to compare, cut short; anything that is or may hold a secret is only named. */
+function shortValue(path: string, v: unknown): string {
+  if (v === undefined || v === null) return 'nothing';
+  const last = path.split('.').pop() ?? path;
+  const t = typeof v === 'string' ? v : JSON.stringify(v);
+  if (/passw|secret|token|credential|private.?key|api.?key|passphrase/i.test(`${path} ${typeof v === 'object' ? t : ''}`) || looksSecret(last, v)) return '(not shown)';
+  return t === '' ? 'empty' : t.length > 200 ? `${t.slice(0, 200)}, cut short` : t;
+}
+
 export interface ConfigCheck {
   /** Deployed objects that don't match what was planned, with the differing fields. */
   mismatched: Record<string, string[]>;
+  /** What the plan had for those fields and what the target has. Nothing that looks like a secret. */
+  values?: Record<string, { path: string; planned: unknown; now: unknown }[]>;
   /** Deployed objects missing from the target after deploy. */
   missing: string[];
   /** Objects the deployment didn't touch that changed in the target since planning (someone else's change). */
@@ -1758,6 +1770,7 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
+    ...(Object.keys(mine.changed).length ? { values: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])) } : {}),
     // Files and logos are in no export, so they can't be missing from one.
     missing: mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])),
     otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].filter((k) => !cameWith(k) && !byOthers.has(k.toLowerCase())).sort(),

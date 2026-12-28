@@ -300,6 +300,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   }
 
   // Event trigger subscriptions and service desk integrations: lists, create, partial update; secrets masked.
+  if (m === 'GET' && path === '/service-desk-integrations/v1/types') { send(200, [{ name: 'ServiceNow SDIM', type: 'ServiceNow SDIM', scriptName: 'servicenow-sdim' }]); return true; }
   for (const [seg, type] of [['trigger-subscriptions', 'TRIGGER_SUBSCRIPTION'], ['service-desk-integrations', 'SERVICE_DESK_INTEGRATION']] as [string, string][]) {
     if (path === `/${seg}/v1`) {
       if (m === 'GET') { send(200, ofType(type).map((i) => masked(i.object, x.secretNames))); return true; }

@@ -255,7 +255,8 @@
                   }
                   @for (k of missingList.shown(); track k) { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> isn't in {{ d.target }} after deploy.</div></li> }
                 @if (missingList.pages() > 1) { <li class="pages"><app-pager [list]="missingList" label="missing objects" /></li> }
-                  @for (m of mismatchList.shown(); track m[0]) { <li><span class="mark bad"><app-icon name="compare" [size]="14" /></span><div><strong>{{ splitKey(m[0]).name }}</strong> differs from the plan: {{ m[1].join(', ') }}</div></li> }
+                  @for (m of mismatchList.shown(); track m[0]) { <li><span class="mark bad"><app-icon name="compare" [size]="14" /></span><div><strong>{{ splitKey(m[0]).name }}</strong> differs from the plan:
+                      <ul class="fields">@for (f of m[1]; track f) { <li>{{ fieldWords(f) }}@if (planned(m[0], f); as x) {: the plan has <code>{{ x.planned }}</code>, {{ d.target }} has <code>{{ x.now }}</code> }</li> }</ul></div></li> }
                 @if (mismatchList.pages() > 1) { <li class="pages"><app-pager [list]="mismatchList" label="objects that differ" /></li> }
                   @if (cc.otherChanges.length) { <li><span class="mark warn"><app-icon name="people" [size]="14" /></span><div><strong>{{ cc.otherChanges.length }} other {{ plural('object', cc.otherChanges.length) }}</strong> changed in {{ d.target }} since planning (not by this deployment): {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? '...' : '' }}</div></li> }
                 }
