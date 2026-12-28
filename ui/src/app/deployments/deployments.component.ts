@@ -12,7 +12,7 @@ import { ReportProblemComponent } from './report-problem/report-problem.componen
 import { PagerComponent } from '../ui/pager.component';
 import { Digest, DriftStage, DeploymentSummary, JobRecord, ObjectHit, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
-import { plural, saveBase64, splitKey, statusText, when } from './deployments.utils';
+import { plural, saveBase64, shownStatus, splitKey, statusText, when } from './deployments.utils';
 
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
@@ -46,6 +46,7 @@ export class DeploymentsComponent implements OnInit {
   readonly driftError = signal<string | null>(null);
   readonly splitKey = splitKey;
   readonly statusText = statusText;
+  readonly shownStatus = shownStatus;
   readonly when = when;
 
   changedList(d: DriftStage): [string, string[]][] {

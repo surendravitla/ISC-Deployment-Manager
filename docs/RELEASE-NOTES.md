@@ -94,6 +94,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: asked twice in Azure DevOps.** With `APPROVE_IN` set to `app`, the Approvals check of the environment
   "production" asked again. That check and the approval stages are left out then. `APPROVE_IN` and `DEPLOY` are set in the file now.
 - Fixed: rolling back from Azure DevOps stopped when "production" had no Approvals check, also where people approve in the app.
+- A deployment that is approved in the pipeline says so: "Waiting for approval in Azure DevOps".
+- Whether SailPoint still has to refresh identities is no difference of an identity profile.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles
   no longer fail the checks or stop a deployment, and connector files of a tenant without an upload history are known.

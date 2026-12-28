@@ -108,7 +108,7 @@
                   <td><span class="break">{{ r.requestedBy || r.author }}</span><span class="sub">{{ when(r.planned) }}@if (r.requestedBy && r.requestedBy !== r.author) {, planned by {{ r.author }}}</span></td>
                   <td><span class="tenant" [class]="'tenant ' + kindOf(r)"><span><span class="mono">{{ r.target }}</span>@if (r.stage && r.stage !== 'target') { <span class="sub">{{ r.stage }}</span> }</span></span></td>
                   <td class="num"><span class="objects" [title]="counts(r)"><span class="meter" aria-hidden="true"><i [style.flex]="r.adds"></i><i [style.flex]="r.modifies"></i>@if (r.deletes) { <i class="gone" [style.flex]="r.deletes"></i> }</span><strong>{{ r.adds + r.modifies + (r.deletes ?? 0) | number }}</strong><span class="sr">objects: {{ counts(r) }}</span></span></td>
-                  <td><span class="badge" [class]="'badge ' + (r.status === 'Rolled back' ? '' : r.tone)" [title]="statusText(r.status)">{{ r.status }}</span>@if (r.held) {&ngsp;<span class="badge warn" [title]="r.held">Held</span> }@if (r.pipeline; as p) {&ngsp;<span class="badge" title="Made by a pipeline">{{ p.tool }}</span> }</td>
+                  <td><span class="badge" [class]="'badge ' + (r.status === 'Rolled back' ? '' : r.tone)" [title]="r.pipeline?.approveIn === 'pipeline' && r.status === 'Waiting for approval' ? 'It is approved in ' + r.pipeline!.tool + '. Nobody has to do anything here.' : statusText(r.status)">{{ shownStatus(r.status, r.pipeline) }}</span>@if (r.held) {&ngsp;<span class="badge warn" [title]="r.held">Held</span> }@if (r.pipeline; as p) {&ngsp;<span class="badge" title="Made by a pipeline">{{ p.tool }}</span> }</td>
                   <td class="quiet">{{ when(r.updated) }}</td>
                 </tr>
               }

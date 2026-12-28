@@ -173,6 +173,11 @@ const STATUS_TEXT: Record<string, string> = {
   'Rolled back': 'It was deployed, and the tenant was put back afterwards. Open it to see whether anything is left.',
 };
 
+/** The status as it is shown. A plan that a pipeline has approved by itself waits there, not here. */
+export function shownStatus(status: string, pipeline?: { tool: string; approveIn: string } | null): string {
+  return status === 'Waiting for approval' && pipeline?.approveIn === 'pipeline' ? `Waiting for approval in ${pipeline.tool}` : status;
+}
+
 /** What a status means and who has to do something, for whoever points at it or chooses it. */
 export function statusText(status: string): string {
   const [, plain, held] = /^(.*?)(?:, (\d[\d,]*) held back)?$/.exec(status) ?? [];

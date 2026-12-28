@@ -12,7 +12,7 @@ import { NamesComponent } from '../../ui/names.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 /** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
@@ -40,6 +40,7 @@ function secretsIn(text: string): Map<string, string> | null {
 })
 export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly statusText = statusText;
+  readonly shownStatus = shownStatus;
   private id = '';
   private readonly api = inject(DeploymentsApiService);
   private readonly route = inject(ActivatedRoute);
