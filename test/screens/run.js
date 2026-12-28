@@ -130,6 +130,21 @@ async function main() {
     await size(p, name, 768, 1024);
     await size(p, name, 390);
     if (picName) await picture(p, `${picName}-phone`);
+    // A field or object name can be one word of 90 characters: it breaks into lines, nothing is pushed off the page.
+    const wide = await p.evaluate(() => {
+      const long = 'formElements[section].config.formElements[a-very-long-field-name].config.anotherVeryLongPart', W = document.documentElement.clientWidth, out = [];
+      const walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT), nodes = [];
+      while (walk.nextNode()) nodes.push(walk.currentNode);
+      for (const t of nodes) {
+        const e = t.parentElement;
+        if (t.data.trim().length < 3 || !e.closest('p, li, dd, h1, h2, h3, span, strong, code') || e.closest('button, select, option, label, summary, pre, .badge, .btn, .log, .scroll, .table-wrap, th, svg') || !e.getClientRects().length) continue;
+        const was = t.data; t.data = `${was} ${long}`;
+        if (document.documentElement.scrollWidth > W + 1) out.push(was.trim().slice(0, 40));
+        t.data = was;
+      }
+      return out;
+    });
+    check(`${name}: a very long name breaks into lines on a phone`, wide.length === 0, wide.slice(0, 5).join(' | '));
     await size(p, name, 320);
     await p.setViewportSize({ width: 1360, height: 900 });
     await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
