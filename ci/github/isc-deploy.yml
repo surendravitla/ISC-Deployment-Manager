@@ -166,6 +166,8 @@ jobs:
         run: |
           # Exit code 75: SailPoint's allowance is used up for now and nothing more was written. Try again, twice at most.
           set +e
+          # Who approved it, and that it is being deployed, for the app.
+          [ -z "$ISCDM_APP_URL" ] || $ISCDM send --run "runs/PR-$PR" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" --doing deploying
           for attempt in 1 2 3; do
             $ISCDM apply --run "runs/PR-$PR" --actor "$GITHUB_ACTOR"
             rc=$?

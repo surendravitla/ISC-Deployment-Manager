@@ -33,7 +33,9 @@ test('each file calls the shared steps, pins the same version and passes the key
   const tool = each.find((x: any) => x["${{ if ne(variables['APPROVE_IN'], 'app') }}"]), app = each.find((x: any) => x["${{ if eq(variables['APPROVE_IN'], 'app') }}"]);
   assert.deepEqual(Object.values<any>(tool)[0].map((x: any) => x.stage), ['Approve${{ s.id }}', 'Exception${{ s.id }}']);
   assert.deepEqual(Object.values<any>(app)[0].map((x: any) => x.stage), ['Wait${{ s.id }}']);
-  assert.match(each.find((x: any) => x.stage === 'Deploy${{ s.id }}').jobs[0].environment, /-approved-in-app/);
+  const jobs = each.find((x: any) => x.stage === 'Deploy${{ s.id }}').jobs;
+  assert.match(Object.keys(jobs[0])[0], /if or\(ne\(variables\['APPROVE_IN'\], 'app'\), eq\(variables\['DEPLOY'\], 'manual'\)\)/);
+  assert.deepEqual([jobs[1].job, 'environment' in jobs[1]], ['deploy', false]);
   // Every step that opens the run files gets their key.
   const envs: any[] = [];
   const walk = (v: any): void => { if (v && typeof v === 'object') { if (/steps\.sh/.test(String(v.script))) envs.push(v.env ?? {}); Object.values(v).forEach(walk); } };

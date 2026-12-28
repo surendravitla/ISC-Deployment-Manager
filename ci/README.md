@@ -44,8 +44,7 @@ pipeline, set:
 | `ISCDM_APP_WAIT` | With `app`: minutes the pipeline waits for the approval, 60 unless you say otherwise |
 | `DEPLOY` | With `app`, GitLab, Azure DevOps and Jenkins: `manual` when somebody has to start each deploy in the tool as well |
 
-*One approval, in one place:* with `app`, GitLab and Jenkins leave their own approval out, and Azure DevOps deploys through the
-environment `production-approved-in-app`, so a check on `production` doesn't ask again. In Azure DevOps, `APPROVE_IN` and `DEPLOY` are
+*One approval, in one place:* with `app`, GitLab and Jenkins and Azure DevOps leave their own approval out. In Azure DevOps, `APPROVE_IN` and `DEPLOY` are
 set under `variables` in the file. In GitHub, take the required reviewers off the environment; in GitLab, the approvals of a protected
 environment, if you set any. Those belong to the tool, and no file can switch them off.
 

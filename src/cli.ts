@@ -80,7 +80,7 @@ Deployment lifecycle (one folder per change under runs/):
   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
   report    --run runs/CHG1 [--out report.html]
-  send      --run runs/CHG1 [--people people.txt] [--repository URL] [--approve-in app]   a pipeline's records to the app (ISCDM_APP_URL, ISCDM_APP_KEY)
+  send      --run runs/CHG1 [--people people.txt] [--repository URL] [--approve-in app] [--doing deploying]   a pipeline's records to the app (ISCDM_APP_URL, ISCDM_APP_KEY)
   app-approvals --run runs/CHG1 --deployer test-deployer [--wait MINUTES]                 the approvals given there
 Operations:
   drift     LEFT.json RIGHT.json [--report drift.md]   (inputs from 'export --normalized')
@@ -459,7 +459,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       }
       case 'send': {
         // Pipelines: this run's records to the app, where ISCDM_APP_URL names one.
-        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in') });
+        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in'), doing: str(a, 'doing') });
         if (sent) log(`In the app: ${sent.url || sent.id}${sent.approveIn === 'app' && !['deploy.json', 'deploy-journal.json', 'approvals.json'].some((f) => new Run(need(a, 'run')).has(f)) ? '\nIt has to be approved there.' : ''}`);
         if (sent?.note) log(`NOTE from the app: ${sent.note}`);
         return 0;

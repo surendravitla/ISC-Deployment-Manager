@@ -79,8 +79,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a new query on an existing SoD policy stopped the deploy part-way.** SailPoint refuses that change on every one of its APIs, so the plan
   says it now and names the two ways out.
 - Who made or last changed an SoD policy is no difference any more, and a rollback doesn't ask to set it by hand.
-- **Fixed: asked twice in Azure DevOps.** With `APPROVE_IN` set to `app`, the pipeline deployed through the environment "production", whose Approvals
-  check asked again. It uses an environment of its own then, and the approval stages are left out. `APPROVE_IN` and `DEPLOY` are set in the file now.
+- **A pipeline's deployment shows as "Deploying" and "Rolling back" in the app** while the pipeline works, with who approved it there. Before, it stayed at
+  "Approved, not deployed" until it was done.
+- **Fixed: asked twice in Azure DevOps.** With `APPROVE_IN` set to `app`, the Approvals check of the environment
+  "production" asked again. That check and the approval stages are left out then. `APPROVE_IN` and `DEPLOY` are set in the file now.
 - Fixed: rolling back from Azure DevOps stopped when "production" had no Approvals check, also where people approve in the app.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles

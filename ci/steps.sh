@@ -32,7 +32,7 @@ need() { eval "v=\${$1:-}"; [ -n "$v" ] || stop "$1 is not set."; }
 # The run's records to the app, where one is named. Only a deployment that is approved there can't go on without it.
 tell() {
   [ -n "${ISCDM_APP_URL:-}" ] || { [ "${APPROVE_IN:-}" != app ] || stop "APPROVE_IN is app, but ISCDM_APP_URL is not set."; return 0; }
-  iscdm send --run "$RUN" --people "$RUNS/people.txt" --repository "${REPOSITORY:-}" --approve-in "${APPROVE_IN:-pipeline}" && return 0
+  iscdm send --run "$RUN" --people "$RUNS/people.txt" --repository "${REPOSITORY:-}" --approve-in "${APPROVE_IN:-pipeline}" ${2:+--doing "$2"} && return 0
   [ "${APPROVE_IN:-}" = app ] && [ "$1" = plan ] && stop "The app doesn't have the plan, so nobody can approve it there. Run this again once the app answers."
   echo "WARNING: this is missing in the app. The pipeline goes on without it."
 }
@@ -130,6 +130,7 @@ case "${1:-}" in
     # A rollback of these files means this one.
     echo "$TICKET" > "$RUNS/last"
     [ "${APPROVE_IN:-}" != app ] || iscdm app-approvals --run "$RUN" --deployer "$DEPLOYER" || exit 1
+    tell start deploying
     # 75: SailPoint's allowance is used up for now and nothing more was written. Tried again, twice at most.
     tries=${TRIES:-3}; n=1; rc=0
     while :; do
@@ -146,6 +147,7 @@ case "${1:-}" in
     need DEPLOYER; need REASON
     set -- --run "$RUN" --actor "$DEPLOYER" --reason "$REASON"
     [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
+    tell start 'rolling back'
     # 75: SailPoint takes no more deletes for now. The rest is tried again, twice at most.
     tries=${TRIES:-3}; n=1; rc=0
     while :; do

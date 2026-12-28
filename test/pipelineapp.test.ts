@@ -4,7 +4,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { forgetPeople } from '../src/pipelinerecords';
 import { handlePipeline, handleRequest, pipelineKey } from '../src/requests';
@@ -28,8 +28,10 @@ const commit = (who: string, value: string) => {
   git('add', '.'); git('-c', `user.name=${who}`, '-c', `user.email=${who}@acme.example`, 'commit', '-qm', `value ${value}`);
 };
 let vars: Record<string, string> = {};
-const step = (name: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> => new Promise((done) => {
-  const p = spawn('sh', [STEPS, name], { cwd: env.dir, env: { ...process.env, GITHUB_ACTIONS: '', GITLAB_CI: 'true', CI_PIPELINE_URL: 'https://gitlab.example/acme/-/pipelines/7', TICKET: 'GL-1', TITLE: 'Acme change', AUTHOR: 'avery.git', ISCDM_SECRETS_KEY: Buffer.alloc(32, 7).toString('base64'),
+const step = (name: string, more: Record<string, string> = {}): Promise<{ code: number; out: string }> => started('sh', [STEPS, name], more);
+const sendNow = (...more: string[]) => started(process.execPath, [join(dirname(STEPS), '..', 'dist', 'cli.js'), 'send', '--run', 'runs/GL-1', ...more], {});
+const started = (what: string, args: string[], more: Record<string, string>): Promise<{ code: number; out: string }> => new Promise((done) => {
+  const p = spawn(what, args, { cwd: env.dir, env: { ...process.env, GITHUB_ACTIONS: '', GITLAB_CI: 'true', CI_PIPELINE_URL: 'https://gitlab.example/acme/-/pipelines/7', TICKET: 'GL-1', TITLE: 'Acme change', AUTHOR: 'avery.git', ISCDM_SECRETS_KEY: Buffer.alloc(32, 7).toString('base64'),
     WAIT: '0', ISCDM_POLL_SECONDS: '0', ISCDM_APP_RETRY_MS: '1', ISCDM_APP_POLL_MS: '100', BASE: git('rev-parse', 'HEAD^'), HEAD: git('rev-parse', 'HEAD'), ...vars, ...more } });
   let out = '';
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; });
@@ -123,6 +125,10 @@ test('approved in the pipeline: only shown here, and the pipeline goes on when t
   assert.match((await call(person('blake'), 'POST', '/Git-GL-1/decision', { decision: 'approve' })).body.error, /Approved in GitLab, not here/);
   assert.equal((await step('approve', { APPROVER: 'blake.git' })).code, 0);
   assert.deepEqual((await call(admin, 'GET', '/Git-GL-1')).body.approvedBy, ['blake.git']);
+  // It says when it starts, and its next message takes that away.
+  const send = async (...more: string[]): Promise<string> => { await sendNow(...more); return (await call(admin, 'GET', '/Git-GL-1')).body.status; };
+  assert.equal(await send('--doing', 'deploying'), 'Deploying');
+  assert.equal(await send(), 'Approved, not deployed');
   const refused = await step('plan', { APPROVE_IN: 'app' });
   assert.deepEqual([refused.code, /that is off for the key "Git"/.test(refused.out)], [1, true], refused.out);
   const away = { ISCDM_APP_URL: 'http://127.0.0.1:9' };

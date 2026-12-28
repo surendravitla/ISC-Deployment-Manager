@@ -41,6 +41,8 @@ export interface PipelineMeta {
   /** Why the pipeline's own rules stop this plan. */
   problems: string[];
   receivedAt: string;
+  /** What the pipeline said it started. Its next message, with the outcome, takes this away. */
+  doing?: 'deploying' | 'rolling back';
 }
 
 /** One person under the name a pipeline knows and the one SailPoint knows. */

@@ -60,6 +60,7 @@ jobs:
           [ -n "$run" ] || { echo "::error::There is no record of a deployment of pull request $PR."; exit 1; }
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "evidence-$NEXT$sha" --dir runs
           [ "$DELETE_ADDED" = true ] && set -- --delete-added
+          [ -z "$ISCDM_APP_URL" ] || node .iscdm/dist/cli.js send --run "runs/$RUN" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" --doing "rolling back" || true
           node .iscdm/dist/cli.js rollback --run "runs/$RUN" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
           node .iscdm/dist/cli.js report --run "runs/$RUN"
       - if: always()

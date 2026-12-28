@@ -341,6 +341,8 @@ export interface DeploymentSummary {
   pipeline: { tool: string; name: string; url: string; approveIn: 'pipeline' | 'app'; goesAround: boolean } | null;
 }
 
+const PIPELINE_BUSY_MS = 6 * 3_600_000;
+
 function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary {
   const p = run.load<Plan>('plan.json');
   const busy = isBusy(run.id, dataDir);
@@ -360,6 +362,8 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   const running = busy && dataDir ? stepsRunningHere().find((j) => j.runId === run.id) : undefined;
   if (running?.kind === 'rollback' || running?.kind === 'cleanup') [label, tone] = ['Rolling back', 'info'];
   else if (running?.kind === 'deploy' || (busy && label === 'Deploy stopped part-way')) [label, tone] = ['Deploying', 'info'];
+  // Said by the pipeline when it starts. One that never came back with the outcome doesn't look busy for ever.
+  if (link?.doing && Date.now() - Date.parse(link.receivedAt) < PIPELINE_BUSY_MS) [label, tone] = [link.doing === 'deploying' ? 'Deploying' : 'Rolling back', 'info'];
   const events = run.events();
   return {
     id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, requestedBy: p.writers?.[0] ?? p.author, target: tenantWord(p.target),
@@ -1988,6 +1992,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     keyId: key.id, keyName: key.name, ticket, approveIn: b.approveIn === 'app' ? 'app' : 'pipeline', ...(key.approve && b.approveIn !== 'app' ? { goesAround: true } : {}),
     writers: (Array.isArray(b.writers) ? b.writers : []).filter(texts).slice(0, 200).map((w: string[]) => w.map((x) => plainText(x, 200)).filter(Boolean).slice(0, 6)),
     problems: (texts(b.problems) ? (b.problems as string[]) : []).slice(0, 100).map((x) => plainText(x, 1000)), receivedAt: new Date().toISOString(),
+    ...(b.doing === 'deploying' || b.doing === 'rolling back' ? { doing: b.doing } : {}),
   };
   const isNew = await withLock(dataDirOf(o), `pipeline-${id}`, `Deployment ${id}`, async () => {
     const had = openRun(o, id);
