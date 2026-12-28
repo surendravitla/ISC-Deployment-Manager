@@ -55,6 +55,7 @@
         <div class="actions pills"><span class="badge" [class]="'badge ' + (deploying() ? 'info' : d.status === 'Rolled back' ? '' : d.tone)" [title]="statusText(deploying() ? 'Deploying' : d.status)">{{ deploying() ? 'Deploying' : shownStatus(d.status, d.pipeline) }}</span>
           @if (d.actions.cannotDeployReason?.startsWith('Read-only mode')) { <span class="badge bad" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }
           @if (d.plan.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="rk.reasons.join('; ') | plain">Risk {{ rk.level }}</span> }</div>
+        @if (d.why && !d.rolledBackAt) { <p class="why"><app-icon name="alert" [size]="16" /> {{ d.why | plain }}</p> }
       </div>
       <div class="actions">
         <button class="btn" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
@@ -242,7 +243,7 @@
 
           @if (verify(); as v) {
             <section class="panel" aria-labelledby="verified">
-              <div class="panel-head"><h2 id="verified">Checks after the deployment</h2><span class="badge" [class.ok]="v.passed" [class.bad]="!v.passed">{{ v.passed ? 'All passed' : 'Problem found' }}</span></div>
+              <div class="panel-head"><h2 id="verified">Post-deployment verification</h2><span class="badge" [class.ok]="v.passed" [class.bad]="!v.passed">{{ v.passed ? 'Passed' : 'Failed' }}</span></div>
               @if (!v.passed) { <p class="panel-note"><strong>What failed:</strong> {{ whatFailed() }}</p> }
               @if (d.rolledBackAt) { <p class="panel-note">These checks ran before the rollback.</p> }
               <ul class="lines">

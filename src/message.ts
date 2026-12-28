@@ -23,7 +23,7 @@ export interface Message {
 
 const LABELS: Record<NotifyEvent, [string, Tone]> = {
   planned: ['Approval needed', 'todo'], approved: ['Approved', 'good'], rejected: ['Rejected', 'bad'],
-  deployed: ['Deployed', 'good'], verify_passed: ['Deployed and checked', 'good'], verify_failed: ['Problem found after the deploy', 'bad'],
+  deployed: ['Deployed', 'good'], verify_passed: ['Deployed and checked', 'good'], verify_failed: ['Post-deployment verification failed', 'bad'],
   rolled_back: ['Rolled back', 'plain'], failed: ['Deploy failed', 'bad'], watch_passed: ['Still fine', 'good'], watch_failed: ['Problem found', 'bad'],
   drift_found: ['Changed outside the app', 'todo'], digest: ['Summary', 'plain'],
 };
@@ -35,8 +35,8 @@ const WORDS: Partial<Record<NotifyEvent, (c: NoticeContext, x: string, at: strin
   approved: (c, x, at) => [`${c.actor || 'An approver'} approved ${x} for ${at}.`, 'If you are the person who deploys it, open the deployment and press Deploy. Everybody else doesn\'t need to do anything.'],
   rejected: (c, x, at) => [`${c.actor || 'An approver'} rejected ${x}. Nothing was changed in ${at}.`, 'If this is your deployment, read the reason, correct the deployment and plan it again.'],
   deployed: (_c, x, at) => [`${x} was deployed to ${at}.`, 'You don\'t need to do anything. The app is checking the result and will tell you if it finds a problem.'],
-  verify_passed: (c, x, at) => [`${x} was deployed to ${at}, and all checks passed.`, c.todo ?? NO_ACTION],
-  verify_failed: (_c, x, at) => [`${x} was deployed to ${at}, but the checks afterwards found a problem.`, 'Open the deployment to see the details. Then correct the problem, or roll the deployment back.'],
+  verify_passed: (c, x, at) => [`${x} was deployed to ${at}, and the post-deployment verification passed.`, c.todo ?? NO_ACTION],
+  verify_failed: (_c, x, at) => [`${x} was deployed to ${at}, but the post-deployment verification failed.`, 'Read below what failed. Then correct it in the tenant and run the checks again, or roll the deployment back.'],
   rolled_back: (c, x, at) => [`${x} was rolled back in ${at}.`, c.todo ?? NO_ACTION],
   failed: (_c, x, at) => [`${x} could not be deployed to ${at}.`, 'Open the deployment to see the reason, what was already written to the tenant, and how to continue.'],
   watch_passed: (_c, x, at) => [`${x} was checked again in ${at}, and everything still works.`, NO_ACTION],

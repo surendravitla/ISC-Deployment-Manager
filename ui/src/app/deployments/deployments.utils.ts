@@ -166,7 +166,7 @@ const STATUS_TEXT: Record<string, string> = {
   'Deploy stopped part-way': 'Some objects were written to the tenant before a problem stopped the deployment. Open it to continue or to roll it back.',
   'Deployed, not verified': 'It was deployed, but the checks afterwards have not run yet. Open it and press "Run the checks again".',
   'Deployed and verified': 'It was deployed, and all checks afterwards passed.',
-  'Deployed, but a check failed': 'It was deployed, but a check afterwards found a problem. Open it to see which check failed and why. Correct the problem and run the checks again, or roll it back.',
+  'Post-deployment verification failed': 'It was deployed, but one of the checks afterwards did not pass. The reason is shown with it. Correct the problem and run the checks again, or roll it back.',
   'Needs attention after deploy': 'All checks passed after the deployment, but a later check found a problem, such as a source that stopped working.',
   'Deployed, connector rule waits for approval in SailPoint': 'Everything else was deployed. SailPoint keeps new and changed connector rules on hold until an admin approves them there, under Approvals, Connector Rules. That can\'t be the person whose access the app uses. Until then a new rule is missing, and a changed rule runs its old code.',
   'Deployed, but a connector rule is not live': 'Everything else was deployed, but SailPoint refused a connector rule, or its approval expired. Correct the rule and deploy it again.',
@@ -200,7 +200,7 @@ export function fieldWords(path: string): string {
   const words = path.replace(/\[[^\]]*\]/g, '').split('.').map((bare) => {
     const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_all, a, b) => `${a} ${b.toLowerCase()}`);
     return w.charAt(0).toUpperCase() + w.slice(1);
-  }).join(', ').replace(/, ([A-Z])(?=[a-z])/g, (_all, c) => `, ${c.toLowerCase()}`);
+  }).join(' / ').replace(/ \/ ([A-Z])(?=[a-z])/g, (_all, c) => ` / ${c.toLowerCase()}`);
   return words.toLowerCase() === path.toLowerCase() ? words : `${words} (${path})`;
 }
 

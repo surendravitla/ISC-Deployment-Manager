@@ -12,5 +12,5 @@
 .stop.sandbox { border-top-color: #1e7b45; } .stop.test { border-top-color: #c98a00; } .stop.production { border-top-color: #b42318; }
 @media (max-width: 640px) { .path { flex-direction: column; align-items: stretch; padding: 16px; } .stop { flex: none; } .path > app-icon { align-self: center; transform: rotate(90deg); } }
 .seek { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); } .seek:has(select) { grid-template-columns: minmax(0, 1fr) minmax(180px, 240px); } .seek input, .seek select { width: 100%; }
-.waits { color: var(--warn-text); } .holds { color: var(--blue-dark); font-weight: 600; }
+.failed { color: var(--bad-text); overflow-wrap: anywhere; } .waits { color: var(--warn-text); } .holds { color: var(--blue-dark); font-weight: 600; }
 @media (max-width: 640px) { .seek, .seek:has(select) { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; } }

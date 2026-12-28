@@ -704,13 +704,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** What the check of the deployed objects found, in words. */
   readonly objectsFailed = computed(() => {
     const cc = this.configCheck(), gone = cc?.missing.length ?? 0, other = this.mismatched().length;
-    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'is' : 'are'} not exactly as planned.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : ''].filter(Boolean).join(' ');
+    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'is' : 'are'} not as planned.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : ''].filter(Boolean).join(' ');
   });
-  /** Which checks failed, in one or a few sentences. */
-  readonly whatFailed = computed(() => {
-    const src = this.verify()?.newlyFailingSources.length ?? 0, ids = this.unexpected().length;
-    return [this.objectsFailed(), src ? `${src} ${plural('source', src)} can't connect.` : '', ids ? `${ids} test ${ids === 1 ? 'identity' : 'identities'} changed unexpectedly.` : ''].filter(Boolean).join(' ') || 'See below.';
-  });
+  /** Which checks failed, in one or a few sentences: the server's words, or what this page can count for a record of an earlier version. */
+  readonly whatFailed = computed(() => (this.verify() as { why?: string } | null)?.why || this.objectsFailed() || 'See below.');
   readonly expectedCount = computed(() => Object.keys(this.verify()?.expectedChanges ?? {}).length);
   readonly deletedHere = computed(() => (this.data()?.plan.adds ?? []).some((k) => k.startsWith('DELETE::')));
   readonly rollbackInfo = computed(() => this.data()?.rollback as {

@@ -1,5 +1,5 @@
 /** Self-contained HTML change report for the change board and auditors. */
-import { fieldList, rollbackLines } from './words';
+import { fieldList, rollbackLines, verifyFailure } from './words';
 import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
@@ -48,7 +48,7 @@ export function status(run: Run): [string, Tone] {
   if (rules.length && (!run.has('verify.json') || run.load<VerifyResult>('verify.json').passed)) {
     return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a connector rule is not live', 'bad'] : ['Deployed, connector rule waits for approval in SailPoint', 'warn'];
   }
-  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Deployed, but a check failed', 'bad'];
+  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Post-deployment verification failed', 'bad'];
   if (run.has('deploy.json')) {
     const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;
     if (st === 'PAUSED') return ['Deploy paused part-way', 'bad'];
@@ -222,7 +222,7 @@ export function render(run: Run): string {
   }
   if (run.has('verify.json')) {
     const v = run.load<VerifyResult>('verify.json');
-    o.push(`<h2>Verification</h2><p><span class="pill ${v.passed ? 'ok' : 'bad'}">${v.passed ? 'Passed' : 'Failed'}</span></p>`);
+    o.push(`<h2>Post-deployment verification</h2><p><span class="pill ${v.passed ? 'ok' : 'bad'}">${v.passed ? 'Passed' : 'Failed'}</span></p>${v.passed ? '' : `<p><b>What failed:</b> ${e(verifyFailure(v))}</p>`}`);
     const before = (v.sourcesAfter ?? []).filter((s) => s.ok === false && ![...v.newlyFailingSources, ...(v.waitingForSecrets ?? [])].some((x) => x.name === s.name));
     if (before.length) o.push('<p>Failing before the deploy and still failing:</p><ul>', ...before.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
     if (v.newlyFailingSources.length) o.push('<p>Sources failing after the deploy:</p><ul>', ...v.newlyFailingSources.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');

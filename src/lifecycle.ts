@@ -2,7 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
-import { fieldList, rollbackLines } from './words';
+import { fieldList, plainError, rollbackLines, verifyFailure } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan } from './policy';
 import { IscClient, IscError } from './client';
@@ -107,7 +107,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
         todo: e.until && policy.resume_after_wait !== false ? `You don't need to do anything while the app is running: it continues by itself at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
         facts: [['Reason', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
-      await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', (e as Error).message.split('\n')[0].slice(0, 300)], ['Started by', actor]] });
+      await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', plainError((e as Error).message).slice(0, 400)], ['Started by', actor]] });
     }
     run.save('report.html', render(run));
     throw e;
@@ -204,12 +204,11 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
       });
   } else {
     await announce(run, policy, target, 'verify_failed', actor,
-      `The checks found a problem: ${list([[v.newlyFailingSources.length, 'source', 'stopped working'], [unexpected, 'test identity', 'changed unexpectedly'], [v.configCheck ? Object.keys(v.configCheck.mismatched).length + v.configCheck.missing.length : 0, 'deployed object', 'not as planned']]
-        .filter(([n]) => n).map(([n, what, how]) => `${n} ${n === 1 ? what : what === 'test identity' ? 'test identities' : `${what}s`} ${how}`)) || 'see the deployment for the details'}.`,
+      `Post-deployment verification failed. ${verifyFailure(v)}`,
       [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `This test identity changed unexpectedly: ${k}`),
         ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} is not as planned. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
         ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
-      { facts: [['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'What the checks found',
+      { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
         ...(v.rollback ? { todo: 'You don\'t need to do anything now. The app rolled the deployment back automatically, and a second message says what was done.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);
   }

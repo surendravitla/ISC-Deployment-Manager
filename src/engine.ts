@@ -31,7 +31,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun } from './lifecycle';
-import { plainKeys, rollbackLines } from './words';
+import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
@@ -331,6 +331,8 @@ export interface DeploymentSummary {
   rolledBackBy: string | null;
   /** Problems that stop the plan from being approved. */
   problems: number;
+  /** What exactly failed, for a deployment that stopped or whose verification failed. */
+  why: string | null;
   /** A step running right now, in its own words. */
   doing: string | null;
   /** Another deployment changes the same objects: why this one can't be deployed yet. */
@@ -375,8 +377,18 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     ...lastDone(events), held: null,
     rulesWaiting: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ruleStateText(r, tenantWord(p.target))) : [],
     pipeline: link ? { tool: link.tool, name: link.keyName, url: link.url, approveIn: link.approveIn, goesAround: !!link.goesAround } : null,
-    doing: running?.step ?? null,
+    doing: running?.step ?? null, why: whyOf(run, label, events),
   };
+}
+
+const withWhy = (v: VerifyResult | null): unknown => (v ? { ...v, why: verifyFailure(v) } : null);
+
+function whyOf(run: Run, label: string, events: ReturnType<Run['events']>): string | null {
+  if (label === 'Post-deployment verification failed') return verifyFailure(run.load<VerifyResult>('verify.json')) || null;
+  if (label !== 'Deploy stopped part-way') return null;
+  const e = [...events].reverse().find((x) => x.event === 'deploy-failed') as { error?: string; errors?: string[] } | undefined;
+  const said = e?.error || e?.errors?.[0];
+  return said ? plainError(said).slice(0, 400) : null;
 }
 
 /** Who deployed and rolled back last, and when. */
@@ -1027,7 +1039,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     rulesNotLive: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ({ key: r.key, state: r.state, text: ruleStateText(r, p.target), checkedAt: r.checkedAt })) : [],
     ticketStatus: ts, ticketError,
     deploy: run.load('deploy.json', null as unknown),
-    verify: run.load('verify.json', null as unknown),
+    verify: withWhy(run.load<VerifyResult | null>('verify.json', null)),
     rollback: withLines(rollbackOf(run), p.adds) as unknown,
     events: run.events(),
     activityProblem: run.activityProblem(),

@@ -7,6 +7,8 @@ export interface DeploymentSummary {
   requestedBy?: string;
   /** Connector rules that aren't live yet, and who has to do what in SailPoint. */
   rulesWaiting?: string[];
+  /** What exactly failed, when it stopped or its verification failed. */
+  why?: string | null;
   id: string;
   ticket: string;
   title: string;

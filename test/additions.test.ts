@@ -438,10 +438,10 @@ test('earlier plans beyond the number kept lose their tenant exports but stay as
 test('fields are named in plain words with the name SailPoint uses next to them', async () => {
   const { fieldWords, fieldList } = await import('../src/words');
   assert.equal(fieldWords('managementWorkgroup'), 'Management group (managementWorkgroup)');
-  assert.equal(fieldWords('connectorAttributes.idleTimeout'), 'Connection settings, idle timeout (connectorAttributes.idleTimeout)');
+  assert.equal(fieldWords('connectorAttributes.idleTimeout'), 'Connection settings / idle timeout (connectorAttributes.idleTimeout)');
   assert.equal(fieldWords('description'), 'Description');
-  assert.equal(fieldWords('steps[2].displayName'), 'Steps, display name (steps[2].displayName)');
-  assert.match(fieldWords('membership.criteria.children[{"property":"attribute.department"}].stringValue'), /^Membership, criteria, children, string value \(membership/);
+  assert.equal(fieldWords('steps[2].displayName'), 'Steps / display name (steps[2].displayName)');
+  assert.match(fieldWords('membership.criteria.children[{"property":"attribute.department"}].stringValue'), /^Membership \/ criteria \/ children \/ string value \(membership/);
   assert.match(fieldList(Array.from({ length: 12 }, (_x, i) => `f${i}`)), / and 2 more$/);
 });
 
@@ -464,4 +464,14 @@ test('a rollback says in full sentences what was set back, brought back and dele
     ['1 object that this deployment had deleted was brought back.', ['WORKFLOW::B']],
     ['2 objects that this deployment had created were deleted.', ['ROLE::D', 'ROLE::E']]]);
   assert.deepEqual(rollbackLines({ restored: [] }, []), []);
+});
+
+test('a refused call and a failed verification are said in words, with what failed', async () => {
+  const { plainError, verifyFailure } = await import('../src/words');
+  assert.equal(plainError('SERVICE_DESK_INTEGRATION::Acme desk: Create SERVICE_DESK_INTEGRATION::Acme desk -> HTTP 400: {"detailMessage":"The \'clusterRef\' attribute must be specified.","stackTrace":[]}\nAlready written: TRANSFORM::A.'),
+    "Create Service desk integration Acme desk: SailPoint answered with an error (HTTP 400): The 'clusterRef' attribute must be specified.");
+  assert.equal(plainError('Something else went wrong with ROLE::A'), 'Something else went wrong with Role A');
+  const v = { passed: false, newlyFailingSources: [{ name: 'Acme AD' }], unexpectedChanges: { 'avery.acme': [] }, configCheck: { mismatched: { 'SOURCE::Acme HR': ['managementWorkgroup', 'description'] }, missing: ['ROLE::Acme Reader'] } };
+  assert.equal(verifyFailure(v), "1 object is not as planned: Source Acme HR (Management group, Description). 1 object is missing in the tenant: Role Acme Reader. 1 source can't connect: Acme AD. 1 test identity changed unexpectedly: avery.acme.");
+  assert.equal(verifyFailure({ ...v, passed: true }), '');
 });

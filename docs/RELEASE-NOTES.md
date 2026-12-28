@@ -109,8 +109,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - Rules for who gets a role are no longer called different after a deploy because SailPoint adds empty fields to them.
 - Emails, Slack and Teams messages, the statuses and the rollback part of the page are written again in full sentences. A rollback
   says separately which objects were set back, which deleted ones were brought back, and which created ones were deleted.
-- The checks after a deployment are listed one by one, each passed, failed or not checked. A failed one names the object, the field,
-  what was planned and what the tenant has, and says what to do. The status is now called "Deployed, but a check failed".
+- The post-deployment verification lists its checks one by one, each passed, failed or not checked. A failed one names the object, the field,
+  what was planned and what the tenant has, and says what to do. The status "Post-deployment verification failed" says in the list, on
+  the page and in the message what failed, and a deployment that stopped shows what SailPoint answered.
 - Approving planned deletes no longer asks to type the names. The page lists what is deleted and the button says it: "Approve and
   delete 3 objects". Such a deployment is still approved by itself, not together with others.
 - Approvals: "Select all" no longer disappears when only one deployment is not high risk. It says what it leaves out.

@@ -364,7 +364,7 @@ async function main() {
     await second.goto(`${w.url}/#/deployments`);
     await second.waitForSelector('text=Recent deployments');
     check('the list says Deploying while it runs', (await second.locator('.table .badge').allInnerTexts()).includes('Deploying'), (await second.locator('.table .badge').allInnerTexts()).join('|'));
-    await admin.waitForSelector('h2:has-text("Checks after the deployment")', { timeout: 120_000 });
+    await admin.waitForSelector('h2:has-text("Post-deployment verification")', { timeout: 120_000 });
     w.qa.delayMs = 0;
     await settle(admin);
     check('deployed and verified', await admin.locator('.pills').innerText().then((t) => t.includes('Deployed and verified')), await admin.locator('.pills').innerText());
@@ -375,8 +375,9 @@ async function main() {
     const theOne = new RegExp(`/api/deployments/${new URL(admin.url().replace('/#/', '/')).searchParams.get('id')}$`);
     const bad = (rolledBack) => async (route) => {
       const r = await route.fetch(); const d = await r.json();
-      d.status = rolledBack ? 'Rolled back' : 'Deployed, but a check failed'; d.tone = 'bad';
-      d.verify = { ...d.verify, passed: false, configCheck: { missing: [], otherChanges: ['ROLE::Acme Reader'], mismatched: { 'SOURCE::Acme HR': ['managementWorkgroup', 'connectorAttributes.idleTimeout'] },
+      d.status = rolledBack ? 'Rolled back' : 'Post-deployment verification failed'; d.tone = 'bad';
+      if (!rolledBack) d.why = '1 object is not as planned: Source Acme HR (Management group, Connection settings / idle timeout).';
+      d.verify = { ...d.verify, passed: false, why: '1 object is not as planned: Source Acme HR (Management group, Connection settings / idle timeout).', configCheck: { missing: [], otherChanges: ['ROLE::Acme Reader'], mismatched: { 'SOURCE::Acme HR': ['managementWorkgroup', 'connectorAttributes.idleTimeout'] },
         values: { 'SOURCE::Acme HR': [{ path: 'managementWorkgroup', planned: 'Acme HR admins', now: 'nothing' }, { path: 'connectorAttributes.idleTimeout', planned: '30', now: '60' }] } } };
       if (rolledBack) {
         d.rolledBackAt = new Date().toISOString(); d.rolledBackBy = 'alex.morgan';
@@ -390,8 +391,8 @@ async function main() {
     const failing = bad(false), undone = bad(true);
     await admin.route(theOne, failing); await admin.reload(); await settle(admin);
     const checks = await admin.locator('section[aria-labelledby="verified"]').innerText();
-    check('a failed check says which, the field in plain words with its own name, and both values', ['Deployed objects: failed', '1 object is not exactly as planned', 'Management group (managementWorkgroup)', 'Planned: Acme HR admins', 'In acme-qa: nothing', 'What you can do'].every((x) => checks.includes(x)), checks);
-    await look(admin, 'Deployed, a check failed', 'check-failed');
+    check('a failed check says which, the field in plain words with its own name, and both values', ['Deployed objects: failed', '1 object is not as planned: Source Acme HR', 'Management group (managementWorkgroup)', 'Planned: Acme HR admins', 'In acme-qa: nothing', 'What you can do'].every((x) => checks.includes(x)), checks);
+    await look(admin, 'Verification failed', 'check-failed');
     await admin.unroute(theOne, failing); await admin.route(theOne, undone); await admin.reload(); await settle(admin);
     const undoneText = await admin.locator('section[aria-labelledby="rolled"]').innerText();
     check('a rollback says what was set back, brought back and deleted', ['was set back to its earlier version', 'was brought back', 'was deleted'].every((x) => undoneText.includes(x)), undoneText);

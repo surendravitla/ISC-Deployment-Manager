@@ -112,7 +112,7 @@
   "Make the plan"
  ],
  "Deployment": [
-  "Checks after the deployment",
+  "Post-deployment verification",
   "Rolled back",
   "Pre-deploy checks",
   "Checks for this deployment",
