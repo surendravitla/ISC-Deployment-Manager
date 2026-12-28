@@ -319,7 +319,7 @@
           </div>
           <div class="rows">
             <div class="row">
-              <label for="p-min">Approvals needed<span class="sub">For every deployment, before the extra rules below.</span></label>
+              <label for="p-min">Approvals needed<span class="sub">For every deployment, before the extra rules below. With 0, one that deletes something still needs one.</span></label>
               <input id="p-min" type="number" min="0" max="10" [(ngModel)]="d.people.min_approvals" (ngModelChange)="touched()">
             </div>
             <div class="row">

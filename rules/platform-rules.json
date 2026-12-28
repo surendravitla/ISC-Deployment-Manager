@@ -264,7 +264,8 @@
       },
       "ROLE": {
         "count": {
-          "search": "roles"
+          "search": "roles",
+          "list": "/roles/v1"
         },
         "read": [
           "idn:role-unchecked:read",
@@ -279,7 +280,8 @@
       },
       "ACCESS_PROFILE": {
         "count": {
-          "search": "accessprofiles"
+          "search": "accessprofiles",
+          "list": "/access-profiles/v1"
         },
         "read": [
           "idn:access-profile:read",

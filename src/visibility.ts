@@ -6,7 +6,8 @@
  * Two checks, on both tenants:
  *   1. The user level and scopes in the sign-in's token, against what the plan's object types need (rules file).
  *   2. For each type, the count in the export against a second source: a search count, or the list call's count
- *      header. Search can lag behind, so a disagreement is counted again a few times before it blocks.
+ *      header. Search can lag behind, so a disagreement is counted again a few times, and then the names in
+ *      SailPoint's own list decide.
  * A check that can't be made (no claims in the token, no second count for the type) is noted, not blocked.
  */
 import { AxiosResponse } from 'axios';
@@ -138,8 +139,12 @@ export async function checkVisibility(client: IscClient, side: 'source' | 'targe
       agrees = true;
     } else if (!agrees && how.list && o.names?.[type]) {
       // More listed than exported: compare names, setting aside SailPoint's built-in objects, which are never exported.
-      const missing = await missingFromExport(client, how.list, o.names[type]);
-      if (missing && !missing.names.length) {
+      const missing = await missingFromExport(client, how.list, o.names[type], how.search ? 50 : 250);
+      if (missing && !missing.names.length && how.search) {
+        // Search still finds what was deleted a while ago: SailPoint's own list has nothing the export doesn't.
+        out.notes.push(`${words(type)} on ${tenant}: search still counts ${second.n - exported[type]} that ${second.n - exported[type] === 1 ? "isn't" : "aren't"} there any more. SailPoint's list and the export agree.`);
+        agrees = true;
+      } else if (missing && !missing.names.length) {
         out.notes.push(`${words(type)} on ${tenant}: ${missing.builtIn} built-in object${missing.builtIn === 1 ? '' : 's'} listed by SailPoint ${missing.builtIn === 1 ? 'is' : 'are'} never exported; all the others are in the export.`);
         agrees = true;
       } else if (missing) {
@@ -180,10 +185,10 @@ async function scopesOf(client: IscClient): Promise<{ source: 'personal access t
 }
 
 /** Names listed by SailPoint (built-in objects set aside) that the export doesn't have; null if the list couldn't be read. */
-async function missingFromExport(client: IscClient, path: string, exportedNames: string[]): Promise<{ names: string[]; builtIn: number } | null> {
+async function missingFromExport(client: IscClient, path: string, exportedNames: string[], limit: number): Promise<{ names: string[]; builtIn: number } | null> {
   try {
     const all = await listAll<{ name?: string; internal?: boolean }>(`List ${path}`, (limit, offset) =>
-      client.request<{ name?: string; internal?: boolean }[]>(`List ${path}`, 'GET', path, { params: { limit, offset, count: true } }));
+      client.request<{ name?: string; internal?: boolean }[]>(`List ${path}`, 'GET', path, { params: { limit, offset, count: true } }), limit);
     const have = new Set(exportedNames.map((n) => n.toLowerCase()));
     const builtIn = all.filter((x) => x.internal === true).length;
     const names = all.filter((x) => x.internal !== true && x.name && !have.has(String(x.name).toLowerCase())).map((x) => String(x.name));

@@ -481,9 +481,11 @@ export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approv
  * The approvals a plan needs: those written into it, and never fewer independent ones than Settings asks for now.
  * Raised after the plan was made, the higher number counts; lowered, the plan keeps what it was approved under.
  */
-export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements'>): ApprovalRequirement[] {
-  if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
-  return plan.approvalRequirements.map((r, i) => (i ? r : { ...r, count: Math.max(r.count, policy.min_approvals) }));
+export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements'> & { adds?: string[] }): ApprovalRequirement[] {
+  // A planned delete is approved by somebody who types the names, also when Settings ask for no approval.
+  const least = Math.max(policy.min_approvals, plan.adds?.some((k) => k.startsWith('DELETE::')) ? 1 : 0);
+  if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: least, groups: [], users: [] }];
+  return plan.approvalRequirements.map((r, i) => (i ? r : { ...r, count: Math.max(r.count, least) }));
 }
 
 /** What the approvals so far leave open, one line for each requirement. */
@@ -502,7 +504,7 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   if (policy.forbid_approver_as_deployer && (approvers.has(me) || approvals.some((a) => approvers.has(a.approver.toLowerCase()) && a.alsoKnownAs?.some((n) => n.toLowerCase() === me)))) {
     problems.push(`${actor} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
   }
-  if (plan.approvalRequirements?.length) {
+  if (plan.approvalRequirements?.length || plan.adds?.some((k) => k.startsWith('DELETE::'))) {
     for (const r of requirementStates(requirementsNow(policy, plan), approvers, approvals)) {
       if (r.met) continue;
       const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');

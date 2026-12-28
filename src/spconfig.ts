@@ -274,6 +274,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
       const meta = ((o.accessModelMetadata as any)?.attributes ?? []) as any[];
       o.accessModelMetadata = meta.length ? Object.fromEntries(meta.map((a) => [String(a?.key), (a?.values ?? []).map((v: any) => String(v?.value ?? v)).sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))) : null;
     }
+    // Whether a policy has a schedule is known by SailPoint; the schedule isn't exported.
+    if (item.self?.type === 'SOD_POLICY') delete o.scheduled;
     // SailPoint writes the query of a policy with two lists of access itself, from the lists.
     if (item.self?.type === 'SOD_POLICY' && String(o.type ?? '').toUpperCase() !== 'GENERAL') delete o.policyQuery;
     // Where a form is used is for SailPoint to say.

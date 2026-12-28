@@ -64,6 +64,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   keeps its query. A role that uses an access profile that is already in the target is written without that profile in the deployment.
 - **A rollback checks itself once more.** SailPoint can accept a write and keep the old value: the app writes it again, and says so if
   it still differs.
+- **Fixed: a tenant that couldn't be deployed to after roles were deleted there.** SailPoint's search goes on counting them for a while, and the
+  plan took that for objects it can't see. SailPoint's own list decides now.
+- **A planned delete needs one approval,** also when Settings ask for none, because the approver types the names. The plan says when a new
+  governance group gets no members and when the schedule of an SoD policy has to be set by hand.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles
   no longer fail the checks or stop a deployment, and connector files of a tenant without an upload history are known.

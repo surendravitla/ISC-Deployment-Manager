@@ -122,6 +122,8 @@ export class FakeTenant {
   answers = new Map<string, { status: number; body?: unknown; headers?: Record<string, string>; times?: number }>();
   /** Lifecycle states SailPoint adds to a new profile only after it was first read. */
   lateStates: Record<string, unknown>[] = [];
+  /** How many deleted objects the search index still counts. */
+  searchStillHas = new Map<string, number>();
   segments: { id: string; name: string }[] = [];
   /** Attributes of the access model. */
   metadata: { key: string; name: string; values: { value: string; name?: string }[] }[] = [];
@@ -375,6 +377,16 @@ export class FakeTenant {
       return e ? this.send(res, 200, { jobId: mm[1], status: 'COMPLETE' }) : this.send(res, 404, {});
     }
 
+    // Roles and access profiles, at most 50 to a page.
+    if (m === 'GET' && (path === '/roles/v1' || path === '/access-profiles/v1')) {
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      if (limit > 50) return this.send(res, 400, { error: 'limit must be 50 or less' });
+      const all = Object.values(this.objects).filter((i) => i.self!.type === (path === '/roles/v1' ? 'ROLE' : 'ACCESS_PROFILE')).map((i) => ({ ...i.object, id: i.self!.id, name: i.self!.name }));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      res.writeHead(200, { 'Content-Type': 'application/json', ...(url.searchParams.get('count') === 'true' ? { 'X-Total-Count': String(all.length) } : {}) });
+      return void res.end(JSON.stringify(all.slice(offset, offset + limit)));
+    }
+
     // Sources
     if (m === 'GET' && path === '/sources/v1') {
       const all = Object.values(this.objects).filter((i) => i.self!.type === 'SOURCE')
@@ -402,7 +414,7 @@ export class FakeTenant {
         return this.send(res, 400, { error: String(e) });
       }
       if (path.endsWith('/count')) {
-        res.writeHead(204, { 'X-Total-Count': String(hits.length) });
+        res.writeHead(204, { 'X-Total-Count': String(hits.length + (this.searchStillHas.get(String(b.indices?.[0])) ?? 0)) });
         return void res.end();
       }
       return this.send(res, 200, hits.slice(0, Number(url.searchParams.get('limit') ?? 250)));

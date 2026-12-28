@@ -853,7 +853,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   const reqs = approvalsNeeded(policy, p, !!link);
   return {
     // Names as the approvers signed in, not lower-cased.
-    needed: policy.min_approvals, have: valid.size,
+    needed: Math.max(policy.min_approvals, reqs[0]?.count ?? 0), have: valid.size,
     approvers: [...valid].map((l) => approvals.find((x) => x.approver.toLowerCase() === l)?.approver ?? l).sort(),
     rejected: approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash),
     planBlockers: problems, blockerSummary: problems.length ? blockerSummary([...p.adds, ...Object.keys(p.modifies)], problems, needsOf(run)) : null, author: p.author,

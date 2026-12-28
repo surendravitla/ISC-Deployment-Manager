@@ -341,7 +341,10 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids });
   pc.cautions.push(...order.cautions);
+  const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects) {
+    if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and gets no members: people aren't copied between tenants. Add them there, or a request it approves reaches nobody.` });
+    if (it.self?.type === 'SOD_POLICY' && (it.object as any)?.scheduled === true) pc.cautions.push({ id: `sod-schedule:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} runs on a schedule. SailPoint doesn't export the schedule: set it in ${target.tenantName} after the deploy.` });
     if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so they aren't copied: add them in ${target.tenantName} after the deploy.` });
   }
 

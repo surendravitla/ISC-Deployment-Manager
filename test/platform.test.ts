@@ -259,6 +259,15 @@ test('visibility: search that is catching up is counted again, and search behind
     v = await checkVisibility(client, 'target', ['ROLE'], { ROLE: 2 });
     assert.equal(v.problems.length, 0, 'search behind the export hides nothing from the plan');
     assert.match(v.notes.join(' '), /the export has 1 more than search count \(roles\)/);
+    // After a rollback search still counts what was deleted; SailPoint's own list decides.
+    tenant.searchLag.clear();
+    tenant.searchStillHas.set('roles', 5);
+    const names = { ROLE: ['Acme Engineering', 'Acme Finance'] };
+    v = await checkVisibility(client, 'target', ['ROLE'], { ROLE: 2 }, { names });
+    assert.deepEqual(v.problems, []);
+    assert.match(v.notes.join(' '), /search still counts 5 that aren't there any more/);
+    v = await checkVisibility(client, 'target', ['ROLE'], { ROLE: 1 }, { names: { ROLE: ['Acme Finance'] } });
+    assert.match(v.problems.join(' '), /1 role object that the export doesn't have: Acme Engineering/);
   } finally {
     delete process.env.ISCDM_VISIBILITY_RECOUNT_SECONDS;
   }

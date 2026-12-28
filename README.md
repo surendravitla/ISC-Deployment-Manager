@@ -1312,6 +1312,8 @@ other than the one who sent it. Limit who can reach the app's server and its dat
 - Segments and the attributes of the access model aren't deployed. A role or an access profile that uses one gets the target's
   own of the same name, and the plan is blocked while the target has none. The dimensions of a role aren't copied either;
   the plan says so. Certification campaigns, tags, and password sync groups are not covered.
+- The members of a governance group and the schedule of an SoD policy aren't copied. The plan says so for each new group and
+  each policy with a schedule, so somebody adds them in the target.
 - A general SoD policy whose query names objects by id can't be moved, since those ids are other ones in the target: write the
   query with names.
 - Configuration Hub never deletes, so rollback can't remove objects a deployment added. The report lists them.

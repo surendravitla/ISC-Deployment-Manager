@@ -1,6 +1,6 @@
 /**
  * Ids an object holds as plain text, with nothing beside them that says what they are: the access profiles of a
- * lifecycle state, the segments of a role, the group or workflow that approves a request, the form a request asks for.
+ * lifecycle state, the sources whose accounts it disables, the segments of a role, the group or workflow that approves a request, the form a request asks for.
  * They are other ids in every tenant, so an export gets their names beside them (`references`, as a file in Git has them),
  * and a deploy finds the target's own by name.
  */
@@ -26,10 +26,23 @@ export function plainIds(it: SpItem): PlainId[] {
     }
   }
   if (type === 'LIFECYCLE_STATE') for (const id of o.accessProfileIds ?? []) add('ACCESS_PROFILE', id);
+  if (['ROLE', 'ACCESS_PROFILE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'FORM_DEFINITION'].includes(String(type))) {
+    // The source an account rule reads, or whose accounts a lifecycle state disables.
+    const walk = (n: any): void => {
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (!n || typeof n !== 'object') return;
+      for (const [k, v] of Object.entries(n)) {
+        if (/^sourceId$/i.test(k) && !n.sourceName) add('SOURCE', v);
+        else if (/sourceIds$/i.test(k) && Array.isArray(v)) v.forEach((id) => add('SOURCE', id));
+        else walk(v);
+      }
+    };
+    walk(o);
+  }
   return out;
 }
 
-const ONE: Record<string, string> = { ACCESS_PROFILE: 'access_profile', GOVERNANCE_GROUP: 'workgroup', WORKFLOW: 'workflow', FORM_DEFINITION: 'form' };
+const ONE: Record<string, string> = { SOURCE: 'source', ACCESS_PROFILE: 'access_profile', GOVERNANCE_GROUP: 'workgroup', WORKFLOW: 'workflow', FORM_DEFINITION: 'form' };
 
 /** Writes the names of those ids beside each object that holds some. One that can't be read stays without a name. */
 export async function nameIds(client: IscClient, objects: SpItem[]): Promise<void> {

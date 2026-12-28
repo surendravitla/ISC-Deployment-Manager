@@ -340,6 +340,10 @@ test('what an object names by id alone becomes the target\'s own: access profile
     const [sap, pap] = both('ACCESS_PROFILE', 'ZZ There', { entitlements: [], source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' } }, { entitlements: [], source: { type: 'SOURCE', id: prdAd, name: 'AD' } });
     const [sflow, pflow] = both('WORKFLOW', 'ZZ Decide', { enabled: false, definition: { start: 'a', steps: {} } });
     const [sform, pform] = both('FORM_DEFINITION', 'ZZ Ask', { formElements: [] });
+    const srcId = randomUUID().replace(/-/g, '');
+    const prdSrc = randomUUID().replace(/-/g, '');
+    sbx.add(item('SOURCE', 'ZZ Payroll', {}, srcId));
+    prd.add(item('SOURCE', 'ZZ Payroll', {}, prdSrc));
     sbx.segments.push({ id: '11111111-1111-4111-8111-111111111111', name: 'Acme West' });
     prd.segments.push({ id: '22222222-2222-4222-8222-222222222222', name: 'Acme West' });
     const attribute = (value: string, text: string) => ({ attributes: [{ key: 'iscRisk', name: 'Risk', description: text, values: [{ value, name: value }] }] });
@@ -347,10 +351,11 @@ test('what an object names by id alone becomes the target\'s own: access profile
     sbx.add(item('ROLE', 'ZZ Named', {
       description: 'r', owner, enabled: true, requestable: true, accessProfiles: [{ type: 'ACCESS_PROFILE', id: sap, name: 'ZZ There' }], entitlements: [],
       segments: ['11111111-1111-4111-8111-111111111111'], additionalOwners: [owner], accessModelMetadata: attribute('high', 'sandbox text'), dimensional: true, privilegeLevel: 'HIGH',
+      membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'ACCOUNT', property: 'attribute.memberOf', sourceId: srcId }, stringValue: 'x' } },
       accessRequestConfig: { formDefinitionId: sform, approvalSchemes: [{ approverType: 'WORKFLOW', approverId: sflow }, { approverType: 'MANAGER', approverId: null }] },
     }));
     const of = (t: typeof sbx) => { const p = t.objects['IDENTITY_PROFILE::Employees'].self!; return { type: 'IDENTITY_PROFILE', id: p.id, name: p.name }; };
-    sbx.add(item('LIFECYCLE_STATE', 'ZZ Leave', { technicalName: 'zzleave', enabled: true, accessProfileIds: [sap], identityProfileRef: of(sbx) }));
+    sbx.add(item('LIFECYCLE_STATE', 'ZZ Leave', { technicalName: 'zzleave', enabled: true, accessProfileIds: [sap], accountActions: [{ action: 'DISABLE', sourceIds: [srcId] }], identityProfileRef: of(sbx) }));
     assert.equal(await planAndApprove('O7', ['ROLE::ZZ Named', 'LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0, JSON.stringify(JSON.parse(readFileSync('runs/O7/plan.json', 'utf8')).blockers));
     assert.ok(JSON.parse(readFileSync('runs/O7/plan.json', 'utf8')).cautions.some((c: any) => /dimensions/.test(c.text)));
     assert.equal(await run('apply', '--run', 'runs/O7', '--actor', 'test-deployer'), 0);
@@ -362,6 +367,8 @@ test('what an object names by id alone becomes the target\'s own: access profile
     assert.equal(role.additionalOwners[0].id, 'own1');
     assert.equal(role.accessModelMetadata.attributes[0].values[0].value, 'high');
     assert.deepEqual(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.accessProfileIds, [pap]);
+    assert.deepEqual(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.accountActions[0].sourceIds, [prdSrc]);
+    assert.equal(role.membership.criteria.key.sourceId, prdSrc);
     assert.equal(await run('verify', '--run', 'runs/O7', '--actor', 'test-deployer'), 0, readFileSync('runs/O7/verify.json', 'utf8'));
     // The same again: nothing differs, though every id does.
     writeFileSync('select.txt', 'ROLE::ZZ Named\nLIFECYCLE_STATE::ZZ Leave\n');
