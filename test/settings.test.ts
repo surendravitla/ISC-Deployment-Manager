@@ -474,8 +474,11 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.ok(!/Avery|Blake|Acme Quality|HR Payroll|New Transform|hr\.acme|ACME-EV1/.test(decodeURIComponent(issue.url)), issue.url);
   assert.match((await ask('too short')).error, /Write what happened/);
   assert.match((await ask('\u4e00'.repeat(2500))).error, /too long for GitHub/);
+  const page = async () => ((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).discussions;
+  assert.match(await page(), /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/discussions$/);
   writeFileSync(o().policyPath, JSON.stringify({ public_reports: false }));
   assert.equal((await ask('Nothing happened after I pressed it')).url, null, 'switched off');
+  assert.equal(await page(), null, 'no link either');
 
   // Newer release: read for the repository the rules file names, unless switched off or no repository is named.
   useReleaseLookup(async () => ({ tag: 'v99.0.0', url: 'https://example.invalid/releases/v99.0.0' }));

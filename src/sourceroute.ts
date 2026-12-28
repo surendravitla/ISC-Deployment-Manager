@@ -284,7 +284,10 @@ export function planSource(i: SourcePlanInput): SourcePlan {
     const upload = changed || !!a.reupload;
     p.files.push({ ...a, inTarget, upload, note: upload ? (inTarget ? 'Changed since it was last uploaded: uploaded again.' : 'New in the target: uploaded.') : before ? 'Already in the target with the same checksum: not uploaded.' : 'The source in the target already has a file of this name. It was not sent by this app, so the app can\'t tell whether it is the same one, and leaves it.' });
   }
-  for (const f of listed) if (!(i.attachments ?? []).some((a) => a.name === f) && !history.includes(f)) p.problems.push(`${key}: the source needs the connector file ${f}, which isn't in the target. Attach it when planning.`);
+  const lacking = listed.filter((f) => !(i.attachments ?? []).some((a) => a.name === f) && !history.includes(f));
+  // One line for all of them, so a source with many files doesn't bury what else needs fixing.
+  if (lacking.length === 1) p.problems.push(`${key}: the source needs the connector file ${lacking[0]}, which isn't in the target. Attach it when planning.`);
+  else if (lacking.length) p.problems.push(`${key}: the source needs ${lacking.length} connector files that aren't in the target: ${lacking.join(', ')}. Attach them when planning.`);
   return p;
 }
 

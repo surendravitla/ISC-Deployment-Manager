@@ -66,6 +66,10 @@ test("with partial updates off, a new source's secrets are entered in SailPoint,
   assert.equal(off.needed.length, 0);
   assert.ok(off.secrets.length >= 1 && off.secrets.every((s) => s.state === 'enter'));
   assert.ok(off.notes.some((n) => n.includes('enter them in SailPoint') || n.includes('enter it in SailPoint')));
+  // Several connector files that are missing make one line, a single one keeps its own.
+  const files = (names: string) => planSource({ item: { version: 1, self: { type: 'SOURCE', id: 's', name: 'acme-test-ad' }, object: sbx } as any, sandboxFull: { ...sbx, connectorAttributes: { ...(sbx as any).connectorAttributes, connector_files: names } } as any, targetFull: null, tenant: 'acme-qa', dataDir: dir, routeOn: true, viaConfigHub: false, envNames: {} }).problems.filter((x) => /connector file/.test(x));
+  assert.deepEqual(files('acme-a.jar,acme-b.jar').length, 1); assert.match(files('acme-a.jar,acme-b.jar')[0], /needs 2 connector files that aren't in the target: acme-a\.jar, acme-b\.jar\./);
+  assert.match(files('acme-a.jar')[0], /needs the connector file acme-a\.jar, which/);
   const on = planSource({ item: { version: 1, self: { type: 'SOURCE', id: 's', name: 'acme-test-ad' }, object: sbx } as any, sandboxFull: sbx, targetFull: null, tenant: 'acme-qa', dataDir: dir, routeOn: true, viaConfigHub: false, envNames: {} });
   assert.ok(on.needed.length >= 1);
 });

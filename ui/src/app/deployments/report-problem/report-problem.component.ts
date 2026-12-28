@@ -1,5 +1,6 @@
-import { Component, inject, input, output, signal } from '@angular/core';
+import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { FrameService } from '../../frame.service';
 import { IconComponent } from '../../ui/icon.component';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { saveBase64 } from '../deployments.utils';
@@ -13,9 +14,11 @@ import { saveBase64 } from '../deployments.utils';
 })
 export class ReportProblemComponent {
   private readonly api = inject(DeploymentsApiService);
+  private readonly frame = inject(FrameService);
   /** The deployment it is about, if it is about one. */
   readonly id = input<string>();
   readonly closed = output<void>();
+  readonly discussions = computed(() => this.frame.caps()?.discussions ?? null);
 
   readonly said = signal('');
   readonly draft = signal<{ title: string; body: string; url: string | null } | null>(null);

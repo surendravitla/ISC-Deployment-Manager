@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
-  EngineError, capabilities, decide, estimate, exportEvidenceNow, getDeployment, runDueWatches, startDeploy, startPlan, startNextStage,
+  EngineError, capabilities, decide, estimate, exportEvidenceNow, getDeployment, getScan, runDueWatches, startDeploy, startScan, startPlan, startNextStage,
 } from '../src/engine';
 import { riskOf, substitute, windowProblem } from '../src/governance';
 import { waitForJob } from '../src/jobs';
@@ -112,6 +112,16 @@ test('deployment path: QA first, then prod reuses the verified bundle with prod 
   // Only one live continuation per stage.
   assert.match((await getDeployment(o(), qa, deployer)).nextStage!.reason!, /Already continued in prod/);
   await assert.rejects(startNextStage(o(), qa, author), (e: any) => e.status === 409);
+});
+
+test('a path that starts with another connection: that tenant is compared, shown and deployed to', async () => {
+  policy({ stages: [{ name: 'production', target_prefix: 'ISC_PRD' }] });
+  assert.equal((await capabilities(o(), author)).tenants.target, 'acme-prod');
+  const j = await waitForJob(o().dataDir, (await startScan(o(), author)).id);
+  assert.equal(j.status, 'succeeded', j.error);
+  const scan = getScan(o());
+  assert.equal(scan!.target, 'acme-prod');
+  assert.equal((await getDeployment(o(), await create({ keys: ['SOURCE::HR'], canaries: [] }), deployer)).target, 'acme-prod');
 });
 
 test('a prod deployment stops if the QA one is rolled back meanwhile', async () => {

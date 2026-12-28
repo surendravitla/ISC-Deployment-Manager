@@ -507,9 +507,11 @@ export interface Capabilities {
   viewOnly: boolean;
   /** The desktop app or the command line: one person's copy, where the app's rules guide and the person's own SailPoint rights decide. */
   singleUser: boolean;
-  /** A newer release, when there is one and the check is on. */
+  /** The product's public discussions page, or null when links to GitHub are off. */
+  discussions: string | null;
   /** How much space is left where the records are kept, once it gets short. */
   spaceLow: string | null;
+  /** A newer release, when there is one and the check is on. */
   update: { current: string; latest: string; url: string } | null;
   /** For an admin of a server: nobody is listed, so everyone who can sign in to the tenant may open the app ('open') or also approve ('approve'). */
   openToEveryone: 'open' | 'approve' | null;
@@ -541,7 +543,8 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     roles: { authors: describeRole(p, 'authors'), approvers: describeRole(p, 'approvers'), deployers: describeRole(p, 'deployers') },
     notifications: configuredChannels(),
     ticket: { system: p.ticket.system, connected: ticketSystemReady(p), requireApproved: p.ticket.require_approved, postUpdates: p.ticket.post_updates },
-    tenants: { source: client(o, 'source')?.tenantName ?? null, target: target?.tenantName ?? null },
+    tenants: { source: client(o, 'source')?.tenantName ?? null, // The first tenant of the path is what is compared and deployed to; the connection people sign in with can be another one.
+      target: (stages(o)[0] ? stageClient(stages(o)[0])?.tenantName : undefined) ?? target?.tenantName ?? null },
     defaultCanaries: p.default_canaries,
     requireTicket: p.require_ticket,
     resumeAfterWait: p.resume_after_wait !== false,
@@ -556,6 +559,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     viewOnly: !author.allowed && !deployer.allowed && !approver.allowed && !admin.allowed,
     singleUser: process.env.ISCDM_WEB !== '1',
     spaceLow: ((free) => (free !== null && free < SPACE_LOW ? megabytes(free) : null))(freeSpace(dataDirOf(o))),
+    discussions: ((r) => (r ? `https://github.com/${r}/discussions` : null))(publicPage(o)),
     update: await updateCheck(o).catch(() => null),
     openToEveryone: admin.allowed && process.env.ISCDM_WEB === '1' && !listed(p.roles.viewers) ? (listed(p.roles.approvers) ? 'open' : 'approve') : null,
     setup: setupState(o, p),
@@ -1140,7 +1144,8 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     if (from.ref) checkRef(from.ref);
   }
   const src = from.git ? null : needClient(o, 'source');
-  const dst = needClient(o, 'target');
+  // What a deployment would go to: the first tenant of the path, whichever connection that is.
+  const dst = needStageClient(stages(o)[0]);
   // Reading the policy applies Features, so the types an admin switched on are compared too.
   const policy = policyOf(o);
   const types = undefined;
@@ -1416,6 +1421,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     let included: Dependency[] = [];
     let sourceCounts: Record<string, number> | null = null;
     let sourceNames: Record<string, string[]> | null = null;
+    // The kinds that are always read, and those of the chosen objects: a schedule or a branding is of a kind an admin switched on.
+    const withDeps = [...new Set([...DEFAULT_TYPES, ...keys.map((k) => k.split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
     if (prevBundle) {
       step(`Reusing the bundle verified in ${previous!.stage} (${previous!.runId})`);
       bundle = prevBundle;
@@ -1424,7 +1431,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       const files = await fromGit(o, gitRef);
       const wanted = keys;
       if (inc && keys.length) {
-        const target = await exportConfig(dst, DEFAULT_TYPES, `iscdm dependencies ${id}`);
+        const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`);
         const r = withDependencies(files, target, wanted, inc);
         included = r.added;
         if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
@@ -1432,10 +1439,10 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       } else bundle = select(files, withFilesOf(files, wanted));
     } else if (inc) {
       step(`Reading ${src!.tenantName} and ${dst.tenantName} to find what the chosen objects need`);
-      const sandbox = await exportConfig(src!, DEFAULT_TYPES, `iscdm bundle ${id}`);
-      sourceCounts = countByType(sandbox, DEFAULT_TYPES);
-      sourceNames = namesByType(sandbox, DEFAULT_TYPES);
-      const target = await exportConfig(dst, DEFAULT_TYPES, `iscdm dependencies ${id}`);
+      const sandbox = await exportConfig(src!, withDeps, `iscdm bundle ${id}`);
+      sourceCounts = countByType(sandbox, withDeps);
+      sourceNames = namesByType(sandbox, withDeps);
+      const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`);
       const r = withDependencies(sandbox, target, keys, inc);
       included = r.added;
       if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
@@ -1994,6 +2001,12 @@ const README_LINE = 'This file was made by "Report a problem" in ISC Deployment 
 /** GitHub refuses a longer address, and what is posted is in it. */
 const LONGEST_LINK = 7000;
 
+/** The product's own repository on GitHub, or '' when an admin switched links to it off. */
+const publicPage = (o: EngineOptions): string => {
+  const r = String((loadRules(dataDirOf(o)) as { product?: { repository?: string } }).product?.repository ?? '');
+  return policyOf(o).public_reports !== false && /^[\w.-]+\/[\w.-]+$/.test(r) ? r : '';
+};
+
 /**
  * The text of an issue on the project's GitHub page: what the person typed and the facts of the problem report that
  * help most, with names taken out of both. The app posts nothing: the person opens the link and submits it, from
@@ -2014,10 +2027,10 @@ export async function problemText(o: EngineOptions, viewer: Viewer | null, said:
   ];
   const errors = info.jobs.filter((j) => j.error).slice(0, 5).map((j) => `- ${j.kind}, ${j.status}: ${shown(String(j.error)).slice(0, 400)}`);
   const text = () => `### What happened\n\n${words}\n\n### About the app\n\n${facts.join('\n')}\n${errors.length ? `\n### Last errors\n\n${errors.join('\n')}\n` : ''}\nMade with "Report a problem". Names of people, tenants and objects, addresses and secrets the app knows were taken out.\n`;
-  const repository = String((loadRules(dataDirOf(o)) as { product?: { repository?: string } }).product?.repository ?? '');
+  const repository = publicPage(o);
   const link = () => `https://github.com/${repository}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(text())}`;
   while (link().length > LONGEST_LINK && errors.length) errors.pop();
-  const on = policyOf(o).public_reports !== false && /^[\w.-]+\/[\w.-]+$/.test(repository);
+  const on = !!repository;
   if (on && link().length > LONGEST_LINK) throw new EngineError('That is too long for GitHub. Shorten it, or save the file instead and attach it.', 400);
   return { title, body: text(), url: on ? link() : null };
 }

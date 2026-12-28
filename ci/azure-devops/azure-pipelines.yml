@@ -52,8 +52,9 @@ parameters:
 
 variables:
   - group: isc-deployment
+  # A private copy: 'https://$(APP_REPOSITORY_KEY)@github.com/acme/deployment-manager.git', with that key as a secret in the group.
   - { name: APP_REPOSITORY, value: 'https://github.com/surendravitla/ISC-Deployment-Manager.git' }
-  - { name: APP_VERSION, value: v1.2.0-rc.48 }   # pin a version
+  - { name: APP_VERSION, value: v1.2.0-rc.49 }   # pin a version
   - ${{ if eq(variables['Build.Reason'], 'Manual') }}:
       - { name: RUN_TICKET, value: '${{ parameters.ticket }}' }
   - ${{ else }}:
@@ -82,6 +83,7 @@ stages:
                     inputs: { version: 22.x }
                   - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                     displayName: Get the app
+                    env: { APP_REPOSITORY: $(APP_REPOSITORY) }
                   - script: |
                       set -eu
                       export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}" TITLE="${RUN_TITLE# }" AUTHOR="$BUILD_REQUESTEDFOREMAIL"
@@ -142,6 +144,7 @@ stages:
                           inputs: { version: 22.x }
                         - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                           displayName: Get the app
+                          env: { APP_REPOSITORY: $(APP_REPOSITORY) }
                         - script: |
                             set -eu
                             cp -r "$PIPELINE_WORKSPACE/runs-plan$STAGE_ID" runs
@@ -177,6 +180,7 @@ stages:
                           inputs: { version: 22.x }
                         - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                           displayName: Get the app
+                          env: { APP_REPOSITORY: $(APP_REPOSITORY) }
                         - script: |
                             set -eu
                             cp -r "$PIPELINE_WORKSPACE/runs-approved$STAGE_ID" runs
@@ -206,6 +210,7 @@ stages:
                     inputs: { version: 22.x }
                   - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                     displayName: Get the app
+                    env: { APP_REPOSITORY: $(APP_REPOSITORY) }
                   - script: |
                       set -eu
                       cp -r "$PIPELINE_WORKSPACE/runs-plan$STAGE_ID" runs
@@ -231,6 +236,7 @@ stages:
                           inputs: { version: 22.x }
                         - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                           displayName: Get the app
+                          env: { APP_REPOSITORY: $(APP_REPOSITORY) }
                         - script: |
                             set -eu
                             from=runs-approved; [ "${APPROVE_IN:-}" != app ] || from=runs-plan; [ ! -d "$PIPELINE_WORKSPACE/runs-exception$STAGE_ID" ] || from=runs-exception
@@ -280,6 +286,7 @@ stages:
                       inputs: { version: 22.x }
                     - script: rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build
                       displayName: Get the app
+                      env: { APP_REPOSITORY: $(APP_REPOSITORY) }
                     - script: |
                         set -eu
                         cp -r "$PIPELINE_WORKSPACE/evidence" runs

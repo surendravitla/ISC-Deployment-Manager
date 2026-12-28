@@ -9,7 +9,7 @@ test('blockers are grouped by what unlocks them and the ready objects are named'
     'ROLE::Acme Staff: Needs identity "acme.owner" (owner), who doesn\'t exist in acme-qa. Change the owner or create the identity first.',
     'Deploy check: ROLE::Acme Staff: membership.identities[0] needs identity "acme.member", which wasn\'t found in the target.',
     'ACCESS_PROFILE::Acme Users: Needs entitlement "Staff" from source "Acme HR", which this deployment creates. Entitlements only exist after the source\'s first aggregation: deploy the source first, aggregate, then deploy this.',
-    'SOURCE::Acme HR: archive: the source needs the connector file acme-driver.jar, which isn\'t in the target. Attach it when planning.',
+    'SOURCE::Acme HR: archive: the source needs 2 connector files that aren\'t in the target: acme-driver.jar, acme-tools.jar. Attach them when planning.',
     'WORKFLOW::Acme Joiner: Interactive workflow launchers is switched off. An admin can switch it on under Settings, Features.',
     'A change ticket is required (--ticket).',
   ]);

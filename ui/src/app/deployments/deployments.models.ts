@@ -440,6 +440,8 @@ export interface Capabilities {
   settingsChangedOutside?: string | null;
   /** The settings lock kept in the target tenant. */
   settingsLock?: SettingsLock;
+  /** The product's public discussions page. */
+  discussions?: string | null;
   /** Plan, impact and drift only: deploy and rollback are off. */
   readOnly?: boolean;
   canApprove?: boolean;

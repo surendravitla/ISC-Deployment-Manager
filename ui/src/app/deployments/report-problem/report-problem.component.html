@@ -20,6 +20,9 @@
       <p role="status"><strong>Saved on your computer: {{ f }}.</strong> Nothing was sent to anyone. Attach this file when you ask for help.
         It holds the app's version, which settings are on, and the last steps with their error messages. Names of people, tenants and objects, addresses and secrets are taken out. It is plain text, so you can read it first.</p>
     }
+    @if (discussions(); as url) {
+      <p class="sub">No problem, but a question, an idea, or you want to tell others you use the app? <a [href]="url" target="_blank" rel="noopener noreferrer">Open the discussions page</a>. It is public too, and the app sends nothing to it.</p>
+    }
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
   </div>
 </section>

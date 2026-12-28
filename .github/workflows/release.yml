@@ -30,6 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run release
       - uses: actions/attest-build-provenance@v2
+        if: ${{ !github.event.repository.private }}   # GitHub signs these for public repositories only
         with:
           subject-path: 'release/*.tar.gz, release/sbom.cdx.json, release/sbom-ui.cdx.json'
       - env:
@@ -107,6 +108,7 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
       - uses: actions/attest-build-provenance@v2
+        if: ${{ !github.event.repository.private }}   # GitHub signs these for public repositories only
         with:
           subject-name: ${{ steps.meta.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
@@ -163,6 +165,7 @@ jobs:
           (cd out && zip -qr -X ../ISC-Deployment-Manager-windows-signed.zip ISC-Deployment-Manager)
           ls -l ISC-Deployment-Manager-windows-signed.zip
       - uses: actions/attest-build-provenance@v2
+        if: ${{ !github.event.repository.private }}   # GitHub signs these for public repositories only
         with:
           subject-path: ISC-Deployment-Manager-windows-signed.zip
       - name: Add it to the release
@@ -223,6 +226,7 @@ jobs:
           sha256sum * > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
       - uses: actions/attest-build-provenance@v2
+        if: ${{ !github.event.repository.private }}   # GitHub signs these for public repositories only
         with:
           subject-path: SHA256SUMS.txt
       - name: Add the list to the release

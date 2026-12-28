@@ -171,7 +171,7 @@ export function select(doc: ExportDoc, keys: string[]): ExportDoc {
   const objects = doc.objects.filter((o) => wanted.has(keyOf(o)) || wholeTypes.has(keyOf(o).split('::')[0]));
   const found = new Set(objects.map(keyOf));
   const missing = [...wanted].filter((k) => !k.endsWith('::*') && !found.has(k));
-  if (missing.length) throw new IscError(`Not found in the export: ${missing.sort().join(', ')}`);
+  if (missing.length) throw new IscError(`Not found where the objects come from: ${missing.sort().join(', ')}. They may have been renamed or deleted since the comparison: compare again.`);
   return { ...doc, objects };
 }
 

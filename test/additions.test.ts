@@ -74,6 +74,15 @@ test('dependencies: follows references, required vs optional, and plans include 
   assert.deepEqual([...d.plan.adds].sort(), ['ACCESS_PROFILE::Payroll Users', 'ROLE::Payroll Role', 'SOURCE::Payroll', 'TRANSFORM::Payroll Date']);
   assert.ok(!d.plan.blockers!.some((b) => /Payroll/.test(b)), d.plan.blockers!.join('; '));
 
+  // Chosen together with an object of a kind an admin switched on, which is read on top of the usual ones.
+  policy({ extras: { features: { branding: true } } });
+  env.sbx.add(item('BRANDING_CONFIG', 'Acme', { name: 'Acme', productName: 'Acme One' }));
+  const more = await startPlan(o(), author, { ticket: 'CHG7B', title: 'Payroll', keys: ['ROLE::Payroll Role', 'BRANDING_CONFIG::Acme'], canaries: [], includeDependencies: 'required' });
+  await ok(more);
+  const both = (await getDeployment(o(), more.deploymentId, deployer)).plan.adds;
+  assert.ok(['BRANDING_CONFIG::Acme', 'ROLE::Payroll Role', 'SOURCE::Payroll'].every((k) => both.includes(k)), both.join());
+  policy();
+
   // Without them the plan is blocked by the missing access profile.
   const bare = await startPlan(o(), author, { ticket: 'CHG8', title: 'Payroll', keys: ['ROLE::Payroll Role'], canaries: [] });
   await ok(bare);
