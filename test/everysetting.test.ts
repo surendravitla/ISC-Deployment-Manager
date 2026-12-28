@@ -184,7 +184,7 @@ const DELETES: [string, any, string][] = [
   ['NOTIFICATION_TEMPLATE::old (EMAIL, en)', { key: 'old', medium: 'EMAIL', locale: 'en', name: 'Old', subject: 's', body: 'b' }, 'notification_templates'],
 ];
 for (const [key, object, feature] of DELETES) {
-  test(`delete in the target, ${key.split('::')[0].toLowerCase()}: approved by name, deleted, and back after a rollback`, async () => {
+  test(`delete in the target, ${key.split('::')[0].toLowerCase()}: approved, deleted, and back after a rollback`, async () => {
     env.prd.add(item(key.split('::')[0], key.split('::')[1], object, 'PRD-DEL'));
     writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { deletes: true, workflow_route: true, [feature]: true } } }));
     process.env.ISCDM_POLICY = 'policy.json';
@@ -194,8 +194,7 @@ for (const [key, object, feature] of DELETES) {
       writeFileSync('bundle.json', JSON.stringify(withPseudoItems(json('bundle.json'), [], [key])));
       assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/D1', '--ticket', 'D1', '--author', 'author'), 0, (json('runs/D1/plan.json').blockers ?? []).join(' | '));
       assert.equal(json('runs/D1/plan.json').risk.level, 'high');
-      assert.equal(await cli('approve', '--run', 'runs/D1', '--approver', 'approver'), 1, 'the name has to be typed');
-      assert.equal(await cli('approve', '--run', 'runs/D1', '--approver', 'approver', '--delete-names', key.split('::')[1]), 0);
+      assert.equal(await cli('approve', '--run', 'runs/D1', '--approver', 'approver'), 0);
       assert.equal(await cli('apply', '--run', 'runs/D1', '--actor', 'deployer'), 0);
       assert.ok(!(key in env.prd.objects), 'deleted');
       assert.equal(await cli('rollback', '--run', 'runs/D1', '--actor', 'deployer', '--reason', 'test'), 0);

@@ -2,7 +2,7 @@
   <div class="band-title">
     <div class="eyebrow">{{ mine().length }} waiting for you</div>
     <h1>Approvals</h1>
-    <p>Everything waiting for approval on one page. Tick what you agree with and approve it together; each deployment is still checked and recorded on its own.</p>
+    <p>Everything waiting for approval on one page. Select what you agree with and approve it together. Each deployment is still checked and recorded on its own.</p>
   </div>
   <div class="actions"><button class="btn" type="button" (click)="load()" [disabled]="loading() || !!deciding()"><app-icon name="refresh" />Refresh</button></div>
 </div></div>
@@ -20,7 +20,7 @@
         <section class="panel" aria-labelledby="yours">
           <div class="panel-head"><h2 id="yours">Waiting for you</h2>
             @if (tickable().length > 1 && easy().length) { <button class="btn" type="button" (click)="toggleAll()" [disabled]="!!deciding()">{{ allEasy() ? 'Clear them' : easy().length < tickable().length ? 'Select all except ' + leftOut() : 'Select all' }}</button> }</div>
-          @if (tickable().length > 1 && easy().length < tickable().length) { <p class="panel-note">Deployments that are {{ leftOut() }} are ticked one by one, after a look at each.</p> }
+          @if (tickable().length > 1 && easy().length < tickable().length) { <p class="panel-note">Deployments that are {{ leftOut() }} are not included. Review each of them, then select it yourself.</p> }
           @for (a of mine(); track a.id) {
             <article class="item" [class.on]="chosen().has(a.id)" [attr.aria-labelledby]="'t-' + a.id">
               @if (a.openFirst) { <span class="lock"><app-icon name="lock" /></span> }
@@ -77,7 +77,7 @@
             @if (deciding()) { <div class="busy" role="status"><span class="spin"></span>Saving your decision on {{ deciding() }}</div> }
             <button class="btn btn-primary" type="button" (click)="decide('approve')" [disabled]="!picked().length || !!deciding()"><app-icon name="check" />Approve {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
             <button class="btn btn-bad" type="button" (click)="decide('reject')" [disabled]="!picked().length || !!deciding()">Reject {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
-            <p class="quiet small">Approving deploys nothing. If a plan is made again, it needs approving again.</p>
+            <p class="quiet small">Approving does not deploy anything. If a deployment is planned again, it needs a new approval.</p>
           </section>
         }
       </aside>

@@ -216,7 +216,7 @@
                   @if (a.id) { <a class="go" routerLink="/deployment" [queryParams]="{ id: a.id }">{{ a.link }}</a> }
                   @else if (a.page) { <a class="go" [routerLink]="a.page">{{ a.link }}</a> }
                   @else if (a.go) { <button type="button" class="linklike" style="padding: 0" (click)="openDrift(a.go)">{{ a.link }}</button> }</div></li>
-            } @empty { <li><span class="mark ok"><app-icon name="check" /></span><div>Nothing needs you right now.</div></li> }
+            } @empty { <li><span class="mark ok"><app-icon name="check" /></span><div>Nothing needs your attention right now.</div></li> }
           </ul>
         </section>
       </aside>

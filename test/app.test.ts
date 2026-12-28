@@ -334,9 +334,9 @@ test('approvals on one page: what each person may decide, and never a plan that 
   assert.match((await approvalQueue(o(), author))[0].notYours!, /You wrote this change/);
   assert.match((await approvalQueue(o(), mallory))[0].notYours!, /Deployment Approvers/);
   await expectError(approvalQueue(o(), null), 401);
-  await expectError(decide(o(), id, approver, 'approve', '', {}, '2020-01-01T00:00:00Z'), 409, /planned again after you opened the page/);
+  await expectError(decide(o(), id, approver, 'approve', '', '2020-01-01T00:00:00Z'), 409, /planned again after you opened the page/);
   assert.equal((await approvalQueue(o(), approver)).length, 1);
-  await decide(o(), id, approver, 'approve', 'Agreed', {}, mine.planned);
+  await decide(o(), id, approver, 'approve', 'Agreed', mine.planned);
   assert.equal((await approvalQueue(o(), approver)).length, 0);
 });
 

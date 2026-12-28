@@ -258,13 +258,14 @@ function standInCautions(used: OwnerChoice[], tenant: string): { id: string; key
 /** A copy with each sandbox source id replaced by the id the source of that name has in the target. */
 export function withSourceIdsOf(it: SpItem, targetIds: Record<string, string>): SpItem {
   const ids = new Map<string, string>();
+  const named: { id: string; type: string; name: string }[] = [];
   const walk = (n: unknown): void => {
     if (Array.isArray(n)) { n.forEach(walk); return; }
     if (!n || typeof n !== 'object') return;
     const r = n as { type?: unknown; id?: unknown; name?: unknown };
     if (r.type === 'SOURCE' && typeof r.id === 'string' && typeof r.name === 'string') {
       const to = targetIds[r.name];
-      if (to && to !== r.id) ids.set(r.id, to);
+      if (to && to !== r.id) { ids.set(r.id, to); named.push({ id: to, type: 'SOURCE', name: r.name }); }
     }
     Object.values(n).forEach(walk);
   };
@@ -273,7 +274,8 @@ export function withSourceIdsOf(it: SpItem, targetIds: Record<string, string>): 
   if (!ids.size) return it;
   let text = JSON.stringify(it.object);
   for (const [from, to] of ids) text = text.split(from).join(to);
-  return { ...it, object: JSON.parse(text) };
+  // The names go along, so an id written as plain text reads the same as the target's.
+  return { ...it, object: JSON.parse(text), references: [...((it as GitItem).references ?? []), ...named] } as SpItem;
 }
 
 /** What SailPoint never changes on an object that is there. Its import preview doesn't say so; the write is refused. */
@@ -1737,7 +1739,10 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
-  const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }, bundle.objects), normalize(pick(after, true), after.objects));
+  // A service desk integration was written with the ids the sources have in the target.
+  const desks = { ...idByName(before, 'SOURCE'), ...idByName(after, 'SOURCE') };
+  const expected = pick(bundle, true).objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, desks) : it));
+  const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }, bundle.objects), normalize(pick(after, true), after.objects));
   // A workflow keeps the target's own secret where the sandbox has its own: another reference is what was meant.
   const secret = (v: unknown) => typeof v === 'string' && v.startsWith('$.secrets.');
   for (const [k, ch] of Object.entries(mine.changed)) {

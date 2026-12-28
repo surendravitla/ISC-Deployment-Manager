@@ -505,7 +505,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const [call, n] of Object.entries(calls)) {
     const l = limitOf(i.target.tenantName, `call:${call}`);
     if (!l || n <= l.per) continue;
-    cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and goes on by itself: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
+    cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and continues by itself: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
   }
 
   // A file or picture that isn't sent isn't a change: it stays out of the plan's list and of the order.
@@ -914,11 +914,6 @@ export function keepAttachmentsWithRun(run: Run, dataDir: string, bundle: Export
 }
 
 export { ORG_SETTINGS, secretRefs };
-
-/** The planned deletes whose names weren't typed exactly by the approver. */
-export function untypedDeletes(cov: Coverage | null | undefined, typed: Record<string, string>): string[] {
-  return (cov?.deletes ?? []).filter((d) => String(typed?.[d.key] ?? '').trim() !== d.key.split('::').slice(1).join('::')).map((d) => d.key);
-}
 
 // ------------------------------------------------------------------------------------- plan text
 

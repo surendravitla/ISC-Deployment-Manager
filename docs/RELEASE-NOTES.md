@@ -66,7 +66,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   it still differs.
 - **Fixed: a tenant that couldn't be deployed to after roles were deleted there.** SailPoint's search goes on counting them for a while, and the
   plan took that for objects it can't see. SailPoint's own list decides now.
-- **A planned delete needs one approval,** also when Settings ask for none, because the approver types the names. The plan says when a new
+- **A planned delete needs one approval,** also when Settings ask for none. The plan says when a new
   governance group gets no members and when the schedule of an SoD policy has to be set by hand.
 - **An object SailPoint leaves out of an export isn't taken for deleted.** Its export can lack a lifecycle state that is there. The app asks
   for it by its id before it says that somebody deleted it, before a deploy stops because of it, and before a state is planned as new.
@@ -105,7 +105,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - When the check after a deploy finds a field that isn't as planned, the message, the page and the report name it in plain
   words with SailPoint's own name next to it, for example "Management group (managementWorkgroup)". The page also
   shows what the plan had and what the tenant has. Values that may be secret are never shown.
+- A service desk integration is no longer called different after a deploy because its sources have other ids in the target.
 - Rules for who gets a role are no longer called different after a deploy because SailPoint adds empty fields to them.
+- Emails, Slack and Teams messages, the statuses and the rollback part of the page are written again in full sentences. A rollback
+  says separately which objects were set back, which deleted ones were brought back, and which created ones were deleted.
+- The checks after a deployment are listed one by one, each passed, failed or not checked. A failed one names the object, the field,
+  what was planned and what the tenant has, and says what to do. The status is now called "Deployed, but a check failed".
+- Approving planned deletes no longer asks to type the names. The page lists what is deleted and the button says it: "Approve and
+  delete 3 objects". Such a deployment is still approved by itself, not together with others.
 - Approvals: "Select all" no longer disappears when only one deployment is not high risk. It says what it leaves out.
 - A deployment that is approved in the pipeline says so: "Waiting for approval in Azure DevOps".
 - **The subscription SailPoint keeps for each workflow that an event starts is no longer listed as an object of its own.** It comes and goes with the

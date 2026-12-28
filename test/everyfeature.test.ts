@@ -250,8 +250,8 @@ test('details are read for the sources of a deployment only; what was imported c
 
 test('the message after a deploy counts the objects, not the ways they went', () => {
   const objects = [{ key: 'ROLE::B', action: 'created', id: '1' }, { key: 'ROLE::C', action: 'updated', id: '2' }, { key: 'ROLE::D', action: 'unchanged', id: '3' }];
-  assert.equal(whatWasDeployed({ adds: ['TRANSFORM::A', 'ROLE::B'] }, { imported: ['TRANSFORM::A'], objects, heldBack: [{ key: 'WORKFLOW::E', reason: 'off' }] } as any), '3 objects deployed: 2 new, 1 changed. 1 held back.');
-  assert.equal(whatWasDeployed({ adds: Array.from({ length: 1000 }, (_, i) => `TRANSFORM::${i}`) }, { imported: Array.from({ length: 1000 }, (_, i) => `TRANSFORM::${i}`) } as any), '1,000 objects deployed: 1,000 new, 0 changed.');
+  assert.equal(whatWasDeployed({ adds: ['TRANSFORM::A', 'ROLE::B'] }, { imported: ['TRANSFORM::A'], objects, heldBack: [{ key: 'WORKFLOW::E', reason: 'off' }] } as any), '2 objects were created and 1 was changed. 1 object was left out, because SailPoint refused it.');
+  assert.equal(whatWasDeployed({ adds: Array.from({ length: 1000 }, (_, i) => `TRANSFORM::${i}`) }, { imported: Array.from({ length: 1000 }, (_, i) => `TRANSFORM::${i}`) } as any), '1,000 objects were created.');
 });
 
 test('a person written with other capitals, counts of SailPoint and a mode it fills in are no change', () => {

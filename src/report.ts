@@ -1,5 +1,5 @@
 /** Self-contained HTML change report for the change board and auditors. */
-import { fieldList } from './words';
+import { fieldList, rollbackLines } from './words';
 import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
@@ -48,7 +48,7 @@ export function status(run: Run): [string, Tone] {
   if (rules.length && (!run.has('verify.json') || run.load<VerifyResult>('verify.json').passed)) {
     return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a connector rule is not live', 'bad'] : ['Deployed, connector rule waits for approval in SailPoint', 'warn'];
   }
-  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Verification failed', 'bad'];
+  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Deployed, but a check failed', 'bad'];
   if (run.has('deploy.json')) {
     const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;
     if (st === 'PAUSED') return ['Deploy paused part-way', 'bad'];
@@ -246,14 +246,14 @@ export function render(run: Run): string {
   }
   if (run.has('rollback.json')) {
     const r = rollbackOf(run)!;
-    o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}. Restored ${r.restored.length} object${r.restored.length === 1 ? '' : 's'}.</p>`);
-    if (r.deleted?.length) o.push('<p>No longer in the target (added by the deployment):</p><ul>', ...r.deleted.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
-    if (r.deleteFailed?.length) o.push("<p>Couldn't delete:</p><ul>", ...r.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
-    if (r.notPutBack?.length) o.push('<p>Not put back, or not fully:</p><ul>', ...r.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
-    if (r.requestsWaiting?.length) o.push('<p>Never live: SailPoint still holds the requests for these connector rules. Reject them there (Approvals, Connector Rules), or they go live once approved.</p><ul>', ...r.requestsWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}.</p>`);
+    for (const x of rollbackLines(r, p.adds)) o.push(`<p>${e(x.text)}</p><ul>`, ...x.keys.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+    if (r.deleteFailed?.length) o.push("<p>These objects could not be deleted:</p><ul>", ...r.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    if (r.notPutBack?.length) o.push('<p>These objects could not be set back completely:</p><ul>', ...r.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    if (r.requestsWaiting?.length) o.push('<p>These connector rules were never live, and SailPoint still holds their requests. Reject them there under Approvals, Connector Rules. If somebody approves them, they go live.</p><ul>', ...r.requestsWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.restoreWaiting?.length) o.push('<p>The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live.</p><ul>', ...r.restoreWaiting.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.manualCleanup.length) {
-      o.push("<p><b>Still in the target</b> (added by the deployment and not deleted by the rollback):</p><ul>",
+      o.push("<p><b>Still in the target:</b> created by the deployment and not deleted by the rollback.</p><ul>",
         ...r.manualCleanup.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     }
   }

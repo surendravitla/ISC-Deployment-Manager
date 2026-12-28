@@ -132,7 +132,7 @@
                   </div>
                   <app-pager [list]="targetOnly" [label]="'only in ' + s.target" /> }
                 </details>
-                @if (deletes().size) { <p class="warn-text"><strong>{{ deletes().size }} to delete:</strong> {{ deleteNames() }}. The plan checks that nothing in {{ s.target }} still uses each one, saves it first, and the approver types its name.</p> }
+                @if (deletes().size) { <p class="warn-text"><strong>{{ deletes().size }} to delete:</strong> {{ deleteNames() }}. The plan checks that nothing in {{ s.target }} still uses each one, saves a copy of it first, and lists it for the approver.</p> }
               }
             </div>
           } @else if (!scanning()) {
@@ -185,7 +185,7 @@
             }
             @if (features()['secret_replace'] && selectedSources().length) {
               <label class="tick"><input type="checkbox" [ngModel]="replaceSecrets()" (ngModelChange)="replaceSecrets.set($event)">
-                <span><strong>Replace secrets already set in {{ targetName() }}</strong>&ngsp;<span class="sub">Only those of the chosen sources that have a variable to read from. High risk: the old ones can't be read, so a rollback can't put them back.</span></span></label>
+                <span><strong>Replace secrets already set in {{ targetName() }}</strong>&ngsp;<span class="sub">Only those of the chosen sources that have a variable to read from. High risk: the old ones can't be read, so a rollback can't bring them back.</span></span></label>
             }
             @if (attachNote()) { <p class="quiet" role="status">{{ attachNote() }}</p> }
           </div>
@@ -259,7 +259,7 @@
               @if (estimate(); as est) { <div><dt>Making the plan</dt><dd>{{ minutes(est.planSeconds) }}</dd></div><div><dt>Deploy and verify</dt><dd>{{ minutes(est.deploySeconds) }}</dd></div> }
             </dl>
           }
-          <p class="quiet small">Making the plan writes nothing to a tenant. It compares, runs the checks and seals a rollback snapshot.</p>
+          <p class="quiet small">Making the plan writes nothing to a tenant. It compares the tenants, runs the checks and saves the earlier versions for a rollback.</p>
           @if (formError()) { <p class="error" role="alert">{{ formError() }}</p> }
           @if (planWaiting()) { <div class="callout warn" role="status"><app-icon name="clock" [size]="20" /><div><p>{{ planWaiting() }}</p></div></div> }
           <button class="btn btn-primary" type="button" (click)="plan()" [disabled]="planning() || scanning()"><app-icon name="arrow" />{{ planning() ? 'Planning...' : (replacing() ? 'Plan again' : 'Make the plan') }}</button>
@@ -277,7 +277,7 @@
           <div class="panel-head"><h2 id="before">Before you plan</h2></div>
           <ul class="lines">
             @if (caps()?.deployWindow) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>Deploy window</strong><span class="sub">{{ caps()!.deployWindow }} You can plan and approve now; deploy waits for the window.</span></div></li> }
-            @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>No deploy window in the way</strong><span class="sub">{{ targetName() }} accepts deployments now.</span></div></li> }
+            @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Deploying is allowed now</strong><span class="sub">{{ targetName() }} accepts deployments now.</span></div></li> }
             @for (x of overlaps(); track x.id) { <li><span class="mark warn"><app-icon name="pause" [size]="14" /></span><div><strong>{{ x.keys.length }} chosen {{ plural('object', x.keys.length) }} {{ x.keys.length === 1 ? 'is' : 'are' }} already in {{ x.ticket }}</strong><span class="sub">This one will be held until that one is deployed or withdrawn. If it is deployed, plan this again.</span><a routerLink="/deployment" [queryParams]="{ id: x.id }">Open {{ x.id }}</a></div></li> }
             @if (other()) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ other() }} is being worked on in {{ targetName() }}</strong><span class="sub">One deployment per tenant at a time. You can still make the plan.</span></div></li> }
             @else if (other() === null) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Nothing else is deploying to {{ targetName() }}</strong><span class="sub">One deployment per tenant at a time.</span></div></li> }

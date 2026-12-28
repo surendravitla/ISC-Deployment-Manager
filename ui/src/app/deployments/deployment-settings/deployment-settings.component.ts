@@ -91,12 +91,12 @@ export const EVENT_LABELS: { id: string; label: string }[] = [
   { id: 'approved', label: 'Approved' },
   { id: 'rejected', label: 'Rejected' },
   { id: 'deployed', label: 'Deployed' },
-  { id: 'verify_passed', label: 'Verification passed' },
-  { id: 'verify_failed', label: 'Verification failed' },
+  { id: 'verify_passed', label: 'All checks passed after a deployment' },
+  { id: 'verify_failed', label: 'A check failed after a deployment' },
   { id: 'rolled_back', label: 'Rolled back' },
   { id: 'failed', label: 'Something failed' },
-  { id: 'watch_passed', label: 'Re-check passed' },
-  { id: 'watch_failed', label: 'Re-check failed' },
+  { id: 'watch_passed', label: 'A later check passed' },
+  { id: 'watch_failed', label: 'A later check failed' },
   { id: 'drift_found', label: 'Changes made outside the app' },
   { id: 'digest', label: 'Daily summary' },
 ];
@@ -498,7 +498,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly safetyBusy = signal(false);
   readonly safetyStep = signal('');
   readonly deleteLimits = 'Only transforms, connector rules, workflows, forms, notification templates and password instructions can be deleted, '
-    + 'after the approver types the object\'s name. Sources, identity profiles, roles, access profiles and governance groups are never deleted: '
+    + 'after its own approval. Sources, identity profiles, roles, access profiles and governance groups are never deleted: '
     + 'a rollback could not bring back their accounts, access or memberships.';
 
   readonly inTable = inTable;

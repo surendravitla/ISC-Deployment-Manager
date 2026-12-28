@@ -119,8 +119,7 @@ test('a transform in use is not deleted; one not in use is deleted and comes bac
   assert.equal(await plan('CHG25', ['TRANSFORM::Email Lower'], pol, del(['TRANSFORM::Acme Unused'])), 0);
   const p = json('runs/CHG25/plan.json');
   assert.deepEqual(p.coverage.deletes.map((d: any) => d.key), ['TRANSFORM::Acme Unused']);
-  assert.equal(await approve('CHG25'), 1, 'refused without the typed name');
-  assert.equal(await cli('approve', '--run', 'runs/CHG25', '--approver', 'test-approver', '--delete-names', 'Acme Unused'), 0);
+  assert.equal(await cli('approve', '--run', 'runs/CHG25', '--approver', 'test-approver'), 0);
   assert.equal(await apply('CHG25'), 0);
   assert.ok(!('TRANSFORM::Acme Unused' in prd.objects));
   assert.equal(await cli('rollback', '--run', 'runs/CHG25', '--actor', 'test-deployer', '--reason', 'test'), 0);
@@ -261,7 +260,7 @@ test('a deployment that only deletes plans, approves and deletes', async () => {
   writeFileSync('none.json', JSON.stringify({ ...pol, min_approvals: 0 }));
   assert.notEqual(await cli('apply', '--run', 'runs/CHG27', '--actor', 'test-deployer', '--policy', 'none.json'), 0);
   assert.ok('TRANSFORM::Acme Only Delete' in prd.objects);
-  assert.equal(await cli('approve', '--run', 'runs/CHG27', '--approver', 'test-approver', '--delete-names', 'Acme Only Delete'), 0);
+  assert.equal(await cli('approve', '--run', 'runs/CHG27', '--approver', 'test-approver'), 0);
   assert.equal(await apply('CHG27'), 0);
   assert.ok(!('TRANSFORM::Acme Only Delete' in prd.objects));
   assert.equal(await cli('verify', '--run', 'runs/CHG27', '--actor', 'test-deployer'), 0);

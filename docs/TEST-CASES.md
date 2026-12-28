@@ -72,7 +72,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 40 | The author approves; an approver deploys | Both refused | engine, app | Yes |
 | 41 | Reject without and with a reason | Asks why; recorded | screens, walk | Yes |
 | 42 | Several together on the Approvals page | Each checked on its own; one planned again meanwhile is refused | app, screens, walk | Yes |
-| 43 | Type the name of what is deleted | Refused until typed exactly | engine, screens, buttons | Yes. On version 1.1 |
+| 43 | Approve planned deletes | Approved by itself, not with others; the names are listed and the button says how many are deleted | engine, screens, buttons | Yes. On version 1.1 |
 | 44 | Plan changed after approval | Needs approving again | e2e, additions | Yes |
 | 45 | More approvals by risk, type, people or stage | Each group has to approve | features | Plan only |
 

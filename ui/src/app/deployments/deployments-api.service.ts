@@ -155,9 +155,8 @@ export class DeploymentsApiService {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }
 
-  /** deleteNames: for each planned delete, the object's name as the approver typed it. */
-  decide(id: string, decision: 'approve' | 'reject', comment: string, deleteNames: Record<string, string> = {}, seen = ''): Promise<DeploymentDetail> {
-    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, deleteNames, seen });
+  decide(id: string, decision: 'approve' | 'reject', comment: string, seen = ''): Promise<DeploymentDetail> {
+    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen });
   }
 
   /** Typed secrets go with this one request only; nothing here keeps them. */

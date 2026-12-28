@@ -455,7 +455,7 @@ SailPoint platform shows each with what is used of it now.
 | Every other call | 100 per 10 seconds for each client and API version | Kept to 80 |
 
 A plan that needs more of these calls than fit says so, with the waiting it means. The deploy writes what fits, waits and
-goes on by itself. SailPoint has also paused creating and changing workflows that have an HTTP action. Existing ones keep
+continues by itself. SailPoint has also paused creating and changing workflows that have an HTTP action. Existing ones keep
 running. The plan says which workflows have one; if the tenant refuses it, that workflow is held back before anything of it
 is switched off, and the rest deploys.
 
@@ -588,7 +588,7 @@ that file. If the sign-in can't read the workflow library, the plan says so and 
 The **Approvals** page is in the header for everyone who may approve, with the number that waits for them. Tick the
 deployments, add a comment and approve or reject them together. Each one is still decided on its own on the server, with
 the same rules, and recorded with the person, the time and the comment. "Select all" leaves high-risk ones out; they are
-ticked one by one. A deployment that deletes objects has to be opened, because the approver types the name of each one.
+ticked one by one. A deployment that deletes objects has to be opened, so the list of what is deleted is read first.
 If a plan was made again after the page was opened, its approval is refused until the new plan has been read.
 
 ## The same object in two deployments

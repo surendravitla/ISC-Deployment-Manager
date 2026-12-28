@@ -230,7 +230,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly rollbackReason = signal('');
   readonly deleteAdded = signal(false);
   readonly splitKey = splitKey;
-  readonly deleteNames = signal<Record<string, string>>({});
   readonly leaveOut = signal<string[]>([]);
   readonly confirmAddress = signal(false);
   readonly signInAck = signal('');
@@ -336,10 +335,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.secretFileNote.set(`${filled} of ${wanted.length} filled in from ${f.name}.${filled < wanted.length ? ' The others are still empty: check their names in the file.' : ''}`
       + `${strangers.length ? ` Not used here: ${strangers.slice(0, 5).join(', ')}${strangers.length > 5 ? ` and ${strangers.length - 5} more` : ''}.` : ''}`
       + `${quoted.length ? ` The quotes around ${quoted.slice(0, 5).join(', ')} are taken as part of the value.` : ''}`);
-  }
-
-  setDeleteName(key: string, value: string): void {
-    this.deleteNames.update((m) => ({ ...m, [key]: value }));
   }
 
   toggleLeaveOut(key: string): void {
@@ -598,9 +593,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   });
   readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly fieldWords = fieldWords;
+  /** The button says what is deleted too, so nobody approves that unread. */
+  readonly approveLabel = computed(() => { const n = this.data()?.plan.coverage?.deletes?.length ?? 0; return n ? `Approve and delete ${n} ${plural('object', n)}` : 'Approve'; });
   planned(key: string, path: string) { return this.configCheck()?.values?.[key]?.find((x) => x.path === path); }
   readonly mismatched = computed(() => Object.entries(this.configCheck()?.mismatched ?? {}));
-  readonly onFailure = computed(() => (this.data()?.verify as { onFailure?: string } | null)?.onFailure ?? null);
   readonly requirements = computed(() => this.data()?.approval.requirements ?? []);
   readonly lastEvidence = computed(() => { const e = this.data()?.evidence ?? []; return e.length ? e[e.length - 1] : null; });
 
@@ -703,12 +699,22 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const said = new Set([...(v?.newlyFailingSources ?? []), ...(v?.waitingForSecrets ?? [])].map((x) => x.name));
     return (v?.sourcesAfter ?? []).filter((x) => x.ok === false && !said.has(x.name)).map((x) => x.name);
   });
-  partly(r: { restored: string[]; notPutBack?: { key: string }[] }): boolean {
-    return (r.notPutBack ?? []).some((f) => r.restored.includes(f.key));
-  }
+  /** How many test identities were looked at before and after. */
+  readonly testPeople = computed(() => { const p = this.data()?.plan; return Math.max((p?.requestedTestIdentities?.length ?? 0) + (p?.autoTestIdentities?.length ?? 0), this.expectedCount()); });
+  /** What the check of the deployed objects found, in words. */
+  readonly objectsFailed = computed(() => {
+    const cc = this.configCheck(), gone = cc?.missing.length ?? 0, other = this.mismatched().length;
+    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'is' : 'are'} not exactly as planned.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : ''].filter(Boolean).join(' ');
+  });
+  /** Which checks failed, in one or a few sentences. */
+  readonly whatFailed = computed(() => {
+    const src = this.verify()?.newlyFailingSources.length ?? 0, ids = this.unexpected().length;
+    return [this.objectsFailed(), src ? `${src} ${plural('source', src)} can't connect.` : '', ids ? `${ids} test ${ids === 1 ? 'identity' : 'identities'} changed unexpectedly.` : ''].filter(Boolean).join(' ') || 'See below.';
+  });
   readonly expectedCount = computed(() => Object.keys(this.verify()?.expectedChanges ?? {}).length);
+  readonly deletedHere = computed(() => (this.data()?.plan.adds ?? []).some((k) => k.startsWith('DELETE::')));
   readonly rollbackInfo = computed(() => this.data()?.rollback as {
-    restored: string[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string; fields?: string[] }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[]; deleteWaitsUntil?: string;
+    restored: string[]; lines: { what: string; text: string; keys: string[] }[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string; fields?: string[] }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[]; deleteWaitsUntil?: string;
   } | null);
   /** What could not be deleted, by reason: hundreds can wait for the same allowance. */
   readonly notDeleted = computed(() => {
@@ -774,7 +780,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.cleanupOpen.set(false);
     this.rollbackReason.set('');
     this.deleteAdded.set(false);
-    this.deleteNames.set({});
     this.leaveOut.set([]);
     this.confirmAddress.set(false);
     this.signInAck.set('');
@@ -959,7 +964,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.saving.set(true);
     this.decisionError.set(null);
     try {
-      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), decision === 'approve' ? this.deleteNames() : {}, this.data()?.plan.created));
+      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), this.data()?.plan.created));
       this.comment.set('');
       void this.frame.countApprovals();
     } catch (e) {

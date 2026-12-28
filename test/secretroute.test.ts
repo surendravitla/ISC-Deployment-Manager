@@ -191,11 +191,11 @@ test('service desk update: source ids inside its settings and an unset field wri
     name: 'Acme Desk', type: 'ServiceNowSDIM', description: desc, ownerRef: null,
     managedSources: [{ type: 'SOURCE', id: src, name: 'Acme Desk Source' }],
     provisioningConfig: { planInitializerScript: script },
-    attributes: { url: 'https://desk.acme.example', username: 'svc', password: pw, serviceRequest: { provision: { catalogItem: { [src]: 'test' } } } },
+    attributes: { url: 'https://desk.acme.example', username: 'svc', password: pw, requesterSource: src, serviceRequest: { provision: { ...(id === 'SBX-SD' ? { requestRootElement: '' } : {}), catalogItem: { [src]: 'test' } } } },
   }, id);
   sbx.add(sd('new', 'sbx-pw', 'SBX-SD', 'aaaa1111aaaa1111aaaa1111aaaa1111', { source: null }));
   prd.add(sd('old', 'prd-pw', 'PRD-SD', 'bbbb2222bbbb2222bbbb2222bbbb2222', null));
-  writeFileSync('policy.json', JSON.stringify({ extras: { features: { service_desk: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { service_desk: true } } }));
   writeFileSync('select.txt', 'SERVICE_DESK_INTEGRATION::Acme Desk\n');
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG18', '--ticket', 'CHG18', '--title', 'sd', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
@@ -207,6 +207,9 @@ test('service desk update: source ids inside its settings and an unset field wri
   assert.equal(o.attributes.password, 'prd-pw');
   assert.deepEqual(Object.keys(o.attributes.serviceRequest.provision.catalogItem), ['bbbb2222bbbb2222bbbb2222bbbb2222']);
   const sent = JSON.stringify(prd.writes.filter((w) => w.key === 'SERVICE_DESK_INTEGRATION::Acme Desk'));
+  // The check after the deploy knows the source by the target's id too.
+  await cli('verify', '--run', 'runs/CHG18', '--actor', 'test-deployer');
+  assert.deepEqual(json('runs/CHG18/verify.json').configCheck?.mismatched ?? {}, {});
   assert.ok(!sent.includes('aaaa1111') && !sent.includes('planInitializerScript') && !sent.includes('sbx-pw'), sent);
 });
 

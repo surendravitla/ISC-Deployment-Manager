@@ -34,8 +34,8 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   assert.equal(sentEmails.length, 1);
   assert.deepEqual(sentEmails[0].to.map((t: any) => t.address).sort(), ['iam-team@acme.test', 'test-approver@acme.test']);
   assert.match(sentEmails[0].subject, /^Approval needed: CHG1 in /);
-  assert.match(sentEmails[0].text, /wants to deploy CHG1 to .*\n\nWhat to do: Open it, look at what changes, then approve or reject it/);
-  assert.match(sentEmails[0].text, /Changes: +\d+ new, \d+ changed/);
+  assert.match(sentEmails[0].text, /asks for approval to deploy CHG1 to .*\n\nWhat to do: Open the deployment, review the changes, and approve or reject it/);
+  assert.match(sentEmails[0].text, /Changes: +\d+ objects? to create and \d+ to change/);
   assert.match(sentEmails[0].html, /<strong>What to do:<\/strong>/);
   assert.match(sentEmails[0].text, /https:\/\/promo\.acme\.test\/#\/deployment\?id=CHG1/);
   assert.match(svc.at('/slack')[0].body.text, /Approval needed: CHG1/);
@@ -74,7 +74,7 @@ test('ServiceNow: deploy waits for an approved change, and updates are posted as
   const notes = svc.at('/api/now/table/change_request/abc123').map((r) => r.body.work_notes);
   assert.ok(notes.some((n) => /Planned/.test(n)));
   assert.ok(notes.some((n) => /Approved by test-approver/.test(n)));
-  assert.ok(notes.some((n) => /(\d objects? deployed: \d+ new|Deployed with SP-Config import|Deployed through Configuration Hub)/.test(n)));
+  assert.ok(notes.some((n) => /(Deployed to \S+ \d+ objects? w|Deployed with SP-Config import|Deployed through Configuration Hub)/.test(n)));
   assert.match(String(svc.at('/api/now/table/change_request')[0].headers.authorization), /^Basic /);
 });
 
@@ -89,7 +89,7 @@ test('Jira: status gate and comments', async () => {
   svc.jiraStatus = 'Ready to deploy';
   assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 0);
   const comments = svc.at('/rest/api/2/issue/CHG1/comment').map((r) => r.body.body);
-  assert.ok(comments.some((c) => /deployed: /.test(c)));
+  assert.ok(comments.some((c) => /Deployed to /.test(c)));
   assert.ok(readAudit().some((e) => e.event === 'ticket-updated' && e.notice === 'deployed'));
 });
 

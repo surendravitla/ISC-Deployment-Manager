@@ -2,7 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
-import { fieldList } from './words';
+import { fieldList, rollbackLines } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan } from './policy';
 import { IscClient, IscError } from './client';
@@ -31,9 +31,12 @@ export async function announce(run: Run, policy: Policy, client: IscClient | nul
 }
 
 const objects = (n: number): string => `${n.toLocaleString('en-US')} object${n === 1 ? '' : 's'}`;
-/** "12 new, 3 changed, 1 to delete" */
-const changes = (p: Plan): string => [[pipeline.addedKeys(p).length, 'new'], [Object.keys(p.modifies).length, 'changed'], [pipeline.deletedKeys(p).length, 'to delete']]
-  .filter(([n], i) => n || i < 2).map(([n, w]) => `${n.toLocaleString('en-US')} ${w}`).join(', ');
+const list = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
+/** "12 objects to create, 3 to change and 1 to delete" */
+const changes = (p: Plan): string => {
+  const parts = ([[pipeline.addedKeys(p).length, 'create'], [Object.keys(p.modifies).length, 'change'], [pipeline.deletedKeys(p).length, 'delete']] as [number, string][]).filter(([n]) => n);
+  return list(parts.map(([n, w], i) => `${i ? n.toLocaleString('en-US') : objects(n)} to ${w}`)) || 'none';
+};
 const deployed = (run: Run): string => whatWasDeployed(run.load<Plan>('plan.json'), run.load<pipeline.DeployRecord>('deploy.json'));
 /** Names for a message: all of a few, the first ten of many. */
 const some = (keys: string[]): string => (keys.length <= 20 ? keys.join(', ') : `${keys.slice(0, 10).join(', ')} and ${(keys.length - 10).toLocaleString('en-US')} more`);
@@ -50,7 +53,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   await announce(run, policy, target, 'planned', o.author,
     `Planned: ${pipeline.planCounts(p)}. Waiting for approval.`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { facts: [['Changes', changes(p)], ['Risk', p.risk?.level ?? ''], ['Asked for by', o.author]], detailsTitle: 'Warnings' });
+    { facts: [['Changes', changes(p)], ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings' });
   return p;
 }
 
@@ -60,7 +63,7 @@ export async function recordDecision(run: Run, policy: Policy, client: IscClient
   run.save('report.html', render(run));
   await announce(run, policy, client, decision === 'approve' ? 'approved' : 'rejected', who,
     decision === 'approve' ? `Approved by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
-    { facts: [['Asked for by', plan.author], [decision === 'approve' ? 'Approved by' : 'Rejected by', who], [decision === 'approve' ? 'Comment' : 'Reason', comment]], ...(comment ? { details: [] } : {}) });
+    { facts: [['Requested by', plan.author], [decision === 'approve' ? 'Approved by' : 'Rejected by', who], [decision === 'approve' ? 'Comment' : 'Reason', comment]], ...(comment ? { details: [] } : {}) });
   return rec;
 }
 
@@ -99,10 +102,10 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     } else if ((e as Error).name === 'StillRunning') {
       // Not a failure: SailPoint is still working on it, and deploying again follows the same job.
     } else if (pipeline.isDeployPaused(e)) {
-      await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it goes on by itself.' : ''}`, [], {
-        heading: 'Deploy paused', tone: 'todo', lead: `The deploy of ${p.ticket || run.id} to ${p.target} is paused, because SailPoint limits how much can be sent at a time.`,
-        todo: e.until && policy.resume_after_wait !== false ? `Nothing, if the app keeps running: it goes on by itself at ${moment(e.until)}.` : 'Open it and press Resume, or roll back what was written.',
-        facts: [['Why', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
+      await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues by itself.' : ''}`, [], {
+        heading: 'Deploy paused', tone: 'todo', lead: `The deployment of ${p.ticket || run.id} to ${p.target} is paused before the end.`,
+        todo: e.until && policy.resume_after_wait !== false ? `You don't need to do anything while the app is running: it continues by itself at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
+        facts: [['Reason', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', (e as Error).message.split('\n')[0].slice(0, 300)], ['Started by', actor]] });
     }
@@ -111,12 +114,12 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
   }
   run.save('report.html', render(run));
   await announce(run, policy, target, 'deployed', actor, deploy.method === 'auto'
-    ? whatWasDeployed(p, deploy)
+    ? `Deployed to ${p.target}. ${whatWasDeployed(p, deploy)}`
     : deploy.method === 'spconfig'
       ? `Deployed with SP-Config import (job ${deploy.deploy.jobId}).`
-      : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`, deploy.heldBack?.length ? [`Held back, because SailPoint refused them: ${some(deploy.heldBack.map((x) => x.key))}`] : [],
+      : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`, deploy.heldBack?.length ? [`SailPoint refused these objects, so they were left out: ${some(deploy.heldBack.map((x) => x.key))}`] : [],
     // The message about the checks follows within minutes and says it is deployed: one of the two is enough for people.
-    { facts: [['What was done', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : changes(p)], ['Deployed by', actor]], machineOnly: (o.verify !== false || !!o.checksFollow) && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
+    { facts: [['Result', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : changes(p)], ['Deployed by', actor]], machineOnly: (o.verify !== false || !!o.checksFollow) && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
   if (policy.record_in_confighub && deploy.method !== 'confighub') {
     // Configuration Hub's own deploys are already there; others are recorded as an upload of what was deployed.
     o.progress?.('Recording the deploy in Configuration Hub');
@@ -152,14 +155,14 @@ export async function verifyAfterDeploy(run: Run, target: IscClient, policy: Pol
     if (!run.has('verify.json')) {
       run.audit('verify-could-not-run', actor, { error: why });
       await announce(run, policy, target, 'verify_failed', actor, `Deployed, but the checks could not run: ${why}`, [], {
-        heading: 'Deployed, not checked', tone: 'todo', lead: `${p.ticket || run.id} is now in ${p.target}, but the checks afterwards could not run.`, todo: 'Open it and press "Run the checks again".',
-        facts: [['What was done', deployed(run)], ['Why', why], ['Deployed by', actor]] });
+        heading: 'Deployed, not checked', tone: 'todo', lead: `${p.ticket || run.id} was deployed to ${p.target}, but the checks afterwards could not run.`, todo: 'Open the deployment and press "Run the checks again".',
+        facts: [['Result', deployed(run)], ['Reason', why], ['Deployed by', actor]] });
     }
     throw e;
   }
 }
 
-/** "12 objects deployed: 10 new, 2 changed." for the message people get. */
+/** "10 objects were created and 2 were changed." for the message people get. */
 export function whatWasDeployed(p: Pick<Plan, 'adds'>, d: pipeline.DeployRecord): string {
   const keys = [...new Set([...(d.imported ?? []), ...(d.objects ?? []).filter((c) => c.action !== 'unchanged').map((c) => c.key)])];
   const adds = new Set(p.adds);
@@ -167,8 +170,10 @@ export function whatWasDeployed(p: Pick<Plan, 'adds'>, d: pipeline.DeployRecord)
   const added = keys.filter((k) => adds.has(k) && !k.startsWith('DELETE::')).length;
   const changed = keys.length - deleted - added;
   const held = d.heldBack?.length ?? 0;
-  const n = (x: number) => x.toLocaleString('en-US');
-  return `${n(keys.length)} object${keys.length === 1 ? '' : 's'} deployed: ${n(added)} new, ${n(changed)} changed${deleted ? `, ${n(deleted)} deleted` : ''}.${held ? ` ${n(held)} held back.` : ''}`;
+  const parts = ([[added, 'created'], [changed, 'changed'], [deleted, 'deleted']] as [number, string][]).filter(([n]) => n);
+  // "4 objects were created and 1 was changed."
+  const said = list(parts.map(([n, w], i) => `${i ? n.toLocaleString('en-US') : objects(n)} ${n === 1 ? 'was' : 'were'} ${w}`));
+  return `${said ? `${said}.` : 'No object had to be changed.'}${held ? ` ${objects(held)} ${held === 1 ? 'was' : 'were'} left out, because SailPoint refused ${held === 1 ? 'it' : 'them'}.` : ''}`;
 }
 
 /** A reminder that a deploy is still paused part-way (sent after 15 minutes, 1 hour and 4 hours). */
@@ -191,35 +196,39 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
   const unexpected = Object.keys(v.unexpectedChanges).length;
   if (v.passed) {
     const waiting = v.waitingForSecrets ?? [];
-    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `Verification passed: ${v.configCheck ? 'every deployed object was read back as planned, ' : ''}no unexpected changes, no new source failures.`
+    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `All checks passed: ${v.configCheck ? 'every deployed object is as planned, ' : ''}nothing changed unexpectedly, and no source stopped working.`
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
       [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`)], {
-        facts: [['What was done', deployed(run)], ['Checked', [v.configCheck ? 'every object was read back and is as planned' : '', v.sourcesAfter.length ? 'no source stopped working' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
+        facts: [['Result', deployed(run)], ['Checked', [v.configCheck ? 'every deployed object is as planned' : '', v.sourcesAfter.length ? 'no source stopped working' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
         ...(rules.length || waiting.length ? { todo: 'Finish what is listed below in SailPoint.', tone: 'todo' as const, detailsTitle: 'Left to do in SailPoint' } : {}),
       });
   } else {
     await announce(run, policy, target, 'verify_failed', actor,
-      `Verification failed: ${unexpected} identities with unexpected changes, ${v.newlyFailingSources.length} sources newly failing`
-      + `${v.configCheck ? `, ${Object.keys(v.configCheck.mismatched).length + v.configCheck.missing.length} deployed objects not as planned` : ''}.`,
-      [...v.newlyFailingSources.map((s) => `Source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `Somebody changed unexpectedly: ${k}`),
-        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `Not as planned: ${k}: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `Not there: ${k}`),
-        ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The page of the deployment has the full list.'] : [])],
-      { facts: [['What was done', deployed(run)], ['Deployed by', actor]], detailsTitle: 'What the checks found',
-        ...(v.rollback ? { todo: 'Nothing right now: the app rolled it back by itself. A second message says what was undone.' } : {}) });
+      `The checks found a problem: ${list([[v.newlyFailingSources.length, 'source', 'stopped working'], [unexpected, 'test identity', 'changed unexpectedly'], [v.configCheck ? Object.keys(v.configCheck.mismatched).length + v.configCheck.missing.length : 0, 'deployed object', 'not as planned']]
+        .filter(([n]) => n).map(([n, what, how]) => `${n} ${n === 1 ? what : what === 'test identity' ? 'test identities' : `${what}s`} ${how}`)) || 'see the deployment for the details'}.`,
+      [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `This test identity changed unexpectedly: ${k}`),
+        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} is not as planned. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
+        ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
+      { facts: [['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'What the checks found',
+        ...(v.rollback ? { todo: 'You don\'t need to do anything now. The app rolled the deployment back automatically, and a second message says what was done.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);
   }
   return v;
 }
 
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord): Promise<void> {
-  await announce(run, policy, client, 'rolled_back', actor,
-    `Rolled back: ${objects(r.restored.length)} put back as before${r.deleted?.length ? `, ${r.deleted.length.toLocaleString('en-US')} added by this deployment deleted` : ''}. Reason: ${r.reason}`,
-    [...(r.manualCleanup.length ? [`Added by this deployment and still in ${client.tenantName}: ${some(r.manualCleanup)}${r.deleteWaitsUntil ? `. SailPoint takes no more deletes of this kind before ${moment(r.deleteWaitsUntil)}` : ''}`] : []),
-      ...(r.notPutBack?.length ? [`Not put back, or not fully: ${some(r.notPutBack.map((x) => x.key))}`] : []),
-      ...(r.requestsWaiting?.length ? [`Reject in SailPoint (Approvals, Connector Rules), or they go live once approved: ${some(r.requestsWaiting)}`] : []),
-      ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${some(r.restoreWaiting)}`] : [])], {
-      facts: [['What was undone', [r.restored.length ? `${objects(r.restored.length)} put back as before` : '', r.deleted?.length ? `${objects(r.deleted.length)} added by it deleted` : ''].filter(Boolean).join(', ') || 'nothing had to be changed'], ['Why', r.reason], ['Rolled back by', actor]],
-      ...(r.manualCleanup.length || r.notPutBack?.length || r.requestsWaiting?.length || r.restoreWaiting?.length ? { todo: r.deleteWaitsUntil ? 'Nothing for now: the app deletes the rest by itself, if it keeps running.' : 'Look at what is left, listed below.', tone: 'todo' as const, detailsTitle: 'What is left' } : {}) });
+  const done = rollbackLines(r, run.load<Plan>('plan.json').adds);
+  const left = [
+    ...(r.manualCleanup.length ? [`These objects were created by the deployment and are still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` SailPoint accepts no more deletes of this kind before ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
+    ...(r.notPutBack?.length ? [`These objects could not be set back completely: ${some(r.notPutBack.map((x) => x.key))}. The deployment page says why.`] : []),
+    ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there under Approvals, Connector Rules. If somebody approves them, they go live.`] : []),
+    ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until it is approved, the deployed version stays live.`] : [])];
+  const result = done.map((x) => x.text).join(' ') || `Nothing in ${client.tenantName} had to be changed.`;
+  const LABEL = { changed: 'Set back', 'brought back': 'Brought back', deleted: 'Deleted' };
+  await announce(run, policy, client, 'rolled_back', actor, `Rolled back. ${result} Reason: ${r.reason}`, left, {
+    facts: [['Result', `${result}${left.length ? '' : ` Nothing of this deployment is left in ${client.tenantName}.`}`],
+      ...done.map((x) => [LABEL[x.what], some(x.keys)] as [string, string]), ['Reason', r.reason], ['Rolled back by', actor]],
+    ...(left.length ? { todo: r.deleteWaitsUntil ? 'You don\'t need to do anything while the app is running: it deletes the remaining objects by itself.' : 'Some things are left to do. They are listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
 }
 
 export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void) {
@@ -243,12 +252,11 @@ export async function watchRun(run: Run, target: IscClient, policy: Policy, acto
   const st = await pipeline.watch(run, target, policy, actor);
   await close(run, policy, actor, `watch ${st.status}`);
   if (st.status === 'passed') {
-    await announce(run, policy, target, 'watch_passed', actor, 'Re-check after deploy passed: sources and test identities unchanged.', [], { facts: [['Checked', 'sources and test identities, unchanged since the deploy']] });
+    await announce(run, policy, target, 'watch_passed', actor, 'The later check passed: all sources work and the test identities are unchanged.', [], { facts: [['Result', 'All sources work, and the test identities are unchanged since the deployment.']] });
   } else {
-    await announce(run, policy, target, 'watch_failed', actor,
-      st.status === 'error' ? `Re-check after deploy could not run: ${st.error}` : `Re-check after deploy found problems: ${st.newlyFailingSources?.length ?? 0} sources newly failing, ${Object.keys(st.driftedIdentities ?? {}).length} test identities changed since verification.`,
-      (st.newlyFailingSources ?? []).map((s) => `Source stopped working: ${s.name}`),
-      { facts: [['What was found', st.status === 'error' ? `the check could not run: ${st.error}` : `${st.newlyFailingSources?.length ?? 0} sources stopped working, ${Object.keys(st.driftedIdentities ?? {}).length} test identities changed`]], detailsTitle: 'Sources' });
+    const src = st.newlyFailingSources?.length ?? 0, ids = Object.keys(st.driftedIdentities ?? {}).length;
+    const found = st.status === 'error' ? `The check could not run: ${st.error}` : `${list([...(src ? [`${src} source${src === 1 ? '' : 's'} stopped working`] : []), ...(ids ? [`${ids} test ${ids === 1 ? 'identity' : 'identities'} changed`] : [])])} since the deployment.`;
+    await announce(run, policy, target, 'watch_failed', actor, found, (st.newlyFailingSources ?? []).map((s) => `This source stopped working: ${s.name}`), { facts: [['Result', found]], detailsTitle: 'Sources' });
   }
   return st;
 }

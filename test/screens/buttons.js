@@ -387,16 +387,14 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     });
     await approver.goto(`${w.url}/#/approvals`); await settle(approver);
     const mine = approver.locator('.item', { hasText: 'BTN-4' });
-    check('on Approvals a delete has a button to open it, and no box to tick', await mine.locator('input[type=checkbox]').count() === 0 && (await mine.innerText()).includes('type the name'));
+    check('on Approvals a delete has a button to open it, and no box to tick', await mine.locator('input[type=checkbox]').count() === 0 && (await mine.innerText()).includes('open it to see what is deleted'));
     await approver.setViewportSize({ width: 320, height: 800 });
     check('and it fits a phone', await approver.evaluate(() => document.documentElement.scrollWidth <= 320) && (await mine.getByRole('link', { name: /Open to approve/ }).boundingBox()).height >= 44);
     await approver.setViewportSize({ width: 1360, height: 900 });
     await mine.getByRole('link', { name: /Open to approve/ }).click();
     await approver.waitForURL(/deployment\?id=/); await settle(approver);
-    await approver.click('button:has-text("Approve")');
-    await approver.waitForSelector('text=Type the name of each object');
-    check('a delete is not approved without its name', true);
-    await approve(id, async (p) => { await p.getByLabel(/Old Email Format/).fill('Old Email Format'); });
+    check('the button says that approving deletes', await approver.locator('button:has-text("Approve and delete 1 object")').count() === 1 && (await approver.locator('.names').innerText()).includes('Old Email Format'));
+    await approve(id);
     await admin.click('button:has-text("Deploy to") >> nth=0');
     await doneDeploying();
     check('the object is deleted in the target', !('TRANSFORM::Old Email Format' in qa.objects));
@@ -528,12 +526,12 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.getByLabel('Why roll back?').fill('test');
     check('nothing is offered for deleting that is not there', await admin.locator('label:has-text("Also delete the")').count() === 0);
     await admin.click('button:has-text("Roll back now")');
-    check('a rollback of a rule that never was live says so', await soon(async () => /never was live, so there was nothing to take out/.test(await text()) && !/Couldn't delete/.test(await text())), (await text()).slice(0, 900));
+    check('a rollback of a rule that never was live says so', await soon(async () => /was never live, so there was nothing to remove/.test(await text()) && !/Couldn't delete/.test(await text())), (await text()).slice(0, 900));
     await look(admin, 'Rolled back, a request still open in SailPoint', 'rule-rolled-back');
     for (const [, d] of drafts) d.status = 'APPROVAL_REJECTED';
     await idle();
     await admin.click('button:has-text("Check again")');
-    check('Check again clears it once the request is rejected', await soon(async () => /Everything put back/.test(await text())));
+    check('Check again clears it once the request is rejected', await soon(async () => /Rolled back\s*Complete/.test(await text())));
   });
   await step('paused', async () => {
     sbx.add(item('GOVERNANCE_GROUP', 'Acme One', { name: 'Acme One', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));

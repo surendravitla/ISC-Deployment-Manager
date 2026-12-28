@@ -134,7 +134,7 @@ test('drift: baseline, changes outside the app, own deploys not reported, accept
   assert.deepEqual(st.latest!.added, ['TRANSFORM::Made By Hand']);
   assert.deepEqual(Object.keys(st.latest!.changed), ['SOURCE::AD']);
   assert.deepEqual(st.latest!.adopted, ['TRANSFORM::New Transform']);
-  assert.match(buildDigest(o()).summary, /2 changes outside the app/);
+  assert.match(buildDigest(o()).summary, /2 objects were changed outside the app/);
 
   await acceptDriftNow(o(), deployer);
   await ok(await startDriftCheck(o(), deployer));
@@ -259,7 +259,7 @@ test('digest: what waits for approvers and deployers, once a day', async () => {
   const dg = (await runDueDigest(o(), morning))!;
   assert.equal(dg.waitingApproval, 1);
   assert.equal(dg.readyToDeploy, 1);
-  assert.match(dg.lines.join('\n'), /Needs approval: CHG10 "Waiting" to acme, Independent approval 0\/1/);
+  assert.match(dg.lines.join('\n'), /Needs approval: CHG10 "Waiting" to acme, Independent approval: 0 of 1/);
   assert.match(dg.lines.join('\n'), /Ready to deploy: CHG11/);
   assert.equal(await runDueDigest(o(), new Date('2026-12-15T15:00:00Z')), null, 'already sent today');
   assert.ok(await runDueDigest(o(), new Date('2026-12-16T08:00:00Z')));
@@ -454,4 +454,14 @@ test('a rule for who gets a role is the same with and without the empty parts Sa
   assert.deepEqual(compare(normalize(doc(file('Acme'))), normalize(doc(tenant))).changed, {});
   const other = Object.values(compare(normalize(doc(file('Other'))), normalize(doc(tenant))).changed).flat() as any[];
   assert.deepEqual(other.map((c) => [c.left, c.right]), [['Other', 'Acme']]);
+});
+
+test('a rollback says in full sentences what was set back, brought back and deleted', async () => {
+  const { rollbackLines } = await import('../src/words');
+  const r = rollbackLines({ restored: ['TRANSFORM::A', 'WORKFLOW::B', 'FORM_DEFINITION::C'], deleted: ['ROLE::D', 'ROLE::E'] }, ['DELETE::WORKFLOW::B', 'ROLE::D', 'ROLE::E']);
+  assert.deepEqual(r.map((x) => [x.text, x.keys]), [
+    ['2 objects that this deployment had changed were set back to their earlier version.', ['TRANSFORM::A', 'FORM_DEFINITION::C']],
+    ['1 object that this deployment had deleted was brought back.', ['WORKFLOW::B']],
+    ['2 objects that this deployment had created were deleted.', ['ROLE::D', 'ROLE::E']]]);
+  assert.deepEqual(rollbackLines({ restored: [] }, []), []);
 });

@@ -274,6 +274,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;
     // What a trigger is called follows from its id, and an empty filter is none.
     if (item.self?.type === 'TRIGGER_SUBSCRIPTION') { delete o.triggerName; if (o.filter === '') o.filter = null; }
+    // SailPoint drops the settings of a service desk integration that hold nothing.
+    if (item.self?.type === 'SERVICE_DESK_INTEGRATION' && o.attributes) o.attributes = withoutEmpty(o.attributes);
     // No description, or an empty one: the same.
     if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.

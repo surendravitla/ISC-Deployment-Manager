@@ -38,3 +38,18 @@ export function fieldWords(path: string): string {
 /** Fields that differ, as one text. */
 export const fieldList = (paths: string[], max = 10): string =>
   paths.slice(0, max).map(fieldWords).join(', ') + (paths.length > max ? ` and ${paths.length - max} more` : '');
+
+export interface RollbackLine { what: 'changed' | 'brought back' | 'deleted'; text: string; keys: string[] }
+
+/** What a rollback did, a sentence for each kind of thing: set back, brought back, deleted. `adds` is the plan's list, with its planned deletes. */
+export function rollbackLines(r: { restored: string[]; deleted?: string[] }, adds: string[]): RollbackLine[] {
+  const gone = new Set(adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
+  const back = r.restored.filter((k) => gone.has(k.toLowerCase())), changed = r.restored.filter((k) => !gone.has(k.toLowerCase())), deleted = r.deleted ?? [];
+  const those = (n: number) => `${n.toLocaleString('en-US')} object${n === 1 ? '' : 's'} that this deployment had`;
+  const was = (n: number) => (n === 1 ? 'was' : 'were');
+  return ([
+    { what: 'changed', keys: changed, text: `${those(changed.length)} changed ${was(changed.length)} set back to ${changed.length === 1 ? 'its' : 'their'} earlier version.` },
+    { what: 'brought back', keys: back, text: `${those(back.length)} deleted ${was(back.length)} brought back.` },
+    { what: 'deleted', keys: deleted, text: `${those(deleted.length)} created ${was(deleted.length)} deleted.` },
+  ] as RollbackLine[]).filter((x) => x.keys.length);
+}

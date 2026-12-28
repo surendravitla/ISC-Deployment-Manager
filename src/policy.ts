@@ -482,7 +482,7 @@ export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approv
  * Raised after the plan was made, the higher number counts; lowered, the plan keeps what it was approved under.
  */
 export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements'> & { adds?: string[] }): ApprovalRequirement[] {
-  // A planned delete is approved by somebody who types the names, also when Settings ask for no approval.
+  // A planned delete is approved by somebody, also when Settings ask for no approval.
   const least = Math.max(policy.min_approvals, plan.adds?.some((k) => k.startsWith('DELETE::')) ? 1 : 0);
   if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: least, groups: [], users: [] }];
   return plan.approvalRequirements.map((r, i) => (i ? r : { ...r, count: Math.max(r.count, least) }));

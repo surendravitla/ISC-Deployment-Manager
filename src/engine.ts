@@ -17,7 +17,7 @@ import { readText } from './text';
 import { packExisting, readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, secretsNotSet, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
+import { Attachment, DeployInputs, configureExtras, deployChecks, keepAttachmentsWithRun, saveAttachment, secretsNotSet, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
 import { type DeployFrom, type SecretEnv, type TenantValue, validateExtras, featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
@@ -31,7 +31,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun } from './lifecycle';
-import { plainKeys } from './words';
+import { plainKeys, rollbackLines } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
@@ -1028,7 +1028,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     ticketStatus: ts, ticketError,
     deploy: run.load('deploy.json', null as unknown),
     verify: run.load('verify.json', null as unknown),
-    rollback: rollbackOf(run) as unknown,
+    rollback: withLines(rollbackOf(run), p.adds) as unknown,
     events: run.events(),
     activityProblem: run.activityProblem(),
     rollbackPoint: run.has('target-before.json') && !run.has(PIPELINE_FILE) ? { takenAt: statSync(join(run.dir, 'target-before.json')).mtime.toISOString() } : null,
@@ -1111,13 +1111,13 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       held: s.held,
       tool: s.pipeline?.tool ?? null,
       notYours: state.cannotDecideReason,
-      openFirst: deletes.length ? `It deletes ${deletes.length === 1 ? 'an object, so it is approved by itself: open it and type the name of what is deleted' : 'objects, so it is approved by itself: open it and type the name of each one'}.` : null,
+      openFirst: deletes.length ? `It deletes ${deletes.length === 1 ? 'an object, so it is approved by itself: open it to see what is deleted' : 'objects, so it is approved by itself: open it to see what is deleted'}.` : null,
     });
   }
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));
 }
 
-export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', deleteNames: Record<string, string> = {}, seen = ''): Promise<DeploymentDetail> {
+export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', seen = ''): Promise<DeploymentDetail> {
   const run = mustRun(o, id);
   // What was read is what is decided: a plan made again since then has to be read again.
   const asSeen = () => {
@@ -1126,11 +1126,6 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
   if (!viewer) throw new EngineError('Sign in to approve.', 401);
   if (decision !== 'approve' && decision !== 'reject') throw new EngineError('decision must be approve or reject', 400);
   asSeen();
-  if (decision === 'approve') {
-    // Each planned delete is approved by typing the object's name.
-    const wrong = untypedDeletes(run.load<Plan>('plan.json').coverage, deleteNames);
-    if (wrong.length) throw new EngineError(`Type the name of each object that will be deleted to approve: ${wrong.join(', ')}.`, 400);
-  }
   if (decision === 'reject' && !comment.trim()) throw new EngineError('Say why you are rejecting it, so the author knows what to fix.', 400);
   const state = await approvalState(o, run, viewer);
   if (!state.canDecide) throw new EngineError(state.cannotDecideReason ?? 'Not allowed.', 409);
@@ -1828,15 +1823,15 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
     const since = at.getTime() - Date.parse(j.firstPausedAt);
     const due = REMINDERS.filter(([name, ms]) => since >= ms && !j.alerts.includes(name)).pop();
     if (!due) continue;
-    // It goes on by itself at a time already set: nobody has to do anything.
+    // It continues by itself at a time already set: nobody has to do anything.
     if (resumeTimers.has(`${run.id}:deploy`)) continue;
     // Only the latest reminder that is due: a computer that was off doesn't send three at once.
     for (const [name, ms] of REMINDERS) if (ms <= due[1] && !j.alerts.includes(name)) j.alerts.push(name);
     run.save('deploy-journal.json', j);
     const by = resumeByOf(j);
     const ago = due[0] === '15m' ? '15 minutes' : due[0] === '1h' ? 'an hour' : '4 hours';
-    await remindPaused(run, policy, null, due[0], `Deploy still paused after ${ago}, with ${writtenBefore(j).length} object${writtenBefore(j).length === 1 ? '' : 's'} written. `
-      + `Resume it (before ${moment(by)}) or roll back what was written.`);
+    await remindPaused(run, policy, null, due[0], `${run.load<Plan>('plan.json').ticket || run.id} has been paused for ${ago}, after ${writtenBefore(j).length} object${writtenBefore(j).length === 1 ? ' was' : 's were'} written. `
+      + `Open the deployment and press Resume before ${moment(by)}, or roll back what was already written.`);
     out.push({ id: run.id, after: due[0] });
   }
   return out;
@@ -2031,7 +2026,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
   if (isNew && link.approveIn === 'app' && !link.problems.length && !wrote) {
     await notify(policy, { event: 'planned', runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
       summary: `Planned in ${link.tool} and waiting for approval here: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
-      facts: [['Changes', `${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed`], ['Planned in', link.tool], ['Asked for by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
+      facts: [['Changes', `${plan.adds.length} to create or delete, ${Object.keys(plan.modifies).length} to change`], ['Planned in', link.tool], ['Requested by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
   const held = listDeployments(o).find((s) => s.id === id)?.held ?? null;
@@ -2314,12 +2309,12 @@ async function runDrift(o: EngineOptions, st: Stage, actor: string, step: (s: st
   // Alert when something changed outside the app, once per distinct set of changes.
   const sig = (x: DriftReport | null) => (x ? JSON.stringify([x.added, x.removed, Object.keys(x.changed)]) : '');
   if (n && (sig(r) !== sig(before) || before?.accepted)) {
-    const items = [...r.added.map((k) => `New: ${k}`), ...r.removed.map((k) => `Gone: ${k}`), ...Object.entries(r.changed).map(([k, f]) => `Changed: ${k} (${f.slice(0, 3).join(', ')}${f.length > 3 ? ', ...' : ''})`)];
+    const items = [...r.added.map((k) => `Created: ${k}`), ...r.removed.map((k) => `Deleted: ${k}`), ...Object.entries(r.changed).map(([k, f]) => `Changed: ${k} (${f.slice(0, 3).join(', ')}${f.length > 3 ? ', ...' : ''})`)];
     await notify(policy, {
       event: 'drift_found', runId: '', ticket: '', title: '', target: r.tenant, actor: '',
-      summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed since ${r.baselineAt.slice(0, 10)}, and not through a deployment: someone changed them there, or SailPoint did.`,
-      stage: st.name, detailsTitle: 'What changed', todo: 'Open it and look. Keep the change (accept it), or plan a deployment that puts it back.',
-      lead: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} changed since ${r.baselineAt.slice(0, 10)}, and not through a deployment.`, facts: [['Tenant', `${r.tenant} (${st.name})`], ['Who did it', 'Somebody in SailPoint, or SailPoint itself']],
+      summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed since ${r.baselineAt.slice(0, 10)} without a deployment. Somebody changed them directly in SailPoint, or SailPoint did.`,
+      stage: st.name, detailsTitle: 'What changed', todo: 'Open the app and review the changes. Accept them, or plan a deployment that sets them back.',
+      lead: `${n} object${n === 1 ? ' was' : 's were'} changed in ${r.tenant} since ${r.baselineAt.slice(0, 10)} without a deployment.`, facts: [['Tenant', `${r.tenant} (${st.name})`], ['Changed by', 'Somebody working directly in SailPoint, or SailPoint itself']],
       // An object SailPoint holds without a name is known by its id only.
       details: [...items.map((x) => x.replace(/::[0-9a-f]{32}(?= |$)/, (id) => `${id} (it has no name)`)).slice(0, 15), ...(items.length > 15 ? [`and ${items.length - 15} more`] : [])],
       home: true,
@@ -2373,6 +2368,9 @@ export interface Digest {
   drift: number;
 }
 
+/** A rollback with a sentence for each thing it did, for the page. */
+const withLines = (r: ReturnType<typeof rollbackOf>, adds: string[]) => (r ? { ...r, lines: rollbackLines(r, adds) } : null);
+
 /** What is waiting for approvers and deployers. */
 export function buildDigest(o: EngineOptions, at = new Date()): Digest {
   const policy = policyOf(o);
@@ -2396,7 +2394,7 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
       const unmet = reqs.filter((r) => !r.met);
       if (unmet.length) {
         waitingApproval++;
-        lines.push(`Needs approval: ${p.ticket || s.id} "${p.title}" to ${target}, ${unmet.map((r) => `${r.name} ${r.have.length}/${r.count}`).join(', ')}, waiting ${age(p.created)}${p.risk ? `, risk ${p.risk.level}` : ''}`);
+        lines.push(`Needs approval: ${p.ticket || s.id} "${p.title}" to ${target}, ${unmet.map((r) => `${r.name}: ${r.have.length} of ${r.count}`).join(', ')}, waiting ${age(p.created)}${p.risk ? `, risk ${p.risk.level}` : ''}`);
       } else {
         readyToDeploy++;
         const win = windowProblem(policy, p.stage ?? 'target', at);
@@ -2417,10 +2415,10 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
     }
   }
   const parts = [
-    waitingApproval && `${waitingApproval} waiting for approval`, readyToDeploy && `${readyToDeploy} ready to deploy`,
-    needsAttention && `${needsAttention} need attention`, drift && `${drift} change${drift === 1 ? '' : 's'} outside the app`,
+    waitingApproval && `${waitingApproval} deployment${waitingApproval === 1 ? ' waits' : 's wait'} for approval.`, readyToDeploy && `${readyToDeploy} ${readyToDeploy === 1 ? 'is' : 'are'} ready to deploy.`,
+    needsAttention && `${needsAttention} need${needsAttention === 1 ? 's' : ''} attention.`, drift && `${drift} object${drift === 1 ? ' was' : 's were'} changed outside the app.`,
   ].filter(Boolean);
-  return { summary: parts.length ? parts.join(', ') + '.' : 'Nothing is waiting.', lines, waitingApproval, readyToDeploy, needsAttention, drift };
+  return { summary: parts.length ? parts.join(' ') : 'Nothing is waiting.', lines, waitingApproval, readyToDeploy, needsAttention, drift };
 }
 
 /** Sends the digest when it is due (once per day at the set time). */
@@ -2441,7 +2439,7 @@ export async function runDueDigest(o: EngineOptions, at = new Date()): Promise<D
   if (!dg.lines.length && !d.send_when_empty) return dg;
   await notify(policy, {
     event: 'digest', runId: '', ticket: '', title: '', target: '', actor: '',
-    summary: dg.summary, details: dg.lines.slice(0, 30), detailsTitle: 'Details', todo: 'Look at what waits for you.', facts: [], home: true,
+    summary: dg.summary, details: dg.lines.slice(0, 30), detailsTitle: 'Details', todo: 'Open the app to see what waits for you.', facts: [], home: true,
   }, client(o, 'target')).catch(() => []);
   return dg;
 }
@@ -3209,14 +3207,14 @@ export async function requestCredential(o: EngineOptions, viewer: Viewer | null,
 function tell(p: Policy, r: CredentialRequest, actor: string, event: 'planned' | 'approved' | 'rejected' | 'deployed' | 'failed', heading: string, summary: string): void {
   const n = `${r.places.length} place${r.places.length === 1 ? '' : 's'}`;
   const [lead, todo] = {
-    planned: [`${actor} wants to replace a credential in ${r.tenant}.`, 'Open it, look at the places it would change, then approve or reject it. The new value is typed after the approval.'],
-    approved: [`${actor} approved replacing a credential in ${r.tenant}.`, 'If you asked for it: open it and type the new value.'],
-    rejected: [`${actor} rejected replacing a credential in ${r.tenant}. Nothing was changed.`, 'Read the reason. Nothing else to do.'],
-    deployed: [`The credential was replaced in ${r.tenant}.`, 'Nothing. This is for your information.'],
-    failed: [`The credential was not replaced everywhere in ${r.tenant}.`, 'Open it to see which places are left and why.'],
+    planned: [`${actor} asks for approval to replace a credential in ${r.tenant}.`, 'Open the request, review the places it would change, and approve or reject it. The new value is typed only after the approval.'],
+    approved: [`${actor} approved the request to replace a credential in ${r.tenant}.`, 'If this is your request, open it and type the new value.'],
+    rejected: [`${actor} rejected the request to replace a credential in ${r.tenant}. Nothing was changed.`, 'If this is your request, read the reason.'],
+    deployed: [`The credential was replaced in ${r.tenant}.`, 'You don\'t need to do anything. This message is for your information only.'],
+    failed: [`The credential was not replaced everywhere in ${r.tenant}.`, 'Open the request to see which places are left and why.'],
   }[event];
   void notify(p, { event, runId: '', ticket: r.ticket, title: r.title, target: r.tenant, stage: r.stage, actor, heading, summary, lead, todo,
-    facts: [['Places', n], ['Asked for by', r.author], [event === 'rejected' ? 'Reason' : 'Result', event === 'planned' ? '' : summary]], home: true }, null).catch(() => undefined);
+    facts: [['Places', n], ['Requested by', r.author], [event === 'rejected' ? 'Reason' : 'Result', event === 'planned' ? '' : summary]], home: true }, null).catch(() => undefined);
 }
 
 async function changeCredential(o: EngineOptions, id: string, change: (r: CredentialRequest) => void | Promise<void>): Promise<CredentialRequest> {

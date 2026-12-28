@@ -157,7 +157,7 @@ test('a step that keeps running into the limit is started again by itself 3 time
   assert.ok(!run.has('plan.json'));
 });
 
-test('a rollback that may not delete more for now goes on by itself and deletes the rest', async () => {
+test('a rollback that may not delete more for now continues by itself and deletes the rest', async () => {
   policy({ deploy_via: 'auto' });
   for (const n of ['Acme One', 'Acme Two', 'Acme Three']) env.sbx.add(item('ROLE', n, { description: 'x', owner: { type: 'IDENTITY', name: 'Acme User 1', id: 'SBX-U1' } }));
   const keys = ['ROLE::Acme One', 'ROLE::Acme Two', 'ROLE::Acme Three'];

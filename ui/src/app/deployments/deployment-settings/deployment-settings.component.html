@@ -833,7 +833,7 @@
           @if (platformNote(); as n) { <p [class.error]="!n.ok" [class.quiet]="n.ok" role="status">{{ n.text }}</p> }
           @for (p of platform()?.published ?? []; track p.tenant) {
             <h3>SailPoint's limits on {{ p.tenant }}</h3>
-            <p class="quiet">The app counts its own calls and waits before a limit is reached; the work then goes on by itself. Every other call: 100 in 10 seconds for each client.</p>
+            <p class="quiet">The app counts its own calls and waits before a limit is reached; the work then continues by itself. Every other call: 100 in 10 seconds for each client.</p>
             <div class="table-wrap"><table class="table w600">
               <thead><tr><th scope="col">Call</th><th scope="col">Limit</th><th scope="col">Used now</th></tr></thead>
               <tbody>@for (c of p.calls; track c.call) {

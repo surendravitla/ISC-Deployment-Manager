@@ -11,7 +11,7 @@
  *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
  *             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
- *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"] [--left FILE]
+ *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--left FILE]
  *   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
  *   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
  *   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
@@ -28,7 +28,7 @@
  * Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
  * Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.
  */
-import { configureExtras, keepAttachmentsWithRun, neverDeployFilter, untypedDeletes, withFilesOf, withRepoFiles } from './coverage';
+import { configureExtras, keepAttachmentsWithRun, neverDeployFilter, withFilesOf, withRepoFiles } from './coverage';
 import { readText } from './text';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -75,7 +75,7 @@ Deployment lifecycle (one folder per change under runs/):
             [--replace-secrets]                                         a bundle from those files, for plan
   build     --folder config --tenant "Production" --out built           the files as that tenant would get them, no tenant contacted
   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
-  approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--delete-names "Name,Name"] [--left FILE]
+  approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--left FILE]
   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
@@ -428,16 +428,6 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         return problems.length ? 1 : 0;
       }
       case 'approve': {
-        if (!a.reject) {
-          // Planned deletes: --delete-names "Name One,Name Two", each name typed exactly.
-          const r0 = new Run(need(a, 'run'));
-          // A name may hold a comma itself (every notification template does), so each planned name is looked for whole.
-          const given = `,${str(a, 'delete-names').split(',').map((n) => n.trim()).join(',')},`;
-          const typed = Object.fromEntries((r0.load<Plan>('plan.json').coverage?.deletes ?? []).map((d) => [d.key, d.key.split('::').slice(1).join('::')])
-            .filter(([, n]) => given.includes(`,${n.split(',').map((x) => x.trim()).join(',')},`)));
-          const wrong = untypedDeletes(r0.load<Plan>('plan.json').coverage, typed);
-          if (wrong.length) throw new IscError(`Type the name of each object that will be deleted, with --delete-names: ${wrong.join(', ')}.`);
-        }
         const rec = await recordDecision(new Run(need(a, 'run')), policy, null, actor(a, 'approver'), a.reject ? 'reject' : 'approve', str(a, 'comment'));
         log(`${rec.decision}d by ${rec.approver} for bundle ${rec.bundleHash.slice(0, 12)}`);
         const left = (() => { const r = new Run(need(a, 'run')); const p = r.load<Plan>('plan.json'); return openApprovals(policy, p, r.load<Approval[]>('approvals.json', []), p.bundleHash); })();

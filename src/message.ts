@@ -27,20 +27,20 @@ const LABELS: Record<NotifyEvent, [string, Tone]> = {
   rolled_back: ['Rolled back', 'plain'], failed: ['Deploy failed', 'bad'], watch_passed: ['Still fine', 'good'], watch_failed: ['Problem found', 'bad'],
   drift_found: ['Changed outside the app', 'todo'], digest: ['Summary', 'plain'],
 };
-const NO_ACTION = 'Nothing. This is for your information.';
+const NO_ACTION = 'You don\'t need to do anything. This message is for your information only.';
 
 /** The sentence and the next step of each event about a deployment; `x` is its ticket, `at` the tenant with its stage. */
 const WORDS: Partial<Record<NotifyEvent, (c: NoticeContext, x: string, at: string) => [string, string]>> = {
-  planned: (c, x, at) => [`${c.actor || 'Somebody'} wants to deploy ${x} to ${at}.`, 'Open it, look at what changes, then approve or reject it. Nothing is deployed before that.'],
-  approved: (c, x, at) => [`${c.actor || 'An approver'} approved ${x} for ${at}.`, 'If you deploy it: open it and press Deploy. Otherwise nothing.'],
-  rejected: (c, x, at) => [`${c.actor || 'An approver'} rejected ${x}. Nothing was changed in ${at}.`, 'If you asked for it: read the reason, change the deployment and plan it again.'],
-  deployed: (_c, x, at) => [`${x} is now in ${at}.`, 'Nothing. The app checks it now and tells you if something is wrong.'],
-  verify_passed: (c, x, at) => [`${x} is now in ${at}, and the checks found no problem.`, c.todo ?? NO_ACTION],
-  verify_failed: (_c, x, at) => [`${x} is in ${at}, but the checks afterwards found a problem.`, 'Open it to see what is wrong, then fix it or roll it back.'],
-  rolled_back: (c, x, at) => [`${x} was undone in ${at}.`, c.todo ?? NO_ACTION],
-  failed: (_c, x, at) => [`${x} could not be deployed to ${at}.`, 'Open it to see why. It says what was written, if anything, and how to go on.'],
-  watch_passed: (_c, x, at) => [`${x} was checked again in ${at}. Everything still works.`, NO_ACTION],
-  watch_failed: (_c, x, at) => [`${x} worked in ${at} after the deploy, but a later check found a problem.`, 'Open it to see what is wrong.'],
+  planned: (c, x, at) => [`${c.actor || 'Somebody'} asks for approval to deploy ${x} to ${at}.`, 'Open the deployment, review the changes, and approve or reject it. Nothing is deployed until it is approved.'],
+  approved: (c, x, at) => [`${c.actor || 'An approver'} approved ${x} for ${at}.`, 'If you are the person who deploys it, open the deployment and press Deploy. Everybody else doesn\'t need to do anything.'],
+  rejected: (c, x, at) => [`${c.actor || 'An approver'} rejected ${x}. Nothing was changed in ${at}.`, 'If this is your deployment, read the reason, correct the deployment and plan it again.'],
+  deployed: (_c, x, at) => [`${x} was deployed to ${at}.`, 'You don\'t need to do anything. The app is checking the result and will tell you if it finds a problem.'],
+  verify_passed: (c, x, at) => [`${x} was deployed to ${at}, and all checks passed.`, c.todo ?? NO_ACTION],
+  verify_failed: (_c, x, at) => [`${x} was deployed to ${at}, but the checks afterwards found a problem.`, 'Open the deployment to see the details. Then correct the problem, or roll the deployment back.'],
+  rolled_back: (c, x, at) => [`${x} was rolled back in ${at}.`, c.todo ?? NO_ACTION],
+  failed: (_c, x, at) => [`${x} could not be deployed to ${at}.`, 'Open the deployment to see the reason, what was already written to the tenant, and how to continue.'],
+  watch_passed: (_c, x, at) => [`${x} was checked again in ${at}, and everything still works.`, NO_ACTION],
+  watch_failed: (_c, x, at) => [`A later check of ${x} in ${at} found a problem.`, 'Open the deployment to see the details.'],
 };
 
 export function messageOf(c: NoticeContext): Message {
@@ -52,7 +52,7 @@ export function messageOf(c: NoticeContext): Message {
   const facts: [string, string][] = ([
     ['Deployment', x && c.title && c.title !== x ? `${x}: ${c.title}` : c.title || x], ['Tenant', c.target ? at : ''],
     ...(c.facts ?? []),
-  ] as [string, string][]).filter(([, v]) => v).map(([k, v]) => [k, k === 'Checked' || k === 'Risk' ? say(v).replace(/^[a-z]/, (x) => x.toUpperCase()) : say(v)]);
+  ] as [string, string][]).filter(([, v]) => v).map(([k, v]) => [k, ['Checked', 'Risk'].includes(k) ? say(v).replace(/^[a-z]/, (x) => x.toUpperCase()) : say(v)]);
   // Facts written for this event say it better than the one-line summary; without them the summary is shown.
   if (!c.facts?.length && !c.lead && c.summary) facts.push(['Result', say(c.summary)]);
   return {

@@ -60,8 +60,6 @@ test('a planned delete is approved only by typing the name of the object', async
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   writeFileSync('bundle.json', JSON.stringify(withPseudoItems(JSON.parse(readFileSync('bundle.json', 'utf8')), [], ['TRANSFORM::Acme Unused'])));
   assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG2', '--ticket', 'CHG2', '--title', 'del', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
-  await rejectsWith(decide(o, 'CHG2', v('test-approver'), 'approve', 'ok'), 400, /Type the name/);
-  await rejectsWith(decide(o, 'CHG2', v('test-approver'), 'approve', 'ok', { 'TRANSFORM::Acme Unused': 'Acme' }), 400, /Type the name/);
-  const d = await decide(o, 'CHG2', v('test-approver'), 'approve', 'ok', { 'TRANSFORM::Acme Unused': 'Acme Unused' });
+  const d = await decide(o, 'CHG2', v('test-approver'), 'approve', 'ok');
   assert.equal(d.approval.have, 1);
 });

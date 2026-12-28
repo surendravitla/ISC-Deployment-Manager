@@ -94,7 +94,7 @@ export class ApprovalsComponent implements OnInit {
     for (const a of list) {
       this.deciding.set(a.ticket || a.id);
       try {
-        await this.api.decide(a.id, decision, this.comment().trim(), {}, a.planned);
+        await this.api.decide(a.id, decision, this.comment().trim(), a.planned);
         names.push(a.ticket || a.id);
       } catch (e) {
         refused[a.id] = e instanceof Error ? e.message : 'That did not work. Try again.';

@@ -80,7 +80,7 @@ test('approved in the app: not by who wrote it, not deployed before it or by the
   assert.equal((await step('approve', { APPROVER: 'mallory' })).code, 0);
   assert.ok(!existsSync('runs/GL-1/approvals.json'), 'the pipeline records no approval of its own');
 
-  // The pipeline waits while somebody reads it, and goes on by itself.
+  // The pipeline waits while somebody reads it, and continues by itself.
   assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 1);
   const waiting = step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '1' });
   await new Promise((r) => setTimeout(r, 1500));

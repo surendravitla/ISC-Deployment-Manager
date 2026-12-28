@@ -46,7 +46,7 @@
             </table>
           </div>
           <app-pager [list]="list" label="files" />
-        } @else { @if (busy()) { <p class="panel-note busy" role="status"><span class="spin"></span> <span>{{ step() || 'Starting' }}... You can look at other pages meanwhile: this goes on, and the files are here when you come back.</span></p> }
+        } @else { @if (busy()) { <p class="panel-note busy" role="status"><span class="spin"></span> <span>{{ step() || 'Starting' }}... You can look at other pages meanwhile. The work continues, and the files are here when you come back.</span></p> }
           @else { <p class="panel-note">Prepare the files to see what will be written.</p> } }
       </section>
       @if (preview() && file(); as f) {
