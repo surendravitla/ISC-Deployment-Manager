@@ -481,13 +481,20 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   if (deletes.length) {
     const launchers = await listNamed<any>(i.target, 'List launchers', 'launchers').catch(() => [] as any[]);
     const goingToo = new Set(deletes.map((d) => d.toLowerCase()));
+    // Deletes come last, so what counts is the target as this deployment leaves it: a role that no longer has the access
+    // profile doesn't hold its delete back, and a new access profile on a source that goes does.
+    const written = items.filter((o) => !PSEUDO_TYPES.has(String(o.self?.type))), byKey = new Map(written.map((o) => [keyOf(o).toLowerCase(), o]));
+    const afterwards = [...i.targetExport.objects.filter((o) => !byKey.has(keyOf(o).toLowerCase())), ...written];
     for (const d of deletes) {
       const type = d.split('::')[0], feature = deleteFeature(type);
       if (!feature) { blockers.push(`DELETE::${d}: ${notDeletedReason(type)}`); continue; }
       if (!useFeature(feature, `DELETE::${d}`)) continue;
       const cur = current.get(d.toLowerCase());
       if (!cur) { blockers.push(`DELETE::${d}: it isn't in ${i.target.tenantName}.`); continue; }
-      const u = inUse(d, cur, i.targetExport.objects, launchers, goingToo);
+      if (byKey.has(d.toLowerCase())) { blockers.push(`DELETE::${d}: this deployment writes it and deletes it. Take one of the two out.`); continue; }
+      // Workflows and forms name what they use by an id, which only the target's own copies hold.
+      const u = inUse(d, cur, RETIRABLE.has(type) ? afterwards : [...i.targetExport.objects, ...written], launchers, goingToo);
+      u.usedBy = [...new Set(u.usedBy)];
       const lost = RETIRABLE.has(type) ? await whatIsLost(i.target, d, cur) : null;
       if (lost?.blocker) blockers.push(`DELETE::${lost.blocker}`);
       cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: lost?.effect || u.effect });

@@ -57,7 +57,7 @@ variables:
   - group: isc-deployment
   # A private copy: 'https://$(APP_REPOSITORY_KEY)@github.com/acme/deployment-manager.git', with that key as a secret in the group.
   - { name: APP_REPOSITORY, value: 'https://github.com/surendravitla/ISC-Deployment-Manager.git' }
-  - { name: APP_VERSION, value: v1.2.0-rc.64 }   # pin a version
+  - { name: APP_VERSION, value: v1.2.0-rc.65 }   # pin a version
   - { name: APPROVE_IN, value: pipeline }         # or app: people approve in the app, and only there
   - { name: DEPLOY, value: auto }                 # with app: manual to have somebody start each deploy here
   - ${{ if eq(variables['Build.Reason'], 'Manual') }}:

@@ -147,7 +147,10 @@ export async function whatIsLost(client: IscClient, key: string, current: SpItem
   const lost = NOT_BROUGHT_BACK[type] ? ` A rollback creates it again, but can't bring back ${NOT_BROUGHT_BACK[type]}.` : '';
   if (type === 'SOURCE') {
     const people = await count('identities', `@accounts(source.name:${quoted})`), ents = await count('entitlements', `source.name:${quoted}`);
-    return { effect: `Its accounts go with it: ${many(people, 'person has', 'people have')} one. So ${ents === 1 ? 'does' : 'do'} ${many(ents, 'entitlement', 'entitlements')}.${lost}` };
+    // Accounts that belong to nobody are lost as well, and search counts only people.
+    const accounts = await client.request('Count accounts', 'GET', '/accounts/v1', { params: { filters: `sourceId eq "${current.self?.id ?? ''}"`, limit: 1, count: true } })
+      .then((r) => { const v = (r.headers as any)?.['x-total-count'] ?? (r.headers as any)?.['X-Total-Count']; return v === undefined || v === '' ? null : Number(v); }, () => null);
+    return { effect: `${many(accounts, 'account', 'accounts')} (${many(people, 'person has', 'people have')} one) and ${many(ents, 'entitlement', 'entitlements')} go with it.${lost}`.replace(/^./, (c) => c.toUpperCase()) };
   }
   if (type === 'ROLE' || type === 'ACCESS_PROFILE') {
     const n = await count('identities', `@access(type:${type} AND name:${quoted})`);

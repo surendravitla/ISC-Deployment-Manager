@@ -16,6 +16,7 @@ beforeEach(async () => {
   env = await setup();
   const { prd } = env;
   prd.add(item('SOURCE', 'Acme Old App', { name: 'Acme Old App', connectorName: 'Delimited File', type: 'DelimitedFile', connector: 'delimited-file-angularsc', connectorAttributes: { delimiter: ',' } }, 'SRC-OLD'));
+  prd.accountCounts['SRC-OLD'] = 1240;
   prd.entitlements.push({ id: 'ent-old', name: 'old-reader', source: 'Acme Old App' });
   prd.add(item('ACCESS_PROFILE', 'Acme Old Access', { name: 'Acme Old Access', enabled: true, source: ref('SOURCE', 'Acme Old App', 'SRC-OLD'), entitlements: [ref('ENTITLEMENT', 'old-reader', 'ent-old')] }, 'AP-OLD'));
   prd.add(item('ROLE', 'Acme Old Role', { name: 'Acme Old Role', enabled: true, accessProfiles: [ref('ACCESS_PROFILE', 'Acme Old Access', 'AP-OLD')], entitlements: [] }, 'ROLE-OLD'));
@@ -23,9 +24,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { delete process.env.ISCDM_POLICY; await env.stop(); });
 
-async function plan(run: string, keys: string[], features: Record<string, boolean> = { retire: true }) {
+async function plan(run: string, keys: string[], features: Record<string, boolean> = { retire: true }, select = 'TRANSFORM::Email Lower\n') {
   writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features } }));
-  writeFileSync('select.txt', 'TRANSFORM::Email Lower\n');
+  writeFileSync('select.txt', select);
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   writeFileSync('bundle.json', JSON.stringify(withPseudoItems(json('bundle.json'), [], keys)));
   const code = await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'author');
@@ -48,7 +49,7 @@ test('role, access profile and source of an application are deleted together in 
   assert.equal(code, 0, p.blockers.join(' | '));
   assert.equal(p.risk.level, 'high');
   const said = p.cautions.map((c: any) => c.text).join('\n');
-  assert.match(said, /SOURCE::Acme Old App is deleted from acme\. Its accounts go with it.*can't bring back its accounts, entitlements, passwords/);
+  assert.match(said, /SOURCE::Acme Old App is deleted from acme\. 1,240 accounts \(.*\) and .* go with it\..*can't bring back its accounts, entitlements, passwords/);
   assert.match(said, /ROLE::Acme Old Role is deleted from acme.*lose/);
   assert.equal(await cli('approve', '--run', 'runs/T3', '--approver', 'approver'), 0);
   assert.equal(await cli('apply', '--run', 'runs/T3', '--actor', 'deployer'), 0);
@@ -73,4 +74,25 @@ test('an object that was to be deleted and is still there fails the verification
   prd.add(item('ROLE', 'Acme Old Role', { name: 'Acme Old Role', enabled: true, accessProfiles: [] }, 'ROLE-AGAIN'));
   assert.notEqual(await cli('verify', '--run', 'runs/T4', '--actor', 'deployer'), 0);
   assert.deepEqual(json('runs/T4/verify.json').configCheck.notDeleted, [ROLE]);
+});
+
+test('what counts is the target as the deployment leaves it: a use it adds stops the delete, a use it takes away does not', async () => {
+  const { sbx, prd } = env;
+  sbx.add(item('SOURCE', 'Acme Old App', { name: 'Acme Old App' }, 'SBX-OLD'));
+  sbx.add(item('ACCESS_PROFILE', 'Acme New Access', { name: 'Acme New Access', enabled: false, source: ref('SOURCE', 'Acme Old App', 'SBX-OLD'), entitlements: [] }, 'AP-NEW'));
+  sbx.add(item('ROLE', 'Acme Old Role', { name: 'Acme Old Role', enabled: true, accessProfiles: [], entitlements: [] }, 'ROLE-SB'));
+  const adds = await plan('T5', [SRC, AP, ROLE], { retire: true }, 'ACCESS_PROFILE::Acme New Access\n');
+  assert.equal(adds.code, 1);
+  assert.match(adds.p.blockers.join('|'), /still used in acme by ACCESS_PROFILE::Acme New Access/);
+  const both = await plan('T6', [ROLE], { retire: true }, `${ROLE}\n`);
+  assert.match(both.p.blockers.join('|'), /writes it and deletes it/);
+  const drops = await plan('T7', [AP], { retire: true }, `${ROLE}\n`);
+  assert.equal(drops.code, 0, drops.p.blockers.join(' | '));
+  assert.equal(await cli('approve', '--run', 'runs/T7', '--approver', 'approver'), 0);
+  assert.equal(await cli('apply', '--run', 'runs/T7', '--actor', 'deployer'), 0);
+  assert.deepEqual([(prd.objects[ROLE].object as any).accessProfiles, AP in prd.objects], [[], false]);
+  await cli('rollback', '--run', 'runs/T7', '--actor', 'deployer', '--reason', 'test');
+  const back = prd.objects[AP];
+  assert.ok(back, 'the access profile is back');
+  assert.equal((prd.objects[ROLE].object as any).accessProfiles[0].id, back.self!.id, 'the role has the new one');
 });

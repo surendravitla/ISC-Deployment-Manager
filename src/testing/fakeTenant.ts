@@ -67,6 +67,8 @@ export class FakeTenant {
   draftApprovalStatus: string | null = null;
   breakOnDeploy: string | null = null;
   groups: Record<string, { id: string; members: { id: string; name: string; email?: string }[] }> = {};
+  /** Accounts by source id. */
+  accountCounts: Record<string, number> = {};
   entitlements: { id: string; name: string; source: string; attribute?: string; value?: string }[] = [];
   /** Aliases of identities, by id. */
   aliases: Record<string, string> = {};
@@ -388,6 +390,12 @@ export class FakeTenant {
       const e = this.exports[mm[1]] as any;
       if (e?.failed) return this.send(res, 200, { jobId: mm[1], status: 'FAILED', message: e.failed });
       return e ? this.send(res, 200, { jobId: mm[1], status: 'COMPLETE' }) : this.send(res, 404, {});
+    }
+
+    // How many accounts a source has.
+    if (m === 'GET' && path === '/accounts/v1') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Total-Count': String(this.accountCounts[/sourceId eq "([^"]*)"/.exec(url.searchParams.get('filters') ?? '')?.[1] ?? ''] ?? 0) });
+      return void res.end('[]');
     }
 
     // Roles and access profiles, at most 50 to a page.
