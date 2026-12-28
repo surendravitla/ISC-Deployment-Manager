@@ -31,6 +31,7 @@ import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
+import { plainKeys } from './words';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
@@ -465,6 +466,41 @@ export function listDeployments(o: EngineOptions): DeploymentSummary[] {
   return all
     .map(({ s }, i) => (OPEN_LABELS.has(s.status) ? { ...s, held: overlapHold(overlapsOf(plans[i], sharing(plans[i]))) } : s))
     .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+}
+
+export interface ObjectHit {
+  /** The deployment. */
+  id: string;
+  /** The first few of its objects that match, and what it does to each. */
+  objects: { key: string; does: 'new' | 'changed' | 'deleted' }[];
+  /** How many match in all. */
+  count: number;
+}
+
+/** The objects of a plan never change while its file stays the same, so each plan is read for them once. */
+const objectsOfPlans = new Map<string, { stamp: string; objects: ObjectHit['objects'] }>();
+
+/** Deployments that hold an object with these words in its name or type: which ones, and what they do to it. */
+export function findInDeployments(o: EngineOptions, q: string): ObjectHit[] {
+  const words = q.trim().toLowerCase().slice(0, 200);
+  if (words.length < 3 || !existsSync(o.runsDir)) return [];
+  return readdirSync(o.runsDir).flatMap((id) => {
+    const file = join(o.runsDir, id, 'plan.json');
+    try {
+      const st = statSync(file);
+      const stamp = `${st.mtimeMs}:${st.size}`;
+      let known = objectsOfPlans.get(file);
+      if (known?.stamp !== stamp) {
+        const p = openRun(o, id)?.load<Plan>('plan.json');
+        if (!p) return [];
+        known = { stamp, objects: [...addedKeys(p).map((key) => ({ key, does: 'new' as const })), ...Object.keys(p.modifies).map((key) => ({ key, does: 'changed' as const })),
+          ...deletedKeys(p).map((key) => ({ key: key.slice('DELETE::'.length), does: 'deleted' as const }))] };
+        objectsOfPlans.set(file, known);
+      }
+      const found = known.objects.filter((x) => plainKeys(x.key).toLowerCase().includes(words) || x.key.toLowerCase().includes(words));
+      return found.length ? [{ id, objects: found.slice(0, 3), count: found.length }] : [];
+    } catch { return []; }
+  });
 }
 
 // --------------------------------------------------------------------------------- capabilities

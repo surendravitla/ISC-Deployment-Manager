@@ -390,6 +390,14 @@ async function main() {
     await admin.goto(`${w.url}/#/deployments`);
     await look(admin, 'Deployments', 'list');
     check('list has the four counts', await admin.locator('.tile-count').count() === 4);
+    check('it says who asked for each deployment', (await admin.locator('th', { hasText: 'Requested by' }).count()) === 1);
+    await admin.fill('.seek input', 'finance analyst');
+    await admin.waitForSelector('.holds');
+    check('an object name finds the deployments that hold it, with what was done and when', /Role Finance Analyst \(new\): deployed .*, rolled back/.test((await admin.locator('.holds').allInnerTexts()).join(' | ')), (await admin.locator('.holds').allInnerTexts()).join(' | '));
+    await look(admin, 'Deployments, searched by object', 'list-found');
+    await admin.fill('.seek input', 'jordan.lee');
+    check('a person finds the deployments they asked for, approved or deployed', await admin.locator('a.open').count() > 0);
+    await admin.fill('.seek input', '');
     await admin.goto(`${w.url}/#/deployment?id=chg-9999-nowhere`);
     await admin.waitForSelector('[role=alert]');
     check('a deployment made elsewhere says it is not in this app\'s list', /isn't in this app's list|not in this app's list/.test(await admin.locator('[role=alert]').innerText()), await admin.locator('[role=alert]').innerText());

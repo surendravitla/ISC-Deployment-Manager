@@ -10,7 +10,7 @@ import { ListView } from '../ui/list-view';
 import { OutsideHistoryComponent } from './outside-history/outside-history.component';
 import { ReportProblemComponent } from './report-problem/report-problem.component';
 import { PagerComponent } from '../ui/pager.component';
-import { Digest, DriftStage, DeploymentSummary, ScanResult } from './deployments.models';
+import { Digest, DriftStage, DeploymentSummary, ObjectHit, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
 import { plural, saveBase64, splitKey, when } from './deployments.utils';
 
@@ -88,9 +88,38 @@ export class DeploymentsComponent implements OnInit {
     }
   }
   /** The deployments: by where they were made, then by search, status and page. */
-  readonly list = new ListView<ReturnType<typeof this.rows>[number]>(
+  readonly list: ListView<DeploymentSummary> = new ListView<DeploymentSummary>(
     () => { const by = this.madeBy(); return this.rows().filter((r) => !by || !!r.pipeline === (by === 'pipeline')); },
-    (r) => [r.ticket, r.id, r.title, r.author, r.target, r.pipeline?.tool, r.pipeline?.name].filter(Boolean).join(' '), (r) => r.status);
+    (r) => [r.ticket, r.id, r.title, r.author, ...(r.approvedBy ?? []), r.deployedBy, r.rolledBackBy, r.target, r.stage, r.pipeline?.tool, r.pipeline?.name, this.hits().has(r.id) ? this.hitWords() : ''].filter(Boolean).join(' '), (r) => r.status);
+
+  /** Deployments that hold an object the search names, for the words they were searched with. */
+  private readonly found = signal<{ words: string; hits: Map<string, ObjectHit> }>({ words: '', hits: new Map() });
+  readonly looking = signal(false);
+  readonly hitWords = computed<string>(() => this.list.query().trim());
+  readonly hits = computed(() => (this.found().words === this.hitWords() ? this.found().hits : new Map<string, ObjectHit>()));
+  private timer?: ReturnType<typeof setTimeout>;
+
+  /** The page searches what it shows at once; the objects of each deployment are on the server and follow a moment later. */
+  search(q: string): void {
+    this.list.search(q);
+    clearTimeout(this.timer);
+    const words = q.trim();
+    this.looking.set(words.length > 2);
+    if (words.length < 3) return;
+    this.timer = setTimeout(async () => {
+      const hits = await this.api.findObjects(words).catch(() => []);
+      if (this.hitWords() !== words) return;
+      this.found.set({ words, hits: new Map(hits.map((h) => [h.id, h])) });
+      this.looking.set(false);
+    }, 300);
+  }
+
+  /** "Transform Email Lower (changed), Role Clerk (new) and 3 more: deployed Dec 4, rolled back Dec 5" */
+  hitText(h: ObjectHit, r: DeploymentSummary): string {
+    const more = h.count - h.objects.length;
+    return h.objects.map((x) => { const k = splitKey(x.key); return `${k.type} ${k.name} (${x.does})`; }).join(', ') + (more ? ` and ${more.toLocaleString('en-US')} more` : '')
+      + (r.deployedAt ? `: deployed ${when(r.deployedAt)}${r.rolledBackAt ? `, rolled back ${when(r.rolledBackAt)}` : ''}` : ': not deployed');
+  }
   readonly filtered = this.list.rows;
 
   /** Where the deployments shown were made: anywhere, in the app, or by a pipeline. */

@@ -24,6 +24,7 @@ function route(method: string, path: string, handle: Handler, status?: number): 
 
 const ROUTES: Route[] = [
   route('GET', '/deployments', (o) => E.listDeployments(o)),
+  route('POST', '/deployments/find', (o, _v, _p, b) => E.findInDeployments(o, text(b.q))),
   route('POST', '/deployments', (o, v, _p, b) => E.startPlan(o, v, {
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),

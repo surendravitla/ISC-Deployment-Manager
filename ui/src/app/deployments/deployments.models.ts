@@ -700,3 +700,6 @@ export interface OutsideChange {
   who: { at: string; actor: string; action: string }[] | null;
   after: string; foundAt: string; end: '' | 'accepted' | 'deployment' | 'undone'; endAt: string | null; by: string | null;
 }
+
+/** A deployment that holds an object somebody searched for. */
+export interface ObjectHit { id: string; objects: { key: string; does: 'new' | 'changed' | 'deleted' }[]; count: number }

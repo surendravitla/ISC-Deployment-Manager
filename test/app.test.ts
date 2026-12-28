@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
-  EngineError, capabilities, decide, getDeployment, getScan, listDeployments, reportHtml, startDeploy, startPlan,
+  EngineError, capabilities, decide, getDeployment, findInDeployments, getScan, listDeployments, reportHtml, startDeploy, startPlan,
   approvalQueue, deployProgress, overlapsForKeys, withdraw, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
 } from '../src/engine';
 import { waitForJob } from '../src/jobs';
@@ -96,6 +96,10 @@ test('roles decide who can create, approve and deploy', async () => {
 test('full app flow: create, approve, deploy and verify, roll back, report', async () => {
   const id = await createCHG1();
   assert.equal(listDeployments(o())[0].status, 'Waiting for approval');
+  // An object's name, or the words people say for it, finds the deployments that hold it.
+  const hit = findInDeployments(o(), 'new transform');
+  assert.deepEqual([hit.length, hit[0].id, hit[0].objects[0].key, hit[0].objects[0].does], [1, id, 'TRANSFORM::New Transform', 'new']);
+  assert.deepEqual([findInDeployments(o(), 'nothing like this'), findInDeployments(o(), 'ne')], [[], []]);
   await decide(o(), id, approver, 'approve');
   const dep = await startDeploy(o(), id, deployer);
   const depDone = await waitForJob(o().dataDir, dep.id);

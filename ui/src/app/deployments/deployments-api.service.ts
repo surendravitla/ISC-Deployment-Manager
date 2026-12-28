@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -12,6 +12,11 @@ export class DeploymentsApiService {
 
   list(): Promise<DeploymentSummary[]> {
     return this.get<DeploymentSummary[]>('deployments');
+  }
+
+  /** Deployments that hold an object with these words in its name. */
+  findObjects(q: string): Promise<ObjectHit[]> {
+    return this.post<ObjectHit[]>('deployments/find', { q });
   }
 
   capabilities(): Promise<Capabilities> {

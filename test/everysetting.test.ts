@@ -137,7 +137,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
 const A = 'admin'; const U = 'author'; const P = 'approver'; const D = 'deployer'; const V = 'viewer';
 const ALL = [A, U, P, D, V];
 const ALLOWED: Record<string, string[]> = {
-  'GET /deployments': ALL, 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
+  'GET /deployments': ALL, 'POST /deployments/find': ALL, 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
   'GET /deployments/capabilities': ALL, 'GET /deployments/scan': ALL, 'GET /deployments/scan/git': ALL, 'POST /deployments/scan': [U], 'POST /deployments/estimate': ALL, 'POST /deployments/overlaps': ALL,
   'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'GET /deployments/drift/history': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
   'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'GET /deployments/platform': ALL,

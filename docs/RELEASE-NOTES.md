@@ -30,6 +30,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   happened, the next line what the reader does now, a small table has the facts (what changed, who asked, who did it, why), and a
   button opens it. A deploy sends one message once it is checked, not one for the deploy and one for the checks, when both results
   of the checks are switched on under Settings, Notifications. A webhook still gets every event, with the same fields and more.
+- **Deployments shows who asked for each one, and its search finds more.** By change number, title, tenant, status, whoever asked,
+  approved, deployed or rolled back, and by the name of an object: each deployment that holds it is listed with what it did and when.
 - **A credential can be replaced in every connected tenant,** the sandbox and each stage included. It was the first target only.
 - **A comparison is faster and clearer.** Details of a source that is only in the target are no longer read, which took minutes on a big
   tenant. While it runs, and after the deployment path changed to other tenants, the old list isn't shown.
