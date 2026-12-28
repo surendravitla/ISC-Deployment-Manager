@@ -903,7 +903,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     : 'Another step is running. Wait for it to finish.';
   const overlaps = overlapsWith(o, run);
   let deployReason: string | null = null;
-  const pausedJ = pausedJournal(run);
+  // While it runs, its record looks like that of a deploy that stopped.
+  const pausedJ = busy && runningJob?.status === 'running' ? null : pausedJournal(run);
   if (busy) deployReason = busyText;
   else if (run.has('deploy.json') && !pausedJ) {
     deployReason = run.has('rollback.json') ? 'This deployment is finished. To deploy the same objects again, make a new one.'
@@ -1332,7 +1333,7 @@ function cleanLeftForLater(v: unknown): LeftForLater[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const seen = new Set<string>();
   const out: LeftForLater[] = [];
-  for (const x of v.slice(0, 5000)) {
+  for (const x of v.slice(0, 20_000)) {
     const key = String((x as LeftForLater)?.key ?? '');
     if (!key.includes('::') || key.length > 300 || seen.has(key)) continue;
     seen.add(key);
@@ -1347,7 +1348,7 @@ export async function dependencies(o: EngineOptions, viewer: Viewer | null, keys
   const sb = join(scanDir(o, git), 'sandbox.json');
   const tg = join(scanDir(o, git), 'target.json');
   if (!existsSync(sb) || !existsSync(tg)) return { required: [], optional: [], unresolved: [], comparedAt: null };
-  const clean = [...new Set((keys || []).filter((k) => typeof k === 'string' && k.includes('::')))].slice(0, 2000);
+  const clean = [...new Set((keys || []).filter((k) => typeof k === 'string' && k.includes('::')))].slice(0, 20_000);
   const r = findDependencies(readSealed(dataDirOf(o), sb), readSealed(dataDirOf(o), tg), clean);
   return { ...r, comparedAt: getScan(o, git)?.at ?? null };
 }
@@ -1471,8 +1472,12 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   }
   const keys = prevBundle ? prevBundle.objects.map(keyOf) : [...new Set((req.keys || []).filter((k) => typeof k === 'string' && k.includes('::')))];
   if (!keys.length && !cleanDeletes(req.deletes).length) throw new EngineError('Choose at least one object to deploy or delete.', 400);
-  if (keys.length > policy.max_objects) throw new EngineError(`Choose at most ${policy.max_objects} objects.`, 400);
-  const canaries = (req.canaries || []).map((c) => String(c).trim()).filter(Boolean).slice(0, 250);
+  const chosenCount = keys.length + cleanDeletes(req.deletes).length;
+  if (chosenCount > policy.max_objects) throw new EngineError(`Choose at most ${policy.max_objects.toLocaleString('en-US')} objects. ${chosenCount.toLocaleString('en-US')} are chosen.`, 400);
+  // Never cut short in silence: what was asked for is planned, or refused with the reason.
+  const canaries = [...new Set((req.canaries || []).map((c) => String(c).trim()).filter(Boolean))];
+  if (canaries.length > 250) throw new EngineError(`Enter at most 250 test identities. ${canaries.length.toLocaleString('en-US')} are entered.`, 400);
+  if ((req.attachments ?? []).length > 50) throw new EngineError(`Attach at most 50 files to a deployment. ${req.attachments!.length} are attached.`, 400);
   const chosen = resolveChecks(policy, cleanChecks(req.checks));
   const inc = req.includeDependencies === 'all' ? 'all' : req.includeDependencies === 'required' ? 'required' : false;
   const gitRef = prevBundle ? '' : String(req.gitRef ?? '').trim();
@@ -2491,7 +2496,7 @@ const writeTemplates = (o: EngineOptions, list: Template[]) => {
   mkdirSync(dataDirOf(o), { recursive: true });
   writeFileSync(templatesFile(o), JSON.stringify(list, null, 2));
 };
-const cleanKeys = (keys: unknown): string[] => [...new Set((Array.isArray(keys) ? keys : []).map(String).filter((k) => k.includes('::')))].slice(0, 2000);
+const cleanKeys = (keys: unknown): string[] => [...new Set((Array.isArray(keys) ? keys : []).map(String).filter((k) => k.includes('::')))].slice(0, 20_000);
 
 export async function listTemplates(o: EngineOptions, viewer: Viewer | null): Promise<Template[]> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
@@ -2839,7 +2844,7 @@ function attachmentsOfRun(run: Run): Attachment[] {
 }
 
 function cleanDeletes(v: unknown): string[] {
-  return Array.isArray(v) ? [...new Set(v.map(String).filter((k) => /^[A-Z_]+::.+/.test(k)))].slice(0, 50) : [];
+  return Array.isArray(v) ? [...new Set(v.map(String).filter((k) => /^[A-Z_]+::.+/.test(k)))] : [];
 }
 
 function cleanInputs(v: DeployInputs | undefined): DeployInputs {

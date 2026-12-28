@@ -184,7 +184,7 @@ export interface Plan {
   sourcesBefore: SourceCheck[];
   blockers?: string[];
   /** Approvers acknowledge these by approving. */
-  cautions?: { id: string; key: string; text: string }[];
+  cautions?: { id: string; key: string; text: string; keys?: string[] }[];
   /** Whether the sign-ins could see all of each tenant. */
   visibility?: VisibilityCheck[];
   analysis?: Analysis;

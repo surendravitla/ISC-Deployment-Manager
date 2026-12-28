@@ -271,8 +271,10 @@ export async function retireOne(client: IscClient, it: SpItem, states: SpItem[],
       await sleep(sourceRetrySeconds);
     }
   }
-  for (let i = 0; i < 60 && await stillThere(client, it); i++) {
-    if (i === 0) say?.(`Waiting until SailPoint has removed ${keyOf(it)}`);
+  // A source goes with every account it has: with many thousands that takes SailPoint a good while. The checks say if it is still there.
+  const until = Date.now() + 60 * 60_000;
+  for (let i = 0; i < 720 && Date.now() < until && await stillThere(client, it); i++) {
+    if (i % 60 === 0) say?.(i ? `Still waiting: SailPoint is removing ${keyOf(it)} with everything that belongs to it (${i * 5 / 60} minutes so far)` : `Waiting until SailPoint has removed ${keyOf(it)}`);
     await sleep(Math.min(5, sourceRetrySeconds));
   }
 }

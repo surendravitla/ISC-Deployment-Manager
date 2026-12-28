@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { linesOnce, saidOnce } from '../src/planchecks';
 import { item } from '../src/testing/fakeTenant';
 import { cli, setup } from './helpers';
 
@@ -37,4 +38,15 @@ test('an entitlement and an owner are found among hundreds of longer names that 
   } finally {
     await env.stop();
   }
+});
+
+test('the same caution about many objects is said once, with how many and some of the names', () => {
+  const about = (k: string, t: string) => ({ id: `members:${k}`, key: k, text: `${k}${t}` });
+  const keys = Array.from({ length: 300 }, (_, i) => `GOVERNANCE_GROUP::Acme ${i + 1}`);
+  const out = saidOnce([...keys.map((k) => about(k, ' is new in acme and gets no members.')), about('ROLE::One', ' is new in acme and gets no members.'), about('ROLE::Two', ': something else.')]);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].text, '301 objects (GOVERNANCE_GROUP::Acme 1, GOVERNANCE_GROUP::Acme 2, GOVERNANCE_GROUP::Acme 3, GOVERNANCE_GROUP::Acme 4, GOVERNANCE_GROUP::Acme 5 and 296 more). Each of them is new in acme and gets no members.');
+  assert.equal(out[0].keys!.length, 301);
+  const lines = linesOnce([...keys.slice(0, 5).map((k) => `${k}: only acme has x. It stays.`), 'a line of its own'], keys);
+  assert.deepEqual([lines.length, lines[0].slice(0, 9), /For each of them: only acme has x/.test(lines[0]), lines[1]], [2, '5 objects', true, 'a line of its own']);
 });

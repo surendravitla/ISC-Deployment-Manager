@@ -14,7 +14,30 @@ import { featureOff, loadRules } from './platform';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
 import { isMasked, looksSecret } from './secrets';
 
-export interface Caution { id: string; key: string; text: string }
+export interface Caution { id: string; key: string; text: string; /** All objects of a caution that is said once for several. */ keys?: string[] }
+
+const SAME = 4;
+/** The same words about four objects or more are said once, with their names: three hundred lines are read by nobody. */
+export function saidOnce(cautions: Caution[]): Caution[] {
+  const groups = new Map<string, Caution[]>();
+  const sigOf = (c: Caution) => (c.key && c.text.startsWith(c.key) ? `${c.id.split(':')[0]}|${c.text.slice(c.key.length)}` : '');
+  for (const c of cautions) { const s = sigOf(c); if (s) groups.set(s, [...(groups.get(s) ?? []), c]); }
+  const done = new Set<string>();
+  return cautions.flatMap((c) => {
+    const s = sigOf(c), all = groups.get(s) ?? [];
+    if (all.length < SAME) return [c];
+    if (done.has(s)) return [];
+    done.add(s);
+    const rest = c.text.slice(c.key.length), keys = all.map((x) => x.key);
+    return [{ id: `${c.id}:${all.length}`, key: c.key, keys, text: `${keys.length.toLocaleString('en-US')} objects (${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}). ${rest.startsWith(':') ? `For each of them:${rest.slice(1)}` : `Each of them${rest}`}` }];
+  });
+}
+/** The same for lines that only carry their words: `keys` are the objects they can be about. */
+export function linesOnce(lines: string[], keys: string[]): string[] {
+  const known = new Set(keys);
+  const keyIn = (l: string): string => { let k = ''; for (const m of l.matchAll(/[ :]/g)) if (known.has(l.slice(0, m.index))) k = l.slice(0, m.index); return k; };
+  return saidOnce(lines.map((text) => ({ id: 'line', key: keyIn(text), text }))).map((c) => c.text);
+}
 /** Told, not acknowledged: how something is written, or what may happen. An approver has nothing to weigh there. */
 const TOLD = ['source-route:', 'trigger:', 'hub:', 'allowance:', 'http-maybe:'];
 export const isTold = (c: Caution): boolean => TOLD.some((id) => c.id.startsWith(id));

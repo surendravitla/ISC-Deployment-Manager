@@ -160,7 +160,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const held = new Set((d.actions.heldBack ?? []).map((h) => h.key));
     const cc = this.configCheck();
     const wrong = new Set([...(cc?.missing ?? []), ...this.mismatched().map(([k]) => k)]);
-    const review = new Set([...this.reviewItems().map((f) => f.key), ...(d.plan.cautions ?? []).map((c) => c.key)]);
+    const review = new Set([...this.reviewItems().map((f) => f.key), ...(d.plan.cautions ?? []).flatMap((c) => c.keys ?? [c.key])]);
     return cv.order.map((st) => {
       const n = (test: (k: string) => boolean) => st.keys.filter(test).length;
       const heldHere = n((k) => held.has(k));
@@ -364,7 +364,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     // A later stage takes the whole verified bundle, so nothing is left out of it.
     if (!d || d.deploy || d.plan.previousRun) return [] as string[];
     const fromBlockers = d.approval.planBlockers.map((b) => /^(WORKFLOW::[^:]+): SailPoint has switched off/.exec(b)?.[1]).filter((k): k is string => !!k);
-    const fromCautions = (d.plan.cautions ?? []).filter((c) => c.id.startsWith('http:')).map((c) => c.key);
+    const fromCautions = (d.plan.cautions ?? []).filter((c) => c.id.startsWith('http:')).flatMap((c) => c.keys ?? [c.key]);
     const fromNotes = (d.plan.kept ?? []).map((n) => /^(WORKFLOW::.+?) has an HTTP action/.exec(n)?.[1]).filter((k): k is string => !!k);
     return [...new Set([...fromBlockers, ...fromCautions, ...fromNotes])];
   });

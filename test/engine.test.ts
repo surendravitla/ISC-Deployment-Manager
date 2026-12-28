@@ -70,3 +70,34 @@ test('a planned delete is approved like any other plan, and names what it delete
   const d = await decide(o, 'CHG2', v('test-approver'), 'approve', 'ok');
   assert.equal(d.approval.have, 1);
 });
+
+test('every chosen delete is planned, too many are refused, and a deploy that runs is never shown as paused', async () => {
+  const { writeFileSync, readFileSync } = await import('node:fs');
+  const { startPlan, startDeploy } = await import('../src/engine');
+  const { waitForJob } = await import('../src/jobs');
+  const { item } = await import('../src/testing/fakeTenant');
+  const keys = Array.from({ length: 120 }, (_, n) => `TRANSFORM::Acme Unused ${n + 1}`);
+  for (const k of keys) env.prd.add(item('TRANSFORM', k.split('::')[1], { type: 'lower' }));
+  const policy = (more: object = {}) => writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { deletes: true } }, ...more }));
+  policy({ max_objects: 100 });
+  const own = { ...o, policyPath: 'policy.json' };
+  await rejectsWith((async () => startPlan(own, v('test-author'), { ticket: 'CHG3', title: 'x', keys: [], canaries: [], deletes: keys } as any))(), 400, /at most 100 objects\. 120 are chosen/);
+  policy();
+  const job = await startPlan(own, v('test-author'), { ticket: 'CHG3', title: 'x', keys: [], canaries: [], deletes: keys } as any);
+  const done = await waitForJob((own as any).dataDir ?? '.', job.id);
+  assert.equal(done.status, 'succeeded', done.error ?? '');
+  assert.equal(JSON.parse(readFileSync('runs/CHG3/plan.json', 'utf8')).adds.length, 120);
+  await decide(own, 'CHG3', v('test-approver'), 'approve', 'ok');
+  const deploy = await startDeploy(own, 'CHG3', v('test-deployer'), {} as any);
+  let looked = 0;
+  for (let n = 0; n < 400; n++) {
+    const d = await getDeployment(own, 'CHG3', v('test-deployer'));
+    if (!d.busy) break;
+    looked++;
+    assert.equal(d.actions.paused, null);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.ok(looked > 3, 'looked at while it ran');
+  assert.equal((await waitForJob((own as any).dataDir ?? '.', deploy.id)).status, 'succeeded');
+  assert.ok(keys.every((k) => !(k in env.prd.objects)));
+});

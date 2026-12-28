@@ -237,6 +237,10 @@ export function idByName(doc: ExportDoc, type: string): Record<string, string> {
   return out;
 }
 
+/** Lists whose order means something: the parts a transform joins, the steps of an approval. A comparison says when only it changed. */
+export const ordered = new WeakSet<object>();
+const ORDERED_KEYS = new Set(['approvalSchemes', 'connectionParameters']);
+
 const ASKED_OF_A_REQUEST = ['commentsRequired', 'denialCommentsRequired', 'reauthorizationRequired', 'requireEndDate'];
 function strip(value: any): any {
   if (Array.isArray(value)) {
@@ -248,7 +252,12 @@ function strip(value: any): any {
     // A source named beside its id is the same source on every tenant, though its id is not: SailPoint puts the
     // target's own id into an identity profile's mappings when it imports them.
     const named = typeof value.sourceName === 'string' && value.sourceName !== '';
-    for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k) && !(named && k === 'sourceId')) out[k] = strip(v);
+    for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k) && !(named && k === 'sourceId')) {
+      if (ORDERED_KEYS.has(k) && Array.isArray(v)) { out[k] = v.map(strip); ordered.add(out[k]); }
+      // A transform inside a provisioning policy names the one it uses by an id.
+      else if (k === 'attributes' && value.type === 'reference') out[k] = v;
+      else out[k] = strip(v);
+    }
     // SailPoint returns an unset group of fields as null on one tenant and as its fields, all null, on another.
     // Nobody asked for it, or it is off: the same, and SailPoint gives back either.
     for (const k of ASKED_OF_A_REQUEST) if (out[k] === false) out[k] = null;
@@ -276,6 +285,9 @@ function withoutEmpty(v: unknown): unknown {
   return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== '' && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, withoutEmpty(x)]));
 }
 
+/** Fields that hold what somebody wrote, not what SailPoint keeps about an object. */
+const AS_WRITTEN: Record<string, string[]> = { TRANSFORM: ['attributes'], WORKFLOW: ['definition', 'trigger'], FORM_DEFINITION: ['formElements', 'formConditions', 'formInput'] };
+
 /** {"TYPE::name": normalized object} keyed by type and name, because ids differ between tenants. */
 const AN_ID = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
 
@@ -296,6 +308,18 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (typeof v === 'string') return v.length < 32 ? v : v.replace(AN_ID, (id) => names.get(plainId(id)) ?? id);
     if (Array.isArray(v)) return v.map(named);
     return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' ? x : named(x)])) : v;
+  };
+  /**
+   * What somebody wrote as it is: the inside of a transform, a workflow, a form. Every field counts there, also one called id or
+   * status, and so does the order. Only the id of something that is named beside it, or of an object by itself, differs between tenants.
+   */
+  const authored = (v: any): any => {
+    if (Array.isArray(v)) { const list = v.map(authored); ordered.add(list); return list; }
+    if (!v || typeof v !== 'object') return named(v);
+    const isId = (x: unknown) => typeof x === 'string' && /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})$/i.test(x);
+    const made = Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === 'id' && isId(x) && typeof v.name === 'string' && v.name) && !(k === 'sourceId' && typeof v.sourceName === 'string' && v.sourceName)).map(([k, x]) => [k, authored(x)]));
+    const vals = Object.values(made);
+    return vals.length && vals.every((x) => x === null) ? null : made;
   };
   for (const item of doc.objects ?? []) {
     if (ofAWorkflow(item)) continue;
@@ -349,7 +373,16 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (item.self?.type === 'IDENTITY_OBJECT_CONFIG' && Array.isArray(o.objectAttributeDetails)) {
       o.objectAttributeDetails = o.objectAttributeDetails.map((d: any) => (Array.isArray(d?.attributeSources) && !d.attributeSources.length ? { ...d, attributeSources: null } : d));
     }
-    out[keyOf(item)] = strip(named(o));
+    const written: Record<string, unknown> = {};
+    for (const f of AS_WRITTEN[String(item.self?.type)] ?? []) if (o[f] !== undefined) { written[f] = authored(o[f]); delete o[f]; }
+    const read = strip(named(o)) ?? {};
+    // The mappings of an identity profile stand in any order; each of them is a transform.
+    const maps = (o.identityAttributeConfig as any)?.attributeTransforms;
+    if (item.self?.type === 'IDENTITY_PROFILE' && Array.isArray(maps) && read.identityAttributeConfig) {
+      read.identityAttributeConfig = { ...read.identityAttributeConfig, attributeTransforms: maps.map((m: any) => ({ ...strip(named({ ...m, transformDefinition: null })), transformDefinition: authored(m?.transformDefinition ?? null) }))
+        .sort((a: any, b: any) => String(a.identityAttributeName).localeCompare(String(b.identityAttributeName))) };
+    }
+    out[keyOf(item)] = { ...read, ...written };
   }
   return out;
 }

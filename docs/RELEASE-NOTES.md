@@ -35,6 +35,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   profile, source or identity profile are only those of that one.
 - **Many deletes at once.** Hundreds of roles and access profiles are deleted 50 at a time after one look at the tenant, and what
   nobody has is one caution instead of hundreds.
+- **Changes that were missed.** The comparison left out every field called `id` or `status`, and the order of lists, because those differ
+  between tenants by themselves. Inside a transform, a workflow, a form and an identity profile's mappings they are what somebody
+  wrote: another transform in a reference, another event that starts a workflow, the parts of a joined text in another order, or
+  the steps of an approval in another order are now found, planned and verified.
+- **One caution for many objects.** The same words about four objects or more are said once, with how many and some of the names.
+- **More than 50 planned deletes.** Only the first 50 were taken into a plan, without a word. All of them are planned now, up to the
+  most objects a deployment may have, and too many are refused with the number.
+- **A deploy that runs is not shown as paused.** The page said "Deploy paused part-way" beside a deploy that was still going on.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the

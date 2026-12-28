@@ -1,5 +1,5 @@
 /** Compare two normalized snapshots and render a change-board-friendly Markdown report. */
-import { Normalized, stable } from './spconfig';
+import { Normalized, ordered, stable } from './spconfig';
 
 export interface Change {
   path: string;
@@ -58,6 +58,9 @@ function diff(a: unknown, b: unknown, path = ''): Change[] {
         const p = `${path}[${label((l ?? r)[k])}]`;
         out.push(...(left.has(key) && right.has(key) ? diff(l, r, p) : [{ path: p, left: l ?? null, right: r ?? null }]));
       }
+      // The same parts in another order: that counts where the order means something.
+      const inOrder = (xs: unknown[]) => xs.map((x: any) => label(x[k]));
+      if (!out.length && ordered.has(a) && ordered.has(b) && stable(inOrder(a)) !== stable(inOrder(b))) out.push({ path: `${path} (order)`, left: inOrder(a), right: inOrder(b) });
       return out;
     }
     if (a.length === b.length) return a.flatMap((x, i) => diff(x, b[i], `${path}[${i}]`));
