@@ -1708,6 +1708,14 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     const own = ch.filter((c) => !(secret(c.left) && secret(c.right)));
     if (own.length) mine.changed[k] = own; else delete mine.changed[k];
   }
+  // SailPoint's export leaves access profiles that are switched off out of a lifecycle state, though the state has them.
+  const off = new Set(after.objects.filter((x) => x.self?.type === 'ACCESS_PROFILE' && (x.object as any)?.enabled === false).map(keyOf));
+  for (const [k, ch] of Object.entries(mine.changed)) {
+    if (!k.startsWith('LIFECYCLE_STATE::')) continue;
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+    const own = ch.filter((c) => !(c.path === 'accessProfileIds' && JSON.stringify(list(c.left).filter((x) => !off.has(x)).sort()) === JSON.stringify(list(c.right).sort())));
+    if (own.length) mine.changed[k] = own; else delete mine.changed[k];
+  }
   // A workflow the deploy left off on purpose is on in the plan only.
   for (const e of run.events().filter((x) => x.event === 'workflow-left-off') as any[]) {
     const left = mine.changed[e.key]?.filter((c) => c.path !== 'enabled');

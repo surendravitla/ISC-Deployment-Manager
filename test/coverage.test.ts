@@ -166,6 +166,19 @@ test('event trigger subscriptions are updated with partial updates and never get
   assert.ok(!JSON.stringify(mine).includes('sbx-pw') && !JSON.stringify(mine).includes('****'));
 });
 
+test('a filter that a deployment gave a subscription is gone after the rollback', async () => {
+  const { sbx, prd } = env;
+  const sub = (filter: string | null, id: string) => item('TRIGGER_SUBSCRIPTION', 'Acme Hook', { name: 'Acme Hook', triggerId: 'idn:identity-created', type: 'HTTP', enabled: false, httpConfig: { url: 'https://hooks.acme.example/x', httpAuthenticationType: 'NO_AUTH' }, ...(filter ? { filter } : {}) }, id);
+  sbx.add(sub('$[?($.identity.name == "x")]', 'SBX-T'));
+  prd.add(sub(null, 'PRD-T'));
+  assert.equal(await plan('CHG29F', ['TRIGGER_SUBSCRIPTION::Acme Hook'], { extras: { features: { trigger_subscriptions: true } } }), 0);
+  assert.equal(await approve('CHG29F'), 0);
+  assert.equal(await apply('CHG29F'), 0);
+  assert.ok(prd.objects['TRIGGER_SUBSCRIPTION::Acme Hook'].object!.filter);
+  assert.equal(await cli('rollback', '--run', 'runs/CHG29F', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.ok(!prd.objects['TRIGGER_SUBSCRIPTION::Acme Hook'].object!.filter);
+});
+
 test('network settings: refused when this address would be cut off, and need the address confirmed', async () => {
   const { sbx, prd } = env;
   sbx.ext.singletons['network-config'] = { range: ['10.0.0.0/8'], geolocation: [], whitelisted: true };

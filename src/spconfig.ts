@@ -120,9 +120,13 @@ export async function exportConfig(client: IscClient, types?: string[], descript
     const known = wanted ? spTypes.includes('SOURCE') || !wanted.size : sources.size > 0;
     doc.objects.push(...await extraReader.read(client, extra, known ? sources : null, wanted || undefined));
   }
+  doc.objects = doc.objects.filter((it) => !ofAWorkflow(it));
   await nameIds(client, doc.objects);
   return doc;
 }
+
+/** The subscription SailPoint keeps for a workflow that an event starts. It comes and goes with the workflow and is never deployed. */
+export const ofAWorkflow = (it: SpItem): boolean => it.self?.type === 'TRIGGER_SUBSCRIPTION' && String((it.object as any)?.type ?? '').toUpperCase() === 'WORKFLOW';
 
 /** With their feature off nothing reads these types, and SP-Config refuses a whole export that names one of them. */
 const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO',
@@ -256,6 +260,7 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' ? x : named(x)])) : v;
   };
   for (const item of doc.objects ?? []) {
+    if (ofAWorkflow(item)) continue;
     const o = { ...(withoutHistory(item).object ?? {}) } as Record<string, unknown>;
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
@@ -277,6 +282,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     }
     if (item.self?.type === 'ROLE' || item.self?.type === 'ACCESS_PROFILE') {
       delete o.segmentRefs;
+      // SailPoint takes comments on the revocation of a role and keeps none.
+      if (item.self.type === 'ROLE' && o.revocationRequestConfig) o.revocationRequestConfig = { ...(o.revocationRequestConfig as any), commentsRequired: null, denialCommentsRequired: null };
       // How privileged it is follows from its entitlements, and dimensions are objects of their own: neither is written.
       delete o.privilegeLevel; delete o.dimensional; delete o.dimensionRefs; delete o.dimensions;
       // What an attribute of the access model is called and says belongs to the tenant; which values an object has is its own.

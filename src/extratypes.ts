@@ -337,8 +337,12 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
     },
 
     SERVICE_DESK_INTEGRATION: async (c) => secretSafeWrite(c, 'service_desks', 'service_desk', o),
-    // SailPoint refuses an empty filter, and gives none for a subscription without one.
-    TRIGGER_SUBSCRIPTION: async (c) => secretSafeWrite(c.body?.filter === '' ? { ...c, body: { ...c.body, filter: undefined } } : c, 'trigger_subscriptions', 'trigger_subscription', o),
+    // SailPoint refuses an empty filter, and gives none for a subscription without one. Null takes away the one that is there.
+    TRIGGER_SUBSCRIPTION: async (c) => {
+      const none = !c.body?.filter && (o.rollback || (c.body && 'filter' in c.body));
+      const had = !!(c.current?.object as any)?.filter;
+      return secretSafeWrite(none ? { ...c, body: { ...c.body, filter: had ? null : undefined } } : c, 'trigger_subscriptions', 'trigger_subscription', o);
+    },
 
     SOURCE_SCHEDULE: async (c) => {
       const [srcName, type] = String(c.item.self?.name).split(' / ');

@@ -435,3 +435,12 @@ test('an object SailPoint leaves out of an export, though it is there, is not ta
     await env.stop();
   }
 });
+
+test('the subscription of a workflow is no object of its own, and a role has no comments on its revocation', async () => {
+  const { normalize } = await import('../src/spconfig');
+  const doc = (objects: any[]) => ({ objects } as any);
+  const sub = (name: string, type: string) => ({ self: { type: 'TRIGGER_SUBSCRIPTION', name }, object: { name, type, triggerId: 'idn:identity-created' } });
+  assert.deepEqual(Object.keys(normalize(doc([sub('ZZ Flow', 'WORKFLOW'), sub('ZZ Hook', 'HTTP')]))), ['TRIGGER_SUBSCRIPTION::ZZ Hook']);
+  const role = (revocationRequestConfig: any) => normalize(doc([{ self: { type: 'ROLE', name: 'R' }, object: { name: 'R', revocationRequestConfig } }]));
+  assert.deepEqual(role({ approvalSchemes: [{ approverType: 'OWNER' }], commentsRequired: true }), role({ approvalSchemes: [{ approverType: 'OWNER' }] , commentsRequired: null }));
+});

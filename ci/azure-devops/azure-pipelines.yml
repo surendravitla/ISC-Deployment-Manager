@@ -9,7 +9,8 @@
 # Separation of duties: the stages use two environments with an Approvals check. "deployment-approval" (your approvers)
 # and "production" (your deployers). record-approver.js reads who approved each check and the app records that person;
 # it refuses an approver who wrote part of the change or started it, and an approver who deploys. Everybody who approves
-# the check counts: where policy.json asks for two approvals, set the check to need two.
+# the check counts: where policy.json asks for two approvals, set the check to need two. The check on "production" is optional:
+# without one an approved plan is deployed at once, and whoever started the run is the deployer.
 # "exception-approval" (your approvers again) is asked only when a deployment needs one more approval than the first check
 # gave: a line "Exception: the reason" in the commit or merge message, or the field of that name when you run it by hand,
 # deploys without the values the stage asks for. Add an Approvals check to it as well; without one that stage stops. The
@@ -256,8 +257,8 @@ stages:
                     cp -r "$PIPELINE_WORKSPACE/$from$STAGE_ID" runs
                     case "${ISC_DST_BASE_URL:-}" in '$('*) unset ISC_DST_BASE_URL;; esac
                     export TICKET="$(echo "$RUN_TICKET" | tr -d ' ')${STAGE_NAME:+-$STAGE_NAME}"
-                    # Who approved the check on "production"; with none, after an approval in the app, who started the run.
-                    DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js "Deploy$STAGE_ID")" || { [ "${APPROVE_IN:-}" = app ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
+                    # Who approved the check on "production"; with no check there, who started the run.
+                    DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js "Deploy$STAGE_ID")" || { [ $? = 3 ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
                     export DEPLOYER
                     sh .iscdm/ci/steps.sh deploy
                   displayName: Deploy and verify
@@ -306,8 +307,8 @@ stages:
                         case "${ISC_DST_BASE_URL:-}" in '$('*) unset ISC_DST_BASE_URL;; esac
                         TICKET="$(basename "$(dirname "$(ls runs/*/plan.json | head -1)")")"
                         [ ! -f runs/last ] || TICKET="$(cat runs/last)"
-                        # Who approved the check on "production"; with none, where people approve in the app, who started the run.
-                        DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js Rollback)" || { [ "${APPROVE_IN:-}" = app ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
+                        # Who approved the check on "production"; with no check there, who started the run.
+                        DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js Rollback)" || { [ $? = 3 ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
                         REASON="${RUN_REASON# }"; REASON="${REASON:-Rolled back from the pipeline}"
                         DELETE_ADDED="$(echo "$RUN_DELETE" | tr 'TF' 'tf')"
                         export TICKET DEPLOYER REASON DELETE_ADDED

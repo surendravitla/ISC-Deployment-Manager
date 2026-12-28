@@ -79,6 +79,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a new query on an existing SoD policy stopped the deploy part-way.** SailPoint refuses that change on every one of its APIs, so the plan
   says it now and names the two ways out.
 - **Fixed: a workflow that a deployment switched on stayed on after the rollback.** It is on or off as the tenant had it now.
+- A rollback takes away a filter that the deployment gave an event trigger subscription.
 - A rollback puts sources back before the identity profiles that use them.
 - **Fixed: a change of an SoD policy with two lists and its owner together ended in an error inside SailPoint** and stopped the deploy part-way.
 - The password policies of an existing source: SailPoint takes them only when a source is created. The rest is deployed, and the plan says what to choose by hand.
@@ -93,8 +94,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   "Approved, not deployed" until it was done.
 - **Fixed: asked twice in Azure DevOps.** With `APPROVE_IN` set to `app`, the Approvals check of the environment
   "production" asked again. That check and the approval stages are left out then. `APPROVE_IN` and `DEPLOY` are set in the file now.
-- Fixed: rolling back from Azure DevOps stopped when "production" had no Approvals check, also where people approve in the app.
+- Azure DevOps: one approval for each tenant is enough. The check on "production" is optional now; before, deploying and rolling back stopped without it.
 - A deployment that is approved in the pipeline says so: "Waiting for approval in Azure DevOps".
+- **The subscription SailPoint keeps for each workflow that an event starts is no longer listed as an object of its own.** It comes and goes with the
+  workflow. On a tenant with many workflows most event trigger subscriptions were of this kind.
+- The check after a deploy no longer reports access profiles that are switched off as missing from a lifecycle state.
 - Whether SailPoint still has to refresh identities is no difference of an identity profile.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles

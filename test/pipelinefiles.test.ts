@@ -69,7 +69,7 @@ test('Azure DevOps: the approver of a stage is read from the approval of that st
   approvals.a1.steps.push(step('drew@acme.example'), step('blake@acme.example'), step('casey@acme.example', 'rejected'));
   assert.deepEqual(await who('Approve', 'all'), { code: 0, out: 'blake@acme.example\ndrew@acme.example' });
   const none = await who('Open');
-  assert.deepEqual([none.code, /has no Approvals check/.test(none.out)], [1, true]);
+  assert.deepEqual([none.code, /has no Approvals check/.test(none.out)], [3, true]);
   server.close();
 });
 

@@ -8,7 +8,7 @@ template runs the same `iscdm` commands, so the plan, the safety rules and the r
 |---|---|---|---|
 | GitHub Actions | [`ci/github/`](github/README.md) | An approving review of the last commit | The reviewer |
 | GitLab CI/CD | `ci/gitlab/.gitlab-ci.yml` | Manual `approve` and `deploy` jobs; with protected environments limited to your groups | Whoever starts each job |
-| Azure DevOps | `ci/azure-devops/azure-pipelines.yml` | Approvals checks on the environments `deployment-approval` and `production` | The approver of each stage, from Azure DevOps |
+| Azure DevOps | `ci/azure-devops/azure-pipelines.yml` | An Approvals check on the environment `deployment-approval`; one on `production` as well when somebody else has to start each deploy | The approver of each stage, from Azure DevOps |
 | Jenkins | `ci/jenkins/Jenkinsfile` | `input` steps limited to `APPROVERS` and `DEPLOYERS` | Whoever answers each step |
 | Anything else | `ci/steps.sh`, or the `iscdm` commands from any script | Run the `approve` step where your tool records an approval | The name you pass |
 
