@@ -564,3 +564,21 @@ test('22 connector files: 20 go up, the deploy pauses, and carries on with the l
   assert.deepEqual([back.deleted, back.deleteFailed, back.manualCleanup, back.notPutBack.map((f: any) => f.key)], [[], [], [], ['CONNECTOR_FILE::Acme Ledger / f00.jar']]);
   assert.deepEqual(listed(), ['f00.jar']);
 });
+
+test('a rollback empties the fields of a source that had nothing before the deployment', async () => {
+  const { sbx, prd } = env;
+  for (const t of [sbx, prd]) t.add(item('GOVERNANCE_GROUP', 'Acme HR admins', {}, t === sbx ? 'SG' : 'PG'));
+  const next = ad('v2', 'sbx-top', 'sbx-domain', 'SBX-AD');
+  Object.assign(next.object!, { managementWorkgroup: { type: 'GOVERNANCE_GROUP', id: 'SG', name: 'Acme HR admins' }, managerCorrelationMapping: { accountAttributeName: 'manager', identityAttributeName: 'uid' } });
+  sbx.add(next);
+  const was = ad('v1', 'prd-top', 'prd-domain', 'PRD-AD');
+  Object.assign(was.object!, { managementWorkgroup: null, managerCorrelationMapping: null });
+  prd.add(was);
+  assert.equal(await plan('CHG50', { source_route: true }), 0);
+  assert.equal(await deploy('CHG50'), 0);
+  assert.equal((prd.objects['SOURCE::Acme AD'].object as any).managementWorkgroup?.name, 'Acme HR admins');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG50', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  const o = prd.objects['SOURCE::Acme AD'].object as any;
+  assert.deepEqual([o.description, o.managementWorkgroup ?? null, o.managerCorrelationMapping ?? null], ['v1', null, null]);
+  assert.deepEqual(json('runs/CHG50/rollback.json').notPutBack ?? [], []);
+});

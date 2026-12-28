@@ -39,7 +39,7 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
   const high = (analysis?.findings ?? []).filter((f) => f.level === 'high').length;
   if (high) {
     score += Math.min(6, high * 2);
-    reasons.push(`${high} item${high === 1 ? '' : 's'} flagged for review`);
+    reasons.push(`${high} point${high === 1 ? '' : 's'} to review`);
   }
   const level = score >= 10 ? 'high' : score >= 5 ? 'medium' : 'low';
   return { score, level, reasons };

@@ -170,6 +170,8 @@ export class Searcher {
   budget = Infinity;
   /** What wasn't counted because the searches ran out. */
   skipped: string[] = [];
+  /** Of the entitlements counted by name: how many of that name each source has. */
+  readonly onSource = new Map<string, Map<string, number>>();
   constructor(private readonly client: IscClient) {}
 
   left(): number {
@@ -200,7 +202,12 @@ export class Searcher {
       for (const n of part) out.set(n, 0);
       for (const h of hits) {
         const seen = new Set(fields.map((f) => String(h?.[f] ?? '').toLowerCase()).filter((v) => out.has(v)));
-        for (const n of seen) out.set(n, (out.get(n) ?? 0) + 1);
+        for (const n of seen) {
+          out.set(n, (out.get(n) ?? 0) + 1);
+          if (index !== 'entitlements') continue;
+          const per = this.onSource.get(n) ?? new Map<string, number>(), src = String(h?.source?.name ?? '').toLowerCase();
+          this.onSource.set(n, per.set(src, (per.get(src) ?? 0) + 1));
+        }
       }
     }
     return out;
@@ -368,9 +375,20 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
         findings.push({ level: 'blocker', key: r.from, message: newSources.has(String(owner))
           ? `Needs entitlement "${r.name}" from source "${owner}", which this deployment creates. Entitlements only exist after the source's first aggregation: deploy the source first, aggregate, then deploy this.`
           : `Needs entitlement "${r.name}" (${r.path}), which doesn't exist in production. Aggregate its source first.` });
+      } else if (owner && !newSources.has(String(owner))) {
+        // The object's own source says which one is meant. Only what is left unclear there is worth a look.
+        const per = s.onSource.get(r.name.toLowerCase());
+        const mine = per ? per.get(String(owner).toLowerCase()) ?? 0 : s.left() >= 1 ? await s.count(`name:${q(r.name)} AND source.name:${q(String(owner))}`, 'entitlements') : 1;
+        if (mine === 0) {
+          stats.missing++;
+          findings.push({ level: 'blocker', key: r.from, message: `Needs entitlement "${r.name}" (${r.path}), which source "${owner}" in production doesn't have. Other sources have one of this name. Aggregate the source first, or correct the entitlement.` });
+        } else if (mine > 1) {
+          stats.ambiguous++;
+          findings.push({ level: 'high', key: r.from, message: `Source "${owner}" in production has ${mine} entitlements named "${r.name}", so the name doesn't say which one is meant. Check after the deployment that this object has the right one.` });
+        }
       } else if (n > 1) {
         stats.ambiguous++;
-        findings.push({ level: 'high', key: r.from, message: `${n} entitlements in production are named "${r.name}". A reference by name can only point to one: the object's source decides when they are on different sources, otherwise check this object before deploying.` });
+        findings.push({ level: 'high', key: r.from, message: `${n} entitlements in production are named "${r.name}", and this object doesn't say from which source. Check after the deployment that it has the right one.` });
       }
     } else if (r.type === 'CLUSTER') {
       if (!clusters) {

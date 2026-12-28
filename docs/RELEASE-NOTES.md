@@ -112,6 +112,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - The post-deployment verification lists its checks one by one, each passed, failed or not checked. A failed one names the object, the field,
   what was planned and what the tenant has, and says what to do. The status "Post-deployment verification failed" says in the list, on
   the page and in the message what failed, and a deployment that stopped shows what SailPoint answered.
+- A rollback deletes a lifecycle state before the access profiles it uses; SailPoint refuses the other way round.
+- A rollback empties the fields of a source that were empty before, such as its management group.
+- An access profile whose entitlement has a name that other sources use too is no longer marked for review: its own source says which
+  one is meant. An entitlement that its source doesn't have is stopped in the plan.
 - Approving planned deletes no longer asks to type the names. The page lists what is deleted and the button says it: "Approve and
   delete 3 objects". Such a deployment is still approved by itself, not together with others.
 - Approvals: "Select all" no longer disappears when only one deployment is not high risk. It says what it leaves out.

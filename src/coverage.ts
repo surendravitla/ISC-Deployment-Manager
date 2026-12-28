@@ -477,8 +477,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const u = inUse(d, cur, i.targetExport.objects, launchers);
       cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: u.effect });
       if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.join(', ')}.`);
-      highRisk.push(`${d} is deleted in ${i.target.tenantName}. It is saved first, so a rollback can create it again.`);
     }
+    if (cov.deletes.length) highRisk.push(`${cov.deletes.length} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back`);
   }
 
   // Objects only in the target, of this deployment's types.

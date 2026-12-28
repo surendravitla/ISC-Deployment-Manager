@@ -11,6 +11,7 @@ import {
   TransformsApi, TriggersApi, WorkflowsApi,
 } from 'sailpoint-api-client';
 import { IscClient, IscError, sleep } from './client';
+import { plainError } from './words';
 import { deleteObject } from './deletes';
 import { JSON_PATCH, callNamed, listNamed } from './endpoints';
 import { readExtras } from './extratypes';
@@ -19,7 +20,7 @@ import { ExportDoc, SpItem, exportConfig, keyOf } from './spconfig';
 
 /** Users first, then what they use. */
 export const DELETE_ORDER = [
-  'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SOD_POLICY', 'ROLE', 'ACCESS_PROFILE', 'LIFECYCLE_STATE', 'IDENTITY_PROFILE',
+  'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SOD_POLICY', 'LIFECYCLE_STATE', 'ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE',
   'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'TRANSFORM', 'GOVERNANCE_GROUP', 'SOURCE', 'CONNECTOR_RULE', 'RULE',
 ];
 
@@ -198,7 +199,9 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
       // identities for it (a profile made moments ago), and it removes a profile in the background, for a short
       // while still counting it as using its source. Both are tried again; anything else is reported at once.
       const profileJustDeleted = key.startsWith('SOURCE::') && out.deleted.some((k) => k.startsWith('IDENTITY_PROFILE::'));
-      const passes = (m: string) => (key.startsWith('IDENTITY_PROFILE::') && /tasks? (is|are) in progress/i.test(m)) || (profileJustDeleted && /in use by/i.test(m));
+      // An access profile goes on counting as used for a moment after the lifecycle state or role that had it is gone.
+      const userJustDeleted = key.startsWith('ACCESS_PROFILE::') && out.deleted.some((k) => /^(LIFECYCLE_STATE|ROLE)::/.test(k));
+      const passes = (m: string) => (userJustDeleted && /referenced by|in use by/i.test(m)) || (key.startsWith('IDENTITY_PROFILE::') && /tasks? (is|are) in progress/i.test(m)) || (profileJustDeleted && /in use by/i.test(m));
       for (let attempt = 0; ; attempt++) {
         try {
           await deleteOne(client, it);
@@ -210,7 +213,7 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
       }
       out.deleted.push(...launchersGone, key);
     } catch (e) {
-      const reason = (isRateLimitWait(e) ? `Not deleted yet: ${e.message}` : (e as Error).message).slice(0, 300);
+      const reason = (isRateLimitWait(e) ? `Not deleted yet: ${e.message}` : plainError((e as Error).message)).slice(0, 400);
       if (isRateLimitWait(e)) {
         waits.set(kind, { reason, until: e.until.toISOString() });
         out.waitUntil = [...waits.values()].map((w) => w.until).sort()[0];

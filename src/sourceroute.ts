@@ -484,6 +484,14 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
       const gone = await callNamed(target, `Take off added settings of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: added.map((p) => ({ op: 'remove', path: pointer(p) })), headers: JSON_PATCH }).then(() => true, () => false);
       if (gone) { res.action = 'update'; res.changed = [...res.changed, ...added.map(pathText)]; }
     }
+    // Fields of the source itself that were empty before and that this deployment filled are emptied again, one by one.
+    if (o.restoring && o.deployed) {
+      const empty = (v: unknown) => v === null || v === undefined || v === '';
+      for (const f of Object.keys(o.deployed).filter((k) => !SKIP_TOP.has(k) && !VOLATILE.has(k) && k !== 'connectorAttributes' && !empty(o.deployed[k]) && o.deployed[k] !== false && empty(o.planned?.[k]) && k in current && !empty(current[k]))) {
+        const send = (data: unknown[]) => callNamed(target, `Empty ${f} of source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data, headers: JSON_PATCH }).then(() => true, () => false);
+        if (await send([{ op: 'replace', path: pointer([f]), value: null }]) || await send([{ op: 'remove', path: pointer([f]) }])) { res.action = 'update'; res.changed = [...res.changed, f]; }
+      }
+    }
     if (fresh.newSecrets.length) {
       const sup = suppliedSecretOps(fresh.newSecrets, o.typed, envNames, o.env);
       if (sup.ops.length) {

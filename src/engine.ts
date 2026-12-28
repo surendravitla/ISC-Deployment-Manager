@@ -1123,7 +1123,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       held: s.held,
       tool: s.pipeline?.tool ?? null,
       notYours: state.cannotDecideReason,
-      openFirst: deletes.length ? `It deletes ${deletes.length === 1 ? 'an object, so it is approved by itself: open it to see what is deleted' : 'objects, so it is approved by itself: open it to see what is deleted'}.` : null,
+      openFirst: deletes.length ? `This deployment deletes ${deletes.length} object${deletes.length === 1 ? '' : 's'}, so it can't be approved together with others. Open it to see what is deleted, and approve it there.` : null,
     });
   }
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));

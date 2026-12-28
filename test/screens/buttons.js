@@ -387,7 +387,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     });
     await approver.goto(`${w.url}/#/approvals`); await settle(approver);
     const mine = approver.locator('.item', { hasText: 'BTN-4' });
-    check('on Approvals a delete has a button to open it, and no box to tick', await mine.locator('input[type=checkbox]').count() === 0 && (await mine.innerText()).includes('open it to see what is deleted'));
+    check('on Approvals a delete has a button to open it, and no box to tick', await mine.locator('input[type=checkbox]').count() === 0 && (await mine.innerText()).includes('Open it to see what is deleted'));
     await approver.setViewportSize({ width: 320, height: 800 });
     check('and it fits a phone', await approver.evaluate(() => document.documentElement.scrollWidth <= 320) && (await mine.getByRole('link', { name: /Open to approve/ }).boundingBox()).height >= 44);
     await approver.setViewportSize({ width: 1360, height: 900 });

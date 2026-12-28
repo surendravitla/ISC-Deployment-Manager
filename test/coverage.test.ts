@@ -284,6 +284,8 @@ test('a rollback deletes an added service desk integration before the source it 
   const { DELETE_ORDER } = await import('../src/cleanup');
   assert.ok(DELETE_ORDER.indexOf('SERVICE_DESK_INTEGRATION') >= 0);
   assert.ok(DELETE_ORDER.indexOf('SERVICE_DESK_INTEGRATION') < DELETE_ORDER.indexOf('SOURCE'));
+  // SailPoint refuses to delete an access profile that a lifecycle state or a role still has.
+  for (const user of ['LIFECYCLE_STATE', 'ROLE']) assert.ok(DELETE_ORDER.indexOf(user) < DELETE_ORDER.indexOf('ACCESS_PROFILE'));
 });
 
 const SBX_WF = '1a2b3c4d-0000-4000-8000-00000000a001';

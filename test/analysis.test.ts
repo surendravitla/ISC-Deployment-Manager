@@ -146,9 +146,24 @@ test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify
   assert.ok(!('ACCESS_PROFILE::CRM Admins' in prd.objects));
 });
 
+test('an entitlement whose name several sources use is no question when the source of the object says which', async () => {
+  const { sbx, prd } = env;
+  scenario(sbx, prd);
+  sbx.add(item('ACCESS_PROFILE', 'Clear AP', { source: ref('SOURCE', 'HR'), entitlements: [ref('ENTITLEMENT', 'dup')] }));
+  sbx.add(item('ACCESS_PROFILE', 'Wrong AP', { source: ref('SOURCE', 'HR'), entitlements: [ref('ENTITLEMENT', 'gl-post')] }));
+  writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+  writeFileSync('select.txt', 'ACCESS_PROFILE::Clear AP\n');
+  await plan('runs/CHG3A');
+  assert.deepEqual(json('runs/CHG3A/plan.json').analysis.findings.filter((f: any) => /dup/.test(f.message)), []);
+  writeFileSync('select.txt', 'ACCESS_PROFILE::Wrong AP\n');
+  assert.equal(await plan('runs/CHG3B'), 1);
+  assert.match(json('runs/CHG3B/plan.json').blockers.join('|'), /which source "HR" in acme doesn't have/);
+});
+
 test('missing, id-only and ambiguous dependencies', async () => {
   const { sbx, prd } = env;
   scenario(sbx, prd);
+  prd.entitlements.push({ id: 'e6', name: 'dup', source: 'HR' });
   sbx.add(item('ACCESS_PROFILE', 'Broken AP', { source: ref('SOURCE', 'HR'), owner: { type: 'IDENTITY', id: 'only-an-id' }, entitlements: [ref('ENTITLEMENT', 'missing-ent'), ref('ENTITLEMENT', 'dup')] }));
   sbx.add(item('ROLE', 'Dangling', { owner: ref('IDENTITY', 'Nobody Here'), accessProfiles: [ref('ACCESS_PROFILE', 'Ghost AP')] }));
   sbx.add(item('SOURCE', 'LDAP', { cluster: ref('CLUSTER', 'Missing VA'), connectorAttributes: { encrypted: 'password', password: 'x' } }));
@@ -164,7 +179,7 @@ test('missing, id-only and ambiguous dependencies', async () => {
   assert.equal(p.blockers.length, 4);
   const high = p.analysis.findings.filter((f: any) => f.level === 'high').map((f: any) => f.message).join('\n');
   assert.match(high, /by id only/);
-  assert.match(high, /2 entitlements in acme are named "dup"/);
+  assert.match(high, /Source "HR" in acme has 2 entitlements named "dup"/);
   const src = p.analysis.sources[0];
   assert.equal(src.connectionBefore, 'not yet created');
   assert.ok(src.notes.some((n: string) => /secrets aren't deployed/.test(n)));
