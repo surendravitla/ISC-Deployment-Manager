@@ -1,8 +1,10 @@
 /** Changes a comparison has to see, and differences between tenants it has to leave alone. */
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { compareForDeploy } from '../src/drift';
 import { ExportDoc, normalize } from '../src/spconfig';
+import { cli, setup } from './helpers';
 
 const GUID = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 const doc = (type: string, object: any, id = GUID(1)): ExportDoc => ({ objects: [{ version: 1, self: { type, name: 'Acme', id }, object: { name: 'Acme', ...object } }] });
@@ -52,4 +54,20 @@ test('access that needs approvals: another order of the approvers is a change, a
 test('a source: the transform a provisioning policy uses', () => {
   const src = (id: string) => ({ provisioningPolicies: [{ name: 'Account', usageType: 'CREATE', fields: [{ name: 'login', transform: { type: 'reference', attributes: { id } } }] }] });
   assert.deepEqual(changes('SOURCE', src('A'), src('B')), ['provisioningPolicies[Account].fields[login].transform.attributes.id']);
+});
+
+test('what the plan calls unchanged is not written: only what was approved goes to the tenant', async () => {
+  const env = await setup();
+  try {
+    writeFileSync('select.txt', 'TRANSFORM::*\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/S1', '--ticket', 'S1', '--author', 'author'), 0);
+    const p = JSON.parse(readFileSync('runs/S1/plan.json', 'utf8'));
+    assert.deepEqual([p.adds, Object.keys(p.modifies), p.objectCount], [['TRANSFORM::New Transform'], [], 2]);
+    assert.equal(await cli('approve', '--run', 'runs/S1', '--approver', 'approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/S1', '--actor', 'deployer'), 0);
+    const d = JSON.parse(readFileSync('runs/S1/deploy.json', 'utf8'));
+    assert.deepEqual([...d.imported, ...d.objects.map((x: any) => x.key)], ['TRANSFORM::New Transform']);
+    assert.equal(await cli('verify', '--run', 'runs/S1', '--actor', 'deployer'), 0);
+  } finally { await env.stop(); }
 });

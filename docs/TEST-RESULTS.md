@@ -278,7 +278,7 @@ and everything was rolled back.
 
 ### Every object type: create, change every field, the same again, roll back (December 28)
 
-Versions 1.2.0-rc.55 to rc.65, from Git to one partner tenant, with every approval on. "Fixed" means fixed and run again on the tenant,
+Versions 1.2.0-rc.55 to rc.68, from Git to one partner tenant, with every approval on. "Fixed" means fixed and run again on the tenant,
 unless it says otherwise.
 
 | # | What | Result | Notes |
@@ -299,6 +299,13 @@ unless it says otherwise.
 | F14 | An identity profile without identities, deleted and rolled back | Pass | Back with its five lifecycle states |
 | F15 | "Changed by somebody else" after F13 | False alarm, fixed | SailPoint's export lists some lifecycle states one time and not the next. Each profile is asked for its own list now |
 | F16 | The list of deployments, left open for an hour | Out of date, fixed | It looks again by itself now |
+| F17 | 1,270 objects of 6 kinds in one deployment, new: 300 each of transforms, governance groups, access profiles and roles, 40 workflows, 30 forms | Pass | Planned in 2 minutes, written and verified in 5. "Nothing to deploy" when planned again |
+| F18 | The same 1,270, every one changed | Written, but 60 not listed: fixed | The comparison left out which transform another one refers to. A check of every field of real objects found no other |
+| F19 | Those 60 changed again | Pass | Listed, written, verified |
+| F20 | An entitlement among hundreds whose names begin the same | Pass after a fix | SailPoint's search finds longer names too; the app asks for exactly the name now |
+| F21 | An application with 10,000 accounts and 453 entitlements taken out of use | Pass | SailPoint removed the source in under 3 minutes; the rollback created all four objects again |
+| F22 | 1,270 planned deletes | Only 50 planned: fixed | All are planned now, or refused with the number |
+| F23 | The server's backup, restored elsewhere | Pass | 183 deployments and all connections readable |
 
 ### Capacity: objects from Git to one tenant
 

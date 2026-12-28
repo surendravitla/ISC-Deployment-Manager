@@ -162,7 +162,7 @@ export async function whatIsLost(client: IscClient, key: string, current: SpItem
   }
   if (type === 'GOVERNANCE_GROUP') {
     const n = Number((current.object as any)?.memberCount ?? NaN);
-    return { effect: `${Number.isFinite(n) ? `It has ${many(n, 'member', 'members')}. ` : ''}Open approvals that wait for this group can't be decided any more.` };
+    return { effect: `${Number.isFinite(n) ? `It has ${n === 0 ? 'no members' : many(n, 'member', 'members')}. ` : ''}Open approvals that wait for this group can't be decided any more.` };
   }
   return { effect: '' };
 }

@@ -1263,9 +1263,12 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     const type = keyOf(it).split('::')[0];
     return cov?.routes[keyOf(it)] ?? (OBJECT_ROUTE_TYPES.has(type) || !SPCONFIG_IMPORTABLE.has(type) ? 'object' : 'import');
   };
-  const importable = bundle.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]) && routeOf(it) === 'import');
+  // Only what the plan lists is written: an object it calls unchanged is left alone, so nothing happens that nobody approved.
+  const planned = run.load<Plan>('plan.json'), listed = new Set([...planned.adds, ...Object.keys(planned.modifies)]);
+  const isListed = (it: SpItem) => listed.has(keyOf(it)) || PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || keyOf(it).startsWith('SOURCE::');
+  const importable = bundle.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]) && routeOf(it) === 'import' && isListed(it));
   // References in fields that stay the target's own aren't looked up: those fields are never written.
-  const objs = asWritten(bundle.objects, run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects, policy.extras.never_copy, dataDirOfRun(run)).filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import');
+  const objs = asWritten(bundle.objects, run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects, policy.extras.never_copy, dataDirOfRun(run)).filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import' && isListed(it));
   const paused = pausedJournal(run);
   const j: DeployJournal = paused ?? { startedAt: now(), actor, bundleHash: canonicalHash(bundle), written: [], resumes: [], alerts: [] };
   const record: DeployRecord = (paused ? run.load<DeployRecord | null>('deploy.json', null) : null)

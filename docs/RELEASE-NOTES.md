@@ -43,6 +43,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **More than 50 planned deletes.** Only the first 50 were taken into a plan, without a word. All of them are planned now, up to the
   most objects a deployment may have, and too many are refused with the number.
 - **A deploy that runs is not shown as paused.** The page said "Deploy paused part-way" beside a deploy that was still going on.
+- **Only what the plan lists is written.** An object the plan calls unchanged was sent to SailPoint again with the others. It is left
+  out now, so nothing is written that nobody approved.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the

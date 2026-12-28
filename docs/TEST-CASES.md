@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-220 cases. On a real tenant: 175 yes, 8 planned only, 26 not yet, 11 not needed there. A note says when only part of a case was tried.
+220 cases. On a real tenant: 179 yes, 8 planned only, 22 not yet, 11 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -294,8 +294,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 198 | 100 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. 150 roles, 217 objects |
-| 199 | 500 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
-| 200 | 1,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 199 | 500 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes |
+| 200 | 1,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. 1,270 |
 | 201 | 3,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
 | 202 | 5,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
 | 203 | A history of 1,000 deployments | The list opens at once | tenantname | Not needed |
@@ -308,7 +308,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 205 | Shared server with HTTPS: clean install from the README | Ready, with one container and a certificate |  | Yes. Azure |
 | 206 | Several people at once | Nobody waits for another's page; one deployment per tenant | shared, server | Not yet. Two people |
 | 207 | Server restarted during a deployment | Goes on or says what to do | crash | Yes. On version 1.1 |
-| 208 | Backup, then restore on another server | Deployments, settings and sealed records are readable |  | Not yet |
+| 208 | Backup, then restore on another server | Deployments, settings and sealed records are readable |  | Yes. Restored on the same server, read without an error |
 | 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes. On version 1.1; 1.2 not yet |
 | 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Not yet |
 | 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Not yet |
@@ -324,5 +324,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 216 | Rolled back | All four are back; the page lists what no copy holds | retire | Yes |
 | 217 | Identity profile without identities, deleted and rolled back | Back with its lifecycle states | retire | Yes |
 | 218 | The same deployment writes something that needs what it deletes, or takes the last use away | Refused; allowed | retire | Not needed |
-| 219 | A page left open while somebody else approves or deploys | Shows it by itself; ticks and typed text stay | buttons | Not yet |
+| 219 | A page left open while somebody else approves or deploys | Shows it by itself; ticks and typed text stay | buttons | Yes |
 | 220 | Send back for changes, plan again, approve | The author sees the comment; the new plan starts without approvals | screens, everyfeature | Yes |
