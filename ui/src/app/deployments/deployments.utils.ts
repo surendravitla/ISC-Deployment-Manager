@@ -196,8 +196,8 @@ const FIELD_LABELS: Record<string, string> = {
 
 /** "Management group (managementWorkgroup)": the plain words, and the name SailPoint's API and the files in Git use. */
 export function fieldWords(path: string): string {
-  const words = path.split('.').map((part) => {
-    const bare = part.replace(/\[.*$/, '');
+  // What stands in brackets says which item of a list it is.
+  const words = path.replace(/\[[^\]]*\]/g, '').split('.').map((bare) => {
     const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_all, a, b) => `${a} ${b.toLowerCase()}`);
     return w.charAt(0).toUpperCase() + w.slice(1);
   }).join(', ').replace(/, ([A-Z])(?=[a-z])/g, (_all, c) => `, ${c.toLowerCase()}`);

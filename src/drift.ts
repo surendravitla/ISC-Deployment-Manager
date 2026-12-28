@@ -25,16 +25,19 @@ function listKey(a: unknown[], b: unknown[]): string | null {
   if (!items.length || !items.every(isObj)) return null;
   for (const k of LIST_KEYS) {
     if (items.every((x) => k in (x as object))) {
-      const uniq = (xs: unknown[]) => new Set(xs.map((x) => stable((x as any)[k]))).size === xs.length;
+      const uniq = (xs: unknown[]) => new Set(xs.map((x) => stable(said((x as any)[k])))).size === xs.length;
       if (uniq(a) && uniq(b)) return k;
     }
   }
   return null;
 }
 
+/** A key made of several fields, without those that hold nothing: SailPoint fills them in where a file leaves them out. */
+const said = (v: unknown): unknown => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined)) : v);
+
 /** SailPoint finds a person by name whatever its capitals: "Avery.Acme" and "avery.acme" are one person. */
 const samePerson = (a: any, b: any): boolean => a?.type === 'IDENTITY' && b?.type === 'IDENTITY' && typeof a.name === 'string' && typeof b.name === 'string' && a.name.toLowerCase() === b.name.toLowerCase();
-const byKey = (x: any, k: string): string => (k === 'name' && x?.type === 'IDENTITY' ? stable(String(x.name).toLowerCase()) : stable(x[k]));
+const byKey = (x: any, k: string): string => (k === 'name' && x?.type === 'IDENTITY' ? stable(String(x.name).toLowerCase()) : stable(said(x[k])));
 
 const label = (v: unknown): string => (typeof v === 'string' ? v : stable(v));
 

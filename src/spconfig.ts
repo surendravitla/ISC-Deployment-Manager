@@ -238,6 +238,13 @@ export function stable(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/** Without fields that hold nothing: null, an empty text or an empty list. */
+function withoutEmpty(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutEmpty);
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== '' && !(Array.isArray(x) && !x.length)).map(([k, x]) => [k, withoutEmpty(x)]));
+}
+
 /** {"TYPE::name": normalized object} keyed by type and name, because ids differ between tenants. */
 const AN_ID = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
 
@@ -282,6 +289,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     }
     if (item.self?.type === 'ROLE' || item.self?.type === 'ACCESS_PROFILE') {
       delete o.segmentRefs;
+      // A rule for who gets a role: SailPoint adds the parts a file leaves out, empty.
+      if (item.self.type === 'ROLE' && o.membership) o.membership = withoutEmpty(o.membership);
       // SailPoint takes comments on the revocation of a role and keeps none.
       if (item.self.type === 'ROLE' && o.revocationRequestConfig) o.revocationRequestConfig = { ...(o.revocationRequestConfig as any), commentsRequired: null, denialCommentsRequired: null };
       // How privileged it is follows from its entitlements, and dimensions are objects of their own: neither is written.

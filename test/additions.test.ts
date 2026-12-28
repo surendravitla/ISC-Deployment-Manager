@@ -441,5 +441,17 @@ test('fields are named in plain words with the name SailPoint uses next to them'
   assert.equal(fieldWords('connectorAttributes.idleTimeout'), 'Connection settings, idle timeout (connectorAttributes.idleTimeout)');
   assert.equal(fieldWords('description'), 'Description');
   assert.equal(fieldWords('steps[2].displayName'), 'Steps, display name (steps[2].displayName)');
+  assert.match(fieldWords('membership.criteria.children[{"property":"attribute.department"}].stringValue'), /^Membership, criteria, children, string value \(membership/);
   assert.match(fieldList(Array.from({ length: 12 }, (_x, i) => `f${i}`)), / and 2 more$/);
+});
+
+test('a rule for who gets a role is the same with and without the empty parts SailPoint adds', async () => {
+  const { compare } = await import('../src/drift');
+  const { normalize } = await import('../src/spconfig');
+  const doc = (membership: unknown): any => ({ objects: [{ version: 1, self: { type: 'ROLE', name: 'Acme Reader', id: 'r1' }, object: { name: 'Acme Reader', membership } }] });
+  const file = (value: string) => ({ type: 'STANDARD', criteria: { operation: 'AND', children: [{ operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: value }] } });
+  const tenant = { type: 'STANDARD', identities: null, criteria: { operation: 'AND', key: null, stringValue: '', children: [{ operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department', sourceId: null }, stringValue: 'Acme', children: [] }] } };
+  assert.deepEqual(compare(normalize(doc(file('Acme'))), normalize(doc(tenant))).changed, {});
+  const other = Object.values(compare(normalize(doc(file('Other'))), normalize(doc(tenant))).changed).flat() as any[];
+  assert.deepEqual(other.map((c) => [c.left, c.right]), [['Other', 'Acme']]);
 });

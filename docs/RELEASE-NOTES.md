@@ -105,6 +105,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - When the check after a deploy finds a field that isn't as planned, the message, the page and the report name it in plain
   words with SailPoint's own name next to it, for example "Management group (managementWorkgroup)". The page also
   shows what the plan had and what the tenant has. Values that may be secret are never shown.
+- Rules for who gets a role are no longer called different after a deploy because SailPoint adds empty fields to them.
 - Approvals: "Select all" no longer disappears when only one deployment is not high risk. It says what it leaves out.
 - A deployment that is approved in the pipeline says so: "Waiting for approval in Azure DevOps".
 - **The subscription SailPoint keeps for each workflow that an event starts is no longer listed as an object of its own.** It comes and goes with the
