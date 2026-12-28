@@ -122,6 +122,13 @@ export class FakeTenant {
   answers = new Map<string, { status: number; body?: unknown; headers?: Record<string, string>; times?: number }>();
   /** Lifecycle states SailPoint adds to a new profile only after it was first read. */
   lateStates: Record<string, unknown>[] = [];
+  /** Like SailPoint: its export leaves access profiles that are switched off out of a lifecycle state. */
+  private stateForExport(it: SpItem): SpItem {
+    const o = it.object as any;
+    if (it.self?.type !== 'LIFECYCLE_STATE' || !Array.isArray(o?.accessProfileIds)) return it;
+    const off = new Set(Object.values(this.objects).filter((x) => x.self?.type === 'ACCESS_PROFILE' && (x.object as any)?.enabled === false).map((x) => x.self!.id));
+    return { ...it, object: { ...o, accessProfileIds: o.accessProfileIds.filter((id: string) => !off.has(id)) } };
+  }
   /** Added by somebody else right after the next export was taken. */
   addedAfterExport: SpItem[] = [];
   /** How many deleted objects the search index still counts. */
@@ -368,7 +375,7 @@ export class FakeTenant {
       this.exports[id] = {
         objects: Object.keys(this.objects).sort().map((k) => this.objects[k])
           .filter((i) => !types.size || types.has(i.self!.type!)).filter((i) => !this.hiddenFromExport.has(`${i.self!.type}::${i.self!.name}`))
-          .map((i) => (i.self!.type === 'SOURCE' ? { ...structuredClone(i), object: this.forExport(stripped(i.object, this.ext.secretNames)) } : structuredClone(i))),
+          .map((i) => (i.self!.type === 'SOURCE' ? { ...structuredClone(i), object: this.forExport(stripped(i.object, this.ext.secretNames)) } : this.stateForExport(structuredClone(i)))),
       };
       return this.send(res, 202, { jobId: id, status: 'NOT_STARTED' });
     }

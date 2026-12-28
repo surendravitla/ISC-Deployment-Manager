@@ -234,6 +234,11 @@ test('config check notices someone else changed the target, and a deployed objec
   const id = await create();
   await decide(o(), id, approver, 'approve');
   env.prd.add(item('TRANSFORM', 'Someone Else', { type: 'lower' }));
+  // Another deployment of the app that was written meanwhile is known here.
+  env.prd.add(item('TRANSFORM', 'Known Change', { type: 'lower' }));
+  mkdirSync(join(o().runsDir, 'OTHER-1'), { recursive: true });
+  writeFileSync(join(o().runsDir, 'OTHER-1', 'plan.json'), JSON.stringify({ target: (await getDeployment(o(), id, deployer)).plan.target, adds: ['TRANSFORM::Known Change'], modifies: {} }));
+  writeFileSync(join(o().runsDir, 'OTHER-1', 'deploy.json'), '{}');
   env.prd.notImportable.add('TRANSFORM');
   const j = await startDeploy(o(), id, deployer);
   await waitForJob(o().dataDir, j.id);

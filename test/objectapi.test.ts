@@ -390,6 +390,8 @@ test('what an object names by id alone becomes the target\'s own: access profile
     assert.deepEqual(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.accountActions[0].sourceIds, [prdSrc]);
     assert.equal(role.membership.criteria.key.sourceId, prdSrc);
     assert.equal(await run('verify', '--run', 'runs/O7', '--actor', 'test-deployer'), 0, readFileSync('runs/O7/verify.json', 'utf8'));
+    // Also with an access profile that is switched off there, which SailPoint's export leaves out of the state.
+    prd.objects['ACCESS_PROFILE::ZZ There'].object!.enabled = false;
     // The same again: nothing differs, though every id does.
     writeFileSync('select.txt', 'ROLE::ZZ Named\nLIFECYCLE_STATE::ZZ Leave\n');
     assert.equal(await run('export', '--out', 'again.json', '--select', 'select.txt'), 0);

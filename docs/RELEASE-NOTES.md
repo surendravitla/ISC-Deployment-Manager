@@ -97,10 +97,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: asked twice in Azure DevOps.** With `APPROVE_IN` set to `app`, the Approvals check of the environment
   "production" asked again. That check and the approval stages are left out then. `APPROVE_IN` and `DEPLOY` are set in the file now.
 - Azure DevOps: one approval for each tenant is enough. The check on "production" is optional now; before, deploying and rolling back stopped without it.
+- Approvals: "Select all" no longer disappears when only one deployment is not high risk. It says what it leaves out.
 - A deployment that is approved in the pipeline says so: "Waiting for approval in Azure DevOps".
 - **The subscription SailPoint keeps for each workflow that an event starts is no longer listed as an object of its own.** It comes and goes with the
   workflow. On a tenant with many workflows most event trigger subscriptions were of this kind.
-- The check after a deploy no longer reports access profiles that are switched off as missing from a lifecycle state.
+- The check after a deploy no longer lists what another deployment of the app wrote meanwhile as changed by somebody.
+- Access profiles that are switched off, which SailPoint's export leaves out of a lifecycle state, are no difference any more, in a plan or in the check
+  after a deploy.
 - Whether SailPoint still has to refresh identities is no difference of an identity profile.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles

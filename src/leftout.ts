@@ -31,6 +31,21 @@ export async function leftOut(client: IscClient, before: SpItem[], now: SpItem[]
   return out;
 }
 
+/**
+ * SailPoint's export leaves access profiles that are switched off out of a lifecycle state, though the state has them. The states
+ * a deployment is about are read by themselves, where the tenant has such access profiles.
+ */
+export async function wholeStates(client: IscClient, doc: ExportDoc, keys: string[]): Promise<void> {
+  if (!doc.objects.some((x) => x.self?.type === 'ACCESS_PROFILE' && (x.object as any)?.enabled === false)) return;
+  const wanted = new Set(keys.filter((k) => k.startsWith('LIFECYCLE_STATE::')).map((k) => k.toLowerCase()));
+  for (const x of doc.objects) {
+    const profile = (x.object as any)?.identityProfileRef?.id;
+    if (!wanted.has(keyOf(x).toLowerCase()) || !profile || !x.self?.id) continue;
+    const there = await getNamed<any>(client, `Read ${keyOf(x)}`, ONE.LIFECYCLE_STATE, { id: String(x.self.id), profile: String(profile) }).catch(() => null);
+    if (Array.isArray(there?.accessProfileIds)) x.object = { ...x.object, accessProfileIds: there.accessProfileIds };
+  }
+}
+
 /** The later reading, with what the export left out put back. */
 export async function whole(client: IscClient, before: SpItem[], now: ExportDoc, gone?: (key: string) => boolean): Promise<ExportDoc> {
   const more = await leftOut(client, before, now.objects, gone);

@@ -19,7 +19,8 @@
       <div>
         <section class="panel" aria-labelledby="yours">
           <div class="panel-head"><h2 id="yours">Waiting for you</h2>
-            @if (easy().length > 1) { <button class="btn" type="button" (click)="toggleAll()" [disabled]="!!deciding()">{{ allEasy() ? 'Clear all' : 'Select all' }}{{ easy().length < mine().length ? ' (not high risk or held)' : '' }}</button> }</div>
+            @if (tickable().length > 1 && easy().length) { <button class="btn" type="button" (click)="toggleAll()" [disabled]="!!deciding()">{{ allEasy() ? 'Clear them' : easy().length < tickable().length ? 'Select all except ' + leftOut() : 'Select all' }}</button> }</div>
+          @if (tickable().length > 1 && easy().length < tickable().length) { <p class="panel-note">Deployments that are {{ leftOut() }} are ticked one by one, after a look at each.</p> }
           @for (a of mine(); track a.id) {
             <article class="item" [class.on]="chosen().has(a.id)" [attr.aria-labelledby]="'t-' + a.id">
               @if (a.openFirst) { <span class="lock"><app-icon name="lock" /></span> }

@@ -13,9 +13,10 @@ import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
 import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, typesNeeded } from './objectapi';
-import { leftOut, whole } from './leftout';
+import { leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
-import { basename, dirname } from 'node:path';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
 import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
@@ -316,6 +317,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const typeOf = (k: string) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0]);
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
+  await wholeStates(target, targetExport, bundle.objects.map(keyOf));
   say('Checking that the sign-ins can see all of each tenant');
   const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   // Counts cover every type read from the target; scopes only the types this deployment changes.
@@ -1674,6 +1676,28 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   return { deployed, stillHeld: stillHeld(run) };
 }
 
+/** Objects that other deployments here wrote to, or put back in, the same tenant since a plan was made: known changes, nobody has to look into them. */
+function deployedMeanwhile(run: Run, tenant: string, since: string): Set<string> {
+  const out = new Set<string>();
+  const all = dirname(run.dir), from = Date.parse(since);
+  for (const d of existsSync(all) ? readdirSync(all) : []) {
+    if (join(all, d) === run.dir) continue;
+    try {
+      const other = new Run(join(all, d));
+      if (!other.has('deploy.json') && !other.has('deploy-journal.json')) continue;
+      const q = other.load<Plan>('plan.json');
+      if (!sameTenant(q.target, tenant)) continue;
+      const wrote = ['deploy.json', 'deploy-journal.json', 'rollback.json'].some((f) => other.has(f) && statSync(join(other.dir, f)).mtimeMs >= from);
+      if (wrote) for (const k of [...q.adds, ...Object.keys(q.modifies)]) {
+        out.add(k.replace(/^DELETE::/, '').toLowerCase());
+        // Its logo has a new address in the branding.
+        if (k.startsWith('BRANDING_LOGO::')) out.add(`branding_config::${k.slice('BRANDING_LOGO::'.length).split(' / ')[0]}`.toLowerCase());
+      }
+    } catch { /* one that can't be read says nothing */ }
+  }
+  return out;
+}
+
 export async function configCheck(run: Run, target: IscClient, policy?: Policy): Promise<ConfigCheck> {
   const p = run.load<Plan>('plan.json');
   const bundle = run.load<ExportDoc>('bundle.json');
@@ -1730,12 +1754,13 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     || (k.startsWith('BRANDING_CONFIG::') && [...touched].some((t) => t.startsWith(`BRANDING_LOGO::${k.slice('BRANDING_CONFIG::'.length)} / `)))
     // A profile's mappings are listed as sources of the identity attributes too: SailPoint writes that itself.
     || (k === 'IDENTITY_OBJECT_CONFIG::Identity' && [...touched].some((t) => t.startsWith('IDENTITY_PROFILE::')) && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)));
+  const byOthers = deployedMeanwhile(run, target.tenantName, p.created);
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
     // Files and logos are in no export, so they can't be missing from one.
     missing: mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])),
-    otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].filter((k) => !cameWith(k)).sort(),
+    otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].filter((k) => !cameWith(k) && !byOthers.has(k.toLowerCase())).sort(),
     ...(waiting.length ? { waiting } : {}),
   };
 }
