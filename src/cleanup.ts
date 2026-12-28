@@ -12,6 +12,7 @@ import {
 } from 'sailpoint-api-client';
 import { IscClient, IscError, sleep } from './client';
 import { plainError } from './words';
+import { stillThere } from './leftout';
 import { deleteObject } from './deletes';
 import { JSON_PATCH, callNamed, listNamed } from './endpoints';
 import { readExtras } from './extratypes';
@@ -248,3 +249,25 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
 const DETAIL_DELETES: Record<string, string> = { SOURCE_SCHEDULE: 'source_schedule', SOURCE_NCD: 'source_ncd', MACHINE_CLASSIFICATION: 'source_machine_classification' };
 
 const SOURCE_SETTINGS = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
+
+/**
+ * Retires one object: deletes it and waits until it is gone. SailPoint goes on counting what used it for a moment after that was
+ * deleted, so a refusal for that reason is tried again.
+ */
+export async function retireOne(client: IscClient, it: SpItem, states: SpItem[], say?: (s: string) => void): Promise<void> {
+  launchers = null;
+  launchersGone = [];
+  profileIds = new Map(states.filter((o) => o.self?.type === 'IDENTITY_PROFILE').map((o) => [String(o.self?.name), String(o.self?.id ?? o.object?.id ?? '')]));
+  for (let attempt = 0; ; attempt++) {
+    try { await deleteOne(client, it); break; } catch (e) {
+      if ((e as IscError).status === 404) return;
+      if (attempt >= 12 || !/referenced by|in use|tasks? (is|are) in progress/i.test((e as Error).message)) throw e;
+      say?.(`${keyOf(it)} still counts as used in ${client.tenantName}: trying again shortly`);
+      await sleep(sourceRetrySeconds);
+    }
+  }
+  for (let i = 0; i < 60 && await stillThere(client, it); i++) {
+    if (i === 0) say?.(`Waiting until SailPoint has removed ${keyOf(it)}`);
+    await sleep(Math.min(5, sourceRetrySeconds));
+  }
+}

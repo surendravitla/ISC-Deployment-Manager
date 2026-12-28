@@ -82,7 +82,7 @@ const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
   { label: 'Git and pipelines', about: 'Keep the configuration as files, deploy from them, and see here what pipelines deploy.', ids: ['git_export', 'git_deploy', 'pipeline_records'] },
   { label: 'More kinds of objects', about: 'Switch one on when you deploy that kind.', ids: ['source_details', 'machine_classification', 'connector_files', 'custom_connectors', 'workflow_launchers', 'workflow_parameters', 'trigger_subscriptions', 'service_desk', 'password_policies', 'password_instructions', 'notification_templates', 'branding'] },
   { label: 'Settings of the whole tenant', about: 'These change things for everyone in the target tenant.', ids: ['org_settings', 'org_network', 'org_sign_in', 'access_request_settings'] },
-  { label: 'Deleting and replacing', about: 'What these do can be hard or impossible to undo.', ids: ['deletes', 'secret_replace'] },
+  { label: 'Deleting and replacing', about: 'What these do can be hard or impossible to undo.', ids: ['deletes', 'retire', 'secret_replace'] },
   { label: 'Finding and checking', about: 'How things are matched between tenants, and extra notes on the plan.', ids: ['owner_alias', 'entitlement_values', 'safety_check', 'deprecation_notes'] },
 ];
 
@@ -497,9 +497,9 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly safetySource = signal('');
   readonly safetyBusy = signal(false);
   readonly safetyStep = signal('');
-  readonly deleteLimits = 'Only transforms, connector rules, workflows, forms, notification templates and password instructions can be deleted, '
-    + 'after its own approval. Sources, identity profiles, roles, access profiles and governance groups are never deleted: '
-    + 'a rollback could not bring back their accounts, access or memberships.';
+  readonly deleteLimits = 'This covers transforms, connector rules, workflows, forms, notification templates and password instructions, '
+    + 'each after its own approval. Sources, roles, access profiles, identity profiles and governance groups have their own switch: '
+    + '"Retire sources, roles and profiles". A rollback creates those again, but not their accounts, access or memberships.';
 
   readonly inTable = inTable;
   hasShared(d: Settings): boolean {

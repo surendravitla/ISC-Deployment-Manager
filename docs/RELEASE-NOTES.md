@@ -22,6 +22,10 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the
+  right order (Settings, Features, "Retire sources, roles and profiles", off until switched on). The plan says who and what is
+  affected. The verification fails when something that was to be deleted is still there. A rollback creates the objects again
+  and lists what no copy holds: accounts, entitlements, passwords, uploaded files and who had the access.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the
@@ -112,6 +116,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - The post-deployment verification lists its checks one by one, each passed, failed or not checked. A failed one names the object, the field,
   what was planned and what the tenant has, and says what to do. The status "Post-deployment verification failed" says in the list, on
   the page and in the message what failed, and a deployment that stopped shows what SailPoint answered.
+- The plan names fields that differ but are never copied because they belong to each tenant, such as the product name of a branding.
 - A lifecycle state that SailPoint's export leaves out is read from its identity profile. Before, the plan asked to plan again, which
   didn't always help.
 - An object that a deployment has just created and that SailPoint's export doesn't list yet is asked for by its id before the check calls

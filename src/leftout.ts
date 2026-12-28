@@ -10,6 +10,16 @@ const ONE: Record<string, string> = {
   SOURCE: 'source', TRANSFORM: 'transform', ROLE: 'role', ACCESS_PROFILE: 'access_profile', GOVERNANCE_GROUP: 'workgroup', WORKFLOW: 'workflow',
   FORM_DEFINITION: 'form', IDENTITY_PROFILE: 'identity_profile', LIFECYCLE_STATE: 'lifecycle_state', CONNECTOR_RULE: 'connector_rule', SOD_POLICY: 'sod_policy',
 };
+/** Whether an object is still in the tenant, asked by its id. Null when that can't be told. */
+export async function stillThere(client: IscClient, x: SpItem): Promise<boolean | null> {
+  const type = String(x.self?.type), profile = (x.object as any)?.identityProfileRef?.id;
+  if (!ONE[type] || !x.self?.id || (type === 'LIFECYCLE_STATE' && !profile)) return null;
+  try {
+    await getNamed<any>(client, `Look for ${keyOf(x)}`, ONE[type], { id: String(x.self.id), ...(profile ? { profile: String(profile) } : {}) });
+    return true;
+  } catch (e) { return (e as { status?: number }).status === 404 ? false : null; }
+}
+
 /** More than this at once is no slip of an export. */
 const MOST = 200;
 

@@ -57,13 +57,14 @@ export function rollbackLines(r: { restored: string[]; deleted?: string[] }, add
 const fewOf = (items: string[], max: number): string => items.slice(0, max).join(', ') + (items.length > max ? ` and ${items.length - max} more` : '');
 
 /** What exactly failed in the checks after a deployment, in sentences; empty when they passed. */
-export function verifyFailure(v: { passed: boolean; newlyFailingSources: { name: string }[]; unexpectedChanges: Record<string, unknown>; configCheck?: { mismatched: Record<string, string[]>; missing: string[] } }): string {
+export function verifyFailure(v: { passed: boolean; newlyFailingSources: { name: string }[]; unexpectedChanges: Record<string, unknown>; configCheck?: { mismatched: Record<string, string[]>; missing: string[]; notDeleted?: string[] } }): string {
   if (v.passed) return '';
   const differ = Object.entries(v.configCheck?.mismatched ?? {}), gone = v.configCheck?.missing ?? [], people = Object.keys(v.unexpectedChanges ?? {}), src = v.newlyFailingSources ?? [];
   const field = (f: string) => fieldWords(f).replace(/ \(.*$/, '');
   return [
     differ.length ? `${differ.length} object${differ.length === 1 ? ' is' : 's are'} not as planned: ${fewOf(differ.map(([k, f]) => `${plainKeys(k)} (${fewOf(f.map(field), 3)})`), 3)}.` : '',
     gone.length ? `${gone.length} object${gone.length === 1 ? ' is' : 's are'} missing in the tenant: ${fewOf(gone.map(plainKeys), 3)}.` : '',
+    v.configCheck?.notDeleted?.length ? `${v.configCheck.notDeleted.length} object${v.configCheck.notDeleted.length === 1 ? ' was' : 's were'} to be deleted and ${v.configCheck.notDeleted.length === 1 ? 'is' : 'are'} still there: ${fewOf(v.configCheck.notDeleted.map(plainKeys), 3)}.` : '',
     src.length ? `${src.length} source${src.length === 1 ? '' : 's'} can't connect: ${fewOf(src.map((s) => s.name), 3)}.` : '',
     people.length ? `${people.length} test ${people.length === 1 ? 'identity' : 'identities'} changed unexpectedly: ${fewOf(people, 3)}.` : '',
   ].filter(Boolean).join(' ');

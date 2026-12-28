@@ -435,6 +435,7 @@ test('files kept in Git go with their objects: connector files, finished connect
     // Another colour of a branding that is there: its logo didn't change, so it isn't sent again.
     const brand = JSON.parse(readFileSync('../config/branding-config/Acme.json', 'utf8'));
     brand.object.actionButtonColor = '1F5FD0';
+    brand.object.productName = 'Acme Other';
     writeFileSync('../config/branding-config/Acme.json', JSON.stringify(brand));
     process.chdir('..');
     writeFileSync('changed.txt', 'config/branding-config/Acme.json');
@@ -442,6 +443,7 @@ test('files kept in Git go with their objects: connector files, finished connect
     assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F3', '--ticket', 'F3', '--author', 'test-author'), 0);
     const f3 = JSON.parse(readFileSync('runs/F3/plan.json', 'utf8'));
     assert.deepEqual([f3.adds, Object.keys(f3.modifies)], [[], ['BRANDING_CONFIG::Acme']]);
+    assert.ok(f3.kept.some((t: string) => /Product name \(productName\) is different here, but this field belongs to each tenant/.test(t)), f3.kept.join('|'));
     // The commit changed the driver: it goes in although nothing here remembers what was sent before.
     writeFileSync('changed.txt', 'config/connector-files/Acme Ledger/driver.jar');
     assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1237', '--changed', 'changed.txt', '--out', 'b.json'), 0);

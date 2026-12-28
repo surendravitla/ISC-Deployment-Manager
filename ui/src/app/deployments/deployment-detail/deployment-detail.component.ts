@@ -591,9 +591,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         };
       });
   });
-  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
+  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly fieldWords = fieldWords;
   /** The button says what is deleted too, so nobody approves that unread. */
+  /** Something is deleted that a rollback can't bring back whole. */
+  readonly retiring = computed(() => !!this.data()?.plan.coverage?.deletes?.some((x) => x.effect));
   readonly approveLabel = computed(() => { const n = this.data()?.plan.coverage?.deletes?.length ?? 0; return n ? `Approve and delete ${n} ${plural('object', n)}` : 'Approve'; });
   planned(key: string, path: string) { return this.configCheck()?.values?.[key]?.find((x) => x.path === path); }
   readonly mismatched = computed(() => Object.entries(this.configCheck()?.mismatched ?? {}));
@@ -703,8 +705,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly testPeople = computed(() => { const p = this.data()?.plan; return Math.max((p?.requestedTestIdentities?.length ?? 0) + (p?.autoTestIdentities?.length ?? 0), this.expectedCount()); });
   /** What the check of the deployed objects found, in words. */
   readonly objectsFailed = computed(() => {
-    const cc = this.configCheck(), gone = cc?.missing.length ?? 0, other = this.mismatched().length;
-    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'is' : 'are'} not as planned.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : ''].filter(Boolean).join(' ');
+    const cc = this.configCheck(), gone = cc?.missing.length ?? 0, left = cc?.notDeleted?.length ?? 0, other = this.mismatched().length;
+    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'is' : 'are'} not as planned.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : '', left ? `${left} ${plural('object', left)} ${left === 1 ? 'was' : 'were'} to be deleted and ${left === 1 ? 'is' : 'are'} still there.` : ''].filter(Boolean).join(' ');
   });
   /** Which checks failed, in one or a few sentences: the server's words, or what this page can count for a record of an earlier version. */
   readonly whatFailed = computed(() => (this.verify() as { why?: string } | null)?.why || this.objectsFailed() || 'See below.');

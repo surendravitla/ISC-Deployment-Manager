@@ -4,12 +4,13 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
+import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
 import { GitItem, originOf, repoFiles, secretEnvOf } from './gitfiles';
 import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient, IscError } from './client';
-import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
+import { DELETABLE, NOT_BROUGHT_BACK, RETIRABLE, deleteFeature, deleteObject, deletesInOrder, inUse, notDeletedReason, whatIsLost } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
@@ -134,7 +135,7 @@ export function withPseudoItems(bundle: ExportDoc, att: Attachment[], deletes: s
     else if (a.kind === 'logo') objects.push({ version: 1, self: { type: 'BRANDING_LOGO', name: `${a.source} / ${a.name}`, id: a.sha256 }, object: { ...a } });
     else objects.push({ version: 1, self: { type: 'CUSTOM_CONNECTOR', name: a.connector ?? a.name, id: a.sha256 }, object: { ...a } });
   }
-  for (const d of deletes) objects.push({ version: 1, self: { type: 'DELETE', name: d, id: d }, object: { key: d } });
+  for (const d of deletesInOrder(deletes)) objects.push({ version: 1, self: { type: 'DELETE', name: d, id: d }, object: { key: d } });
   return { ...bundle, objects };
 }
 
@@ -429,6 +430,17 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
 
   for (const x of cov.secrets) if (['enter', 'supplied', 'replaced'].includes(x.state) && !x.key.startsWith('WORKFLOW::')) x.names = namesFor(x.env ?? secretVarName(x.key.split('::').slice(1).join('::'), x.field), i.names);
 
+  // A field that belongs to the tenant is never copied: said, so nobody waits for a change that doesn't come.
+  for (const it of items.filter((o) => !PSEUDO_TYPES.has(String(o.self?.type)))) {
+    const key = keyOf(it), cur = current.get(key.toLowerCase())?.object as Record<string, unknown> | undefined;
+    if (!cur) continue;
+    const differ = neverCopy(key, x.never_copy, i.dataDir).filter((f) => !/[.[]|logo|url/i.test(f)).filter((f) => {
+      const v = (it.object as any)?.[f];
+      return v !== undefined && v !== null && v !== '' && JSON.stringify(canon(v)) !== JSON.stringify(canon(cur[f] ?? null));
+    });
+    if (differ.length) notes.push(`${key}: ${fieldList(differ)} ${differ.length === 1 ? 'is' : 'are'} different here, but ${differ.length === 1 ? 'this field belongs' : 'these fields belong'} to each tenant and ${differ.length === 1 ? 'is' : 'are'} never copied. ${i.target.tenantName} keeps its own. Change ${differ.length === 1 ? 'it' : 'them'} in SailPoint if needed.`);
+  }
+
   // Tenant settings: field by field, never-copy fields, network and sign-in checks.
   for (const it of items.filter((o) => ['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
     const key = keyOf(it);
@@ -468,17 +480,22 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   const deletes = items.filter((o) => o.self?.type === 'DELETE').map((o) => String(o.self?.name));
   if (deletes.length) {
     const launchers = await listNamed<any>(i.target, 'List launchers', 'launchers').catch(() => [] as any[]);
+    const goingToo = new Set(deletes.map((d) => d.toLowerCase()));
     for (const d of deletes) {
-      if (!useFeature('deletes', `DELETE::${d}`)) continue;
-      const type = d.split('::')[0];
-      if (!DELETABLE.has(type)) { blockers.push(`DELETE::${d}: ${notDeletedReason(type)}`); continue; }
+      const type = d.split('::')[0], feature = deleteFeature(type);
+      if (!feature) { blockers.push(`DELETE::${d}: ${notDeletedReason(type)}`); continue; }
+      if (!useFeature(feature, `DELETE::${d}`)) continue;
       const cur = current.get(d.toLowerCase());
       if (!cur) { blockers.push(`DELETE::${d}: it isn't in ${i.target.tenantName}.`); continue; }
-      const u = inUse(d, cur, i.targetExport.objects, launchers);
-      cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: u.effect });
-      if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.join(', ')}.`);
+      const u = inUse(d, cur, i.targetExport.objects, launchers, goingToo);
+      const lost = RETIRABLE.has(type) ? await whatIsLost(i.target, d, cur) : null;
+      if (lost?.blocker) blockers.push(`DELETE::${lost.blocker}`);
+      cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: lost?.effect || u.effect });
+      if (lost?.effect) cautions.push({ id: `retire:${d}`, key: d, text: `${d} is deleted from ${i.target.tenantName}. ${lost.effect}` });
+      if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which may stop working once it is gone.` });
+      if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.slice(0, 10).join(', ')}${u.usedBy.length > 10 ? ` and ${u.usedBy.length - 10} more` : ''}. Delete ${u.usedBy.length === 1 ? 'that' : 'those'} in the same deployment, or change ${u.usedBy.length === 1 ? 'it' : 'them'} first.`);
     }
-    if (cov.deletes.length) highRisk.push(`${cov.deletes.length} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back`);
+    if (cov.deletes.length) highRisk.push(`${cov.deletes.length} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back${cov.deletes.some((d) => NOT_BROUGHT_BACK[d.key.split('::')[0]]) ? ', but not everything that hangs on it: read what is said beside each' : ''}`);
   }
 
   // Objects only in the target, of this deployment's types.
@@ -488,8 +505,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const t = String(o.self?.type);
       if (!types.has(t) || PSEUDO_TYPES.has(t)) continue;
       if ((i.sourceNames[t] ?? []).includes(String(o.self?.name))) continue;
-      cov.targetOnly.push({ key: keyOf(o), deletable: DELETABLE.has(t), reason: DELETABLE.has(t)
-        ? (featureOn(x, 'deletes') ? 'Stays. To delete one, choose it under "Only in" when planning a deployment.' : 'Stays. It can be deleted as a planned change once an admin switches on "Delete in the target".')
+      cov.targetOnly.push({ key: keyOf(o), deletable: !!deleteFeature(t), reason: deleteFeature(t)
+        ? (featureOn(x, deleteFeature(t)!) ? 'Stays. To delete one, choose it under "Only in" when planning a deployment.' : 'Stays. It can be deleted as a planned change once an admin switches on "' + (DELETABLE.has(t) ? 'Delete in the target' : 'Retire sources, roles and profiles') + '".')
         : notDeletedReason(t) });
     }
   }
@@ -744,7 +761,9 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
 
   handlers.SOURCE = async (w) => {
     const key = keyOf(w.item);
-    const plan = cov?.sources.find((s) => s.key === key);
+    let plan = cov?.sources.find((s) => s.key === key);
+    // A retired source that a rollback creates again was never planned as a source.
+    if (!plan && c.rollback) plan = { key, name: String(w.item.self?.name), create: true, connectorType: '', route: 'object', routeReason: '', changes: [], keptLists: [], strippedLists: [], secrets: [], needed: [], problems: [], notes: [], sql: [], files: [] };
     if (!plan) throw new IscError(`${key}: no source plan; plan again.`);
     const fromSandbox = c.rollback ? null : (w.item as GitItem).api ?? (c.source ? await readSource(c.source, plan.name, c.dataDir) : null);
     // A rollback writes back the copy saved at plan time (export format) over the source as the API returns it
@@ -882,13 +901,16 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const cur = c.before.objects.find((o) => keyOf(o).toLowerCase() === d.toLowerCase());
     if (!cur) throw new IscError(`${d} isn't in the saved copy of the target, so it isn't deleted.`);
     const now = (await import('./spconfig')).exportConfig;
-    const live = await now(c.target, [d.split('::')[0], 'IDENTITY_PROFILE', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION'].filter((t, n, a) => a.indexOf(t) === n), `iscdm delete check ${c.run.id}`);
+    const live = await now(c.target, [d.split('::')[0], 'IDENTITY_PROFILE', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION',
+      ...(RETIRABLE.has(d.split('::')[0]) ? ['ACCESS_PROFILE', 'ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'TRANSFORM'] : [])].filter((t, n, a) => a.indexOf(t) === n), `iscdm delete check ${c.run.id}`, undefined, undefined, [d]);
     const curNow = live.objects.find((o) => keyOf(o).toLowerCase() === d.toLowerCase());
     if (!curNow) return { action: 'unchanged', id: d };
     const launchers = await listNamed<any>(c.target, 'List launchers', 'launchers').catch(() => [] as any[]);
-    const u = inUse(d, curNow, live.objects, launchers);
+    // What this deployment deletes as well goes first, but SailPoint may list it a moment longer.
+    const u = inUse(d, curNow, live.objects, launchers, new Set(c.bundle.objects.filter((o) => o.self?.type === 'DELETE').map((o) => String(o.self?.name).toLowerCase())));
     if (u.usedBy.length) throw new IscError(`${d} is still used by ${u.usedBy.join(', ')}; not deleted.`);
-    await deleteObject(c.target, d, curNow);
+    if (RETIRABLE.has(d.split('::')[0])) await (await import('./cleanup')).retireOne(c.target, curNow, live.objects, w.say);
+    else await deleteObject(c.target, d, curNow);
     c.audit('deleted', { key: d });
     return { action: 'updated', id: d, fields: ['deleted'] };
   };

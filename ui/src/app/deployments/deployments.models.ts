@@ -480,7 +480,7 @@ export interface ScanResult {
   target: string;
   objects: ScanObject[];
   onlyInTarget: number;
-  targetOnly?: { key: string; type: string; name: string; deletable: boolean; reason: string }[];
+  targetOnly?: { key: string; type: string; name: string; deletable: boolean; needs?: 'deletes' | 'retire'; reason: string }[];
 }
 
 export interface JobRecord {

@@ -19,7 +19,7 @@ import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSyn
 import { dirname, join } from 'node:path';
 import { Attachment, DeployInputs, configureExtras, deployChecks, keepAttachmentsWithRun, saveAttachment, secretsNotSet, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
 import { type DeployFrom, type SecretEnv, type TenantValue, validateExtras, featureList, featureOffText, featureOn } from './extras';
-import { DELETABLE, notDeletedReason } from './deletes';
+import { deleteFeature, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
 import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
@@ -1196,7 +1196,7 @@ export interface ScanResult {
   objects: ScanObject[];
   onlyInTarget: number;
   /** Objects only in the target: whether this app can delete one as a planned change, and why not. */
-  targetOnly?: { key: string; type: string; name: string; deletable: boolean; reason: string }[];
+  targetOnly?: { key: string; type: string; name: string; deletable: boolean; needs?: 'deletes' | 'retire'; reason: string }[];
 }
 
 /** The last comparison with the sandbox, and beside it the last one with Git. */
@@ -1270,7 +1270,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     }).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
     const targetOnly = res.onlyRight.map((key) => {
       const [type, ...rest] = key.split('::');
-      return { key, type, name: rest.join('::'), deletable: DELETABLE.has(type), reason: DELETABLE.has(type) ? '' : notDeletedReason(type) };
+      return { key, type, name: rest.join('::'), deletable: !!deleteFeature(type), ...(deleteFeature(type) ? { needs: deleteFeature(type)! } : {}), reason: deleteFeature(type) ? '' : notDeletedReason(type) };
     });
     const result: ScanResult = { at: now(), by: who.name, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
     const dir = scanDir(o, !!git);

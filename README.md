@@ -421,11 +421,18 @@ Each plan shows the steps it will run, in this order:
   New deployment page. The plan shows each file's name, size and SHA-256; a connector file is uploaded only when it
   is new or changed in the target. A custom connector is uploaded as a new version and never built on the
   deployer's computer. By default, these need their own "Connector files review" approval.
-- **Deletes** are off until an admin switches them on, and only for transforms, connector rules, workflows, forms,
+- **Deletes** are off until an admin switches them on, and for transforms, connector rules, workflows, forms,
   notification templates and password instructions. A delete is refused while anything in the target still uses
   the object (for a connector rule, sources and service desk integrations are checked), the object is saved
-  first, rollback creates it again, and the approver types the object's name to approve. Sources, identity
-  profiles, roles, access profiles and governance groups are never deleted: the New deployment page says why.
+  first, and rollback creates it again.
+- **Retire sources, roles and profiles** is a switch of its own, off until an admin switches it on. It adds planned
+  deletes of sources, access profiles, roles, identity profiles, lifecycle states, governance groups, SoD and password
+  policies, event triggers, service desk integrations and brandings, for an application that is taken out of use.
+  Choose its role, access profiles and source together: the deployment deletes them in the right order. The plan
+  counts who and what is affected and shows it to the approver as a caution. It stops the plan only where SailPoint
+  would refuse the delete: something that stays still uses the object, or an identity profile still has identities.
+  A rollback creates the objects again. It can't bring back a source's accounts, entitlements, passwords and files,
+  or who had the access; the deployment page lists what is left to do.
 
 Types neither route covers are named in the plan as blockers. Those can still be deployed with
 `"deploy_via": "confighub"`. `"deploy_via": "spconfig"` uses the import API alone. Configuration Hub's API
@@ -1261,6 +1268,7 @@ other than the one who sent it. Limit who can reach the app's server and its dat
   | Attribute sync | `idn:attr-sync-source-config:read`, `idn:attr-sync-source-config:manage` |
   | Connector files | `idn:sources-admin:manage` |
   | Connector rules (and their deletes) | `idn:rule-management-connector:read`, `idn:rule-management-connector:manage` |
+  | Retire sources, roles and profiles | the manage scope of each type, and `sp:search:read` to count who is affected |
   | Workflows; parameters; launchers | `sp:workflow:read`, `sp:workflow:manage`; `sp:parameter-storage:read`; `sp:launcher-admin:read`, `sp:launcher-admin:write` |
   | Forms | `sp:forms:read`, `sp:forms:manage` |
   | Event trigger subscriptions | `sp:trigger-service-subscriptions:read`, `sp:trigger-service-subscriptions:manage` |

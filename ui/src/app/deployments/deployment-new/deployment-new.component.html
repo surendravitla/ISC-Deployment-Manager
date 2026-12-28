@@ -115,7 +115,7 @@
                 <span>When planning, add anything still missing automatically <span class="sub">Checked again against {{ caps()?.tenants?.target || 'the target' }} at planning time; the plan lists what was added.</span></span></label>
               @if (s.targetOnly?.length) {
                 <details><summary>Only in {{ s.target }}: {{ s.targetOnly!.length | number }}</summary>
-                  <p class="quiet">Deployments never delete these unless you choose one here{{ features()['deletes'] ? '' : ' (an admin switches deletes on under Settings, Features)' }}.</p>
+                  <p class="quiet">Deployments never delete these unless you choose one here. Roles, access profiles and sources of a retired application can be chosen together: the plan deletes them in the right order.{{ features()['deletes'] && features()['retire'] ? '' : ' An admin switches deletes on under Settings, Features.' }}</p>
                   <label class="field"><span>Search these by name or type</span><input type="search" [ngModel]="targetOnly.query()" (ngModelChange)="targetOnly.search($event)"></label>
                   <app-list-types [list]="targetOnly" [label]="'only in ' + s.target" />
                   @if (!targetOnly.rows().length) { <p class="quiet">Nothing matches "{{ targetOnly.query() }}".</p> } @else {
@@ -124,8 +124,8 @@
                       <thead><tr><th scope="col">Delete</th><th scope="col">Kind</th></tr></thead>
                       <tbody>
                         @for (t of targetOnly.shown(); track t.key) {
-                          <tr><th scope="row"><label class="pick"><input type="checkbox" [disabled]="!t.deletable || !features()['deletes']" [checked]="deletes().has(t.key)" (change)="toggleDelete(t.key, $any($event.target).checked)">
-                            <span class="break">{{ t.name }}@if (!t.deletable) { <span class="sub">{{ t.reason | plain }}</span> }</span></label></th><td class="quiet">{{ typeLabel(t.type) }}</td></tr>
+                          <tr><th scope="row"><label class="pick"><input type="checkbox" [disabled]="!t.deletable || !features()[t.needs ?? 'deletes']" [checked]="deletes().has(t.key)" (change)="toggleDelete(t.key, $any($event.target).checked)">
+                            <span class="break">{{ t.name }}@if (!t.deletable) { <span class="sub">{{ t.reason | plain }}</span> } @else if (!features()[t.needs ?? 'deletes']) { <span class="sub">{{ t.needs === 'retire' ? 'Off: Retire sources, roles and profiles' : 'Off: Delete in the target' }}</span> }</span></label></th><td class="quiet">{{ typeLabel(t.type) }}</td></tr>
                         }
                       </tbody>
                     </table>

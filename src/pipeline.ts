@@ -1577,6 +1577,8 @@ export interface ConfigCheck {
   values?: Record<string, { path: string; planned: unknown; now: unknown }[]>;
   /** Deployed objects missing from the target after deploy. */
   missing: string[];
+  /** Objects that were to be deleted and are still there. */
+  notDeleted?: string[];
   /** Objects the deployment didn't touch that changed in the target since planning (someone else's change). */
   otherChanges: string[];
   /** Connector rules SailPoint still holds for an approval: not in the target yet, which is no fault. */
@@ -1782,6 +1784,7 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     ...(Object.keys(mine.changed).length ? { values: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])) } : {}),
     // Files and logos are in no export, so they can't be missing from one.
     missing: mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])),
+    ...(run.has('deploy.json') && [...deleted].some((k) => after.objects.some((x) => keyOf(x).toLowerCase() === k)) ? { notDeleted: after.objects.map(keyOf).filter((k) => deleted.has(k.toLowerCase())) } : {}),
     otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].filter((k) => !cameWith(k) && !byOthers.has(k.toLowerCase())).sort(),
     ...(waiting.length ? { waiting } : {}),
   };
@@ -1831,7 +1834,7 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
     cfg = cfg ?? { mismatched: {}, missing: [], otherChanges: [] };
     cfg.mismatched[c.key] = [...new Set([...(cfg.mismatched[c.key] ?? []), ...c.notCleared])];
   }
-  const cfgOk = !cfg || (cfg.missing.length === 0 && Object.keys(cfg.mismatched).length === 0);
+  const cfgOk = !cfg || (cfg.missing.length === 0 && !cfg.notDeleted?.length && Object.keys(cfg.mismatched).length === 0);
   const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk;
   const out: VerifyResult = {
     at: now(), passed, sourcesAfter, newlyFailingSources: newlyFailing,
@@ -1970,8 +1973,36 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => !neverChanged.has(keyOf(o)) && (touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase()))) };
   // Objects that can hold a secret, and types the app writes itself, are restored with the same rules as a deploy:
   // partial updates, never an import that carries a secret-holding list, the target's own workflow secrets.
-  // Ids the saved copy holds are the target's own already.
-  const ownIds = all.objects.flatMap((x) => plainIds(x).map((r) => r.id));
+  // What belonged to a retired source or profile went with it, and comes back with it.
+  const retired = [...deletedKeys].map((k) => k.split('::')), of = (t: string) => retired.filter(([x]) => x === t).map(([, ...n]) => n.join('::'));
+  const goneSources = new Set(of('source')), goneProfiles = of('identity_profile');
+  for (const x of snapshot.objects) {
+    const [type, ...n] = keyOf(x).toLowerCase().split('::'), name = n.join('::');
+    const withSource = ['source_schedule', 'source_attr_sync', 'source_ncd', 'machine_classification'].includes(type) && [...goneSources].some((g) => name === g || name.startsWith(`${g} / `));
+    if ((withSource || (type === 'lifecycle_state' && goneProfiles.some((g) => name.startsWith(`${g} / `)))) && !all.objects.includes(x)) all.objects.push(x);
+  }
+  const notWhole: { key: string; reason: string; fields?: string[] }[] = [];
+  const entitled = (x: SpItem) => /"type":"ENTITLEMENT"/.test(JSON.stringify(x.object ?? {}));
+  all.objects = all.objects.flatMap((x) => {
+    const key = keyOf(x), low = key.toLowerCase(), type = key.split('::')[0];
+    if (!deletedKeys.has(low)) return [x];
+    if (type === 'SOURCE') notWhole.push({ key, reason: 'Created again from the saved copy. Its accounts, entitlements, passwords and uploaded files are in no copy: enter the passwords in SailPoint, upload the files, and aggregate it.' });
+    if (type === 'ROLE') notWhole.push({ key, reason: 'Created again from the saved copy. People who had it by request or by hand don\'t get it back by themselves.' });
+    if (type === 'IDENTITY_PROFILE') notWhole.push({ key, reason: 'Created again from the saved copy, without identities. They come with the next aggregation of its source.' });
+    // An entitlement exists only after its source was aggregated again.
+    if (!goneSources.size || !entitled(x)) return [x];
+    const mine = String((x.object as any)?.source?.name ?? '').toLowerCase();
+    if (type === 'ACCESS_PROFILE' && goneSources.has(mine)) {
+      notWhole.push({ key, reason: 'Created again switched off and without its entitlements, because its source was deleted too. Aggregate the source, add the entitlements and switch it on.' });
+      return [{ ...x, object: { ...x.object, entitlements: [], enabled: false } }];
+    }
+    if (type === 'ROLE') { notWhole.push({ key, reason: 'Created again without its own entitlements, because a source was deleted too. Aggregate the source and add them.' }); return [{ ...x, object: { ...x.object, entitlements: [] } }]; }
+    if (type === 'SOD_POLICY') { notWhole.push({ key, fields: ['everything'], reason: 'Not created again: it names entitlements of a source that was deleted too. Aggregate the source and create the policy again.' }); return []; }
+    return [x];
+  });
+  // Ids the saved copy holds are the target's own already, except those of what was deleted: it gets new ones.
+  const goneIds = new Set(all.objects.filter((x) => deletedKeys.has(keyOf(x).toLowerCase())).map((x) => String(x.self?.id ?? '')));
+  const ownIds = all.objects.flatMap((x) => plainIds(x).map((r) => r.id)).filter((id) => !goneIds.has(String(id)));
   const own = (k: string) => SECRET_TYPES_ROLLBACK.has(k.split('::')[0]) || !!EXTRA_TYPES[k.split('::')[0]];
   const ownItems = all.objects.filter((o) => own(keyOf(o)));
   const restore: ExportDoc = { ...all, objects: all.objects.filter((o) => !own(keyOf(o))) };
@@ -2086,7 +2117,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   cleanup.deleted.push(...filesOff.deleted);
   cleanup.failed.push(...filesOff.failed);
   const notPutBack: NonNullable<RollbackRecord['notPutBack']> = sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'This deployment replaced a file of the same name and SailPoint keeps no earlier copy. Upload the earlier one again on the source.' }));
-  notPutBack.push(...cannotPutBack(run, p));
+  notPutBack.push(...cannotPutBack(run, p), ...notWhole);
   const changedOnes = all.objects.filter((x) => keyOf(x) in p.modifies && !restoreWaiting.includes(keyOf(x)) && !notPutBack.some((n) => n.key === keyOf(x)));
   let differs = await stillDifferent(run, target, actor, changedOnes);
   // SailPoint can accept a write and keep the old value. Written once more, it usually takes it.

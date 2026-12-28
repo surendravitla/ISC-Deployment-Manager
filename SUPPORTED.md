@@ -59,6 +59,7 @@ Configuration Hub approvals when they are switched on.
 | Deploy from Git, by pull request on GitHub | Tested | Export, plan, review, deploy, verification and rollback between two tenants. `ci/github/` |
 | Secrets from `ISCDM_SECRET_` variables; replacing one already set | Tested | The value is read when deploying and kept nowhere |
 | Planned deletes | Tested | Forms; other types use the same route |
+| Retiring an application: sources, roles, access profiles, identity profiles deleted | Untested | |
 | Owners chosen or matched in the target | Tested | |
 | Drift: changes made outside the app | Tested | |
 | Deprecation notes | Tested | |
