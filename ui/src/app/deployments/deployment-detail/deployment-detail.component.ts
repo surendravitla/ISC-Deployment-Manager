@@ -368,7 +368,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (!d || d.deploy || d.plan.previousRun) return [] as string[];
     const fromBlockers = d.approval.planBlockers.map((b) => /^(WORKFLOW::[^:]+): SailPoint has switched off/.exec(b)?.[1]).filter((k): k is string => !!k);
     const fromCautions = (d.plan.cautions ?? []).filter((c) => c.id.startsWith('http:')).map((c) => c.key);
-    return [...new Set([...fromBlockers, ...fromCautions])];
+    const fromNotes = (d.plan.kept ?? []).map((n) => /^(WORKFLOW::.+?) has an HTTP action/.exec(n)?.[1]).filter((k): k is string => !!k);
+    return [...new Set([...fromBlockers, ...fromCautions, ...fromNotes])];
   });
 
   async planWithout(key: string): Promise<void> {

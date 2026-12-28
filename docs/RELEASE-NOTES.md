@@ -72,6 +72,14 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   for it by its id before it says that somebody deleted it, before a deploy stops because of it, and before a state is planned as new.
 - **Fixed: a next stage the rules don't have** was planned for the first tenant instead. The pipeline stops now and says which stages there are:
   a stage is added to `policy.json` first, and deployed to from the change after it.
+- **Approvers acknowledge only what they have to weigh.** How sources and triggers are written, waiting for SailPoint's rate limits and
+  "SailPoint may refuse HTTP actions" are notes on the deployment now. "First use in this tenant" and "Not yet tried on a tenant" are gone from
+  plans and Settings. What was run on a real tenant is listed in [TEST-RESULTS.md](TEST-RESULTS.md).
+- **Fixed: a page wider than a phone** when a field name was long. Everything breaks into lines now, and text keeps its size.
+- **Fixed: a new query on an existing SoD policy stopped the deploy part-way.** SailPoint refuses that change on every one of its APIs, so the plan
+  says it now and names the two ways out.
+- Who made or last changed an SoD policy is no difference any more, and a rollback doesn't ask to set it by hand.
+- The pipeline guide says to approve in one place: the app or the pipeline tool, not both.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles
   no longer fail the checks or stop a deployment, and connector files of a tenant without an upload history are known.
@@ -400,9 +408,8 @@ run on a real tenant or a real service. Each is switched off until an admin swit
 What has been run on a real tenant pair is listed, step by step, in [TEST-RESULTS.md](TEST-RESULTS.md).
 
 
-New, and switched off until an admin switches each on under Settings › Features. Each is marked "Not yet tried
-on a tenant" in Settings and in every plan that uses it until the rules file lists it as tried; the list above
-says which still are not.
+New, and switched off until an admin switches each on under Settings › Features. The list above
+says which were not yet tried on a tenant.
 
 - Sources with secrets: partial updates only, secrets never sent, read back after every write, entries in lists
   matched by an identifying field; new secrets typed on the deploy screen or read from an environment variable.

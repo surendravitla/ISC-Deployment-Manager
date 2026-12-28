@@ -37,7 +37,7 @@ export interface RulesFile {
   rules: Rule[];
   limits: { published: Record<string, Limit>; reads_per_client: { per: number; seconds: number; pace_at: number } };
   plan_checks: { workflow_size_warn_bytes: number };
-  /** Features run on a real tenant (Settings, Features stops marking them "Not yet tried on a tenant"). */
+  /** A record for whoever keeps this file: features run on a real tenant. The app shows nothing from it. */
   features_tried?: { ids: string[] };
 }
 

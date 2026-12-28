@@ -241,7 +241,7 @@ export interface PlanCoverage {
   neverDeployed: string[];
   mayLeaveOut: string[];
   safety: { connectorType: string; status: 'checked' | 'failed' | 'not checked' }[];
-  features: { id: string; label: string; on: boolean; tried: boolean; here?: boolean; keys: string[] }[];
+  features: { id: string; label: string; on: boolean; keys: string[] }[];
 }
 
 /** What the deployer gives on the deploy screen. Secrets are sent with the deploy request only. */
@@ -262,7 +262,7 @@ export interface Attachment {
   reupload?: boolean;
 }
 
-export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean; verifiedIn?: string[] }
+export interface FeatureInfo { id: string; label: string; detail: string }
 export interface SafetyResult { status: 'checked' | 'failed' | 'not checked'; at: string; source: string; survived: string[]; lost: string[]; detail: string }
 export interface CredentialPlace { id: string; how: 'parameter' | 'step' | 'source'; objectId: string; name: string; where: string; kind: string; account: string; address: string; usedBy?: string[]; enabled?: boolean; byHand?: string; readable?: boolean }
 export interface CredentialFound { places: CredentialPlace[]; read: { workflows: number; sources: number; parameters: number }; storage: 'yes' | 'no'; readable: number; tenant: string; query: string }

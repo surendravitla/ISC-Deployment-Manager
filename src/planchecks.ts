@@ -15,6 +15,10 @@ import { ExportDoc, SpItem, keyOf } from './spconfig';
 import { isMasked, looksSecret } from './secrets';
 
 export interface Caution { id: string; key: string; text: string }
+/** Told, not acknowledged: how something is written, or what may happen. An approver has nothing to weigh there. */
+const TOLD = ['source-route:', 'trigger:', 'hub:', 'allowance:', 'http-maybe:'];
+export const isTold = (c: Caution): boolean => TOLD.some((id) => c.id.startsWith(id));
+
 export interface PlanCheckResult { cautions: Caution[]; blockers: string[]; notes: string[] }
 
 const HTTP_ACTION = /^sp:http/i;
@@ -109,7 +113,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
         out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). ${off.plain} (seen ${off.lastSeen.slice(0, 10)}). `
           + 'Unless SailPoint has switched it back on, this workflow will be held back and the rest still deploys.' });
       } else if (http.length) {
-        out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint has paused creating and changing such workflows on some tenants. `
+        out.cautions.push({ id: `http-maybe:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint has paused creating and changing such workflows on some tenants. `
           + `If ${tenant} refuses it, this workflow is held back and the rest still deploys; it can be deployed later with "Deploy held-back objects".` });
       }
       const all = secretFields(it.object?.definition ?? {});

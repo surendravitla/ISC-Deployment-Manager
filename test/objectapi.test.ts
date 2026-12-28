@@ -138,6 +138,18 @@ test('auto route: governance groups, forms, workflows, SoD policies and lifecycl
     });
     assert.equal(prd.objects['SOD_POLICY::ZZ SoD'].object!.policyQuery, 'name:nobody');
     assert.equal(prd.objects['WORKFLOW::ZZ Flow'].object!.description, 'v2');
+    // SailPoint refuses another query on an existing policy: said by the plan, not by the deploy.
+    sbx.objects['SOD_POLICY::ZZ SoD'].object!.description = 's2';
+    assert.equal(await planAndApprove('O4S', ['SOD_POLICY::ZZ SoD'], ['--skip-analysis']), 0);
+    assert.equal(await run('apply', '--run', 'runs/O4S', '--actor', 'test-deployer'), 0);
+    sbx.objects['SOD_POLICY::ZZ SoD'].object!.policyQuery = 'name:somebody';
+    await planAndApprove('O4Q', ['SOD_POLICY::ZZ SoD'], ['--skip-analysis']);
+    // Who made or last changed a policy is history: no difference.
+    sbx.objects['SOD_POLICY::ZZ SoD'].object!.policyQuery = 'name:nobody';
+    Object.assign(sbx.objects['SOD_POLICY::ZZ SoD'].object!, { creatorId: 'a1', modifierId: 'b1' });
+    await planAndApprove('O4H', ['SOD_POLICY::ZZ SoD'], ['--skip-analysis']);
+    assert.deepEqual(JSON.parse(readFileSync('runs/O4H/plan.json', 'utf8')).modifies, {});
+    assert.match(JSON.stringify(JSON.parse(readFileSync('runs/O4Q/plan.json', 'utf8')).blockers), /doesn't let the query of an existing one be changed/);
     prd.ignorePatch.add('ZZ Form');
     assert.equal(prd.objects['FORM_DEFINITION::ZZ Form'].object!.description, 'new form');
     assert.equal(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.identityProfileRef.id, prof(prd).self!.id);

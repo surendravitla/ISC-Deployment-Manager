@@ -110,7 +110,7 @@ test('12 rules from Git: the plan says it waits; 10 are written, the deploy paus
   assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/L12', '--ticket', 'L12', '--author', 'test-author'), 0);
   const run = new Run('runs/L12');
-  assert.match(run.load<{ cautions: { text: string }[] }>('plan.json').cautions.map((c) => c.text).join(' '), /12 calls of a kind SailPoint limits to 10 per 20 minutes .* about 20 minutes/);
+  assert.match(run.load<{ kept: string[] }>('plan.json').kept.join(' '), /12 calls of a kind SailPoint limits to 10 per 20 minutes .* about 20 minutes/);
   assert.equal(await cli('approve', '--run', 'runs/L12', '--approver', 'test-approver'), 0);
   const mine = () => Object.keys(env.prd.objects).filter((k) => k.startsWith('CONNECTOR_RULE::Acme R')).length;
   assert.notEqual(await cli('apply', '--run', 'runs/L12', '--actor', 'test-deployer'), 0);

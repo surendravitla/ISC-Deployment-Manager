@@ -30,7 +30,7 @@ const VOLATILE_KEYS = new Set([
   'id', 'created', 'modified', 'lastUpdated', 'lastModified', 'createdAt', 'updatedAt', 'cloudExternalId',
   'connectorId', 'healthy', 'status', 'since', 'lastAggregationDate', 'jwsHeader', 'jwsSignature',
   'sourceConnected', 'cloudCacheUpdate', 'hasFullAggregationCompleted', 'connectorFileUploadHistory', 'modifiedBy',
-  'accountsFile', 'dateCreated',
+  'accountsFile', 'dateCreated', 'creatorId', 'modifierId',
 ]);
 
 /**

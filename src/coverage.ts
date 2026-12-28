@@ -162,9 +162,9 @@ export interface Coverage {
   /** Workflows the deployer may leave out at deploy time (a new secret while on in the target). */
   mayLeaveOut: string[];
   safety: { connectorType: string; status: SafetyStatus }[];
-  /** Features this plan uses: on or off, tried on a tenant or not. */
+  /** Features this plan uses, on or off. */
   /** `here`: a deployment that used it was verified in this tenant before. */
-  features: { id: string; label: string; on: boolean; tried: boolean; here?: boolean; keys: string[] }[];
+  features: { id: string; label: string; on: boolean; keys: string[] }[];
 }
 
 export interface CoverageResult {
@@ -217,20 +217,6 @@ export function neverDeployFilter(bundle: ExportDoc, x: Extras, names: string[])
   return { bundle: { ...bundle, objects: bundle.objects.filter((o) => !skip(keyOf(o))) }, left };
 }
 
-/** Each feature with the tenants where a deployment that used it was verified: said once for a tenant, not on every approval. */
-export function verifiedIn(runsDir: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const d of existsSync(runsDir) ? readdirSync(runsDir) : []) {
-    try {
-      const read = (f: string) => JSON.parse(readFileSync(join(runsDir, d, f), 'utf8'));
-      if (!existsSync(join(runsDir, d, 'verify.json')) || !read('verify.json').passed) continue;
-      const p = read('plan.json') as { target: string; coverage?: Coverage }, tenant = tenantWord(p.target);
-      for (const f of p.coverage?.features ?? []) if (f.on && !out.get(f.id)?.some((t) => sameTenant(t, tenant))) out.set(f.id, [...(out.get(f.id) ?? []), tenant]);
-    } catch { /* a run that can't be read proves nothing */ }
-  }
-  return out;
-}
-
 export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   const x = i.policy.extras;
   const viaHub = i.policy.deploy_via === 'confighub';
@@ -245,7 +231,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   const current = new Map(i.targetExport.objects.map((o) => [keyOf(o).toLowerCase(), o]));
   const useFeature = (id: string, key: string) => {
     let f = cov.features.find((e) => e.id === id);
-    if (!f) { const info = featureList(i.dataDir).find((e) => e.id === id)!; f = { id, label: info?.label ?? id, on: featureOn(x, id), tried: !!info?.tried, keys: [] }; cov.features.push(f); }
+    if (!f) { const info = featureList(i.dataDir).find((e) => e.id === id)!; f = { id, label: info?.label ?? id, on: featureOn(x, id), keys: [] }; cov.features.push(f); }
     if (!f.keys.includes(key)) f.keys.push(key);
     if (!f.on) blockers.push(`${key}: ${featureOffText(id)}`);
     return f.on;
@@ -534,10 +520,6 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     for (const k of keys) cov.shownRoutes[k] = ph.phase === 'import1' || ph.phase === 'import2' ? 'import' : (cov.routes[k] === 'confighub' ? 'confighub' : 'object');
     if (keys.length) cov.order.push({ step: ++step, label: stepLabel[ph.phase], keys });
   }
-  const untried = cov.features.filter((y) => y.on && !y.tried);
-  const proven = untried.length ? verifiedIn(dirname(i.run.dir)) : new Map<string, string[]>();
-  for (const f of untried) f.here = !!proven.get(f.id)?.some((t) => sameTenant(t, i.target.tenantName));
-  for (const f of untried.filter((y) => !y.here)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `First use in ${i.target.tenantName}: ${f.label} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'}). Look at the result after the deploy. This is said until a deployment with it was verified there.` });
   i.run.save('coverage.json', cov);
   return { coverage: cov, blockers, cautions, notes, highRisk, replaced: filled.applied, missing: filled.missing };
 }
@@ -934,7 +916,7 @@ export function coverageSections(cov: Coverage | null | undefined): { title: str
   if (cov.connectors.length) out.push({ title: 'Custom connectors', lines: cov.connectors.map((c) => `${c.name}: ${c.bytes} bytes, sha256 ${c.sha256}`) });
   if (cov.neverDeployed.length) out.push({ title: 'Never deployed to this tenant', lines: cov.neverDeployed });
   if (cov.features.length) {
-    out.push({ title: 'Features used', lines: cov.features.map((f) => `${f.label}: ${f.on ? 'on' : 'off'}, ${f.tried ? 'run on a real tenant' : f.here ? 'verified in this tenant before' : 'first use in this tenant'} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'})`) });
+    out.push({ title: 'Features used', lines: cov.features.map((f) => `${f.label}: ${f.on ? 'on' : 'off'} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'})`) });
   }
   return out;
 }

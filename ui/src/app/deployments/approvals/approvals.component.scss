@@ -1,5 +1,5 @@
 .item { display: flex; gap: 18px; padding: 18px 20px; border-bottom: 1px solid var(--line); } .item:last-child { border-bottom: 0; } .item.on { background: var(--blue-soft); }
-.item .hit { flex: none; align-self: flex-start; margin: -10px -12px; } .body { flex: 1; min-width: 0; display: grid; gap: 8px; } .body p { margin: 0; overflow-wrap: anywhere; }
+.item .hit { flex: none; align-self: flex-start; margin: -10px -12px; } .body { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } .body p { margin: 0; overflow-wrap: anywhere; }
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; } .top h3 { margin: 0; font-size: 15px; } .top h3 a { display: inline-block; padding: 12px 0; margin: -12px 0; min-width: 44px; min-height: 44px; }
 .sums { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .go { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; margin-bottom: -10px; }
 .objects { max-height: 300px; overflow: auto; } .stay { position: sticky; top: 16px; } .busy { display: flex; align-items: center; gap: 12px; }

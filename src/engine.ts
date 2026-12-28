@@ -17,7 +17,7 @@ import { readText } from './text';
 import { packExisting, readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, secretsNotSet, setDeployInputs, verifiedIn, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
+import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, secretsNotSet, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
 import { type DeployFrom, type SecretEnv, type TenantValue, validateExtras, featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
@@ -2939,9 +2939,9 @@ export async function startFindValues(o: EngineOptions, viewer: Viewer | null, k
   });
 }
 
-export async function safetyResults(o: EngineOptions, viewer: Viewer | null): Promise<{ results: ReturnType<typeof readSafety>; features: (ReturnType<typeof featureList>[number] & { verifiedIn: string[] })[] }> {
+export async function safetyResults(o: EngineOptions, viewer: Viewer | null): Promise<{ results: ReturnType<typeof readSafety>; features: (ReturnType<typeof featureList>[number])[] }> {
   await mustHaveRole(o, 'authors', viewer);
-  return { results: readSafety(dataDirOf(o)), features: ((seen) => featureList(dataDirOf(o)).map((f) => ({ ...f, verifiedIn: seen.get(f.id) ?? [] })))(verifiedIn(o.runsDir)) };
+  return { results: readSafety(dataDirOf(o)), features: featureList(dataDirOf(o)) };
 }
 
 /** Export to Git, step 1: writes the files to a staging folder, scans them and shows the remote. Authors only. */

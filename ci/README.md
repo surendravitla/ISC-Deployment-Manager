@@ -40,7 +40,7 @@ pipeline, set:
 |---|---|
 | `ISCDM_APP_URL` | The address of the app, starting with `https://`. The pipeline has to be able to reach it |
 | `ISCDM_APP_KEY` | The key, as a secret. It hands in deployments of this pipeline and reads their approval, nothing else |
-| `APPROVE_IN` | `app` to approve in the app. Leave it out to approve in the pipeline tool, as above |
+| `APPROVE_IN` | `app` to approve in the app. Leave it out to approve in the pipeline tool, as above. Choose one of the two: with `app`, take the approval off the tool's own production environment, or people are asked twice |
 | `ISCDM_APP_WAIT` | With `app`: minutes the pipeline waits for the approval, 60 unless you say otherwise |
 | `DEPLOY` | With `app`, GitLab and Jenkins: `manual` when somebody has to start each deploy. In Azure DevOps keep the check on `production` for that |
 

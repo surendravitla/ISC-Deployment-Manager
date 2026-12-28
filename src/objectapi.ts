@@ -62,7 +62,8 @@ const FIELDS: Record<string, string[]> = {
   LIFECYCLE_STATE: ['name', 'technicalName', 'description', 'enabled', 'accountActions', 'accessProfileIds', 'emailNotificationOption', 'identityState', 'accessActionConfiguration', 'priority'],
 };
 /** Fields an update can't change. */
-const FIXED: Record<string, string[]> = { ACCESS_PROFILE: ['source'], LIFECYCLE_STATE: ['technicalName'], SOD_POLICY: ['type'] };
+const FIXED: Record<string, string[]> = { ACCESS_PROFILE: ['source'], LIFECYCLE_STATE: ['technicalName'], SOD_POLICY: ['type', 'policyQuery'] };
+const fieldWord = (f: string): string => ({ technicalName: 'the technical name', policyQuery: 'the query', source: 'the source', type: 'the type' })[f] ?? f;
 
 export interface ObjectChange {
   key: string;
@@ -363,7 +364,7 @@ async function createOne(client: IscClient, type: string, body: any): Promise<st
 
 async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<{ fields: string[]; notCleared: string[] }> {
   const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
-  if (fixed.length) throw new IscError(`${type} "${body.name}": ${fixed.join(', ')} can't be changed on an existing object. Change it in the target by hand, or delete and deploy it again.`);
+  if (fixed.length) throw new IscError(`${type} "${body.name}": SailPoint doesn't let ${fixed.map(fieldWord).join(' and ')} of an existing one be changed. Give the changed one a new name, or delete it in the target and deploy it again.`);
   const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !same(body[f], current?.[f]));
   if (!fields.length) return { fields: [], notCleared: [] };
   const what = `Update ${type} ${body.name}`;
@@ -463,7 +464,7 @@ export async function preflightObjects(client: IscClient, items: SpItem[], targe
       for (const f of FIXED[type] ?? []) {
         const a = f === 'source' ? body?.source?.name : body?.[f];
         const b = f === 'source' ? cur?.source?.name : cur?.[f];
-        if (a !== undefined && !same(a, b)) problems.push(`${keyOf(it)}: ${f} can't be changed on an existing object (target has ${JSON.stringify(b)}).`);
+        if (a !== undefined && !same(a, b)) problems.push(`${keyOf(it)}: SailPoint doesn't let ${fieldWord(f)} of an existing one be changed (the target has ${typeof b === 'string' ? `"${b}"` : JSON.stringify(b)}). Give the changed one a new name, or delete it in the target and plan again.`);
       }
     }
   }

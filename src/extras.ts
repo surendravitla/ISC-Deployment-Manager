@@ -1,47 +1,47 @@
 /**
  * Settings added with the wider object coverage: feature switches, values per tenant, objects never deployed to
  * a tenant, where secrets for new objects come from, Git export, the network address check, owner matching and
- * deletions. Every feature that hasn't been run on a real tenant starts switched off.
+ * deletions. Every feature starts switched off.
  */
 
 import { checkFolder, checkRef } from './gitsource';
 import type { PipelinePerson } from './pipelinerecords';
 import { loadRules } from './platform';
 
-/** A switchable feature. `tried` comes from the rules file (featureList): true only once run on a real tenant. */
-export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean }
+/** A switchable feature. */
+export interface FeatureInfo { id: string; label: string; detail: string }
 
 export const FEATURES: FeatureInfo[] = [
-  { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Only the fields of a source that changed are sent, never its passwords, and the app checks afterwards that no password was lost.', tried: false },
-  { id: 'source_details', label: 'Source schedules, attribute sync and native change detection', detail: 'Compared and deployed through their own calls.', tried: false },
-  { id: 'machine_classification', label: 'Machine identity classification', detail: "A source's machine classification settings, only where the tenant has machine identity.", tried: false },
-  { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand or kept in Git, uploaded when new or changed.', tried: false },
-  { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand or kept in Git, uploaded as a new version.', tried: false },
-  { id: 'workflow_route', label: 'Workflows: switch off, keep secrets, restore', detail: "A workflow that is on is switched off while it is updated, then on again. The secrets it uses in the target stay as they are.", tried: false },
-  { id: 'workflow_launchers', label: 'Interactive workflow launchers', detail: 'A new interactive workflow gets its launcher, switched off.', tried: false },
-  { id: 'workflow_parameters', label: 'Workflow parameters by name', detail: 'Parameter storage references are found by name in the target.', tried: false },
-  { id: 'trigger_subscriptions', label: 'Event trigger subscriptions', detail: 'Partial updates only, secrets never sent, read back after every write.', tried: false },
-  { id: 'service_desk', label: 'Service desk integrations', detail: 'Created with secrets passed through, updated with partial updates only.', tried: false },
-  { id: 'org_settings', label: 'Session, lockout, password and public identity settings', detail: 'Tenant-wide settings, field by field.', tried: false },
-  { id: 'org_network', label: 'Network allow list', detail: 'Refused unless the address in Settings stays allowed. Always high risk.', tried: false },
-  { id: 'org_sign_in', label: 'Sign-in provider (single sign-on)', detail: "Switched on or off, and whether people may go around it. The identity provider's addresses, certificate and names always stay the target's own. Needs a typed acknowledgement. Always high risk.", tried: false },
-  { id: 'branding', label: 'Branding', detail: 'Colours, names and texts. A logo is uploaded when one is kept in Git for the tenant; otherwise it stays as it is.', tried: false },
-  { id: 'access_request_settings', label: 'Access request settings', detail: 'Tenant-wide access request settings.', tried: false },
-  { id: 'password_instructions', label: 'Password instructions', detail: 'Custom texts on the password pages.', tried: false },
-  { id: 'notification_templates', label: 'Notification templates (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
-  { id: 'password_policies', label: 'Password policies (direct)', detail: 'Deployed through their own API instead of Configuration Hub.', tried: false },
-  { id: 'deletes', label: 'Delete in the target', detail: 'Planned deletes of transforms, connector rules, workflows, forms, notification templates and password instructions.', tried: false },
-  { id: 'tenant_values', label: 'Values per tenant', detail: 'For what differs between tenants, such as a host name or an email address: you give the value for each tenant and the deploy fills in the right one.', tried: false },
-  { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.', tried: false },
-  { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.', tried: false },
-  { id: 'pipeline_records', label: 'Pipeline deployments in the app', detail: 'Deployments made by GitHub, GitLab, Azure DevOps or Jenkins are listed here too, with their plan, approvals and evidence. Where you choose it, they are also approved here.', tried: false },
-  { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.', tried: false },
-  { id: 'credential_replace', label: 'Replace a credential', detail: 'Finds every workflow, source and parameter of a tenant that uses one token or password, and replaces it everywhere after an approval. Workflow steps are moved to Parameter Storage.', tried: false },
-  { id: 'owner_choice', label: 'Choose owners in the target', detail: "When the owner of an object doesn't exist in the target, choose someone who does. The choice can be remembered.", tried: false },
-  { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.', tried: false },
-  { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.', tried: false },
-  { id: 'deprecation_notes', label: 'Deprecation notes on the plan', detail: 'Lists workflow steps and scripts that use something SailPoint is retiring, and retired calls the app made itself. Information only; never stops a deployment.', tried: false },
-  { id: 'safety_check', label: 'Secret safety check', detail: 'An admin checks, on the sandbox, which secret fields survive the writes of this app for one source type.', tried: false },
+  { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Only the fields of a source that changed are sent, never its passwords, and the app checks afterwards that no password was lost.' },
+  { id: 'source_details', label: 'Source schedules, attribute sync and native change detection', detail: 'Compared and deployed through their own calls.' },
+  { id: 'machine_classification', label: 'Machine identity classification', detail: "A source's machine classification settings, only where the tenant has machine identity." },
+  { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand or kept in Git, uploaded when new or changed.' },
+  { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand or kept in Git, uploaded as a new version.' },
+  { id: 'workflow_route', label: 'Workflows: switch off, keep secrets, restore', detail: "A workflow that is on is switched off while it is updated, then on again. The secrets it uses in the target stay as they are." },
+  { id: 'workflow_launchers', label: 'Interactive workflow launchers', detail: 'A new interactive workflow gets its launcher, switched off.' },
+  { id: 'workflow_parameters', label: 'Workflow parameters by name', detail: 'Parameter storage references are found by name in the target.' },
+  { id: 'trigger_subscriptions', label: 'Event trigger subscriptions', detail: 'Partial updates only, secrets never sent, read back after every write.' },
+  { id: 'service_desk', label: 'Service desk integrations', detail: 'Created with secrets passed through, updated with partial updates only.' },
+  { id: 'org_settings', label: 'Session, lockout, password and public identity settings', detail: 'Tenant-wide settings, field by field.' },
+  { id: 'org_network', label: 'Network allow list', detail: 'Refused unless the address in Settings stays allowed. Always high risk.' },
+  { id: 'org_sign_in', label: 'Sign-in provider (single sign-on)', detail: "Switched on or off, and whether people may go around it. The identity provider's addresses, certificate and names always stay the target's own. Needs a typed acknowledgement. Always high risk." },
+  { id: 'branding', label: 'Branding', detail: 'Colours, names and texts. A logo is uploaded when one is kept in Git for the tenant; otherwise it stays as it is.' },
+  { id: 'access_request_settings', label: 'Access request settings', detail: 'Tenant-wide access request settings.' },
+  { id: 'password_instructions', label: 'Password instructions', detail: 'Custom texts on the password pages.' },
+  { id: 'notification_templates', label: 'Notification templates (direct)', detail: 'Deployed through their own API instead of Configuration Hub.' },
+  { id: 'password_policies', label: 'Password policies (direct)', detail: 'Deployed through their own API instead of Configuration Hub.' },
+  { id: 'deletes', label: 'Delete in the target', detail: 'Planned deletes of transforms, connector rules, workflows, forms, notification templates and password instructions.' },
+  { id: 'tenant_values', label: 'Values per tenant', detail: 'For what differs between tenants, such as a host name or an email address: you give the value for each tenant and the deploy fills in the right one.' },
+  { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.' },
+  { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.' },
+  { id: 'pipeline_records', label: 'Pipeline deployments in the app', detail: 'Deployments made by GitHub, GitLab, Azure DevOps or Jenkins are listed here too, with their plan, approvals and evidence. Where you choose it, they are also approved here.' },
+  { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.' },
+  { id: 'credential_replace', label: 'Replace a credential', detail: 'Finds every workflow, source and parameter of a tenant that uses one token or password, and replaces it everywhere after an approval. Workflow steps are moved to Parameter Storage.' },
+  { id: 'owner_choice', label: 'Choose owners in the target', detail: "When the owner of an object doesn't exist in the target, choose someone who does. The choice can be remembered." },
+  { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.' },
+  { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.' },
+  { id: 'deprecation_notes', label: 'Deprecation notes on the plan', detail: 'Lists workflow steps and scripts that use something SailPoint is retiring, and retired calls the app made itself. Information only; never stops a deployment.' },
+  { id: 'safety_check', label: 'Secret safety check', detail: 'An admin checks, on the sandbox, which secret fields survive the writes of this app for one source type.' },
 ];
 
 export interface TenantValue {
@@ -205,7 +205,7 @@ export function featureInfo(id: string): FeatureInfo | undefined {
 /** The sentence shown when a plan needs a feature that is switched off. */
 export function featureOffText(id: string): string {
   const f = featureList().find((x) => x.id === id);
-  return `${f?.label ?? id} is switched off${f && !f.tried ? " (it hasn't been tried on a real tenant yet)" : ''}. An admin can switch it on under Settings, Features.`;
+  return `${f?.label ?? id} is switched off. An admin can switch it on under Settings, Features.`;
 }
 
 function strList(v: unknown): string[] {

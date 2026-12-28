@@ -44,9 +44,8 @@ network that can reach your tenants.
 > **New in version 1.1.0, all switched off.** Sources with secrets, workflows with secrets, event trigger
 > subscriptions, service desk integrations, tenant settings, connector files, custom connectors, planned
 > deletes, values per tenant, Export to Git and the Secret safety check are new. Each is off until an admin
-> switches it on under **Settings › Features**, and each is marked **"Not yet tried on a tenant"** there and in
-> every plan that uses it, until you have tried it on your own test tenant and marked it as tried (see
-> [TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md)).
+> switches it on under **Settings › Features**. Try one on your own test tenant before you use it for production
+> (see [TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md)).
 >
 > While they are off, a plan that would deploy a **workflow that uses a secret**, a **source with a secret inside
 > a list** (such as an Active Directory domain password) or an **event trigger subscription with HTTP basic or
@@ -303,12 +302,15 @@ the total SailPoint gave.
 
 Some findings don't block a plan but are shown to approvers, who acknowledge them by approving:
 
-- A workflow with an HTTP action. SailPoint has paused creating and changing these on some tenants; if the target
-  refuses it, the workflow is held back and the rest deploys (see "Held-back objects"). The deployment page also
-  offers **Plan again without it** before deploying.
+- A workflow with an HTTP action, on a target where SailPoint refused one before. The workflow is held back and the
+  rest deploys (see "Held-back objects"). The deployment page also offers **Plan again without it** before deploying.
 - An owner who isn't in the target, matches more than one identity, or is inactive there.
 - Workflow fields that hold secrets: SailPoint doesn't export them, so they have to be set again after the deploy.
 - Very large workflows (over 1.5 MB).
+- Anything somebody has to do by hand afterwards, or that a rollback can't put back.
+
+What only explains how something is written (a source with partial updates,
+waiting for SailPoint's rate limits) is a note on the deployment page and in the report. Nobody has to acknowledge it.
 
 At deploy time the app also notes SailPoint tasks running on the target (identity refreshes, aggregations), since
 checks after the deploy may see their effects.
@@ -338,7 +340,7 @@ first, lifecycle states last).
   replaced whole, because their APIs work that way).
 - **While planning**, every reference is looked up in the target. A missing source, owner, entitlement or
   governance group blocks the plan, as does a change to a field SailPoint can't update (an access profile's
-  source, a lifecycle state's technical name, an SoD policy's type).
+  source, a lifecycle state's technical name, an SoD policy's type or the query of a general policy).
 - **On deploy**, if a write fails the deploy stops there and is recorded as *partial*, listing what was
   already written. Rollback undoes it.
 
@@ -519,8 +521,7 @@ All calls to a tenant go through one gate, whichever part of the app makes them:
 SailPoint's answers are read with `rules/platform-rules.json`: which answers mean a switched-off feature, a
 missing permission, a blocked network address, a header SailPoint now requires, a removed or moved call, or a
 rate limit, each with a plain sentence and the next step. An admin can load a newer copy into the data folder
-without a new release. Its `features_tried` list names the features that have been run on a real tenant; the
-others are marked "Not yet tried on a tenant".
+without a new release.
 
 What is learned is kept per tenant in the data folder's `observations` folder and shown under Settings ›
 SailPoint platform, where admins mark a feature fixed, restore an allowance or dismiss a notice. Each file is
@@ -564,7 +565,7 @@ part-way with the workflow named; roll back, then plan again without it.
 
 ## Deprecation notes
 
-Switched off until tried on a tenant (Settings › Features, "Deprecation notes on the plan"). When on, every plan
+Off until you switch it on (Settings › Features, "Deprecation notes on the plan"). When on, every plan
 lists what it found of things SailPoint is retiring. It is information only: it never blocks a plan, never needs
 acknowledging and never changes the risk.
 
@@ -865,7 +866,7 @@ is pushed, never the default one, and the page links to where you open the pull 
 
 ## Deploy from Git
 
-Switched off until tried on a tenant (Settings, Features, "Deploy from Git"). A deployment then takes its objects from
+Off until you switch it on (Settings, Features, "Deploy from Git"). A deployment then takes its objects from
 one commit of a repository instead of the sandbox. The rest is the same: plan, approval, deploy, verification, rollback
 and evidence.
 

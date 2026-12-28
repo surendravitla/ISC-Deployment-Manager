@@ -1,6 +1,6 @@
 # Trying the new features on a partner tenant
 
-Version 1.1.0 ships every new feature switched off and marked "Not yet tried on a tenant". This is the order to
+Version 1.1.0 ships every new feature switched off. This is the order to
 try them in: steps that only read come first, then writes that are easy to undo, then the ones that touch
 secrets. Use a sandbox and a partner or test tenant, never production.
 
@@ -11,14 +11,10 @@ Ground rules for every step:
 - Don't run several plans or deploys at once to see what SailPoint's rate limits do. The app keeps to the limits
   by itself; one deploy at a time is enough.
 - After each step, open the change report and check its "How it is deployed" and "Secrets" sections.
-- When a feature has passed, add its id to `features_tried.ids` in a copy of `rules/platform-rules.json` and put
-  that copy in the data folder (see "What SailPoint's answers teach the app" in the README). It then stops being
-  marked "Not yet tried on a tenant". The ids are in `src/extras.ts` and in the rules file's own note.
 
 ## Part 1: nothing is written
 
-1. **Install and look.** Install 1.1.0. Under Settings, Features, every switch is off and marked "Not yet tried on
-   a tenant". Plan and deploy one ordinary change you have deployed with 1.0.0 before (a transform) and check it
+1. **Install and look.** Install 1.1.0. Under Settings, Features, every switch is off. Plan and deploy one ordinary change you have deployed with 1.0.0 before (a transform) and check it
    works the same.
 2. **The new blockers.** With every feature still off, plan (don't deploy):
    - an Active Directory source whose description you changed in the sandbox;

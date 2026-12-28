@@ -552,6 +552,7 @@ export class FakeTenant {
         const it = this.objects[key];
         const b = json();
         if (this.failWrites.has(it.self!.name!)) return this.send(res, this.failStatus, { error: 'simulated failure' });
+        if (type === 'SOD_POLICY' && m === 'PUT' && (it.object as any)?.type === 'GENERAL' && b.policyQuery !== (it.object as any).policyQuery) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
         if (m === 'PATCH' && this.ignorePatch.delete(it.self!.name!)) return this.send(res, 200, it.object);
         if (m === 'PATCH') {
           for (const op of b as any[]) {

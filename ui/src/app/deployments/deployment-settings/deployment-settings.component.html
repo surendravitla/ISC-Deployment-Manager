@@ -446,13 +446,13 @@
 
         <section class="panel" id="s-features" [hidden]="current() !== 'features'" aria-labelledby="h-features">
           <div class="panel-head"><h2 tabindex="-1" id="h-features">Features</h2></div>
-          <p class="panel-note">Everything here is optional and starts off. Switch on only what you need. If a deployment needs one that is off, its plan says which. "Not yet tried on a tenant" means no deployment that used it has been verified yet. The first one in each tenant is pointed out to its approver.</p>
+          <p class="panel-note">Everything here is optional and starts off. Switch on only what you need. If a deployment needs one that is off, its plan says which.</p>
           @for (g of featureGroups(); track g.label) {
             <div class="group-head"><h3>{{ g.label }}</h3><p class="sub">{{ g.about }}</p></div>
             <div class="rows">
               @for (f of g.list; track f.id) {
                 <div class="row"><span class="row-label">{{ f.label }}
-                  <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }@if (f.verifiedIn?.length) {&ngsp;<em>Verified here in {{ f.verifiedIn!.join(', ') }}.</em> } @else if (!f.tried) {&ngsp;<em>Not yet tried on a tenant.</em> }</span></span>
+                  <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }</span></span>
                   <label class="check"><input type="checkbox" [attr.aria-label]="f.label" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"><span class="badge" [class.ok]="d.extras.features[f.id]" [class.bad]="!d.extras.features[f.id]">{{ d.extras.features[f.id] ? 'On' : 'Off' }}</span></label></div>
               }
             </div>
