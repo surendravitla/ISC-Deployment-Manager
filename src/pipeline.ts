@@ -279,7 +279,7 @@ export function withSourceIdsOf(it: SpItem, targetIds: Record<string, string>): 
 const NEVER_CHANGES: Record<string, [string, string]> = {
   // Taken without a word, and only half done: the settings of the new connector on the old one.
   SOURCE: ['connectorClass', 'the connector of an existing source'],
-  TRANSFORM: ['type', 'the type of an existing transform'], TRIGGER_SUBSCRIPTION: ['triggerId', 'the trigger of an existing subscription'],
+  TRANSFORM: ['type', 'the type of an existing transform'], CONNECTOR_RULE: ['type', 'the type of an existing connector rule'], TRIGGER_SUBSCRIPTION: ['triggerId', 'the trigger of an existing subscription'],
 };
 
 export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient, o: PlanOptions): Promise<Plan> {
