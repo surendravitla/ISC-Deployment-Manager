@@ -485,6 +485,10 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     // profile doesn't hold its delete back, and a new access profile on a source that goes does.
     const written = items.filter((o) => !PSEUDO_TYPES.has(String(o.self?.type))), byKey = new Map(written.map((o) => [keyOf(o).toLowerCase(), o]));
     const afterwards = [...i.targetExport.objects.filter((o) => !byKey.has(keyOf(o).toLowerCase())), ...written];
+    // Counted a few at a time: one after the other takes minutes when hundreds of roles go.
+    const losses = new Map<string, Awaited<ReturnType<typeof whatIsLost>>>(), count = deletes.filter((d) => RETIRABLE.has(d.split('::')[0]) && current.has(d.toLowerCase()));
+    if (featureOn(x, 'retire')) await Promise.all([0, 1, 2, 3, 4].map(async (n) => { for (let k = n; k < count.length; k += 5) losses.set(count[k], await whatIsLost(i.target, count[k], current.get(count[k].toLowerCase())!)); }));
+    const nobodyHas: string[] = [];
     for (const d of deletes) {
       const type = d.split('::')[0], feature = deleteFeature(type);
       if (!feature) { blockers.push(`DELETE::${d}: ${notDeletedReason(type)}`); continue; }
@@ -495,13 +499,15 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       // Workflows and forms name what they use by an id, which only the target's own copies hold.
       const u = inUse(d, cur, RETIRABLE.has(type) ? afterwards : [...i.targetExport.objects, ...written], launchers, goingToo);
       u.usedBy = [...new Set(u.usedBy)];
-      const lost = RETIRABLE.has(type) ? await whatIsLost(i.target, d, cur) : null;
+      const lost = losses.get(d) ?? null;
       if (lost?.blocker) blockers.push(`DELETE::${lost.blocker}`);
       cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: lost?.effect || u.effect });
-      if (lost?.effect) cautions.push({ id: `retire:${d}`, key: d, text: `${d} is deleted from ${i.target.tenantName}. ${lost.effect}` });
+      if (lost?.nobody) nobodyHas.push(d);
+      else if (lost?.effect) cautions.push({ id: `retire:${d}`, key: d, text: `${d} is deleted from ${i.target.tenantName}. ${lost.effect}` });
       if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which may stop working once it is gone.` });
       if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.slice(0, 10).join(', ')}${u.usedBy.length > 10 ? ` and ${u.usedBy.length - 10} more` : ''}. Delete ${u.usedBy.length === 1 ? 'that' : 'those'} in the same deployment, or change ${u.usedBy.length === 1 ? 'it' : 'them'} first.`);
     }
+    if (nobodyHas.length) cautions.push({ id: 'retire:nobody', key: nobodyHas[0], text: `${nobodyHas.slice(0, 10).join(', ')}${nobodyHas.length > 10 ? ` and ${nobodyHas.length - 10} more` : ''} ${nobodyHas.length === 1 ? 'is' : 'are'} deleted from ${i.target.tenantName}. Nobody has ${nobodyHas.length === 1 ? 'it' : 'any of them'}. A rollback creates ${nobodyHas.length === 1 ? 'it' : 'them'} again.` });
     if (cov.deletes.length) highRisk.push(`${cov.deletes.length} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back${cov.deletes.some((d) => NOT_BROUGHT_BACK[d.key.split('::')[0]]) ? ', but not everything that belonged to ' + (cov.deletes.length === 1 ? 'it' : 'them') + '. What is lost is listed beside each' : ''}`);
   }
 
@@ -903,21 +909,37 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     return { action: created ? 'created' : 'updated', id: String(conn.id) };
   };
 
+  // The target is read once for all deletes, and again every few minutes: with hundreds of them, once for each would take hours.
+  let read: { at: number; doc: ExportDoc; launchers: any[] } | null = null;
+  const goingToo = c.bundle.objects.filter((o) => o.self?.type === 'DELETE').map((o) => String(o.self?.name));
+  const goneInBulk = new Set<string>(), askedInBulk = new Set<string>();
   handlers.DELETE = async (w) => {
-    const d = String(w.item.self?.name);
+    const d = String(w.item.self?.name), type = d.split('::')[0];
     const cur = c.before.objects.find((o) => keyOf(o).toLowerCase() === d.toLowerCase());
     if (!cur) throw new IscError(`${d} isn't in the saved copy of the target, so it isn't deleted.`);
-    const now = (await import('./spconfig')).exportConfig;
-    const live = await now(c.target, [d.split('::')[0], 'IDENTITY_PROFILE', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION',
-      ...(RETIRABLE.has(d.split('::')[0]) ? ['ACCESS_PROFILE', 'ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'TRANSFORM'] : [])].filter((t, n, a) => a.indexOf(t) === n), `iscdm delete check ${c.run.id}`, undefined, undefined, [d]);
-    const curNow = live.objects.find((o) => keyOf(o).toLowerCase() === d.toLowerCase());
-    if (!curNow) return { action: 'unchanged', id: d };
-    const launchers = await listNamed<any>(c.target, 'List launchers', 'launchers').catch(() => [] as any[]);
+    if (!read || Date.now() - read.at > 5 * 60_000) {
+      const types = new Set([...goingToo.map((k) => k.split('::')[0]), 'IDENTITY_PROFILE', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION',
+        ...(goingToo.some((k) => RETIRABLE.has(k.split('::')[0])) ? ['ACCESS_PROFILE', 'ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'TRANSFORM'] : [])]);
+      const doc = await (await import('./spconfig')).exportConfig(c.target, [...types], `iscdm delete check ${c.run.id}`, undefined, undefined, goingToo);
+      read = { at: Date.now(), doc, launchers: await listNamed<any>(c.target, 'List launchers', 'launchers').catch(() => [] as any[]) };
+    }
+    const live = read, find = (k: string) => live.doc.objects.find((o) => keyOf(o).toLowerCase() === k.toLowerCase());
+    const curNow = find(d);
+    if (!curNow || goneInBulk.has(d.toLowerCase())) { if (curNow) c.audit('deleted', { key: d }); return { action: curNow ? 'updated' : 'unchanged', id: d, ...(curNow ? { fields: ['deleted'] } : {}) }; }
     // What this deployment deletes as well goes first, but SailPoint may list it a moment longer.
-    const u = inUse(d, curNow, live.objects, launchers, new Set(c.bundle.objects.filter((o) => o.self?.type === 'DELETE').map((o) => String(o.self?.name).toLowerCase())));
-    if (u.usedBy.length) throw new IscError(`${d} is still used by ${u.usedBy.join(', ')}; not deleted.`);
-    if (RETIRABLE.has(d.split('::')[0])) await (await import('./cleanup')).retireOne(c.target, curNow, live.objects, w.say);
-    else await deleteObject(c.target, d, curNow);
+    const also = new Set(goingToo.map((k) => k.toLowerCase()));
+    const usedBy = (k: string, x: SpItem) => inUse(k, x, live.doc.objects, live.launchers, also).usedBy;
+    const u = usedBy(d, curNow);
+    if (u.length) throw new IscError(`${d} is still used by ${u.slice(0, 10).join(', ')}${u.length > 10 ? ` and ${u.length - 10} more` : ''}; not deleted.`);
+    if (RETIRABLE.has(type)) {
+      const { retireOne, retireMany } = await import('./cleanup');
+      if (!askedInBulk.has(type)) {
+        askedInBulk.add(type);
+        const free = goingToo.filter((k) => k.startsWith(`${type}::`)).map((k) => find(k)).filter((x): x is SpItem => !!x && !usedBy(keyOf(x), x).length);
+        for (const k of await retireMany(c.target, type, free, w.say)) goneInBulk.add(k.toLowerCase());
+      }
+      if (!goneInBulk.has(d.toLowerCase())) await retireOne(c.target, curNow, live.doc.objects, w.say);
+    } else await deleteObject(c.target, d, curNow);
     c.audit('deleted', { key: d });
     return { action: 'updated', id: d, fields: ['deleted'] };
   };

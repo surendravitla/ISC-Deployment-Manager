@@ -706,7 +706,8 @@
               @if (d.plan.cautions?.length) { <p class="quiet small">Approving acknowledges the {{ d.plan.cautions!.length === 1 ? 'caution' : d.plan.cautions!.length + ' cautions' }} under Pre-deploy checks.</p> }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
-                  <ul class="names">@for (x of d.plan.coverage!.deletes; track x.key) { <li>{{ typeLabel(x.key) }}: <strong>{{ splitKey(x.key).name }}</strong>@if (x.effect) { <span class="sub">{{ x.effect }}</span> }</li> }</ul>
+                  <ul class="names">@for (x of allDeletes() ? d.plan.coverage!.deletes : d.plan.coverage!.deletes.slice(0, 25); track x.key) { <li>{{ typeLabel(x.key) }}: <strong>{{ splitKey(x.key).name }}</strong>@if (x.effect) { <span class="sub">{{ x.effect }}</span> }</li> }</ul>
+                  @if (d.plan.coverage!.deletes.length > 25) { <button class="linklike" type="button" [attr.aria-expanded]="allDeletes()" (click)="allDeletes.set(!allDeletes())">{{ allDeletes() ? 'Show the first 25' : 'Show all ' + d.plan.coverage!.deletes.length }}</button> }
                   <p class="quiet small">A copy of each is kept first, so a rollback can {{ retiring() ? 'create it again, without what is named above' : 'bring it back' }}.</p></div>
               }
               @if (decisionError()) { <p class="error" role="alert">{{ decisionError() }}</p> }

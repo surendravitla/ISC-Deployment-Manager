@@ -50,7 +50,7 @@ test('role, access profile and source of an application are deleted together in 
   assert.equal(p.risk.level, 'high');
   const said = p.cautions.map((c: any) => c.text).join('\n');
   assert.match(said, /SOURCE::Acme Old App is deleted from acme\. 1,240 accounts \(.*\) and .* go with it\..*can't bring back its accounts, entitlements, passwords/);
-  assert.match(said, /ROLE::Acme Old Role is deleted from acme.*(lose|Nobody has it)/);
+  assert.match(said, /ROLE::Acme Old Role.* deleted from acme.*(lose|Nobody has)/);
   assert.equal(await cli('approve', '--run', 'runs/T3', '--approver', 'approver'), 0);
   assert.equal(await cli('apply', '--run', 'runs/T3', '--actor', 'deployer'), 0);
   for (const k of [SRC, AP, ROLE]) assert.ok(!(k in prd.objects), `${k} is gone`);
@@ -95,4 +95,27 @@ test('what counts is the target as the deployment leaves it: a use it adds stops
   const back = prd.objects[AP];
   assert.ok(back, 'the access profile is back');
   assert.equal((prd.objects[ROLE].object as any).accessProfiles[0].id, back.self!.id, 'the role has the new one');
+});
+
+test('many roles and access profiles are deleted 50 at a time after one look at the tenant, and all come back', async () => {
+  const { prd } = env;
+  const keys: string[] = [];
+  for (let n = 1; n <= 120; n++) {
+    prd.add(item('ACCESS_PROFILE', `Acme A${n}`, { name: `Acme A${n}`, enabled: true, source: ref('SOURCE', 'Acme Old App', 'SRC-OLD'), entitlements: [ref('ENTITLEMENT', 'old-reader', 'ent-old')] }, `AP-${n}`));
+    prd.add(item('ROLE', `Acme R${n}`, { name: `Acme R${n}`, enabled: true, accessProfiles: [ref('ACCESS_PROFILE', `Acme A${n}`, `AP-${n}`)], entitlements: [] }, `ROLE-${n}`));
+    keys.push(`ACCESS_PROFILE::Acme A${n}`, `ROLE::Acme R${n}`);
+  }
+  const { code, p } = await plan('T8', keys);
+  assert.equal(code, 0, p.blockers.join(' | '));
+  const about = p.cautions.filter((x: any) => /^(retire|named):/.test(x.id));
+  assert.equal(about.length, 1, 'one caution for what nobody has');
+  assert.match(about[0].text, /and 230 more are deleted from acme\. Nobody has any of them/);
+  assert.equal(await cli('approve', '--run', 'runs/T8', '--approver', 'approver'), 0);
+  const before = prd.callTimes.length;
+  assert.equal(await cli('apply', '--run', 'runs/T8', '--actor', 'deployer'), 0);
+  assert.ok(prd.callTimes.length - before < 150, `${prd.callTimes.length - before} calls for 240 deletes`);
+  assert.ok(keys.every((k) => !(k in prd.objects)));
+  await cli('rollback', '--run', 'runs/T8', '--actor', 'deployer', '--reason', 'test');
+  assert.ok(keys.every((k) => k in prd.objects));
+  assert.equal((prd.objects['ROLE::Acme R7'].object as any).accessProfiles[0].id, prd.objects['ACCESS_PROFILE::Acme A7'].self!.id);
 });

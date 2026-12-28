@@ -1048,7 +1048,8 @@ export async function resolveIdentities(target: IscClient, entries: string[]): P
   for (const e of entries.filter((x) => !found.has(x))) {
     let hits: { id: string; name?: string; displayName?: string; identityProfile?: { name?: string } }[];
     try {
-      hits = await search(`name:${quote(e)} OR displayName:${quote(e)}`, 6);
+      hits = await search(`name.exact:${quote(e)} OR displayName.exact:${quote(e)}`, 6);
+      if (!hits.length) hits = await search(`name:${quote(e)} OR displayName:${quote(e)}`, 6);
     } catch (err) {
       problems.push(`Test identity "${e}" couldn't be looked up in ${target.tenantName} (${(err as Error).message.slice(0, 120)}).`);
       continue;

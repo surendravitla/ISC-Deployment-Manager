@@ -148,14 +148,17 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
   const owners = [...ownersOf(bundle, new Set(o.matched ?? []))].slice(0, MAX_OWNER_LOOKUPS);
   const found = new Map<string, Hit[]>();
   const failed = new Map<string, string>();
-  const find = async (names: string[], limit: number) => (await target.request<Hit[]>('Find owner', 'POST', '/search/v1',
-    { params: { limit }, data: { indices: ['identities'], query: { query: names.map((n) => `name:${q(n)}`).join(' OR ') } } })).data ?? [];
+  const find = async (names: string[], limit: number, field = 'name.exact') => (await target.request<Hit[]>('Find owner', 'POST', '/search/v1',
+    { params: { limit }, data: { indices: ['identities'], query: { query: names.map((n) => `${field}:${q(n)}`).join(' OR ') } } })).data ?? [];
   for (let i = 0; i < owners.length; i += OWNERS_PER_SEARCH) {
     const part = owners.slice(i, i + OWNERS_PER_SEARCH).map(([n]) => n);
     try {
+      const same = (hits: Hit[], n: string) => hits.filter((h) => String(h.name ?? '').toLowerCase() === n.toLowerCase());
       const hits = await find(part, 250);
-      if (hits.length >= 250) for (const n of part) found.set(n, await find([n], 3));
-      else for (const n of part) found.set(n, hits.filter((h) => String(h.name ?? '').toLowerCase() === n.toLowerCase()));
+      for (const n of part) found.set(n, same(hits, n));
+      // Written with other capitals: only the plain search finds that, with every longer name that holds the words.
+      const rest = part.filter((n) => !found.get(n)!.length);
+      if (rest.length) { const more = await find(rest, 250, 'name'); for (const n of rest) found.set(n, same(more, n)); }
     } catch (e) {
       for (const n of part) failed.set(n, (e as Error).message.slice(0, 120));
     }

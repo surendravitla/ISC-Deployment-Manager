@@ -122,10 +122,15 @@ export async function searchPeople(target: IscClient, text: string, limit = 15):
 
 /** Everyone in the target with exactly this user name. */
 export async function peopleNamed(target: IscClient, name: string): Promise<Person[]> {
-  const r = await target.request<any[]>('Find a person by name', 'POST', '/search/v1', {
-    params: { limit: 10 }, data: { indices: ['identities'], query: { query: `name:${quote(name)}` } },
-  });
-  return (r.data ?? []).map(person).filter((p) => p.id && p.name.toLowerCase() === name.toLowerCase());
+  // Exactly this name, and otherwise the same name with other capitals: a plain search also finds every longer name that holds it.
+  for (const field of ['name.exact', 'name']) {
+    const r = await target.request<any[]>('Find a person by name', 'POST', '/search/v1', {
+      params: { limit: 250 }, data: { indices: ['identities'], query: { query: `${field}:${quote(name)}` } },
+    });
+    const hits = (r.data ?? []).map(person).filter((p) => p.id && p.name.toLowerCase() === name.toLowerCase());
+    if (hits.length) return hits;
+  }
+  return [];
 }
 
 /** The person the app signs in to the target as, when the sign-in belongs to one. */

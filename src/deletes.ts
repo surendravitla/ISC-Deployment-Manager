@@ -132,7 +132,7 @@ export async function deleteObject(client: IscClient, key: string, current: SpIt
 }
 
 /** How much hangs on an object that is to be retired, counted in the tenant: for the people who approve it. */
-export async function whatIsLost(client: IscClient, key: string, current: SpItem): Promise<{ effect: string; blocker?: string }> {
+export async function whatIsLost(client: IscClient, key: string, current: SpItem): Promise<{ effect: string; blocker?: string; nobody?: boolean }> {
   const [type, ...rest] = key.split('::');
   const name = String(current.self?.name ?? rest.join('::'));
   const quoted = JSON.stringify(name);
@@ -146,18 +146,18 @@ export async function whatIsLost(client: IscClient, key: string, current: SpItem
   const many = (n: number | null, one: string, more: string) => (n === null ? `an unknown number of ${more}` : `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`);
   const lost = NOT_BROUGHT_BACK[type] ? ` A rollback creates it again, but can't bring back ${NOT_BROUGHT_BACK[type]}.` : '';
   if (type === 'SOURCE') {
-    const people = await count('identities', `@accounts(source.name:${quoted})`), ents = await count('entitlements', `source.name:${quoted}`);
+    const people = await count('identities', `@accounts(source.name.exact:${quoted})`), ents = await count('entitlements', `source.name.exact:${quoted}`);
     // Accounts that belong to nobody are lost as well, and search counts only people.
     const accounts = await client.request('Count accounts', 'GET', '/accounts/v1', { params: { filters: `sourceId eq "${current.self?.id ?? ''}"`, limit: 1, count: true } })
       .then((r) => { const v = (r.headers as any)?.['x-total-count'] ?? (r.headers as any)?.['X-Total-Count']; return v === undefined || v === '' ? null : Number(v); }, () => null);
     return { effect: `${many(accounts, 'account', 'accounts')} (${people === 0 ? 'none belongs to a person' : `${many(people, 'person has', 'people have')} one`}) and ${many(ents, 'entitlement', 'entitlements')} go with it.${lost}`.replace(/^./, (c) => c.toUpperCase()) };
   }
   if (type === 'ROLE' || type === 'ACCESS_PROFILE') {
-    const n = await count('identities', `@access(type:${type} AND name:${quoted})`);
-    return { effect: `${n === 0 ? 'Nobody has it.' : `${many(n, 'person has', 'people have')} it and ${n === 1 ? 'loses' : 'lose'} it.`}${lost}`.replace(/^./, (c) => c.toUpperCase()) };
+    const n = await count('identities', `@access(type:${type} AND name.exact:${quoted})`);
+    return { ...(n === 0 ? { nobody: true } : {}), effect: `${n === 0 ? 'Nobody has it.' : `${many(n, 'person has', 'people have')} it and ${n === 1 ? 'loses' : 'lose'} it.`}${lost}`.replace(/^./, (c) => c.toUpperCase()) };
   }
   if (type === 'IDENTITY_PROFILE') {
-    const n = await count('identities', `identityProfile.name:${quoted}`);
+    const n = await count('identities', `identityProfile.name.exact:${quoted}`);
     return { effect: `Its lifecycle states go with it.${n === 0 ? ' It has no identities.' : lost}`, ...(n ? { blocker: `${key} still has ${many(n, 'identity', 'identities')}. SailPoint deletes an identity profile only when it has none: move or remove them first.` } : {}) };
   }
   if (type === 'GOVERNANCE_GROUP') {

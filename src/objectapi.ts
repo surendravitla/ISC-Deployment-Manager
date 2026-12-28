@@ -138,7 +138,7 @@ export class Resolver {
 
   private async search(index: string, query: string): Promise<any[]> {
     const api = this.client.api(SearchApi);
-    return ((await this.client.call(`Search ${index}`, () => api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 50 }))) ?? []) as any[];
+    return ((await this.client.call(`Search ${index}`, () => api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 250 }))) ?? []) as any[];
   }
 
   /**
@@ -166,7 +166,7 @@ export class Resolver {
       return ((await this.client.call(`Search ${index}`, () => api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 250 }))) ?? []) as any[];
     };
     for (const part of chunks([...people])) {
-      const hits = await many('identities', part.map((n) => `name:${JSON.stringify(n)} OR displayName:${JSON.stringify(n)}`).join(' OR ')).catch(() => null);
+      const hits = await many('identities', part.map((n) => `name.exact:${JSON.stringify(n)} OR displayName.exact:${JSON.stringify(n)}`).join(' OR ')).catch(() => null);
       if (!hits || hits.length >= 250) continue;
       for (const n of part) {
         // The same rule as resolve: one by name, otherwise one by display name.
@@ -177,7 +177,7 @@ export class Resolver {
       }
     }
     for (const part of chunks([...ents.values()])) {
-      const query = part.map((e) => `(name:${JSON.stringify(e.name)}${e.source ? ` AND source.name:${JSON.stringify(e.source)}` : ''})`).join(' OR ');
+      const query = part.map((e) => `(name.exact:${JSON.stringify(e.name)}${e.source ? ` AND source.name.exact:${JSON.stringify(e.source)}` : ''})`).join(' OR ');
       const hits = await many('entitlements', query).catch(() => null);
       if (!hits || hits.length >= 250) continue;
       for (const e of part) {
@@ -216,11 +216,11 @@ export class Resolver {
       id = this.identities.get(name)!;
     } else if (type === 'IDENTITY') {
       const q = JSON.stringify(name);
-      let hits = (await this.search('identities', `name:${q}`)).filter((h) => h.name === name);
-      if (hits.length !== 1) hits = (await this.search('identities', `displayName:${q}`)).filter((h) => h.displayName === name || h.name === name);
+      let hits = (await this.search('identities', `name.exact:${q}`)).filter((h) => h.name === name);
+      if (hits.length !== 1) hits = (await this.search('identities', `displayName.exact:${q}`)).filter((h) => h.displayName === name || h.name === name);
       id = hits.length === 1 ? String(hits[0].id) : null;
     } else if (type === 'ENTITLEMENT') {
-      const q = `name:${JSON.stringify(name)}${sourceName ? ` AND source.name:${JSON.stringify(sourceName)}` : ''}`;
+      const q = `name.exact:${JSON.stringify(name)}${sourceName ? ` AND source.name.exact:${JSON.stringify(sourceName)}` : ''}`;
       const hits = (await this.search('entitlements', q)).filter((h) => h.name === name && (!sourceName || h.source?.name === sourceName));
       id = hits.length === 1 ? String(hits[0].id) : null;
     }

@@ -1,6 +1,6 @@
 /**
  * A small evaluator for the ISC search syntax the engine generates, used by the simulated tenant:
- * field:"value", field:val*ue (wildcards), AND, OR, NOT, parentheses, and @access(...) over an
+ * field.exact:"value" (the whole value, capitals included), field:"value" (every value that holds the words), field:val*ue (wildcards), AND, OR, NOT, parentheses, and @access(...) over an
  * identity's access items. Not a full Elasticsearch query-string parser.
  */
 type Doc = Record<string, any>;
@@ -59,7 +59,9 @@ function term(tok: string): Node {
   let v = tok.slice(idx + 1);
   if (v.startsWith('"')) {
     const want = v.slice(1, -1).replace(/\\(.)/g, '$1');
-    return (d) => String(get(d, field) ?? '\u0000') === want;
+    if (field.endsWith('.exact')) return (d) => String(get(d, field.slice(0, -6)) ?? '\u0000') === want;
+    const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+    return (d) => { const has = get(d, field); return has !== undefined && has !== null && (field === 'id' ? String(has) === want : words(String(has)).includes(words(want))); };
   }
   const re = new RegExp(`^${v.replace(/\\(.)/g, '\u0001$1').split('*').map((p) => p.replace(/\u0001(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(".*")}$`, "i");
   return (d) => re.test(String(get(d, field) ?? '\u0000'));

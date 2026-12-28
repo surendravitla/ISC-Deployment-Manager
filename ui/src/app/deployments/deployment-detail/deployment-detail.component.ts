@@ -595,6 +595,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly fieldWords = fieldWords;
   /** The button says what is deleted too, so nobody approves that unread. */
+  readonly allDeletes = signal(false);
   /** Something is deleted that a rollback can't bring back whole. */
   readonly retiring = computed(() => !!this.data()?.plan.coverage?.deletes?.some((x) => x.effect));
   readonly approveLabel = computed(() => { const n = this.data()?.plan.coverage?.deletes?.length ?? 0; return n ? `Approve and delete ${n} ${plural('object', n)}` : 'Approve'; });
@@ -773,6 +774,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** Nothing typed or opened for one deployment carries over to the next one shown. */
   private clearForms(): void {
     this.madeAgain.set(false);
+    this.allDeletes.set(false);
     this.actionError.set(null);
     this.typed = {};
     this.typedVersion.update((v) => v + 1);

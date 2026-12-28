@@ -180,34 +180,43 @@ export class Searcher {
 
   /**
    * How many objects carry each name, with one search for many names at a time instead of one per name. Names are
-   * matched whole, ignoring case. A page that comes back full is counted name by name, so nothing is undercounted.
+   * matched whole, ignoring case, and every page is read, so nothing is undercounted.
    */
   async countNames(names: string[], index: 'identities' | 'entitlements'): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     const fields = index === 'identities' ? ['name', 'displayName'] : ['name'];
-    const todo = [...new Set(names.map((n) => n.toLowerCase()))];
     const original = new Map(names.map((n) => [n.toLowerCase(), n]));
-    for (let i = 0; i < todo.length; i += NAMES_PER_SEARCH) {
-      if (this.left() < 1) break;
-      const part = todo.slice(i, i + NAMES_PER_SEARCH);
-      const query = part.flatMap((n) => fields.map((f) => `${f}:${q(original.get(n)!)}`)).join(' OR ');
-      this.lookups++;
-      const api = this.client.api(SearchApi);
-      const hits = ((await this.client.call('Search', () =>
-        api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 250 }))) ?? []) as any[];
-      if (hits.length >= 250) {
-        for (const n of part) if (this.left() >= 1) out.set(n, await this.count(`${fields[0]}:${q(original.get(n)!)}`, index));
-        continue;
-      }
-      for (const n of part) out.set(n, 0);
-      for (const h of hits) {
-        const seen = new Set(fields.map((f) => String(h?.[f] ?? '').toLowerCase()).filter((v) => out.has(v)));
-        for (const n of seen) {
-          out.set(n, (out.get(n) ?? 0) + 1);
-          if (index !== 'entitlements') continue;
-          const per = this.onSource.get(n) ?? new Map<string, number>(), src = String(h?.source?.name ?? '').toLowerCase();
-          this.onSource.set(n, per.set(src, (per.get(src) ?? 0) + 1));
-        }
+    // Exactly this name first. SailPoint's plain search also finds every longer name that holds the words, so it is only asked for
+    // what is written with other capitals.
+    const seen = new Set<string>();
+    for (const exact of ['.exact', '']) {
+      const todo = [...original.keys()].filter((n) => !out.get(n));
+      for (let i = 0; i < todo.length; i += NAMES_PER_SEARCH) {
+        const part = todo.slice(i, i + NAMES_PER_SEARCH);
+        const query = part.flatMap((n) => fields.map((f) => `${f}${exact}:${q(original.get(n)!)}`)).join(' OR ');
+        let offset = 0, size = 0;
+        do {
+          if (this.left() < 1) return out;
+          this.lookups++;
+          const api = this.client.api(SearchApi);
+          const hits = ((await this.client.call('Search', () =>
+            api.searchPostV1({ search: { indices: [index], query: { query }, sort: ['id'] } as any, limit: 250, offset }))) ?? []) as any[];
+          size = hits.length;
+          offset += size;
+          for (const h of hits) {
+            if (seen.has(String(h?.id))) continue;
+            const mine = new Set(fields.map((f) => String(h?.[f] ?? '').toLowerCase()).filter((v) => part.includes(v)));
+            if (mine.size) seen.add(String(h?.id));
+            for (const n of mine) {
+              out.set(n, (out.get(n) ?? 0) + 1);
+              if (index !== 'entitlements') continue;
+              const per = this.onSource.get(n) ?? new Map<string, number>(), src = String(h?.source?.name ?? '').toLowerCase();
+              this.onSource.set(n, per.set(src, (per.get(src) ?? 0) + 1));
+            }
+          }
+          // SailPoint gives at most 10,000 results of one search.
+        } while (size >= 250 && offset < (exact ? 10_000 : 1000));
+        for (const n of part) if (!out.has(n)) out.set(n, 0);
       }
     }
     return out;
@@ -233,7 +242,7 @@ export class Searcher {
   }
 }
 
-const accessQuery = (type: string, name: string): string => `@access(type:${type} AND name:${q(name)})`;
+const accessQuery = (type: string, name: string): string => `@access(type:${type} AND name.exact:${q(name)})`;
 const canaryFilter = (ids: string[]): string => `(${ids.map((id) => `id:${q(id)}`).join(' OR ')})`;
 
 // ---------------------------------------------------------------- helpers
@@ -378,7 +387,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       } else if (owner && !newSources.has(String(owner))) {
         // The object's own source says which one is meant. Only what is left unclear there is worth a look.
         const per = s.onSource.get(r.name.toLowerCase());
-        const mine = per ? per.get(String(owner).toLowerCase()) ?? 0 : s.left() >= 1 ? await s.count(`name:${q(r.name)} AND source.name:${q(String(owner))}`, 'entitlements') : 1;
+        const mine = per ? per.get(String(owner).toLowerCase()) ?? 0 : s.left() >= 1 ? await s.count(`name.exact:${q(r.name)} AND source.name.exact:${q(String(owner))}`, 'entitlements') : 1;
         if (mine === 0) {
           stats.missing++;
           findings.push({ level: 'blocker', key: r.from, message: `Needs entitlement "${r.name}" (${r.path}), which source "${owner}" in production doesn't have. Other sources have one of this name. Aggregate the source first, or correct the entitlement.` });
@@ -445,8 +454,10 @@ function membershipOf(role: any): Membership {
   if (!m || !type) return { query: null, complex: false, label: 'assigned by request only' };
   if (type === 'IDENTITY_LIST') {
     const names = (m.identities ?? []).map((i: any) => i?.name).filter(Boolean);
+    // SailPoint refuses a search with more than about a thousand names in it.
+    if (names.length > 500) return { query: null, complex: true, label: plural(names.length, 'named identity', 'named identities') };
     return names.length
-      ? { query: `(${names.map((n: string) => `name:${q(n)}`).join(' OR ')})`, complex: false, label: `${plural(names.length, 'named identity', 'named identities')}` }
+      ? { query: `(${names.map((n: string) => `name.exact:${q(n)}`).join(' OR ')})`, complex: false, label: `${plural(names.length, 'named identity', 'named identities')}` }
       : { query: null, complex: false, label: 'empty identity list' };
   }
   if (type === 'STANDARD') {
@@ -645,7 +656,7 @@ async function sodImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Se
     }
     // The policy itself changed: who in production it would flag.
     if (p.change !== 'existing' && sides.left.length && sides.right.length) {
-      const side = (names: string[]) => `(${names.map((n) => `@access(name:${q(n)})`).join(' OR ')})`;
+      const side = (names: string[]) => `(${names.map((n) => `@access(name.exact:${q(n)})`).join(' OR ')})`;
       const afterQ = `${side(sides.left)} AND ${side(sides.right)}`;
       row.violatorsAfter = await s.count(afterQ);
       const b = p.before ? sodSides(p.before) : null;
@@ -654,7 +665,7 @@ async function sodImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Se
       row.sample = (await s.find(newQ)).map((x) => x.name);
     } else if (p.change === 'existing' && inp.options?.sodTenant && sides.left.length && sides.right.length && gainers.length) {
       // Unchanged policy: people who gain one side and already hold the other.
-      const side = (names: string[]) => `(${names.map((n) => `@access(name:${q(n)})`).join(' OR ')})`;
+      const side = (names: string[]) => `(${names.map((n) => `@access(name.exact:${q(n)})`).join(' OR ')})`;
       const onSide = (adds: string[], names: string[]) => adds.some((a) => names.includes(a.split(':').slice(1).join(':')));
       const parts: string[] = [];
       for (const g of gainers) {
@@ -772,7 +783,7 @@ function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
 /** People in a lifecycle state: those of its own identity profile, since other profiles can have a state of the same name. */
 const inState = (tech: string, st: any): string => {
   const profile = st?.identityProfileRef?.name;
-  return `attributes.cloudLifecycleState:${q(tech)}${profile ? ` AND identityProfile.name:${q(String(profile))}` : ''}`;
+  return `attributes.cloudLifecycleState:${q(tech)}${profile ? ` AND identityProfile.name.exact:${q(String(profile))}` : ''}`;
 };
 
 async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Finding[]): Promise<LifecycleImpact[]> {
@@ -961,7 +972,7 @@ async function predictSod(client: IscClient, inp: AnalysisInput, s: Searcher, ex
       const it = target.get(`${type}::${name}`);
       id = (it?.self?.id ?? it?.object?.id ?? null) as string | null;
     } else if (type === 'ENTITLEMENT') {
-      id = (await s.find(`name:${q(name)}`, 1, 'entitlements'))[0]?.id ?? null;
+      id = (await s.find(`name.exact:${q(name)}`, 1, 'entitlements'))[0]?.id ?? null;
     }
     ids.set(item, id);
     return id;
@@ -1036,12 +1047,12 @@ export async function pickTestIdentities(client: IscClient, bundle: ExportDoc, t
     } else if (type === 'ACCESS_PROFILE' && before) {
       await take(accessQuery('ACCESS_PROFILE', name), `has access profile ${name}`);
     } else if (type === 'IDENTITY_PROFILE') {
-      await take(`identityProfile.name:${q(name)}`, `in identity profile ${name}`);
+      await take(`identityProfile.name.exact:${q(name)}`, `in identity profile ${name}`);
     } else if (type === 'LIFECYCLE_STATE') {
       const tech = String(after.technicalName ?? after.name ?? name);
       await take(inState(tech, after), `in lifecycle state ${tech}`);
     } else if (type === 'SOURCE' && before) {
-      await take(`@accounts(source.name:${q(name)})`, `has an account on ${name}`);
+      await take(`@accounts(source.name.exact:${q(name)})`, `has an account on ${name}`);
     }
   }
   return [...picked.values()];

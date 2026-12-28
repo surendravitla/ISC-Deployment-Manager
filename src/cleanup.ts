@@ -90,6 +90,11 @@ async function deleteInBulk(client: IscClient, kind: string, items: SpItem[], sa
   return new Set(items.map(keyOf).filter((k) => !left.has(k)));
 }
 
+/** Retires many roles or access profiles at once. Returns the ones that are gone; the others are left to retireOne. */
+export async function retireMany(client: IscClient, type: string, items: SpItem[], say?: (s: string) => void): Promise<Set<string>> {
+  return IN_BULK[type] && items.length > BULK_SIZE ? deleteInBulk(client, type, items, say) : new Set();
+}
+
 async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
   const type = it.self!.type!;
   const id = String(it.self!.id ?? it.object?.id ?? '');

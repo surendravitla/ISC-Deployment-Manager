@@ -126,7 +126,7 @@ export function personFinder(client: IscClient | null, listed: PipelinePerson[])
     if (client) {
       const quote = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
       const r = await client.request<any[]>('Find a person of a pipeline', 'POST', '/search/v1', {
-        params: { limit: 25 }, data: { indices: ['identities'], query: { query: want.map((n) => (n.includes('@') ? `email:${quote(n)} OR name:${quote(n)}` : `name:${quote(n)}`)).join(' OR ') } },
+        params: { limit: 250 }, data: { indices: ['identities'], query: { query: want.map((n) => (n.includes('@') ? `email:${quote(n)} OR name:${quote(n)}` : `name:${quote(n)}`)).join(' OR ') } },
       });
       const hits = (r.data ?? []).filter((h) => want.includes(low(h?.name)) || want.includes(low(h?.email)));
       const ids = new Set(hits.map((h) => String(h.id)));
