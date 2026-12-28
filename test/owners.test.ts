@@ -137,6 +137,18 @@ test('the planned copy only lays real values over the full source copy', async (
   for (const k of ['provisioningPolicies', 'provisionAsCsv', 'correlationConfigDetails']) assert.ok(!(k in exp), `${k} is only in the export and is not added`);
 });
 
+test('what somebody changed in a source file in Git is written, also where the copy beside it has nothing', async () => {
+  const { withEdits, withPlanned } = await import('../src/coverage');
+  const api = { description: 'a', managerCorrelationMapping: null, connectorAttributes: { host: 'h', servers: ['a'], 'group.indexColumn': 'id' } };
+  const object = { description: 'b', managerCorrelationMapping: { accountAttributeName: 'm' }, connectorAttributes: { host: 'h', servers: ['a', 'b'], 'group.indexColumn': 'key', port: 636, exportOnly: 'x' } };
+  const changed = ['description', 'managerCorrelationMapping', 'connectorAttributes.servers', 'connectorAttributes.port', 'connectorAttributes.group.indexColumn'];
+  const out = withEdits(withPlanned(api, object), object, changed);
+  assert.deepEqual(out, { description: 'b', managerCorrelationMapping: { accountAttributeName: 'm' }, connectorAttributes: { host: 'h', servers: ['a', 'b'], 'group.indexColumn': 'key', port: 636 } });
+  assert.deepEqual(withEdits(withPlanned(api, object), object, []).managerCorrelationMapping, null, 'nothing is written that the plan does not show');
+  assert.equal(withEdits(withPlanned(api, object), object, null).connectorAttributes.port, 636, 'a new source has everything the file has');
+  assert.deepEqual(withPlanned({ managementWorkgroup: null }, { managementWorkgroup: { name: 'g' } }, { listsWin: true, fillEmpty: true }), { managementWorkgroup: { name: 'g' } }, 'put back by a rollback');
+});
+
 test('a source update never adds an empty field the target lacks', async () => {
   const { diffPatch } = await import('../src/secrets');
   const plan = diffPatch({ connectorAttributes: { formPath: null, host: 'h2' } }, { connectorAttributes: { host: 'h1' } }, { names: new Set() });

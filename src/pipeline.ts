@@ -418,6 +418,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const cv = o.policy ? await planCoverage({
     run, bundle, targetExport, target, source: o.source ?? null, policy: o.policy, dataDir: o.dataDir ?? dataDirOfRun(run),
     names: tenantNames, touched: new Set([...touched, ...bundle.objects.map(keyOf).filter((k) => PSEUDO_TYPES.has(k.split('::')[0]))]), sourceNames: o.sourceNames,
+    modified: Object.fromEntries(Object.entries(modifies).map(([k, f]) => [k, f.map((c) => c.path)])),
   }) : null;
   const shown = new Set(sub.applied.map((a) => `${a.key}|${a.path}`));
   // Fields only a source's own API returns are filled in there, so the plan says those too.
@@ -1725,6 +1726,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   // SailPoint gives a new source change detection and classification of its own, and a new profile its first states.
   const deleted = new Set(p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
   const cameWith = (k: string): boolean => cameWithNew(k, p.adds) || deleted.has(k.toLowerCase())
+    // A logo the deployment uploaded has a new address in its branding.
+    || (k.startsWith('BRANDING_CONFIG::') && [...touched].some((t) => t.startsWith(`BRANDING_LOGO::${k.slice('BRANDING_CONFIG::'.length)} / `)))
     // A profile's mappings are listed as sources of the identity attributes too: SailPoint writes that itself.
     || (k === 'IDENTITY_OBJECT_CONFIG::Identity' && [...touched].some((t) => t.startsWith('IDENTITY_PROFILE::')) && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)));
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));

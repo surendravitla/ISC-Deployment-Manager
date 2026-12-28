@@ -79,6 +79,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a new query on an existing SoD policy stopped the deploy part-way.** SailPoint refuses that change on every one of its APIs, so the plan
   says it now and names the two ways out.
 - **Fixed: a workflow that a deployment switched on stayed on after the rollback.** It is on or off as the tenant had it now.
+- **Fixed: some changes to a source file in Git were shown in the plan and not written.** A field, a setting or a list that the source didn't have
+  before, such as the manager correlation. Whatever the plan shows is written now, and a rollback puts back a field that the deployment emptied.
 - A rollback takes away a filter that the deployment gave an event trigger subscription.
 - A rollback puts sources back before the identity profiles that use them.
 - **Fixed: a change of an SoD policy with two lists and its owner together ended in an error inside SailPoint** and stopped the deploy part-way.

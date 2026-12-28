@@ -13,7 +13,7 @@ import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
-import { canon, declaredSecretNames, pathText, secretPaths } from './secrets';
+import { isMasked, canon, declaredSecretNames, pathText, secretPaths } from './secrets';
 import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
@@ -200,6 +200,8 @@ export interface CoverageInput {
   names: string[];
   touched: Set<string>;
   sourceNames?: Record<string, string[]> | null;
+  /** The fields the plan shows as changed, by object. */
+  modified?: Record<string, string[]>;
 }
 
 const stepLabel: Record<string, string> = {
@@ -295,7 +297,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const targetFull = current.has(`source::${name.toLowerCase()}`) ? await readSource(i.target, name, i.dataDir).catch(() => null) : null;
     const fromSandbox = (it as GitItem).api ?? (i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null);
     const mine = { applied: [] as AppliedSubstitution[], missing: [] as string[] };
-    const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names, mine) : null;
+    const laid = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names, mine) : null;
+    const sandboxFull = laid && (it as GitItem).api ? withEdits(laid, it.object, targetFull ? (i.modified?.[keyOf(it)] ?? []) : null) : laid;
     const envNames: Record<string, string> = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
     // A variable with the name the app gives it needs no entry in Settings.
     for (const p of secretPaths(sandboxFull ?? it.object ?? {}, new Set([...names, ...declaredSecretNames(sandboxFull)]))) {
@@ -588,7 +591,9 @@ export interface HandlerContext {
  * Only fields the full copy has are laid over, and only with values the planned copy actually has: an empty
  * value there, or a list of another length, is how the export differs from the API, not a change.
  */
-export function withPlanned(full: any, planned: any, o: { listsWin?: boolean } = {}): any {
+export function withPlanned(full: any, planned: any, o: { listsWin?: boolean; fillEmpty?: boolean } = {}): any {
+  // Put back: what the deployment emptied has its earlier value again.
+  if (o.fillEmpty && full === null && planned !== undefined && planned !== '') return planned;
   if (planned === undefined || planned === null || full === undefined || full === null) return full;
   if (Array.isArray(planned) || Array.isArray(full)) {
     if (!Array.isArray(planned) || !Array.isArray(full)) return full;
@@ -631,6 +636,39 @@ export function findConnector(list: CustomConnector[], name: string): CustomConn
   return list.find((x) => String(x.alias ?? '').toLowerCase() === n) ?? list.find((x) => x.id === name);
 }
 
+/**
+ * A source file in Git is changed in its `object`. Whatever the plan shows as a change there is written, also a field, a
+ * setting or a list that the copy from SailPoint's API beside it has not, or has empty. Without the paths (a new source): every
+ * field and setting that the copy has not.
+ */
+export function withEdits(full: any, object: any, changed: string[] | null): any {
+  const out = structuredClone(full);
+  const put = (path: string[]) => {
+    let from: any = object, to: any = out;
+    for (const k of path.slice(0, -1)) {
+      from = from?.[k];
+      if (!from || typeof from !== 'object') return;
+      if (to[k] === null || to[k] === undefined) to[k] = {};
+      if (typeof to[k] !== 'object' || Array.isArray(to[k])) return;
+      to = to[k];
+    }
+    const k = path[path.length - 1], v = from?.[k];
+    if (v !== undefined && v !== null && !isMasked(v)) to[k] = structuredClone(v);
+  };
+  // The name of a setting can hold a dot itself: "group.indexColumn".
+  const parts = (text: string, at: any): string[] => {
+    if (!text) return [];
+    const k = Object.keys(at && typeof at === 'object' && !Array.isArray(at) ? at : {}).filter((x) => text === x || text.startsWith(`${x}.`)).sort((a, b) => b.length - a.length)[0];
+    return k === undefined ? text.split('.') : [k, ...parts(text.slice(k.length + 1), at[k])];
+  };
+  if (changed) for (const c of changed) put(parts(c.split('[')[0], object));
+  else {
+    for (const k of Object.keys(object ?? {})) if (out[k] === null || out[k] === undefined) put([k]);
+    for (const k of Object.keys(object?.connectorAttributes ?? {})) if (out.connectorAttributes?.[k] === null || out.connectorAttributes?.[k] === undefined) put(['connectorAttributes', k]);
+  }
+  return out;
+}
+
 /** The sandbox's full source with values per tenant filled in, then the planned copy laid over it. */
 function fullPlanned(full: any, it: SpItem, x: Extras, names: string[], told?: { applied: AppliedSubstitution[]; missing: string[] }): any {
   if (!featureOn(x, 'tenant_values') || !x.tenant_values.length) return withPlanned(full, it.object);
@@ -653,7 +691,8 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   };
   const onSecret = (key: string, field: string, how: 'typed' | 'environment') => c.audit('secret-supplied', { key, field, how });
   const envByKey: Record<string, Record<string, string>> = {};
-  const stage = String(c.run.load<{ stage?: string } | null>('plan.json', null)?.stage ?? '');
+  const planOf = c.run.load<{ stage?: string; modifies?: Record<string, { path: string }[]> } | null>('plan.json', null);
+  const stage = String(planOf?.stage ?? '');
   const here = [stage, c.target.tenantName].filter(Boolean).map((n) => n.toLowerCase());
   for (const it of c.bundle.objects) if ((it as GitItem).secretVars) envByKey[keyOf(it)] = secretEnvOf(it);
   for (const e of x.secret_env) if (here.includes(e.tenant.toLowerCase())) (envByKey[e.key] ??= {})[e.field] = e.env;
@@ -686,8 +725,9 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     // A rollback writes back the copy saved at plan time (export format) over the source as the API returns it
     // now, so fields only the export has are never sent; the saved lists win, so changed lists are restored.
     const nowInTarget = c.rollback ? await readSource(c.target, plan.name, c.dataDir).catch(() => null) : null;
-    const sandboxFull = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean))
-      : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true }) : w.item.object;
+    const laid = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean)) : null;
+    const sandboxFull = laid ? ((w.item as GitItem).api ? withEdits(laid, w.item.object, w.current ? (planOf?.modifies?.[key] ?? []).map((y) => y.path) : null) : laid)
+      : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true, fillEmpty: true }) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
       dataDir: c.dataDir, typed: c.inputs.typed?.[key], env, resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
       deployed: c.rollback ? c.run.load<ExportDoc>('bundle.json', { objects: [] }).objects.find((o) => keyOf(o).toLowerCase() === key.toLowerCase())?.object : undefined, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
