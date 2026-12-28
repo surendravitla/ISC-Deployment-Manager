@@ -161,6 +161,15 @@ test('change windows and freezes', async () => {
   assert.equal(windowProblem(p, 'target', new Date('2026-12-12T23:00:00Z')), null); // Saturday night
   assert.equal(windowProblem(p, 'target', new Date('2026-12-13T01:30:00Z')), null); // after midnight, Saturday's window
   assert.match(windowProblem(p, 'target', new Date('2026-12-13T03:00:00Z'))!, /Outside the change window/);
+  // The same time twice is the whole day; a freeze counts the days of its own time zone.
+  p.change_windows = [{ days: [6], start: '00:00', end: '00:00', time_zone: 'UTC' }];
+  assert.equal(windowProblem(p, 'target', new Date('2026-12-12T13:00:00Z')), null);
+  assert.match(windowProblem(p, 'target', new Date('2026-12-13T13:00:00Z'))!, /\(Sat 00:00-00:00 UTC\)/);
+  p.change_windows = [];
+  p.freeze_periods = [{ from: '2026-12-30', to: '2026-12-31', time_zone: 'America/New_York' }];
+  assert.match(windowProblem(p, 'target', new Date('2027-01-01T03:00:00Z'))!, /frozen from 2026-12-30 to 2026-12-31 \(America\/New_York\)/);
+  assert.equal(windowProblem(p, 'target', new Date('2026-12-30T03:00:00Z')), null);
+  p.freeze_periods = [];
   p.change_windows = [];
   p.freeze_periods = [{ from: '2026-12-20', to: '2027-01-02', reason: 'year-end', stages: ['prod'] }];
   assert.equal(windowProblem(p, 'qa', new Date('2026-12-24T12:00:00Z')), null);

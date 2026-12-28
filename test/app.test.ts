@@ -419,3 +419,32 @@ test('a rollback asks before it undoes what somebody changed since; the checks c
   assert.ok(!('TRANSFORM::New Transform' in env.prd.objects));
   await expectError(startVerify(o(), id, deployer), 409);
 });
+
+test('who wrote a change can not approve it after a colleague planned it again', async () => {
+  const policy = JSON.parse(readFileSync(o().policyPath, 'utf8'));
+  policy.roles.authors.users = ['test-author', 'test-approver'];
+  policy.roles.approvers = { users: ['test-author', 'test-approver', 'mallory'] };
+  policy.roles.admins = { users: ['test-approver'] };
+  writeFileSync(o().policyPath, JSON.stringify(policy));
+  const input = { ticket: 'CHG9', title: 'x', keys: ['TRANSFORM::New Transform'], canaries: [] };
+  const first = await startPlan(o(), author, input);
+  assert.equal((await waitForJob(o().dataDir, first.id)).status, 'succeeded');
+  const again = await startPlan(o(), approver, { ...input, replace: first.deploymentId } as never);
+  assert.equal((await waitForJob(o().dataDir, again.id)).status, 'succeeded');
+  await expectError(decide(o(), again.deploymentId, author, 'approve'), 409);
+  await expectError(decide(o(), again.deploymentId, approver, 'approve'), 409);
+  await decide(o(), again.deploymentId, mallory, 'approve');
+  assert.equal((await getDeployment(o(), again.deploymentId, deployer)).status, 'Approved, not deployed');
+});
+
+test('the comparison writes the target values first: they are no differences', async () => {
+  const scan = async () => { await waitForJob(o().dataDir, (await startScan(o(), author)).id); return Object.fromEntries(getScan(o())!.objects.map((x) => [x.key, x.status])); };
+  const own = env.sbx.objects['TRANSFORM::Email Lower'].object!;
+  own.description = 'made in sandbox-text';
+  env.prd.objects['TRANSFORM::Email Lower'].object!.description = 'made in production-text';
+  assert.equal((await scan())['TRANSFORM::Email Lower'], 'changed');
+  const policy = JSON.parse(readFileSync(o().policyPath, 'utf8'));
+  policy.environments = { target: { substitutions: [{ find: 'sandbox-text', replace: 'production-text' }] } };
+  writeFileSync(o().policyPath, JSON.stringify(policy));
+  assert.equal((await scan())['TRANSFORM::Email Lower'], 'same');
+});

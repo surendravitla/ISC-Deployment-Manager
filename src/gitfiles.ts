@@ -46,7 +46,7 @@ export interface GitItem extends SpItem {
   secretVars?: Record<string, string>;
 }
 
-export const isRefType = (t: unknown): t is string => typeof t === 'string' && (!!EXPORT_REF_TYPES[t] || ['IDENTITY', 'ENTITLEMENT', 'CLUSTER'].includes(t));
+export const isRefType = (t: unknown): t is string => typeof t === 'string' && (!!EXPORT_REF_TYPES[t] || ['IDENTITY', 'ENTITLEMENT', 'CLUSTER', 'SEGMENT'].includes(t));
 
 const plainId = (id: string) => id.replace(/-/g, '').toLowerCase();
 
@@ -147,11 +147,22 @@ function readTokens(obj: any, names: Set<string>, where: string, vars: Record<st
 
 const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== undefined && x !== '').map((x) => (/^\d+$/.test(x) ? Number(x) : x));
 
+/** Whether a value has more levels than this, looked at without going down into it by function calls. */
+function deeper(v: unknown, levels: number): boolean {
+  let now: unknown[] = [v];
+  for (let i = 0; now.length; i++) {
+    if (i > levels) return true;
+    now = now.flatMap((x) => (x && typeof x === 'object' ? Object.values(x) : []));
+  }
+  return false;
+}
+
 /** One file back into an object. `where` names the file in messages. */
 export function fromFile(text: string, where: string, extraNames: Set<string> = new Set(), code?: (name: string) => string): GitItem {
   let f: any;
   // Some Windows editors put an invisible mark at the start of a file.
   try { f = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
+  if (deeper(f, 200)) throw new IscError(`${where} is nested more than 200 levels deep. No object of SailPoint is.`);
   if (!f || typeof f !== 'object' || !/^[A-Z][A-Z_]{1,60}$/.test(String(f.type ?? '')) || typeof f.name !== 'string' || !f.name.trim() || !f.object || typeof f.object !== 'object' || Array.isArray(f.object)) {
     throw new IscError(`${where} needs "type", "name" and "object".`);
   }

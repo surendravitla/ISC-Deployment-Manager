@@ -122,13 +122,16 @@ const toMinutes = (hhmm: string): number => {
   return h * 60 + (m || 0);
 };
 
+const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 function inWindow(w: ChangeWindow, at: Date): boolean {
   const tz = w.time_zone || 'UTC';
   const now = partsIn(at, tz);
   const start = toMinutes(w.start);
   const end = toMinutes(w.end);
   const days = w.days?.length ? w.days : [1, 2, 3, 4, 5, 6, 7];
-  if (start <= end) return days.includes(now.day) && now.minutes >= start && now.minutes < end;
+  // The same time twice is the whole day.
+  if (start === end) return days.includes(now.day);
+  if (start < end) return days.includes(now.day) && now.minutes >= start && now.minutes < end;
   // Crosses midnight: the part after midnight belongs to the previous day's window.
   if (now.minutes >= start) return days.includes(now.day);
   const prev = now.day === 1 ? 7 : now.day - 1;
@@ -136,7 +139,8 @@ function inWindow(w: ChangeWindow, at: Date): boolean {
 }
 
 function frozen(f: FreezePeriod, at: Date): boolean {
-  const day = at.toISOString().slice(0, 10);
+  // The day where the team is, not in Greenwich.
+  const day = partsIn(at, f.time_zone || 'UTC').date;
   return day >= f.from && day <= f.to;
 }
 
@@ -144,11 +148,11 @@ function frozen(f: FreezePeriod, at: Date): boolean {
 export function windowProblem(policy: Policy, stage: string, at = new Date(), ticketWindow?: { start?: string; end?: string }): string | null {
   for (const f of policy.freeze_periods ?? []) {
     if (f.stages?.length && !f.stages.includes(stage)) continue;
-    if (frozen(f, at)) return `Deploys are frozen from ${f.from} to ${f.to}${f.reason ? ` (${f.reason})` : ''}.`;
+    if (frozen(f, at)) return `Deploys are frozen from ${f.from} to ${f.to} (${f.time_zone || 'UTC'})${f.reason ? ` (${f.reason})` : ''}.`;
   }
   const windows = (policy.change_windows ?? []).filter((w) => !w.stages?.length || w.stages.includes(stage));
   if (windows.length && !windows.some((w) => inWindow(w, at))) {
-    return `Outside the change window (${windows.map((w) => `${w.days?.length ? `days ${w.days.join(',')} ` : ''}${w.start}-${w.end} ${w.time_zone || 'UTC'}`).join('; ')}).`;
+    return `Outside the change window (${windows.map((w) => `${w.days?.length ? `${w.days.map((d) => DAY_NAMES[d - 1]).join(', ')} ` : ''}${w.start}-${w.end} ${w.time_zone || 'UTC'}`).join('; ')}).`;
   }
   if (ticketWindow?.start && at < new Date(ticketWindow.start)) return `The change ticket's window starts at ${ticketWindow.start}.`;
   if (ticketWindow?.end && at > new Date(ticketWindow.end)) return `The change ticket's window ended at ${ticketWindow.end}.`;

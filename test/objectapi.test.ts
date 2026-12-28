@@ -1,5 +1,6 @@
 /** The per-object deploy route: objects SailPoint's import API skips are written through their own APIs. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { item } from '../src/testing/fakeTenant';
@@ -122,7 +123,7 @@ test('auto route: governance groups, forms, workflows, SoD policies and lifecycl
     prd.add(item('FORM_DEFINITION', 'ZZ Form', { description: 'old form', owner: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' }, formElements: [] }));
     sbx.add(item('WORKFLOW', 'ZZ Flow', { description: 'v2', owner, enabled: false, definition: { start: 'a', steps: {} }, trigger: null }));
     prd.add(item('WORKFLOW', 'ZZ Flow', { description: 'v1', owner: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' }, enabled: false, definition: { start: 'a', steps: {} }, trigger: null }));
-    sbx.add(item('SOD_POLICY', 'ZZ SoD', { description: 's', ownerRef: owner, type: 'GENERAL', state: 'ENFORCED' }));
+    sbx.add(item('SOD_POLICY', 'ZZ SoD', { description: 's', ownerRef: owner, type: 'GENERAL', policyQuery: 'name:nobody', state: 'ENFORCED' }));
     sbx.add(item('LIFECYCLE_STATE', 'ZZ Leave', {
       technicalName: 'zzleave', enabled: true, description: 'l',
       identityProfileRef: { type: 'IDENTITY_PROFILE', id: sbxProf.id, name: sbxProf.name },
@@ -135,7 +136,9 @@ test('auto route: governance groups, forms, workflows, SoD policies and lifecycl
       'GOVERNANCE_GROUP::ZZ Approvers': 'create', 'FORM_DEFINITION::ZZ Form': 'patch', 'WORKFLOW::ZZ Flow': 'put',
       'SOD_POLICY::ZZ SoD': 'create', 'LIFECYCLE_STATE::ZZ Leave': 'create',
     });
+    assert.equal(prd.objects['SOD_POLICY::ZZ SoD'].object!.policyQuery, 'name:nobody');
     assert.equal(prd.objects['WORKFLOW::ZZ Flow'].object!.description, 'v2');
+    prd.ignorePatch.add('ZZ Form');
     assert.equal(prd.objects['FORM_DEFINITION::ZZ Form'].object!.description, 'new form');
     assert.equal(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.identityProfileRef.id, prof(prd).self!.id);
     assert.equal(await run('rollback', '--run', 'runs/O4', '--actor', 'test-deployer', '--reason', 'test'), 0);
@@ -300,6 +303,81 @@ test('held-back objects are not deployed later if they changed in the sandbox si
     const source = new IscClient({ name: 'sbx', baseUrl: sbx.baseUrl, clientId: 'x', clientSecret: 'y' });
     await assert.rejects(deployHeldBack(new Run('runs/O6'), target, source, 'test-deployer'), /ACCESS_PROFILE::ZZ VPN was changed in sbx after the plan/);
     assert.ok(!('ACCESS_PROFILE::ZZ VPN' in prd.objects));
+  } finally {
+    await env.stop();
+  }
+});
+
+test('a state SailPoint gives a new profile a moment later is updated, not created twice', async () => {
+  const { env } = await world();
+  const { sbx, prd } = env;
+  try {
+    const prof = sbx.objects['IDENTITY_PROFILE::Employees'].self!;
+    sbx.add(item('LIFECYCLE_STATE', 'Leave of Absence', { technicalName: 'leaveOfAbsence', enabled: true, description: 'ours', identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
+    prd.lateStates.push({ name: 'Leave of Absence', technicalName: 'leaveOfAbsence', enabled: false, description: null });
+    assert.equal(await planAndApprove('O9', ['LIFECYCLE_STATE::Leave of Absence'], ['--skip-analysis']), 0);
+    assert.equal(await run('apply', '--run', 'runs/O9', '--actor', 'test-deployer'), 0);
+    const states = Object.values(prd.objects).filter((o) => (o.object as any)?.technicalName === 'leaveOfAbsence');
+    assert.deepEqual(states.map((o) => [(o.object as any).description, (o.object as any).enabled]), [['ours', true]]);
+    assert.ok(!prd.writes.some((w) => w.op === 'create' && w.key.startsWith('LIFECYCLE_STATE')));
+  } finally {
+    await env.stop();
+  }
+});
+
+test('what an object names by id alone becomes the target\'s own: access profiles, segments, approval steps, forms', async () => {
+  const { env, prdAd } = await world();
+  const { sbx, prd } = env;
+  try {
+    const owner = { type: 'IDENTITY', id: 'SBX-OWNER', name: 'Acme Owner' };
+    const prdOwner = { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' };
+    const idOf = (type: string) => (type === 'ACCESS_PROFILE' ? randomUUID().replace(/-/g, '') : randomUUID());
+    const both = (type: string, name: string, extra: any = {}, there: any = extra): [string, string] => {
+      const a = sbx.add(item(type, name, { description: 'x', owner, ...extra }, idOf(type)));
+      const b = prd.add(item(type, name, { description: 'x', owner: prdOwner, ...there }, idOf(type)));
+      return [a.self!.id!, b.self!.id!];
+    };
+    const [sap, pap] = both('ACCESS_PROFILE', 'ZZ There', { entitlements: [], source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' } }, { entitlements: [], source: { type: 'SOURCE', id: prdAd, name: 'AD' } });
+    const [sflow, pflow] = both('WORKFLOW', 'ZZ Decide', { enabled: false, definition: { start: 'a', steps: {} } });
+    const [sform, pform] = both('FORM_DEFINITION', 'ZZ Ask', { formElements: [] });
+    sbx.segments.push({ id: '11111111-1111-4111-8111-111111111111', name: 'Acme West' });
+    prd.segments.push({ id: '22222222-2222-4222-8222-222222222222', name: 'Acme West' });
+    const attribute = (value: string, text: string) => ({ attributes: [{ key: 'iscRisk', name: 'Risk', description: text, values: [{ value, name: value }] }] });
+    prd.metadata.push({ key: 'iscRisk', name: 'Risk', values: [{ value: 'high' }] });
+    sbx.add(item('ROLE', 'ZZ Named', {
+      description: 'r', owner, enabled: true, requestable: true, accessProfiles: [{ type: 'ACCESS_PROFILE', id: sap, name: 'ZZ There' }], entitlements: [],
+      segments: ['11111111-1111-4111-8111-111111111111'], additionalOwners: [owner], accessModelMetadata: attribute('high', 'sandbox text'), dimensional: true, privilegeLevel: 'HIGH',
+      accessRequestConfig: { formDefinitionId: sform, approvalSchemes: [{ approverType: 'WORKFLOW', approverId: sflow }, { approverType: 'MANAGER', approverId: null }] },
+    }));
+    const of = (t: typeof sbx) => { const p = t.objects['IDENTITY_PROFILE::Employees'].self!; return { type: 'IDENTITY_PROFILE', id: p.id, name: p.name }; };
+    sbx.add(item('LIFECYCLE_STATE', 'ZZ Leave', { technicalName: 'zzleave', enabled: true, accessProfileIds: [sap], identityProfileRef: of(sbx) }));
+    assert.equal(await planAndApprove('O7', ['ROLE::ZZ Named', 'LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0, JSON.stringify(JSON.parse(readFileSync('runs/O7/plan.json', 'utf8')).blockers));
+    assert.ok(JSON.parse(readFileSync('runs/O7/plan.json', 'utf8')).cautions.some((c: any) => /dimensions/.test(c.text)));
+    assert.equal(await run('apply', '--run', 'runs/O7', '--actor', 'test-deployer'), 0);
+    const role = prd.objects['ROLE::ZZ Named'].object!;
+    assert.equal(role.accessProfiles[0].id, pap);
+    assert.deepEqual(role.segments, ['22222222-2222-4222-8222-222222222222']);
+    assert.equal(role.accessRequestConfig.formDefinitionId, pform);
+    assert.equal(role.accessRequestConfig.approvalSchemes[0].approverId, pflow);
+    assert.equal(role.additionalOwners[0].id, 'own1');
+    assert.equal(role.accessModelMetadata.attributes[0].values[0].value, 'high');
+    assert.deepEqual(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.accessProfileIds, [pap]);
+    assert.equal(await run('verify', '--run', 'runs/O7', '--actor', 'test-deployer'), 0, readFileSync('runs/O7/verify.json', 'utf8'));
+    // The same again: nothing differs, though every id does.
+    writeFileSync('select.txt', 'ROLE::ZZ Named\nLIFECYCLE_STATE::ZZ Leave\n');
+    assert.equal(await run('export', '--out', 'again.json', '--select', 'select.txt'), 0);
+    await run('plan', '--bundle', 'again.json', '--run', 'runs/O8', '--ticket', 'O8', '--author', 'test-author', '--skip-analysis');
+    const again = JSON.parse(readFileSync('runs/O8/plan.json', 'utf8'));
+    assert.deepEqual([again.adds, again.modifies], [[], {}]);
+    assert.equal(await run('rollback', '--run', 'runs/O7', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+    assert.equal(prd.objects['ROLE::ZZ Named'], undefined);
+    // Missing in the target: said when planning, before anything is written.
+    prd.segments.length = 0;
+    prd.metadata.length = 0;
+    assert.notEqual(await planAndApprove('O9', ['ROLE::ZZ Named'], ['--skip-analysis']), 0);
+    const missing = JSON.parse(readFileSync('runs/O9/plan.json', 'utf8')).blockers.join('\n');
+    assert.match(missing, /segment "Acme West"/);
+    assert.match(missing, /"Risk"/);
   } finally {
     await env.stop();
   }

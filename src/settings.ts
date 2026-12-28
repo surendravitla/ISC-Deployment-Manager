@@ -341,6 +341,8 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     if (!DATE.test(from) || !DATE.test(to)) problems.push(`${label}: from and to must be dates like 2026-12-20.`);
     else if (to < from) problems.push(`${label}: it ends before it starts.`);
     const out: FreezePeriod = { from, to };
+    const z = zone(f?.time_zone, label);
+    if (z) out.time_zone = z;
     if (String(f?.reason ?? '').trim()) out.reason = String(f.reason).trim();
     const st = stageList(f?.stages, label);
     if (st) out.stages = st;

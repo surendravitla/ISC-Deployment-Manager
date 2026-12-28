@@ -126,6 +126,10 @@
     @if (d.actions.withdrawn; as wd) {
       <div class="callout" role="status"><app-icon name="block" [size]="20" /><div>
         <p><strong>Withdrawn</strong> by {{ wd.by }}, {{ localDateTime(wd.at) }}.@if (wd.reason) { "{{ wd.reason | plain }}" } It can't be approved or deployed. It stays here as a record.</p></div></div>
+    } @else if (d.status === 'Nothing to deploy') {
+      <div class="callout" role="status"><app-icon name="check" [size]="20" /><div>
+        <p><strong>Nothing to deploy.</strong> The target already has everything in this plan as it is, so nobody has to approve it. Withdraw it, or change it and plan again.</p>
+        @if (canReplan()) { <div class="actions"><button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button></div> }</div></div>
     } @else if (!d.deploy && d.approval.planBlockers.length) {
       <div class="callout bad" role="alert"><app-icon name="edit" [size]="20" /><div>
         <p><strong>This plan needs fixing</strong> before it can be approved, so it hasn't been sent to approvers. The problems are listed under Pre-deploy checks.</p>

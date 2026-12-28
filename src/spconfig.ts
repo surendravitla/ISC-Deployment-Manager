@@ -1,4 +1,5 @@
 /** SPConfig export and normalization, so two tenants can be compared object by object. */
+import { nameIds } from './plainids';
 import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
 
@@ -119,6 +120,7 @@ export async function exportConfig(client: IscClient, types?: string[], descript
     const known = wanted ? spTypes.includes('SOURCE') || !wanted.size : sources.size > 0;
     doc.objects.push(...await extraReader.read(client, extra, known ? sources : null, wanted || undefined));
   }
+  await nameIds(client, doc.objects);
   return doc;
 }
 
@@ -255,6 +257,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
     if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;
+    // What a trigger is called follows from its id, and an empty filter is none.
+    if (item.self?.type === 'TRIGGER_SUBSCRIPTION') { delete o.triggerName; if (o.filter === '') o.filter = null; }
     // No description, or an empty one: the same.
     if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.
@@ -263,6 +267,15 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (item.self?.type === 'GOVERNANCE_GROUP') { delete o.memberCount; delete o.connectionCount; }
     // SailPoint fills this in when a workflow doesn't say it.
     if (item.self?.type === 'WORKFLOW' && (o.trigger as any)?.mode === 'advanced') { const { mode: _, ...trigger } = o.trigger as Record<string, unknown>; o.trigger = trigger; }
+    if (item.self?.type === 'ROLE' || item.self?.type === 'ACCESS_PROFILE') {
+      // How privileged it is follows from its entitlements, and dimensions are objects of their own: neither is written.
+      delete o.privilegeLevel; delete o.dimensional; delete o.dimensionRefs;
+      // What an attribute of the access model is called and says belongs to the tenant; which values an object has is its own.
+      const meta = ((o.accessModelMetadata as any)?.attributes ?? []) as any[];
+      o.accessModelMetadata = meta.length ? Object.fromEntries(meta.map((a) => [String(a?.key), (a?.values ?? []).map((v: any) => String(v?.value ?? v)).sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))) : null;
+    }
+    // SailPoint writes the query of a policy with two lists of access itself, from the lists.
+    if (item.self?.type === 'SOD_POLICY' && String(o.type ?? '').toUpperCase() !== 'GENERAL') delete o.policyQuery;
     // Where a form is used is for SailPoint to say.
     if (item.self?.type === 'FORM_DEFINITION') delete o.usedBy;
     // SailPoint names the correlation of a source and numbers its rules, in the order they stand in.

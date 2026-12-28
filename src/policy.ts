@@ -222,6 +222,8 @@ export interface ChangeWindow {
 export interface FreezePeriod {
   from: string;
   to: string;
+  /** Whose days they are; UTC when it isn't said. */
+  time_zone?: string;
   reason?: string;
   stages?: string[];
 }
@@ -433,6 +435,7 @@ export interface Approval {
 export interface PlanLike {
   ticket?: string;
   author?: string;
+  writers?: string[];
   bundleHash?: string;
   adds: string[];
   modifies: Record<string, unknown[]>;
@@ -464,11 +467,13 @@ export function checkPlan(policy: Policy, plan: PlanLike): string[] {
   return problems;
 }
 
-/** Approvers that count: approvals of this exact bundle, minus the author when self-approval is forbidden. */
+/** Everybody who wrote a change, in lower case: whoever planned it now, before, or for an earlier stage. */
+export const writersOf = (plan: Pick<PlanLike, 'author' | 'writers'>): Set<string> => new Set([plan.author ?? '', ...(plan.writers ?? [])].map((n) => n.toLowerCase()).filter(Boolean));
+
+/** Approvers that count: approvals of this exact bundle, minus whoever wrote it when self-approval is forbidden. */
 export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): Set<string> {
-  const author = (plan.author ?? '').toLowerCase();
   const valid = new Set(approvals.filter((a) => a.decision === 'approve' && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
-  if (policy.forbid_self_approval) valid.delete(author);
+  if (policy.forbid_self_approval) for (const w of writersOf(plan)) valid.delete(w);
   return valid;
 }
 

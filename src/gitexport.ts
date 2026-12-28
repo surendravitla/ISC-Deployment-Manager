@@ -110,7 +110,7 @@ export async function exportExtras(client: IscClient, all: SpItem[], items: SpIt
 
 /** Writes the files to a staging folder (never the repository) and scans them. */
 export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot: string, repoFolder: string, x: ExportExtras = {}): ExportPreview {
-  const index = idIndex(x.all ?? items, x.names);
+  const index = idIndex(x.all ?? items, [...(x.names ?? []), ...(x.all ?? items).flatMap((it) => (it as { references?: Reference[] }).references ?? [])]);
   const id = `export-${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 17)}`;
   const staged = join(stagingRoot, id);
   mkdirSync(staged, { recursive: true });

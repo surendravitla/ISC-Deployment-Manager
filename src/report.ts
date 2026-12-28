@@ -63,8 +63,8 @@ export function status(run: Run): [string, Tone] {
   if (decisions.has('reject')) return ['Rejected', 'bad'];
   if (!decisions.has('approve') && run.has('plan.json')) {
     const p = run.load<{ blockers?: string[]; adds?: string[]; modifies?: Record<string, unknown> }>('plan.json');
-    // A plan with nothing to deploy can't be approved either, so it shows as needing fixing like one with blockers.
-    if ((p.blockers ?? []).length || !((p.adds ?? []).length + Object.keys(p.modifies ?? {}).length)) return ['Needs fixing', 'bad'];
+    if ((p.blockers ?? []).length) return ['Needs fixing', 'bad'];
+    if (!((p.adds ?? []).length + Object.keys(p.modifies ?? {}).length)) return ['Nothing to deploy', 'off'];
   }
   if (decisions.has('approve')) {
     // One of two approvals is not approved yet: it still waits, and the next approver has to find it.

@@ -672,6 +672,22 @@
       "/entitlements/v1/{id}",
       "/beta/entitlements/{id}"
     ],
+    "access_profile": [
+      "/access-profiles/v1/{id}",
+      "/v3/access-profiles/{id}"
+    ],
+    "workgroup": [
+      "/workgroups/v1/{id}",
+      "/beta/workgroups/{id}"
+    ],
+    "segments": [
+      "/segments/v1",
+      "/v3/segments"
+    ],
+    "access_model_metadata": [
+      "/access-model-metadata/v1/attributes",
+      "/v2025/access-model-metadata/attributes"
+    ],
     "clusters": [
       "/managed-clusters/v1",
       "/beta/managed-clusters"

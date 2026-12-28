@@ -120,6 +120,13 @@ export class FakeTenant {
    * permission, a redirect). times: how many calls to answer this way (default: all).
    */
   answers = new Map<string, { status: number; body?: unknown; headers?: Record<string, string>; times?: number }>();
+  /** Lifecycle states SailPoint adds to a new profile only after it was first read. */
+  lateStates: Record<string, unknown>[] = [];
+  segments: { id: string; name: string }[] = [];
+  /** Attributes of the access model. */
+  metadata: { key: string; name: string; values: { value: string; name?: string }[] }[] = [];
+  /** Names whose next PATCH is answered 200 and changes nothing. */
+  ignorePatch = new Set<string>();
   /** Objects a bulk delete leaves where they are, as SailPoint does for one it can't delete. */
   keptInBulk = new Set<string>();
   /** Objects the sign-in can't see: left out of exports, as for a sign-in with a lower user level ("TYPE::name"). */
@@ -440,6 +447,8 @@ export class FakeTenant {
       const e = this.entitlements.find((y) => y.id === path.split('/')[3]);
       return e ? this.send(res, 200, { ...e, source: { name: e.source } }) : this.send(res, 404, {});
     }
+    if (m === 'GET' && path === '/segments/v1') return this.send(res, 200, this.segments);
+    if (m === 'GET' && path === '/access-model-metadata/v1/attributes') return this.send(res, 200, this.metadata);
     if (m === 'GET' && path === '/managed-clusters/v1') return this.send(res, 200, this.clusters.map((name, i) => ({ id: `c${i}`, name })));
     if (m === 'POST' && path === '/identities/v1/process') {
       for (const id of json().identityIds ?? []) if (this.identities[id]) this.compute(id);
@@ -501,6 +510,7 @@ export class FakeTenant {
         if (this.failWrites.has(b.name)) return this.send(res, this.failStatus, { error: 'simulated failure' });
         const hang = this.hangWrites.get(b.name);
         if (hang === 'lost') { this.hung++; return; }
+        if (type === 'SOD_POLICY' && b.type === 'GENERAL' && !b.policyQuery) return this.send(res, 400, { error: 'Required field "policy.policyQuery" was missing or empty.' });
         const key = `${type}::${b.name}`;
         if (this.objects[key]) return this.send(res, 400, { error: `${key} already exists` });
         const nid = newId();
@@ -515,9 +525,14 @@ export class FakeTenant {
         if (hang === 'landed') { this.hung++; return; }
         return this.send(res, 201, obj);
       }
+      if (m === 'GET' && lc && !id) {
+        // States that come a moment after the profile, as SailPoint makes them.
+        for (const late of this.lateStates.splice(0)) store({ version: 1, self: { type, id: newId(), name: String(late.name) }, object: { ...late, identityProfileRef: { type: 'IDENTITY_PROFILE', id: lc[1], name: Object.values(this.objects).find((o) => o.self!.id === lc[1])?.self!.name } } } as any);
+        return this.send(res, 200, Object.values(this.objects).filter((o) => o.self!.type === type && (o.object as any)?.identityProfileRef?.id === lc[1]).map((o) => ({ ...o.object, id: o.self!.id })));
+      }
       if (m === 'GET' && id) {
         const one = Object.entries(this.objects).find(([k, x]) => k.startsWith(`${type}::`) && x.self!.id === id)?.[1];
-        return one ? this.send(res, 200, one.object) : this.send(res, 404, { error: 'not found' });
+        return one ? this.send(res, 200, { ...one.object, id, name: one.self!.name }) : this.send(res, 404, { error: 'not found' });
       }
       if ((m === 'PATCH' || m === 'PUT') && id) {
         const key = Object.keys(this.objects).find((k) => k.startsWith(`${type}::`) && this.objects[k].self!.id === id);
@@ -525,6 +540,7 @@ export class FakeTenant {
         const it = this.objects[key];
         const b = json();
         if (this.failWrites.has(it.self!.name!)) return this.send(res, this.failStatus, { error: 'simulated failure' });
+        if (m === 'PATCH' && this.ignorePatch.delete(it.self!.name!)) return this.send(res, 200, it.object);
         if (m === 'PATCH') {
           for (const op of b as any[]) {
             if (op.op !== 'replace' && op.op !== 'add') return this.send(res, 400, { error: `unsupported op ${op.op}` });

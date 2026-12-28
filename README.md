@@ -665,6 +665,9 @@ Hub can't delete, so objects the deployment **added** are listed for deletion: i
 them); on the command line, `rollback --delete-added`. Automatic rollbacks delete them only when
 `rollback_delete_added` is true in the policy. Cloud rules can only be removed by SailPoint and stay listed.
 
+- When somebody changed one of the objects after the deployment, the app names it and asks before a rollback undoes that change too.
+- After a rollback the app reads the objects back. One that SailPoint left as the deployment had it is written once more, and if
+  it still differs, the deployment lists the fields to set by hand.
 - A deploy that stopped part-way, or failed, can be rolled back the same way: what it wrote is restored or deleted.
 - Launchers a deploy created for new interactive workflows are deleted first, then the workflows they start. A
   workflow that is on is switched off before it is deleted, because SailPoint refuses to delete one that is on.
@@ -944,11 +947,12 @@ approval panel shows each requirement and who met it.
 
 ```json
 "change_windows": [{ "days": [6, 7], "start": "22:00", "end": "04:00", "time_zone": "America/New_York", "stages": ["prod"] }],
-"freeze_periods": [{ "from": "2026-12-20", "to": "2027-01-02", "reason": "Year-end freeze", "stages": ["prod"] }]
+"freeze_periods": [{ "from": "2026-12-20", "to": "2027-01-02", "time_zone": "America/New_York", "reason": "Year-end freeze", "stages": ["prod"] }]
 ```
 
 Plans and approvals can happen any time; deploys outside a window or inside a freeze are refused with the
-reason. Days are 1 (Monday) to 7 (Sunday); a window may cross midnight.
+reason. Days are 1 (Monday) to 7 (Sunday); a window may cross midnight, and the
+same time twice is the whole day. Without a time zone, both count in UTC.
 
 ## Evidence export
 
@@ -1240,7 +1244,8 @@ admins for emergencies and for what the app doesn't do, such as virtual applianc
 app: it lists what they change. A connector rule needs one of them too, since SailPoint waits for an admin
 other than the one who sent it. Limit who can reach the app's server and its data folder: they hold the connections.
 
-- **Sandbox client:** `sp:config:read`; read governance groups (to name the groups that approval steps use).
+- **Sandbox client:** `sp:config:read`; read governance groups, segments, forms and
+  workflows (to name what approval steps and access items use).
 - **Target client:** `sp:config:manage` (SP-Config import and its preview); for the per-object route, create and
   update access profiles, roles, governance groups, form definitions, workflows, SoD policies and lifecycle
   states; Configuration Hub if you use `deploy_via: confighub`; list sources and test their connections; search
@@ -1304,6 +1309,11 @@ other than the one who sent it. Limit who can reach the app's server and its dat
   Connector Rules). By default the person whose access the app uses can't approve it. The deployment shows that it waits.
 - Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and
   per-source settings their source. Where two objects still share a type and name, the plan is blocked and says so.
+- Segments and the attributes of the access model aren't deployed. A role or an access profile that uses one gets the target's
+  own of the same name, and the plan is blocked while the target has none. The dimensions of a role aren't copied either;
+  the plan says so. Certification campaigns, tags, and password sync groups are not covered.
+- A general SoD policy whose query names objects by id can't be moved, since those ids are other ones in the target: write the
+  query with names.
 - Configuration Hub never deletes, so rollback can't remove objects a deployment added. The report lists them.
 - Deployments never delete anything in the target unless an admin has switched deletes on and the plan lists the
   delete (see "Tenant settings, files and deletes").

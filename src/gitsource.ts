@@ -71,7 +71,7 @@ export async function gitWith(a: RepoAccess, cwd: string, args: string[]): Promi
     if (/could not read Username|Authentication failed|403|401|Repository not found|not found/i.test(said)) {
       throw new IscError(`The repository couldn't be read: the address is wrong, or the access token is missing, out of date or not allowed to read it. Git said: ${said.slice(0, 200)}`);
     }
-    if (/couldn't find remote ref|not our ref|no such ref/i.test(said)) throw new IscError('There is no such branch, tag or commit in the repository.');
+    if (/couldn't find remote ref|not our ref|no such ref/i.test(said)) throw new IscError(`There is no such branch, tag or commit in the repository.${args.some((x) => /^[0-9a-f]{7,39}$/.test(x)) ? ' A commit needs its whole id, 40 characters.' : ''}`);
     throw new IscError(`git ${args[0]} failed: ${said.slice(0, 300)}`);
   }
 }

@@ -152,6 +152,7 @@ export function saveBase64(name: string, base64: string, type = 'application/zip
 
 const STATUS_TEXT: Record<string, string> = {
   'Waiting for approval': 'The plan is ready. Somebody who may approve has to look at it here, under Approvals. Nothing is in the tenant yet.',
+  'Nothing to deploy': 'The target already has everything in this plan as it is, so there is nothing to approve or to deploy. Withdraw it, or plan again with other objects.',
   'Needs fixing': 'Something in the plan has to be put right before anybody can approve it. Open it: each problem says what to do.',
   'Being planned again': 'The plan is being made again. The approval it had no longer counts.',
   'Planning again failed': 'The plan could not be made again. Open it to see why.',

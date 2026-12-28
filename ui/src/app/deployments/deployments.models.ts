@@ -3,6 +3,8 @@
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
 export interface DeploymentSummary {
+  /** Who asked for it first, when somebody else planned it again. */
+  requestedBy?: string;
   /** Connector rules that aren't live yet, and who has to do what in SailPoint. */
   rulesWaiting?: string[];
   id: string;
@@ -603,7 +605,7 @@ export interface ApprovalRule {
   require: { count?: number; groups?: string[]; users?: string[] };
 }
 export interface ChangeWindow { days?: number[]; start: string; end: string; time_zone?: string; stages?: string[]; }
-export interface FreezePeriod { from: string; to: string; reason?: string; stages?: string[]; }
+export interface FreezePeriod { from: string; to: string; time_zone?: string; reason?: string; stages?: string[]; }
 export interface Substitution { find: string; replace: string; mode?: 'exact' | 'contains'; types?: string[]; path?: string; }
 export interface Settings {
   checks: Checks;

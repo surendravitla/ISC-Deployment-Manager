@@ -12,7 +12,8 @@ import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
-import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects } from './objectapi';
+import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, typesNeeded } from './objectapi';
+import { plainIds } from './plainids';
 import { basename, dirname } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
@@ -49,6 +50,8 @@ export interface Plan {
   ticket: string;
   title: string;
   author: string;
+  /** Others who wrote it, first the one who asked for it: planned again by somebody else, or started for a later stage. */
+  writers?: string[];
   target: string;
   bundleHash: string;
   objectCount: number;
@@ -167,6 +170,8 @@ export interface PlanOptions {
   /** When the work for this plan began (reading the sandbox comes before it). */
   startedAt?: number;
   includedDependencies?: Dependency[];
+  /** Others who wrote this change: who planned it before it was planned again, or for the stage before. */
+  writers?: string[];
   /** Why this deployment should go without values or passwords the stage asks for. Needs one more approver. */
   exception?: string;
   /** A pipeline: values per tenant come from files beside the objects, not from the Settings page. */
@@ -336,6 +341,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids });
   pc.cautions.push(...order.cautions);
+  for (const it of bundle.objects) {
+    if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so they aren't copied: add them in ${target.tenantName} after the deploy.` });
+  }
 
   // A service desk integration names its sources by id inside its settings: compared with the target's ids.
   const targetSourceIds = idByName(targetExport, 'SOURCE');
@@ -468,7 +476,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     else if (o.previous.sourceBundleHash !== sourceBundleHash) stageBlockers.push(`Deployment path: this bundle isn't the one verified in ${o.previous.runId}.`);
   }
   const p: Plan = {
-    runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author,
+    runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author, ...(o.writers?.length ? { writers: o.writers } : {}),
     target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
     adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
     warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
@@ -961,7 +969,7 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
 async function writeRouted(run: Run, target: IscClient, policy: Policy, actor: string, items: SpItem[], source: IscClient | null,
   say: (s: string) => void, record: DeployRecord): Promise<ObjectChange[]> {
   const inputs = deployInputsOf(run.id);
-  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...items.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])], `iscdm deploy ${run.id}`, undefined, undefined, items.map(keyOf));
+  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...typesNeeded(items), ...items.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])], `iscdm deploy ${run.id}`, undefined, undefined, items.map(keyOf));
   const handlers = deployHandlers({
     run, target, source, policy, dataDir: dataDirOfRun(run), bundle: run.load<ExportDoc>('bundle.json'), before: run.load<ExportDoc>('target-before.json', { objects: [] } as any),
     inputs, audit: (event, data) => run.audit(event, actor, data),
@@ -1301,8 +1309,8 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     run.save('never-reached.json', bundle.objects.map(keyOf).filter((k) => !reached.has(k)));
   };
 
-  const pause = (e: unknown, reason: PauseReason, key?: string): never => {
-    forgetAnswered(e);
+  const pause = (e: unknown, reason: PauseReason, key?: string, open = false): never => {
+    if (!open) forgetAnswered(e);
     const message = (e as Error).message;
     const until = rl.isRateLimitWait(e) ? e.until.toISOString() : undefined;
     const at = now();
@@ -1330,7 +1338,7 @@ ${message}`, reason, until);
    * SailPoint can do a create and fail to say so: the line breaks or it answers with a server error, and the same call
    * sent again is refused because the name is taken. The tenant is asked, so that the object counts as this deploy's own.
    */
-  const claimLost = async (e: unknown): Promise<boolean> => {
+  const claimLost = async (e: unknown): Promise<boolean | null> => {
     const w = j.writing;
     const status = (e as { status?: number })?.status;
     if (w?.action !== 'created' || rl.isRateLimitWait(e) || !(status === undefined || status >= 500 || status === 400 || status === 409)) return false;
@@ -1339,7 +1347,8 @@ ${message}`, reason, until);
     let there: SpItem | undefined;
     try {
       there = (await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', type])], `iscdm deploy ${run.id}`, undefined, undefined, [w.key])).objects.find((x) => keyOf(x).toLowerCase() === w.key.toLowerCase());
-    } catch { return false; }
+      // The tenant can't be asked either: it stays open whether the object is there, and the deploy pauses.
+    } catch { return null; }
     if (!there || Date.parse(String(there.object?.created ?? '')) < Date.parse(w.at) - 120_000) return false;
     j.written.push({ key: w.key, action: 'created', id: String(there.self?.id ?? there.object?.id ?? '') });
     delete j.writing;
@@ -1445,7 +1454,7 @@ ${message}`, reason, until);
     const part = objs.filter((it) => phase.types.includes(keyOf(it).split('::')[0]));
     if (!part.length) continue;
     say(`Writing ${part.length} object${part.length === 1 ? '' : 's'} through SailPoint's APIs`);
-    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', ...part.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
+    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', ...typesNeeded(part), ...part.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
     let current: ExportDoc;
     try {
       current = await exportConfig(target, types, `iscdm deploy ${run.id}`, undefined, undefined, part.map(keyOf));
@@ -1474,10 +1483,10 @@ ${message}`, reason, until);
     }
     if (out.error) {
       const claimed = await claimLost(out.cause);
-      forgetAnswered(out.cause);
+      if (claimed !== null) forgetAnswered(out.cause);
       if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
-      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed && j.written[j.written.length - 1]?.key.startsWith('SOURCE::') === false ? 'unavailable' : null);
-      if (why) pause(out.cause, why, out.error.split(':')[0]);
+      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed === null || claimed && j.written[j.written.length - 1]?.key.startsWith('SOURCE::') === false ? 'unavailable' : null);
+      if (why) pause(out.cause, why, out.error.split(':')[0], claimed === null);
       const any = j.written.length || !!j.importDone;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
@@ -1590,7 +1599,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
     }
   }
   say(`Checking that ${target.tenantName} hasn't changed since the plan`);
-  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`, undefined, undefined, keys);
+  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...typesNeeded(items), ...types])], `iscdm held-back ${run.id}`, undefined, undefined, keys);
   problems.push(...targetChanges(target.tenantName, run.load<ExportDoc>('target-before.json'), current, keys, new Set()));
   if (problems.length) {
     run.audit('held-back-refused', actor, { problems });
@@ -1608,7 +1617,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   }
   const rest = items.filter((x) => !viaImport.has(keyOf(x)));
   // What was just imported is in the target now, and the others may refer to it.
-  const latest = rest.length && reimported.length ? await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`, undefined, undefined, keys) : current;
+  const latest = rest.length && reimported.length ? await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...typesNeeded(items), ...types])], `iscdm held-back ${run.id}`, undefined, undefined, keys) : current;
   // Written by the same rules as in the deploy: a workflow is switched off first and keeps its own secrets, a source is updated in parts.
   if (policy) configureExtras(policy);
   const handlers = policy ? deployHandlers({
@@ -1857,6 +1866,8 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => !neverChanged.has(keyOf(o)) && (touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase()))) };
   // Objects that can hold a secret, and types the app writes itself, are restored with the same rules as a deploy:
   // partial updates, never an import that carries a secret-holding list, the target's own workflow secrets.
+  // Ids the saved copy holds are the target's own already.
+  const ownIds = all.objects.flatMap((x) => plainIds(x).map((r) => r.id));
   const own = (k: string) => SECRET_TYPES_ROLLBACK.has(k.split('::')[0]) || !!EXTRA_TYPES[k.split('::')[0]];
   const ownItems = all.objects.filter((o) => own(keyOf(o)));
   const restore: ExportDoc = { ...all, objects: all.objects.filter((o) => !own(keyOf(o))) };
@@ -1875,10 +1886,10 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
       result = { jobId: res.jobId, status: res.status };
     }
     if (objs.length) {
-      const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...objs.map((it) => keyOf(it).split('::')[0])])];
+      const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...typesNeeded(objs), ...objs.map((it) => keyOf(it).split('::')[0])])];
       const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, objs.map(keyOf));
-      const out = await applyObjects(target, objs, current);
-      run.audit('restored-objects', actor, { objects: out.changes.map((c) => `${c.action} ${c.key}`), error: out.error ?? null });
+      const out = await applyObjects(target, objs, current, null, undefined, { matched: ownIds });
+      run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null });
       if (out.error) throw new IscError(`Rollback: ${out.error}`);
       result = result ?? { jobId: '', status: 'COMPLETE' };
     }
@@ -1906,14 +1917,14 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   if (ownItems.length) {
     const policy = o.policy;
     if (!policy) throw new IscError('Rollback needs the settings to restore sources, workflows and other objects that can hold a secret.');
-    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...ownItems.map((it) => keyOf(it).split('::')[0])])];
+    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...typesNeeded(ownItems), ...ownItems.map((it) => keyOf(it).split('::')[0])])];
     const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, ownItems.map(keyOf));
     const handlers = deployHandlers({
       run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
       audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
     });
-    const out = await applyObjects(target, ownItems, current, null, () => undefined, { handlers });
-    run.audit('restored-objects', actor, { objects: out.changes.map((c) => `${c.action} ${c.key}`), error: out.error ?? null, own: true });
+    const out = await applyObjects(target, ownItems, current, null, () => undefined, { handlers, matched: ownIds });
+    run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, own: true });
     if (out.error) {
  const lost = /secret/i.test(out.error);
       throw new IscError(`Rollback: ${out.error}${lost ? ' A secret SailPoint dropped during the deploy can\'t be brought back by a rollback: enter it again in SailPoint.' : ''}`);
@@ -1968,7 +1979,18 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   cleanup.failed.push(...filesOff.failed);
   const notPutBack: NonNullable<RollbackRecord['notPutBack']> = sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'This deployment replaced a file of the same name and SailPoint keeps no earlier copy. Upload the earlier one again on the source.' }));
   notPutBack.push(...cannotPutBack(run, p));
-  notPutBack.push(...await stillDifferent(run, target, actor, all.objects.filter((x) => keyOf(x) in p.modifies && !restoreWaiting.includes(keyOf(x)) && !notPutBack.some((n) => n.key === keyOf(x)))));
+  const changedOnes = all.objects.filter((x) => keyOf(x) in p.modifies && !restoreWaiting.includes(keyOf(x)) && !notPutBack.some((n) => n.key === keyOf(x)));
+  let differs = await stillDifferent(run, target, actor, changedOnes);
+  // SailPoint can accept a write and keep the old value. Written once more, it usually takes it.
+  const again = changedOnes.filter((x) => OBJECT_ROUTE_TYPES.has(keyOf(x).split('::')[0]) && !own(keyOf(x)) && differs.some((d) => d.key === keyOf(x)));
+  if (again.length) {
+    o.say?.(`Writing ${again.length === 1 ? keyOf(again[0]) : `${again.length} objects`} once more: SailPoint still has the values from the deployment`);
+    const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...typesNeeded(again), ...again.map((it) => keyOf(it).split('::')[0])])], `iscdm rollback again ${run.id}`, undefined, undefined, again.map(keyOf));
+    const out = await applyObjects(target, again, current, null, undefined, { matched: ownIds });
+    run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, again: true });
+    differs = [...differs.filter((d) => !again.some((x) => keyOf(x) === d.key)), ...await stillDifferent(run, target, actor, again)];
+  }
+  notPutBack.push(...differs);
   const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,
@@ -2072,6 +2094,9 @@ async function stillDifferent(run: Run, target: IscClient, actor: string, object
     return fields.length ? [{ key, fields, reason: `It still differs from before the deployment in ${fields.slice(0, 5).join(', ')}${fields.length > 5 ? ` and ${fields.length - 5} more` : ''}. SailPoint kept the value: set it there by hand.` }] : [];
   });
 }
+
+/** "updated ROLE::X (description, owner)" */
+const changeLine = (c: { action: string; key: string; fields?: string[] }): string => `${c.action} ${c.key}${c.fields?.length ? ` (${c.fields.join(', ')})` : ''}`;
 
 export interface LaterChange { key: string; fields: string[]; gone?: boolean }
 

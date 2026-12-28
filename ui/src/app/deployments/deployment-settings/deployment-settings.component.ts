@@ -114,6 +114,9 @@ const SECTION_NAMES: Record<string, string> = {
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /** Settings for deployments: what every deployment checks, how it deploys, who approves, and when. Admins edit; others read. */
+/** The time zone of whoever sets it, for a start. */
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
 @Component({
   selector: 'app-deployment-settings',
   imports: [CommonModule, FormsModule, RouterModule, IconComponent, PipelineKeysComponent, ValueTableComponent],
@@ -557,12 +560,16 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.draft()!.approval_rules.push({ name: '', when: { risk_at_least: 'high' }, require: { count: 1, groups: [], users: [] } } as ApprovalRule);
     this.touched();
   }
+  /** Which stage a window or a freeze is for: '' every one, '*' several, as a settings file can name them. */
+  stageOf(x: { stages?: string[] }): string { return !x.stages?.length ? '' : x.stages.length === 1 ? x.stages[0] : '*'; }
+  forStage(x: { stages?: string[] }, name: string): void { if (name !== '*') { x.stages = name ? [name] : undefined; this.touched(); } }
+
   addWindow(): void {
-    this.draft()!.change_windows.push({ days: [1, 2, 3, 4, 5], start: '18:00', end: '22:00' } as ChangeWindow);
+    this.draft()!.change_windows.push({ days: [1, 2, 3, 4, 5], start: '18:00', end: '22:00', time_zone: HERE } as ChangeWindow);
     this.touched();
   }
   addFreeze(): void {
-    this.draft()!.freeze_periods.push({ from: '', to: '', reason: '' } as FreezePeriod);
+    this.draft()!.freeze_periods.push({ from: '', to: '', reason: '', time_zone: HERE } as FreezePeriod);
     this.touched();
   }
   remove<T>(list: T[], i: number): void {

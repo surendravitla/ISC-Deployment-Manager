@@ -402,6 +402,7 @@
               <label>From <input type="time" [(ngModel)]="w.start" (ngModelChange)="touched()"></label>
               <label>to <input type="time" [(ngModel)]="w.end" (ngModelChange)="touched()"></label>
               <label>Time zone <input type="text" placeholder="America/New_York" [(ngModel)]="w.time_zone" (ngModelChange)="touched()"></label>
+              @if (d.stages.length > 1) { <label>For <select [ngModel]="stageOf(w)" (ngModelChange)="forStage(w, $event)"><option value="">Every stage</option>@if (stageOf(w) === '*') { <option value="*">{{ w.stages!.join(', ') }}</option> }@for (s of d.stages; track s.name) { <option [value]="s.name">{{ s.name }}</option> }</select></label> }
               <button class="btn btn-icon" type="button" aria-label="Remove this change window" (click)="remove(d.change_windows, i)"><app-icon name="trash" [size]="18" /></button>
             </div>
           }
@@ -410,6 +411,8 @@
               <strong>Freeze</strong>
               <label>From <input type="date" [(ngModel)]="f.from" (ngModelChange)="touched()"></label>
               <label>to <input type="date" [(ngModel)]="f.to" (ngModelChange)="touched()"></label>
+              <label>Time zone <input type="text" placeholder="America/New_York" [(ngModel)]="f.time_zone" (ngModelChange)="touched()"></label>
+              @if (d.stages.length > 1) { <label>For <select [ngModel]="stageOf(f)" (ngModelChange)="forStage(f, $event)"><option value="">Every stage</option>@if (stageOf(f) === '*') { <option value="*">{{ f.stages!.join(', ') }}</option> }@for (s of d.stages; track s.name) { <option [value]="s.name">{{ s.name }}</option> }</select></label> }
               <label class="grow">Reason <input type="text" placeholder="e.g. Year-end close" [(ngModel)]="f.reason" (ngModelChange)="touched()"></label>
               <button class="btn btn-icon" type="button" aria-label="Remove this freeze" (click)="remove(d.freeze_periods, i)"><app-icon name="trash" [size]="18" /></button>
             </div>

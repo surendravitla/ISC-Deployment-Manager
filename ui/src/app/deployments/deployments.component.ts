@@ -91,7 +91,7 @@ export class DeploymentsComponent implements OnInit {
   /** The deployments: by where they were made, then by search, status and page. */
   readonly list: ListView<DeploymentSummary> = new ListView<DeploymentSummary>(
     () => { const by = this.madeBy(); return this.rows().filter((r) => !by || !!r.pipeline === (by === 'pipeline')); },
-    (r) => [r.ticket, r.id, r.title, r.author, ...(r.approvedBy ?? []), r.deployedBy, r.rolledBackBy, r.target, r.stage, r.pipeline?.tool, r.pipeline?.name, this.hits().has(r.id) ? this.hitWords() : ''].filter(Boolean).join(' '), (r) => r.status);
+    (r) => [r.ticket, r.id, r.title, r.author, r.requestedBy, ...(r.approvedBy ?? []), r.deployedBy, r.rolledBackBy, r.target, r.stage, r.pipeline?.tool, r.pipeline?.name, this.hits().has(r.id) ? this.hitWords() : ''].filter(Boolean).join(' '), (r) => r.status);
 
   /** Deployments that hold an object the search names, for the words they were searched with. */
   private readonly found = signal<{ words: string; hits: Map<string, ObjectHit> }>({ words: '', hits: new Map() });

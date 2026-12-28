@@ -15,6 +15,7 @@ import {
 import { EXPORT_REF_TYPES, Ref, collectRefs, knownIdentities } from './analysis';
 import { IscClient, IscError } from './client';
 import { getNamed, listNamed } from './endpoints';
+import { plainIds } from './plainids';
 import { GitItem, isRefType as isGitRef } from './gitfiles';
 import { ExportDoc, SpItem, keyOf, stable } from './spconfig';
 
@@ -53,11 +54,11 @@ export type ObjectHandler = (c: WriteContext) => Promise<{ action: 'created' | '
 /** Fields written for each type (others are read-only or export-only). Update sends only those that differ. */
 const FIELDS: Record<string, string[]> = {
   GOVERNANCE_GROUP: ['name', 'description', 'owner'],
-  ACCESS_PROFILE: ['name', 'description', 'enabled', 'owner', 'source', 'entitlements', 'requestable', 'accessRequestConfig', 'revocationRequestConfig', 'segments', 'provisioningCriteria'],
-  ROLE: ['name', 'description', 'enabled', 'owner', 'accessProfiles', 'entitlements', 'membership', 'requestable', 'accessRequestConfig', 'revocationRequestConfig', 'segments'],
+  ACCESS_PROFILE: ['name', 'description', 'enabled', 'owner', 'source', 'entitlements', 'requestable', 'accessRequestConfig', 'revocationRequestConfig', 'segments', 'provisioningCriteria', 'additionalOwners', 'accessModelMetadata'],
+  ROLE: ['name', 'description', 'enabled', 'owner', 'accessProfiles', 'entitlements', 'membership', 'requestable', 'accessRequestConfig', 'revocationRequestConfig', 'segments', 'additionalOwners', 'accessModelMetadata'],
   FORM_DEFINITION: ['name', 'description', 'owner', 'formInput', 'formElements', 'formConditions'],
   WORKFLOW: ['name', 'description', 'owner', 'definition', 'enabled', 'trigger'],
-  SOD_POLICY: ['name', 'description', 'ownerRef', 'externalPolicyReference', 'compensatingControls', 'correctionAdvice', 'state', 'tags', 'violationOwnerAssignmentConfig', 'scheduled', 'type', 'conflictingAccessCriteria'],
+  SOD_POLICY: ['name', 'description', 'ownerRef', 'externalPolicyReference', 'policyQuery', 'compensatingControls', 'correctionAdvice', 'state', 'tags', 'violationOwnerAssignmentConfig', 'secondaryOwnerRefs', 'allowedControls', 'level', 'scheduled', 'type', 'conflictingAccessCriteria'],
   LIFECYCLE_STATE: ['name', 'technicalName', 'description', 'enabled', 'accountActions', 'accessProfileIds', 'emailNotificationOption', 'identityState', 'accessActionConfiguration', 'priority'],
 };
 /** Fields an update can't change. */
@@ -90,14 +91,21 @@ export class Resolver {
   /** Objects of this deployment that don't exist in the target yet (resolved once created). */
   readonly pending = new Set<string>();
 
+  private segments: Promise<any[]> | null = null;
+
   /** Identities the target's own objects already point to, by name (search doesn't index all of them). */
   private readonly identities: Map<string, string>;
 
   /** Owners matched by alias, entitlements by source, attribute and value (Settings, Features). */
   /** Ids already matched to the target's when planning (matchrefs.ts): used as they are. */
   matched = new Set<string>();
+  /** Ids, in the sandbox, of the objects of this deployment: each gets its id in the target once it is written. */
+  own = new Set<string>();
+  /** The objects come from another tenant or from Git: an id in them that nothing names is another one here. */
+  fromSandbox: boolean;
 
   constructor(private readonly client: IscClient, target: ExportDoc, private readonly source: IscClient | null = null) {
+    this.fromSandbox = source !== null;
     this.identities = knownIdentities(target.objects);
     for (const o of target.objects) {
       const id = String(o.self?.id ?? o.object?.id ?? '');
@@ -195,6 +203,10 @@ export class Resolver {
         id = this.config.get(k.toLowerCase()) ?? null;
         if (id) break;
       }
+    } else if (type === 'SEGMENT') {
+      this.segments ??= listNamed<any>(this.client, 'List segments', 'segments').catch(() => [] as any[]);
+      const hits = (await this.segments).filter((s) => s.name === name);
+      id = hits.length === 1 ? String(hits[0].id) : null;
     } else if (type === 'CLUSTER') {
       const all = await listNamed<any>(this.client, 'List clusters', 'clusters').catch(() => [] as any[]);
       const hits = all.filter((c) => c.name === name);
@@ -265,11 +277,17 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
   // Objects from Git say what the ids they hold as plain text are called.
   const known = new Set<string>();
   for (const ref of (it as GitItem).references ?? []) {
-    if (r.ids.has(ref.id) || !isGitRef(ref.type)) { known.add(ref.id); continue; }
+    if (r.ids.has(ref.id) || r.matched.has(ref.id) || !isGitRef(ref.type)) { known.add(ref.id); continue; }
     const id = await r.resolve(ref.type, ref.name, ref.type === 'ENTITLEMENT' ? sourceOf : undefined);
     if (!id) problems.push(`${key}: uses ${ref.type.toLowerCase().replace(/_/g, ' ')} "${ref.name}", which wasn't found in the target.`);
     else if (id !== 'pending') r.map(ref.id, id);
     known.add(ref.id);
+  }
+  if (r.fromSandbox) {
+    for (const x of plainIds(it)) {
+      if (known.has(x.id) || r.ids.has(x.id) || r.own.has(x.id) || r.matched.has(x.id) || x.type === 'GOVERNANCE_GROUP') continue;
+      problems.push(`${key}: uses ${/^[aeiou]/i.test(x.type) ? 'an' : 'a'} ${x.type.toLowerCase().replace(/_/g, ' ')} whose name couldn't be read in the sandbox (${x.id}), so it can't be found in the target.`);
+    }
   }
 
   // Approval schemes name governance groups by sandbox id only.
@@ -285,6 +303,14 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
   if (it.self?.type === 'LIFECYCLE_STATE') {
     const p = body.identityProfileRef?.name;
     if (!p) problems.push(`${key}: the export doesn't say which identity profile this lifecycle state belongs to.`);
+  }
+  if (it.self?.type === 'SOD_POLICY' && body.policyQuery !== undefined) {
+    // SailPoint writes the query of a policy with two lists itself. One written by hand can name objects by their id.
+    if (String(body.type ?? '').toUpperCase() !== 'GENERAL') delete body.policyQuery;
+    else if (r.fromSandbox) {
+      const unknown = [...new Set(String(body.policyQuery).match(/\b(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/gi) ?? [])].filter((id) => !known.has(id) && !r.ids.has(id) && !r.own.has(id));
+      if (unknown.length) problems.push(`${key}: its query names ${unknown.length === 1 ? 'an object' : 'objects'} by id (${unknown.slice(0, 3).join(', ')}), and that id is another one in the target. Write the query with names in the sandbox, then plan again.`);
+    }
   }
   if (dryRun) return { body, problems };
 
@@ -306,6 +332,14 @@ export async function withOwnerOf<T>(body: any, send: (body: any) => Promise<T>)
     if (!(e instanceof IscError) || e.status !== 400 || !body?.owner?.id || !/owner\.name does not match/i.test(e.message)) throw e;
     return send({ ...body, owner: { type: body.owner.type ?? 'IDENTITY', id: body.owner.id } });
   }
+}
+
+/** A state the target's profile has under this technical name, or this name, as SailPoint lists it now. */
+async function stateThere(client: IscClient, body: any): Promise<SpItem | undefined> {
+  const list = (await client.call(`List lifecycle states for ${body.name}`, () => client.api(LifecycleStatesApi).getLifecycleStatesV1({ identityProfileId: body.__profileId, limit: 250 } as any))) as any[] | undefined;
+  const low = (v: unknown) => String(v ?? '').toLowerCase();
+  const hit = (list ?? []).find((s) => low(s.technicalName) && low(s.technicalName) === low(body.technicalName)) ?? (list ?? []).find((s) => low(s.name) === low(body.name));
+  return hit ? { version: 1, self: { type: 'LIFECYCLE_STATE', id: String(hit.id), name: String(hit.name) }, object: hit } : undefined;
 }
 
 async function createOne(client: IscClient, type: string, body: any): Promise<string> {
@@ -384,15 +418,34 @@ const orderOf = (k: string) => {
 };
 
 /** Checks, without writing, that every object can be written: all references resolve. */
+/** Attributes of the access model, and their values, that these objects have and the target doesn't know. */
+async function missingMetadata(client: IscClient, items: SpItem[]): Promise<string[]> {
+  const uses = items.map((it) => ({ key: keyOf(it), attributes: (it.object?.accessModelMetadata?.attributes ?? []) as any[] })).filter((x) => x.attributes.length);
+  if (!uses.length) return [];
+  const there = await listNamed<any>(client, 'List access model metadata', 'access_model_metadata').catch(() => null);
+  if (!there) return [];
+  const out: string[] = [];
+  for (const { key, attributes } of uses) for (const a of attributes) {
+    const name = `"${a.name || a.key}"`;
+    const mine = there.find((x) => x.key === a.key);
+    if (!mine) { out.push(`${key}: the access model attribute ${name} isn't in ${client.tenantName}. Add it there first.`); continue; }
+    const values = new Set((mine.values ?? []).map((v: any) => String(v?.value ?? v)));
+    for (const v of a.values ?? []) if (!values.has(String(v?.value ?? v))) out.push(`${key}: the access model attribute ${name} has no value "${v?.name || v?.value || v}" in ${client.tenantName}. Add it there first.`);
+  }
+  return out;
+}
+
 export async function preflightObjects(client: IscClient, items: SpItem[], target: ExportDoc, source: IscClient | null = null,
   alsoNew: string[] = [], matched: string[] = []): Promise<string[]> {
   const r = new Resolver(client, target, source);
   r.matched = new Set(matched);
+  r.own = new Set(items.map((it) => String(it.self?.id ?? '')));
+  r.fromSandbox = true;
   const existing = new Set(target.objects.map((o) => keyOf(o).toLowerCase()));
   // New objects of this deployment (including ones imported before these are written) count as found.
   for (const k of [...items.map(keyOf), ...alsoNew]) if (!existing.has(k.toLowerCase())) r.pending.add(k);
   await r.prefetch(items);
-  const problems: string[] = [];
+  const problems: string[] = await missingMetadata(client, items);
   for (const it of [...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b)))) {
     const { body, problems: p } = await translate(it, r, true);
     problems.push(...p);
@@ -433,6 +486,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
   } = {}): Promise<{ changes: ObjectChange[]; heldBack: HeldBack[]; error?: string; cause?: unknown }> {
   const r = new Resolver(client, target, source);
   r.matched = new Set(o.matched ?? []);
+  r.own = new Set(items.map((it) => String(it.self?.id ?? '')));
   const current = new Map(target.objects.map((o) => [keyOf(o).toLowerCase(), o]));
   for (const it of items) if (!current.has(keyOf(it).toLowerCase())) r.pending.add(keyOf(it));
   // Objects of this deployment that exist: map their sandbox ids to the target's.
@@ -492,7 +546,8 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         if (!pid || pid === 'pending') throw new IscError(`identity profile "${it.object?.identityProfileRef?.name}" not found in the target`);
         body.__profileId = pid;
       }
-      const cur = current.get(key.toLowerCase());
+      // SailPoint gives a new profile states of its own, one after the other: one may have come since the tenant was read.
+      const cur = current.get(key.toLowerCase()) ?? (type === 'LIFECYCLE_STATE' ? await stateThere(client, body) : undefined);
       if (cur) {
         const id = String(cur.self?.id ?? cur.object?.id);
         say(`Updating ${key}`);
@@ -503,7 +558,14 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
       } else {
         say(`Creating ${key}`);
         o.onWriting?.(key, 'created');
-        const id = await createOne(client, type, body);
+        let id: string;
+        try { id = await createOne(client, type, body); } catch (e) {
+          // It came between the look and the call.
+          const now = type === 'LIFECYCLE_STATE' && e instanceof IscError && [400, 409].includes(e.status ?? 0) ? await stateThere(client, body) : undefined;
+          if (!now) throw e;
+          id = now.self!.id!;
+          await updateOne(client, type, id, body, now.object ?? {});
+        }
         r.created(key, id, it.self?.id ? String(it.self.id) : undefined);
         changes.push({ key, action: 'created', id });
         o.onWritten?.(changes[changes.length - 1]);
@@ -548,4 +610,10 @@ export function refsTo(it: SpItem): string[] {
   walk(it.object);
   out.delete(keyOf(it));
   return [...out];
+}
+
+/** Every kind of object these ones refer to and SailPoint exports: a deploy reads them to find the target's own ids. */
+export function typesNeeded(items: SpItem[]): string[] {
+  const named = items.flatMap((it) => [...refsTo(it).map((k) => k.split('::')[0]), ...((it as GitItem).references ?? []).map((r) => r.type)]);
+  return [...new Set(named.flatMap((t) => EXPORT_REF_TYPES[t] ?? []))];
 }

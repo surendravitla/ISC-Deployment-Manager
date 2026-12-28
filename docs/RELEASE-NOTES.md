@@ -45,6 +45,31 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   its own approval is named in the list.
 - **A read that SailPoint fails inside is tried again,** up to three times with a pause. Something that is written never is. A plan reads the
   schedules and other details of its own sources only, also when all of them are new to the target.
+- **A rollback asks before it undoes somebody else's work.** When an object was changed in the tenant after the deployment, the app names it and
+  waits until the person says that this change goes too.
+- **The checks can be run again** after a deployment whose checks failed or were interrupted. A target that SailPoint finishes a moment later
+  doesn't need a new deployment for it.
+- **An answer lost on the way is found out.** If the connection breaks right after SailPoint created an object, the app looks whether
+  it is there, counts it as this deployment's own and goes on; a rollback removes it. If the tenant can't be asked, the deploy pauses.
+- **Approvals say how many are still missing,** and a higher number set later counts for plans approved before. Everybody who wrote a change,
+  also before a colleague planned it again and for an earlier stage, is kept from approving it.
+- **Export to Git takes any connected tenant** and names it, not only the one that was signed in to. It runs in the background.
+- **What waits, waits together.** If an object can't be deployed yet, those that need it are named with it and left for the next deployment.
+- **Freeze periods have a time zone and can be for one stage.** The same start and end is the whole day.
+- **A comparison counts values the way a plan does.** Values per tenant, replaced text and a free priority of an identity profile
+  are no differences any more.
+- **Fixed: ids of the sandbox in the target.** Access profiles of a lifecycle state, segments, the form a request asks for and a workflow
+  that approves it are named by id alone. They become the target's own, found by name, and the plan is blocked when it has none.
+- **Fixed: fields of a role or an access profile that weren't written:** additional owners and access model metadata. **A general SoD policy**
+  keeps its query. A role that uses an access profile that is already in the target is written without that profile in the deployment.
+- **A rollback checks itself once more.** SailPoint can accept a write and keep the old value: the app writes it again, and says so if
+  it still differs.
+- **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
+- **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles
+  no longer fail the checks or stop a deployment, and connector files of a tenant without an upload history are known.
+- **Files from other programs are read.** JSON with a byte-order mark, tables separated by tabs. An empty file is named as such.
+- **Two stages can't use the same connection,** and a stage can't have a name the app uses itself.
+- **A short commit id is explained:** Git needs all 40 characters of it.
 - **Everything lines up.** The buttons for each type are an even grid on every page, and lists, search fields and tables share the same edges.
 - **Long lists stay short.** Objects to choose, objects only in the target, files to export, deployments, changes of a plan
   and places of a credential come 25 to a page, with a search and a button for each type.

@@ -32,13 +32,13 @@ import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun } from './lifecycle';
 import { plainKeys } from './words';
-import { valueFor } from './tenantvalues';
+import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
-import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
-  Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow,
+  Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, writersOf,
 } from './policy';
-import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, windowProblem } from './governance';
+import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, substitute, windowProblem } from './governance';
 import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed, outsideChanges, shownDrift, OutsideChange } from './tenantdrift';
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
@@ -306,6 +306,8 @@ export interface DeploymentSummary {
   ticket: string;
   title: string;
   author: string;
+  /** Who asked for it first, when somebody else planned it again or for the next stage. */
+  requestedBy: string;
   target: string;
   adds: number;
   /** Objects this deployment deletes in the target. */
@@ -360,7 +362,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   else if (running?.kind === 'deploy' || (busy && label === 'Deploy stopped part-way')) [label, tone] = ['Deploying', 'info'];
   const events = run.events();
   return {
-    id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: tenantWord(p.target),
+    id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, requestedBy: p.writers?.[0] ?? p.author, target: tenantWord(p.target),
     adds: addedKeys(p).length, deletes: deletedKeys(p).length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(run.id, events),
@@ -703,8 +705,7 @@ export interface ActionState {
 export interface Withdrawal { by: string; at: string; reason: string }
 
 async function isAuthorOrAdmin(o: EngineOptions, run: Run, viewer: Viewer): Promise<boolean> {
-  const author = (run.load<Plan>('plan.json').author ?? '').toLowerCase();
-  if (viewer.name.toLowerCase() === author) return true;
+  if (writersOf(run.load<Plan>('plan.json')).has(viewer.name.toLowerCase())) return true;
   return (await checkRole(policyOf(o), 'admins', viewer, client(o, 'target'))).allowed;
 }
 
@@ -826,7 +827,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   const bundleHash = bundleHashOf(run);
   const approvals = run.load<Approval[]>('approvals.json', []);
   const valid = validApprovers(policy, p, approvals, bundleHash);
-  const author = (p.author || '').toLowerCase();
+  const writers = writersOf(p);
   let reason: string | null = null;
   const problems = planProblems(policy, run, p);
   if (run.has('deploy.json')) reason = 'Already deployed.';
@@ -835,7 +836,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   else if (problems.length) reason = 'This plan needs fixing before anyone can approve it. The author can fix it and plan again.';
   else if (bundleHash !== p.bundleHash) reason = 'The bundle changed after planning. Re-run the plan.';
   else if (!viewer) reason = 'Sign in to approve.';
-  else if (policy.forbid_self_approval && viewer.name.toLowerCase() === author) reason = "You wrote this change, so you can't approve it.";
+  else if (policy.forbid_self_approval && writers.has(viewer.name.toLowerCase())) reason = "You wrote this change, so you can't approve it.";
   else if (valid.has(viewer.name.toLowerCase())) reason = "You've already approved this change.";
   else if (link && link.approveIn !== 'app') reason = `Approved in ${link.tool}, not here.`;
   else if (link && (reason = await pipelineApprover(o, policy, link, viewer))) { /* said */ }
@@ -912,8 +913,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     if (!r.allowed) rollbackReason = r.reason ?? 'You are not a deployer.';
   }
   // Planned deletes and attached files sit in adds too, but the deployment didn't add them: rollback can't remove them.
-  // Nor is a connector rule there that SailPoint still holds, or refused.
-  const notWritten = new Set(run.has('deploy.json') ? [...stillHeld(run).map((h) => h.key), ...rulesNotLive(run).filter((r) => r.state !== 'missing').map((r) => r.key)] : []);
+  // Nor is a connector rule there that SailPoint still holds, or refused, nor what a deploy that stopped never got to.
+  const notWritten = new Set(run.has('deploy.json') ? [...(run.load<string[] | null>('never-reached.json', null) ?? []), ...stillHeld(run).map((h) => h.key), ...rulesNotLive(run).filter((r) => r.state !== 'missing').map((r) => r.key)] : []);
   const addedObjects = [
     ...(run.load<Plan>('plan.json').adds ?? []).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !notWritten.has(k)).map((key) => ({ key, warning: deleteWarning(key) })),
     // Connector files it put on sources that were there: taken off again.
@@ -1227,7 +1228,10 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     // Details of a source that is only in the target go with that source: reading them all takes minutes on a big tenant.
     const target = await exportConfig(dst, types, 'iscdm compare (target)', undefined, undefined, sandbox.objects.map(keyOf));
     step('Comparing');
-    const mine = owners.length ? applyOwners(sandbox, owners).bundle : sandbox;
+    // As a plan would write it: this tenant's own values and a free priority are no differences.
+    const st0 = stages(o)[0];
+    const own = git ? sandbox : applyTenantValues(substitute(sandbox, policy.environments?.[st0.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? []).bundle, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [st0.name, dst.tenantName]).bundle;
+    const mine = freePriorities(owners.length ? applyOwners(own, owners).bundle : own, target, dst.tenantName).bundle;
     const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
     const many = new Map<string, number>();
     for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
@@ -1404,6 +1408,9 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   const who = await mustHaveRole(o, 'authors', viewer);
   mustHaveSpace(o);
   const fixing = req.replace ? mustRun(o, String(req.replace)) : null;
+  // Whoever wrote it before still did: planned again by a colleague, it isn't theirs to approve.
+  const wrote = [fixing, req.previousRun ? mustRun(o, String(req.previousRun)) : null].flatMap((r) => { const p = r?.load<Plan>('plan.json'); return p ? [...(p.writers ?? []), p.author] : []; });
+  const writers = [...new Map(wrote.filter((n) => n && n.toLowerCase() !== who.name.toLowerCase()).map((n) => [n.toLowerCase(), n])).values()];
   if (fixing) {
     mustBeOurs(fixing);
     const a = await actionState(o, fixing, viewer);
@@ -1539,7 +1546,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
       dataDir: dataDirOf(o),
-      ticket, title: (req.title || '').trim() || ticket, author: who.name, canaryIds: canaries,
+      ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
