@@ -177,6 +177,27 @@ test('proxy and trusted certificate are settings, with no password in the proxy 
 
 // ---------------------------------------------------------------------------------------- visibility
 
+test('an object added to the target while a plan reads it is read again; another type for a transform stops the plan', async () => {
+  const { setup, cli } = await import('./helpers');
+  const env = await setup();
+  const planned = async (run: string, more: string[] = []) => { await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'Test author', '--canaries', 'canaries.txt', ...more); return JSON.parse(readFileSync(`runs/${run}/plan.json`, 'utf8')); };
+  try {
+    const own = env.sbx.objects['TRANSFORM::Cost Center'] ?? Object.values(env.sbx.objects).find((o) => o.self!.type === 'TRANSFORM')!;
+    const name = String(own.self!.name);
+    writeFileSync('select.txt', `TRANSFORM::${name}\n`);
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    env.prd.addedAfterExport.push({ version: 1, self: { type: 'TRANSFORM', id: 'late1', name: 'Acme Late' }, object: { name: 'Acme Late', type: 'static', attributes: { value: 'x' } } });
+    assert.deepEqual((await planned('L1')).blockers.filter((b: string) => /Visibility/.test(b)), []);
+    assert.ok(env.prd.objects['TRANSFORM::Acme Late'], 'it was added meanwhile');
+    const there = env.prd.objects[`TRANSFORM::${name}`] ?? env.prd.add({ version: 1, self: { type: 'TRANSFORM', id: 'tt1', name }, object: structuredClone(own.object!) } as any);
+    void there;
+    (env.prd.objects[`TRANSFORM::${name}`].object as any).type = 'otherType';
+    assert.match((await planned('L2')).blockers.join(' '), /doesn't let the type of an existing transform be changed \(it is "otherType" in acme/);
+  } finally {
+    await env.stop();
+  }
+});
+
 test('visibility: a sign-in with a lower user level blocks the plan and says why', async () => {
   const { setup, cli } = await import('./helpers');
   const env = await setup();

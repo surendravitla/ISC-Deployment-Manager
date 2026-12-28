@@ -54,6 +54,20 @@ test('a workflow that is on is switched off, updated with its own secret referen
   assert.ok(!p.cautions.some((c: any) => /First use|not checked/.test(c.text)));
 });
 
+test('a workflow that a deployment switches on is off again after the rollback', async () => {
+  const { sbx, prd } = env;
+  sbx.add(wf(true, null, 'new body', 'SBX-WF'));
+  prd.add(wf(false, null, 'old body', 'PRD-WF'));
+  assert.equal(await plan('CHG20R', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }), 0);
+  assert.equal(await approve('CHG20R'), 0);
+  assert.equal(await apply('CHG20R'), 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.enabled, true);
+  assert.equal(await cli('rollback', '--run', 'runs/CHG20R', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  const o = prd.objects['WORKFLOW::Acme Notify'].object!;
+  assert.deepEqual([o.enabled, o.definition.steps.Call.attributes.body], [false, 'old body']);
+  assert.deepEqual(json('runs/CHG20R/rollback.json').notPutBack ?? [], []);
+});
+
 test('a new secret in a workflow that is on: high risk, stays off, and can be left out', async () => {
   const { sbx, prd } = env;
   sbx.add(wf(true, '$.secrets.sbx-1111', 'new body', 'SBX-WF'));

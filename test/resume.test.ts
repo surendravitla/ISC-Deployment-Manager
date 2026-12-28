@@ -125,7 +125,7 @@ test('a plan stopped by a rate limit on search starts again by itself and is pla
   env.prd.addIdentity('u9', 'Acme Owner 9', 'Employees', { name: 'Acme Owner 9' });
   // An access profile whose owner is looked up in the target: the plan has to search.
   const owner = { type: 'IDENTITY', id: 'SBX-9', name: 'Acme Owner 9' };
-  env.sbx.add(item('ACCESS_PROFILE', 'ZZ Wait AP', { description: 'x', enabled: true, requestable: true, owner, source: { type: 'SOURCE', id: 'SBX-HR', name: 'HR' }, entitlements: [] }));
+  env.sbx.add(item('ACCESS_PROFILE', 'ZZ Wait AP', { description: 'x', enabled: false, requestable: false, owner, source: { type: 'SOURCE', id: 'SBX-HR', name: 'HR' }, entitlements: [] }));
   const job = await startPlan(o(), author, { ticket: 'CHG32', title: 'Plan wait', keys: ['ACCESS_PROFILE::ZZ Wait AP'], canaries: [] });
   const first = await waitForJob(o().dataDir, job.id);
   assert.equal(first.status, 'waiting', `${first.error} searches: ${env.prd.searches.length}`);

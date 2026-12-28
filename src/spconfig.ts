@@ -202,6 +202,7 @@ export function idByName(doc: ExportDoc, type: string): Record<string, string> {
   return out;
 }
 
+const ASKED_OF_A_REQUEST = ['commentsRequired', 'denialCommentsRequired', 'reauthorizationRequired', 'requireEndDate'];
 function strip(value: any): any {
   if (Array.isArray(value)) {
     const items = value.map(strip);
@@ -214,6 +215,8 @@ function strip(value: any): any {
     const named = typeof value.sourceName === 'string' && value.sourceName !== '';
     for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k) && !(named && k === 'sourceId')) out[k] = strip(v);
     // SailPoint returns an unset group of fields as null on one tenant and as its fields, all null, on another.
+    // Nobody asked for it, or it is off: the same, and SailPoint gives back either.
+    for (const k of ASKED_OF_A_REQUEST) if (out[k] === false) out[k] = null;
     const vals = Object.values(out);
     if (vals.length && vals.every((v) => v === null)) return null;
     return out;

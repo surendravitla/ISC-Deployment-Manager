@@ -305,6 +305,8 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
     const p = body.identityProfileRef?.name;
     if (!p) problems.push(`${key}: the export doesn't say which identity profile this lifecycle state belongs to.`);
   }
+  // SailPoint takes one without entitlements only while it is off.
+  if (it.self?.type === 'ACCESS_PROFILE' && body.enabled === true && !body.entitlements?.length) problems.push(`${key}: it is switched on and has no entitlements, and SailPoint refuses that. Add an entitlement, or switch it off.`);
   if (it.self?.type === 'SOD_POLICY' && body.policyQuery !== undefined) {
     // SailPoint writes the query of a policy with two lists itself. One written by hand can name objects by their id.
     if (String(body.type ?? '').toUpperCase() !== 'GENERAL') delete body.policyQuery;

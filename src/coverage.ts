@@ -705,7 +705,9 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   if (featureOn(x, 'workflow_route') || c.rollback) {
     handlers.WORKFLOW = async (w) => {
       const key = keyOf(w.item);
-      const plan = cov?.workflows.find((p) => p.key === key) ?? planWorkflow(key, w.item.object, w.current?.object ?? null, new Set(), new Map());
+      const planned = cov?.workflows.find((p) => p.key === key) ?? planWorkflow(key, w.item.object, w.current?.object ?? null, new Set(), new Map());
+      // Put back as it was: on or off as the tenant had it, whatever the deployment made of it.
+      const plan = c.rollback ? { ...planned, enabledInSandbox: !!(w.item.object as any)?.enabled, staysOff: false } : planned;
       const pause = featureOff(observationsOf(c.target.tenantName), 'workflow-http-action');
       if (plan.hasHttpAction && pause) throw new IscError(`${key} has an HTTP action and SailPoint has paused them on ${c.target.tenantName}; held back before anything was switched off.`);
       const params = featureOn(x, 'workflow_parameters') && JSON.stringify(w.body).includes('"paramID"')

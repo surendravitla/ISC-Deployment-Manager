@@ -27,6 +27,8 @@ export interface VisibilityCheck {
   warnings: string[];
   /** The approver acknowledges these by approving (for example, a user level that couldn't be read). */
   cautions: { id: string; text: string }[];
+  /** Types of which the tenant lists objects that the export doesn't have. */
+  missing?: string[];
   /** Checks that couldn't be made. */
   notes: string[];
 }
@@ -149,6 +151,7 @@ export async function checkVisibility(client: IscClient, side: 'source' | 'targe
         agrees = true;
       } else if (missing) {
         out.counts.push({ type, exported: exported[type], second: second.n, via: second.via, agrees: false });
+        (out.missing ??= []).push(type);
         out.problems.push(`${tenant} lists ${plural(missing.names.length, `${words(type)} object`)} that the export doesn't have: `
           + `${missing.names.slice(0, 5).join(', ')}${missing.names.length > 5 ? ', ...' : ''}. The plan would be made from an incomplete picture. `
           + "Check the sign-in's user level, or plan again in a few minutes.");

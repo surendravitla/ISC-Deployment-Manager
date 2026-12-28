@@ -122,6 +122,8 @@ export class FakeTenant {
   answers = new Map<string, { status: number; body?: unknown; headers?: Record<string, string>; times?: number }>();
   /** Lifecycle states SailPoint adds to a new profile only after it was first read. */
   lateStates: Record<string, unknown>[] = [];
+  /** Added by somebody else right after the next export was taken. */
+  addedAfterExport: SpItem[] = [];
   /** How many deleted objects the search index still counts. */
   searchStillHas = new Map<string, number>();
   segments: { id: string; name: string }[] = [];
@@ -370,7 +372,11 @@ export class FakeTenant {
       };
       return this.send(res, 202, { jobId: id, status: 'NOT_STARTED' });
     }
-    if ((mm = path.match(/^\/sp-config\/v1\/export\/([^/]+)\/download$/))) return this.send(res, 200, this.exports[mm[1]]);
+    if ((mm = path.match(/^\/sp-config\/v1\/export\/([^/]+)\/download$/))) {
+      this.send(res, 200, this.exports[mm[1]]);
+      for (const late of this.addedAfterExport.splice(0)) this.add(late);
+      return;
+    }
     if ((mm = path.match(/^\/sp-config\/v1\/export\/([^/]+)$/))) {
       const e = this.exports[mm[1]] as any;
       if (e?.failed) return this.send(res, 200, { jobId: mm[1], status: 'FAILED', message: e.failed });
@@ -644,7 +650,9 @@ export class FakeTenant {
       const sources = new Set([...Object.keys(this.objects), ...(doc.objects as SpItem[]).map((o) => `${o.self!.type}::${o.self!.name}`)]
         .filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice(8)));
       // A refused object fails its whole type in that import job, as SailPoint's own services do; the preview doesn't see it.
-      const badTypes = new Set(preview ? [] : (doc.objects as SpItem[]).filter((o) => this.refusedOnImport.has(`${o.self!.type}::${o.self!.name}`)).map((o) => o.self!.type!));
+      const badTypes = new Set(preview ? [] : (doc.objects as SpItem[]).filter((o) => this.refusedOnImport.has(`${o.self!.type}::${o.self!.name}`)
+        // SailPoint changes only the attributes of a transform that is there.
+        || (o.self!.type === 'TRANSFORM' && this.objects[`TRANSFORM::${o.self!.name}`] && (this.objects[`TRANSFORM::${o.self!.name}`].object as any)?.type !== (o.object as any)?.type)).map((o) => o.self!.type!));
       for (const it of doc.objects as SpItem[]) {
         const t = it.self!.type!;
         if (this.notImportable.has(t)) continue;

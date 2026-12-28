@@ -78,6 +78,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a page wider than a phone** when a field name was long. Everything breaks into lines now, and text keeps its size.
 - **Fixed: a new query on an existing SoD policy stopped the deploy part-way.** SailPoint refuses that change on every one of its APIs, so the plan
   says it now and names the two ways out.
+- **Fixed: a workflow that a deployment switched on stayed on after the rollback.** It is on or off as the tenant had it now.
+- A rollback puts sources back before the identity profiles that use them.
+- **Fixed: changes that SailPoint never makes stopped a deploy part-way.** The type of a transform, the trigger of an event trigger subscription, and
+  switching on an access profile that has no entitlements: the plan says it now, with the way out. The same for another connector on an existing source,
+  which SailPoint takes without a word and only half applies.
+- A plan made while another deployment adds objects to the same tenant reads them again, where it asked to check the sign-in before.
+- Approval comments set to "no" on a role or access profile are no difference to not set.
 - Who made or last changed an SoD policy is no difference any more, and a rollback doesn't ask to set it by hand.
 - **A pipeline's deployment shows as "Deploying" and "Rolling back" in the app** while the pipeline works, with who approved it there. Before, it stayed at
   "Approved, not deployed" until it was done.

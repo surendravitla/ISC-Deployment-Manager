@@ -23,7 +23,7 @@ async function world() {
     description: 'role', enabled: true, requestable: false, owner,
     accessProfiles: [{ type: 'ACCESS_PROFILE', id: ap.self!.id, name: 'ZZ VPN' }], entitlements: [],
   }));
-  const common = { enabled: true, requestable: true, owner, source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' }, entitlements: [] };
+  const common = { enabled: false, requestable: false, owner, source: { type: 'SOURCE', id: 'SBX-AD', name: 'AD' }, entitlements: [] };
   sbx.add(item('ACCESS_PROFILE', 'ZZ Changed', { ...common, description: 'new text' }));
   prd.add(item('ACCESS_PROFILE', 'ZZ Changed', { ...common, owner: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' },
     source: { type: 'SOURCE', id: prdAd, name: 'AD' }, description: 'old text' }));

@@ -213,8 +213,8 @@ test('default deploy uses SP-Config import: no draft, SailPoint preview at plann
   try {
     const { readFileSync, writeFileSync } = await import('node:fs');
     const { item } = await import('../src/testing/fakeTenant');
-    env3.sbx.add(item('TRANSFORM', 'Imported One', { type: 'upper', attributes: {} }));
-    env3.prd.add(item('TRANSFORM', 'Imported One', { type: 'lower', attributes: {} }));
+    env3.sbx.add(item('TRANSFORM', 'Imported One', { type: 'static', attributes: { value: 'new' } }));
+    env3.prd.add(item('TRANSFORM', 'Imported One', { type: 'static', attributes: { value: 'old' } }));
     env3.sbx.add(item('ACCESS_PROFILE', 'Needs Missing Source', { source: { type: 'SOURCE', id: 'x', name: 'Nowhere' }, entitlements: [] }));
     env3.sbx.add(item('IDENTITY_PROFILE', 'Profile Missing Source', { authoritativeSource: { type: 'SOURCE', id: 'x', name: 'Nowhere' } }));
     writeFileSync('select.txt', 'TRANSFORM::Imported One\n');
@@ -223,16 +223,16 @@ test('default deploy uses SP-Config import: no draft, SailPoint preview at plann
     const plan = JSON.parse(readFileSync('runs/I1/plan.json', 'utf8'));
     assert.equal(plan.importCheck.status, 'COMPLETE');
     assert.equal(env3.prd.importCount, 0); // the preview changed nothing
-    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.type, 'lower');
+    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.attributes.value, 'old');
     assert.equal(await run('approve', '--run', 'runs/I1', '--approver', 'test-approver'), 0);
     assert.equal(await run('apply', '--run', 'runs/I1', '--actor', 'test-deployer'), 0);
     const dep = JSON.parse(readFileSync('runs/I1/deploy.json', 'utf8'));
     assert.equal(dep.method, 'auto');
     assert.ok(dep.backupJobId);
     assert.equal(Object.keys(env3.prd.drafts).length, 0); // no Configuration Hub draft involved
-    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.type, 'upper');
+    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.attributes.value, 'new');
     assert.equal(await run('rollback', '--run', 'runs/I1', '--actor', 'test-deployer', '--reason', 'test'), 0);
-    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.type, 'lower');
+    assert.equal(env3.prd.objects['TRANSFORM::Imported One'].object!.attributes.value, 'old');
     assert.equal(env3.prd.importCount, 2);
 
     // SailPoint's own preview finds a reference problem: the plan is blocked.

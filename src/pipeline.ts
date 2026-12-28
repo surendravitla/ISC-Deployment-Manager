@@ -275,6 +275,13 @@ export function withSourceIdsOf(it: SpItem, targetIds: Record<string, string>): 
   return { ...it, object: JSON.parse(text) };
 }
 
+/** What SailPoint never changes on an object that is there. Its import preview doesn't say so; the write is refused. */
+const NEVER_CHANGES: Record<string, [string, string]> = {
+  // Taken without a word, and only half done: the settings of the new connector on the old one.
+  SOURCE: ['connectorClass', 'the connector of an existing source'],
+  TRANSFORM: ['type', 'the type of an existing transform'], TRIGGER_SUBSCRIPTION: ['triggerId', 'the trigger of an existing subscription'],
+};
+
 export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient, o: PlanOptions): Promise<Plan> {
   const say = o.progress ?? (() => undefined);
   if (o.policy) configureExtras(o.policy);
@@ -309,6 +316,19 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const typeOf = (k: string) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0]);
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
+  say('Checking that the sign-ins can see all of each tenant');
+  const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
+  // Counts cover every type read from the target; scopes only the types this deployment changes.
+  const seesTarget = () => checkVisibility(target, 'target', types, countByType(targetExport, types), { names: namesByType(targetExport, types), scopeTypes: bundleTypes, readOnly });
+  let targetSeen = await seesTarget();
+  if (targetSeen.missing?.length) {
+    // Added after the export was taken, by another deployment for example: those types are read once more before anybody is told.
+    say(`Something was added to ${target.tenantName} meanwhile: reading it again`);
+    const late = targetSeen.missing;
+    const again = await exportConfig(target, late, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
+    targetExport.objects = [...targetExport.objects.filter((x) => !late.includes(String(x.self?.type))), ...again.objects.filter((x) => late.includes(String(x.self?.type)))];
+    targetSeen = await seesTarget();
+  }
   // A logo that didn't change in Git stays as the target has it, once its branding is there.
   const brands = new Set(targetExport.objects.map(keyOf).filter((k) => k.startsWith('BRANDING_CONFIG::')).map((k) => k.toLowerCase()));
   bundle = { ...bundle, objects: bundle.objects.filter((x) => !(x.object?.unchanged && brands.has(`branding_config::${String((x.object as any).source).toLowerCase()}`))) };
@@ -333,12 +353,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run.save('bundle.json', bundle);
   }
 
-  say('Checking that the sign-ins can see all of each tenant');
-  const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const visibility: VisibilityCheck[] = [];
   if (o.source) visibility.push(await checkVisibility(o.source, 'source', bundleTypes, o.sourceCounts ?? null, { names: o.sourceNames ?? undefined }));
-  // Counts cover every type read from the target; scopes only the types this deployment changes.
-  visibility.push(await checkVisibility(target, 'target', types, countByType(targetExport, types), { names: namesByType(targetExport, types), scopeTypes: bundleTypes, readOnly }));
+  visibility.push(targetSeen);
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids });
   pc.cautions.push(...order.cautions);
@@ -404,7 +421,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const exception = blocksMissing ? (o.exception ?? '').trim().slice(0, 500) : '';
   const unfilled = stillTheSame(bundle, targetExport, sub.applied, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, blocksMissing && !exception, !!o.valuesInFiles);
   const routeOf = (k: string) => cv?.coverage.routes[k] ?? (SPCONFIG_IMPORTABLE.has(k.split('::')[0]) ? 'import' : 'object');
-  const routeBlockers: string[] = [...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
+  const keptAsIs = Object.entries(modifies).flatMap(([k, f]) => {
+    const [field, word] = NEVER_CHANGES[k.split('::')[0]] ?? [];
+    const c = field && f.find((x) => x.path === field && x.target && x.bundle);
+    return c ? [`${k}: SailPoint doesn't let ${word} be changed (it is "${c.target}" in ${target.tenantName}, and "${c.bundle}" here). Give the changed one a new name${k.startsWith('TRANSFORM::') ? ' and use that name where it is used' : ''}, or delete it in the target and plan again.`] : [];
+  });
+  const routeBlockers: string[] = [...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
@@ -1892,6 +1914,26 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const restore: ExportDoc = { ...all, objects: all.objects.filter((o) => !own(keyOf(o))) };
   let result: hub.Job | null = null;
   const method = draftId ? 'confighub' : (o.method ?? run.load<DeployRecord | null>('deploy.json', null)?.method ?? (run.has('deploy-journal.json') ? 'auto' : 'confighub'));
+  const restoreOwn = async (list: SpItem[]): Promise<void> => {
+    if (!list.length) return;
+    const policy = o.policy;
+    if (!policy) throw new IscError('Rollback needs the settings to restore sources, workflows and other objects that can hold a secret.');
+    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...typesNeeded(list), ...list.map((it) => keyOf(it).split('::')[0])])];
+    const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, list.map(keyOf));
+    const handlers = deployHandlers({
+      run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
+      audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
+    });
+    const out = await applyObjects(target, list, current, null, () => undefined, { handlers, matched: ownIds });
+    run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, own: true });
+    if (out.error) {
+      const lost = /secret/i.test(out.error);
+      throw new IscError(`Rollback: ${out.error}${lost ? ' A secret SailPoint dropped during the deploy can\'t be brought back by a rollback: enter it again in SailPoint.' : ''}`);
+    }
+    result = result ?? { jobId: '', status: 'COMPLETE' };
+  };
+  // Sources first: an identity profile can't be put back on a source the deployment left unusable.
+  await restoreOwn(ownItems.filter((it) => keyOf(it).startsWith('SOURCE::')));
   if (restore.objects.length && method === 'auto') {
     const imp = restore.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]));
     const objs = restore.objects.filter((it) => OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]));
@@ -1933,23 +1975,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     const job = sailpointJob(run, 'rollback-confighub');
     result = await following(job, run, actor, () => hub.deploy(target, draftId!, 3600, 1, job));
   }
-  if (ownItems.length) {
-    const policy = o.policy;
-    if (!policy) throw new IscError('Rollback needs the settings to restore sources, workflows and other objects that can hold a secret.');
-    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...typesNeeded(ownItems), ...ownItems.map((it) => keyOf(it).split('::')[0])])];
-    const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, ownItems.map(keyOf));
-    const handlers = deployHandlers({
-      run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
-      audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
-    });
-    const out = await applyObjects(target, ownItems, current, null, () => undefined, { handlers, matched: ownIds });
-    run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, own: true });
-    if (out.error) {
- const lost = /secret/i.test(out.error);
-      throw new IscError(`Rollback: ${out.error}${lost ? ' A secret SailPoint dropped during the deploy can\'t be brought back by a rollback: enter it again in SailPoint.' : ''}`);
-    }
-    result = result ?? { jobId: '', status: 'COMPLETE' };
-  }
+  await restoreOwn(ownItems.filter((it) => !keyOf(it).startsWith('SOURCE::')));
   // Launchers the deploy created point at their workflows, so they go first.
   const madeLaunchers = run.load<{ id: string; name: string }[]>('launchers-created.json', []);
   const launchersDeleted: string[] = [];
