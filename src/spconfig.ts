@@ -103,7 +103,7 @@ export const LOCK_NAME = 'ISC Deployment Manager settings lock';
 export const APP_ONLY_NAME = 'ISC Deployment Manager deploys from the app only';
 
 export async function exportConfig(client: IscClient, types?: string[], description = 'iscdm export', timeoutSeconds = 1800,
-  objectOptions?: Record<string, { includedNames?: string[] }>): Promise<ExportDoc> {
+  objectOptions?: Record<string, { includedNames?: string[] }>, detailsFor?: Iterable<string>): Promise<ExportDoc> {
   const asked = types ?? [...DEFAULT_TYPES, ...(extraReader?.types ?? [])];
   const extra = extraReader ? asked.filter((t) => extraReader!.types.includes(t)) : [];
   // Planned deletes and attached files are this app's own entries, not SailPoint types: never asked of SP-Config.
@@ -113,6 +113,8 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   doc.objects = placeStates(doc.objects).map(withoutHistory);
   if (extra.length && extraReader) {
     const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE' && o.self.name).map((o) => [String(o.self!.name), String(o.self!.id)]));
+    const wanted = detailsFor && sourcesWithDetails(detailsFor);
+    if (wanted) for (const name of [...sources.keys()]) if (!wanted.has(name.toLowerCase())) sources.delete(name);
     doc.objects.push(...await extraReader.read(client, extra, sources));
   }
   return doc;
@@ -124,6 +126,21 @@ const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO',
 
 /** Per-source details: read with the sources, never asked of SP-Config. */
 const SOURCE_DETAIL_TYPES = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'CUSTOM_CONNECTOR']);
+
+/**
+ * The sources, in lower case, that these objects are or belong to. A source's schedules, attribute sync, change
+ * detection and classification are read one by one: on a tenant with hundreds of sources that takes minutes, so a step
+ * that is about some objects reads them for those sources only.
+ */
+export function sourcesWithDetails(keys: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const k of keys) {
+    const [type, ...rest] = k.replace(/^DELETE::/, '').split('::');
+    const name = rest.join('::').toLowerCase();
+    if (type === 'SOURCE' || SOURCE_DETAIL_TYPES.has(type)) { out.add(name); if (type === 'SOURCE_SCHEDULE') out.add(name.replace(/ \/ [^/]*$/, '')); }
+  }
+  return out;
+}
 
 async function spConfigExport(client: IscClient, types: string[], description: string, timeoutSeconds: number,
   objectOptions?: Record<string, { includedNames?: string[] }>): Promise<ExportDoc> {

@@ -58,6 +58,8 @@ export interface FakeExtraState {
   enclave: Map<string, { key: any; theirs: Buffer }>;
   singletons: Record<string, any>;
   nextId: number;
+  /** The start of the ids given out, when a test needs them to look like SailPoint's. */
+  idStart?: string;
 }
 
 export function newExtraState(): FakeExtraState {
@@ -127,7 +129,7 @@ const SQLISH = /\b(select\s+[\s\S]+\s+from|insert\s+into)\b|jdbc:/i;
 export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string, url: URL, body: () => any, raw: Buffer,
   send: (status: number, body: unknown, headers?: Record<string, string>) => void): boolean {
   let mm: RegExpMatchArray | null;
-  const id = () => `x${x.nextId++}`;
+  const id = () => `${x.idStart ?? 'x'}${x.nextId++}`;
   const byId = (type: string, oid: string) => Object.values(f.objects).find((i) => i.self!.type === type && i.self!.id === oid);
   const ofType = (type: string) => Object.values(f.objects).filter((i) => i.self!.type === type);
   const store = (type: string, name: string, obj: any) => f.add({ version: 1, self: { type, id: obj.id, name }, object: obj });

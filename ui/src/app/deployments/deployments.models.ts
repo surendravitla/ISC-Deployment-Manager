@@ -508,7 +508,7 @@ export interface ActionState {
   busy: boolean;
   addedObjects?: { key: string; warning: string | null }[];
   /** A deploy that stopped part-way for a reason that passes: resume it, or roll back what was written. */
-  paused?: { since: string; reason: 'rate' | 'sign-in' | 'unavailable' | 'busy' | 'stopped' | string; message: string; until: string | null; resumeBy: string; written: string[]; importing?: number } | null;
+  paused?: { since: string; reason: 'rate' | 'sign-in' | 'unavailable' | 'busy' | 'stopped' | string; message: string; until: string | null; resumeBy: string; written: string[]; partly?: string; resumes?: boolean; importing?: number } | null;
   /** Objects the deploy held back (the target refused them for a switched-off feature). */
   secretsNotSet?: string[];
   heldBack?: { key: string; reason: string; because?: string; triedAgainAt?: string }[];

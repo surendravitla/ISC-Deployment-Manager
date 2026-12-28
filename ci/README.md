@@ -88,9 +88,10 @@ Both tenants use the tool's environment `production` unless you name another one
 variable, GitLab in the file) or `environment` in `path` (Azure DevOps). Do that when only production should ask somebody before it deploys.
 
 **In a closed network.** The runner needs to reach the API addresses of your tenants, the repository in `APP_REPOSITORY` and
-the npm registry. Copy our repository to your own Git server and point `APP_REPOSITORY` at the copy (a private copy on GitHub also needs a secret
-`APP_REPOSITORY_KEY`, a token that may read it; in the other tools put the token into the address, from a secret variable); point npm at your own
-registry with an `.npmrc` on the runner. For a proxy, set `"network": { "proxy": "http://proxy.example:8080" }` in `policy.json`.
+the npm registry. Copy our repository to your own Git server and point `APP_REPOSITORY` at the copy. A private copy needs a
+token that may read it: the secret `APP_REPOSITORY_KEY` in GitHub, the credential `app-repository-key` in Jenkins (take the
+comment signs off its line), and in GitLab and Azure DevOps a secret variable in the address, as the comment there shows. Point
+npm at your own registry with an `.npmrc` on the runner. For a proxy, set `"network": { "proxy": "http://proxy.example:8080" }` in `policy.json`.
 
 **How long the records are kept.** The files include GitHub 90 days, GitLab a year; Jenkins and Azure DevOps follow the
 project's own settings. A rollback needs the files of its deployment. For audits keep them longer: set `evidence` in

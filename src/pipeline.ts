@@ -302,7 +302,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // A planned delete names the type it deletes (DELETE::TRANSFORM::name): that type is read from the target.
   const typeOf = (k: string) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0]);
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
-  const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`);
+  const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
   // A logo that didn't change in Git stays as the target has it, once its branding is there.
   const brands = new Set(targetExport.objects.map(keyOf).filter((k) => k.startsWith('BRANDING_CONFIG::')).map((k) => k.toLowerCase()));
   bundle = { ...bundle, objects: bundle.objects.filter((x) => !(x.object?.unchanged && brands.has(`branding_config::${String((x.object as any).source).toLowerCase()}`))) };
@@ -751,7 +751,7 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
   const types = [...new Set(file.map((it) => keyOf(it).split('::')[0]))];
   const before = new Set(first.imported.map((k) => k.toLowerCase()));
   // What the failed job did write: read the target instead of trusting a failed job's report.
-  const after = await exportConfig(target, types, `${name} check`);
+  const after = await exportConfig(target, types, `${name} check`, undefined, undefined, file.map(keyOf));
   const there = new Map(after.objects.map((it) => [keyOf(it).toLowerCase(), it]));
   const same = (it: SpItem): boolean => {
     const t = there.get(keyOf(it).toLowerCase());
@@ -953,7 +953,7 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
 async function writeRouted(run: Run, target: IscClient, policy: Policy, actor: string, items: SpItem[], source: IscClient | null,
   say: (s: string) => void, record: DeployRecord): Promise<ObjectChange[]> {
   const inputs = deployInputsOf(run.id);
-  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...items.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])], `iscdm deploy ${run.id}`);
+  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...items.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])], `iscdm deploy ${run.id}`, undefined, undefined, items.map(keyOf));
   const handlers = deployHandlers({
     run, target, source, policy, dataDir: dataDirOfRun(run), bundle: run.load<ExportDoc>('bundle.json'), before: run.load<ExportDoc>('target-before.json', { objects: [] } as any),
     inputs, audit: (event, data) => run.audit(event, actor, data),
@@ -1087,6 +1087,12 @@ export function holdBackReason(_key: string, e: unknown): string | null {
 }
 
 /** A paused deploy's journal, or null. */
+/** What a deploy had written when it stopped: its imports and the objects written one by one. */
+export const writtenBefore = (j: DeployJournal): string[] => [
+  ...[...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? [])].map((k) => `imported ${k}`),
+  ...j.written.filter((c) => c.action !== 'unchanged').map((c) => `${c.action} ${c.key}`),
+];
+
 export function pausedJournal(run: Run): DeployJournal | null {
   if (run.has('rollback.json')) return null;
   const d = run.load<DeployRecord | null>('deploy.json', null);
@@ -1144,6 +1150,15 @@ export function targetChanges(tenant: string, planned: ExportDoc, current: Expor
   return out;
 }
 
+/** Whether SailPoint makes this object by itself with one that was just created: details of a source, states of a profile. */
+export function cameWithNew(key: string, created: string[]): boolean {
+  const type = key.split('::')[0];
+  const name = key.slice(type.length + 2).toLowerCase();
+  const owner = type === 'LIFECYCLE_STATE' ? 'IDENTITY_PROFILE' : /^(SOURCE_|MACHINE_CLASSIFICATION$)/.test(type) ? 'SOURCE' : '';
+  const owners = owner ? created.filter((x) => x.startsWith(`${owner}::`)).map((x) => x.slice(owner.length + 2).toLowerCase()) : [];
+  return owners.some((n) => name === n || name.startsWith(`${n} / `));
+}
+
 /** SP-Config import for the types it supports, then each other object through its own API. */
 /** Types restored through their own API on rollback (they can hold a secret). */
 const SECRET_TYPES_ROLLBACK = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
@@ -1191,10 +1206,17 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const allTypes = [...new Set(bundle.objects.map((it) => keyOf(it).split('::')[0]))];
   // An import an earlier attempt started (and may have finished since) counts as this deploy's own writing.
   if (run.has('never-reached.json')) run.save('never-reached.json', null);
-  const importStarted = !!j.importDone || run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
+  const firstTypes = DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types;
+  const partOf = (phase: 1 | 2) => importable.map(keyOf).filter((k) => (phase === 1) === firstTypes.includes(k.split('::')[0]));
+  const notTaken = new Set((j.heldBack ?? []).map((h) => h.key));
+  // What each finished import brought. The second one (identity profiles) comes after the sources: a deploy that paused
+  // before it has not written those yet.
+  const importedKeys = [...(j.importDone ? partOf(1) : []), ...(j.import2Done ? partOf(2) : [])].filter((k) => !notTaken.has(k));
+  const runningStep = run.load<SailPointJob | null>('sailpoint-job.json', null)?.step;
+  const sentKeys = j.importing?.keys ?? (runningStep === 'deploy-import' && !j.importDone ? partOf(1) : runningStep === 'deploy-import-2' && !j.import2Done ? partOf(2) : []);
   // Sent before a stop, outcome unknown: each of these may or may not be in the target, and either is this deploy's own.
-  const maybeImported = new Set((j.importing?.keys ?? []).map((k) => k.toLowerCase()));
-  const now0 = allTypes.length && run.has('target-before.json') ? await exportConfig(target, allTypes, `iscdm deploy check ${run.id}`) : null;
+  const maybeImported = new Set(sentKeys.map((k) => k.toLowerCase()));
+  const now0 = allTypes.length && run.has('target-before.json') ? await exportConfig(target, allTypes, `iscdm deploy check ${run.id}`, undefined, undefined, bundle.objects.map(keyOf)) : null;
   // Stopped mid-write: the object being written may have reached the target. A create that did is this deploy's own
   // (recorded, so it isn't created twice and rollback knows it); an update is simply written again.
   const inFlight = paused ? j.writing : undefined;
@@ -1211,10 +1233,13 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     delete j.writing;
     run.save('deploy-journal.json', j);
   }
-  const writtenKeys = new Set([...j.written.map((c) => c.key.toLowerCase()), ...(importStarted ? importable.map((it) => keyOf(it).toLowerCase()) : []),
+  const writtenKeys = new Set([...j.written.map((c) => c.key.toLowerCase()), ...importedKeys.map((k) => k.toLowerCase()),
     ...(inFlight?.action === 'updated' ? [inFlight.key.toLowerCase()] : [])]);
+  // SailPoint gives a source this deploy created its own change detection and classification, before they are written.
+  const createdNow = [...j.written.filter((c) => c.action === 'created').map((c) => c.key), ...importedKeys.filter((k) => run.load<Plan>('plan.json').adds.includes(k))];
   if (now0) {
-    const changed = targetChanges(target.tenantName, run.load<ExportDoc>('target-before.json'), now0, bundle.objects.map(keyOf).filter((k) => !maybeImported.has(k.toLowerCase()) || !!j.importDone), writtenKeys);
+    const changed = targetChanges(target.tenantName, run.load<ExportDoc>('target-before.json'), now0,
+      bundle.objects.map(keyOf).filter((k) => !maybeImported.has(k.toLowerCase()) && (writtenKeys.has(k.toLowerCase()) || !cameWithNew(k, createdNow))), writtenKeys);
     if (changed.length) {
       run.audit('apply-blocked', actor, { problems: changed, resuming: !!paused });
       throw new IscError(`${paused ? 'Resume' : 'Deploy'} stopped before writing anything${paused ? ' more' : ''}. ${target.tenantName} has changed since the plan:
@@ -1231,6 +1256,15 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     say(`Resuming: ${j.written.length} object${j.written.length === 1 ? ' was' : 's were'} written before the pause`);
   }
 
+  // What this deploy never got to is not its own: a rollback leaves an object of that name alone. The one being
+  // written when it stopped may have reached the target, so it still counts.
+  const noteNeverReached = (): void => {
+    const sent = run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
+    const reached = new Set([...j.written.map((c) => c.key), ...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? []),
+      ...(j.importing?.keys ?? []), ...(sent ? importable.map(keyOf) : []), ...(j.writing ? [j.writing.key] : [])]);
+    run.save('never-reached.json', bundle.objects.map(keyOf).filter((k) => !reached.has(k)));
+  };
+
   const pause = (e: unknown, reason: PauseReason, key?: string): never => {
     forgetAnswered(e);
     const message = (e as Error).message;
@@ -1242,10 +1276,11 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     record.objects = j.written;
     run.save('deploy-journal.json', j);
     run.save('deploy.json', record);
-    run.audit('deploy-paused', actor, { reason, message: message.slice(0, 500), until: until ?? null, written: j.written.map((c) => `${c.action} ${c.key}`), resumeBy: resumeByOf(j).toISOString() });
+    noteNeverReached();
+    run.audit('deploy-paused', actor, { reason, message: message.slice(0, 500), until: until ?? null, written: writtenBefore(j), resumeBy: resumeByOf(j).toISOString() });
     const why = reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
       : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer";
-    throw new DeployPaused(`Deploy paused after ${j.written.length} of ${objs.length + importable.length} objects because ${why}. `
+    throw new DeployPaused(`Deploy paused after ${writtenBefore(j).length} of ${objs.length + importable.length} objects because ${why}. `
       + `${until ? `It can resume from ${until}. ` : ''}Resume it by ${resumeByOf(j).toISOString()}, or roll back what was written.
 ${message}`, reason, until);
   };
@@ -1355,7 +1390,7 @@ ${message}`, reason, until);
     const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', ...part.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
     let current: ExportDoc;
     try {
-      current = await exportConfig(target, types, `iscdm deploy ${run.id}`);
+      current = await exportConfig(target, types, `iscdm deploy ${run.id}`, undefined, undefined, part.map(keyOf));
     } catch (e) {
       const why = pauseReasonOf(e);
       if (why && (j.importDone || j.written.length)) pause(e, why);
@@ -1387,12 +1422,8 @@ ${message}`, reason, until);
       const any = j.written.length || !!j.importDone;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
-      // What this deploy never got to is not its own: a rollback leaves an object of that name alone. The one being
-      // written when it stopped may have reached the target, so it still counts.
-      const sent = run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
       const imported = [...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? [])];
-      const reached = new Set([...j.written.map((c) => c.key), ...imported, ...(sent ? importable.map(keyOf) : []), ...(j.writing ? [j.writing.key] : [])]);
-      run.save('never-reached.json', bundle.objects.map(keyOf).filter((k) => !reached.has(k)));
+      noteNeverReached();
       run.audit('deploy-failed', actor, { method: 'auto', written: [...new Set(imported)].map((k) => `imported ${k}`).concat(j.written.map((c) => `${c.action} ${c.key}`)), error: out.error.slice(0, 1000) });
       throw new IscError(`${out.error}${any ? `\nAlready written: ${[...new Set([...imported, ...j.written.map((c) => c.key)])].join(', ')}. Roll back to undo ${imported.length + j.written.length === 1 ? 'it' : 'them'}.` : ''}`);
     }
@@ -1489,7 +1520,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   if (source) {
     say(`Checking that the held-back objects are unchanged in ${source.tenantName}`);
     const planned = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : bundle;
-    const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`);
+    const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`, undefined, undefined, keys);
     const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) }, planned.objects);
     const b = normalize({ ...now0, objects: now0.objects.filter((it) => keys.includes(keyOf(it))) }, now0.objects);
     for (const k of keys) {
@@ -1500,7 +1531,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
     }
   }
   say(`Checking that ${target.tenantName} hasn't changed since the plan`);
-  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`);
+  const current = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`, undefined, undefined, keys);
   problems.push(...targetChanges(target.tenantName, run.load<ExportDoc>('target-before.json'), current, keys, new Set()));
   if (problems.length) {
     run.audit('held-back-refused', actor, { problems });
@@ -1518,7 +1549,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   }
   const rest = items.filter((x) => !viaImport.has(keyOf(x)));
   // What was just imported is in the target now, and the others may refer to it.
-  const latest = rest.length && reimported.length ? await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`) : current;
+  const latest = rest.length && reimported.length ? await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...types])], `iscdm held-back ${run.id}`, undefined, undefined, keys) : current;
   // Written by the same rules as in the deploy: a workflow is switched off first and keeps its own secrets, a source is updated in parts.
   if (policy) configureExtras(policy);
   const handlers = policy ? deployHandlers({
@@ -1546,7 +1577,9 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const before = run.load<ExportDoc>('target-before.json');
   // The kinds the target had, and those this deployment brought to it for the first time.
   const types = [...new Set([...before.objects, ...bundle.objects].map((x) => keyOf(x).split('::')[0]))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
-  const after = await exportConfig(target, types, `iscdm config check ${run.id}`);
+  const after = await exportConfig(target, types, `iscdm config check ${run.id}`, undefined, undefined,
+    // What the rollback point holds of other sources (a plan of an earlier version) is read again as well.
+    [...bundle.objects.map(keyOf), ...before.objects.map(keyOf).filter((k) => !k.startsWith('SOURCE::'))]);
   run.save('target-after.json', after);
   // Some tenants leave the cluster out of an export: read from the sources themselves.
   after.objects = await withClusters(target, bundle.objects, after.objects);
@@ -1563,11 +1596,7 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   }
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
   // SailPoint gives a new source change detection and classification of its own, and a new profile its first states.
-  const cameWith = (k: string): boolean => {
-    const [type, name] = [k.split('::')[0], k.slice(k.indexOf('::') + 2)];
-    const owner = type === 'LIFECYCLE_STATE' ? 'IDENTITY_PROFILE' : /^(SOURCE_|MACHINE_CLASSIFICATION$)/.test(type) ? 'SOURCE' : '';
-    return !!owner && p.adds.some((x) => x === `${owner}::${name}` || (x.startsWith(`${owner}::`) && name.startsWith(`${x.slice(owner.length + 2)} / `)));
-  };
+  const cameWith = (k: string): boolean => cameWithNew(k, p.adds);
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
@@ -1777,7 +1806,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     }
     if (objs.length) {
       const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...objs.map((it) => keyOf(it).split('::')[0])])];
-      const current = await exportConfig(target, types, `iscdm rollback ${run.id}`);
+      const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, objs.map(keyOf));
       const out = await applyObjects(target, objs, current);
       run.audit('restored-objects', actor, { objects: out.changes.map((c) => `${c.action} ${c.key}`), error: out.error ?? null });
       if (out.error) throw new IscError(`Rollback: ${out.error}`);
@@ -1808,7 +1837,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     const policy = o.policy;
     if (!policy) throw new IscError('Rollback needs the settings to restore sources, workflows and other objects that can hold a secret.');
     const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', ...ownItems.map((it) => keyOf(it).split('::')[0])])];
-    const current = await exportConfig(target, types, `iscdm rollback ${run.id}`);
+    const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, ownItems.map(keyOf));
     const handlers = deployHandlers({
       run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
       audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
@@ -1954,7 +1983,7 @@ async function stillDifferent(run: Run, target: IscClient, actor: string, object
   if (!objects.length) return [];
   let now: ExportDoc;
   try {
-    now = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...objects.map((x) => keyOf(x).split('::')[0])])].filter((t) => !PSEUDO_TYPES.has(t)).sort(), `iscdm rollback check ${run.id}`);
+    now = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...objects.map((x) => keyOf(x).split('::')[0])])].filter((t) => !PSEUDO_TYPES.has(t)).sort(), `iscdm rollback check ${run.id}`, undefined, undefined, objects.map(keyOf));
   } catch (e) {
     run.audit('rollback-not-read-back', actor, { reason: (e as Error).message });
     return [];

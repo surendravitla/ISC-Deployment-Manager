@@ -7,8 +7,8 @@ import { FEATURES } from '../src/extras';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { main } from '../src/cli';
 import { withTargetsOwn } from '../src/extratypes';
-import { sayOnce } from '../src/pipeline';
-import { withoutHistory } from '../src/spconfig';
+import { sayOnce, writtenBefore } from '../src/pipeline';
+import { sourcesWithDetails, withoutHistory } from '../src/spconfig';
 import { Env, setup } from './helpers';
 
 let said: string[] = [];
@@ -118,6 +118,8 @@ for (const c of CASES) {
       if (c.inputs) setDeployInputs('ON', c.inputs as any);
       assert.equal(await cli('rollback', '--run', 'runs/ON', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0, said.join(' | '));
       if (!c.stays) assert.deepEqual(c.read(), before, 'the rollback puts it back');
+      // On a tenant with hundreds of sources, only the deployment's own source is asked for its details.
+      assert.deepEqual(env.prd.calls.filter((x) => /sources\/.*PRD-AD\/(schedules|attribute-sync|native-change|classification)/.test(x)), []);
     } finally { delete process.env.ISCDM_POLICY; }
   });
 }
@@ -235,4 +237,9 @@ test('who made a workflow is no reference, and a missing person is said once, wi
   assert.deepEqual(sayOnce(['SOURCE::S: Needs virtual appliance cluster "%%VA_CLUSTER%%", which acme doesn\'t have.', 'SOURCE::S: needs virtual appliance cluster "%%VA_CLUSTER%%" (cluster), which acme doesn\'t have.', at]), [at]);
   const there = 'SOURCE::S: needs virtual appliance cluster "Old" (cluster), which acme doesn\'t have. Clusters there: New.';
   assert.deepEqual(sayOnce(['SOURCE::S: Needs virtual appliance cluster "Old", which acme doesn\'t have.', there]), [there]);
+});
+
+test('details are read for the sources of a deployment only; what was imported counts as written before a pause', () => {
+  assert.deepEqual([...sourcesWithDetails(['SOURCE::HR', 'SOURCE_SCHEDULE::Acme / East / ACCOUNT_AGGREGATION', 'SOURCE_NCD::AD', 'DELETE::SOURCE_SCHEDULE::Old / GROUP_AGGREGATION', 'ROLE::Staff'])].filter((n) => ['hr', 'acme / east', 'ad', 'old', 'staff'].includes(n)).sort(), ['acme / east', 'ad', 'hr', 'old']);
+  assert.deepEqual(writtenBefore({ importDone: { imported: ['TRANSFORM::A'] }, written: [{ key: 'ROLE::B', action: 'created', id: '1' }, { key: 'ROLE::C', action: 'unchanged', id: '2' }] } as any), ['imported TRANSFORM::A', 'created ROLE::B']);
 });

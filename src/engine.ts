@@ -32,7 +32,7 @@ import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
 import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, watchRun } from './lifecycle';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
-import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
@@ -635,7 +635,7 @@ export interface ActionState {
   /** Objects the deployment added, which a rollback can delete when the deployer confirms. */
   addedObjects: { key: string; warning: string | null }[];
   /** A deploy that stopped part-way for a reason that passes: resume it (deploy again) or roll back. */
-  paused: { since: string; reason: string; message: string; until: string | null; resumeBy: string; written: string[]; importing?: number } | null;
+  paused: { since: string; reason: string; message: string; until: string | null; resumeBy: string; written: string[]; partly?: string; resumes?: boolean; importing?: number } | null;
   /** Objects the deploy held back (the target refused them for a switched-off feature), not deployed since. */
   heldBack: { key: string; reason: string; because?: string; triedAgainAt?: string }[];
   canDeployHeldBack: boolean;
@@ -869,7 +869,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   const paused = pausedJ ? {
     since: pausedJ.firstPausedAt ?? pausedJ.startedAt, reason: pausedJ.pause?.reason ?? 'unavailable', message: pausedJ.pause?.message ?? '',
     until: pausedJ.pause?.until ?? null, resumeBy: resumeByOf(pausedJ).toISOString(),
-    written: pausedJ.written.filter((c) => c.action !== 'unchanged').map((c) => `${c.action} ${c.key}`),
+    written: writtenBefore(pausedJ), ...(pausedJ.writing ? { partly: pausedJ.writing.key } : {}),
+    resumes: resumeTimers.has(`${run.id}:deploy`),
     ...(pausedJ.importing && !pausedJ.importing.stillRunning ? { importing: pausedJ.importing.keys.length } : {}),
   } : null;
   // Fixing and withdrawing: for the author or an admin, until something has been deployed.
@@ -1436,7 +1437,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       const files = await fromGit(o, gitRef);
       const wanted = keys;
       if (inc && keys.length) {
-        const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`);
+        const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`, undefined, undefined, keys);
         const r = withDependencies(files, target, wanted, inc);
         included = r.added;
         if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
@@ -1444,10 +1445,10 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       } else bundle = select(files, withFilesOf(files, wanted));
     } else if (inc) {
       step(`Reading ${src!.tenantName} and ${dst.tenantName} to find what the chosen objects need`);
-      const sandbox = await exportConfig(src!, withDeps, `iscdm bundle ${id}`);
+      const sandbox = await exportConfig(src!, withDeps, `iscdm bundle ${id}`, undefined, undefined, keys);
       sourceCounts = countByType(sandbox, withDeps);
       sourceNames = namesByType(sandbox, withDeps);
-      const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`);
+      const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`, undefined, undefined, keys);
       const r = withDependencies(sandbox, target, keys, inc);
       included = r.added;
       if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
@@ -1458,7 +1459,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     } else {
       step(`Reading the chosen objects from ${src!.tenantName}`);
       const types = [...new Set(keys.map((k) => k.split('::')[0]))];
-      const sandbox = await exportConfig(src!, types, `iscdm bundle ${id}`);
+      const sandbox = await exportConfig(src!, types, `iscdm bundle ${id}`, undefined, undefined, keys);
       sourceCounts = countByType(sandbox, types);
       sourceNames = namesByType(sandbox, types);
       bundle = select(sandbox, keys);
@@ -1722,7 +1723,7 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
     run.save('deploy-journal.json', j);
     const by = resumeByOf(j);
     const ago = due[0] === '15m' ? '15 minutes' : due[0] === '1h' ? 'an hour' : '4 hours';
-    await remindPaused(run, policy, null, due[0], `Deploy still paused after ${ago}, with ${j.written.filter((c) => c.action !== 'unchanged').length} object(s) written. `
+    await remindPaused(run, policy, null, due[0], `Deploy still paused after ${ago}, with ${writtenBefore(j).length} object(s) written. `
       + `Resume it (before ${by.toISOString()}) or roll back what was written.`);
     out.push({ id: run.id, after: due[0] });
   }

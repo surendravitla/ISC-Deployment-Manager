@@ -44,7 +44,7 @@ pipeline {
   }
   environment {
     APP_REPOSITORY = 'https://github.com/surendravitla/ISC-Deployment-Manager.git'
-    APP_VERSION = 'v1.2.0-rc.50'     // pin a version
+    APP_VERSION = 'v1.2.0-rc.51'     // pin a version
     ISC_SRC_TENANT = 'acme-sb'
     ISC_DST_TENANT = 'acme'
     // ISC_DST_BASE_URL = 'https://acme.api.identitynow.com'   only if the address is another one
@@ -65,7 +65,14 @@ pipeline {
   stages {
     stage('Get the app') {
       steps {
-        sh 'rm -rf .iscdm runs && git clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm && cd .iscdm && npm ci --no-audit --no-fund && npm run build'
+        withCredentials([
+          // Only when APP_REPOSITORY is a private copy: a token that may read it.
+          // string(credentialsId: 'app-repository-key', variable: 'APP_REPOSITORY_KEY'),
+        ]) {
+          sh '''rm -rf .iscdm runs
+            git -c credential.helper='!f() { echo username=token; echo "password=$APP_REPOSITORY_KEY"; }; f' clone --quiet --depth 1 --branch "$APP_VERSION" "$APP_REPOSITORY" .iscdm
+            cd .iscdm && npm ci --no-audit --no-fund && npm run build'''
+        }
         script {
           def cause = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause')
           env.AUTHOR = cause ? cause[0].userId : 'jenkins'

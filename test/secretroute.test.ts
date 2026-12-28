@@ -436,6 +436,33 @@ test('a deploy that imported and then stopped: the message and the rollback coun
   assert.ok(!('TRANSFORM::Acme T' in prd.objects));
 });
 
+test('a new source with 22 files pauses before the identity profile of the same deployment, and goes on although SailPoint gave the source details of its own', async () => {
+  const { prd } = env;
+  Object.assign(prd.ext, { idStart: '2c9180867a7c4f3b017a7c4f3b01', nextId: 1000 });
+  forgetLimits();
+  for (const d of ['config/connector-files/Acme New', 'config/source', 'config/source-ncd', 'config/identity-profile']) mkdirSync(d, { recursive: true });
+  writeFileSync('config/source/new.json', JSON.stringify({ type: 'SOURCE', name: 'Acme New', object: { name: 'Acme New', connectorName: 'JDBC', connectorAttributes: { url: 'x' } } }));
+  writeFileSync('config/source-ncd/new.json', JSON.stringify({ type: 'SOURCE_NCD', name: 'Acme New', object: { name: 'Acme New', enabled: true, operations: ['ACCOUNT_CREATED'], source: { type: 'SOURCE', name: 'Acme New' } } }));
+  writeFileSync('config/identity-profile/new.json', JSON.stringify({ type: 'IDENTITY_PROFILE', name: 'Acme New People', object: { name: 'Acme New People', authoritativeSource: { type: 'SOURCE', name: 'Acme New' } } }));
+  const files = Array.from({ length: 22 }, (_, i) => `n${String(i).padStart(2, '0')}.jar`);
+  for (const f of files) writeFileSync(`config/connector-files/Acme New/${f}`, `PK\u0003\u0004 ${f}`);
+  writeFileSync('changed.txt', ['config/source/new.json', 'config/source-ncd/new.json', 'config/identity-profile/new.json', ...files.map((f) => `config/connector-files/Acme New/${f}`)].join('\n'));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, source_route: true, connector_files: true, source_details: true } } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--changed', 'changed.txt', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N22', '--ticket', 'N22', '--author', 'test-author', '--canaries', 'canaries.txt'), 0, JSON.stringify(json('runs/N22/plan.json').blockers));
+  assert.notEqual(await deploy('N22'), 0);
+  assert.equal(json('runs/N22/deploy.json').deploy.status, 'PAUSED');
+  assert.ok(json('runs/N22/never-reached.json').includes('IDENTITY_PROFILE::Acme New People'), 'a rollback now would leave a profile of that name alone');
+  const id = String((prd.objects['SOURCE::Acme New'] as any).self?.id ?? (prd.objects['SOURCE::Acme New'].object as any).id);
+  prd.ext.ncd[id] = { enabled: false, operations: [] };
+  forgetLimits();
+  assert.equal(await cli('apply', '--run', 'runs/N22', '--actor', 'test-deployer'), 0);
+  assert.equal(json('runs/N22/deploy.json').deploy.status, 'COMPLETE');
+  assert.ok(prd.objects['IDENTITY_PROFILE::Acme New People']);
+  assert.equal(prd.ext.ncd[id].enabled, true);
+});
+
 test('22 connector files: 20 go up, the deploy pauses, and carries on with the last 2, none sent twice', async () => {
   const { sbx, prd } = env;
   forgetLimits();
