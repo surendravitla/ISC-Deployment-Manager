@@ -26,7 +26,7 @@ const e = (x: unknown): string =>
 const EVENTS: Record<string, string> = {
   'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
   requested: 'Plan requested', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
-  're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', withdrawn: 'Withdrawn',
+  're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', 'sent-back': 'Sent back for changes', withdrawn: 'Withdrawn',
   'apply-blocked': 'Deploy stopped by a check', 'tasks-running': 'SailPoint tasks were running', imported: 'Imported',
   deployed: 'Deployed', 'deploy-failed': 'Deploy failed', 'deploy-waiting': 'Deploy waiting for ISC rate limit',
   'deploy-paused': 'Deploy paused part-way', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
@@ -60,8 +60,9 @@ export function status(run: Run): [string, Tone] {
   if (jr && ((jr.written ?? []).length || jr.importDone || jr.writing || (jr.importing && !jr.importing.stillRunning))) return ['Deploy stopped part-way', 'bad'];
   const replanning = run.load<{ replanning?: { failed?: string } } | null>('plan.json', null)?.replanning;
   if (replanning) return replanning.failed ? ['Planning again failed', 'bad'] : ['Being planned again', 'info'];
-  const decisions = new Set(run.load<Approval[]>('approvals.json', []).map((a) => a.decision));
-  if (decisions.has('reject')) return ['Rejected', 'bad'];
+  const all = run.load<Approval[]>('approvals.json', []);
+  const decisions = new Set(all.map((a) => a.decision));
+  if (decisions.has('reject')) return all.filter((a) => a.decision === 'reject').pop()!.sendBack ? ['Changes requested', 'warn'] : ['Rejected', 'bad'];
   if (!decisions.has('approve') && run.has('plan.json')) {
     const p = run.load<{ blockers?: string[]; adds?: string[]; modifies?: Record<string, unknown> }>('plan.json');
     if ((p.blockers ?? []).length) return ['Needs fixing', 'bad'];

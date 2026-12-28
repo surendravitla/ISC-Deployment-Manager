@@ -110,7 +110,7 @@ export const typeWords = (keys: string[]): string => typeCounts(keys).map((t) =>
 
 export const EVENT_LABELS: Record<string, string> = {
   'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
-  planned: 'Planned', approve: 'Approved', reject: 'Rejected', uploaded: 'Uploaded to Config Hub',
+  planned: 'Planned', approve: 'Approved', reject: 'Rejected', 'sent-back': 'Sent back for changes', uploaded: 'Uploaded to Config Hub',
   'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rolled-back': 'Rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'cleanup-retried': 'Deletes tried again',
   'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
   'deploy-waiting': 'Deploy waiting for ISC rate limit', 'rollback-waiting': 'Rollback waiting for ISC rate limit',
@@ -158,6 +158,7 @@ const STATUS_TEXT: Record<string, string> = {
   'Planning again failed': 'The plan could not be made again. Open it to see why.',
   'No approval needed, not deployed': 'No approval is needed, according to Settings. Nothing has been written to the tenant yet. A deployer can open it and press Deploy.',
   'Approved, not deployed': 'It is approved. Nothing has been written to the tenant yet. A deployer can open it and press Deploy.',
+  'Changes requested': 'An approver sent it back and said what to change. Nothing was written to the tenant. The author opens it, presses "Change and plan again", and the new plan goes to the approvers.',
   Rejected: 'An approver rejected it and gave a reason. Nothing was written to the tenant. Correct it and plan it again.',
   Withdrawn: 'It was cancelled before it was deployed. Nothing was written to the tenant. It stays here as a record.',
   Deploying: 'It is being written to the tenant right now.',

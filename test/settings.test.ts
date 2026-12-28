@@ -17,7 +17,7 @@ const author = { name: 'test-author', identityId: 'id-test-author' };
 const approver = { name: 'test-approver', identityId: 'id-test-approver' };
 const original = {
   verify_wait_seconds: 0,
-  notifications: { events: ['deployed'], email: { to: ['ops@acme.test'], approver_group: false } },
+  notifications: { events: ['deployed'], email: { to: ['ops@acme.test'], approver_group: false, requester: false } },
   ticket: { system: 'none' },
   templates: [{ name: 'Keep me', keys: ['TRANSFORM::X'] }],
   roles: { admins: { groups: [], users: ['Acme Admin'] }, approvers: { groups: [], users: ['test-approver'] } },

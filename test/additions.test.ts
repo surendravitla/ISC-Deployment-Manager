@@ -475,3 +475,12 @@ test('a refused call and a failed verification are said in words, with what fail
   assert.equal(verifyFailure(v), "1 object is not as planned: Source Acme HR (Management group, Description). 1 object is missing in the tenant: Role Acme Reader. 1 source can't connect: Acme AD. 1 test identity changed unexpectedly: avery.acme.");
   assert.equal(verifyFailure({ ...v, passed: true }), '');
 });
+
+test('the address of whoever asked for a deployment is the one SailPoint has, for exactly one person', async () => {
+  const { emailOf } = await import('../src/roles');
+  const client = (hits: unknown[]) => ({ request: async () => ({ data: hits }) }) as any;
+  assert.deepEqual(await emailOf('avery.acme', client([{ id: '1', name: 'Avery.Acme', email: 'avery@acme.example' }])), ['avery@acme.example']);
+  assert.deepEqual(await emailOf('avery.acme', client([{ id: '1', name: 'avery.acme', email: 'a@acme.example' }, { id: '2', name: 'avery.acme', email: 'b@acme.example' }])), []);
+  assert.deepEqual(await emailOf('avery.acme', client([])), []);
+  assert.deepEqual(await emailOf('avery@acme.example', null), ['avery@acme.example']);
+});

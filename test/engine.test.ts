@@ -50,7 +50,14 @@ test('rejecting needs a reason and blocks the deploy', async () => {
   assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 1);
 });
 
-test('a planned delete is approved only by typing the name of the object', async () => {
+test('sent back for changes: says what to change, deploys nothing, and the new plan is approved afresh', async () => {
+  await rejectsWith(decide(o, 'CHG1', v('test-approver'), 'changes', ' '), 400, /what has to be changed/);
+  const d = await decide(o, 'CHG1', v('test-approver'), 'changes', 'Leave the contractors out');
+  assert.deepEqual([d.status, d.why, d.approval.sentBack, d.approval.canDecide], ['Changes requested', 'test-approver: Leave the contractors out', true, false]);
+  assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 1);
+});
+
+test('a planned delete is approved like any other plan, and names what it deletes', async () => {
   const { writeFileSync, readFileSync } = await import('node:fs');
   const { withPseudoItems } = await import('../src/coverage');
   const { item } = await import('../src/testing/fakeTenant');

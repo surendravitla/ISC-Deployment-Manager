@@ -121,7 +121,7 @@ test('sealed files are packed; those of an older version are packed once, and on
   const inside = Buffer.concat([c.update(JSON.stringify(value), 'utf8'), c.final()]);
   const old = `${JSON.stringify({ sealed: 'aes-256-gcm', iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: inside.toString('base64') })}\n`;
   writeFileSync(join(run, 'target-before.json'), old);
-  writeFileSync(join(run, 'bundle.json'), old.replace(/"tag":"./, '"tag":"A'));
+  writeFileSync(join(run, 'bundle.json'), old.replace(/"tag":"(.)/, (_all, ch) => `"tag":"${ch === 'A' ? 'B' : 'A'}`));
   const damaged = readFileSync(join(run, 'bundle.json'), 'utf8');
   assert.deepEqual(readSealed(data, join(run, 'target-before.json')), value, 'read as it is');
   const done = await packExisting(data);

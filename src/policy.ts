@@ -258,7 +258,7 @@ export interface RoleRule {
 export type NotifyEvent = 'planned' | 'approved' | 'rejected' | 'deployed' | 'verify_passed' | 'verify_failed' | 'rolled_back' | 'failed' | 'watch_passed' | 'watch_failed' | 'drift_found' | 'digest';
 export interface NotificationSettings {
   events: NotifyEvent[];
-  email: { to: string[]; approver_group: boolean };
+  email: { to: string[]; approver_group: boolean; /** Whoever asked for a deployment hears what becomes of it. */ requester: boolean };
 }
 export interface TicketSettings {
   system: 'none' | 'servicenow' | 'jira';
@@ -302,7 +302,7 @@ export const DEFAULT_POLICY: Policy = {
   },
   notifications: {
     events: ['planned', 'approved', 'rejected', 'deployed', 'verify_passed', 'verify_failed', 'rolled_back', 'failed', 'watch_failed', 'drift_found', 'digest'],
-    email: { to: [], approver_group: true },
+    email: { to: [], approver_group: true, requester: true },
   },
   ticket: { system: 'none', require_approved: false, post_updates: true, approved_values: [] },
   app_url: '',
@@ -421,6 +421,8 @@ export function loadPolicy(path?: string | null): Policy {
 export interface Approval {
   approver: string;
   decision: 'approve' | 'reject';
+  /** A reject that asks the author for changes: the deployment is wanted, but not like this. */
+  sendBack?: boolean;
   comment: string;
   at: string;
   bundleHash: string;

@@ -155,7 +155,7 @@ export class DeploymentsApiService {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }
 
-  decide(id: string, decision: 'approve' | 'reject', comment: string, seen = ''): Promise<DeploymentDetail> {
+  decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = ''): Promise<DeploymentDetail> {
     return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen });
   }
 

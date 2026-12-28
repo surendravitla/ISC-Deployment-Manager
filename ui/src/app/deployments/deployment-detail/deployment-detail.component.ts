@@ -114,7 +114,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     ];
     const [, approve, deploy, verify, close] = out;
     if (d.actions.withdrawn) Object.assign(approve, { state: 'bad', note: 'Withdrawn' });
-    else if (d.approval.rejected) Object.assign(approve, { state: 'bad', note: 'Rejected' });
+    else if (d.approval.rejected) Object.assign(approve, { state: 'bad', note: d.approval.sentBack ? 'Changes requested' : 'Rejected' });
     else if (d.deploy || met && !blocked) Object.assign(approve, { state: 'done', note: d.approval.approvers.join(', ') || 'No approval needed' });
     else if (!blocked) Object.assign(approve, { state: 'now', note: 'Waiting' });
     if (this.deploying()) Object.assign(deploy, { state: 'now', note: p?.total ? `${p.done} of ${p.total}` : 'Running' });
@@ -191,7 +191,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const d = this.data();
     if (!d) return '';
     if (d.actions.withdrawn) return 'Withdrawn';
-    if (d.approval.rejected) return 'Rejected';
+    if (d.approval.rejected) return d.approval.sentBack ? 'Changes requested' : 'Rejected';
     if (d.approval.planBlockers.length && !d.deploy) return 'Not sent for approval yet';
     const missing = this.requirements().length ? this.requirements().reduce((n, r) => n + Math.max(0, r.count - (r.have?.length ?? 0)), 0) : d.approval.needed - d.approval.have;
     if (missing <= 0) return d.approval.approvers.length ? 'Approved' : 'No approval needed';
@@ -953,7 +953,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (this.resumeTimer) clearTimeout(this.resumeTimer);
   }
 
-  async decide(decision: 'approve' | 'reject'): Promise<void> {
+  async decide(decision: 'approve' | 'reject' | 'changes'): Promise<void> {
+    if (decision === 'changes' && !this.comment().trim()) {
+      this.decisionError.set('Say what has to be changed, so the author can do it.');
+      return;
+    }
     if (decision === 'reject' && !this.comment().trim()) {
       this.decisionError.set('Say why you are rejecting it, so the author knows what to fix.');
       return;

@@ -422,8 +422,9 @@ test('an object SailPoint leaves out of an export, though it is there, is not ta
     state(prd, 'ZZ Leave', 'old');
     state(prd, 'ZZ Hire', 'x');
     prd.hiddenFromExport.add('LIFECYCLE_STATE::ZZ Leave');
-    await planAndApprove('L1', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']);
-    assert.match(JSON.parse(readFileSync('runs/L1/plan.json', 'utf8')).blockers.join(' '), /export left it out\. Plan again/);
+    assert.equal(await planAndApprove('L1', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0);
+    const l1 = JSON.parse(readFileSync('runs/L1/plan.json', 'utf8'));
+    assert.deepEqual([l1.adds, Object.values(l1.modifies).flat().map((c: any) => [c.path, c.target, c.bundle])], [[], [['description', 'old', 'new']]], 'read from its profile');
     prd.hiddenFromExport.clear();
     assert.equal(await planAndApprove('L2', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0);
     prd.hiddenFromExport.add('LIFECYCLE_STATE::ZZ Hire');
@@ -433,6 +434,18 @@ test('an object SailPoint leaves out of an export, though it is there, is not ta
     delete prd.objects['LIFECYCLE_STATE::ZZ Hire'];
     assert.equal(await run('verify', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
     assert.deepEqual(JSON.parse(readFileSync('runs/L2/verify.json', 'utf8')).configCheck.otherChanges, ['LIFECYCLE_STATE::Employees / ZZ Hire'], 'one that is really gone is still said');
+    // One this deployment has just created, which no export lists yet: asked for by its id.
+    state(sbx, 'ZZ Fresh', 'made');
+    assert.equal(await planAndApprove('L3', ['LIFECYCLE_STATE::ZZ Fresh'], ['--skip-analysis']), 0);
+    prd.hiddenFromExport.add('LIFECYCLE_STATE::ZZ Fresh');
+    assert.equal(await run('apply', '--run', 'runs/L3', '--actor', 'test-deployer'), 0);
+    assert.equal(await run('verify', '--run', 'runs/L3', '--actor', 'test-deployer'), 0);
+    const check = () => JSON.parse(readFileSync('runs/L3/verify.json', 'utf8')).configCheck;
+    assert.deepEqual([check().missing, check().mismatched], [[], {}]);
+    const fresh = Object.keys(prd.objects).find((k) => k.includes('ZZ Fresh'))!;
+    delete prd.objects[fresh];
+    assert.notEqual(await run('verify', '--run', 'runs/L3', '--actor', 'test-deployer'), 0);
+    assert.equal(check().missing.length, 1, 'gone is still missing');
   } finally {
     await env.stop();
   }

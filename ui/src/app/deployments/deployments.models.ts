@@ -346,6 +346,7 @@ export interface ApprovalState {
   have: number;
   approvers: string[];
   rejected: boolean;
+  sentBack?: boolean;
   planBlockers: string[];
   /** The blockers sorted by what unlocks them, and the objects that are ready now (null without blockers). */
   blockerSummary?: { ready: string[]; blocked: string[]; groups: { kind: string; label: string; next: string; count: number; objects: string[] }[] } | null;
@@ -625,7 +626,7 @@ export interface Settings {
   evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string } };
   drift: { every_hours: number; keep_days: number };
   digest: { at?: string; time_zone?: string; days?: number[]; send_when_empty?: boolean };
-  notifications: { events: string[]; email: { to: string[]; approver_group: boolean } };
+  notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean } };
   ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[] };
   stages: { name: string; target_prefix: string; requires_previous?: boolean }[];
   limits: { blocked_types: string[]; max_objects: number; max_searches_per_plan?: number; keep_earlier_plans?: number; rate_limits: RateLimits; resume_after_wait?: boolean; network: NetworkSettings };

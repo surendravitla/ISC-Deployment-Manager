@@ -675,6 +675,10 @@
               <span class="row-label">Also email everyone who can approve</span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.notifications.email.approver_group" (ngModelChange)="touched()"> On</label>
             </div>
+            <div class="row">
+              <span class="row-label">Also email whoever requested the deployment<span class="sub">When it is approved, rejected, sent back, deployed, rolled back or fails. The address is the one SailPoint has.</span></span>
+              <label class="check"><input type="checkbox" [(ngModel)]="d.notifications.email.requester" (ngModelChange)="touched()"> On</label>
+            </div>
           </div>
         </section>
 

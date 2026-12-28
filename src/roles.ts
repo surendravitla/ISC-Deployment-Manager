@@ -128,6 +128,17 @@ export async function approverEmails(policy: Policy, client: IscClient | null): 
   return [...out];
 }
 
+/** The email address SailPoint has for a user name, when exactly one person has that name. */
+export async function emailOf(name: string, client: IscClient | null): Promise<string[]> {
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name)) return [name];
+  if (!client) return [];
+  try {
+    const { peopleNamed } = await import('./owners');
+    const found = await peopleNamed(client, name);
+    return found.length === 1 && found[0].email ? [found[0].email] : [];
+  } catch { return []; }
+}
+
 /** Which of these governance groups the viewer belongs to (groups that can't be read are skipped). */
 export async function viewerGroups(groups: string[], viewer: Viewer, client: IscClient | null): Promise<string[]> {
   const out: string[] = [];

@@ -13,7 +13,7 @@ import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
 import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, typesNeeded } from './objectapi';
-import { leftOut, whole, wholeStates } from './leftout';
+import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -718,7 +718,7 @@ export function planMarkdown(p: Plan): string {
   return `${L.join('\n')}\n`;
 }
 
-export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = []): Approval {
+export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false): Approval {
   const p = run.load<Plan>('plan.json');
   if (decision === 'approve' && p.blockers?.length) {
     throw new IscError(`This plan needs fixing before anyone can approve it:\n  - ${p.blockers.join('\n  - ')}`);
@@ -726,10 +726,10 @@ export function approve(run: Run, approver: string, decision: 'approve' | 'rejec
   if (decision === 'approve' && run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
   const approvals = run.load<Approval[]>('approvals.json', []);
   const acknowledged = decision === 'approve' ? (p.cautions ?? []).map((c) => c.id) : [];
-  const rec: Approval = { approver, decision, comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
+  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
   approvals.push(rec);
   run.save('approvals.json', approvals);
-  run.audit(decision, approver, { comment });
+  run.audit(rec.sendBack ? 'sent-back' : decision, approver, { comment });
   return rec;
 }
 
@@ -1730,6 +1730,10 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     after.objects.push(...second.objects.filter((x) => unseen.has(keyOf(x).toLowerCase())));
   }
   after.objects.push(...await leftOut(target, before.objects, after.objects, (k) => own.has(k.toLowerCase()) || own.has(`delete::${k.toLowerCase()}`)));
+  if (lacks(after).length) {
+    const made = (run.load<DeployJournal | null>('deploy-journal.json', null)?.written ?? []).filter((w) => w.action === 'created') as { key: string; id?: string }[];
+    after.objects.push(...await justMade(target, bundle.objects, after.objects, before.objects, made));
+  }
   // As it was right after the deploy: checks run again later leave it, so a rollback still sees what was changed since.
   if (!run.has('target-after.json')) run.save('target-after.json', after);
   // Some tenants leave the cluster out of an export: read from the sources themselves.

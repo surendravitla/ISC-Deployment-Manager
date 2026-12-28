@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { linksFor, notify, openTarget, webAddress } from '../src/integrations';
 import { loadPolicy } from '../src/policy';
 
-const policy = (over: Record<string, unknown> = {}) => ({ ...loadPolicy(null), notifications: { events: ['planned' as const], email: { to: [], approver_group: false } }, ...over });
+const policy = (over: Record<string, unknown> = {}) => ({ ...loadPolicy(null), notifications: { events: ['planned' as const], email: { to: [], approver_group: false, requester: false } }, ...over });
 
 test('a localhost address is not a web address other people can open', () => {
   for (const u of ['http://localhost:3000', 'http://127.0.0.1:4200/', 'http://[::1]:3000', 'http://app.localhost', 'ftp://acme.example', 'not a url', '']) {

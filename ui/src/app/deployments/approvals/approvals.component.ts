@@ -36,7 +36,7 @@ export class ApprovalsComponent implements OnInit {
   /** The deployment being decided right now, by its ticket. */
   readonly deciding = signal<string | null>(null);
   readonly formError = signal<string | null>(null);
-  readonly done = signal<{ decision: 'approve' | 'reject'; names: string[] } | null>(null);
+  readonly done = signal<{ decision: 'approve' | 'reject' | 'changes'; names: string[] } | null>(null);
   /** Why a decision was refused, by deployment. */
   readonly refused = signal<Record<string, string>>({});
 
@@ -80,11 +80,15 @@ export class ApprovalsComponent implements OnInit {
     for (const a of this.easy()) this.toggle(a.id, on);
   }
 
-  async decide(decision: 'approve' | 'reject'): Promise<void> {
+  async decide(decision: 'approve' | 'reject' | 'changes'): Promise<void> {
     const list = this.picked();
     this.formError.set(null);
     this.done.set(null);
     if (!list.length) return;
+    if (decision === 'changes' && !this.comment().trim()) {
+      this.formError.set('Say what has to be changed, so the author can do it.');
+      return;
+    }
     if (decision === 'reject' && !this.comment().trim()) {
       this.formError.set('Say why you are rejecting, so the author knows what to fix.');
       return;

@@ -700,7 +700,7 @@
             <div class="eyebrow">Approval</div><h2 id="approval">{{ approvalTitle() }}</h2>
             <ng-container *ngTemplateOutlet="approvalFacts" />
             @if (d.approval.canDecide) {
-              <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
+              <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
               @if (d.plan.cautions?.length) { <p class="quiet small">Approving acknowledges the {{ d.plan.cautions!.length === 1 ? 'caution' : d.plan.cautions!.length + ' cautions' }} under Pre-deploy checks.</p> }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
@@ -709,6 +709,7 @@
               }
               @if (decisionError()) { <p class="error" role="alert">{{ decisionError() }}</p> }
               <button class="btn" [class.btn-primary]="primary() === 'approve'" type="button" (click)="decide('approve')" [disabled]="saving() || running()"><app-icon name="check" />{{ approveLabel() }}</button>
+              <button class="btn" type="button" (click)="decide('changes')" [disabled]="saving() || running()"><app-icon name="undo" />Send back for changes</button>
               <button class="btn btn-bad" type="button" (click)="decide('reject')" [disabled]="saving() || running()">Reject</button>
             } @else {
               @if (d.approval.cannotDecideReason) { <p class="quiet"><app-icon name="lock" /> {{ d.approval.cannotDecideReason }}</p> }

@@ -105,7 +105,7 @@ test('notifications, tickets, stages, limits and Configuration Hub names are set
   const v = await getSettings(o(), admin);
   assert.deepEqual(v.fileOnly, []);
   const s = structuredClone(v.settings);
-  s.notifications = { events: ['deployed', 'verify_failed'], email: { to: ['ops@acme.test'], approver_group: false } };
+  s.notifications = { events: ['deployed', 'verify_failed'], email: { to: ['ops@acme.test'], approver_group: false, requester: false } };
   s.ticket = { system: 'servicenow', require_approved: true, post_updates: true, approved_values: ['Scheduled'] };
   s.stages = [{ name: 'QA', target_prefix: 'ISC_DST' }, { name: 'Production', target_prefix: 'isc_prd', requires_previous: true }];
   s.limits = { ...s.limits, blocked_types: ['source'], max_objects: 200 };

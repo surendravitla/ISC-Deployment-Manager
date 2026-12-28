@@ -38,7 +38,7 @@ const FULL: Settings = {
   evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' } },
   drift: { every_hours: 6, keep_days: 90 },
   digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
-  notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false } },
+  notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false, requester: false } },
   ticket: { system: 'jira', require_approved: true, post_updates: false, approved_values: ['Approved', 'Ready'] },
   stages: [{ name: 'target', target_prefix: 'ISC_DST' }, { name: 'prod', target_prefix: 'ISC_PRD', requires_previous: true }],
   limits: { blocked_types: ['RULE'], max_objects: 321, max_searches_per_plan: 99, keep_earlier_plans: 6, rate_limits: { deploys: { per: 3, minutes: 11 } } as any, resume_after_wait: false, network: { proxy: 'http://proxy.acme.example:8080', no_proxy: 'acme.local', ca_file: '' } },

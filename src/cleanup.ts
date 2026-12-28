@@ -155,7 +155,7 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
   const spTypes = types.filter((t) => !OWN_READER.has(t));
   // A lifecycle state is deleted through its identity profile, so the profiles are read too.
   if (spTypes.includes('LIFECYCLE_STATE') && !spTypes.includes('IDENTITY_PROFILE')) spTypes.push('IDENTITY_PROFILE');
-  const live: ExportDoc = spTypes.length ? await exportConfig(client, spTypes, 'iscdm rollback cleanup') : { objects: [] } as any;
+  const live: ExportDoc = spTypes.length ? await exportConfig(client, spTypes, 'iscdm rollback cleanup', undefined, undefined, keys) : { objects: [] } as any;
   const extra = own.length ? await readExtras(client, own) : [];
   const byKey = new Map([...live.objects, ...extra].map((o) => [keyOf(o), o]));
   profileIds = new Map(live.objects.filter((o) => o.self?.type === 'IDENTITY_PROFILE').map((o) => [String(o.self?.name), String(o.self?.id ?? o.object?.id ?? '')]));

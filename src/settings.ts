@@ -195,7 +195,7 @@ export function readSettings(path: string | null): Settings {
     evidence: p.evidence,
     drift: { every_hours: p.drift.every_hours, keep_days: p.drift.keep_days ?? 365 },
     digest: p.digest,
-    notifications: { events: [...p.notifications.events], email: { to: [...p.notifications.email.to], approver_group: p.notifications.email.approver_group } },
+    notifications: { events: [...p.notifications.events], email: { to: [...p.notifications.email.to], approver_group: p.notifications.email.approver_group, requester: p.notifications.email.requester !== false } },
     ticket: { ...p.ticket, approved_values: [...p.ticket.approved_values] },
     stages: p.stages.map((x) => ({ ...x })),
     limits: { blocked_types: [...p.blocked_types], max_objects: p.max_objects, max_searches_per_plan: p.max_searches_per_plan ?? 60, keep_earlier_plans: p.keep_earlier_plans ?? 3, rate_limits: structuredClone(p.rate_limits), resume_after_wait: p.resume_after_wait !== false, network: { ...p.network } },
@@ -405,7 +405,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
       problems.push(`Notifications: "${e}" isn't an event.`);
       return false;
     }),
-    email: { to: strList(n.email?.to), approver_group: !!n.email?.approver_group },
+    email: { to: strList(n.email?.to), approver_group: !!n.email?.approver_group, requester: n.email?.requester !== false },
   };
   for (const a of notifications.email.to) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a)) problems.push(`Notifications: "${a}" isn't an email address.`);
 

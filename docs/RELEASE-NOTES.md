@@ -112,10 +112,19 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - The post-deployment verification lists its checks one by one, each passed, failed or not checked. A failed one names the object, the field,
   what was planned and what the tenant has, and says what to do. The status "Post-deployment verification failed" says in the list, on
   the page and in the message what failed, and a deployment that stopped shows what SailPoint answered.
+- A lifecycle state that SailPoint's export leaves out is read from its identity profile. Before, the plan asked to plan again, which
+  didn't always help.
+- An object that a deployment has just created and that SailPoint's export doesn't list yet is asked for by its id before the check calls
+  it missing.
 - A rollback deletes a lifecycle state before the access profiles it uses; SailPoint refuses the other way round.
 - A rollback empties the fields of a source that were empty before, such as its management group.
 - An access profile whose entitlement has a name that other sources use too is no longer marked for review: its own source says which
   one is meant. An entitlement that its source doesn't have is stopped in the plan.
+- **Send back for changes.** Besides approving and rejecting, an approver can send a deployment back and say what to change. Its
+  status is "Changes requested", the reason stands in the list and on the page, and the author changes it and plans it again.
+- The page of a rejected deployment no longer offers to approve it: it says who rejected it, why, and that it has to be planned again.
+- Whoever requested a deployment gets the emails about it, also when their address is not in the list. Settings, Notifications
+  switches that off.
 - Approving planned deletes no longer asks to type the names. The page lists what is deleted and the button says it: "Approve and
   delete 3 objects". Such a deployment is still approved by itself, not together with others.
 - Approvals: "Select all" no longer disappears when only one deployment is not high risk. It says what it leaves out.

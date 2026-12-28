@@ -257,8 +257,10 @@ async function main() {
     check('an approver who is no author sees no New deployment', !(await second.locator('nav.links').innerText()).includes('New deployment'));
     check('approving is the one blue button', (await blue(second)).join('|') === 'Approve', (await blue(second)).join('|'));
     await picture(second, 'approve');
+    await second.click('button:has-text("Send back for changes")');
+    check('sending back asks what to change', await second.locator('[role=alert]').innerText().then((t) => t.includes('Say what has to be changed')));
     await second.click('button:has-text("Reject")');
-    check('rejecting asks why', await second.locator('[role=alert]').innerText().then((t) => t.includes('Say why')));
+    check('rejecting asks why', await second.waitForSelector('[role=alert]:has-text("Say why")', { timeout: 5000 }).then(() => true, () => false));
     await second.getByLabel('Comment').fill('Agreed with the HR team.');
     await second.click('.box button:has-text("Approve")');
     await second.waitForSelector('text=1 of 1');
@@ -343,6 +345,9 @@ async function main() {
     await second.getByLabel('Comment').fill('Not needed.');
     await second.click('.box button:has-text("Reject 2 deployments")');
     await second.waitForSelector('.callout:has-text("Rejected")');
+    await second.goto(`${w.url}/#/deployments`); await settle(second);
+    check('the list says why it was rejected', (await second.locator('.table').first().innerText()).includes('jordan.lee: Not needed.'), (await second.locator('.table').first().innerText()).slice(0, 600));
+    await second.goto(`${w.url}/#/approvals`); await settle(second);
     check('rejected together, and nothing waits any more', await second.locator('text=Nothing waits for you').count() === 1);
     await admin.goto(`${w.url}/#/approvals`);
     await settle(admin);

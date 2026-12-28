@@ -19,7 +19,7 @@ import { ExportDoc } from './spconfig';
 
 export async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = [], more: Partial<NoticeContext> = {}): Promise<void> {
   const p = run.load<Plan>('plan.json');
-  const ctx: NoticeContext = { event, runId: run.id, ticket: p.ticket, title: p.title, target: p.target, stage: p.stage, actor, summary, details, ...more };
+  const ctx: NoticeContext = { event, runId: run.id, ticket: p.ticket, title: p.title, target: p.target, stage: p.stage, actor, summary, details, requester: p.writers?.[0] ?? p.author, ...more };
   const results = await notify(policy, ctx, client);
   if (results.length) run.audit('notified', actor, { notice: event, results });
   try {
@@ -57,13 +57,14 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   return p;
 }
 
-export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = []) {
-  const rec = pipeline.approve(run, who, decision, comment, inGroups);
+export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false) {
+  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack);
   const plan = run.load<Plan>('plan.json');
   run.save('report.html', render(run));
   await announce(run, policy, client, decision === 'approve' ? 'approved' : 'rejected', who,
-    decision === 'approve' ? `Approved by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
-    { facts: [['Requested by', plan.author], [decision === 'approve' ? 'Approved by' : 'Rejected by', who], [decision === 'approve' ? 'Comment' : 'Reason', comment]], ...(comment ? { details: [] } : {}) });
+    decision === 'approve' ? `Approved by ${who}.` : sendBack ? `Sent back for changes by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
+    { ...(sendBack ? { heading: 'Changes requested', tone: 'todo' as const, lead: `${who} sent ${plan.ticket || run.id} back for changes. Nothing was changed in ${plan.target}.`, todo: 'If this is your deployment, open it, read what to change, and press "Change and plan again". The new plan goes to the approvers by itself.' } : {}),
+      facts: [['Requested by', plan.author], [decision === 'approve' ? 'Approved by' : sendBack ? 'Sent back by' : 'Rejected by', who], [decision === 'approve' ? 'Comment' : sendBack ? 'What to change' : 'Reason', comment]], ...(comment ? { details: [] } : {}) });
   return rec;
 }
 

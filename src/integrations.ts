@@ -16,7 +16,7 @@ import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { IscClient } from './client';
 import { NotifyEvent, Policy } from './policy';
-import { approverEmails } from './roles';
+import { approverEmails, emailOf } from './roles';
 
 export interface NoticeContext {
   event: NotifyEvent;
@@ -29,6 +29,8 @@ export interface NoticeContext {
   details?: string[];
   /** Instead of the usual words for the event, e.g. a deploy that paused and didn't fail. */
   heading?: string;
+  /** Who asked for the deployment, by user name: told what becomes of it. */
+  requester?: string;
   /** The stage's name, said beside the tenant ("production"). */
   stage?: string;
   /** The sentence that says what happened, instead of the usual one for the event. */
@@ -173,6 +175,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
     tasks.push(['Email', async () => {
       const to = new Set(policy.notifications.email.to);
       if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(policy, client)).forEach((e) => to.add(e));
+      if (ctx.requester && ctx.event !== 'planned' && policy.notifications.email.requester !== false) for (const e of await emailOf(ctx.requester, client)) to.add(e);
       await sendEmail([...to], title, asText(m, links), asHtml(m, links), env);
     }]);
   }

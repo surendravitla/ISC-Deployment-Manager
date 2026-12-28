@@ -46,6 +46,30 @@ export async function wholeStates(client: IscClient, doc: ExportDoc, keys: strin
   }
 }
 
+/**
+ * Objects a deployment made a moment ago that no export has yet: asked for by the ids SailPoint gave when they were made. What the
+ * object's own call doesn't return is taken as planned, since nothing says otherwise.
+ */
+export async function justMade(client: IscClient, planned: SpItem[], now: SpItem[], earlier: SpItem[], made: { key: string; id?: string }[]): Promise<SpItem[]> {
+  const keys = new Set(now.map((x) => keyOf(x).toLowerCase()));
+  const out: SpItem[] = [];
+  for (const m of made.filter((x) => x.id && ONE[x.key.split('::')[0]] && !keys.has(x.key.toLowerCase())).slice(0, MOST)) {
+    const plan = planned.find((x) => keyOf(x).toLowerCase() === m.key.toLowerCase());
+    if (!plan) continue;
+    const type = m.key.split('::')[0];
+    // A lifecycle state is asked for through its identity profile.
+    const ref = (plan.object as any)?.identityProfileRef?.name ?? m.key.slice('LIFECYCLE_STATE::'.length).split(' / ')[0];
+    const profile = type === 'LIFECYCLE_STATE' ? now.find((x) => x.self?.type === 'IDENTITY_PROFILE' && x.self.name === ref)?.self?.id
+      ?? earlier.find((x) => x.self?.type === 'IDENTITY_PROFILE' && x.self.name === ref)?.self?.id : undefined;
+    if (type === 'LIFECYCLE_STATE' && !profile) continue;
+    const there = await getNamed<any>(client, `Look for ${m.key}`, ONE[type], { id: String(m.id), ...(profile ? { profile: String(profile) } : {}) }).catch(() => null);
+    if (String(there?.id ?? '').replace(/-/g, '') !== String(m.id).replace(/-/g, '')) continue;
+    const was = (plan.object ?? {}) as Record<string, unknown>;
+    out.push({ ...plan, self: { ...plan.self, id: String(m.id) }, object: Object.fromEntries(Object.keys(was).map((k) => [k, k in there ? there[k] : was[k]])) } as SpItem);
+  }
+  return out;
+}
+
 /** The later reading, with what the export left out put back. */
 export async function whole(client: IscClient, before: SpItem[], now: ExportDoc, gone?: (key: string) => boolean): Promise<ExportDoc> {
   const more = await leftOut(client, before, now.objects, gone);

@@ -385,6 +385,10 @@ const withWhy = (v: VerifyResult | null): unknown => (v ? { ...v, why: verifyFai
 
 function whyOf(run: Run, label: string, events: ReturnType<Run['events']>): string | null {
   if (label === 'Post-deployment verification failed') return verifyFailure(run.load<VerifyResult>('verify.json')) || null;
+  if (label === 'Rejected' || label === 'Changes requested') {
+    const no = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'reject').pop();
+    return no?.comment ? `${no.approver}: ${no.comment}` : null;
+  }
   if (label !== 'Deploy stopped part-way') return null;
   const e = [...events].reverse().find((x) => x.event === 'deploy-failed') as { error?: string; errors?: string[] } | undefined;
   const said = e?.error || e?.errors?.[0];
@@ -672,6 +676,8 @@ export interface ApprovalState {
   have: number;
   approvers: string[];
   rejected: boolean;
+  /** Rejected with the wish for changes. */
+  sentBack: boolean;
   planBlockers: string[];
   /** The blockers sorted by what unlocks them, and the objects that are ready now (null without blockers). */
   blockerSummary: BlockerSummary | null;
@@ -851,6 +857,10 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   else if (replanningReason(p)) reason = replanningReason(p);
   else if (problems.length) reason = 'This plan needs fixing before anyone can approve it. The author can fix it and plan again.';
   else if (bundleHash !== p.bundleHash) reason = 'The bundle changed after planning. Re-run the plan.';
+  else if (approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash)) {
+    const no = approvals.filter((a) => a.decision === 'reject' && a.bundleHash === bundleHash).pop()!;
+    reason = `${no.approver} ${no.sendBack ? 'sent this back for changes' : 'rejected this'}: "${no.comment}". It can be approved only after the author has changed it and planned it again.`;
+  }
   else if (!viewer) reason = 'Sign in to approve.';
   else if (policy.forbid_self_approval && writers.has(viewer.name.toLowerCase())) reason = "You wrote this change, so you can't approve it.";
   else if (valid.has(viewer.name.toLowerCase())) reason = "You've already approved this change.";
@@ -872,6 +882,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
     needed: Math.max(policy.min_approvals, reqs[0]?.count ?? 0), have: valid.size,
     approvers: [...valid].map((l) => approvals.find((x) => x.approver.toLowerCase() === l)?.approver ?? l).sort(),
     rejected: approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash),
+    sentBack: approvals.some((a) => a.decision === 'reject' && !!a.sendBack && a.bundleHash === bundleHash),
     planBlockers: problems, blockerSummary: problems.length ? blockerSummary([...p.adds, ...Object.keys(p.modifies)], problems, needsOf(run)) : null, author: p.author,
     forbidSelfApproval: policy.forbid_self_approval, forbidApproverAsDeployer: policy.forbid_approver_as_deployer,
     confighubApproval: policy.confighub_approval, approverRule: describeRole(policy, 'approvers'),
@@ -1136,8 +1147,9 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
     if (seen && mustRun(o, id).load<Plan>('plan.json').created !== seen) throw new EngineError('This was planned again after you opened the page. Read the new plan, then decide.', 409);
   };
   if (!viewer) throw new EngineError('Sign in to approve.', 401);
-  if (decision !== 'approve' && decision !== 'reject') throw new EngineError('decision must be approve or reject', 400);
+  if (decision !== 'approve' && decision !== 'reject' && decision !== 'changes') throw new EngineError('decision must be approve, reject or changes', 400);
   asSeen();
+  if (decision === 'changes' && !comment.trim()) throw new EngineError('Say what has to be changed, so the author can do it.', 400);
   if (decision === 'reject' && !comment.trim()) throw new EngineError('Say why you are rejecting it, so the author knows what to fix.', 400);
   const state = await approvalState(o, run, viewer);
   if (!state.canDecide) throw new EngineError(state.cannotDecideReason ?? 'Not allowed.', 409);
@@ -1148,7 +1160,7 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
     asSeen();
     const fresh = await approvalState(o, mustRun(o, id), viewer);
     if (!fresh.canDecide) throw new EngineError(fresh.cannotDecideReason ?? 'Not allowed.', 409);
-    await recordDecision(run, policy, client(o, 'target'), viewer.name, decision, comment.slice(0, 2000), inGroups);
+    await recordDecision(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes');
   });
   return getDeployment(o, id, viewer);
 }
@@ -2066,7 +2078,7 @@ async function pipelineApprovals(o: EngineOptions, key: PipelineKey, ticket: str
   if (link.problems.length) return no('refused', `This plan needs fixing: ${link.problems[0]}`);
   const approvals = run.load<Approval[]>('approvals.json', []);
   const rejected = approvals.find((a) => a.decision === 'reject' && a.bundleHash === p.bundleHash);
-  if (rejected) return no('refused', `Rejected in the app by ${rejected.approver}: ${rejected.comment}`);
+  if (rejected) return no('refused', `${rejected.sendBack ? 'Sent back for changes' : 'Rejected'} in the app by ${rejected.approver}: ${rejected.comment}`);
   const yes = approvals.filter((a) => a.decision === 'approve' && a.bundleHash === p.bundleHash);
   const open = requirementStates(approvalsNeeded(policy, p, true), new Set(yes.map((a) => a.approver.toLowerCase())), yes).filter((r) => !r.met);
   if (open.length) return no('waiting', `Not approved in the app yet: ${open.map((r) => `${r.name} ${r.have.length} of ${r.count}`).join(', ')}.`);
