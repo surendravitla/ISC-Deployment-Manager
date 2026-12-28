@@ -239,6 +239,19 @@ Each change is one transform with a value of its own for each tenant. "Test" and
 | P5 | GitHub: roll back production only, and delete what it added | Pass | The test tenant kept its deployment; the app showed both |
 | P6 | Azure DevOps: a change that brings its own new value in `policy.json` | Refused, as meant | Rules come from before the change. The pipeline says so since |
 | P7 | The app is updated while a pipeline waits for its approval | Pass | Waited on, against a simulated app |
+| P8 | Azure DevOps and GitLab: roll back production only, and delete what it added | Pass | The app showed both tenants |
+| P9 | All three: roll back the test tenant afterwards | Pass | GitHub and GitLab deleted what was added, Azure DevOps put a changed object back |
+| P10 | The app kept in a private repository, read with a key | Pass on GitHub, Azure DevOps and GitLab | Azure DevOps needed the address handed to each step; the file does since |
+
+### From one tenant to another, objects of many kinds
+
+| # | What | Result | Notes |
+|---|---|---|---|
+| D1 | Plan one object of each kind for a tenant that has none of them | Pass | It names what is missing: a source, its entitlements, the cluster, connector files. Missing files now make one line instead of 23 |
+| D2 | A value per tenant for the cluster of a source | Pass | The value was used, but the plan didn't show it. It does since |
+| D3 | Passwords from a file on the deploy screen | Pass | Two names, a `.properties` file |
+| D4 | A deploy with more connector files than SailPoint allows in ten minutes | Failed, then fixed | It paused and started again by itself as meant, then stopped: it took the identity profile, not yet written, for one that had gone, and the details SailPoint gives each new source for somebody else's change |
+| D5 | Time to read a tenant with 409 sources | Fixed | 23 to 33 seconds for SailPoint's export, over 3 minutes with the details of every source. A plan and a deploy read them for their own sources only since |
 
 ## Still to run
 
