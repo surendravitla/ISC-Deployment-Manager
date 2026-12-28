@@ -32,6 +32,10 @@ function listKey(a: unknown[], b: unknown[]): string | null {
   return null;
 }
 
+/** SailPoint finds a person by name whatever its capitals: "Avery.Acme" and "avery.acme" are one person. */
+const samePerson = (a: any, b: any): boolean => a?.type === 'IDENTITY' && b?.type === 'IDENTITY' && typeof a.name === 'string' && typeof b.name === 'string' && a.name.toLowerCase() === b.name.toLowerCase();
+const byKey = (x: any, k: string): string => (k === 'name' && x?.type === 'IDENTITY' ? stable(String(x.name).toLowerCase()) : stable(x[k]));
+
 const label = (v: unknown): string => (typeof v === 'string' ? v : stable(v));
 
 const nothing = (v: unknown): boolean => v === null || v === undefined || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length);
@@ -42,8 +46,8 @@ function diff(a: unknown, b: unknown, path = ''): Change[] {
   if (Array.isArray(a) && Array.isArray(b) && stable(a) !== stable(b)) {
     const k = listKey(a, b);
     if (k) {
-      const left = new Map(a.map((x: any) => [stable(x[k]), x]));
-      const right = new Map(b.map((x: any) => [stable(x[k]), x]));
+      const left = new Map(a.map((x: any) => [byKey(x, k), x]));
+      const right = new Map(b.map((x: any) => [byKey(x, k), x]));
       const out: Change[] = [];
       for (const key of [...new Set([...left.keys(), ...right.keys()])].sort()) {
         const l = left.get(key);
@@ -59,6 +63,7 @@ function diff(a: unknown, b: unknown, path = ''): Change[] {
     const out: Change[] = [];
     for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
       const p = path ? `${path}.${k}` : k;
+      if (k === 'name' && samePerson(a, b)) continue;
       // A field one side leaves out and the other holds as empty is the same thing: nothing there.
       if (!(k in a)) { if (!nothing(b[k])) out.push({ path: p, left: null, right: b[k] }); }
       else if (!(k in b)) { if (!nothing(a[k])) out.push({ path: p, left: a[k], right: null }); }

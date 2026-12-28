@@ -328,7 +328,7 @@ export const DEFAULT_CHECKS: Checks = {
   test_identities: 'manual',
   auto_test_identities_per_group: 2,
   import_preview: true,
-  config_check_after_deploy: false,
+  config_check_after_deploy: true,
   verify_wait_seconds: 120,
   on_verify_failure: 'report',
   watch_after_hours: 0,

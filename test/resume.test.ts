@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { decide, getDeployment, startDeploy, startPlan } from '../src/engine';
+import { decide, getDeployment, startDeploy, startPlan, startRollback } from '../src/engine';
 import { startJob, waitForJob } from '../src/jobs';
-import { configureRateLimits, reserve } from '../src/ratelimit';
+import { configureRateLimits, noteRefused, reserve } from '../src/ratelimit';
 import { noteSurprise } from '../src/gate';
 import { clearGroupCache } from '../src/roles';
 import { Env, setup } from './helpers';
@@ -23,7 +23,7 @@ const QUICK = { confighub_deploys: { per: 1, minutes: 0.05 } };
 function policy(extra: object = {}): void {
   writeFileSync(o().policyPath, JSON.stringify({
     deploy_via: 'confighub', confighub_approval: 'ignore', rate_limits: QUICK,
-    checks: { verify_wait_seconds: 0, import_preview: false },
+    checks: { verify_wait_seconds: 0, import_preview: false, config_check_after_deploy: false },
     roles: { approvers: { groups: ['Deployment Approvers'] }, deployers: { groups: ['Deployment Operators'] }, authors: { users: ['test-author'] } },
     ...extra,
   }));
@@ -155,4 +155,33 @@ test('a step that keeps running into the limit is started again by itself 3 time
   assert.equal(names.filter((e) => e === 'resumed-automatically').length, 3, names.join(', '));
   assert.ok(names.includes('resume-skipped'));
   assert.ok(!run.has('plan.json'));
+});
+
+test('a rollback that may not delete more for now goes on by itself and deletes the rest', async () => {
+  policy({ deploy_via: 'auto' });
+  for (const n of ['Acme One', 'Acme Two', 'Acme Three']) env.sbx.add(item('ROLE', n, { description: 'x', owner: { type: 'IDENTITY', name: 'Acme User 1', id: 'SBX-U1' } }));
+  const keys = ['ROLE::Acme One', 'ROLE::Acme Two', 'ROLE::Acme Three'];
+  const job = await startPlan(o(), author, { ticket: 'CHG40', title: 'Roles', keys, canaries: [] });
+  const planned = await waitForJob(o().dataDir, job.id);
+  assert.equal(planned.status, 'succeeded', planned.error);
+  const id = job.deploymentId;
+  await decide(o(), id, approver, 'approve');
+  const dep = await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+  assert.equal(dep.status, 'succeeded', dep.error);
+  keys.forEach((k, i) => { env.prd.objects[k].self!.id = `2c9180867a7c4f3b017a7c4f3b01${1000 + i}`; });
+  // SailPoint refused such a call a moment ago, and takes them again in 2 seconds.
+  await noteRefused('acme', 'call:DELETE /roles/v1/{id}' as any, new Date(Date.now() + 2000), false);
+  const back = await waitForJob(o().dataDir, (await startRollback(o(), id, deployer, 'test', true)).id);
+  assert.equal(back.status, 'succeeded', back.error);
+  const d = await getDeployment(o(), id, deployer);
+  assert.equal(d.actions.leftToDelete.length, 3);
+  assert.equal(d.actions.goesOnDeleting, true);
+  assert.ok((d.rollback as any).deleteWaitsUntil);
+  assert.equal(env.prd.calls.filter((c) => c.startsWith('DELETE /roles/v1/')).length, 0, 'nothing is asked for before that');
+  for (let i = 0; i < 120 && (await getDeployment(o(), id, deployer)).actions.leftToDelete.length; i++) await new Promise((r) => setTimeout(r, 100));
+  const after = await getDeployment(o(), id, deployer);
+  assert.deepEqual(after.actions.leftToDelete, []);
+  assert.equal(after.actions.goesOnDeleting, false);
+  assert.equal((after.rollback as any).deleteWaitsUntil, undefined);
+  for (const k of keys) assert.ok(!(k in env.prd.objects), k);
 });

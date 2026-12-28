@@ -8,6 +8,7 @@ import { IconComponent } from '../../ui/icon.component';
 import { ListTypesComponent } from '../../ui/list-types.component';
 import { ListView } from '../../ui/list-view';
 import { ReportProblemComponent } from '../report-problem/report-problem.component';
+import { NamesComponent } from '../../ui/names.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -27,7 +28,7 @@ function secretsIn(text: string): Map<string, string> | null {
 
 @Component({
   selector: 'app-deployment-detail',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe, ReportProblemComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, NamesComponent, PagerComponent, PlainPipe, ReportProblemComponent],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
@@ -671,8 +672,14 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
   readonly expectedCount = computed(() => Object.keys(this.verify()?.expectedChanges ?? {}).length);
   readonly rollbackInfo = computed(() => this.data()?.rollback as {
-    restored: string[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string; fields?: string[] }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[];
+    restored: string[]; manualCleanup: string[]; reason: string; requestsWaiting?: string[]; restoreWaiting?: string[]; notPutBack?: { key: string; reason: string; fields?: string[] }[]; deleted?: string[]; deleteFailed?: { key: string; reason: string }[]; deleteWaitsUntil?: string;
   } | null);
+  /** What could not be deleted, by reason: hundreds can wait for the same allowance. */
+  readonly notDeleted = computed(() => {
+    const by = new Map<string, string[]>();
+    for (const f of this.rollbackInfo()?.deleteFailed ?? []) by.set(f.reason, [...(by.get(f.reason) ?? []), f.key]);
+    return [...by].map(([reason, keys]) => ({ reason: reason.replace(/^Not deleted yet: /, ''), keys, waits: reason.startsWith('Not deleted yet') }));
+  });
   readonly analysis = computed(() => this.data()?.plan.analysis ?? null);
   readonly reviewItems = computed(() => (this.analysis()?.findings ?? []).filter((f) => f.level === 'high'));
   readonly infoItems = computed(() => (this.analysis()?.findings ?? []).filter((f) => f.level === 'info'));

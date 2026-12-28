@@ -155,8 +155,8 @@
     @if (d.actions.paused; as pz) {
       <div class="callout bad" role="alert"><app-icon name="pause" [size]="20" /><div>
         <p><strong>Deploy paused part-way</strong> because {{ pauseWhy(pz.reason) }}.
-          {{ pz.written.length }} object{{ pz.written.length === 1 ? ' was' : 's were' }} written before it stopped.@if (pz.partly) { {{ pz.partly | plain }} was written in part; resuming finishes it. }@if (pz.importing) { An import of {{ pz.importing }} {{ plural('object', pz.importing) }} was under way, so some of them may already be in {{ d.target }}; resuming takes those as this deployment's own. }</p>
-        @if (pz.written.length) { <details><summary>Show what was written</summary><p>{{ pz.written | plain }}</p></details> }
+          {{ pz.written.length | number }} object{{ pz.written.length === 1 ? ' was' : 's were' }} written before it stopped.@if (pz.partly) { {{ pz.partly | plain }} was written in part; resuming finishes it. }@if (pz.importing) { An import of {{ pz.importing }} {{ plural('object', pz.importing) }} was under way, so some of them may already be in {{ d.target }}; resuming takes those as this deployment's own. }</p>
+        @if (pz.written.length) { <details><summary>Show what was written</summary><p><app-names [keys]="pz.written" /></p></details> }
         <p>@if (pz.resumes && pz.until) { It goes on by itself at {{ localDateTime(pz.until) }}, as long as the app is running; there is nothing to do. If it doesn't, resume it by } @else { @if (pz.until) { It can resume from {{ localDateTime(pz.until) }}. } Resume it by } {{ localDateTime(pz.resumeBy) }}, inside the change window if there is one; after that it has to be rolled back and planned again. Resuming first checks that nothing in {{ d.target }} changed since the plan, and carries on after the last object written.</p>
         <div class="actions">
           @if (d.actions.canDeploy) { <button class="btn" [class.btn-primary]="primary() === 'resume'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />Resume</button> } @else { <span>{{ d.actions.cannotDeployReason | plain }}</span> }
@@ -205,8 +205,8 @@
               <div class="panel-head"><h2 id="rolled">Rolled back</h2><span class="badge" [class.warn]="r.manualCleanup.length || r.notPutBack?.length || r.requestsWaiting?.length || r.restoreWaiting?.length" [class.ok]="!r.manualCleanup.length && !r.notPutBack?.length && !r.requestsWaiting?.length && !r.restoreWaiting?.length">{{ r.restoreWaiting?.length ? 'Not put back yet' : r.notPutBack?.length ? 'Not everything could be put back' : r.manualCleanup.length ? 'Some added objects are still there' : r.requestsWaiting?.length ? 'Requests still open in SailPoint' : 'Everything put back' }}</span></div>
               <p class="panel-note">Reason: {{ r.reason }}. @if (r.restored.length) { {{ r.restored.length }} {{ r.restored.length === 1 ? 'object was put back as it was' : 'objects were put back as they were' }} when this was planned{{ partly(r) ? ', except for what is named below' : '' }}. } @else if (!r.restoreWaiting?.length && !r.notPutBack?.length) { Nothing had to be put back{{ (d.plan.modifies | keyvalue).length ? '' : ': this deployment changed no object that was there' }}. }</p>
               <ul class="lines">
-                @if (r.deleted?.length) { <li><span class="mark ok"><app-icon name="trash" [size]="14" /></span><div><strong>No longer in {{ d.target }}</strong> (added by this deployment): {{ r.deleted! | plain }}</div></li> }
-                @for (f of r.deleteFailed ?? []; track f.key) { <li><span class="mark bad"><app-icon name="error" [size]="14" /></span><div><strong>Couldn't delete {{ objectName(f.key) }}</strong>: {{ f.reason | plain }}</div></li> }
+                @if (r.deleted?.length) { <li><span class="mark ok"><app-icon name="trash" [size]="14" /></span><div><strong>No longer in {{ d.target }}</strong> (added by this deployment): <app-names [keys]="r.deleted!" /></div></li> }
+                @for (g of notDeleted(); track g.reason) { <li><span class="mark" [class.bad]="!g.waits" [class.warn]="g.waits"><app-icon [name]="g.waits ? 'clock' : 'error'" [size]="14" /></span><div><strong>{{ g.waits ? 'Not deleted yet' : 'Couldn\'t delete' }}</strong>: <app-names [keys]="g.keys" /> <p>{{ g.reason | plain }}</p></div></li> }
                 @for (f of r.notPutBack ?? []; track f.key) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>{{ r.restored.includes(f.key) || f.fields ? 'Not fully put back' : 'Not put back' }}: {{ objectName(f.key) }}</strong>. {{ f.reason | plain }}</div></li> }
                 @if (r.requestsWaiting; as q) { @if (q.length) {
                   <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ q.length === 1 ? 'A connector rule of this deployment never was live' : q.length + ' connector rules of this deployment never were live' }}, so there was nothing to take out.</strong> SailPoint still holds the {{ q.length === 1 ? 'request for it. Reject it there (Approvals, Connector Rules), or it goes' : 'requests for them. Reject them there (Approvals, Connector Rules), or they go' }} live once approved.
@@ -218,7 +218,7 @@
                 @if (r.requestsWaiting?.length || r.restoreWaiting?.length) {
                   <li><span class="mark"><app-icon name="refresh" [size]="14" /></span><div>Done in SailPoint? <div class="actions"><button class="btn" type="button" (click)="checkRules()" [disabled]="running() || rulesBusy()">{{ rulesBusy() ? 'Checking...' : 'Check again' }}</button></div></div></li>
                 }
-                @if (r.manualCleanup.length) { <li><span class="mark warn"><app-icon name="trash" [size]="14" /></span><div><strong>Still in {{ d.target }}</strong> (added by this deployment): {{ r.manualCleanup | plain }}. {{ r.deleteFailed?.length ? 'Try the deletes again here, for example once whatever used them is gone, or delete them by hand.' : 'The rollback was not asked to delete them. Delete them here or by hand, or leave them.' }}</div></li> }
+                @if (r.manualCleanup.length) { <li><span class="mark warn"><app-icon name="trash" [size]="14" /></span><div><strong>Still in {{ d.target }}</strong> (added by this deployment): <app-names [keys]="r.manualCleanup" />. {{ r.deleteWaitsUntil && d.actions.goesOnDeleting ? 'The app goes on deleting by itself at ' + localDateTime(r.deleteWaitsUntil) + ', as long as it is running.' : r.deleteFailed?.length ? 'Try the deletes again here, for example once whatever used them is gone, or delete them by hand.' : 'The rollback was not asked to delete them. Delete them here or by hand, or leave them.' }}</div></li> }
               </ul>
               @if (leftToDelete().length) {
                 <div class="panel-body">
@@ -226,7 +226,7 @@
                     <div class="actions"><button class="btn btn-bad" type="button" (click)="cleanupOpen.set(true)" [disabled]="running() || !canRetryCleanup()">{{ rollbackInfo()?.deleteFailed?.length ? 'Try the deletes again' : 'Delete what it added' }}</button></div>
                     @if (!canRetryCleanup() && cannotRetryCleanupReason()) { <p class="quiet">{{ cannotRetryCleanupReason() | plain }}</p> }
                   } @else {
-                    <p>Deletes {{ leftToDelete() | plain }} in the target. Only objects this deployment added. This can't be undone.</p>
+                    <p>Deletes <app-names [keys]="leftToDelete()" /> in {{ d.target }}. Only objects this deployment added. This can't be undone.</p>
                     <div class="actions"><button class="btn btn-danger" type="button" (click)="retryCleanup()" [disabled]="running()">Delete now</button><button class="btn" type="button" (click)="cleanupOpen.set(false)">Cancel</button></div>
                   }
                 </div>

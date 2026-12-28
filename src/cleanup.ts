@@ -7,7 +7,7 @@
  */
 import {
   AccessProfilesApi, ConnectorRuleManagementApi, CustomFormsApi, GovernanceGroupsApi, IdentityProfilesApi,
-  LifecycleStatesApi, NotificationsApi, PasswordPoliciesApi, RolesApi, SODPoliciesApi, SourcesApi,
+  LifecycleStatesApi, NotificationsApi, PasswordPoliciesApi, RolesApi, SODPoliciesApi, SourcesApi, TaskManagementApi,
   TransformsApi, TriggersApi, WorkflowsApi,
 } from 'sailpoint-api-client';
 import { IscClient, IscError, sleep } from './client';
@@ -38,6 +38,8 @@ const OWN_READER = new Set(['PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SERVICE_
 export interface CleanupResult {
   deleted: string[];
   failed: { key: string; reason: string }[];
+  /** The tenant's allowance for some of these deletes is used up: when the first of them can go on. */
+  waitUntil?: string;
 }
 
 /** Seconds between tries when SailPoint is still busy with an identity profile or the source it used. */
@@ -50,6 +52,42 @@ let profileIds = new Map<string, string>();
 /** Launchers deleted along with their workflows during the current cleanup. */
 let launchersGone: string[] = [];
 
+/** The tenant's launchers, read once for one clean-up. */
+let launchers: any[] | null = null;
+
+/** Kinds SailPoint deletes 50 at a time. One by one it takes about 100 of them in ten minutes, so many go this way. */
+const IN_BULK: Record<string, (client: IscClient, ids: string[]) => Promise<string | undefined>> = {
+  ROLE: async (client, roleIds) => ((await client.call('Delete roles', () => client.api(RolesApi).deleteBulkRolesV1({ roleBulkDeleteRequest: { roleIds } }))) as { id?: string }).id,
+  ACCESS_PROFILE: async (client, accessProfileIds) => ((await client.call('Delete access profiles', () => client.api(AccessProfilesApi).deleteAccessProfilesInBulkV1({ accessProfileBulkDeleteRequest: { accessProfileIds, bestEffortOnly: true } }))) as { taskId?: string }).taskId,
+};
+const BULK_SIZE = 50;
+
+/**
+ * Deletes many roles or access profiles through SailPoint's bulk call and says which are gone afterwards, read from the
+ * tenant again rather than taken from the task's word. What is left, for whatever reason, is deleted one by one.
+ */
+async function deleteInBulk(client: IscClient, kind: string, items: SpItem[], say?: (s: string) => void): Promise<Set<string>> {
+  try {
+    const ids = items.map((it) => String(it.self!.id ?? it.object?.id ?? '')).filter(Boolean);
+    const tasks: string[] = [];
+    for (let i = 0; i < ids.length; i += BULK_SIZE) {
+      const task = await IN_BULK[kind](client, ids.slice(i, i + BULK_SIZE));
+      if (task) tasks.push(task);
+    }
+    say?.(`SailPoint deletes ${ids.length.toLocaleString('en-US')} ${kind === 'ROLE' ? 'roles' : 'access profiles'} in ${Math.ceil(ids.length / BULK_SIZE)} parts; waiting for it`);
+    const until = Date.now() + 15 * 60_000;
+    for (const id of tasks) {
+      while (Date.now() < until) {
+        const t = await client.call('Task status', () => client.api(TaskManagementApi).getTaskStatusV1({ id })) as { completed?: string | null; completionStatus?: string | null };
+        if (t.completed || t.completionStatus) break;
+        await sleep(Math.min(5, sourceRetrySeconds));
+      }
+    }
+  } catch { /* what isn't gone is tried one by one, which says why it can't be deleted */ }
+  const left = new Set((await exportConfig(client, [kind], 'iscdm rollback cleanup')).objects.map(keyOf));
+  return new Set(items.map(keyOf).filter((k) => !left.has(k)));
+}
+
 async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
   const type = it.self!.type!;
   const id = String(it.self!.id ?? it.object?.id ?? '');
@@ -61,7 +99,8 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
     case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).deleteAccessProfileV1({ id })); return;
     case 'WORKFLOW': {
       // This deployment added the workflow, so launchers that start it are newer than it: they go first.
-      for (const l of await listNamed<any>(client, 'List launchers', 'launchers').catch(() => [] as any[])) {
+      launchers ??= await listNamed<any>(client, 'List launchers', 'launchers').catch(() => [] as any[]);
+      for (const l of launchers) {
         if (String(l?.reference?.id ?? '') !== id) continue;
         try { await callNamed(client, `Delete launcher ${l.name}`, 'DELETE', 'launcher', { id: String(l.id) }); } catch (e) { if ((e as IscError).status !== 404) throw e; }
         launchersGone.push(`LAUNCHER::${l.name}`);
@@ -102,7 +141,7 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
   }
 }
 
-export async function deleteAdded(client: IscClient, keys: string[]): Promise<CleanupResult> {
+export async function deleteAdded(client: IscClient, keys: string[], say?: (s: string) => void): Promise<CleanupResult> {
   const out: CleanupResult = { deleted: [], failed: [] };
   if (!keys.length) return out;
   // A source's own settings (schedules, attribute sync, change detection, classification) go with their source, or by themselves
@@ -123,18 +162,36 @@ export async function deleteAdded(client: IscClient, keys: string[]): Promise<Cl
     const i = DELETE_ORDER.indexOf(k.split('::')[0]);
     return i < 0 ? DELETE_ORDER.length : i;
   };
-  let waitReason: string | null = null;
+  /** Kinds whose allowance is used up, and until when: the rest of a kind waits, other kinds go on. */
+  const waits = new Map<string, { reason: string; until: string }>();
+  // SailPoint deletes one object per call: with thousands of them, people want to see how far it is.
+  let tried = 0;
+  launchers = null;
+  const gone = new Set<string>();
+  const askedInBulk = new Set<string>();
+  const total = keys.length.toLocaleString('en-US');
+  if (keys.length) say?.(`Deleting ${total} added object${keys.length === 1 ? '' : 's'}`);
   for (const key of [...keys].sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
+    if (tried && tried % 100 === 0) say?.(`Deleting added objects: ${tried.toLocaleString('en-US')} of ${total} done`);
+    tried++;
     const it = byKey.get(key);
     if (!it) {
       out.deleted.push(key); // already gone
       continue;
     }
     // Once the tenant's allowance for this kind of deletion is used up, later ones of that kind wait too.
-    if (waitReason && key.startsWith('CONNECTOR_RULE::')) {
-      out.failed.push({ key, reason: waitReason });
+    const kind = key.split('::')[0];
+    const wait = waits.get(kind);
+    if (wait) {
+      out.failed.push({ key, reason: wait.reason });
       continue;
     }
+    if (IN_BULK[kind] && !askedInBulk.has(kind)) {
+      askedInBulk.add(kind);
+      const all = keys.filter((k) => k.startsWith(`${kind}::`)).map((k) => byKey.get(k)).filter((x): x is SpItem => !!x);
+      if (all.length > BULK_SIZE) for (const k of await deleteInBulk(client, kind, all, say)) gone.add(k);
+    }
+    if (gone.has(key)) { out.deleted.push(key); continue; }
     try {
       launchersGone = [];
       // Two refusals pass by themselves. SailPoint won't delete an identity profile while it is still processing
@@ -153,8 +210,12 @@ export async function deleteAdded(client: IscClient, keys: string[]): Promise<Cl
       }
       out.deleted.push(...launchersGone, key);
     } catch (e) {
-      if (isRateLimitWait(e)) waitReason = `Not deleted yet: ${e.message}`;
-      out.failed.push({ key, reason: (isRateLimitWait(e) ? `Not deleted yet: ${e.message}` : (e as Error).message).slice(0, 300) });
+      const reason = (isRateLimitWait(e) ? `Not deleted yet: ${e.message}` : (e as Error).message).slice(0, 300);
+      if (isRateLimitWait(e)) {
+        waits.set(kind, { reason, until: e.until.toISOString() });
+        out.waitUntil = [...waits.values()].map((w) => w.until).sort()[0];
+      }
+      out.failed.push({ key, reason });
     }
   }
   const sourceIds = new Map(live.objects.filter((o) => o.self?.type === 'SOURCE').map((o) => [String(o.self?.name), String(o.self?.id ?? o.object?.id ?? '')]));

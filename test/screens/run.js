@@ -481,6 +481,8 @@ async function main() {
         await pick('Strict').click();
         await admin.waitForTimeout(150);
         check('strict asks for a second person and a ticket, and changes no feature', await admin.inputValue('#p-min') === '1' && await pick('Strict').locator('input').isChecked() && await admin.locator('#s-features input:checked').count() === featuresBefore);
+        await pick('Someone other than the author').click(); // one thing that differs from how it is saved
+        await admin.waitForTimeout(150);
         await admin.click('.change-list summary');
         const text = await admin.locator('.change-list').innerText();
         check('unsaved changes are listed in words, with the old and new value', /A change ticket is needed|Full configuration check after deploy/.test(text) && /Off/.test(text) && /On/.test(text), text);

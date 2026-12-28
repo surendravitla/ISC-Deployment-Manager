@@ -257,6 +257,10 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.
     if (item.self?.type === 'TRANSFORM') delete o.internal;
+    // How many members and uses a governance group has is counted by SailPoint; the members themselves are compared.
+    if (item.self?.type === 'GOVERNANCE_GROUP') { delete o.memberCount; delete o.connectionCount; }
+    // SailPoint fills this in when a workflow doesn't say it.
+    if (item.self?.type === 'WORKFLOW' && (o.trigger as any)?.mode === 'advanced') { const { mode: _, ...trigger } = o.trigger as Record<string, unknown>; o.trigger = trigger; }
     // Where a form is used is for SailPoint to say.
     if (item.self?.type === 'FORM_DEFINITION') delete o.usedBy;
     // SailPoint names the correlation of a source and numbers its rules, in the order they stand in.

@@ -28,7 +28,7 @@ const deployer = { name: 'test-deployer', identityId: 'c' };
 const g = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=test-author', '-c', 'user.email=a@acme.example', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const features = { git_export: true, git_deploy: true, source_route: true, workflow_route: true, tenant_values: true, secret_replace: true };
 const policy = (extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({
-  verify_wait_seconds: 0, checks: { verify_wait_seconds: 0 },
+  verify_wait_seconds: 0, checks: { verify_wait_seconds: 0, config_check_after_deploy: false },
   roles: { approvers: { users: ['test-approver'] }, deployers: { users: ['test-deployer'] }, authors: { users: ['test-author'] } },
   extras: { features, git: { push: true, branch: 'export/one', pull_request: false }, tenant_values: [{ name: 'HR_HOST', path: '$..host', values: { Sandbox: 'hr-sb.acme.example', acme: 'hr.acme.example' } }] }, ...extra,
 }));

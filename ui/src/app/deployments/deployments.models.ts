@@ -503,6 +503,8 @@ export interface ActionState {
   cannotRollbackReason: string | null;
   /** After a rollback: objects this deployment added that are still in the target. */
   leftToDelete?: string[];
+  /** The rest is deleted by itself once SailPoint's allowance is there again. */
+  goesOnDeleting?: boolean;
   canRetryCleanup?: boolean;
   cannotRetryCleanupReason?: string | null;
   busy: boolean;

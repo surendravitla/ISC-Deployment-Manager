@@ -8,7 +8,9 @@ import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { main } from '../src/cli';
 import { withTargetsOwn } from '../src/extratypes';
 import { sayOnce, writtenBefore } from '../src/pipeline';
-import { sourcesWithDetails, withoutHistory } from '../src/spconfig';
+import { whatWasDeployed } from '../src/lifecycle';
+import { normalize, sourcesWithDetails, withoutHistory } from '../src/spconfig';
+import { compareForDeploy } from '../src/drift';
 import { Env, setup } from './helpers';
 
 let said: string[] = [];
@@ -242,4 +244,28 @@ test('who made a workflow is no reference, and a missing person is said once, wi
 test('details are read for the sources of a deployment only; what was imported counts as written before a pause', () => {
   assert.deepEqual([...sourcesWithDetails(['SOURCE::HR', 'SOURCE_SCHEDULE::Acme / East / ACCOUNT_AGGREGATION', 'SOURCE_NCD::AD', 'DELETE::SOURCE_SCHEDULE::Old / GROUP_AGGREGATION', 'ROLE::Staff'])].filter((n) => ['hr', 'acme / east', 'ad', 'old', 'staff'].includes(n)).sort(), ['acme / east', 'ad', 'hr', 'old']);
   assert.deepEqual(writtenBefore({ importDone: { imported: ['TRANSFORM::A'] }, written: [{ key: 'ROLE::B', action: 'created', id: '1' }, { key: 'ROLE::C', action: 'unchanged', id: '2' }] } as any), ['imported TRANSFORM::A', 'created ROLE::B']);
+});
+
+test('the message after a deploy counts the objects, not the ways they went', () => {
+  const objects = [{ key: 'ROLE::B', action: 'created', id: '1' }, { key: 'ROLE::C', action: 'updated', id: '2' }, { key: 'ROLE::D', action: 'unchanged', id: '3' }];
+  assert.equal(whatWasDeployed({ adds: ['TRANSFORM::A', 'ROLE::B'] }, { imported: ['TRANSFORM::A'], objects, heldBack: [{ key: 'WORKFLOW::E', reason: 'off' }] } as any), '3 objects deployed: 2 new, 1 changed. 1 held back.');
+  assert.equal(whatWasDeployed({ adds: Array.from({ length: 1000 }, (_, i) => `TRANSFORM::${i}`) }, { imported: Array.from({ length: 1000 }, (_, i) => `TRANSFORM::${i}`) } as any), '1,000 objects deployed: 1,000 new, 0 changed.');
+});
+
+test('a person written with other capitals, counts of SailPoint and a mode it fills in are no change', () => {
+  const doc = (objects: any[]) => ({ version: 1, objects }) as any;
+  const it = (type: string, object: any) => ({ version: 1, self: { type, name: object.name }, object });
+  const file = doc([
+    it('ROLE', { name: 'Acme Staff', owner: { type: 'IDENTITY', name: 'avery.acme' }, additionalOwners: [{ type: 'IDENTITY', name: 'blake.boss' }, { type: 'IDENTITY', name: 'casey.cook' }] }),
+    it('GOVERNANCE_GROUP', { name: 'Acme Reviewers', owner: { type: 'IDENTITY', name: 'avery.acme' } }),
+    it('WORKFLOW', { name: 'Acme Joiner', trigger: { type: 'EVENT', attributes: { id: 'x' } } }),
+  ]);
+  const there = doc([
+    it('ROLE', { name: 'Acme Staff', owner: { type: 'IDENTITY', name: 'Avery.Acme' }, additionalOwners: [{ type: 'IDENTITY', name: 'Casey.Cook' }, { type: 'IDENTITY', name: 'Blake.Boss' }] }),
+    it('GOVERNANCE_GROUP', { name: 'Acme Reviewers', owner: { type: 'IDENTITY', name: 'Avery.Acme' }, memberCount: 0, connectionCount: 4 }),
+    it('WORKFLOW', { name: 'Acme Joiner', trigger: { type: 'EVENT', attributes: { id: 'x' }, mode: 'advanced' } }),
+  ]);
+  assert.deepEqual(compareForDeploy(normalize(file), normalize(there)).changed, {});
+  there.objects[0].object.owner.name = 'Blake.Boss';
+  assert.deepEqual(Object.keys(compareForDeploy(normalize(file), normalize(there)).changed), ['ROLE::Acme Staff'], 'another person is still a change');
 });

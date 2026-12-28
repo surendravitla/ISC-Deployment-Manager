@@ -253,6 +253,26 @@ Each change is one transform with a value of its own for each tenant. "Test" and
 | D4 | A deploy with more connector files than SailPoint allows in ten minutes | Failed, then fixed | It paused and started again by itself as meant, then stopped: it took the identity profile, not yet written, for one that had gone, and the details SailPoint gives each new source for somebody else's change |
 | D5 | Time to read a tenant with 409 sources | Fixed | 23 to 33 seconds for SailPoint's export, over 3 minutes with the details of every source. A plan and a deploy read them for their own sources only since |
 
+### Capacity: objects from Git to one tenant
+
+Transforms, roles, governance groups and workflows, all new, on a server with 2 processors and 8 GB of memory. The tenant held
+409 sources and about 1,400 other objects.
+
+| Objects | Plan | Deploy | Kept on disk |
+|---|---|---|---|
+| 100 | 46 s | 1 min 40 s | under 2 MB |
+| 500 | 46 s | 2 min | 2.1 MB |
+| 1,000 | 54 s | 2 min 25 s | 3.0 MB |
+| 3,000 | 55 s | 4 min 30 s | 6.3 MB |
+| 5,000 (4,600 there, 400 new) | 2 min | not deployed | |
+
+The app used 90 to 145 MB of memory. What these runs found, all fixed since:
+
+- Comparing 5,000 objects named 1,288 as changed that were not: an owner written with other capitals, the member counts of
+  governance groups, and a trigger mode SailPoint fills in.
+- A rollback of 3,000 objects took 7 minutes and left 500 roles: SailPoint refused after about 100 role deletes in ten minutes.
+  Roles and access profiles are now deleted 50 at a time, and a rollback that has to wait goes on by itself.
+
 ## Still to run
 
 | What | Why not yet |

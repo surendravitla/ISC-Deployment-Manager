@@ -722,7 +722,7 @@ chose it (admin default, admin locked, or the author).
 | `access_impact` | `true`, `false` | Count who gains or loses each role and access profile |
 | `test_identities` | `manual`, `auto` | Auto also picks `auto_test_identities_per_group` (2) people from each affected group: would gain or lose a role, hold a changed role or access profile, in a changed identity profile or lifecycle state, have an account on a changed source |
 | `import_preview` | `true`, `false` | SailPoint's SP-Config import preview while planning |
-| `config_check_after_deploy` | `false`, `true` | Reads the target again: deployed objects must match the plan (otherwise verification fails); other changes are reported |
+| `config_check_after_deploy` | `true`, `false` | Reads the target again: deployed objects must match the plan (otherwise verification fails); other changes are reported |
 | `verify_wait_seconds` | `120` | Time for identity processing before the after-checks |
 | `on_verify_failure` | `report`, `rollback`, `rollback_delete` | What happens automatically when verification fails |
 | `watch_after_hours` | `0` (off) | Re-check sources and test identities this many hours after a verified deploy, and alert if anything changed |

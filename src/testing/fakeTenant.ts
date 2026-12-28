@@ -120,6 +120,8 @@ export class FakeTenant {
    * permission, a redirect). times: how many calls to answer this way (default: all).
    */
   answers = new Map<string, { status: number; body?: unknown; headers?: Record<string, string>; times?: number }>();
+  /** Objects a bulk delete leaves where they are, as SailPoint does for one it can't delete. */
+  keptInBulk = new Set<string>();
   /** Objects the sign-in can't see: left out of exports, as for a sign-in with a lower user level ("TYPE::name"). */
   hiddenFromExport = new Set<string>();
   /** Identities that are inactive (left the company), by id. */
@@ -562,6 +564,18 @@ export class FakeTenant {
       res.writeHead(204);
       return void res.end();
     }
+    if (m === 'POST' && (path === '/roles/v1/bulk-delete' || path === '/access-profiles/v1/bulk-delete')) {
+      const b = json();
+      const ids: string[] = b.roleIds ?? b.accessProfileIds ?? [];
+      if (ids.length > 50) return this.send(res, 400, { messages: [{ text: 'at most 50' }] });
+      for (const key of Object.keys(this.objects)) {
+        if (!ids.includes(String(this.objects[key].self!.id)) || this.keptInBulk.has(key)) continue;
+        delete this.objects[key];
+        this.deleted.push(key);
+      }
+      return this.send(res, 202, path.startsWith('/roles') ? { id: 'task-bulk' } : { taskId: 'task-bulk', pending: ids, inUse: [] });
+    }
+    if (m === 'GET' && path === '/task-status/v1/task-bulk') return this.send(res, 200, { id: 'task-bulk', completed: new Date().toISOString(), completionStatus: 'SUCCESS' });
     if (m === 'DELETE') {
       for (const [re, type] of DELETES) {
         const hit = path.match(re);

@@ -135,7 +135,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   };
   const slowed = (w: SlowDown) => {
     job.slow = { until: new Date(Date.now() + w.seconds * 1000).toISOString(), tenant: w.tenant, what: w.what };
-    note(`${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} seconds, then carrying on from the same object`);
+    note(`${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} second${Math.ceil(w.seconds) === 1 ? '' : 's'}, then carrying on from the same object`);
     persist(dataDir, job);
   };
   const beat = setInterval(() => {

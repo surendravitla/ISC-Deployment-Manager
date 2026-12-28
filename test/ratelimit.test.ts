@@ -190,6 +190,21 @@ test('rollback clean-up stops deleting connector rules once that allowance is us
   assert.equal(env.prd.calls.filter((c) => c.startsWith('DELETE /connector-rules/v1/')).length, 1, 'stops after the first refusal');
 });
 
+test('many roles are deleted 50 at a time, and what SailPoint leaves is deleted one by one', async () => {
+  configureRateLimits({ dir: env.dir });
+  const keys = Array.from({ length: 120 }, (_, i) => `ROLE::Acme ${i}`);
+  for (const k of keys) env.prd.add(item('ROLE', k.slice(6), {}));
+  env.prd.keptInBulk.add('ROLE::Acme 7');
+  const said: string[] = [];
+  const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), keys, (x) => said.push(x));
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual([...r.deleted].sort(), [...keys].sort());
+  assert.ok(!keys.some((k) => k in env.prd.objects));
+  assert.equal(env.prd.calls.filter((c) => c === 'POST /roles/v1/bulk-delete').length, 3);
+  assert.equal(env.prd.calls.filter((c) => c.startsWith('DELETE /roles/v1/')).length, 1);
+  assert.ok(said.includes('Deleting 120 added objects') && said.some((x) => /deletes 120 roles in 3 parts/.test(x)), said.join(' | '));
+});
+
 test('an ISC error through the SDK keeps its status and body in the message', async () => {
   const { ConfigurationHubApi } = await import('sailpoint-api-client');
   const c = IscClient.fromEnv('ISC_DST');

@@ -629,6 +629,8 @@ export interface ActionState {
   cannotRollbackReason: string | null;
   /** After a rollback: objects this deployment added that are still there, and whether a deployer may try again. */
   leftToDelete: string[];
+  /** The rest is deleted by itself once SailPoint's allowance is there again. */
+  goesOnDeleting: boolean;
   canRetryCleanup: boolean;
   cannotRetryCleanupReason: string | null;
   busy: boolean;
@@ -923,7 +925,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   }
   return {
     canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, cannotRollbackReason: rollbackReason, busy, addedObjects, paused, overlaps,
-    leftToDelete, canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
+    leftToDelete, goesOnDeleting: resumeTimers.has(`${run.id}:cleanup`), canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
     secretsNotSet: pipelineOf(run) || run.has('deploy.json') && !pausedJournal(run) ? [] : ((q) => secretsNotSet(q.coverage, q.target, q.stage ?? ''))(run.load<Plan>('plan.json')), heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
     canChange: changeReason === null, cannotChangeReason: changeReason,
     withdrawn: run.has('withdrawn.json') ? run.load<Withdrawal>('withdrawn.json') : null,
@@ -1585,7 +1587,7 @@ function resumeLater(o: EngineOptions, run: Run, actor: string, step: 'plan' | '
   const old = resumeTimers.get(key);
   if (old) clearTimeout(old);
   // A step that keeps running into the limit (it needs more than one allowance holds) is left for a person after a few tries.
-  const reached = step === 'deploy' ? run.load<{ written?: unknown[] } | null>('deploy-journal.json', null)?.written?.length ?? 0 : 0;
+  const reached = step === 'deploy' ? run.load<{ written?: unknown[] } | null>('deploy-journal.json', null)?.written?.length ?? 0 : step === 'cleanup' ? rollbackOf(run)?.deleted.length ?? 0 : 0;
   if (reached > (resumeAt.get(key) ?? 0)) { resumeAt.set(key, reached); resumeTries.delete(key); }
   const tries = (resumeTries.get(key) ?? 0) + 1;
   if (tries > MAX_AUTOMATIC_STARTS) {
@@ -1642,7 +1644,7 @@ export async function startRollback(o: EngineOptions, id: string, viewer: Viewer
     const planned = run.load<Plan>('plan.json');
     markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
     return { restored: r.restored.length, deleted: r.deleted, deleteFailed: r.deleteFailed, manualCleanup: r.manualCleanup };
-  }, (job) => resumeLater(o, run, who.name, 'rollback', job, () => startRollback(o, id, viewer, reason, deleteAdded)), dst.tenantName);
+  }, (job) => { resumeLater(o, run, who.name, 'rollback', job, () => startRollback(o, id, viewer, reason, deleteAdded)); deleteTheRestLater(o, run, who.name, job, viewer); }, dst.tenantName);
 }
 
 /** After a rollback, tries again to delete the objects this deployment added that are still in the target. */
@@ -1672,10 +1674,16 @@ export async function startRetryCleanup(o: EngineOptions, id: string, viewer: Vi
   const dst = runTarget(o, run.load<Plan>('plan.json'));
   return startJob(dataDirOf(o), 'cleanup', run.id, who.name, async (step) => {
     step(`Deleting what is left in ${dst.tenantName}`);
-    const r = await retryCleanupRun(run, dst, who.name);
+    const r = await retryCleanupRun(run, dst, who.name, step);
     run.save('report.html', render(run));
     return { deleted: r.deleted, deleteFailed: r.deleteFailed, manualCleanup: r.manualCleanup };
-  }, (job) => resumeLater(o, run, who.name, 'cleanup', job, () => startRetryCleanup(o, id, viewer)), dst.tenantName);
+  }, (job) => { resumeLater(o, run, who.name, 'cleanup', job, () => startRetryCleanup(o, id, viewer)); deleteTheRestLater(o, run, who.name, job, viewer); }, dst.tenantName);
+}
+
+/** A rollback that deleted what the tenant's allowance let it goes on with the rest by itself, as a deploy does. */
+function deleteTheRestLater(o: EngineOptions, run: Run, actor: string, job: JobRecord, viewer: Viewer | null): void {
+  const until = job.status === 'succeeded' ? rollbackOf(run)?.deleteWaitsUntil : undefined;
+  if (until) resumeLater(o, run, actor, 'cleanup', { ...job, status: 'waiting', wait: { message: '', until } }, () => startRetryCleanup(o, run.id, viewer));
 }
 
 // ------------------------------------------------------------------------ watch and evidence

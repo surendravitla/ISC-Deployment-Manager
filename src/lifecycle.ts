@@ -96,7 +96,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
   }
   run.save('report.html', render(run));
   await announce(run, policy, target, 'deployed', actor, deploy.method === 'auto'
-    ? `Deployed: ${deploy.imported?.length ?? 0} imported, ${(deploy.objects ?? []).filter((c) => c.action !== 'unchanged').length} written through SailPoint's APIs.`
+    ? whatWasDeployed(p, deploy)
     : deploy.method === 'spconfig'
       ? `Deployed with SP-Config import (job ${deploy.deploy.jobId}).`
       : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`);
@@ -124,6 +124,18 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
   if (o.verify === false) return { deploy };
   const verify = await verifyRun(run, target, policy, actor, o.waitSeconds);
   return { deploy, verify };
+}
+
+/** "12 objects deployed: 10 new, 2 changed." for the message people get. */
+export function whatWasDeployed(p: Pick<Plan, 'adds'>, d: pipeline.DeployRecord): string {
+  const keys = [...new Set([...(d.imported ?? []), ...(d.objects ?? []).filter((c) => c.action !== 'unchanged').map((c) => c.key)])];
+  const adds = new Set(p.adds);
+  const deleted = keys.filter((k) => k.startsWith('DELETE::')).length;
+  const added = keys.filter((k) => adds.has(k) && !k.startsWith('DELETE::')).length;
+  const changed = keys.length - deleted - added;
+  const held = d.heldBack?.length ?? 0;
+  const n = (x: number) => x.toLocaleString('en-US');
+  return `${n(keys.length)} object${keys.length === 1 ? '' : 's'} deployed: ${n(added)} new, ${n(changed)} changed${deleted ? `, ${n(deleted)} deleted` : ''}.${held ? ` ${n(held)} held back.` : ''}`;
 }
 
 /** A reminder that a deploy is still paused part-way (sent after 15 minutes, 1 hour and 4 hours). */

@@ -26,7 +26,7 @@ afterEach(async () => { await env.stop(); });
 
 /** A value for every field a person can set, each different from how it starts. */
 const FULL: Settings = {
-  checks: { source_checks: 'all', source_check_depth: 'deep', sod: 'tenant', access_impact: false, test_identities: 'auto', auto_test_identities_per_group: 4, import_preview: false, config_check_after_deploy: true, verify_wait_seconds: 33, on_verify_failure: 'rollback', watch_after_hours: 5 },
+  checks: { source_checks: 'all', source_check_depth: 'deep', sod: 'tenant', access_impact: false, test_identities: 'auto', auto_test_identities_per_group: 4, import_preview: false, config_check_after_deploy: false, verify_wait_seconds: 33, on_verify_failure: 'rollback', watch_after_hours: 5 },
   locked_checks: ['sod', 'import_preview'],
   deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },

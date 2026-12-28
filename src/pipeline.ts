@@ -1589,6 +1589,13 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
   const pick = (d: ExportDoc, inSet: boolean): ExportDoc => ({ ...d, objects: d.objects.filter((o) => touched.has(keyOf(o)) === inSet) });
   const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(pick(bundle, true).objects, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }, bundle.objects), normalize(pick(after, true), after.objects));
+  // A workflow keeps the target's own secret where the sandbox has its own: another reference is what was meant.
+  const secret = (v: unknown) => typeof v === 'string' && v.startsWith('$.secrets.');
+  for (const [k, ch] of Object.entries(mine.changed)) {
+    if (!k.startsWith('WORKFLOW::')) continue;
+    const own = ch.filter((c) => !(secret(c.left) && secret(c.right)));
+    if (own.length) mine.changed[k] = own; else delete mine.changed[k];
+  }
   // A workflow the deploy left off on purpose is on in the plan only.
   for (const e of run.events().filter((x) => x.event === 'workflow-left-off') as any[]) {
     const left = mine.changed[e.key]?.filter((c) => c.path !== 'enabled');
@@ -1717,6 +1724,8 @@ export interface RollbackRecord {
   /** Objects the deployment added that were deleted again (only when asked). */
   deleted: string[];
   deleteFailed: CleanupResult['failed'];
+  /** Some deletes wait for the tenant's allowance: from when they can go on. */
+  deleteWaitsUntil?: string;
   manualCleanup: string[];
   /** What could not be put back as it was, and why (a replaced connector file). */
   notPutBack?: { key: string; reason: string; fields?: string[] }[];
@@ -1875,7 +1884,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   for (const r of rulesNow) if (r.state === 'refused') neverWritten.add(r.key);
   const addedHere = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !neverWritten.has(k));
   const held = new Set(waitingRules.map((r) => r.key));
-  const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere.filter((k) => !held.has(k))) : { deleted: [], failed: [] };
+  const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere.filter((k) => !held.has(k)), o.say) : { deleted: [], failed: [] };
   cleanup.deleted.unshift(...launchersDeleted);
   cleanup.failed.unshift(...launchersFailed);
   // Custom connectors this deployment created (a version uploaded to an existing one can't be taken back).
@@ -1906,6 +1915,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     deploy: result,
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,
+    ...(cleanup.waitUntil ? { deleteWaitsUntil: cleanup.waitUntil } : {}),
     manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k) && !held.has(k)), ...connectorsLeft, ...filesLeft],
     ...(notPutBack.length ? { notPutBack } : {}),
     ...(held.size || neverChanged.size ? { requestsWaiting: [...held, ...rulesBefore.filter((r) => r.state === 'waiting' && neverChanged.has(r.key)).map((r) => r.key)].sort() } : {}),
@@ -1921,7 +1931,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
  * after someone confirmed it. A delete can fail for a reason that has passed (an object still in use by another one
  * that has since been deleted, a rate limit), so this is safe to run more than once.
  */
-export async function retryCleanup(run: Run, target: IscClient, actor: string): Promise<RollbackRecord> {
+export async function retryCleanup(run: Run, target: IscClient, actor: string, say?: (s: string) => void): Promise<RollbackRecord> {
   const rec = rollbackOf(run);
   if (!rec) throw new IscError('This deployment hasn\'t been rolled back.');
   const p = run.load<Plan>('plan.json');
@@ -1939,7 +1949,7 @@ export async function retryCleanup(run: Run, target: IscClient, actor: string): 
   first.deleted.push(...off.deleted);
   first.failed.push(...off.failed);
   const objects = left.filter((k) => !/^(CUSTOM_CONNECTOR|LAUNCHER|CONNECTOR_FILE)::/.test(k));
-  const cleanup: CleanupResult = objects.length ? await deleteAdded(target, objects) : { deleted: [], failed: [] };
+  const cleanup: CleanupResult = objects.length ? await deleteAdded(target, objects, say) : { deleted: [], failed: [] };
   cleanup.deleted.unshift(...first.deleted);
   cleanup.failed.unshift(...first.failed);
   for (const k of left.filter((x) => x.startsWith('CUSTOM_CONNECTOR::'))) {
@@ -1956,6 +1966,7 @@ export async function retryCleanup(run: Run, target: IscClient, actor: string): 
     ...rec,
     deleted: [...rec.deleted, ...cleanup.deleted],
     deleteFailed: cleanup.failed,
+    deleteWaitsUntil: cleanup.waitUntil,
     manualCleanup: rec.manualCleanup.filter((k) => !cleanup.deleted.includes(k)),
   };
   run.save('rollback.json', next);

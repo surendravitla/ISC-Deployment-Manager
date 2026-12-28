@@ -70,7 +70,7 @@ test('ServiceNow: deploy waits for an approved change, and updates are posted as
   const notes = svc.at('/api/now/table/change_request/abc123').map((r) => r.body.work_notes);
   assert.ok(notes.some((n) => /Planned/.test(n)));
   assert.ok(notes.some((n) => /Approved by test-approver/.test(n)));
-  assert.ok(notes.some((n) => /Deployed(: \d+ imported| with SP-Config import| through Configuration Hub)/.test(n)));
+  assert.ok(notes.some((n) => /(\d objects? deployed: \d+ new|Deployed with SP-Config import|Deployed through Configuration Hub)/.test(n)));
   assert.match(String(svc.at('/api/now/table/change_request')[0].headers.authorization), /^Basic /);
 });
 
@@ -85,7 +85,7 @@ test('Jira: status gate and comments', async () => {
   svc.jiraStatus = 'Ready to deploy';
   assert.equal(await cli('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 0);
   const comments = svc.at('/rest/api/2/issue/CHG1/comment').map((r) => r.body.body);
-  assert.ok(comments.some((c) => /Deployed/.test(c)));
+  assert.ok(comments.some((c) => /deployed: /.test(c)));
   assert.ok(readAudit().some((e) => e.event === 'ticket-updated' && e.notice === 'deployed'));
 });
 
