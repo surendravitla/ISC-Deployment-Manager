@@ -10,9 +10,9 @@ import { ListView } from '../ui/list-view';
 import { OutsideHistoryComponent } from './outside-history/outside-history.component';
 import { ReportProblemComponent } from './report-problem/report-problem.component';
 import { PagerComponent } from '../ui/pager.component';
-import { Digest, DriftStage, DeploymentSummary, ObjectHit, ScanResult } from './deployments.models';
+import { Digest, DriftStage, DeploymentSummary, JobRecord, ObjectHit, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
-import { plural, saveBase64, splitKey, when } from './deployments.utils';
+import { plural, saveBase64, splitKey, statusText, when } from './deployments.utils';
 
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
@@ -45,6 +45,7 @@ export class DeploymentsComponent implements OnInit {
   readonly driftBusy = signal<string | null>(null);
   readonly driftError = signal<string | null>(null);
   readonly splitKey = splitKey;
+  readonly statusText = statusText;
   readonly when = when;
 
   changedList(d: DriftStage): [string, string[]][] {
@@ -60,11 +61,11 @@ export class DeploymentsComponent implements OnInit {
     return types.map((t) => splitKey(`${t}::`).type.toLowerCase()).join(', ');
   }
 
-  async checkDrift(stage: string): Promise<void> {
+  async checkDrift(stage: string, before?: JobRecord): Promise<void> {
     this.driftError.set(null);
     this.driftBusy.set(stage);
     try {
-      const job = await this.api.checkDrift(stage);
+      const job = before ?? this.api.keep(`drift.${stage}`, await this.api.checkDrift(stage));
       const done = await this.api.waitForJob(job.id, () => undefined);
       if (done.status === 'failed') throw new Error(done.error || 'The check failed.');
       this.drift.set(await this.api.drift());
@@ -240,6 +241,8 @@ export class DeploymentsComponent implements OnInit {
       this.rows.set(rows);
       // The list shows without these.
       this.drift.set(await this.api.drift().catch(() => []));
+      // A check still running, started here or by somebody else: its result comes in without loading the page again.
+      for (const d of this.drift()) if (d.running && !this.driftBusy()) { const job = await this.api.kept(`drift.${d.stage}`); if (job?.status === 'running') void this.checkDrift(d.stage, job); }
       this.digest.set(await this.api.digest().catch(() => null));
       this.scan.set(await this.api.scan().catch(() => null));
     } catch (e) {

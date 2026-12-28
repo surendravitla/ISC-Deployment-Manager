@@ -111,7 +111,9 @@ function cells(text: string): string[][] {
   const t = text.replace(/^\ufeff/, '');
   // Excel writes semicolons where the comma is the decimal sign.
   const first = t.split(/\r?\n/, 1)[0];
-  const sep = (first.match(/;/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? ';' : ',';
+  // Copied out of a sheet, or saved as Unicode text, it has tabs.
+  const count = (c: string) => first.split(c).length;
+  const sep = [';', '\t', ','].sort((a, b) => count(b) - count(a) || (a === ',' ? -1 : 1))[0];
   const out: string[][] = [[]];
   let v = '';
   let quoted = false;

@@ -123,10 +123,10 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
       continue;
     }
     if (!key.startsWith('SOURCE::')) continue;
-    // A field the deployment's copy doesn't mention (a file in Git may hold a few), or a schema it doesn't have, is not written.
+    // A field the deployment's copy doesn't mention (a file in Git may hold a few), or a schema or provisioning policy it doesn't have, is not written.
     const mine = sandbox[key] as Record<string, any> ?? {};
     const unsaid = (path: string): boolean => {
-      if (/^schemas\[[^\]]+\]$/.test(path)) return true;
+      if (/^(schemas|provisioningPolicies)\[[^\]]+\]$/.test(path)) return true;
       if (path.endsWith(']')) return false;
       const m = /^schemas\[([^\]]+)\](?:\.attributes\[([^\]]+)\])?\.([^.[\]]+)$/.exec(path);
       if (!m) return /^[^.[]+$/.test(path) && !(path in mine);

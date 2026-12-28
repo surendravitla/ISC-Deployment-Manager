@@ -22,6 +22,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
   const newPlan = async (ticket, names, more) => {
     await page('deployments'); await page('deployment-new');
     await compare();
+    const again = admin.locator('button:has-text("Start over")'); if (await again.count()) await again.click();
     for (const n of names) {
       await admin.getByLabel('Search by name or type').fill(n);
       const box = admin.locator('label.pick', { has: admin.locator(`:text-is("${n}")`) }).locator('input').first();

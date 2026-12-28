@@ -5,7 +5,7 @@
  * and deployed first and the rest in a later wave.
  */
 
-export type BlockerKind = 'people' | 'entitlements' | 'files' | 'features' | 'objects' | 'names' | 'other';
+export type BlockerKind = 'people' | 'entitlements' | 'files' | 'features' | 'objects' | 'names' | 'waits' | 'other';
 
 export interface BlockerGroup {
   kind: BlockerKind;
@@ -19,7 +19,7 @@ export interface BlockerGroup {
 }
 
 export interface BlockerSummary {
-  /** Objects with no blocker of their own. Planning them alone can still find one that needs a blocked object. */
+  /** Objects with no blocker of their own that need none of the blocked ones. */
   ready: string[];
   blocked: string[];
   groups: BlockerGroup[];
@@ -48,7 +48,8 @@ function keyOfBlocker(text: string, keys: string[]): string | null {
   return hit;
 }
 
-export function blockerSummary(keys: string[], blockers: string[]): BlockerSummary {
+/** `needs`: what each object of the deployment refers to, so that one waiting for a blocked object waits with it. */
+export function blockerSummary(keys: string[], blockers: string[], needs: Map<string, string[]> = new Map()): BlockerSummary {
   const groups = new Map<BlockerKind, BlockerGroup>();
   const blocked = new Set<string>();
   for (const b of blockers) {
@@ -62,6 +63,14 @@ export function blockerSummary(keys: string[], blockers: string[]): BlockerSumma
     }
     groups.set(k.kind, g);
   }
+  const low = new Set([...blocked].map((k) => k.toLowerCase()));
+  const waits: string[] = [];
+  for (let more = blocked.size > 0; more;) {
+    const next = keys.filter((k) => !blocked.has(k) && (needs.get(k) ?? []).some((n) => low.has(n.toLowerCase())));
+    for (const k of next) { blocked.add(k); low.add(k.toLowerCase()); waits.push(k); }
+    more = next.length > 0;
+  }
+  if (waits.length) groups.set('waits', { kind: 'waits', label: 'Objects that need one of these', next: 'They go in the same wave as what they need.', count: waits.length, objects: waits });
   return {
     ready: keys.filter((k) => !blocked.has(k)),
     blocked: keys.filter((k) => blocked.has(k)),

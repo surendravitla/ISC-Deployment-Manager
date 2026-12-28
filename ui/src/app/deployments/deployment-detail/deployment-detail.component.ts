@@ -10,9 +10,9 @@ import { ListView } from '../../ui/list-view';
 import { ReportProblemComponent } from '../report-problem/report-problem.component';
 import { NamesComponent } from '../../ui/names.component';
 import { PagerComponent } from '../../ui/pager.component';
-import { Checks, DeployProgress, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
+import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, typeLabel, typeWords, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 /** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
@@ -39,6 +39,7 @@ function secretsIn(text: string): Map<string, string> | null {
   styleUrl: './deployment-detail.component.scss',
 })
 export class DeploymentDetailComponent implements OnInit, OnDestroy {
+  readonly statusText = statusText;
   private id = '';
   private readonly api = inject(DeploymentsApiService);
   private readonly route = inject(ActivatedRoute);
@@ -782,19 +783,21 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.withdrawReason.set('');
     this.nextCanaries.set('');
     this.nextOpen.set(false);
+    this.laterChanges.set([]);
     this.evidenceNote.set(null);
     this.templateOpen.set(false);
     this.templateName.set('');
     this.templateNote.set(null);
   }
 
-  private async follow(jobId: string): Promise<void> {
+  private async follow(jobId: string): Promise<JobRecord | null> {
     const view = this.view;
     this.working.set(true);
     try {
       const done = await this.api.waitForJob(jobId, (j) => { if (view === this.view) this.jobStep.set(j.step); });
       // A wait for SailPoint's rate limit is not an error: the page shows it from the deployment itself after reloading.
       if (view === this.view && done.status === 'failed') this.actionError.set(done.error || 'That step failed.');
+      return done;
     } finally {
       // Only if the page still shows the deployment this step belongs to.
       if (view === this.view) {
@@ -819,6 +822,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     }
   }
 
+  async checkAgain(): Promise<void> {
+    this.actionError.set(null);
+    try { await this.follow((await this.api.verify(this.id)).id); } catch (e) { this.actionError.set(e instanceof Error ? e.message : 'The checks could not start.'); }
+  }
+
   async deployHeldBack(): Promise<void> {
     this.actionError.set(null);
     try {
@@ -829,6 +837,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Objects of this deployment that somebody changed after it: a rollback undoes that too, so it asks first. */
+  readonly laterChanges = signal<{ key: string; fields: string[]; gone?: boolean }[]>([]);
+  cancelRollback(): void { this.rollbackOpen.set(false); this.laterChanges.set([]); }
+
   async rollback(): Promise<void> {
     this.actionError.set(null);
     if (!this.rollbackReason().trim()) {
@@ -836,9 +848,12 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       return;
     }
     try {
-      const job = await this.api.rollback(this.id, this.rollbackReason().trim(), this.deleteAdded());
+      const job = await this.api.rollback(this.id, this.rollbackReason().trim(), this.deleteAdded(), !!this.laterChanges().length);
       this.rollbackOpen.set(false);
-      await this.follow(job.id);
+      this.laterChanges.set([]);
+      const done = await this.follow(job.id);
+      const later = (done?.result?.laterChanges ?? []) as { key: string; fields: string[]; gone?: boolean }[];
+      if (later.length && !this.data()?.rolledBackAt) { this.laterChanges.set(later); this.rollbackOpen.set(true); }
     } catch (e) {
       this.actionError.set(e instanceof Error ? e.message : 'Rollback could not start.');
     }

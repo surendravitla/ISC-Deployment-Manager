@@ -1,7 +1,7 @@
-import { Component, ElementRef, OnInit, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IconComponent } from '../../ui/icon.component';
-import { Settings, TenantValue, ValueRow } from '../deployments.models';
+import { JobRecord, Settings, TenantValue, ValueRow } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { saveBase64, splitKey } from '../deployments.utils';
 
@@ -25,7 +25,7 @@ const same = (r: ValueRow) => {
   templateUrl: './value-table.component.html',
   styleUrl: './value-table.component.scss',
 })
-export class ValueTableComponent implements OnInit {
+export class ValueTableComponent implements OnInit, OnDestroy {
   private readonly api = inject(DeploymentsApiService);
   readonly settings = input.required<Settings>();
   readonly stages = input.required<string[]>();
@@ -60,8 +60,14 @@ export class ValueTableComponent implements OnInit {
   readonly missingCount = computed(() => this.rows().filter((r) => this.missing(r)).length);
   readonly secrets = computed(() => this.rows().filter((r) => r.secret).length);
 
+  private left = false;
+  ngOnDestroy(): void { this.left = true; }
   ngOnInit(): void {
-    void this.load();
+    void this.load().then(async () => {
+      // Values looked for before the page was left: still running, or found meanwhile.
+      const job = await this.api.kept('values');
+      if (job && !this.busy()) await this.find(job);
+    });
   }
 
   /** Reads the rows from the settings on the page again. After saving, rows still without a value stay on the page. */
@@ -150,10 +156,12 @@ export class ValueTableComponent implements OnInit {
     this.write();
   }
 
-  async find(): Promise<void> {
+  async find(before?: JobRecord): Promise<void> {
     await this.run('Starting', async () => {
-      const job = await this.api.findValues();
+      const job = before ?? this.api.keep('values', await this.api.findValues());
       const done = await this.api.waitForJob(job.id, (j) => this.busy.set(j.step || 'Reading'));
+      if (this.left) return;
+      this.api.forget('values');
       if (done.status === 'failed') throw new Error(done.error || 'The tenants could not be read.');
       const found = (done.result?.rows ?? []) as ValueRow[];
       // What was typed on this page since it was opened stays.
@@ -243,6 +251,7 @@ export class ValueTableComponent implements OnInit {
       const ask = new Set<string>();
       this.waiting = [];
       for (const f of list) {
+        if (!f.size) { problems.push(`${f.name} is empty.`); continue; }
         const what = /\.xls[xm]?$/i.test(f.name) ? { xlsx: await base64(f) } : /\.properties$/i.test(f.name) ? { properties: await f.text(), tenant: f.name } : { csv: await f.text() };
         const r = await this.api.valueTable({ tenant_values: x.tenant_values, secret_env: x.secret_env, tenant_names: x.tenant_names, rows: this.rows(), ...what });
         if (r.ask?.length) { r.ask.forEach((w) => ask.add(w)); this.waiting.push(f); continue; }

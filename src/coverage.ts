@@ -54,9 +54,10 @@ export function configureExtras(p: Policy): void {
   for (const t of [...OBJECT_ROUTE_ORDER, ...types, ...PSEUDO_TYPES]) OBJECT_ROUTE_TYPES.add(t);
 }
 
-async function readWithSources(client: IscClient, types: string[], sources: Map<string, string>): Promise<SpItem[]> {
+async function readWithSources(client: IscClient, types: string[], found: Map<string, string> | null, wanted?: Set<string>): Promise<SpItem[]> {
+  const sources = found ?? new Map<string, string>();
   const detail = types.some((t) => ['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION'].includes(t));
-  if (detail && !sources.size) for (const s of await listNamed<any>(client, 'List sources', 'sources')) sources.set(String(s.name), String(s.id));
+  if (detail && !found) for (const s of await listNamed<any>(client, 'List sources', 'sources')) if (!wanted || wanted.has(String(s.name).toLowerCase())) sources.set(String(s.name), String(s.id));
   return readExtras(client, types, sources);
 }
 

@@ -14,6 +14,8 @@
     @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p></div></div> }
     @if (templateNote()) { <div class="callout info" role="status"><app-icon name="info" [size]="20" /><div><p>{{ templateNote() }}</p></div></div> }
 
+    @if (restored()) { <div class="callout info" role="status"><app-icon name="info" [size]="20" /><div><p>What you chose and typed here before is still filled in.</p><div class="actions"><button class="btn" type="button" (click)="startOver()">Start over</button></div></div></div> }
+
     <div class="cols">
       <div>
         <section class="panel" aria-labelledby="step1">

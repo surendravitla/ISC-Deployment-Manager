@@ -12,6 +12,10 @@ import { IscClient, retryAfterSeconds } from '../src/client';
 import { deleteAdded } from '../src/cleanup';
 import { RateLimitWait, configureRateLimits, reserve } from '../src/ratelimit';
 import { item } from '../src/testing/fakeTenant';
+import { exportConfig, useExtraTypes } from '../src/spconfig';
+import { configureExtras } from '../src/coverage';
+import { EXTRA_TYPES } from '../src/extratypes';
+import { DEFAULT_POLICY } from '../src/policy';
 import { Env, cli, planCHG1, setup } from './helpers';
 
 let env: Env;
@@ -227,4 +231,33 @@ test('the allowances are settings: saved, read back by the deploy path, and chec
   assert.deepEqual(loadPolicy(path).rate_limits.confighub_uploads, { per: 10, minutes: 20 });
   s.limits.rate_limits.confighub_uploads = { per: 0, minutes: 20 };
   assert.ok(validateSettings(s, ['target']).problems.some((p) => /Configuration Hub uploads per tenant: calls/.test(p)));
+});
+
+test('a read SailPoint fails inside is tried again; a write never is', async () => {
+  const c = new IscClient({ name: 'prd', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'x' } as never);
+  env.prd.answers.set('GET /sources/v1/a/schedules', { status: 500, body: { detailCode: '500.0 Internal fault' }, times: 6 });
+  env.prd.answers.set('GET /sources/v1/b/schedules', { status: 500, body: { detailCode: '500.0 Internal fault' } });
+  env.prd.answers.set('POST /sources/v1/a/schedules', { status: 500, body: {} });
+  assert.deepEqual((await c.request('Read', 'GET', '/sources/v1/a/schedules')).data, [], 'past the failures it gets the answer');
+  await assert.rejects(c.request('Read', 'GET', '/sources/v1/b/schedules'), /HTTP 500/);
+  assert.ok(count('GET /sources/v1/b/schedules') > 4 && count('GET /sources/v1/b/schedules') < 20, 'tried again with a pause, and not for ever');
+  await assert.rejects(c.request('Write', 'POST', '/sources/v1/a/schedules', { data: {} }), /HTTP 500/);
+  assert.equal(count('POST /sources/v1/a/schedules'), 1);
+});
+
+test('details are read for the sources asked about only, and for none when they are all new to the tenant', async () => {
+  const p = JSON.parse(JSON.stringify(DEFAULT_POLICY));
+  p.extras.features[EXTRA_TYPES.SOURCE_SCHEDULE.feature] = true;
+  configureExtras(p);
+  try {
+    const c = new IscClient({ name: 'prd', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'x' });
+    const reads = () => env.prd.calls.filter((x) => /^GET \/sources\/v1\/[^/]+\/schedules/.test(x)).length;
+    for (const types of [['SOURCE', 'SOURCE_SCHEDULE'], ['TRANSFORM', 'SOURCE_SCHEDULE']]) {
+      const before = reads();
+      await exportConfig(c, types, 'x', undefined, undefined, ['SOURCE::Brand New']);
+      assert.equal(reads(), before, `${types[0]}: nothing of other sources`);
+      await exportConfig(c, types, 'x', undefined, undefined, ['SOURCE::HR']);
+      assert.equal(reads(), before + 1, `${types[0]}: the one asked about`);
+    }
+  } finally { useExtraTypes(null); }
 });

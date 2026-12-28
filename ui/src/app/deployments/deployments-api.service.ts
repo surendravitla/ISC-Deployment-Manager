@@ -195,8 +195,12 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/safety-check', { source });
   }
 
-  gitPreview(keys: string[], side: 'source' | 'target' = 'source'): Promise<GitPreview> {
-    return this.post<GitPreview>('deployments/git/preview', { keys, side });
+  gitPreview(keys: string[], side = 'source'): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/git/preview', { keys, side });
+  }
+
+  preparedExport(id: string): Promise<GitPreview> {
+    return this.get<GitPreview>(`deployments/git/${encodeURIComponent(id)}`);
   }
 
   gitZip(id: string): Promise<{ name: string; base64: string; files: number }> {
@@ -229,8 +233,11 @@ export class DeploymentsApiService {
     return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/withdraw`, { reason });
   }
 
-  rollback(id: string, reason: string, deleteAdded = false): Promise<JobRecord> {
-    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/rollback`, { reason, deleteAdded });
+  /** The checks after a deploy, once more. */
+  verify(id: string): Promise<JobRecord> { return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/verify`, {}); }
+
+  rollback(id: string, reason: string, deleteAdded = false, undoLater = false): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/rollback`, { reason, deleteAdded, undoLater });
   }
 
   /** Asks SailPoint again whether this deployment's connector rules are approved. */
@@ -249,6 +256,23 @@ export class DeploymentsApiService {
   }
 
   /** Polls a background job until it finishes, reporting each step. */
+  // Work on the server goes on when its page is left. The page it belongs to finds it again here, also after a reload.
+  /** Remembers the running step of a page, and returns it. */
+  keep(page: string, job: JobRecord): JobRecord {
+    try { sessionStorage.setItem(`iscdm.job.${page}`, job.id); } catch { /* the page works without */ }
+    return job;
+  }
+  forget(page: string): void { try { sessionStorage.removeItem(`iscdm.job.${page}`); } catch { /* nothing kept */ } }
+  /** The step a page started before it was left, if the server still knows it. */
+  async kept(page: string): Promise<JobRecord | null> {
+    let id: string | null = null;
+    try { id = sessionStorage.getItem(`iscdm.job.${page}`); } catch { /* nothing kept */ }
+    if (!id) return null;
+    const job = await this.job(id).catch(() => null);
+    if (!job) this.forget(page);
+    return job;
+  }
+
   async waitForJob(id: string, onStep: (job: JobRecord) => void, everyMs = 1500): Promise<JobRecord> {
     for (;;) {
       const j = await this.job(id);

@@ -8,8 +8,9 @@ import { IconComponent } from '../../ui/icon.component';
 import { ListTypesComponent } from '../../ui/list-types.component';
 import { ListView } from '../../ui/list-view';
 import { PagerComponent } from '../../ui/pager.component';
-import { Checks, DependencyResult, Estimate, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
+import { Checks, DependencyResult, Estimate, JobRecord, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
+import { DraftService } from './draft.service';
 import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, typeCounts, typeWords, when } from '../deployments.utils';
 
 type Filter = 'changes' | 'new' | 'changed' | 'all' | 'chosen';
@@ -25,6 +26,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   private readonly api = inject(DeploymentsApiService);
   private readonly router = inject(Router);
   private readonly frame = inject(FrameService);
+  private readonly draft = inject(DraftService);
 
   readonly caps = this.frame.caps;
   readonly scan = signal<ScanResult | null>(null);
@@ -315,7 +317,9 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
           : (replan.without ?? []).length ? `Planning again without ${(replan.without ?? []).map((k) => splitKey(k).name).join(', ')}.`
             : `The next wave: ${replan.keys.length} objects that waited. Plan them once what they waited for is there.`);
       }
+      else if (this.draft.kept) await this.restore();
       this.refreshEstimate();
+      void this.followKept();
       void this.seeOther();
       this.watching = setInterval(() => { if (!document.hidden) void this.seeOther(); }, 20_000);
     } catch (e) {
@@ -326,7 +330,60 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   }
 
   private watching?: ReturnType<typeof setInterval>;
-  ngOnDestroy(): void { clearInterval(this.watching); }
+  /** The page was left; what it started goes on, and it takes nobody away from another page when it ends. */
+  private left = false;
+  private planned = false;
+  ngOnDestroy(): void {
+    this.left = true;
+    clearInterval(this.watching);
+    const typed = this.selected().size || this.deletes().size || this.ticket().trim() || this.title().trim();
+    // Fixing an existing deployment starts from its own page again.
+    this.draft.kept = this.planned || !typed || this.replacing() ? null : {
+      from: this.from(), gitRef: this.gitRef(), replaceSecrets: this.replaceSecrets(), selected: [...this.selected()], deletes: [...this.deletes()], attachments: this.attachments(),
+      ticket: this.ticket(), title: this.title(), canaries: this.canaries(), checks: this.changed(), stage: this.stage(), includeDeps: this.includeDeps(),
+    };
+  }
+
+  /** What was chosen and typed before the page was left. An object the comparison no longer has is dropped. */
+  private async restore(): Promise<void> {
+    const d = this.draft.kept!;
+    if (d.from !== this.from()) await this.chooseFrom(d.from);
+    this.gitRef.set(d.gitRef || this.gitRef());
+    const known = new Set((this.scan()?.objects ?? []).map((o) => o.key));
+    const there = new Set((this.scan()?.targetOnly ?? []).map((o) => o.key));
+    this.selected.set(new Set(d.selected.filter((k) => known.has(k))));
+    this.deletes.set(new Set(d.deletes.filter((k) => there.has(k))));
+    this.attachments.set(d.attachments);
+    this.replaceSecrets.set(d.replaceSecrets);
+    this.ticket.set(d.ticket);
+    this.title.set(d.title);
+    this.canaries.set(d.canaries);
+    this.applyChecks(d.checks);
+    if (this.caps()?.stages?.some((s) => s.name === d.stage)) this.stage.set(d.stage);
+    this.includeDeps.set(d.includeDeps);
+    this.restored.set(true);
+  }
+  readonly restored = signal(false);
+  /** An empty page again, with the defaults of Settings. */
+  startOver(): void {
+    this.restored.set(false);
+    this.draft.clear();
+    this.selected.set(new Set()); this.deletes.set(new Set()); this.attachments.set([]); this.ticket.set(''); this.title.set(''); this.replaceSecrets.set(false); this.includeDeps.set(false);
+    this.canaries.set((this.caps()?.defaultCanaries ?? []).join('\n'));
+    this.changed.set({});
+    const defaults = this.caps()?.checks?.defaults;
+    if (defaults) this.checks.set({ ...defaults });
+    this.refreshEstimate();
+  }
+
+  /** A comparison or a plan this page started before it was left. */
+  private async followKept(): Promise<void> {
+    const scan = await this.api.kept('scan');
+    if (scan?.status === 'running') void this.compare(scan); else if (scan) this.api.forget('scan');
+    const plan = await this.api.kept('plan');
+    if (plan?.status === 'running') await this.followPlan(plan).catch((e) => this.formError.set(e instanceof Error ? e.message : 'Planning failed.'));
+    else if (plan) this.api.forget('plan');
+  }
   /** Another deployment being written to the same tenant: looked at again while the page is open. */
   private async seeOther(): Promise<void> {
     const rows = await this.api.list().catch(() => null);
@@ -335,11 +392,11 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     this.other.set(busy ? busy.ticket || busy.id : null);
   }
 
-  async compare(): Promise<void> {
+  async compare(before?: JobRecord): Promise<void> {
     this.scanning.set(true);
     this.error.set(null);
     try {
-      const job = await this.api.startScan(this.from() === 'git' ? this.gitRef().trim() : undefined);
+      const job = before ?? this.api.keep('scan', await this.api.startScan(this.from() === 'git' ? this.gitRef().trim() : undefined));
       const done = await this.api.waitForJob(job.id, (j) => this.scanStep.set(j.step));
       if (done.status === 'failed') throw new Error(done.error || 'The comparison failed.');
       this.scan.set(await this.api.scan(this.from() === 'git'));
@@ -348,6 +405,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'The comparison failed.');
     } finally {
+      this.api.forget('scan');
       this.scanning.set(false);
     }
   }
@@ -377,7 +435,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     this.planning.set(true);
     this.planWaiting.set(null);
     try {
-      const job = await this.api.create({
+      const job = this.api.keep('plan', await this.api.create({
         ticket: this.ticket().trim(), title: this.title().trim(), keys: [...this.selected()], canaries, replace: this.replacing() ?? undefined,
         checks: this.changed(), stage: this.stage() || undefined, includeDependencies: this.includeDeps(),
         attachments: this.attachments().filter((a) => a.kind === 'custom-connector' || this.selectedSources().includes(a.source ?? '')),
@@ -385,7 +443,19 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
         // The commit that was compared, not the branch, which may have moved since.
         gitRef: this.from() === 'git' ? this.scan()?.git?.commit ?? this.gitRef().trim() : '',
         replaceSecrets: this.replaceSecrets() && !!this.features()['secret_replace'],
-      });
+      }));
+      await this.followPlan(job);
+    } catch (e) {
+      this.formError.set(e instanceof Error ? e.message : 'Planning failed.');
+    } finally {
+      this.planning.set(false);
+    }
+  }
+
+  /** To the end of making the plan, and then to its page. */
+  private async followPlan(job: JobRecord): Promise<void> {
+    this.planning.set(true);
+    try {
       const done = await this.api.waitForJob(job.id, (j) => this.planStep.set(j.step));
       if (done.status === 'failed') throw new Error(done.error || 'Planning failed.');
       if (done.status === 'waiting') {
@@ -397,10 +467,11 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
             : `Choose "Make the plan" again${at ? ` after ${at}` : ' later'}.`));
         return;
       }
-      await this.router.navigate(['/deployment'], { queryParams: { id: job.deploymentId ?? done.runId } });
-    } catch (e) {
-      this.formError.set(e instanceof Error ? e.message : 'Planning failed.');
+      this.draft.clear();
+      this.planned = true;
+      if (!this.left) await this.router.navigate(['/deployment'], { queryParams: { id: job.deploymentId ?? done.runId } });
     } finally {
+      this.api.forget('plan');
       this.planning.set(false);
     }
   }

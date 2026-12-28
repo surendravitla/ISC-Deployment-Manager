@@ -137,7 +137,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
 const A = 'admin'; const U = 'author'; const P = 'approver'; const D = 'deployer'; const V = 'viewer';
 const ALL = [A, U, P, D, V];
 const ALLOWED: Record<string, string[]> = {
-  'GET /deployments': ALL, 'POST /deployments/find': ALL, 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
+  'GET /deployments': ALL, 'POST /deployments/find': ALL, 'GET /deployments/git/:x': [U], 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
   'GET /deployments/capabilities': ALL, 'GET /deployments/scan': ALL, 'GET /deployments/scan/git': ALL, 'POST /deployments/scan': [U], 'POST /deployments/estimate': ALL, 'POST /deployments/overlaps': ALL,
   'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'GET /deployments/drift/history': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
   'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'GET /deployments/platform': ALL,
@@ -147,7 +147,7 @@ const ALLOWED: Record<string, string[]> = {
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
-  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
+  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };
 

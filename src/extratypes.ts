@@ -164,7 +164,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
   if (want.has('PASSWORD_POLICY')) for (const p of await safe(() => listNamed<any>(client, 'List password policies', 'password_policies'), [])) out.push(item('PASSWORD_POLICY', String(p.name), p, p.id));
   if (want.has('SERVICE_DESK_INTEGRATION')) for (const s of await safe(() => listNamed<any>(client, 'List service desk integrations', 'service_desks'), [])) out.push(item('SERVICE_DESK_INTEGRATION', String(s.name), s, s.id));
   if (want.has('TRIGGER_SUBSCRIPTION')) for (const s of await safe(() => listNamed<any>(client, 'List event trigger subscriptions', 'trigger_subscriptions'), [])) out.push(item('TRIGGER_SUBSCRIPTION', String(s.name), s, s.id));
-  // Several sources at a time: every call still waits its turn under the tenant's allowance.
+  // A few sources at a time: with eight, SailPoint answered some reads of schedules with an internal error.
   const todo = [...sources];
   const found: SpItem[][] = todo.map(() => []);
   let next = 0;
@@ -187,7 +187,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
       if (v && Object.keys(v).length && !empty) out.push(item(type, name, { ...stripSourceRef(v), name, source: { type: 'SOURCE', name } }, `${id}-${type}`));
     }
   };
-  await Promise.all(Array.from({ length: Math.min(8, todo.length) }, reader));
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, reader));
   for (const f of found) out.push(...f);
   return out;
 }

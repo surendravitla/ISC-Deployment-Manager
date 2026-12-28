@@ -259,7 +259,7 @@ test('digest: what waits for approvers and deployers, once a day', async () => {
   const dg = (await runDueDigest(o(), morning))!;
   assert.equal(dg.waitingApproval, 1);
   assert.equal(dg.readyToDeploy, 1);
-  assert.match(dg.lines.join('\n'), /Needs approval: CHG10 "Waiting" → acme, Independent approval 0\/1/);
+  assert.match(dg.lines.join('\n'), /Needs approval: CHG10 "Waiting" to acme, Independent approval 0\/1/);
   assert.match(dg.lines.join('\n'), /Ready to deploy: CHG11/);
   assert.equal(await runDueDigest(o(), new Date('2026-12-15T15:00:00Z')), null, 'already sent today');
   assert.ok(await runDueDigest(o(), new Date('2026-12-16T08:00:00Z')));

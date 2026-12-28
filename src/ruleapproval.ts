@@ -24,12 +24,12 @@ export const rulesNotLive = (run: Run): RuleState[] => run.load<RuleState[] | nu
 /** What one rule is waiting for, in a sentence. */
 export function ruleStateText(r: RuleState, tenant: string): string {
   const name = r.key.split('::').slice(1).join('::');
-  if (r.state === 'waiting') return `${name} waits for approval in ${tenant}. An admin there other than the one whose access the app uses approves it under Approvals, Connector Rules. Until then it isn't live.`;
+  if (r.state === 'waiting') return `Connector rule ${name} waits for approval in ${tenant}. An admin there other than the one whose access the app uses approves it under Approvals, Connector Rules. Until then it isn't live.`;
   if (r.state === 'refused') {
     const why = { APPROVAL_EXPIRED: 'was not approved in time', APPROVAL_CANCELLED: 'was cancelled', REVIEW_REJECTED: "was refused by SailPoint's own review" }[r.status ?? ''] ?? `was refused${r.by ? ` by ${r.by}` : ''}`;
-    return `${name} ${why} in ${tenant}, so it isn't live.${r.comment ? ` Comment: ${r.comment}` : ''} Correct it and deploy it again.`;
+    return `Connector rule ${name} ${why} in ${tenant}, so it isn't live.${r.comment ? ` Comment: ${r.comment}` : ''} Correct it and deploy it again.`;
   }
-  return `${name} was accepted by ${tenant} but isn't there. Look under Approvals, Connector Rules in ${tenant}.`;
+  return `Connector rule ${name} was accepted by ${tenant} but isn't there. Look under Approvals, Connector Rules in ${tenant}.`;
 }
 
 async function draftOf(client: IscClient, id: string): Promise<any | null> {

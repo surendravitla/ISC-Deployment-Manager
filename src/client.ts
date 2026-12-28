@@ -217,7 +217,7 @@ export class IscClient {
     return this.callResponse(what, () => inst.request({
       method, url: `${this.tenant.baseUrl}${path}`, params: o.params, data: o.data, maxBodyLength: Infinity,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(o.headers ?? {}) },
-    }), o.retries ?? 5);
+    }), o.retries ?? 5, { read: method.toUpperCase() === 'GET' });
   }
 
   api<T>(Ctor: ApiCtor<T>): T {
@@ -234,14 +234,16 @@ export class IscClient {
    * Runs one SDK call; turns HTTP errors into readable IscErrors. When SailPoint answers 429 it waits the whole
    * Retry-After if that is at most maxWaitSeconds (default 60), and otherwise stops with RateLimited saying when
    * the call may be made again, rather than trying early and being refused again. Without a Retry-After it tries
-   * again after 1, 2, 4... seconds, `retries` times, then stops with RateLimited (time unknown).
+   * again after 1, 2, 4... seconds, `retries` times, then stops with RateLimited (time unknown). A read that fails
+   * inside SailPoint (500, 502, 503, 504), after the quick tries of the SDK, is tried again up to three times in the
+   * same way; a write never is.
    */
   async call<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number } = {}): Promise<T> {
     return (await this.callResponse(what, fn, retries, o)).data;
   }
 
   /** As call(), but returns the whole response (for headers such as X-Total-Count). */
-  async callResponse<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number } = {}): Promise<AxiosResponse<T>> {
+  async callResponse<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number; read?: boolean } = {}): Promise<AxiosResponse<T>> {
     const maxWait = o.maxWaitSeconds ?? 60;
     const base = Number(process.env.ISCDM_RETRY_BASE_SECONDS ?? '1');
     for (let attempt = 0; ; attempt++) {
@@ -266,6 +268,12 @@ export class IscClient {
           if (attempt >= retries) throw new RateLimited(what);
           noteWait({ seconds: base * 2 ** attempt, tenant: this.tenantName, what });
           await sleep(base * 2 ** attempt);
+          continue;
+        }
+        // SailPoint sometimes fails a read under load and answers the same one a moment later. Only reads: a write may have been done.
+        const read = o.read ?? String((err.config as { method?: string } | undefined)?.method).toLowerCase() === 'get';
+        if (read && status !== undefined && [500, 502, 503, 504].includes(status) && attempt < Math.min(retries, 3)) {
+          await sleep(base * 2 ** attempt * (0.75 + Math.random() / 2));
           continue;
         }
         if (err.isAxiosError || status) {

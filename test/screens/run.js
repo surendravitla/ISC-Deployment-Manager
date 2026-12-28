@@ -308,7 +308,7 @@ async function main() {
     await second.waitForSelector('.callout:has-text("Approved")');
     await second.waitForSelector('text=planned again after you opened the page');
     check('approved together, except the plan that had changed', await second.locator('.callout:has-text("Approved")').innerText().then((t) => t.includes('CHG-1050') && !t.includes('CHG-1051')) && await second.locator('.item').count() === 2);
-    check('what was refused is no longer ticked, and the comment is gone', await second.locator('.item input:checked').count() === 0 && await second.getByLabel('Comment').inputValue() === '');
+    check('what was refused is no longer ticked, and the comment is gone', await second.locator('.item input:checked').count() === 0 && await second.getByLabel('Comment').inputValue() === '', `${await admin.locator('.objects .pick input:checked').count()} chosen`);
     for (const t of ['CHG-1051', 'CHG-1052']) await second.getByRole('checkbox', { name: `Select ${t}` }).check();
     await second.click('.box button:has-text("Reject")');
     check('rejecting several asks why', (await second.locator('.box [role=alert]').innerText()).includes('Say why'));
@@ -391,6 +391,9 @@ async function main() {
     await look(admin, 'Deployments', 'list');
     check('list has the four counts', await admin.locator('.tile-count').count() === 4);
     check('it says who asked for each deployment', (await admin.locator('th', { hasText: 'Requested by' }).count()) === 1);
+    await admin.click('.types button:has-text("Rolled back")');
+    check('a chosen status says what it means', /the tenant was put back/.test(await admin.locator('.means').innerText()));
+    await admin.click('.types button:has-text("All statuses")');
     await admin.fill('.seek input', 'finance analyst');
     await admin.waitForSelector('.holds');
     check('an object name finds the deployments that hold it, with what was done and when', /Role Finance Analyst \(new\): deployed .*, rolled back/.test((await admin.locator('.holds').allInnerTexts()).join(' | ')), (await admin.locator('.holds').allInnerTexts()).join(' | '));
@@ -407,7 +410,25 @@ async function main() {
     await settle(admin);
     check('export has one blue button', (await blue(admin)).join('|') === 'Prepare the files');
     await admin.click('button:has-text("Prepare the files")');
+    await admin.waitForTimeout(300);
+    await admin.click('.links a:has-text("Approvals")'); await settle(admin);
+    await admin.click('.links a:has-text("Export to Git")');
     await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
+    check('files prepared go on when the page is left, and are there on the way back', true);
+    await admin.reload(); await settle(admin);
+    await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
+    check('also after the page is loaded again', true);
+    // What was chosen and typed on New deployment is still there after a look at another page.
+    await admin.click('.links a:has-text("New deployment")'); await settle(admin);
+    await admin.fill('#n-ticket, input[placeholder^="CHG"]', 'CHG-DRAFT');
+    await admin.locator('.objects .pick input').first().check();
+    await admin.click('.links a:has-text("Approvals")'); await settle(admin);
+    await admin.click('.links a:has-text("New deployment")'); await settle(admin);
+    check('what was chosen and typed on New deployment stays while another page is looked at', await admin.locator('.objects .pick input:checked').count() === 1 && await admin.locator('#n-ticket, input[placeholder^="CHG"]').first().inputValue() === 'CHG-DRAFT');
+    await admin.click('button:has-text("Start over")');
+    await admin.waitForTimeout(300);
+    check('Start over empties it', await admin.locator('.objects .pick input:checked').count() === 0 && await admin.locator('input[placeholder^="CHG"]').first().inputValue() === '');
+    await admin.goto(`${w.url}/#/deployment-export`); await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
     check('without a Git folder the zip is the one blue button', (await blue(admin)).join('|') === 'Download as a zip', (await blue(admin)).join('|'));
     const [z] = await Promise.all([admin.waitForEvent('download'), admin.click('button:has-text("Download as a zip")')]);
     check('exported files download whole', readFileSync(await z.path()).subarray(0, 2).toString() === 'PK');
@@ -417,7 +438,9 @@ async function main() {
     check('git switched on', await setSettings({ 'extras.features.git_deploy': true, 'extras.features.secret_replace': true, 'extras.git.push': true, 'extras.git.branch': 'export/screens' }) === '');
     await admin.reload();
     await settle(admin);
-    await admin.click('button:has-text("Prepare the files")');
+    await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
+    await admin.click('button:has-text("Prepare again")');
+    await admin.waitForSelector('button:has-text("and push")', { timeout: 60_000 });
     await admin.waitForSelector('h2:has-text("Ready to save")', { timeout: 60_000 });
     check('pushing waits until the repository is confirmed', await admin.locator('button:has-text("and push")').isDisabled());
     await look(admin, 'Export to Git, push', 'export-push');

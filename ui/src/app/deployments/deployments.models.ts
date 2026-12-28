@@ -3,6 +3,8 @@
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
 export interface DeploymentSummary {
+  /** Connector rules that aren't live yet, and who has to do what in SailPoint. */
+  rulesWaiting?: string[];
   id: string;
   ticket: string;
   title: string;
@@ -271,7 +273,7 @@ export interface CredentialRequest {
 export interface SafetyView { results: Record<string, Record<string, SafetyResult>>; features: FeatureInfo[] }
 
 export interface GitPreview {
-  id: string; folder: string; remote: string; defaultBranch: string; branch: string; isRepo: boolean; push: boolean;
+  id: string; tenant?: string; folder: string; remote: string; defaultBranch: string; branch: string; isRepo: boolean; push: boolean;
   files: { path: string; key: string; since: 'new' | 'changed' | 'same' | null; replaced: { name: string; value: string; path: string }[] }[];
   findings: { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string }[];
 }
@@ -478,7 +480,7 @@ export interface ScanResult {
 
 export interface JobRecord {
   id: string;
-  kind: 'credential-find' | 'credential' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check';
+  kind: 'credential-find' | 'credential' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check' | 'export' | 'find-values' | 'verify';
   runId: string | null;
   actor: string;
   /** waiting: stopped by a SailPoint rate limit before changing anything; `wait` says until when. */
@@ -500,6 +502,7 @@ export interface ActionState {
   canDeploy: boolean;
   cannotDeployReason: string | null;
   canRollback: boolean;
+  canVerify?: boolean;
   cannotRollbackReason: string | null;
   /** After a rollback: objects this deployment added that are still in the target. */
   leftToDelete?: string[];

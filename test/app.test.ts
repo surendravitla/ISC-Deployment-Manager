@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
   EngineError, capabilities, decide, getDeployment, findInDeployments, getScan, listDeployments, reportHtml, startDeploy, startPlan,
-  approvalQueue, deployProgress, overlapsForKeys, withdraw, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
+  startVerify, approvalQueue, deployProgress, overlapsForKeys, withdraw, gitPreview, gitSave, gitZip, startRetryCleanup, startRollback, startScan,
 } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
@@ -389,4 +389,33 @@ test('withdrawing the first deployment frees the one that waited for it', async 
   assert.match((await getDeployment(o(), job.deploymentId, deployer)).actions.cannotDeployReason!, /^Held/);
   await withdraw(o(), first, author, 'not now');
   assert.ok((await getDeployment(o(), job.deploymentId, deployer)).actions.canDeploy);
+});
+
+test('approvals: one of two still waits, a higher number counts for an approved plan, none asked says so', async () => {
+  const policy = JSON.parse(readFileSync(o().policyPath, 'utf8'));
+  const set = (n: number) => writeFileSync(o().policyPath, JSON.stringify({ ...policy, min_approvals: n }));
+  const id = await createCHG1();
+  await decide(o(), id, approver, 'approve');
+  assert.equal(listDeployments(o())[0].status, 'Approved, not deployed');
+  set(2);
+  assert.equal(listDeployments(o())[0].status, 'Waiting for approval');
+  await expectError(startDeploy(o(), id, deployer), 409, /approval/i);
+  set(0);
+  assert.equal(listDeployments(o())[0].status, 'Approved, not deployed');
+});
+
+test('a rollback asks before it undoes what somebody changed since; the checks can be run again', async () => {
+  const id = await createCHG1();
+  await decide(o(), id, approver, 'approve');
+  await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+  await expectError(startVerify(o(), id, mallory), 403);
+  const again = await waitForJob(o().dataDir, (await startVerify(o(), id, deployer)).id);
+  assert.equal((again.result as any).verified, true);
+  (env.prd.objects['TRANSFORM::New Transform'].object as any).attributes = { value: 'by hand' };
+  const first = await waitForJob(o().dataDir, (await startRollback(o(), id, deployer, 'x', true)).id);
+  assert.deepEqual((first.result as any).laterChanges.map((c: any) => c.key), ['TRANSFORM::New Transform']);
+  assert.ok('TRANSFORM::New Transform' in env.prd.objects);
+  await waitForJob(o().dataDir, (await startRollback(o(), id, deployer, 'x', true, true)).id);
+  assert.ok(!('TRANSFORM::New Transform' in env.prd.objects));
+  await expectError(startVerify(o(), id, deployer), 409);
 });

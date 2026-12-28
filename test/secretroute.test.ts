@@ -377,6 +377,22 @@ test('a new source is created with its parts, without what SailPoint sets when a
   assert.equal((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies.length, 1);
 });
 
+test('a create policy SailPoint adds to a new source goes again; one an older source has stays and is no change', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  Object.assign(sbx.objects['SOURCE::Acme AD'].object!, { provisioningPolicies: [] });
+  prd.ext.defaultPolicy = { name: 'Create Policy', usageType: 'CREATE', fields: [{ name: 'id' }] };
+  assert.equal(await plan('CHG43', { source_route: true }), 0);
+  assert.equal(await deploy('CHG43'), 0);
+  assert.deepEqual((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies, []);
+  (prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies = [{ name: 'By hand', usageType: 'UPDATE', fields: [] }];
+  (sbx.objects['SOURCE::Acme AD'].object as any).description = 'New words';
+  assert.equal(await plan('CHG44', { source_route: true }), 0);
+  assert.deepEqual(JSON.parse(readFileSync('runs/CHG44/plan.json', 'utf8')).modifies['SOURCE::Acme AD'].map((c: any) => c.path), ['description']);
+  assert.equal(await deploy('CHG44'), 0);
+  assert.equal((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies.length, 1);
+});
+
 test('a new source SailPoint refuses in one piece is made first and set up after; a refused setting is named and nothing is left', async () => {
   const { sbx, prd } = env;
   sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));

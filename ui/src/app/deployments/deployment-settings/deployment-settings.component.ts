@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { IconComponent } from '../../ui/icon.component';
-import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
+import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, JobRecord, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { when } from '../deployments.utils';
 import { PipelineKeysComponent } from '../pipeline-keys/pipeline-keys.component';
@@ -282,6 +282,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
       this.take(await this.api.settings());
       void this.loadPlatform();
       void this.loadSafety();
+      void this.api.kept('safety').then((job) => { if (job?.status === 'running') void this.runSafety(job); });
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {
@@ -526,17 +527,18 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     }
   }
 
-  async runSafety(): Promise<void> {
+  async runSafety(before?: JobRecord): Promise<void> {
     this.safetyBusy.set(true);
     this.safetyStep.set('Starting');
     try {
-      const job = await this.api.runSafetyCheck(this.safetySource().trim());
+      const job = before ?? this.api.keep('safety', await this.api.runSafetyCheck(this.safetySource().trim()));
       const done = await this.api.waitForJob(job.id, (j) => this.safetyStep.set(j.step || 'Working'));
       this.safetyStep.set(done.status === 'succeeded' ? 'Finished.' : `Stopped: ${done.error ?? done.wait?.message ?? 'see the job'}`);
       await this.loadSafety();
     } catch (e) {
       this.safetyStep.set(e instanceof Error ? e.message : 'The check could not start.');
     } finally {
+      this.api.forget('safety');
       this.safetyBusy.set(false);
     }
   }

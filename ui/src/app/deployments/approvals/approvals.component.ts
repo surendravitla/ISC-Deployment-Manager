@@ -8,7 +8,7 @@ import { ApprovalObjectsComponent } from './approval-objects.component';
 import { IconComponent } from '../../ui/icon.component';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { ApprovalItem } from '../deployments.models';
-import { plural, splitKey, typeWords, when } from '../deployments.utils';
+import { RISK_TEXT, plural, splitKey, typeWords, when } from '../deployments.utils';
 
 /** Every deployment waiting for approval on one page. Each one ticked is still decided, and recorded, on its own. */
 @Component({
@@ -18,6 +18,7 @@ import { plural, splitKey, typeWords, when } from '../deployments.utils';
   styleUrl: './approvals.component.scss',
 })
 export class ApprovalsComponent implements OnInit {
+  readonly riskText = RISK_TEXT;
   private readonly api = inject(DeploymentsApiService);
   readonly frame = inject(FrameService);
   readonly when = when;

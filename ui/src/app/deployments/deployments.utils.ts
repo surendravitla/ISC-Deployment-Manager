@@ -111,7 +111,7 @@ export const typeWords = (keys: string[]): string => typeCounts(keys).map((t) =>
 export const EVENT_LABELS: Record<string, string> = {
   'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
   planned: 'Planned', approve: 'Approved', reject: 'Rejected', uploaded: 'Uploaded to Config Hub',
-  'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'rolled-back': 'Rolled back', 'cleanup-retried': 'Deletes tried again',
+  'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rolled-back': 'Rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'cleanup-retried': 'Deletes tried again',
   'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
   'deploy-waiting': 'Deploy waiting for ISC rate limit', 'rollback-waiting': 'Rollback waiting for ISC rate limit',
   'deploy-paused': 'Deploy paused part-way', 'withdrawn': 'Withdrawn', 're-planned': 'Fixed and planned again', 'owners-chosen': 'Owner chosen in the target', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
@@ -149,3 +149,33 @@ export function saveBase64(name: string, base64: string, type = 'application/zip
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+const STATUS_TEXT: Record<string, string> = {
+  'Waiting for approval': 'The plan is ready. Somebody who may approve has to look at it here, under Approvals. Nothing is in the tenant yet.',
+  'Needs fixing': 'Something in the plan has to be put right before anybody can approve it. Open it: each problem says what to do.',
+  'Being planned again': 'The plan is being made again. The approval it had no longer counts.',
+  'Planning again failed': 'The plan could not be made again. Open it to see why.',
+  'No approval needed, not deployed': 'Settings ask for no approval. Nothing is in the tenant yet. Somebody who may deploy presses Deploy.',
+  'Approved, not deployed': 'It is approved, and nothing is in the tenant yet. Somebody who may deploy presses Deploy.',
+  Rejected: 'An approver said no and gave a reason. Nothing was written. Change it and plan it again.',
+  Withdrawn: 'It was taken back before it was deployed. Nothing was written. It stays here as a record.',
+  Deploying: 'It is being written to the tenant right now.',
+  'Rolling back': 'The tenant is being put back to how it was before the deploy.',
+  'Deploy paused part-way': 'Some objects are in the tenant. SailPoint limits how much can be sent at a time, so the rest follows later. Open it to see when, to go on now, or to roll back.',
+  'Deploy stopped part-way': 'Some objects are in the tenant, then a problem or the app closing stopped it. Open it to go on or to roll back.',
+  'Deployed, not verified': 'It is in the tenant, but the checks after the deploy have not run yet. Open it and press "Run the checks again".',
+  'Deployed and verified': 'It is in the tenant, and the checks after the deploy found no problem.',
+  'Verification failed': 'It is in the tenant, but the checks after the deploy found a problem. Open it to see which. Put it right and run the checks again, or roll it back.',
+  'Needs attention after deploy': 'It worked after the deploy, but a later check found a problem, such as a source that stopped working.',
+  'Deployed, connector rule waits for approval in SailPoint': 'Everything else is in the tenant. SailPoint itself holds new and changed connector rules until an admin approves them there, under Approvals, Connector Rules. It can\'t be the person whose access the app uses. Until then a new rule is missing and a changed one runs its old code.',
+  'Deployed, but a connector rule is not live': 'Everything else is in the tenant, but SailPoint refused a connector rule, or its approval ran out. Correct the rule and deploy it again.',
+  'Rolled back': 'It was deployed, and the tenant was put back afterwards. Open it to see whether anything is left.',
+};
+
+/** What a status means and who has to do something, for whoever points at it or chooses it. */
+export function statusText(status: string): string {
+  const [, plain, held] = /^(.*?)(?:, (\d[\d,]*) held back)?$/.exec(status) ?? [];
+  return (STATUS_TEXT[plain] ?? '') + (held ? ` ${held} of its objects ${held === '1' ? 'was' : 'were'} refused by SailPoint and left out. Open it to see why.` : '');
+}
+
+export const RISK_TEXT = 'Counted from what the plan changes: sources, people who gain or lose access, deletes and settings of the whole tenant. Open it to see the reasons.';

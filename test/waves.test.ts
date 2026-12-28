@@ -24,3 +24,10 @@ test('blockers are grouped by what unlocks them and the ready objects are named'
   assert.deepEqual([by.other.count, by.other.objects], [1, []]);
   assert.ok(s.groups.every((g) => g.next.length > 10));
 });
+
+test('what needs a blocked object waits with it, through others too', () => {
+  const needs = new Map([['ROLE::A', ['ACCESS_PROFILE::a']], ['ACCESS_PROFILE::A', ['SOURCE::S']], ['WORKFLOW::W', ['ROLE::A']], ['TRANSFORM::T', ['RULE::R']]]);
+  const s = blockerSummary(['SOURCE::S', 'ACCESS_PROFILE::A', 'ROLE::A', 'WORKFLOW::W', 'TRANSFORM::T'], ['ACCESS_PROFILE::A: Needs entitlement "x" from source "S".'], needs);
+  assert.deepEqual(s.ready, ['SOURCE::S', 'TRANSFORM::T']);
+  assert.deepEqual(s.groups.find((g) => g.kind === 'waits')!.objects, ['ROLE::A', 'WORKFLOW::W']);
+});

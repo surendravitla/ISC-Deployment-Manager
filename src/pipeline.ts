@@ -1326,6 +1326,28 @@ ${message}`, reason, until);
     // A source is written in several calls: one refused for rate leaves the ones before it done.
     if (j.writing && (e as { status?: number })?.status !== undefined && !(j.writing.key.startsWith('SOURCE::') && pauseReasonOf(e))) { delete j.writing; run.save('deploy-journal.json', j); }
   };
+  /**
+   * SailPoint can do a create and fail to say so: the line breaks or it answers with a server error, and the same call
+   * sent again is refused because the name is taken. The tenant is asked, so that the object counts as this deploy's own.
+   */
+  const claimLost = async (e: unknown): Promise<boolean> => {
+    const w = j.writing;
+    const status = (e as { status?: number })?.status;
+    if (w?.action !== 'created' || rl.isRateLimitWait(e) || !(status === undefined || status >= 500 || status === 400 || status === 409)) return false;
+    const type = w.key.split('::')[0];
+    if (PSEUDO_TYPES.has(type)) return false;
+    let there: SpItem | undefined;
+    try {
+      there = (await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', type])], `iscdm deploy ${run.id}`, undefined, undefined, [w.key])).objects.find((x) => keyOf(x).toLowerCase() === w.key.toLowerCase());
+    } catch { return false; }
+    if (!there || Date.parse(String(there.object?.created ?? '')) < Date.parse(w.at) - 120_000) return false;
+    j.written.push({ key: w.key, action: 'created', id: String(there.self?.id ?? there.object?.id ?? '') });
+    delete j.writing;
+    run.save('deploy-journal.json', j);
+    run.audit('found-after-error', actor, { key: w.key, error: String((e as Error)?.message ?? '').slice(0, 300) });
+    say(`${w.key} is in ${target.tenantName}, although SailPoint answered with an error`);
+    return true;
+  };
   const dataDir = dataDirOfRun(run);
   const handlers = deployHandlers({
     run, target, source, policy, dataDir, bundle, before: run.load<ExportDoc>('target-before.json', { objects: [] } as any), inputs,
@@ -1451,9 +1473,10 @@ ${message}`, reason, until);
       run.audit('held-back', actor, { objects: j.heldBack.map((h) => `${h.key}: ${h.reason}`) });
     }
     if (out.error) {
+      const claimed = await claimLost(out.cause);
       forgetAnswered(out.cause);
       if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
-      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause);
+      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed && j.written[j.written.length - 1]?.key.startsWith('SOURCE::') === false ? 'unavailable' : null);
       if (why) pause(out.cause, why, out.error.split(':')[0]);
       const any = j.written.length || !!j.importDone;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
@@ -1616,7 +1639,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const after = await exportConfig(target, types, `iscdm config check ${run.id}`, undefined, undefined,
     // What the rollback point holds of other sources (a plan of an earlier version) is read again as well.
     [...bundle.objects.map(keyOf), ...before.objects.map(keyOf).filter((k) => !k.startsWith('SOURCE::'))]);
-  run.save('target-after.json', after);
+  // As it was right after the deploy: checks run again later leave it, so a rollback still sees what was changed since.
+  if (!run.has('target-after.json')) run.save('target-after.json', after);
   // Some tenants leave the cluster out of an export: read from the sources themselves.
   after.objects = await withClusters(target, bundle.objects, after.objects);
   const waiting = (await checkRunRules(run, target, 'config check').catch(() => [])).filter((r) => r.state === 'waiting').map((r) => r.key);
@@ -1670,9 +1694,10 @@ export function failingSources(run: Run, p: Plan, after: SourceCheck[]): { faili
   return { failing, waitingForSecrets };
 }
 
-export async function verify(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number): Promise<VerifyResult> {
+export async function verify(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number, again = false): Promise<VerifyResult> {
   const p = run.load<Plan>('plan.json');
-  const checks = checksOf(p, policy);
+  // Asked for by a person later on: it says what it finds, and never rolls back by itself.
+  const checks: Checks = again ? { ...checksOf(p, policy), on_verify_failure: 'report' } : checksOf(p, policy);
   const wait = waitSeconds ?? checks.verify_wait_seconds;
   const before = run.load<Snapshot>('canaries-before.json', {});
   const ids = Object.keys(before);
@@ -2046,6 +2071,28 @@ async function stillDifferent(run: Run, target: IscClient, actor: string, object
     const fields = [...new Set(ch.map((c) => c.path).filter((f) => !/connector_files/.test(f)))];
     return fields.length ? [{ key, fields, reason: `It still differs from before the deployment in ${fields.slice(0, 5).join(', ')}${fields.length > 5 ? ` and ${fields.length - 5} more` : ''}. SailPoint kept the value: set it there by hand.` }] : [];
   });
+}
+
+export interface LaterChange { key: string; fields: string[]; gone?: boolean }
+
+/**
+ * What somebody changed in the objects of this deployment after it: a rollback would undo that too. Compared with what
+ * the checks after the deploy read; without them nothing can be said. What is there now is kept with the deployment.
+ */
+export async function changedSinceDeploy(run: Run, target: IscClient): Promise<LaterChange[]> {
+  if (!run.has('target-after.json') || run.events().some((e) => (e.event === 'restored-objects' || e.event === 'imported') && (e as { rollback?: boolean }).rollback)) return [];
+  const p = run.load<Plan>('plan.json');
+  const held = new Set(stillHeld(run).map((h) => h.key));
+  const mine = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k) && !PSEUDO_TYPES.has(k.split('::')[0])));
+  if (!mine.size) return [];
+  const pick = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((x) => mine.has(keyOf(x))) });
+  const after = pick(run.load<ExportDoc>('target-after.json'));
+  const all = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...[...mine].map((k) => k.split('::')[0])])].sort(), `iscdm changed since ${run.id}`, undefined, undefined, mine);
+  const now = pick({ ...all, objects: await withClusters(target, after.objects, all.objects) });
+  run.save('before-rollback.json', now);
+  const c = compare(normalize(after), normalize(now));
+  return [...Object.entries(c.changed).map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /** What this deployment replaced and SailPoint gives nobody back: secrets, logos, and versions of a custom connector that was there. */

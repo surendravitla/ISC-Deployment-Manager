@@ -38,6 +38,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Fixed: a new identity profile whose priority is taken in the target** was refused ("Value of priority should be unique"). It gets the
   next free priority, and the plan says so. **Fixed: a new workflow whose owner SailPoint knows by another name** was refused; the owner is
   sent by its id alone then.
+- **Work goes on when its page is left.** Preparing files for Git, a comparison, a plan, a search for a credential or for values and
+  the checks started on a page are found again on the way back, also after the page is loaded again. What was chosen and typed on New
+  deployment stays too, until the plan is made.
+- **Every status says what it means,** and who has to do something: point at it, or choose it. A connector rule that SailPoint holds for
+  its own approval is named in the list.
+- **A read that SailPoint fails inside is tried again,** up to three times with a pause. Something that is written never is. A plan reads the
+  schedules and other details of its own sources only, also when all of them are new to the target.
 - **Everything lines up.** The buttons for each type are an even grid on every page, and lists, search fields and tables share the same edges.
 - **Long lists stay short.** Objects to choose, objects only in the target, files to export, deployments, changes of a plan
   and places of a credential come 25 to a page, with a search and a button for each type.

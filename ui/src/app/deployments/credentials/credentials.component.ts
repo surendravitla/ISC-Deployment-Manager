@@ -78,14 +78,29 @@ export class CredentialsComponent implements OnInit, OnDestroy {
       const r = id ? l.requests.find((x) => x.id === id) ?? null : null;
       if (id && !r) this.error.set(`There is no request ${id}.`);
       this.open.set(r);
+      if (!id && !this.found()) void this.lookAgain();
       if (r && r.stage !== 'sandbox') this.frame.showTarget(r.stage, r.tenant); else this.frame.showSource();
     } catch (e) { this.error.set(this.text(e)); } finally { this.loading.set(false); }
+  }
+
+  private async lookAgain(): Promise<void> {
+    const job = await this.api.kept('credential');
+    if (!job || this.busy() || this.open()) return;
+    if (job.status === 'failed' || job.status === 'waiting') return this.api.forget('credential');
+    await this.look(async () => job, false);
+    const f = this.found();
+    if (f) { this.query.set(f.query); const at = this.tenants().find((t) => t.tenant === f.tenant); if (at) this.stage.set(at.name); else { this.found.set(null); return; } if (!f.query) this.chosen.set(new Set()); }
   }
 
   async search(readable = false): Promise<void> {
     if (readable) this.query.set('');
     this.found.set(null);
-    await this.run('Searching', () => this.api.findCredential(this.stage(), readable ? '' : this.query().trim()), (job) => {
+    await this.look(async () => this.api.keep('credential', await this.api.findCredential(this.stage(), readable ? '' : this.query().trim())), readable);
+  }
+
+  /** Follows a search to its end, also one that was started before the page was left. */
+  private async look(start: () => Promise<JobRecord>, readable: boolean): Promise<void> {
+    await this.run('Searching', start, (job) => {
       const f = job.result as unknown as CredentialFound;
       this.found.set(f);
       // What is switched off, or belongs to more than one account, is for a person to tick.
@@ -101,7 +116,7 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   async ask(): Promise<void> {
     await this.act('Asking for approval', async () => {
       const r = await this.api.askCredential({ stage: this.stage(), query: this.found()!.query, ticket: this.ticket().trim(), title: this.title().trim(), places: [...this.chosen()] });
-      this.found.set(null); this.ticket.set(''); this.title.set('');
+      this.found.set(null); this.api.forget('credential'); this.ticket.set(''); this.title.set('');
       await this.router.navigate([], { queryParams: { id: r.id } });
     });
   }
@@ -142,7 +157,8 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   private async run(what: string, start: () => Promise<JobRecord>, done: (j: JobRecord) => void = () => undefined): Promise<void> {
     await this.act(what, async () => {
       let job = await start();
-      while (job.status === 'running' && !this.stopped) {
+      while (job.status === 'running') {
+        if (this.stopped) return;
         this.busy.set(job.slow ? `${job.slow.tenant} asked the app to slow down. It carries on by itself.` : `${job.step}...`);
         await new Promise((r) => setTimeout(r, 700));
         job = await this.api.job(job.id);

@@ -25,6 +25,8 @@ type Fake = {
 export interface FakeExtraState {
   secretNames: Set<string>;
   schedules: Record<string, any[]>;
+  /** A provisioning policy this tenant gives every new source, as SailPoint does for some connectors. */
+  defaultPolicy?: Record<string, unknown>;
   attrSync: Record<string, any>;
   ncd: Record<string, any>;
   machineClassification: Record<string, any>;
@@ -192,7 +194,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (f.failWrites.has(b.name)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
     if ([...x.refuseOnCreate].some((k) => k in b)) { if (x.keepRefused) { const sid = id(); f.objects[`SOURCE::${sid}`] = { version: 1, self: { type: 'SOURCE', id: sid, name: null as any }, object: { id: sid, name: null, owner: null, connector: b.connector } } as any; } send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'its content is semantically invalid.' }] }); return true; }
     if (f.objects[`SOURCE::${b.name}`]) { send(400, { error: 'exists' }); return true; }
-    const obj = { ...b, id: id() };
+    const obj = { ...b, id: id(), ...(x.defaultPolicy ? { provisioningPolicies: [structuredClone(x.defaultPolicy)] } : {}) };
     store('SOURCE', b.name, obj);
     f.writes.push({ op: 'create', key: `SOURCE::${b.name}`, body: masked(b, x.secretNames) });
     send(201, masked(obj, x.secretNames));

@@ -472,9 +472,18 @@ export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approv
   return valid;
 }
 
+/**
+ * The approvals a plan needs: those written into it, and never fewer independent ones than Settings asks for now.
+ * Raised after the plan was made, the higher number counts; lowered, the plan keeps what it was approved under.
+ */
+export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements'>): ApprovalRequirement[] {
+  if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
+  return plan.approvalRequirements.map((r, i) => (i ? r : { ...r, count: Math.max(r.count, policy.min_approvals) }));
+}
+
 /** What the approvals so far leave open, one line for each requirement. */
 export function openApprovals(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): { count: number; text: string; groupsOnly: boolean }[] {
-  const reqs = plan.approvalRequirements?.length ? plan.approvalRequirements : [{ name: 'Independent approval', count: policy.min_approvals, groups: [], users: [] }];
+  const reqs = requirementsNow(policy, plan);
   return requirementStates(reqs, validApprovers(policy, plan, approvals, bundleHash), approvals).filter((r) => !r.met)
     .map((r) => ({ count: r.count - r.have.length, text: `${r.count - r.have.length} more for "${r.name}"${r.groups.length ? ` (from ${r.groups.join(' or ')})` : ''}`, groupsOnly: r.groups.length > 0 && !r.users.length }));
 }
@@ -489,7 +498,7 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
     problems.push(`${actor} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
   }
   if (plan.approvalRequirements?.length) {
-    for (const r of requirementStates(plan.approvalRequirements, approvers, approvals)) {
+    for (const r of requirementStates(requirementsNow(policy, plan), approvers, approvals)) {
       if (r.met) continue;
       const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');
       problems.push(`${r.name}: needs ${r.count} approval${r.count === 1 ? '' : 's'}${who ? ` from ${who}` : ''}; has ${r.have.length}.`);

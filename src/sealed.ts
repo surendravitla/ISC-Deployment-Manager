@@ -17,7 +17,7 @@ import { writeAtomic } from './shared';
 import { readText } from './text';
 
 /** Files holding raw tenant exports. */
-export const SEALED_FILES = new Set(['bundle.json', 'bundle-source.json', 'target-before.json', 'target-after.json',
+export const SEALED_FILES = new Set(['bundle.json', 'bundle-source.json', 'target-before.json', 'target-after.json', 'before-rollback.json',
   'sandbox.json', 'target.json', 'baseline.json', 'current.json']);
 export const isSealedName = (name: string): boolean => SEALED_FILES.has(basename(name));
 

@@ -52,7 +52,7 @@
         <p>From <strong>{{ source() }}</strong> to <strong>{{ d.target }}</strong>@if (d.plan.stage && d.plan.stage !== 'target') {&ngsp;({{ d.plan.stage }})}.
           {{ d.rolledBackAt ? 'Rolled back by ' + d.rolledBackBy + ', ' + when(d.rolledBackAt) : d.deployedAt ? 'Deployed by ' + d.deployedBy + ', ' + when(d.deployedAt) : 'Planned by ' + d.author + ', ' + when(d.plan.created) }}.
           @if (d.plan.git; as g) { <br><span class="break">{{ g.repository.replace('https://', '') }}, {{ g.ref === g.commit ? '' : g.ref + ', ' }}commit <span class="mono">{{ g.commit.slice(0, 12) }}</span></span> }</p>
-        <div class="actions pills"><span class="badge" [class]="'badge ' + (deploying() ? 'info' : d.status === 'Rolled back' ? '' : d.tone)">{{ deploying() ? 'Deploying' : d.status }}</span>
+        <div class="actions pills"><span class="badge" [class]="'badge ' + (deploying() ? 'info' : d.status === 'Rolled back' ? '' : d.tone)" [title]="statusText(deploying() ? 'Deploying' : d.status)">{{ deploying() ? 'Deploying' : d.status }}</span>
           @if (d.actions.cannotDeployReason?.startsWith('Read-only mode')) { <span class="badge bad" title="Plan, impact and drift only. Nothing is written to a tenant.">Read-only</span> }
           @if (d.plan.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="rk.reasons.join('; ') | plain">Risk {{ rk.level }}</span> }</div>
       </div>
@@ -724,6 +724,10 @@
             <button class="btn" [class.btn-primary]="primary() === 'deploy'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />{{ d.actions.paused ? 'Resume deploy to ' : 'Deploy to ' }}{{ d.target }}</button>
           } @else if (d.actions.cannotDeployReason && !running()) { <p class="quiet">{{ d.actions.cannotDeployReason | plain }}</p> }
 
+          @if (d.actions.canVerify) {
+            <button class="btn" [class.btn-primary]="!d.verify" type="button" (click)="checkAgain()" [disabled]="running()"><app-icon name="refresh" />Run the checks again</button>
+            @if (d.verify && !d.verify.passed) { <p class="quiet small">Put right in {{ d.target }} what the checks found, then run them again. They never roll back by themselves then.</p> }
+          }
           @if (d.nextStage || d.laterStages?.length) {
             <h3>Deployment path</h3>
             @for (l of d.laterStages ?? []; track l.id) { <p>{{ l.stage }}: <a routerLink="/deployment" [queryParams]="{ id: l.id }">{{ l.id }}</a>, {{ l.status }}</p> }
@@ -743,6 +747,12 @@
           @if (d.actions.canRollback) {
             @if (!rollbackOpen()) { <button class="btn btn-bad" type="button" (click)="rollbackOpen.set(true)" [disabled]="running()"><app-icon name="undo" />Roll back</button> }
             @else {
+              @if (laterChanges().length) {
+                <div class="callout warn" role="alert"><app-icon name="alert" [size]="20" /><div>
+                  <p><strong>Nothing was rolled back yet.</strong> {{ laterChanges().length }} {{ plural('object', laterChanges().length) }} of this deployment {{ laterChanges().length === 1 ? 'was' : 'were' }} changed in {{ d.target }} since the deploy. A rollback undoes that too:</p>
+                  <ul>@for (c of laterChanges().slice(0, 20); track c.key) { <li>{{ splitKey(c.key).type }} <strong>{{ splitKey(c.key).name }}</strong>: {{ c.gone ? 'no longer there' : c.fields.slice(0, 5).join(', ') }}</li> }
+                    @if (laterChanges().length > 20) { <li>and {{ laterChanges().length - 20 }} more</li> }</ul></div></div>
+              }
               <label class="field"><span>Why roll back?</span><textarea rows="2" [ngModel]="rollbackReason()" (ngModelChange)="rollbackReason.set($event)"></textarea></label>
               <p class="quiet small">Objects this deployment changed go back to how they were when it was planned.</p>
               @if (addedObjects().length) {
@@ -750,7 +760,7 @@
                 <ul class="plain small added">@for (o of addedList.shown(); track o.key) { <li>{{ splitKey(o.key).name }} <span class="quiet">({{ splitKey(o.key).type }})</span>@if (o.warning) { <span class="warn-text"> - {{ o.warning }}</span> }</li> }
                 @if (addedList.pages() > 1) { <li class="pages"><app-pager [list]="addedList" label="added objects" /></li> }</ul>
               }
-              <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running()">Roll back now</button><button class="btn" type="button" (click)="rollbackOpen.set(false)">Cancel</button></div>
+              <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running()">{{ laterChanges().length ? 'Roll back anyway' : 'Roll back now' }}</button><button class="btn" type="button" (click)="cancelRollback()">Cancel</button></div>
             }
             @if (d.rollbackPoint) { <p class="quiet small"><app-icon name="shield" /> Snapshot sealed {{ when(d.rollbackPoint.takenAt) }}</p> }
           }

@@ -150,7 +150,8 @@ const toPath = (t: string): Path => t.split(/\.|\[(\d+)\]/).filter((x) => x !== 
 /** One file back into an object. `where` names the file in messages. */
 export function fromFile(text: string, where: string, extraNames: Set<string> = new Set(), code?: (name: string) => string): GitItem {
   let f: any;
-  try { f = JSON.parse(text); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
+  // Some Windows editors put an invisible mark at the start of a file.
+  try { f = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
   if (!f || typeof f !== 'object' || !/^[A-Z][A-Z_]{1,60}$/.test(String(f.type ?? '')) || typeof f.name !== 'string' || !f.name.trim() || !f.object || typeof f.object !== 'object' || Array.isArray(f.object)) {
     throw new IscError(`${where} needs "type", "name" and "object".`);
   }

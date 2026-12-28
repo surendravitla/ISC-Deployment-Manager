@@ -41,7 +41,7 @@ const kept = (run: Run) => run.load<RuleState[]>('rule-approvals.json')[0];
 test('a new rule waits for approval in SailPoint: not called deployed until it is live', async () => {
   const run = await ship('R1');
   assert.equal(kept(run).state, 'waiting');
-  assert.deepEqual(status(run), ['Deployed, waiting for a rule approval in SailPoint', 'warn']);
+  assert.deepEqual(status(run), ['Deployed, connector rule waits for approval in SailPoint', 'warn']);
   const target = IscClient.fromEnv('ISC_DST');
   const [id, draft] = [...env.prd.ext.ruleDrafts.entries()][0];
   env.prd.ext.ruleDrafts.clear();
@@ -57,7 +57,7 @@ test('a rule refused in SailPoint is said, with who and why', async () => {
   Object.assign(d, { status: 'APPROVAL_REJECTED', by: 'Acme Admin', comment: 'Not this one' });
   await checkRunRules(run, IscClient.fromEnv('ISC_DST'), 'test');
   assert.deepEqual([kept(run).state, kept(run).by, kept(run).comment], ['refused', 'Acme Admin', 'Not this one']);
-  assert.deepEqual(status(run), ['Deployed, but a rule is not live', 'bad']);
+  assert.deepEqual(status(run), ['Deployed, but a connector rule is not live', 'bad']);
 });
 
 test('a rollback says when a rule still waits, since it would appear once approved', async () => {
@@ -138,7 +138,7 @@ test('12 connector rules: 10 are sent, the deploy pauses, and carries on though 
   assert.equal(await go(), 0);
   assert.deepEqual([...env.prd.ext.ruleDrafts.values()].map((d: any) => d.body.name).sort(), names, 'each one once');
   assert.equal(await cli('verify', '--run', 'runs/R12', '--actor', 'test-deployer'), 0);
-  assert.equal(status(new Run('runs/R12'))[0], 'Deployed, waiting for a rule approval in SailPoint');
+  assert.equal(status(new Run('runs/R12'))[0], 'Deployed, connector rule waits for approval in SailPoint');
 });
 
 test('the configuration check after a deploy does not fail for a rule SailPoint still holds, nor roll it back', async () => {

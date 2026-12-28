@@ -427,6 +427,9 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
   });
   const names = stageList2.map((x) => x.name.toLowerCase());
   if (new Set(names).size !== names.length) problems.push('Two stages have the same name.');
+  for (const n of names.filter((x) => ['sandbox', 'source', 'sign-in tenant'].includes(x))) problems.push(`A stage can't be called "${n}": the app uses this word for the tenant changes come from.`);
+  const twice = stageList2.find((x, i) => stageList2.findIndex((y) => y.target_prefix === x.target_prefix) < i);
+  if (twice) problems.push(`Two stages use the connection ${twice.target_prefix}. Each stage needs a tenant of its own.`);
 
   const l = s.limits ?? {};
   const limits = {

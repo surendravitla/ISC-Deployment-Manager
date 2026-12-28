@@ -27,7 +27,7 @@
               <div class="body">
                 <div class="top"><h3 [id]="'t-' + a.id"><a routerLink="/deployment" [queryParams]="{ id: a.id }"><span class="mono">{{ a.ticket || a.id }}</span> {{ a.title }}</a></h3>
                   @if (a.tool) { <span class="badge" title="Made by a pipeline, approved here">{{ a.tool }}</span> }
-                  @if (a.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')">Risk {{ rk.level }}</span> }</div>
+                  @if (a.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="riskText">Risk {{ rk.level }}</span> }</div>
                 @if (a.openFirst) {
                   <p class="bad-text">{{ a.openFirst }}</p>
                   <a class="btn btn-primary open" routerLink="/deployment" [queryParams]="{ id: a.id }" [attr.aria-label]="'Open to approve ' + (a.ticket || a.id)">Open to approve</a>

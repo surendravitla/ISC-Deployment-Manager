@@ -36,7 +36,7 @@ const VOLATILE_KEYS = new Set([
  * Extra object types read through their own APIs (see extratypes.ts), set from the admin's feature switches. When
  * an export asks for them, or asks for the usual types, they are read and added to the export.
  */
-let extraReader: { types: string[]; read: (client: IscClient, types: string[], sources: Map<string, string>) => Promise<SpItem[]> } | null = null;
+let extraReader: { types: string[]; read: (client: IscClient, types: string[], sources: Map<string, string> | null, wanted?: Set<string>) => Promise<SpItem[]> } | null = null;
 export function useExtraTypes(r: typeof extraReader): void {
   extraReader = r;
 }
@@ -115,7 +115,9 @@ export async function exportConfig(client: IscClient, types?: string[], descript
     const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE' && o.self.name).map((o) => [String(o.self!.name), String(o.self!.id)]));
     const wanted = detailsFor && sourcesWithDetails(detailsFor);
     if (wanted) for (const name of [...sources.keys()]) if (!wanted.has(name.toLowerCase())) sources.delete(name);
-    doc.objects.push(...await extraReader.read(client, extra, sources));
+    // None of them may be there yet (all new to this tenant): then there is nothing to read, rather than every source.
+    const known = wanted ? spTypes.includes('SOURCE') || !wanted.size : sources.size > 0;
+    doc.objects.push(...await extraReader.read(client, extra, known ? sources : null, wanted || undefined));
   }
   return doc;
 }

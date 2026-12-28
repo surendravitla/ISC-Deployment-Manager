@@ -5,6 +5,7 @@ import { accessLabel } from './analysis';
 import { Plan, rollbackOf, addedKeys, deletedKeys, VerifyResult, DeployRecord, WatchState } from './pipeline';
 import { EvidenceRecord } from './evidence';
 import { Approval } from './policy';
+import { requirementStates } from './governance';
 import { Run } from './run';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
@@ -30,8 +31,8 @@ const EVENTS: Record<string, string> = {
   'deploy-paused': 'Deploy paused part-way', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
   'paused-reminder': 'Reminder: deploy still paused', 'still-running': 'Still running at SailPoint',
   'held-back': 'Held back (refused by the target)', 'ticket-checked': 'Change ticket checked', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated', 'ticket-update-failed': 'Change ticket not updated', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'app-closed-while-running': 'App closed while a step was running',
-  'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified', 'rule-approval': 'Connector rule approval in SailPoint',
-  'rolled-back': 'Rolled back', 'rollback-waiting': 'Rollback waiting for ISC rate limit', 'restored-objects': 'Objects restored',
+  'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rule-approval': 'Connector rule approval in SailPoint',
+  'rolled-back': 'Rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'rollback-waiting': 'Rollback waiting for ISC rate limit', 'restored-objects': 'Objects restored',
   'evidence-exported': 'Evidence copied', 'draft-waiting': 'Waiting for a Configuration Hub draft',
 };
 
@@ -44,7 +45,7 @@ export function status(run: Run): [string, Tone] {
   const heldText = held ? `, ${held} held back` : '';
   const rules = run.has('deploy.json') ? rulesNotLive(run) : [];
   if (rules.length && (!run.has('verify.json') || run.load<VerifyResult>('verify.json').passed)) {
-    return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a rule is not live', 'bad'] : ['Deployed, waiting for a rule approval in SailPoint', 'warn'];
+    return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a connector rule is not live', 'bad'] : ['Deployed, connector rule waits for approval in SailPoint', 'warn'];
   }
   if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Verification failed', 'bad'];
   if (run.has('deploy.json')) {
@@ -65,7 +66,13 @@ export function status(run: Run): [string, Tone] {
     // A plan with nothing to deploy can't be approved either, so it shows as needing fixing like one with blockers.
     if ((p.blockers ?? []).length || !((p.adds ?? []).length + Object.keys(p.modifies ?? {}).length)) return ['Needs fixing', 'bad'];
   }
-  if (decisions.has('approve')) return ['Approved, not deployed', 'info'];
+  if (decisions.has('approve')) {
+    // One of two approvals is not approved yet: it still waits, and the next approver has to find it.
+    const p = run.load<Plan | null>('plan.json', null);
+    const yes = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && (!p?.bundleHash || a.bundleHash === p.bundleHash));
+    const open = requirementStates(p?.approvalRequirements ?? [], new Set(yes.map((a) => a.approver.toLowerCase())), yes).some((x) => !x.met);
+    if (!open) return ['Approved, not deployed', 'info'];
+  }
   return ['Waiting for approval', 'warn'];
 }
 

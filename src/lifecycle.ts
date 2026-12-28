@@ -70,7 +70,7 @@ export interface DeployOutcome {
 
 /** Ticket gate, deploy, then (by default) verify, with notifications and ticket updates. */
 export async function deployRun(run: Run, target: IscClient, policy: Policy, actor: string,
-  o: { draftId?: string; verify?: boolean; waitSeconds?: number; progress?: (step: string) => void; source?: IscClient | null } = {}): Promise<DeployOutcome> {
+  o: { draftId?: string; verify?: boolean; checksFollow?: boolean; waitSeconds?: number; progress?: (step: string) => void; source?: IscClient | null } = {}): Promise<DeployOutcome> {
   const p = run.load<Plan>('plan.json');
   if (policy.ticket.system !== 'none' && policy.ticket.require_approved) {
     // A deploy the ticket stops is recorded: who tried, and why it didn't go out.
@@ -115,7 +115,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
       ? `Deployed with SP-Config import (job ${deploy.deploy.jobId}).`
       : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`, deploy.heldBack?.length ? [`Held back, because SailPoint refused them: ${some(deploy.heldBack.map((x) => x.key))}`] : [],
     // The message about the checks follows within minutes and says it is deployed: one of the two is enough for people.
-    { facts: [['What was done', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : changes(p)], ['Deployed by', actor]], machineOnly: o.verify !== false && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
+    { facts: [['What was done', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : changes(p)], ['Deployed by', actor]], machineOnly: (o.verify !== false || !!o.checksFollow) && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
   if (policy.record_in_confighub && deploy.method !== 'confighub') {
     // Configuration Hub's own deploys are already there; others are recorded as an upload of what was deployed.
     o.progress?.('Recording the deploy in Configuration Hub');
@@ -138,12 +138,22 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     run.audit('confighub-backup', actor, deploy.confighubBackup);
   }
   if (o.verify === false) return { deploy };
+  return { deploy, verify: await verifyAfterDeploy(run, target, policy, actor, o.waitSeconds) };
+}
+
+/** The checks right after a deploy. When they can't run, people still hear that it is deployed, and what to do. */
+export async function verifyAfterDeploy(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number): Promise<pipeline.VerifyResult> {
   try {
-    return { deploy, verify: await verifyRun(run, target, policy, actor, o.waitSeconds) };
+    return await verifyRun(run, target, policy, actor, waitSeconds);
   } catch (e) {
-    // The checks could not run, so their message never came: people still have to hear that it is deployed.
-    if (!run.has('verify.json')) await announce(run, policy, target, 'verify_failed', actor, `Deployed, but the checks could not run: ${(e as Error).message.split('\n')[0].slice(0, 300)}`, [], {
-      heading: 'Deployed, not checked', tone: 'todo', lead: `${p.ticket || run.id} is now in ${p.target}, but the checks afterwards could not run.`, todo: 'Open it and run the checks again.', facts: [['What was done', deployed(run)], ['Why', (e as Error).message.split('\n')[0].slice(0, 300)], ['Deployed by', actor]] });
+    const p = run.load<Plan>('plan.json');
+    const why = (e as Error).message.split('\n')[0].slice(0, 300);
+    if (!run.has('verify.json')) {
+      run.audit('verify-could-not-run', actor, { error: why });
+      await announce(run, policy, target, 'verify_failed', actor, `Deployed, but the checks could not run: ${why}`, [], {
+        heading: 'Deployed, not checked', tone: 'todo', lead: `${p.ticket || run.id} is now in ${p.target}, but the checks afterwards could not run.`, todo: 'Open it and press "Run the checks again".',
+        facts: [['What was done', deployed(run)], ['Why', why], ['Deployed by', actor]] });
+    }
     throw e;
   }
 }
@@ -173,8 +183,8 @@ async function close(run: Run, policy: Policy, actor: string, reason: string): P
   if (ev) run.save('report.html', render(run));
 }
 
-export async function verifyRun(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number): Promise<pipeline.VerifyResult> {
-  const v = await pipeline.verify(run, target, policy, actor, waitSeconds);
+export async function verifyRun(run: Run, target: IscClient, policy: Policy, actor: string, waitSeconds?: number, again = false): Promise<pipeline.VerifyResult> {
+  const v = await pipeline.verify(run, target, policy, actor, waitSeconds, again);
   const rules = v.rollback ? [] : (await checkRunRules(run, target, actor).catch(() => [])).filter((r) => r.state !== 'live');
   await close(run, policy, actor, v.passed ? 'verified' : v.rollback ? 'verification failed, rolled back' : 'verification failed');
   const unexpected = Object.keys(v.unexpectedChanges).length;

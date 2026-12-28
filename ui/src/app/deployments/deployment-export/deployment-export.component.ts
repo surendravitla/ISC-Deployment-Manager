@@ -9,7 +9,7 @@ import { ListTypesComponent } from '../../ui/list-types.component';
 import { ListView } from '../../ui/list-view';
 import { PagerComponent } from '../../ui/pager.component';
 import { splitKey, saveBase64 } from '../deployments.utils';
-import { GitPreview, GitResult, ScanResult } from '../deployments.models';
+import { GitPreview, GitResult, JobRecord, ScanResult } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 
 /** Saves a tenant's configuration as files, with values per tenant as placeholders, and optionally pushes them. */
@@ -26,9 +26,16 @@ export class DeploymentExportComponent implements OnInit {
   readonly caps = this.frame.caps;
   readonly splitKey = splitKey;
   readonly scan = signal<ScanResult | null>(null);
-  readonly side = signal<'source' | 'target'>('source');
+  readonly side = signal('source');
+  /** Every connected tenant: the sandbox and each stage of the deployment path. */
+  readonly tenants = computed(() => {
+    const c = this.caps();
+    return [{ id: 'source', name: c?.tenants.source || 'The sandbox' }, ...(c?.stages ?? []).filter((s) => s.tenant).map((s) => ({ id: s.name, name: s.name === 'target' ? s.tenant! : `${s.tenant} (${s.name})` }))];
+  });
+  choose(id: string): void { this.side.set(id); if (id !== 'source') this.which.set('all'); }
   readonly which = signal<'changed' | 'all'>('changed');
   readonly busy = signal(false);
+  readonly step = signal('');
   readonly error = signal<string | null>(null);
   readonly preview = signal<GitPreview | null>(null);
   readonly shown = signal(0);
@@ -67,6 +74,9 @@ export class DeploymentExportComponent implements OnInit {
     try {
       await this.frame.load();
       this.scan.set(await this.api.scan());
+      // Prepared, or still being prepared, before the page was left.
+      const job = await this.api.kept('export');
+      if (job) await this.follow(job, job.status !== 'running');
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load.');
     }
@@ -79,15 +89,31 @@ export class DeploymentExportComponent implements OnInit {
     this.remoteConfirmed.set(false);
     try {
       const keys = this.which() === 'changed' ? this.changedKeys() : [];
-      const p = await this.api.gitPreview(keys, this.side());
+      await this.follow(this.api.keep('export', await this.api.gitPreview(keys, this.side())));
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : 'The export could not be prepared.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Follows the preparation to its end and shows the files. One from before that failed or is gone says nothing. */
+  private async follow(job: JobRecord, before = false): Promise<void> {
+    this.busy.set(true);
+    try {
+      const done = await this.api.waitForJob(job.id, (j) => this.step.set(j.step));
+      if (done.status !== 'succeeded') throw new Error(done.error || 'The export could not be prepared.');
+      const p = await this.api.preparedExport(String(done.result?.['id'] ?? ''));
       this.preview.set(p);
       this.branch.set(p.branch);
       this.shown.set(0);
       this.list.page.set(0);
     } catch (e) {
-      this.error.set(e instanceof Error ? e.message : 'The export could not be prepared.');
+      this.api.forget('export');
+      if (!before) throw e;
     } finally {
       this.busy.set(false);
+      this.step.set('');
     }
   }
 
@@ -99,6 +125,7 @@ export class DeploymentExportComponent implements OnInit {
     try {
       this.result.set(await this.api.gitSave(p.id, this.remoteConfirmed() ? p.remote : '', this.branch().trim()));
       this.preview.set(null);
+      this.api.forget('export');
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'The export could not be saved.');
     } finally {

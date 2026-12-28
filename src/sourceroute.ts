@@ -275,8 +275,9 @@ export function planSource(i: SourcePlanInput): SourcePlan {
   const listed = String(sbx?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   // An upload stays in SailPoint's history after its file was taken off the source, so the source's own list counts when it has one.
   const own = i.targetFull?.connectorAttributes?.connector_files;
-  const history: string[] = (i.targetFull?.connectorFileUploadHistory ?? []).map((h: any) => String(h.fileName ?? h.name ?? ''))
-    .filter((n: string) => typeof own !== 'string' || listOf(own).includes(n));
+  const uploads: string[] = (i.targetFull?.connectorFileUploadHistory ?? []).map((h: any) => String(h.fileName ?? h.name ?? '')).filter(Boolean);
+  // Some tenants keep no such history: then the source's own list is all there is to go by.
+  const history: string[] = uploads.length ? uploads.filter((n) => typeof own !== 'string' || listOf(own).includes(n)) : typeof own === 'string' ? listOf(own) : [];
   for (const a of i.attachments ?? []) {
     const inTarget = history.includes(a.name);
     const before = i.uploadedBefore?.[a.name];
@@ -504,7 +505,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
   }
 
   if (o.planned) {
-    const parts = await writeSourceParts(target, res.id, plan.name, o.planned, o.say, o.restoring);
+    const parts = await writeSourceParts(target, res.id, plan.name, o.planned, o.say, o.restoring, res.action === 'create');
     if (parts.length) {
       res.changed = [...res.changed, ...parts];
       if (res.action === 'none') res.action = 'update';
@@ -539,7 +540,7 @@ const alike = (a: unknown, b: unknown) => stable(a) === stable(b);
  * of its own, so a partial update of the source doesn't carry them. Only what differs is written; a schema or policy
  * only the target has stays, except when a rollback puts the source back as it was before.
  */
-export async function writeSourceParts(target: IscClient, id: string, name: string, planned: any, say?: (s: string) => void, restoring = false): Promise<string[]> {
+export async function writeSourceParts(target: IscClient, id: string, name: string, planned: any, say?: (s: string) => void, restoring = false, made = false): Promise<string[]> {
   const done: string[] = [];
   const schemas: any[] = Array.isArray(planned.schemas) ? planned.schemas.filter((s: any) => s?.name && Array.isArray(s.attributes)) : [];
   if (schemas.length) {
@@ -566,7 +567,8 @@ export async function writeSourceParts(target: IscClient, id: string, name: stri
     }
   }
   const policies: any[] = Array.isArray(planned.provisioningPolicies) ? planned.provisioningPolicies.filter((p: any) => p?.usageType) : [];
-  if (policies.length || (restoring && Array.isArray(planned.provisioningPolicies))) {
+  // SailPoint gives a new source of some connectors a create policy of its own: one that wasn't planned goes again.
+  if (policies.length || ((restoring || made) && Array.isArray(planned.provisioningPolicies))) {
     const there = await getNamed<any[]>(target, `Read provisioning policies of ${name}`, 'source_policies', { id });
     for (const p of policies) {
       const now = there.find((x) => x.usageType === p.usageType);
@@ -577,7 +579,7 @@ export async function writeSourceParts(target: IscClient, id: string, name: stri
       else await callNamed(target, `Add provisioning policy ${p.usageType} to ${name}`, 'POST', 'source_policies', { id }, { data });
       done.push(`provisioningPolicies.${p.usageType}`);
     }
-    for (const p of restoring ? there.filter((x) => x.usageType && !policies.some((y) => y.usageType === x.usageType)) : []) {
+    for (const p of restoring || made ? there.filter((x) => x.usageType && !policies.some((y) => y.usageType === x.usageType)) : []) {
       await callNamed(target, `Remove provisioning policy ${p.usageType} of ${name}`, 'DELETE', 'source_policy', { id, usageType: String(p.usageType) });
       done.push(`provisioningPolicies.${p.usageType}`);
     }
