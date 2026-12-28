@@ -36,7 +36,7 @@ const FULL: Settings = {
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
   environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
   evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' } },
-  drift: { every_hours: 6 },
+  drift: { every_hours: 6, keep_days: 90 },
   digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
   notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false } },
   ticket: { system: 'jira', require_approved: true, post_updates: false, approved_values: ['Approved', 'Ready'] },
@@ -104,6 +104,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.environments.target.substitutions[0].find = ''; }, /"find" can't be empty/);
   bad((s) => { s.evidence.folder = 'https://acme.sharepoint.example/x'; }, /web address/);
   bad((s) => { s.drift.every_hours = 1000; }, /Drift check every/);
+  bad((s) => { s.drift.keep_days = 3; }, /Keep changes made outside the app/);
   bad((s) => { s.digest.at = '9am'; }, /time must be like 08:30/);
   bad((s) => { s.digest.time_zone = 'Mars'; }, /isn't a time zone/);
   bad((s) => { s.notifications.events = ['nope']; }, /isn't an event/);
@@ -138,7 +139,7 @@ const ALL = [A, U, P, D, V];
 const ALLOWED: Record<string, string[]> = {
   'GET /deployments': ALL, 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
   'GET /deployments/capabilities': ALL, 'GET /deployments/scan': ALL, 'GET /deployments/scan/git': ALL, 'POST /deployments/scan': [U], 'POST /deployments/estimate': ALL, 'POST /deployments/overlaps': ALL,
-  'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
+  'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'GET /deployments/drift/history': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
   'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'GET /deployments/platform': ALL,
   'POST /deployments/attachments': [U], 'GET /deployments/safety': [U], 'POST /deployments/safety-check': [A], 'POST /deployments/values/table': [A, U], 'POST /deployments/values/find': [A, U], 'POST /deployments/git/preview': [U], 'GET /deployments/git/:x/zip': [U], 'POST /deployments/git/save': [U],
   'GET /deployments/credentials': ALL, 'GET /deployments/credentials/:x': ALL, 'POST /deployments/credentials': [U], 'POST /deployments/credentials/find': [U], 'POST /deployments/credentials/:x/decision': [P], 'POST /deployments/credentials/:x/withdraw': [U],

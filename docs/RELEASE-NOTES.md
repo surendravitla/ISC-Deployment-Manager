@@ -31,6 +31,26 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **"Report a problem" can open an issue on GitHub.** The person types what happened, reads what would be posted, with names,
   addresses and secrets taken out, and posts it from their own GitHub account. The app sends nothing. The file is still there,
   and an admin can switch the GitHub button off (Settings, Deploying).
+- **Fixed: one tenant under two names.** A pipeline that calls the tenant `acme.identitynow.com` and the app that calls it `acme`
+  now know it is the same: two deployments of one object are held as they should be, and "Never deploy to a tenant" counts for both.
+- **Fixed: a comparison of another branch** stayed on New deployment while the page named the branch from Settings, and a plan
+  used the older one. The page says so now, and doesn't plan until Git is read again.
+- **Less disk space.** The sealed copies of a tenant kept for a rollback are packed, also those of earlier deployments (in the background
+  after the upgrade). Settings shows how much space is used and by what. The page warns below 2 GB free, and below 200 MB nothing new
+  is planned or deployed; a rollback still is. An earlier version of the app can't read packed files: keep a backup before upgrading.
+- **Fast with a long history.** A list of 1,000 deployments that wait took more than 20 seconds; it takes a fifth of a second.
+- **Values from Excel, for many applications.** The downloaded file shows what the sandbox has in every line (the column was empty),
+  and a second sheet lists each value that repeats, such as one client id in 200 workflow steps: fill it in there once. On the page
+  the same is one button. Settings of how a connector works are no longer listed as if they differed between tenants.
+- **Changes made outside the app** no longer list a pipeline's deployment that called the tenant by its full address, an object the
+  app itself deleted, or anything deployed since the last check. The page says what counts, and when a check is old.
+- **A history of changes made outside the app**, for governance and audits: what was added, changed or deleted in which tenant, between
+  which checks, by whom where SailPoint's own audit names somebody, and how it ended. It is kept a year unless an admin sets another time (7 days to 7 years), and downloads for Excel.
+- **A secret named in Git and not set on the server** is asked for on the deploy screen, also from a file. The app said so before
+  and had no box for it.
+- **A feature used for the first time in a tenant** is pointed out to the approver until a deployment with it was verified there,
+  and no longer on every approval after that. Settings, Features shows where each was verified.
+- **An undone credential change** says "Undone, old secret in use" instead of "Put back".
 - **Approvals on one page.** Everything waiting for an approver, with its risk, what changes and who is affected; several
   can be approved or rejected together. Each is still checked and recorded on its own.
 - **The same object in two deployments.** The one planned first goes first; the later one is held, with a warning from

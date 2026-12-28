@@ -50,6 +50,13 @@ test('a workflow that is on is switched off, updated with its own secret referen
   assert.equal(o.definition.steps.Call.attributes.basicAuthPassword, '$.secrets.prd-2222');
   assert.equal(o.enabled, true);
   assert.ok(!JSON.stringify(prd.writes).includes('sbx-1111'), 'the sandbox reference is never sent');
+  // The first use of a feature in a tenant is pointed out once, not on every approval after it was verified there.
+  const first = (t: string) => json(`runs/${t}/plan.json`).cautions.filter((c: any) => /^First use in acme/.test(c.text)).length;
+  assert.equal(first('CHG20'), 1);
+  assert.equal(await cli('verify', '--run', 'runs/CHG20', '--actor', 'test-deployer'), 0);
+  sbx.objects['WORKFLOW::Acme Notify'].object!.definition.steps.Call.attributes.body = 'newer body';
+  assert.equal(await plan('CHG20B', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }), 0);
+  assert.equal(first('CHG20B'), 0);
 });
 
 test('a new secret in a workflow that is on: high risk, stays off, and can be left out', async () => {

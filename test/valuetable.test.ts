@@ -18,7 +18,7 @@ const url = '$.connectorAttributes.url';
 
 test('fields that usually differ between tenants, and those that do not', () => {
   for (const [k, v] of [['url', 'https://x.acme.test'], ['host', 'db1'], ['clientId', 'abc'], ['client_id', 'abc'], ['IQServiceHost', 'iq1'], ['userName', 'svc'], ['anything', 'ldap://dc1:389'], ['notify', 'ops@acme.test'], ['domainDN', 'DC=acme,DC=test']] as const) assert.equal(differsByTenant(k, v), true, k);
-  for (const [k, v] of [['pageSize', 100], ['enabled', true], ['connectorClass', 'sailpoint.connector.Rest'], ['usernameAttribute', 'uid'], ['url', '/users'], ['url', '{{$.step.url}}'], ['description', 'hello'], ['host', '']] as const) assert.equal(differsByTenant(k, v), false, k);
+  for (const [k, v] of [['pageSize', 100], ['searchScope', 'SUBTREE'], ['sequenceNumberForEndpoint', '1'], ['contextUrl', 'users/list'], ['enabled', true], ['connectorClass', 'sailpoint.connector.Rest'], ['usernameAttribute', 'uid'], ['url', '/users'], ['url', '{{$.step.url}}'], ['description', 'hello'], ['host', '']] as const) assert.equal(differsByTenant(k, v), false, k);
   const w = item('WORKFLOW', 'Acme Flow', { definition: { steps: { 'HTTP Request': { attributes: { url: 'https://api-sandbox.acme.test', oAuthClientId: 'c1', headers: { 'x-api-key': 'abcdefgh123' } } } } } });
   assert.deepEqual(likelyFields(w).map((f) => f.path.join('/')), ['definition/steps/HTTP Request/attributes/url', 'definition/steps/HTTP Request/attributes/oAuthClientId']);
 });
@@ -330,4 +330,33 @@ test('the table on the page: a file with empty cells keeps its rows, and propert
   const two = await valueTable(o as any, who, { tenant_values: one.tenant_values, secret_env: [], rows: one.rows, properties: 'HR_URL=https://q\nHR_USERNAME=new\n', tenant: 'qa.target.properties' });
   assert.deepEqual(two.rows.map((r) => [r.field, r.values.QA]), [['$.connectorAttributes.url', 'https://q'], ['$.connectorAttributes.username', 'new']]);
   assert.deepEqual(two.tenant_values.map((v) => `${v.name} ${v.types}`).sort(), ['HR_URL SOURCE::HR', 'HR_USERNAME SOURCE::HR']);
+  assert.deepEqual((await valueTable(o as any, who, { tenant_values: one.tenant_values, secret_env: [], rows: one.rows, properties: 'HR_URL=https://q', tenant: 'target.properties' })).ask, ['target'], 'no stage has that name here: it asks');
+  writeFileSync('data/policy.json', JSON.stringify({ stages: [{ name: 'target', target_prefix: 'ISC_DST' }] }));
+  assert.equal((await valueTable(o as any, who, { tenant_values: one.tenant_values, secret_env: [], rows: one.rows, properties: 'HR_URL=https://q', tenant: 'target.properties' })).tenant, 'target');
+});
+
+test('Excel for many places: the sandbox value is shown, one that repeats is filled in once, and the file reads back clean', async () => {
+  const { valueTable } = await import('../src/engine');
+  const { writeXlsx, readXlsx } = await import('../src/xlsx');
+  mkdirSync('data', { recursive: true });
+  writeFileSync('data/policy.json', JSON.stringify({ stages: [{ name: 'QA', target_prefix: 'ISC_DST' }, { name: 'Prod', target_prefix: 'ISC_PRD' }] }));
+  const o = { runsDir: 'data/runs', dataDir: 'data', policyPath: 'data/policy.json' } as any;
+  const who = { name: 'test-admin', identityId: 'id-test-admin', authorities: ['ORG_ADMIN'] } as any;
+  const step = (n: number, id: string) => ({ definition: { steps: Object.fromEntries(Array.from({ length: n }, (_x, i) => [`Call ${i}`, { attributes: { oAuthClientId: id, url: `https://api.acme.test/${i}` } }])) } });
+  const found = findRows([item('WORKFLOW', 'Acme One', step(30, 'client-sandbox')), item('WORKFLOW', 'Acme Two', step(3, 'client-sandbox')), item('WORKFLOW', 'Acme Two', step(3, 'client-sandbox')), item('WORKFLOW', 'Acme Other', step(1, 'another'))], [{ name: 'QA', items: [] }, { name: 'Prod', items: [] }], []);
+  assert.equal(new Set(found.map((r) => `${r.key}|${r.field}`)).size, found.length, 'two objects of one name: one set of rows');
+  const made = await valueTable(o, who, { tenant_values: [], secret_env: [], rows: found, make: 'table' });
+  const file = Buffer.from(made.file!.base64, 'base64');
+  const main = readXlsx(file, 'Values'), once = readXlsx(file, 'Same value once', true);
+  assert.ok(main.slice(1).every((l) => l[3]), 'every line shows what the sandbox has');
+  assert.deepEqual(once[1].slice(0, 3), ['client-sandbox', 'oAuthClientId', '33']);
+  // Filled in once for QA; one place has a value of its own.
+  once[1][3] = 'client-qa';
+  const own = main.find((l) => l[0] === 'WORKFLOW::Acme Two' && /Call 1.*oAuthClientId/.test(l[1]))!; own[4] = 'its-own';
+  const back = await valueTable(o, who, { tenant_values: [], secret_env: [], rows: found, xlsx: writeXlsx([{ name: 'Values', rows: main }, { name: 'Same value once', rows: once }] as any).toString('base64') });
+  assert.deepEqual(back.problems, []);
+  const ids = back.rows.filter((r) => /oAuthClientId/.test(r.field));
+  assert.equal(ids.filter((r) => r.values.QA === 'client-qa').length, 32);
+  assert.deepEqual(ids.filter((r) => r.values.QA !== 'client-qa').map((r) => [r.key, r.values.QA ?? '']), [['WORKFLOW::Acme Other', ''], ['WORKFLOW::Acme Two', 'its-own']]);
+  assert.ok(back.rows.every((r) => !r.values.Prod));
 });

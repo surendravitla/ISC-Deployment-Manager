@@ -135,19 +135,53 @@ export const fromCsv = (text: string, columns?: string[] | Columns): Read => fro
 /** Reads a table back from an Excel workbook: the sheet called Values, or the first one. */
 export function fromXlsx(file: Buffer, columns?: string[] | Columns): Read {
   let lines: string[][];
-  try { lines = readXlsx(file, SHEET); } catch { return { rows: [], problems: ['The file could not be read as an Excel workbook (.xlsx). In Excel use Save as, Excel workbook, without a password.'] }; }
-  return fromLines(lines.filter((l) => l.some((x) => x.trim())), columns);
+  let once: string[][];
+  try { lines = readXlsx(file, SHEET); once = readXlsx(file, ONCE, true); } catch { return { rows: [], problems: ['The file could not be read as an Excel workbook (.xlsx). In Excel use Save as, Excel workbook, without a password.'] }; }
+  const read = fromLines(lines.filter((l) => l.some((x) => x.trim())), columns);
+  if (read.ask?.length || once.length < 2) return read;
+  // The second sheet fills what the first one leaves empty.
+  const head = once[0].map((h) => h.trim());
+  const find: Columns = typeof columns === 'function' ? columns : (h) => (columns ?? []).find((c) => c.toLowerCase() === h.toLowerCase()) ?? null;
+  const cols = head.map((h, i) => ({ i, name: i > 2 && h ? find(h) : null })).filter((c): c is { i: number; name: string } => !!c.name && c.name !== 'Sandbox');
+  const given = new Map(once.slice(1).filter((l) => l[0]).map((l) => [sameAs(unquoted(l[0]), l[1] ?? ''), l]));
+  for (const r of read.rows) {
+    const l = r.secret ? undefined : given.get(sameAs(r.values.Sandbox ?? '', leafOf(r.field)));
+    if (l) for (const c of cols) if (!r.values[c.name] && (l[c.i] ?? '').trim()) r.values[c.name] = unquoted(l[c.i]).trim();
+  }
+  return read;
 }
 
 const SHEET = 'Values';
+/** The sheet with each sandbox value once, however many places hold it. */
+const ONCE = 'Same value once';
+const unquoted = (v: string) => (/^'[=+\-@\t\r']/.test(v) ? v.slice(1) : v);
+/** The last name in a field's path: url for $.definition.steps['HTTP Request'].attributes.url. */
+export const leafOf = (field: string): string => /(?:\.([A-Za-z0-9_-]+)|\['([^'\]]+)'\])(?:\[\d+\])*$/.exec(field)?.slice(1).find(Boolean) ?? '';
+/** Places that hold the same: the same value under the same name. An account "admin" of two systems is told apart by neither, so a person decides. */
+const sameAs = (value: string, leaf: string) => `${leaf.trim().toLowerCase()}|${value.trim()}`;
+
+/** Sandbox values that stand in several places and lack a value somewhere, the most used first. */
+export function repeated(rows: ValueRow[], columns: string[]): { value: string; leaf: string; places: number }[] {
+  const n = new Map<string, { value: string; leaf: string; places: number; open: boolean }>();
+  for (const r of rows) {
+    const value = r.values.Sandbox ?? '';
+    if (r.secret || !value) continue;
+    const k = sameAs(value, leafOf(r.field)), x = n.get(k) ?? { value, leaf: leafOf(r.field), places: 0, open: false };
+    x.places += 1; x.open ||= columns.some((c) => c !== 'Sandbox' && !r.values[c]);
+    n.set(k, x);
+  }
+  return [...n.values()].filter((x) => x.places > 1 && x.open).sort((a, b) => b.places - a.places || a.value.localeCompare(b.value)).map(({ open: _open, ...x }) => x);
+}
 /** Lines of the template that show the form. They are skipped when a file is read. */
 const EXAMPLE = /^[A-Z_]+::Example /;
 
 /** The table as an Excel workbook, with a second sheet that says how to fill it in. */
 export function toXlsx(rows: ValueRow[], columns: string[]): Buffer {
   const all = ['Sandbox', ...columns.filter((c) => c !== 'Sandbox')];
+  const same = repeated(rows, columns);
   return writeXlsx([
     { name: SHEET, head: true, widths: [34, 46, 10, ...all.map(() => 38)], rows: [[...HEAD, ...all], ...rows.map((r) => [r.key, r.field, r.secret ? 'secret' : 'value', ...all.map((c) => r.values[c] ?? '')])] },
+    ...(same.length ? [{ name: ONCE, head: true, widths: [60, 24, 10, ...all.slice(1).map(() => 60)], rows: [['Sandbox value', 'Field', 'Places', ...all.slice(1)], ...same.map((s) => [s.value, s.leaf, String(s.places), ...all.slice(1).map(() => '')])] }] : []),
     { name: 'How to fill in', head: true, widths: [22, 90, 60], rows: howTo(columns) },
   ]);
 }
@@ -165,6 +199,7 @@ function howTo(columns: string[]): string[][] {
     ['', 'A number, true or false is written as it is. A list or a group of fields is written as JSON.', '8443   or   true   or   ["OU=Staff","OU=Partners"]'],
     ['', 'Keep the first line and the order of the first three columns as they are. Lines can be added, sorted and deleted. A line left out here keeps the value it has in the app.', ''],
     ['', 'Lines whose object starts with "Example " are skipped.', 'SOURCE::Example HR'],
+    ['Same value once', 'The sheet of this name is there when one sandbox value stands in several places, such as one client id in 200 workflow steps. Fill it in there once: every one of those places that is still empty in the sheet Values gets it.', ''],
   ];
 }
 
@@ -295,6 +330,8 @@ export function withProperties(values: TenantValue[], tenant: string, given: Rec
 const ENDS = new Set(['url', 'uri', 'host', 'hostname', 'server', 'servers', 'domain', 'port', 'user', 'username', 'login', 'issuer', 'audience', 'database', 'dbname', 'sid',
   'instance', 'endpoint', 'address', 'email', 'bucket', 'region', 'principal', 'workspace', 'subdomain', 'dn', 'forest', 'tenant', 'environment', 'arn', 'scope',
   'client id', 'tenant id', 'account id', 'user id', 'subscription id', 'project id', 'org id', 'app id', 'application id', 'key id', 'user name', 'host name', 'search base', 'account name', 'service account', 'domain name', 'forest name']);
+/** Settings of how a connector works, which no tenant has of its own. */
+const NEVER = /(searchScope|sequenceNumberForEndpoint|ordinalNumberForEndpoint)$/i;
 const NOT_ENDS = /(class|type|script|template|version|format|namespace|attribute|filter|rule|pattern|schema|mapping)$/i;
 const ADDRESS = /^(https?|ldaps?|jdbc|sftp|ftp|wss?|amqps?):\S+$|^[^\s@]+@[^\s@]+\.[^\s@]+$|^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/i;
 
@@ -305,12 +342,14 @@ export function differsByTenant(leaf: string, value: unknown): boolean {
   if (/^\$\.|\{\{|^\/|^%%/.test(v) || v.length > 1000) return false;
   if (ADDRESS.test(v)) return true;
   const words = leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (NOT_ENDS.test(leaf) || !words.length) return false;
+  if (NEVER.test(leaf) || NOT_ENDS.test(leaf) || !words.length) return false;
+  // The path of a call behind the base address, which is a field of its own.
+  if (/^contextUrl$/i.test(leaf)) return false;
   return ENDS.has(words[words.length - 1]) || ENDS.has(words.slice(-2).join(' ')) || ENDS.has(words.join(''));
 }
 
 const PARTS: Record<string, string[]> = { SOURCE: ['connectorAttributes'], WORKFLOW: ['definition'], SERVICE_DESK_INTEGRATION: ['attributes'], TRIGGER_SUBSCRIPTION: ['httpConfig', 'eventBridgeConfig'] };
-const RUN_STATE = /^(since|status|healthy|lastAggregation|slpt|spConnector|cloud|connectorFileUpload|.*DeltaToken|deltaAggregation|encrypted|connector_files|supportEmail|issueTrackerUrl|helpUrl|docUrl|templateApplication)/;
+const RUN_STATE = /^(resMappingObj|since|status|healthy|lastAggregation|slpt|spConnector|cloud|connectorFileUpload|.*DeltaToken|deltaAggregation|encrypted|connector_files|supportEmail|issueTrackerUrl|helpUrl|docUrl|templateApplication)/;
 
 /** The fields of an object that usually differ between tenants, with what they hold. */
 export function likelyFields(it: SpItem): { path: Path; value: string }[] {
@@ -341,11 +380,14 @@ export interface FoundRow extends ValueRow {
  */
 export function findRows(sandbox: SpItem[], stages: { name: string; items: SpItem[] }[], saved: ValueRow[], extraSecrets: Set<string> = new Set()): FoundRow[] {
   const out: FoundRow[] = [];
+  const seen = new Set<string>();
   const by = new Map(saved.map((r) => [`${r.key}|${r.field}`.toLowerCase(), r]));
   const there = stages.map((s) => ({ name: s.name, items: new Map(s.items.map((i) => [keyOf(i).toLowerCase(), i])) }));
   for (const it of sandbox) {
     const key = keyOf(it);
-    if (!PARTS[key.split('::')[0]]) continue;
+    // Two objects of one name can't be told apart, here or in a deployment: one set of rows stands for them.
+    if (!PARTS[key.split('::')[0]] || seen.has(key.toLowerCase())) continue;
+    seen.add(key.toLowerCase());
     const newIn = there.filter((s) => !s.items.has(key.toLowerCase())).map((s) => s.name);
     for (const f of likelyFields(it)) {
       const field = fieldPath(f.path);

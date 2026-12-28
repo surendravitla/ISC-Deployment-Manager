@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -56,6 +56,10 @@ export class DeploymentsApiService {
 
   dependencies(keys: string[], git = false): Promise<DependencyResult> {
     return this.post<DependencyResult>('deployments/dependencies', { keys, from: git ? 'git' : 'sandbox' });
+  }
+
+  outsideHistory(): Promise<{ changes: OutsideChange[]; keptDays: number; everyHours: number }> {
+    return this.get('deployments/drift/history');
   }
 
   drift(): Promise<DriftStage[]> {

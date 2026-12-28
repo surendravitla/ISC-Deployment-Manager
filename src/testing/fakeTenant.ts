@@ -168,6 +168,8 @@ export class FakeTenant {
   /** Sources whose deep configuration test fails. */
   misconfiguredSources = new Set<string>();
   calls: string[] = [];
+  /** Audit events, as SailPoint's search index "events" gives them. */
+  events: { created: string; action: string; type?: string; status?: string; actor?: { name: string }; target?: { name: string } }[] = [];
   /** Each search's index and query, in order. */
   searches: string[] = [];
   /** When each call arrived (milliseconds), in the order of calls. */
@@ -386,7 +388,7 @@ export class FakeTenant {
       let hits: Record<string, any>[];
       try {
         this.searches.push(`${b.indices?.[0] ?? 'identities'}: ${b.query?.query ?? '*'}`);
-        hits = this.search(String(b.indices?.[0] ?? 'identities'), String(b.query?.query ?? '*'));
+        hits = b.indices?.[0] === 'events' ? this.events.filter((e) => String(b.query?.query ?? '').includes(`"${String(e.target?.name ?? '').split(' [')[0]}"`)) : this.search(String(b.indices?.[0] ?? 'identities'), String(b.query?.query ?? '*'));
       } catch (e) {
         return this.send(res, 400, { error: String(e) });
       }

@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-153 cases. On a real tenant: 125 yes, 8 planned only, 11 not yet, 9 not needed there. A note says when only part of a case was tried.
+213 cases. On a real tenant: 151 yes, 8 planned only, 44 not yet, 10 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -223,3 +223,94 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Not yet |
 | 152 | The HTTP action is allowed again: Mark fixed, Deploy held-back objects | Deployed under the same approval | platform, screens, buttons | Not yet. SailPoint has given no date |
 | 153 | Searches in a large plan | 40 names in a search; counts stop at the setting | features, platform | Yes. 217 objects |
+
+## Values and secrets from files
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 154 | Find values | Addresses, accounts and secrets of sources and workflows, with what each tenant has | valuetable, screens, buttons | Yes. 143 objects, 2,680 values; three faults fixed |
+| 155 | Download Excel, fill in, upload | The sandbox's value in every line; read back without a remark | valuetable, buttons | Yes. Uploaded and deployed; download with the fix not yet |
+| 156 | One value that repeats in many places | Filled in once, in the second sheet or with one button | valuetable | Not yet |
+| 157 | CSV, with commas or semicolons | Read as Excel saves it | valuetable, buttons | Yes. Both, deployed |
+| 158 | Properties files, one for each tenant | Read as Java reads them; a password in one is left out and said | valuetable, buttons | Yes. Deployed |
+| 159 | A tenant's usual name in a file or heading, such as prod | Known after one question | valuetable, buttons | Yes |
+| 160 | Changed values uploaded again | Only the objects that use them are in the plan | valuetable | Yes |
+| 161 | Secrets file on the deploy screen | Fills the boxes; kept nowhere | screens, buttons | Not yet. A fault fixed: a secret named in Git had no box |
+| 162 | properties and CSV files in Git | Used by the pipeline of that tenant | valuetable | Yes. Properties to two tenants; CSV not yet |
+| 163 | Values that are missing: warn, block, exception | As set for the stage | valuetable | Yes. Azure DevOps |
+| 164 | Production gets its own values | Never those of the tenant before | features, valuetable | Yes. Transforms through three pipelines; sources and workflows not yet |
+
+## Pipelines with the app
+
+For GitHub, GitLab, Azure DevOps and Jenkins (GH, GL, AZ, JK).
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 165 | Listed in the app, with people, checks and evidence | Beside the app's own deployments | pipelineapp, steps | Yes. All four |
+| 166 | Approved in the app | Waits, then deploys exactly that plan | pipelineapp, steps | Yes. All four |
+| 167 | Own change, or a person the app can't find | Nobody can approve it | pipelineapp | Yes. GL |
+| 168 | One tenant, then the next | Planned again with that tenant's values, approved again | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
+| 169 | Roll back the first tenant | As it was | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
+| 170 | Roll back only the second tenant: delete what was added | The first stays | steps | Yes. GH, GL, AZ; JK not yet |
+| 171 | Roll back only the second tenant: put back what was changed | The first stays | steps | Not yet |
+| 172 | Stopped halfway, then rolled back | What was written is undone | steps | Yes. GL |
+| 173 | Freeze, missing secret, approver who deploys | Refused before anything is written | steps | Yes |
+| 174 | The app is updated while a pipeline waits | It goes on waiting | pipelineapp | Yes. JK |
+| 175 | Rules changed together with a change | The older rules count, and it is said | steps | Yes. AZ |
+| 176 | A script of the customer's own | As the guide says | steps | Not yet |
+
+## From non-production to production
+
+How most customers work: two tenants, developed in one and deployed to the other. Each type is created, changed, put back by a rollback and, where the app can, deleted; straight from tenant to tenant and again from Git.
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 177 | Transform | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 178 | Cloud rule | Created, changed, rolled back; its values, owner and secrets are production's own (planned and reviewed by SailPoint) | e2e, everyfeature, importparts | Not yet between the two |
+| 179 | Connector rule | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 182 | Identity profile, lifecycle state | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 183 | Identity attributes | Created, changed, rolled back; its values, owner and secrets are production's own (plan only on a shared tenant) | e2e, everyfeature, importparts | Not yet between the two |
+| 184 | Access profile | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 185 | Role | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 186 | Governance group | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 188 | Workflow, launcher | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 189 | Form | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 190 | Notification template | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 191 | Password policy, password instructions | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 192 | Event trigger subscription | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 193 | Service desk integration | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 194 | Organization settings, access request settings, branding | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 195 | One application whole: source, rules, transforms, profiles, roles, workflow, form | One deployment, in the right order | e2e | Not yet |
+| 196 | The same again with nothing changed | Nothing to deploy | e2e | Not yet |
+| 197 | Three tenants: development, test, production | The same change in each, in order | features, screens | Yes. Few objects |
+
+## Size
+
+Time to compare, plan, deploy, verify and roll back, and the memory used, are written down for each.
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 198 | 100 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. 150 roles, 217 objects |
+| 199 | 500 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 200 | 1,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 201 | 3,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 202 | 5,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 203 | A history of 1,000 deployments | The list opens at once | tenantname | Not needed |
+| 204 | A list of thousands to choose from | 25 on a page, search, one type at a time | buttons | Yes. 1,439 objects |
+
+## Two ways to install
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 205 | Shared server with HTTPS: clean install from the README | Ready, with one container and a certificate |  | Yes. Azure |
+| 206 | Several people at once | Nobody waits for another's page; one deployment per tenant | shared, server | Not yet. Two people |
+| 207 | Server restarted during a deployment | Goes on or says what to do | crash | Yes. On version 1.1 |
+| 208 | Backup, then restore on another server | Deployments, settings and sealed records are readable |  | Not yet |
+| 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes. On version 1.1; 1.2 not yet |
+| 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Not yet |
+| 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Not yet |
+| 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Not yet |
+| 213 | Upgrade of either, with its data | Everything kept |  | Yes. The server |

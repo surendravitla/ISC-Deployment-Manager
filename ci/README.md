@@ -84,8 +84,12 @@ production only after it was deployed and verified in the first tenant. It gets 
 Where several properties files could be meant, `ISCDM_PROPERTIES` names the first tenant's file and
 `ISCDM_PROPERTIES_PRODUCTION` that of the stage "production".
 
+Both tenants use the tool's environment `production` unless you name another one for the first: `FIRST_ENVIRONMENT` (GitHub as a
+variable, GitLab in the file) or `environment` in `path` (Azure DevOps). Do that when only production should ask somebody before it deploys.
+
 **In a closed network.** The runner needs to reach the API addresses of your tenants, the repository in `APP_REPOSITORY` and
-the npm registry. Copy our repository to your own Git server and point `APP_REPOSITORY` at the copy; point npm at your own
+the npm registry. Copy our repository to your own Git server and point `APP_REPOSITORY` at the copy (a private copy on GitHub also needs a secret
+`APP_REPOSITORY_KEY`, a token that may read it; in the other tools put the token into the address, from a secret variable); point npm at your own
 registry with an `.npmrc` on the runner. For a proxy, set `"network": { "proxy": "http://proxy.example:8080" }` in `policy.json`.
 
 **How long the records are kept.** The files include GitHub 90 days, GitLab a year; Jenkins and Azure DevOps follow the

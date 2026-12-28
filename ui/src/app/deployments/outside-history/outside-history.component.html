@@ -1,0 +1,26 @@
+@if (error()) { <p class="panel-note bad-text" role="alert">{{ error() }}</p> }
+@if (all(); as a) {
+  <div class="bar">
+    <label class="field"><span>Period</span><select [ngModel]="days()" (ngModelChange)="days.set(+$event); list.page.set(0)">@for (d of periods; track d) { <option [value]="d">{{ period(d) }}</option> }</select></label>
+    <label class="field"><span>Search the history</span><input type="search" [ngModel]="list.query()" (ngModelChange)="list.search($event)"></label>
+    <button class="btn" type="button" (click)="download()" [disabled]="!list.rows().length"><app-icon name="download" />Download for Excel (CSV)</button>
+  </div>
+  <app-list-types [list]="list" label="history" />
+  @if (!list.rows().length) { <p class="panel-note">{{ a.length ? 'Nothing in this period.' : 'No change made outside the app has been found so far.' }}</p> }
+  @else {
+    <div class="scroll" tabindex="0" role="region" aria-label="History of changes made outside the app">
+      <table class="table w860">
+        <thead><tr><th scope="col">Object</th><th scope="col">Tenant</th><th scope="col">Change</th><th scope="col">Between these checks</th><th scope="col">By, in SailPoint's audit</th><th scope="col">Now</th></tr></thead>
+        <tbody>@for (x of list.shown(); track $index) {
+          <tr><th scope="row" class="break">{{ splitKey(x.key).name }}<span class="sub">{{ splitKey(x.key).type }}</span></th><td class="mono">{{ x.tenant }}</td>
+            <td><span class="badge" [class.ok]="x.change === 'added'" [class.warn]="x.change === 'changed'" [class.bad]="x.change === 'deleted'">{{ word(x) }}</span>@if (x.fields.length) { <span class="sub break">{{ x.fields.slice(0, 4).join(', ') }}{{ x.fields.length > 4 ? ' and ' + (x.fields.length - 4) + ' more' : '' }}</span> }</td>
+            <td class="quiet">{{ when(x.after) }}<span class="sub">and {{ when(x.foundAt) }}</span></td>
+            <td class="break">{{ who(x) }}@for (w of (x.who ?? []).slice(0, 2); track $index) { <span class="sub">{{ w.action }}, {{ when(w.at) }}</span> }</td>
+            <td>{{ end(x) }}@if (x.endAt) { <span class="sub">{{ when(x.endAt) }}</span> }</td></tr>
+        }</tbody>
+      </table>
+    </div>
+    <app-pager [list]="list" label="history" />
+  }
+  <p class="panel-note quiet">Kept for {{ keptDays() }} days (Settings, Drift and daily summary). Names come from SailPoint's own audit events about exactly that object between the two checks. A change made with an access token is under the name of the token's owner, and an import names no person.{{ everyHours() ? '' : ' Checks run only when somebody presses Check now: set them to run every day so that nothing is found late.' }}</p>
+} @else if (!error()) { <p class="panel-note" role="status">Loading</p> }

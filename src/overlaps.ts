@@ -7,6 +7,8 @@
  * author, the approver and the deployer. It covers rolling back as well: undoing an older deployment would put back
  * its old copy of an object that a newer one has changed since.
  */
+import { sameTenant, tenantWord } from './tenantname';
+
 export interface OpenPlan {
   id: string;
   ticket: string;
@@ -31,9 +33,20 @@ const plain = (key: string) => key.replace(/^DELETE::/, '').toLowerCase();
 
 /** The keys of `mine` that `other` writes too, in the same tenant. */
 export function sharedKeys(mine: { target: string; keys: string[] }, other: { target: string; keys: string[] }): string[] {
-  if (mine.target.toLowerCase() !== other.target.toLowerCase()) return [];
+  if (!sameTenant(mine.target, other.target)) return [];
   const theirs = new Set(other.keys.map(plain));
   return mine.keys.filter((k) => theirs.has(plain(k)));
+}
+
+/** For a long list: the plans that share an object with one, found without comparing every plan with every other. */
+export function sharedWith(all: OpenPlan[]): (me: OpenPlan) => OpenPlan[] {
+  const by = new Map<string, OpenPlan[]>();
+  const at = (p: OpenPlan, key: string) => `${tenantWord(p.target).toLowerCase()} ${plain(key)}`;
+  for (const p of all) {
+    if (p.state === 'closed') continue;
+    for (const k of new Set(p.keys.map((x) => at(p, x)))) { const l = by.get(k); if (l) l.push(p); else by.set(k, [p]); }
+  }
+  return (me) => { const found = new Set(me.keys.flatMap((k) => by.get(at(me, k)) ?? [])); return all.filter((p) => found.has(p)); };
 }
 
 /** Older records hold whole seconds, newer ones milliseconds, so times are compared as times. */

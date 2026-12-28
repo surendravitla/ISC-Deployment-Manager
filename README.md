@@ -819,7 +819,7 @@ switched on (Settings, Features), the **Credentials** page does it for one tenan
 | Where it is | What happens |
 |---|---|
 | Parameter Storage | The value is replaced once. Every workflow that reads it follows |
-| A workflow step | The step is moved to a parameter: version 3 of SailPoint's web request action. The workflow is off for a few seconds. "Put them back" undoes the move |
+| A workflow step | The step is moved to a parameter: version 3 of SailPoint's web request action. The workflow is off for a few seconds. "Undo: use the old secret again" undoes the move |
 | A source | The field is replaced, and the connection tested |
 | A step the app can't change | Listed with the reason and a link. Somebody types it in SailPoint's own editor, and "Check what is left" says which are still to do |
 

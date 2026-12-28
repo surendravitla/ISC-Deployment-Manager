@@ -284,7 +284,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     return [...groups.values()];
   });
 
-  readonly typedFields = computed(() => (this.data()?.plan.coverage?.secrets ?? []).filter((x) => x.state === 'enter' && this.typedAllowed(x.key)));
+  readonly typedFields = computed(() => (this.data()?.plan.coverage?.secrets ?? []).filter((x) => (x.state === 'enter' || this.needsSecret(x)) && this.typedAllowed(x.key)));
+  /** Named in the files or in Settings, and not set where the app runs: the deploy can't start without it. */
+  needsSecret(x: { key: string; field: string }): boolean { return !!this.data()?.actions.secretsNotSet?.includes(`${x.key}|${x.field}`); }
+  readonly secretsNeeded = computed(() => this.typedFields().filter((x) => this.needsSecret(x) && !this.typedValue(x.key, x.field)).length);
 
   typedValue(key: string, field: string): string {
     this.typedVersion();
@@ -639,6 +642,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   readonly scope = computed(() => (this.data() ? scopeRows(this.data()!.plan) : []));
+  readonly valueList = new ListView(() => this.data()?.plan.substitutions ?? [], (x) => `${splitKey(x.key).name} ${x.value ?? ''} ${x.path} ${x.from} ${x.to}`, (x) => splitKey(x.key).type);
+  readonly secretList = new ListView(() => this.data()?.plan.coverage?.secrets ?? [], (x) => `${splitKey(x.key).name} ${x.field}`, (x) => splitKey(x.key).type);
   readonly scopeList = new ListView(() => this.scope(), (r) => `${r.objectName} ${r.field}`, (r) => r.objectType);
   readonly impact = computed(() => (this.data() ? impactRows(this.data()!.plan) : []));
   readonly profiles = computed(() => Object.entries(this.data()?.plan.impact?.profiles ?? {}));

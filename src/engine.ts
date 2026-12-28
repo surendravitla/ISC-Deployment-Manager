@@ -14,10 +14,10 @@ import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAcce
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { secretNames, uploadedFiles, withClusters } from './sourceroute';
 import { readText } from './text';
-import { readSealed, sealExisting, writeSealed } from './sealed';
+import { packExisting, readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, setDeployInputs, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
+import { Attachment, DeployInputs, configureExtras, untypedDeletes, deployChecks, keepAttachmentsWithRun, saveAttachment, secretsNotSet, setDeployInputs, verifiedIn, withFilesOf, withPseudoItems, withRepoFiles } from './coverage';
 import { type DeployFrom, type SecretEnv, type TenantValue, validateExtras, featureList, featureOffText, featureOn } from './extras';
 import { DELETABLE, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
@@ -37,10 +37,11 @@ import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers,
 } from './policy';
 import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, windowProblem } from './governance';
-import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed } from './tenantdrift';
+import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed, outsideChanges, shownDrift, OutsideChange } from './tenantdrift';
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
-import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys } from './overlaps';
+import { sameTenant, tenantWord } from './tenantname';
+import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
@@ -103,6 +104,7 @@ function sealOnce(dataDir: string): void {
   if (sealedDirs.has(dataDir)) return;
   sealedDirs.add(dataDir);
   try { sealExisting(dataDir); } catch { /* tried again at the next start */ }
+  void packExisting(dataDir).catch(() => undefined);
 }
 const policyOf = (o: EngineOptions): Policy => {
   applyConnections(dataDirOf(o));
@@ -346,7 +348,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   else if (running?.kind === 'deploy' || (busy && label === 'Deploy stopped part-way')) [label, tone] = ['Deploying', 'info'];
   const events = run.events();
   return {
-    id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: p.target,
+    id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: tenantWord(p.target),
     adds: addedKeys(p).length, deletes: deletedKeys(p).length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
@@ -424,10 +426,11 @@ function openPlan(run: Run, s: DeploymentSummary): OpenPlan {
 
 function openPlans(o: EngineOptions): OpenPlan[] {
   if (!existsSync(o.runsDir)) return [];
+  const policy = policyOf(o);
   return readdirSync(o.runsDir).flatMap((d) => {
     try {
       const r = openRun(o, d);
-      return r ? [openPlan(r, summary(r, dataDirOf(o), policyOf(o)))] : [];
+      return r ? [openPlan(r, summary(r, dataDirOf(o), policy))] : [];
     } catch { return []; }
   });
 }
@@ -449,18 +452,18 @@ export function overlapsForKeys(o: EngineOptions, keys: string[], stage?: string
 export function listDeployments(o: EngineOptions): DeploymentSummary[] {
   if (!existsSync(o.runsDir)) return [];
   const policy = policyOf(o);
-  return readdirSync(o.runsDir)
+  const all = readdirSync(o.runsDir)
     .filter((d) => statSync(join(o.runsDir, d)).isDirectory())
     .map((d) => openRun(o, d))
     .filter((r): r is Run => r !== null)
     // One deployment whose files can't be read never hides the others; opening it says what is wrong.
-    .flatMap((r) => { try { return [{ r, s: summary(r, dataDirOf(o), policy) }]; } catch { return []; } })
-    .map(({ r, s }, _i, all) => {
-      // Plans are only compared when there is one that could be held.
-      if (!OPEN_LABELS.has(s.status)) return s;
-      const plans = all.filter((x) => x.s.target === s.target).map((x) => openPlan(x.r, x.s));
-      return { ...s, held: overlapHold(overlapsOf(openPlan(r, s), plans)) };
-    })
+    .flatMap((r) => { try { return [{ r, s: summary(r, dataDirOf(o), policy) }]; } catch { return []; } });
+  // Plans are only compared when there is one that could be held, each with those that share an object with it.
+  const open = all.some((x) => OPEN_LABELS.has(x.s.status));
+  const plans = open ? all.map((x) => openPlan(x.r, x.s)) : [];
+  const sharing = sharedWith(plans);
+  return all
+    .map(({ s }, i) => (OPEN_LABELS.has(s.status) ? { ...s, held: overlapHold(overlapsOf(plans[i], sharing(plans[i]))) } : s))
     .sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
 }
 
@@ -505,6 +508,8 @@ export interface Capabilities {
   /** The desktop app or the command line: one person's copy, where the app's rules guide and the person's own SailPoint rights decide. */
   singleUser: boolean;
   /** A newer release, when there is one and the check is on. */
+  /** How much space is left where the records are kept, once it gets short. */
+  spaceLow: string | null;
   update: { current: string; latest: string; url: string } | null;
   /** For an admin of a server: nobody is listed, so everyone who can sign in to the tenant may open the app ('open') or also approve ('approve'). */
   openToEveryone: 'open' | 'approve' | null;
@@ -550,6 +555,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     canApprove: approver.allowed, canAdmin: admin.allowed,
     viewOnly: !author.allowed && !deployer.allowed && !approver.allowed && !admin.allowed,
     singleUser: process.env.ISCDM_WEB !== '1',
+    spaceLow: ((free) => (free !== null && free < SPACE_LOW ? megabytes(free) : null))(freeSpace(dataDirOf(o))),
     update: await updateCheck(o).catch(() => null),
     openToEveryone: admin.allowed && process.env.ISCDM_WEB === '1' && !listed(p.roles.viewers) ? (listed(p.roles.approvers) ? 'open' : 'approve') : null,
     setup: setupState(o, p),
@@ -629,6 +635,8 @@ export interface ActionState {
   /** Objects the deploy held back (the target refused them for a switched-off feature), not deployed since. */
   heldBack: { key: string; reason: string; because?: string; triedAgainAt?: string }[];
   canDeployHeldBack: boolean;
+  /** Secrets a variable should hold and doesn't, as TYPE::name|field: asked for on the deploy screen. */
+  secretsNotSet: string[];
   cannotDeployHeldBackReason: string | null;
   /** Fix and plan again, or withdraw: the author or an admin, before anything is deployed. */
   canChange: boolean;
@@ -911,7 +919,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   return {
     canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, cannotRollbackReason: rollbackReason, busy, addedObjects, paused, overlaps,
     leftToDelete, canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
-    heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
+    secretsNotSet: pipelineOf(run) || run.has('deploy.json') && !pausedJournal(run) ? [] : ((q) => secretsNotSet(q.coverage, q.target, q.stage ?? ''))(run.load<Plan>('plan.json')), heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
     canChange: changeReason === null, cannotChangeReason: changeReason,
     withdrawn: run.has('withdrawn.json') ? run.load<Withdrawal>('withdrawn.json') : null,
   };
@@ -1026,7 +1034,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
     const deletes = p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length));
     const access = p.analysis?.access ?? [];
     out.push({
-      id: s.id, ticket: p.ticket, title: p.title || p.ticket || s.id, author: p.author, target: p.target, stage: s.stage, planned: p.created,
+      id: s.id, ticket: p.ticket, title: p.title || p.ticket || s.id, author: p.author, target: tenantWord(p.target), stage: s.stage, planned: p.created,
       risk: p.risk ?? null, adds: p.adds.filter((k) => !k.startsWith('DELETE::')), deletes,
       modifies: Object.entries(p.modifies).map(([key, changes]) => ({ key, fields: [...new Set(changes.map((c) => c.path))] })),
       gained: access.reduce((n, r) => n + (r.gained ?? 0), 0), lost: access.reduce((n, r) => n + (r.lost ?? 0), 0),
@@ -1320,6 +1328,7 @@ function sourceRefused(policy: Policy, git: boolean): string | null {
 
 export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: NewDeployment): Promise<JobRecord & { deploymentId: string }> {
   const who = await mustHaveRole(o, 'authors', viewer);
+  mustHaveSpace(o);
   const fixing = req.replace ? mustRun(o, String(req.replace)) : null;
   if (fixing) {
     mustBeOurs(fixing);
@@ -1503,6 +1512,7 @@ export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer |
   const run = mustRun(o, id);
   mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
+  mustHaveSpace(o);
   const a = await actionState(o, run, who);
   if (!a.canDeploy) throw new EngineError(a.cannotDeployReason ?? 'Not allowed.', 409);
   // Secrets typed on the deploy screen stay in memory for this deploy only.
@@ -1593,6 +1603,7 @@ export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: 
   const run = mustRun(o, id);
   mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
+  mustHaveSpace(o);
   const a = await actionState(o, run, who);
   if (!a.canDeployHeldBack) throw new EngineError(a.cannotDeployHeldBackReason ?? 'Not allowed.', 409);
   const dst = runTarget(o, run.load<Plan>('plan.json'));
@@ -1888,11 +1899,11 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     return fresh;
   });
   const run = mustRun(o, id);
-  const stage = stages(o).find((s) => stageClient(s)?.tenantName.toLowerCase() === plan.target.toLowerCase());
+  const stage = stages(o).find((s) => sameTenant(stageClient(s)?.tenantName ?? '', plan.target));
   const wrote = !!(files['deploy.json'] || files['deploy-journal.json'] || files['rollback.json']);
   if (wrote && stage) markDeployed(dataDirOf(o), stage.name, [...plan.adds, ...Object.keys(plan.modifies)]);
   if (isNew && link.approveIn === 'app' && !link.problems.length && !wrote) {
-    await notify(policy, { event: 'planned', runId: id, ticket, title: plainText(plan.title), target: plan.target, actor: plainText(plan.author),
+    await notify(policy, { event: 'planned', runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
       summary: `Planned in ${link.tool} and waiting for approval here: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`) }, client(o, 'target')).catch(() => []);
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
@@ -2139,10 +2150,18 @@ export async function driftStatus(o: EngineOptions, viewer: Viewer | null): Prom
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
   return stages(o).filter((st) => !policy.drift.stages?.length || policy.drift.stages.includes(st.name)).map((st) => {
-    const latest = latestDrift(dataDirOf(o), st.name);
+    const latest = shownDrift(dataDirOf(o), st.name);
     const trimmed = latest ? { ...latest, added: latest.added.slice(0, 50), removed: latest.removed.slice(0, 50), changed: Object.fromEntries(Object.entries(latest.changed).slice(0, 50)) } : null;
     return { stage: st.name, tenant: stageClient(st)?.tenantName ?? null, latest: trimmed, count: driftCount(latest), everyHours: policy.drift.every_hours, running: isBusy(`drift:${st.name}`, dataDirOf(o)), lastJob: lastJobFor(o, `drift:${st.name}`) };
   });
+}
+
+/** What was changed in every tenant without a deployment, for as long as Settings keeps it. */
+export async function outsideHistory(o: EngineOptions, viewer: Viewer | null): Promise<{ changes: OutsideChange[]; keptDays: number; everyHours: number }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const { drift } = policyOf(o);
+  const changes = stages(o).flatMap((st) => outsideChanges(dataDirOf(o), st.name)).sort((a, b) => b.foundAt.localeCompare(a.foundAt));
+  return { changes: changes.slice(0, 20_000), keptDays: drift.keep_days ?? 365, everyHours: drift.every_hours };
 }
 
 async function mustApproveOrDeploy(o: EngineOptions, viewer: Viewer | null): Promise<Viewer> {
@@ -2157,7 +2176,7 @@ async function mustApproveOrDeploy(o: EngineOptions, viewer: Viewer | null): Pro
 async function runDrift(o: EngineOptions, st: Stage, actor: string, step: (s: string) => void = () => undefined): Promise<DriftReport> {
   const policy = policyOf(o);
   const before = latestDrift(dataDirOf(o), st.name);
-  const r = await checkDrift(needStageClient(st), dataDirOf(o), st.name, actor, policy.drift.types, step);
+  const r = await checkDrift(needStageClient(st), dataDirOf(o), st.name, actor, policy.drift.types, step, policy.drift.keep_days ?? 365);
   const n = driftCount(r);
   // Alert when something changed outside the app, once per distinct set of changes.
   const sig = (x: DriftReport | null) => (x ? JSON.stringify([x.added, x.removed, Object.keys(x.changed)]) : '');
@@ -2255,7 +2274,7 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
   }
   let drift = 0;
   for (const st of stages(o)) {
-    const r = latestDrift(dataDirOf(o), st.name);
+    const r = shownDrift(dataDirOf(o), st.name);
     const n = r && !r.accepted ? driftCount(r) : 0;
     if (n) {
       drift += n;
@@ -2408,12 +2427,31 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
 }
 
 /** Where this server keeps its records, for admins: facts only, nothing here can be changed on the screen. */
-export interface StorageView { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file' }
+export interface StorageView { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file'; usedBytes: number; largest: { id: string; bytes: number }[] }
+
+/** Free space where the records are kept, for tests as well. Null: this file system doesn't tell. */
+let freeSpace = (folder: string): number | null => { try { const f = statfsSync(folder); return f.bavail * f.bsize; } catch { return null; } };
+export function useFreeSpace(fn: typeof freeSpace): void { freeSpace = fn; }
+/** Below this nothing new is started: a deployment has to be able to keep its rollback point and what it wrote. */
+const SPACE_NEEDED = 200 * 1024 * 1024;
+const SPACE_LOW = 2 * 1024 * 1024 * 1024;
+const megabytes = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.floor(n / 1024 ** 2)} MB`);
+function mustHaveSpace(o: EngineOptions): void {
+  const free = freeSpace(dataDirOf(o));
+  if (free !== null && free < SPACE_NEEDED) throw new EngineError(`The disk this app keeps its records on has only ${megabytes(free)} left, so nothing new is started: a deployment has to keep its rollback point. Free some space or make the disk larger, then try again.`, 507);
+}
+
+function sizeOf(path: string): number {
+  let n = 0;
+  try { for (const f of readdirSync(path)) { const p = join(path, f), st = statSync(p); n += st.isDirectory() ? sizeOf(p) : st.size; } } catch { /* gone meanwhile */ }
+  return n;
+}
+
 function storageOf(o: EngineOptions): StorageView {
   const folder = dataDirOf(o);
-  let freeBytes: number | null = null;
-  try { const f = statfsSync(folder); freeBytes = f.bavail * f.bsize; } catch { /* not told by this file system */ }
-  return { folder, settingsFile: o.policyPath ?? null, deployments: listDeployments(o).length, freeBytes, keyFrom: process.env.ISCDM_SECRETS_KEY ? 'environment' : 'file' };
+  const freeBytes = freeSpace(folder);
+  const runs = existsSync(o.runsDir) ? readdirSync(o.runsDir).map((id) => ({ id, bytes: sizeOf(join(o.runsDir, id)) })) : [];
+  return { usedBytes: sizeOf(folder), largest: runs.sort((a, b) => b.bytes - a.bytes).slice(0, 5), folder, settingsFile: o.policyPath ?? null, deployments: listDeployments(o).length, freeBytes, keyFrom: process.env.ISCDM_SECRETS_KEY ? 'environment' : 'file' };
 }
 
 function connectionsView(o: EngineOptions, policy: Policy) {
@@ -2706,7 +2744,8 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
   let shown: ValueRow[] | null = null;
   if (Array.isArray(b.rows)) {
     const rows = b.rows.filter((r: any) => typeof r?.key === 'string' && typeof r?.field === 'string').map((r: any): ValueRow => ({ key: r.key, field: r.field, secret: r.secret === true,
-      values: Object.fromEntries(Object.entries(r.values ?? {}).filter(([, v]) => typeof v === 'string' && v !== '')) as Record<string, string> }));
+      // Whoever fills in the file has to see what the sandbox has.
+      values: Object.fromEntries(Object.entries({ ...(b.make === 'table' && r.secret !== true ? { Sandbox: r.now?.Sandbox } : {}), ...(r.values ?? {}) }).filter(([, v]) => typeof v === 'string' && v !== '')) as Record<string, string> }));
     // Rows still without a value are in the file, so that they can be filled in there.
     shown = rows;
     extras = withRows(extras, rows);
@@ -2721,7 +2760,8 @@ export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { t
     extras = withRows(extras, [...rowsOf(extras).filter((r) => !mine.has(id(r))), ...read.rows]);
   }
   if (typeof b.properties === 'string' && b.properties) {
-    const word = wordOf(b.tenant ?? '');
+    // target.properties: "target" is the usual ending, and also the name of a path's first stage unless it was given another.
+    const word = wordOf(b.tenant ?? '') || (b.tenant ?? '').replace(/^.*[\\/]/, '').replace(/\.properties$/i, '');
     const to = find(word);
     if (to === null) ask = [word || 'this file'];
     else if (to) {
@@ -2769,9 +2809,9 @@ export async function startFindValues(o: EngineOptions, viewer: Viewer | null, k
   });
 }
 
-export async function safetyResults(o: EngineOptions, viewer: Viewer | null): Promise<{ results: ReturnType<typeof readSafety>; features: ReturnType<typeof featureList> }> {
+export async function safetyResults(o: EngineOptions, viewer: Viewer | null): Promise<{ results: ReturnType<typeof readSafety>; features: (ReturnType<typeof featureList>[number] & { verifiedIn: string[] })[] }> {
   await mustHaveRole(o, 'authors', viewer);
-  return { results: readSafety(dataDirOf(o)), features: featureList(dataDirOf(o)) };
+  return { results: readSafety(dataDirOf(o)), features: ((seen) => featureList(dataDirOf(o)).map((f) => ({ ...f, verifiedIn: seen.get(f.id) ?? [] })))(verifiedIn(o.runsDir)) };
 }
 
 /** Export to Git, step 1: writes the files to a staging folder, scans them and shows the remote. Authors only. */

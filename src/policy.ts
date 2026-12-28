@@ -143,6 +143,8 @@ export interface TemplateSpec {
 export interface DriftSettings {
   /** Hours between checks (0 = only when someone presses "Check now"). */
   every_hours: number;
+  /** Days the changes made outside the app are kept, for whoever has to account for them. */
+  keep_days: number;
   /** Stages to watch; empty = all. */
   stages?: string[];
   /** Object types to compare; empty = the app's usual types. */
@@ -312,7 +314,7 @@ export const DEFAULT_POLICY: Policy = {
   freeze_periods: [],
   approval_rules: [],
   evidence: {},
-  drift: { every_hours: 0 },
+  drift: { every_hours: 0, keep_days: 365 },
   digest: {},
   templates: [],
   extras: structuredClone(DEFAULT_EXTRAS),

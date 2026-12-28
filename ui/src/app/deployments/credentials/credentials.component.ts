@@ -127,6 +127,8 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   async undo(): Promise<void> { await this.run('Putting back', () => this.api.undoCredential(this.open()!.id)); await this.load(); }
 
   how(p: CredentialPlace): string { return p.how === 'parameter' ? 'Parameter Storage' : p.how === 'step' ? 'In the workflow' : 'In the source'; }
+  /** In words that say what it means for the secret. */
+  statusText(status: string): string { return status === 'Put back' ? 'Undone, old secret in use' : status; }
   kind(p: CredentialPlace): string { return p.how === 'parameter' ? `Parameter, used by ${p.usedBy?.length ?? 0} workflow${p.usedBy?.length === 1 ? '' : 's'}` : p.how === 'step' ? `Workflow, ${p.enabled ? 'on' : 'off'}` : 'Source'; }
   linkOf(r: CredentialRequest, p: CredentialPlace): string { return p.how === 'step' ? `${r.link}/ui/wf/edit/${p.objectId}` : p.how === 'source' ? `${r.link}/ui/a/admin/connections/sources` : `${r.link}/ui/parameter-storage/admin`; }
   tone(r: CredentialRequest): string { return r.status === 'Replaced' ? 'ok' : r.status === 'Rejected' || r.status === 'Partly replaced' ? 'bad' : r.status === 'Waiting for approval' || r.status === 'Approved' ? 'warn' : ''; }

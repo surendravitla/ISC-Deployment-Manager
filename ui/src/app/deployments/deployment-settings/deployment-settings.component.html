@@ -73,6 +73,8 @@
               <div><dt>Folder on the server</dt><dd class="mono">{{ st.folder }}</dd></div>
               <div><dt>Settings file</dt><dd class="mono">{{ st.settingsFile || 'Made at the first save' }}</dd></div>
               <div><dt>Deployments kept</dt><dd>{{ st.deployments | number }}</dd></div>
+              @if (st.usedBytes !== undefined) { <div><dt>Space used</dt><dd>{{ st.usedBytes / 1048576 | number: '1.0-0' }} MB{{ st.deployments ? ', about ' + (st.usedBytes / st.deployments / 1048576 | number: '1.1-1') + ' MB for each deployment' : '' }}</dd></div> }
+              @if (st.largest?.length) { <div><dt>Largest deployments</dt><dd>@for (l of st.largest!; track l.id) { <span class="sub">{{ l.id }}: {{ l.bytes / 1048576 | number: '1.1-1' }} MB</span> }</dd></div> }
               @if (st.freeBytes !== null) { <div><dt>Free space</dt><dd>{{ st.freeBytes / 1073741824 | number: '1.0-1' }} GB</dd></div> }
               <div><dt>Key that seals the files</dt><dd>{{ st.keyFrom === 'environment' ? 'Given to the server when it starts' : 'Made by the app, kept in the same folder' }}</dd></div>
             </dl>
@@ -441,13 +443,13 @@
 
         <section class="panel" id="s-features" [hidden]="current() !== 'features'" aria-labelledby="h-features">
           <div class="panel-head"><h2 tabindex="-1" id="h-features">Features</h2></div>
-          <p class="panel-note">Everything here is optional and starts off. Switch on only what you need. If a deployment needs one that is off, its plan says which. "Not yet tried on a tenant" means it has only been run in this app's own tests so far.</p>
+          <p class="panel-note">Everything here is optional and starts off. Switch on only what you need. If a deployment needs one that is off, its plan says which. "Not yet tried on a tenant" means no deployment that used it has been verified yet. The first one in each tenant is pointed out to its approver.</p>
           @for (g of featureGroups(); track g.label) {
             <div class="group-head"><h3>{{ g.label }}</h3><p class="sub">{{ g.about }}</p></div>
             <div class="rows">
               @for (f of g.list; track f.id) {
                 <div class="row"><span class="row-label">{{ f.label }}
-                  <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }@if (!f.tried) {&ngsp;<em>Not yet tried on a tenant.</em> }</span></span>
+                  <span class="sub">{{ f.detail }}@if (f.id === 'deletes') { {{ ' ' + deleteLimits }} }@if (f.verifiedIn?.length) {&ngsp;<em>Verified here in {{ f.verifiedIn!.join(', ') }}.</em> } @else if (!f.tried) {&ngsp;<em>Not yet tried on a tenant.</em> }</span></span>
                   <label class="check"><input type="checkbox" [attr.aria-label]="f.label" [disabled]="!canEdit()" [ngModel]="d.extras.features[f.id]" (ngModelChange)="d.extras.features[f.id] = $event; touched()"><span class="badge" [class.ok]="d.extras.features[f.id]" [class.bad]="!d.extras.features[f.id]">{{ d.extras.features[f.id] ? 'On' : 'Off' }}</span></label></div>
               }
             </div>
@@ -730,6 +732,10 @@
             <div class="row">
               <label for="s-drift">Check for changes made outside the app every<span class="sub">0 = only when someone presses "Check now".</span></label>
               <span class="inline"><input id="s-drift" type="number" min="0" max="168" [(ngModel)]="d.drift.every_hours" (ngModelChange)="touched()"> hours</span>
+            </div>
+            <div class="row">
+              <label for="s-driftkeep">Keep the changes found for<span class="sub">For governance and audits: what was changed outside the app, when it was found, and how it ended.</span></label>
+              <span class="inline"><input id="s-driftkeep" type="number" min="7" max="2555" [(ngModel)]="d.drift.keep_days" (ngModelChange)="touched()"> days</span>
             </div>
             <div class="row">
               <label for="s-at">Daily summary for approvers and deployers<span class="sub">What's waiting for them. Empty = off.</span></label>

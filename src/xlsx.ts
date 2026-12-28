@@ -55,14 +55,16 @@ const plain = (s: string): string => s.replace(/&#x([0-9a-f]+);/gi, (_a, h) => S
 const texts = (xml: string): string => [...xml.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, '').matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((m) => plain(m[1])).join('');
 
 /** The rows of the sheet of that name, or of the first one. Throws when it isn't a workbook this can read. */
-export function readXlsx(file: Buffer, name: string): string[][] {
+/** One sheet's cells: the one with this name, or the first one. `only`: nothing when no sheet has the name. */
+export function readXlsx(file: Buffer, name: string, only = false): string[][] {
   const z = entries(file);
   const book = z.get('xl/workbook.xml')?.();
   const rels = z.get('xl/_rels/workbook.xml.rels')?.() ?? '';
   if (!book) throw new Error('no workbook');
   const attr = (tag: string, a: string) => plain(new RegExp(`\\b${a}="([^"]*)"`).exec(tag)?.[1] ?? '');
   const list = [...book.matchAll(/<(?:\w+:)?sheet\s[^>]*>/g)].map((m) => ({ name: attr(m[0], 'name'), id: /\b\w+:id="([^"]*)"/.exec(m[0])?.[1] ?? '' }));
-  const s = list.find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? list[0];
+  const s = list.find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? (only ? undefined : list[0]);
+  if (!s && only) return [];
   const target = [...rels.matchAll(/<(?:\w+:)?Relationship\s[^>]*>/g)].find((m) => attr(m[0], 'Id') === s?.id);
   const path = target ? attr(target[0], 'Target').replace(/^\//, '').replace(/^(?!xl\/)/, 'xl/') : 'xl/worksheets/sheet1.xml';
   const xml = z.get(path)?.();

@@ -38,6 +38,7 @@
             @if (from() === 'git' && !g.repository) { <div class="callout bad off" role="status"><app-icon name="block" [size]="20" /><div><p><strong>No Git repository is set.</strong> An admin adds its address and access token under Settings, Connections.</p></div></div> }
           }
           @if (scanning()) { <div class="panel-note busy" role="status"><span class="spin"></span>{{ scanStep() || 'Starting' }}...</div> }
+          @if (scan() && otherRef() && !scanning()) { <div class="callout off" role="alert"><app-icon name="alert" [size]="20" /><div><p><strong>This list is of {{ otherRef() }}, not {{ gitRef() }}.</strong> Press "Read Git again" to compare {{ gitRef() }} before you plan.</p></div></div> }
           @if (scan(); as s) {
             <p class="panel-note">Compared {{ when(s.at) }} by {{ s.by }}: <strong>{{ counts().new | number }} new</strong> and <strong>{{ counts().changed | number }} changed</strong> in {{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }}.
               {{ s.onlyInTarget | number }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>

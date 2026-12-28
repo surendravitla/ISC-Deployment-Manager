@@ -32,6 +32,11 @@ export class DeploymentNewComponent implements OnInit {
   readonly from = signal<'sandbox' | 'git'>('sandbox');
   readonly gitRef = signal('');
   readonly replaceSecrets = signal(false);
+  /** The list below is of another branch or commit than the one typed: a plan would deploy what the list was read from. */
+  readonly otherRef = computed(() => {
+    const g = this.from() === 'git' ? this.scan()?.git : undefined, typed = this.gitRef().trim();
+    return g && typed && typed !== g.ref && !(typed.length >= 7 && g.commit.startsWith(typed)) ? g.ref : '';
+  });
   readonly sourceName = computed(() => (this.from() === 'git' ? 'Git' : this.caps()?.tenants?.source || 'the sandbox'));
 
   async chooseFrom(from: 'sandbox' | 'git'): Promise<void> {
@@ -357,6 +362,7 @@ export class DeploymentNewComponent implements OnInit {
   async plan(): Promise<void> {
     this.formError.set(null);
     if (!this.selected().size && !this.deletes().size) return this.formError.set('Choose at least one object to deploy or delete.');
+    if (this.otherRef()) return this.formError.set(`The list is of ${this.otherRef()}, not ${this.gitRef().trim()}. Press "Read Git again" first.`);
     if (this.caps()?.requireTicket && !this.ticket().trim()) return this.formError.set('Enter the change ticket.');
     const canaries = this.canaryList();
     if (canaries.length > 250) return this.formError.set('Use at most 250 test identities.');

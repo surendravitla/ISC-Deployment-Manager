@@ -424,6 +424,9 @@ async function main() {
     await admin.click('button:has-text("Compare Git with")');
     await admin.waitForSelector('.panel-note:has-text("(main)")', { timeout: 60_000 });
     await admin.locator('.table label.pick input:not([disabled])').first().check();
+    await admin.fill('#n-ref', 'another-branch');
+    check('a list of another branch than the one typed is said, and is not planned', await admin.waitForSelector('text=This list is of main, not another-branch', { timeout: 5000 }).then(() => true, () => false));
+    await admin.fill('#n-ref', 'main');
     await look(admin, 'New deployment from Git', 'new-git');
     await admin.getByLabel('Change ticket').fill('CHG-1070');
     await admin.getByLabel('Title', { exact: true }).fill('From the repository');
@@ -590,7 +593,7 @@ async function main() {
       }
       check('replaced once in the parameter, and the step reads from a parameter now', w.prd.ext.parameters[w.prd.ext.parameters.length - 1].secret?.headerValue === 'made-up-value' && !!w.prd.objects['WORKFLOW::Desk one'].object.definition.steps.Send.attributes.param_header);
       await look(admin, 'Credentials, replaced', 'credentials-replaced');
-      await admin.click('button:has-text("Put them back")'); await admin.waitForSelector('text=It uses the old secret again', { timeout: 30_000 });
+      await admin.click('button:has-text("Undo: use the old secret again")'); await admin.waitForSelector('text=It uses the old secret again', { timeout: 30_000 });
       check('put back as it was', w.prd.objects['WORKFLOW::Desk one'].object.definition.steps.Send.attributes.headerAuthValue === '$.secrets.1');
       await admin.click('a:has-text("All requests")'); await settle(admin);
       await admin.click('button:has-text("Check for secrets anyone can read")'); await admin.waitForSelector('h2:has-text("Secrets anyone can read")');

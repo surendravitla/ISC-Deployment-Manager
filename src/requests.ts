@@ -43,6 +43,7 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/overlaps', (o, _v, _p, b) => E.overlapsForKeys(o, strings(b.keys), text(b.stage) || undefined)),
   route('POST', '/deployments/dependencies', (o, v, _p, b) => E.dependencies(o, v, strings(b.keys), b.from === 'git')),
   route('GET', '/deployments/drift', (o, v) => E.driftStatus(o, v)),
+  route('GET', '/deployments/drift/history', (o, v) => E.outsideHistory(o, v)),
   route('POST', '/deployments/drift/check', (o, v, _p, b) => E.startDriftCheck(o, v, text(b.stage) || undefined), 202),
   route('POST', '/deployments/drift/accept', (o, v, _p, b) => E.acceptDriftNow(o, v, text(b.stage) || undefined)),
   route('GET', '/deployments/approvals', (o, v) => E.approvalQueue(o, v)),

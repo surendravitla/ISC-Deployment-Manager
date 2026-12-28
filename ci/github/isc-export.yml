@@ -15,7 +15,7 @@ permissions:
   pull-requests: write
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.47
+  APP_VERSION: v1.2.0-rc.48
 jobs:
   export:
     runs-on: ubuntu-latest
@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: "${{ env.APP_REPOSITORY }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
+        with: { repository: "${{ env.APP_REPOSITORY }}", token: "${{ secrets.APP_REPOSITORY_KEY || github.token }}", ref: "${{ env.APP_VERSION }}", path: .iscdm }
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: .iscdm/package-lock.json }
       - run: cd .iscdm && npm ci --no-audit --no-fund && npm run build

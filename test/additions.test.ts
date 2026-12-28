@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
-  acceptDriftNow, buildDigest, decide, deleteTemplate, dependencies, driftStatus, getDeployment, listTemplates, runDueDigest, runDueDrift,
+  acceptDriftNow, buildDigest, decide, deleteTemplate, dependencies, driftStatus, getDeployment, listTemplates, outsideHistory, runDueDigest, runDueDrift,
   saveTemplate, startDeploy, startDriftCheck, startPlan, startScan, templateFromDeployment,
 } from '../src/engine';
 import { findDependencies } from '../src/dependencies';
@@ -14,7 +14,7 @@ import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 import { Run } from '../src/run';
 
-import { markDeployed } from '../src/tenantdrift';
+import { driftHistory, markDeployed } from '../src/tenantdrift';
 
 let env: Env;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
@@ -168,6 +168,49 @@ test('drift: the states SailPoint gives a new identity profile come with the dep
   markDeployed(o().dataDir!, 'target', ['IDENTITY_PROFILE::Acme New']);
   await ok(await startDriftCheck(o(), approver));
   assert.deepEqual((await driftStatus(o(), approver))[0].latest!.removed, ['LIFECYCLE_STATE::Acme Other / Active']);
+});
+
+test('drift: what a deployment deleted is its own doing, and what it changed since the last check is shown no more', async () => {
+  policy({ drift: { types: ['TRANSFORM'] } });
+  env.prd.add(item('TRANSFORM', 'Acme Old', { type: 'lower' }));
+  await ok(await startDriftCheck(o(), approver));
+  env.prd.add(item('TRANSFORM', 'Acme By Hand', { type: 'lower' })); env.prd.add(item('TRANSFORM', 'Acme Later', { type: 'lower' }));
+  delete env.prd.objects['TRANSFORM::Acme Old'];
+  markDeployed(o().dataDir!, 'target', ['DELETE::TRANSFORM::Acme Old']);
+  await ok(await startDriftCheck(o(), approver));
+  let d = (await driftStatus(o(), approver))[0];
+  assert.deepEqual([d.latest!.added, d.latest!.removed, d.count], [['TRANSFORM::Acme By Hand', 'TRANSFORM::Acme Later'], [], 2]);
+  markDeployed(o().dataDir!, 'target', ['TRANSFORM::Acme Later']);
+  d = (await driftStatus(o(), approver))[0];
+  assert.deepEqual([d.latest!.added, d.count], [['TRANSFORM::Acme By Hand'], 1]);
+});
+
+test('drift history: what was found, between which checks, and how it ended', async () => {
+  policy({ drift: { types: ['TRANSFORM'], keep_days: 30 } });
+  const check = async () => ok(await startDriftCheck(o(), approver));
+  const told = async () => (await outsideHistory(o(), approver)).changes.map((x) => `${x.key.slice(11)} ${x.change} ${x.end}${x.by ? ` ${x.by}` : ''}`).sort();
+  await check();
+  assert.deepEqual(await told(), []);
+  for (const n of ['Acme One', 'Acme Two', 'Acme Three']) env.prd.add(item('TRANSFORM', n, { type: 'lower' }));
+  const event = (name: string, actor: string, action = 'CREATE_TRANSFORM', more: object = {}) => env.prd.events.push({ created: new Date().toISOString(), action, status: 'PASSED', actor: { name: actor }, target: { name }, ...more });
+  event('Acme One [transform-1]', 'Robin Acme'); event('Acme Two', 'System'); event('Acme Three', 'Wrong Kind', 'UPDATE_ROLE'); event('Acme Three', 'Did Not', 'UPDATE_TRANSFORM', { status: 'FAILED' }); event('Acme Three and more', 'Other Name');
+  await check(); await check(); await check();
+  assert.deepEqual(await told(), ['Acme One added ', 'Acme Three added ', 'Acme Two added ']);
+  assert.equal(driftHistory(o().dataDir!, 'target').length, 2, 'the same found again is one entry');
+  const x = (await outsideHistory(o(), approver)).changes[0];
+  // Only what SailPoint's audit says of exactly that object and kind; an import names no person, and no event names nobody.
+  const who = (await outsideHistory(o(), approver)).changes.map((c) => [c.key.slice(11), c.who!.map((w) => w.actor).join()]).sort();
+  assert.deepEqual(who, [['Acme One', 'Robin Acme'], ['Acme Three', ''], ['Acme Two', 'System']]);
+  assert.ok(Date.parse(x.after) <= Date.parse(x.foundAt) && x.tenant && x.stage === 'target');
+  delete env.prd.objects['TRANSFORM::Acme One'];
+  markDeployed(o().dataDir!, 'target', ['TRANSFORM::Acme Two']);
+  await check();
+  assert.deepEqual(await told(), ['Acme One added undone', 'Acme Three added ', 'Acme Two added deployment']);
+  await acceptDriftNow(o(), deployer);
+  await check();
+  env.prd.objects['TRANSFORM::Acme Three'].object!.type = 'upper';
+  await check();
+  assert.deepEqual(await told(), ['Acme One added undone', 'Acme Three added accepted test-deployer', 'Acme Three changed ', 'Acme Two added deployment']);
 });
 
 test('drift: the source SailPoint adds to an identity attribute for a new profile comes with that profile; another one is a change', async () => {

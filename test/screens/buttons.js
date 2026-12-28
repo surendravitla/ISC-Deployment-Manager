@@ -3,7 +3,7 @@
  * have changed is checked on the page, in the settings or in the simulated tenant.
  */
 const { join } = require('node:path');
-const { mkdirSync, writeFileSync, readdirSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync, readdirSync } = require('node:fs');
 const { RILEY } = require('./world.js');
 const { item } = require('../../build-test/src/testing/fakeTenant.js');
 
@@ -423,6 +423,18 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('button:has-text("Deploy to") >> nth=0');
     await doneDeploying();
     check('a secret typed at deploy reaches the new source, and is kept nowhere', qa.objects['SOURCE::Acme Ledger']?.object.connectorAttributes.password === 'typed-secret' && !JSON.stringify(await plan(id)).includes('typed-secret'));
+    // One that Settings reads from a variable nobody set: asked for here, also from a file with the secrets of many applications.
+    await setSettings({ 'extras.secret_env': [{ key: 'SOURCE::Acme Stock', field: 'connectorAttributes.password', tenant: 'Test', env: 'ISCDM_SECRET_STOCK' }] });
+    sbx.add(item('SOURCE', 'Acme Stock', { name: 'Acme Stock', connectorName: 'JDBC', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, connectorAttributes: { url: 'x', password: 'sandbox-pw', encrypted: 'password' } }));
+    const stock = await newPlan('BTN-5S', ['Acme Stock']);
+    await approve(stock);
+    check('a secret whose variable is not set is asked for on the deploy screen', await soon(async () => /connectorAttributes.password\s*Needed/.test(await admin.locator('#deploy').innerText())), await admin.locator('#deploy').innerText());
+    await admin.setInputFiles('#deploy input[type=file]', { name: 'secrets.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ISCDM_SECRET_STOCK: 'from-a-file', ISCDM_SECRET_OTHER: 'x' })) });
+    await admin.waitForSelector('text=1 of 1 filled in from secrets.json');
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    check('and the file gives it to the new source, and is kept nowhere', qa.objects['SOURCE::Acme Stock']?.object.connectorAttributes.password === 'from-a-file' && !JSON.stringify(await plan(stock)).includes('from-a-file'));
+    await setSettings({ 'extras.secret_env': [] });
   });
   await step('left out and held back', async () => {
     await setSettings({ 'extras.features.workflow_route': true });
@@ -515,6 +527,12 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('button:has-text("Accept as is")');
     await admin.waitForSelector('button:has-text("Accept as is")', { state: 'detached' });
     check('accepting makes it the new starting point', true);
+    await admin.locator('.panel', { has: admin.locator('#drift') }).getByRole('button', { name: 'History' }).click();
+    const past = admin.locator('app-outside-history'); await past.locator('tbody tr').first().waitFor();
+    check('the history says what was found, that nobody is named for it, and that it was accepted', /Email Lower Case[\s\S]*names nobody[\s\S]*Accepted by/.test(await past.innerText()), await past.innerText());
+    const [csv] = await Promise.all([admin.waitForEvent('download'), past.getByRole('button', { name: /Download for Excel/ }).click()]);
+    check('and downloads for Excel', /^\ufeffTenant,Stage,Type,Object,Change/.test(readFileSync(await csv.path(), 'utf8')));
+    await look(admin, 'History of changes outside the app', 'outside-history');
   });
   await approver.context().close();
 };

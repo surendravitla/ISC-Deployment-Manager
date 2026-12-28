@@ -7,6 +7,7 @@ import { PlainPipe } from './plain.pipe';
 import { IconComponent } from '../ui/icon.component';
 import { ListTypesComponent } from '../ui/list-types.component';
 import { ListView } from '../ui/list-view';
+import { OutsideHistoryComponent } from './outside-history/outside-history.component';
 import { ReportProblemComponent } from './report-problem/report-problem.component';
 import { PagerComponent } from '../ui/pager.component';
 import { Digest, DriftStage, DeploymentSummary, ScanResult } from './deployments.models';
@@ -16,7 +17,7 @@ import { plural, saveBase64, splitKey, when } from './deployments.utils';
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
   selector: 'app-deployments',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe, ReportProblemComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe, ReportProblemComponent, OutsideHistoryComponent],
   templateUrl: './deployments.component.html',
   styleUrl: './deployments.component.scss',
 })
@@ -32,11 +33,14 @@ export class DeploymentsComponent implements OnInit {
   reportProblem(): void {
     this.reporting.set(true);
   }
+  /** A check says how the tenant was then: after half a day that is said. */
+  oldCheck(at: string): boolean { return Date.now() - Date.parse(at) > 12 * 3600_000; }
   readonly rows = signal<DeploymentSummary[]>([]);
   readonly caps = this.frame.caps;
   readonly scan = signal<ScanResult | null>(null);
   readonly drift = signal<DriftStage[]>([]);
   readonly digest = signal<Digest | null>(null);
+  readonly historyOpen = signal(false);
   readonly driftOpen = signal<string | null>(null);
   readonly driftBusy = signal<string | null>(null);
   readonly driftError = signal<string | null>(null);
@@ -109,8 +113,9 @@ export class DeploymentsComponent implements OnInit {
     .sort((a, b) => (a.planned ?? '').localeCompare(b.planned ?? '')));
   readonly working = computed(() => this.rows().filter((r) => r.status === 'Deploying'));
   readonly thisMonth = computed(() => {
-    const m = new Date().toISOString().slice(0, 7);
-    return this.rows().filter((r) => r.deployedAt?.startsWith(m));
+    // The month of whoever reads it, not of Greenwich.
+    const now = new Date();
+    return this.rows().filter((r) => { const d = new Date(r.deployedAt ?? NaN); return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(); });
   });
   readonly monthNote = computed(() => {
     const all = this.thisMonth();

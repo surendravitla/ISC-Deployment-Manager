@@ -8,6 +8,7 @@
  *   <PREFIX>_BASE_URL        optional override of the API base URL
  * Prefixes: ISC_SRC (sandbox, export only) and ISC_DST (target).
  */
+import { apiAddress, tenantWord } from './tenantname';
 import { noteWait } from './slowdown';
 import axios, { AxiosError, AxiosResponse } from 'axios';
 import { Configuration } from 'sailpoint-api-client';
@@ -111,9 +112,9 @@ export function tenantFromEnv(prefix: string, env: NodeJS.ProcessEnv = process.e
     if (!v) throw new IscError(`Missing environment variable ${prefix}_${k}`);
     return v;
   };
-  const tenant = env[`${prefix}_TENANT`] || '';
-  const baseUrl = (env[`${prefix}_BASE_URL`] || (tenant ? `https://${tenant}.api.identitynow.com` : need('BASE_URL'))).trim().replace(/\/+$/, '').replace(/^(?![a-z]+:\/\/)/i, 'https://');
-  const name = tenant || baseUrl.replace(/^https?:\/\//, '').split('.')[0];
+  const tenant = (env[`${prefix}_TENANT`] || '').trim();
+  const baseUrl = (env[`${prefix}_BASE_URL`] || (tenant ? apiAddress(tenant) : need('BASE_URL'))).trim().replace(/\/+$/, '').replace(/^(?![a-z]+:\/\/)/i, 'https://');
+  const name = tenantWord(tenant) || baseUrl.replace(/^https?:\/\//, '').split('.')[0];
   return { name, baseUrl, clientId: need('CLIENT_ID'), clientSecret: need('CLIENT_SECRET') };
 }
 

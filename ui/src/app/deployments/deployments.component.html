@@ -23,6 +23,9 @@
 
 <main class="wrap page">
   @if (reporting()) { <app-report-problem (closed)="reporting.set(false)" /> }
+  @if (caps()?.spaceLow; as left) {
+    <div class="callout bad" role="alert"><app-icon name="server" [size]="20" /><div><p><strong>Only {{ left }} of disk space is left on the app's server.</strong> Below 200 MB nothing new can be planned or deployed. Ask whoever runs the server to make the disk larger or free some space.</p></div></div>
+  }
   @if (caps()?.update; as up) {
     <div class="callout info" role="status"><app-icon name="download" [size]="20" /><div>
       <p>Version {{ up.latest }} is available (this is {{ up.current }}). <a [href]="up.url" target="_blank" rel="noopener">Release notes and downloads</a>. An admin can switch this notice off under Settings, Deploying.</p>
@@ -129,8 +132,8 @@
 
         @if (drift().length) {
           <section class="panel" aria-labelledby="drift">
-            <div class="panel-head"><h2 id="drift">Changes made outside the app</h2></div>
-            <p class="panel-note">Compares each tenant with how the app last knew it. Deployments' own changes are never counted.{{ drift()[0].everyHours ? ' Checked every ' + drift()[0].everyHours + ' hours.' : '' }}</p>
+            <div class="panel-head"><h2 id="drift">Changes made outside the app</h2><button class="btn" type="button" (click)="historyOpen.set(!historyOpen())" [attr.aria-expanded]="historyOpen()">{{ historyOpen() ? 'Close the history' : 'History' }}</button></div>
+            <p class="panel-note">Compares each tenant with how the app last knew it. Deployments of this app, and of pipelines that send their records here, are never counted. Anything else is: a change made in SailPoint itself, by another tool, or by a pipeline this app doesn't know.{{ drift()[0].everyHours ? ' Checked every ' + drift()[0].everyHours + ' hours.' : '' }}</p>
             @if (driftError()) { <p class="panel-note bad-text" role="alert">{{ driftError() | plain }}</p> }
             <div class="scroll" tabindex="0" role="region" aria-label="Changes made outside the app">
               <table class="table w600">
@@ -139,7 +142,7 @@
                   @for (d of drift(); track d.stage) {
                     <tr>
                       <th scope="row"><span class="mono">{{ d.tenant || d.stage }}</span>@if (d.stage !== 'target') { <span class="sub">{{ d.stage }}</span> }</th>
-                      <td>{{ d.latest ? when(d.latest.at) : 'Never' }}</td>
+                      <td>{{ d.latest ? when(d.latest.at) : 'Never' }}@if (d.latest && oldCheck(d.latest.at)) { <span class="sub">The tenant may look different now. Press Check now.</span> }</td>
                       <td>
                         @if (!d.latest) { <span class="quiet">Not checked yet</span> }
                         @else if (d.latest.baselineCreated) { <span class="quiet">Starting point saved</span> }
@@ -171,6 +174,7 @@
                 </tbody>
               </table>
             </div>
+            @if (historyOpen()) { <app-outside-history /> }
           </section>
         }
 

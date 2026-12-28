@@ -1,4 +1,5 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
+import { sameTenant } from './tenantname';
 import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
@@ -1165,7 +1166,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const record: DeployRecord = (paused ? run.load<DeployRecord | null>('deploy.json', null) : null)
     ?? { at: now(), actor, method: 'auto', deploy: { jobId: '', status: 'COMPLETE' }, imported: [], objects: [], warnings: [] };
 
-  if (p.target && p.target !== target.tenantName) {
+  if (p.target && !sameTenant(p.target, target.tenantName)) {
     throw new IscError(`This deployment was planned for ${p.target}, not ${target.tenantName}.`);
   }
   if (paused) {

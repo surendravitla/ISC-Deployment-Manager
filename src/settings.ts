@@ -62,7 +62,7 @@ export interface Settings {
   freeze_periods: FreezePeriod[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: EvidenceSettings;
-  drift: { every_hours: number };
+  drift: { every_hours: number; keep_days: number };
   digest: DigestSettings;
   notifications: NotificationSettings;
   ticket: TicketSettings;
@@ -193,7 +193,7 @@ export function readSettings(path: string | null): Settings {
     freeze_periods: p.freeze_periods,
     environments: p.environments,
     evidence: p.evidence,
-    drift: { every_hours: p.drift.every_hours },
+    drift: { every_hours: p.drift.every_hours, keep_days: p.drift.keep_days ?? 365 },
     digest: p.digest,
     notifications: { events: [...p.notifications.events], email: { to: [...p.notifications.email.to], approver_group: p.notifications.email.approver_group } },
     ticket: { ...p.ticket, approved_values: [...p.ticket.approved_values] },
@@ -379,7 +379,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     if (String(e.s3.region ?? '').trim()) evidence.s3.region = String(e.s3.region).trim();
   }
 
-  const drift = { every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168) };
+  const drift = { every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168), keep_days: num(s.drift?.keep_days ?? 365, 'Keep changes made outside the app for', 7, 2555) };
   const g = s.digest ?? {};
   const digest: DigestSettings = {};
   if (String(g.at ?? '').trim()) {
@@ -516,7 +516,7 @@ export function writeSettings(path: string, next: Settings, by: string): string[
     SECTION_KEYS.approval_rules(next), SECTION_KEYS.change_windows(next), SECTION_KEYS.freeze_periods(next),
     SECTION_KEYS.environments(next), SECTION_KEYS.evidence(next), SECTION_KEYS.notifications(next), SECTION_KEYS.ticket(next),
     SECTION_KEYS.stages(next), SECTION_KEYS.limits(next), SECTION_KEYS.extras(next));
-  out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours };
+  out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days };
   if (Object.keys(next.digest).length) out.digest = next.digest;
   else delete out.digest;
   out.roles = { ...(raw.roles ?? {}), admins: next.people.admins, authors: next.people.authors, approvers: next.people.approvers, deployers: next.people.deployers, viewers: next.people.viewers };

@@ -489,6 +489,16 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.equal(((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update, null, 'no repository named: no check');
   (await import('node:fs')).unlinkSync(rulesCopy);
   useReleaseLookup(async () => null);
+  // A disk that fills up: said early, and nothing new is started that could not keep its rollback point.
+  const { useFreeSpace } = await import('../src/engine');
+  const caps = async () => (await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any;
+  useFreeSpace(() => 1.5 * 1024 ** 3);
+  assert.equal((await caps()).spaceLow, '1.5 GB');
+  useFreeSpace(() => 150 * 1024 ** 2);
+  const full = await handleRequest(o(), person, 'POST', '/deployments', { ticket: 'ACME-FULL', title: 'x', keys: ['TRANSFORM::New Transform'], canaries: [] });
+  assert.equal(full.status, 507); assert.match((full.body as any).error, /only 150 MB left/);
+  useFreeSpace(() => null);
+  assert.equal((await caps()).spaceLow, null);
 });
 
 test('the evidence folder is a full path on this computer, never a web link', () => {

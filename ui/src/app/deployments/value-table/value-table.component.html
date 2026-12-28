@@ -52,6 +52,7 @@
                   } @else {
                     <input type="text" [class.empty]="!r.values[s]" [disabled]="!canEdit()" [attr.aria-label]="g.name + ', ' + field(r) + ', ' + s" placeholder="Not set"
                       [ngModel]="r.values[s]" [ngModelOptions]="{ updateOn: 'blur' }" (ngModelChange)="set(r, s, $event)">
+                    @if (canEdit() && others(r, s); as n) { <button class="btn small" type="button" (click)="fillOthers(r, s)" [attr.aria-label]="'Use ' + r.values[s] + ' in ' + n + ' more places for ' + s">Use in {{ n }} more with the same sandbox value</button> }
                   }
                 </td>
               }

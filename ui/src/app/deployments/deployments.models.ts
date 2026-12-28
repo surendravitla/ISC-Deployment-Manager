@@ -237,7 +237,7 @@ export interface PlanCoverage {
   neverDeployed: string[];
   mayLeaveOut: string[];
   safety: { connectorType: string; status: 'checked' | 'failed' | 'not checked' }[];
-  features: { id: string; label: string; on: boolean; tried: boolean; keys: string[] }[];
+  features: { id: string; label: string; on: boolean; tried: boolean; here?: boolean; keys: string[] }[];
 }
 
 /** What the deployer gives on the deploy screen. Secrets are sent with the deploy request only. */
@@ -258,7 +258,7 @@ export interface Attachment {
   reupload?: boolean;
 }
 
-export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean }
+export interface FeatureInfo { id: string; label: string; detail: string; tried: boolean; verifiedIn?: string[] }
 export interface SafetyResult { status: 'checked' | 'failed' | 'not checked'; at: string; source: string; survived: string[]; lost: string[]; detail: string }
 export interface CredentialPlace { id: string; how: 'parameter' | 'step' | 'source'; objectId: string; name: string; where: string; kind: string; account: string; address: string; usedBy?: string[]; enabled?: boolean; byHand?: string; readable?: boolean }
 export interface CredentialFound { places: CredentialPlace[]; read: { workflows: number; sources: number; parameters: number }; storage: 'yes' | 'no'; readable: number; tenant: string; query: string }
@@ -446,6 +446,7 @@ export interface Capabilities {
   canAdmin?: boolean;
   /** May look at deployments and nothing else. */
   viewOnly?: boolean;
+  spaceLow?: string | null;
   update?: { current: string; latest: string; url: string } | null;
   setup?: SetupState;
 }
@@ -507,6 +508,7 @@ export interface ActionState {
   /** A deploy that stopped part-way for a reason that passes: resume it, or roll back what was written. */
   paused?: { since: string; reason: 'rate' | 'sign-in' | 'unavailable' | 'busy' | 'stopped' | string; message: string; until: string | null; resumeBy: string; written: string[]; importing?: number } | null;
   /** Objects the deploy held back (the target refused them for a switched-off feature). */
+  secretsNotSet?: string[];
   heldBack?: { key: string; reason: string; because?: string; triedAgainAt?: string }[];
   canDeployHeldBack?: boolean;
   cannotDeployHeldBackReason?: string | null;
@@ -610,7 +612,7 @@ export interface Settings {
   freeze_periods: FreezePeriod[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string } };
-  drift: { every_hours: number };
+  drift: { every_hours: number; keep_days: number };
   digest: { at?: string; time_zone?: string; days?: number[]; send_when_empty?: boolean };
   notifications: { events: string[]; email: { to: string[]; approver_group: boolean } };
   ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[] };
@@ -639,7 +641,7 @@ export interface SettingsView {
   connections?: { groups: ConnectionGroup[]; states: Record<string, ConnectionState> };
   setup?: SetupState;
   /** Where the server keeps its records (admins only). */
-  storage?: { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file' };
+  storage?: { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file'; usedBytes?: number; largest?: { id: string; bytes: number }[] };
   you?: { name: string; isTenantAdmin: boolean; source: 'sign-in' | 'SailPoint' | 'unknown' };
 }
 
@@ -687,3 +689,10 @@ export interface SecretEnv { key: string; field: string; tenant: string; env: st
 /** One field of one object, with a value for each tenant. A secret holds the name of a variable. */
 export interface ValueRow { key: string; field: string; secret: boolean; values: Record<string, string>; now?: Record<string, string>; newIn?: string[] }
 export interface ValueTable { ask?: string[]; tenant?: string; file?: { name: string; base64: string }; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string; properties: Record<string, string>; names: Record<string, Record<string, string>> }
+
+/** A change nobody made through a deployment. */
+export interface OutsideChange {
+  stage: string; tenant: string; key: string; change: 'added' | 'deleted' | 'changed'; fields: string[];
+  who: { at: string; actor: string; action: string }[] | null;
+  after: string; foundAt: string; end: '' | 'accepted' | 'deployment' | 'undone'; endAt: string | null; by: string | null;
+}

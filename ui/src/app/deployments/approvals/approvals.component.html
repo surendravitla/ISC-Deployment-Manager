@@ -47,11 +47,8 @@
                 @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held | plain }}</p> }
                 @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why | plain }}</p> }
                 <details><summary>Show the objects</summary>
-                  <ul class="plain small objects">
-                    @for (k of a.deletes; track k) { <li><strong class="bad-text">Deleted</strong> {{ splitKey(k).name }} <span class="quiet">({{ splitKey(k).type }})</span></li> }
-                    @for (m of a.modifies; track m.key) { <li><strong class="warn-text">Changed</strong> {{ splitKey(m.key).name }} <span class="quiet">({{ splitKey(m.key).type }}): {{ m.fields.slice(0, 6).join(', ') }}{{ m.fields.length > 6 ? ' and ' + (m.fields.length - 6) + ' more' : '' }}</span></li> }
-                    @for (k of a.adds; track k) { <li><strong class="ok-text">New</strong> {{ splitKey(k).name }} <span class="quiet">({{ splitKey(k).type }})</span></li> }
-                  </ul></details>
+                  <app-approval-objects [name]="a.ticket || a.id" [deletes]="a.deletes" [modifies]="a.modifies" [adds]="a.adds" />
+                </details>
                 <a class="go" routerLink="/deployment" [queryParams]="{ id: a.id }" [attr.aria-label]="'Read the full plan of ' + (a.ticket || a.id)">Read the full plan</a>
               </div>
             </article>

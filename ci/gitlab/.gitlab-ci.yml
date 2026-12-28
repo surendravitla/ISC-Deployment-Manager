@@ -45,7 +45,7 @@ spec:
 ---
 variables:
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.47"        # pin a version
+  APP_VERSION: "v1.2.0-rc.48"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
@@ -61,6 +61,8 @@ variables:
   EXCEPTION: { value: "$[[ inputs.exception ]]", expand: false }
   ROLLBACK_JOB: { value: "$[[ inputs.rollback_job ]]", expand: false }
   REASON: { value: "$[[ inputs.reason ]]", expand: false }
+  # With two tenants: the environment of the first one, such as test, so that each has its own protection.
+  FIRST_ENVIRONMENT: production
   DELETE_ADDED: { value: "$[[ inputs.delete_added ]]", expand: false }
 
 default:
@@ -203,7 +205,7 @@ deploy:
   allow_failure: false
   timeout: 3 hours
   resource_group: isc-deploy
-  environment: { name: production }
+  environment: { name: $FIRST_ENVIRONMENT }
   script:
     - |
       for last in approved-3 approved-2 approved-1; do [ ! -d "$last/$TICKET" ] || { rm -rf runs && mv "$last" runs; break; }; done

@@ -30,7 +30,40 @@ export interface DriftReport {
   /** Kinds of objects watched for the first time by this check: nothing is reported for them yet. */
   started?: string[];
   accepted?: { by: string; at: string };
+  /** What SailPoint's own audit says of an object found by this check. No entry: it names nobody for it. */
+  who?: Record<string, AuditLine[]>;
+  /** SailPoint's audit could not be read. */
+  whoError?: string;
+  /** In the history: later checks found exactly the same, the last one then. */
+  seenAt?: string;
   error?: string;
+}
+
+/** One audit event of SailPoint, as it stands there. */
+export interface AuditLine { at: string; actor: string; action: string }
+
+const words = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+const lucene = (s: string) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
+
+/**
+ * SailPoint's audit events for these objects between two checks. Only an event about exactly this name and this kind of
+ * object counts: anything less is left out, so that nobody is named for a change that wasn't theirs.
+ */
+export async function auditLines(client: IscClient, keys: string[], from: string, to: string): Promise<Record<string, AuditLine[]>> {
+  const out: Record<string, AuditLine[]> = {};
+  const named = keys.map((key) => ({ key, type: words(key.split('::')[0]), name: key.split('::').slice(1).join('::') })).filter((k) => k.name && !/^[0-9a-f]{32}$/.test(k.name));
+  for (let i = 0; i < Math.min(named.length, 200); i += 20) {
+    const part = named.slice(i, i + 20);
+    const query = `(${part.map((k) => `target.name:${lucene(k.name)}`).join(' OR ')}) AND created:[${from} TO ${to}]`;
+    const events = (await client.request<any[]>('Search audit events', 'POST', '/search/v1', { params: { limit: 250 }, data: { indices: ['events'], query: { query }, sort: ['-created'] } })).data ?? [];
+    for (const k of part) {
+      // A new source is listed as "Acme HR [source-1700000000000]".
+      const about = (n: unknown) => { const s = String(n ?? ''); return s === k.name || (s.startsWith(`${k.name} [`) && s.endsWith(']')); };
+      const mine = events.filter((e) => about(e.target?.name) && [e.action, e.type, e.technicalName].some((x) => words(x).includes(k.type)) && String(e.status ?? 'PASSED') !== 'FAILED');
+      if (mine.length) out[k.key] = mine.slice(0, 5).map((e) => ({ at: String(e.created), actor: String(e.actor?.name ?? ''), action: String(e.action ?? '') }));
+    }
+  }
+  return out;
 }
 
 export const driftCount = (r: DriftReport | null): number =>
@@ -46,8 +79,71 @@ export function latestDrift(dataDir: string, stage: string): DriftReport | null 
   return readJson<DriftReport | null>(join(dirOf(dataDir, stage), 'latest.json'), null);
 }
 
+/** The last check as it can still be told: what a deployment has changed since then is no longer somebody else's change. */
+export function shownDrift(dataDir: string, stage: string): DriftReport | null {
+  const r = latestDrift(dataDir, stage);
+  const since = new Set(readJson<string[]>(join(dirOf(dataDir, stage), 'adopt.json'), []));
+  if (!r || !since.size) return r;
+  const other = (k: string) => !since.has(k);
+  return { ...r, added: r.added.filter(other), removed: r.removed.filter(other), changed: Object.fromEntries(Object.entries(r.changed).filter(([k]) => other(k))) };
+}
+
 export function driftHistory(dataDir: string, stage: string): DriftReport[] {
   return readJson<DriftReport[]>(join(dirOf(dataDir, stage), 'history.json'), []);
+}
+
+const lastSeen = (r: DriftReport) => r.seenAt ?? r.at;
+
+/** Drops what is older than an admin wants it kept. The newest entry stays: the next one is told apart from it. */
+function keepHistory(dir: string, history: DriftReport[], days: number): void {
+  const from = Date.now() - days * 24 * 3600_000;
+  writeJson(join(dir, 'history.json'), history.filter((r, i) => i === history.length - 1 || Date.parse(lastSeen(r)) >= from).slice(-5000));
+}
+
+/** One change nobody made through a deployment, from the check that first saw it to how it ended. */
+export interface OutsideChange {
+  stage: string;
+  tenant: string;
+  key: string;
+  change: 'added' | 'deleted' | 'changed';
+  fields: string[];
+  /** It happened between these two checks. */
+  after: string;
+  foundAt: string;
+  /** accepted: somebody took it over as it is. deployment: a deployment wrote the object since. undone: gone again by itself. Empty: still so at the last check. */
+  end: '' | 'accepted' | 'deployment' | 'undone';
+  endAt: string | null;
+  by: string | null;
+  /** SailPoint's audit events about it between the two checks. Empty: it names nobody. Null: its audit wasn't or couldn't be read. */
+  who: AuditLine[] | null;
+}
+
+/** Every change made outside the app that the kept checks show, the newest first. */
+export function outsideChanges(dataDir: string, stage: string): OutsideChange[] {
+  const out: OutsideChange[] = [];
+  let open = new Map<string, OutsideChange>();
+  let before: DriftReport | null = null;
+  const pending = new Set(readJson<string[]>(join(dirOf(dataDir, stage), 'adopt.json'), []));
+  for (const r of driftHistory(dataDir, stage)) {
+    const now = new Map<string, OutsideChange>();
+    const adopted = new Set(r.adopted);
+    const add = (key: string, change: OutsideChange['change'], fields: string[]) => {
+      const id = `${change}|${key}|${fields.join()}`;
+      const had = open.get(id);
+      const x = had ?? { stage, tenant: r.tenant, key, change, fields, after: before ? lastSeen(before) : r.baselineAt, foundAt: r.at, end: '' as const, endAt: null, by: null, who: r.who ? r.who[key] ?? [] : null };
+      if (!had) out.push(x);
+      now.set(id, x);
+    };
+    for (const k of r.added) add(k, 'added', []);
+    for (const k of r.removed) add(k, 'deleted', []);
+    for (const [k, f] of Object.entries(r.changed)) add(k, 'changed', f);
+    for (const [id, x] of open) if (!now.has(id)) Object.assign(x, { end: adopted.has(x.key) ? 'deployment' : 'undone', endAt: r.at });
+    if (r.accepted) { for (const x of now.values()) Object.assign(x, { end: 'accepted', endAt: r.accepted.at, by: r.accepted.by }); now.clear(); }
+    open = now;
+    before = r;
+  }
+  for (const x of open.values()) if (pending.has(x.key)) x.end = 'deployment';
+  return out.reverse();
 }
 
 /** Brings the attribute sources of these sources in the starting point to what the tenant has now: added or taken off. */
@@ -72,7 +168,9 @@ export function markDeployed(dataDir: string, stage: string, keys: string[]): vo
   if (!existsSync(join(dir, 'baseline.json'))) return;
   const f = join(dir, 'adopt.json');
   const list = new Set(readJson<string[]>(f, []));
-  for (const k of keys) {
+  for (const key of keys) {
+    // A planned delete is of the object it names.
+    const k = key.replace(/^DELETE::/, '');
     list.add(k);
     // A connector file is a setting of its source.
     if (k.startsWith('CONNECTOR_FILE::')) list.add(`SOURCE::${k.slice('CONNECTOR_FILE::'.length).replace(/ \/ [^/]*$/, '')}`);
@@ -83,7 +181,7 @@ export function markDeployed(dataDir: string, stage: string, keys: string[]): vo
 /** A baseline kept before the app noted how it read each kind: what SailPoint's export gives. */
 const readingBefore: Record<string, string> = Object.fromEntries(DEFAULT_TYPES.map((t) => [t, 'export']));
 
-export async function checkDrift(client: IscClient, dataDir: string, stage: string, actor: string, types?: string[], progress: (s: string) => void = () => undefined): Promise<DriftReport> {
+export async function checkDrift(client: IscClient, dataDir: string, stage: string, actor: string, types?: string[], progress: (s: string) => void = () => undefined, keepDays = 365): Promise<DriftReport> {
   const dir = dirOf(dataDir, stage);
   mkdirSync(dir, { recursive: true });
   progress(`Reading ${client.tenantName}`);
@@ -139,10 +237,20 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
       adopted: [...adopt].sort(), ...(started.length ? { started } : {}),
     };
   }
+  const past = driftHistory(dataDir, stage), prior = past[past.length - 1];
+  const fresh = [...report.added, ...report.removed, ...Object.keys(report.changed)].filter((k) => !prior || prior.accepted || !(prior.added.includes(k) || prior.removed.includes(k) || k in prior.changed));
+  if (fresh.length) {
+    progress("Reading SailPoint's audit");
+    try { report.who = await auditLines(client, fresh, prior ? lastSeen(prior) : report.baselineAt, report.at); } catch (e) { report.whoError = (e as Error).message; }
+  }
   writeJson(join(dir, 'latest.json'), report);
   const history = driftHistory(dataDir, stage);
-  history.push({ ...report, changed: Object.fromEntries(Object.entries(report.changed).map(([k, v]) => [k, v.slice(0, 20)])) });
-  writeJson(join(dir, 'history.json'), history.slice(-200));
+  const short = { ...report, changed: Object.fromEntries(Object.entries(report.changed).map(([k, v]) => [k, v.slice(0, 20)])) };
+  // A check that finds the same as the one before is the same entry, seen for longer: a year of checks stays small.
+  const last = history[history.length - 1], same = (r: DriftReport) => JSON.stringify([r.baselineAt, r.added, r.removed, r.changed]);
+  if (last && !last.accepted && !short.adopted.length && same(last) === same(short)) last.seenAt = report.at;
+  else history.push(short);
+  keepHistory(dir, history, keepDays);
   return report;
 }
 
@@ -156,6 +264,8 @@ export function acceptDrift(dataDir: string, stage: string, actor: string): Drif
   writeJson(join(dir, 'adopt.json'), []);
   latest.accepted = { by: actor, at: now() };
   writeJson(join(dir, 'latest.json'), latest);
+  const history = driftHistory(dataDir, stage);
+  if (history.length) { history[history.length - 1].accepted = latest.accepted; writeJson(join(dir, 'history.json'), history); }
   return latest;
 }
 

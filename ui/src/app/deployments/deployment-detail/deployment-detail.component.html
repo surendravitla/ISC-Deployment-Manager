@@ -406,10 +406,13 @@
             <section class="panel" aria-labelledby="values">
               <div class="panel-head"><h2 id="values">Values for {{ d.target }}</h2>@if (!viewOnly()) { <a routerLink="/deployment-settings" fragment="env">Values per tenant</a> }</div>
               <p class="panel-note">Filled in for {{ d.target }} from Settings before anything is deployed. The approval covers the values shown here.</p>
+              @if (valueList.foundCount() > 25 || valueList.query()) { <div class="panel-body"><label class="field"><span>Search values</span><input type="search" [ngModel]="valueList.query()" (ngModelChange)="valueList.search($event)"></label></div> }
+              <app-list-types [list]="valueList" label="values" />
               <div class="scroll" tabindex="0" role="region" aria-label="Values">
                 <table class="table w760"><thead><tr><th scope="col">Value</th><th scope="col">Where</th><th scope="col">Sandbox value</th><th scope="col">Deployed value</th></tr></thead>
-                  <tbody>@for (x of d.plan.substitutions!; track $index) { <tr><td>@if (x.value) { <code>{{ x.value }}</code> } @else { <span class="quiet">Find and replace</span> }</td><th scope="row">{{ splitKey(x.key).name }}<span class="sub break">{{ splitKey(x.key).type }}, {{ x.path }}</span></th><td><span class="was">{{ x.from }}</span></td><td><span class="will">{{ x.to }}</span></td></tr> }</tbody></table>
+                  <tbody>@for (x of valueList.shown(); track $index) { <tr><td>@if (x.value) { <code>{{ x.value }}</code> } @else { <span class="quiet">Find and replace</span> }</td><th scope="row">{{ splitKey(x.key).name }}<span class="sub break">{{ splitKey(x.key).type }}, {{ x.path }}</span></th><td><span class="was">{{ x.from }}</span></td><td><span class="will">{{ x.to }}</span></td></tr> }</tbody></table>
               </div>
+              <app-pager [list]="valueList" label="values" />
             </section>
           }
 
@@ -417,10 +420,12 @@
             <section class="panel" aria-labelledby="secrets">
               <div class="panel-head"><h2 id="secrets">Secrets in {{ d.target }}</h2></div>
               <p class="panel-note">SailPoint never exports passwords or client secrets, and this app never keeps them. A secret already set in {{ d.target }} is {{ d.plan.replaceSecrets ? 'replaced only where the list says so' : 'never sent or changed' }}. A new one comes from an environment variable named in Settings, is typed on the deploy screen (sent with that deploy only), or is entered in SailPoint afterwards.</p>
+              @if (secretList.foundCount() > 25 || secretList.query()) { <div class="panel-body"><label class="field"><span>Search secrets</span><input type="search" [ngModel]="secretList.query()" (ngModelChange)="secretList.search($event)"></label></div> }
+              <app-list-types [list]="secretList" label="secrets" />
               <div class="scroll" tabindex="0" role="region" aria-label="Secrets">
                 <table class="table w600"><thead><tr><th scope="col">Object</th><th scope="col">Secret</th><th scope="col">In {{ d.target }}</th></tr></thead>
                   <tbody>
-                    @for (x of d.plan.coverage!.secrets; track $index) {
+                    @for (x of secretList.shown(); track $index) {
                       <tr><th scope="row">{{ splitKey(x.key).name }}<span class="sub">{{ splitKey(x.key).type }}</span></th><td class="mono break">{{ x.field }}</td>
                         <td>@if (x.state === 'kept') { <span class="badge">Kept</span><span class="sub">Already set there; never sent</span> }
                           @else if (x.state === 'supplied') { <span class="badge ok">Supplied on deploy</span><span class="sub">From {{ x.env ? 'the variable ' + x.env : 'an environment variable' }} where the deploy runs</span> }
@@ -429,6 +434,7 @@
                     }
                   </tbody></table>
               </div>
+              <app-pager [list]="secretList" label="secrets" />
             </section>
           } @else if (!d.plan.coverage && d.plan.secrets?.length) {
             <section class="panel" aria-labelledby="secrets">
@@ -518,7 +524,7 @@
               <section class="panel" aria-labelledby="features">
                 <div class="panel-head"><h2 id="features">Features this plan uses</h2></div>
                 <ul class="lines">
-                  @for (f of cv.features; track f.id) { <li><div class="actions"><span>{{ f.label }}</span><span class="badge" [class.ok]="f.on">{{ f.on ? 'On' : 'Off' }}</span>@if (!f.tried) { <span class="badge warn">Not yet tried on a tenant</span> }</div></li> }
+                  @for (f of cv.features; track f.id) { <li><div class="actions"><span>{{ f.label }}</span><span class="badge" [class.ok]="f.on">{{ f.on ? 'On' : 'Off' }}</span>@if (!f.tried && !f.here) { <span class="badge warn">First use in this tenant</span> }</div></li> }
                   @if (cv.neverDeployed.length) { <li><div>Never deployed to {{ d.target }} (Settings): {{ cv.neverDeployed.join(', ') }}</div></li> }
                 </ul>
               </section>
@@ -683,10 +689,10 @@
             <p class="quiet">{{ d.actions.paused ? 'Writes the rest of this deployment, then runs the checks chosen for it.' : 'Deploys, then runs the checks chosen for this deployment.' }}</p>
             @if (d.plan.coverage; as cv) {
               @if (typedFields().length) {
-                <fieldset class="group"><legend>New secrets for {{ d.target }} (optional)</legend><p class="quiet small">Sent with this deploy only and never saved. Leave one empty to enter it in SailPoint afterwards.</p>
+                <fieldset class="group"><legend>Secrets for {{ d.target }}</legend><p class="quiet small">Sent with this deploy only and never saved. One marked "Needed" has a name in the plan and no value on the app's server. Any other can be left empty and entered in SailPoint afterwards.</p>
                   <div class="actions"><label class="btn file"><app-icon name="upload" />Fill in from a file<input #secretFile type="file" class="sr" accept=".json,.properties" (change)="secretsFromFile(secretFile)"></label></div>
                   <p class="quiet small" role="status">{{ secretFileNote() || 'One file can hold the secrets of every application: names and values, as Settings, Values per tenant writes the names. It is read in this browser and not kept.' }}</p>
-                  @for (f of typedFields(); track f.key + f.field) { <label class="field"><span>{{ splitKey(f.key).name }}: {{ f.field }}@if (f.names?.length) { <span class="sub break mono">{{ f.names![0] }}</span> }</span><input type="password" autocomplete="new-password" [ngModel]="typedValue(f.key, f.field)" (ngModelChange)="setTyped(f.key, f.field, $event)"></label> }
+                  @for (f of typedFields(); track f.key + f.field) { <label class="field"><span>{{ splitKey(f.key).name }}: {{ f.field }}@if (needsSecret(f)) { <strong class="warn-text">Needed</strong> }@if (f.names?.length) { <span class="sub break mono">{{ f.names![0] }}</span> }</span><input type="password" autocomplete="new-password" [ngModel]="typedValue(f.key, f.field)" (ngModelChange)="setTyped(f.key, f.field, $event)"></label> }
                 </fieldset>
               }
               @if (cv.mayLeaveOut.length) {

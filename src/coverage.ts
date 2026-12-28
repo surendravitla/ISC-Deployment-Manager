@@ -6,8 +6,8 @@
  */
 import { envFor, namesFor, secretVarName } from './secretvars';
 import { GitItem, originOf, repoFiles, secretEnvOf } from './gitfiles';
-import { readFileSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { DELETABLE, deleteObject, inUse, notDeletedReason } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
@@ -17,6 +17,7 @@ import { canon, declaredSecretNames, pathText, secretPaths } from './secrets';
 import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
+import { sameTenant, tenantWord } from './tenantname';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { observationsOf } from './gate';
 import { limitOf } from './ratelimit';
@@ -160,7 +161,8 @@ export interface Coverage {
   mayLeaveOut: string[];
   safety: { connectorType: string; status: SafetyStatus }[];
   /** Features this plan uses: on or off, tried on a tenant or not. */
-  features: { id: string; label: string; on: boolean; tried: boolean; keys: string[] }[];
+  /** `here`: a deployment that used it was verified in this tenant before. */
+  features: { id: string; label: string; on: boolean; tried: boolean; here?: boolean; keys: string[] }[];
 }
 
 export interface CoverageResult { coverage: Coverage; blockers: string[]; cautions: Caution[]; notes: string[]; highRisk: string[] }
@@ -204,9 +206,23 @@ const stepLabel: Record<string, string> = {
 
 export function neverDeployFilter(bundle: ExportDoc, x: Extras, names: string[]): { bundle: ExportDoc; left: string[] } {
   const lower = names.map((n) => n.toLowerCase());
-  const skip = matcher(x.never_deploy.filter((n) => n.tenants.some((t) => lower.includes(t.toLowerCase()))).map((n) => n.key));
+  const skip = matcher(x.never_deploy.filter((n) => n.tenants.some((t) => lower.includes(tenantWord(t).toLowerCase()) || lower.includes(t.toLowerCase()))).map((n) => n.key));
   const left = bundle.objects.map(keyOf).filter(skip);
   return { bundle: { ...bundle, objects: bundle.objects.filter((o) => !skip(keyOf(o))) }, left };
+}
+
+/** Each feature with the tenants where a deployment that used it was verified: said once for a tenant, not on every approval. */
+export function verifiedIn(runsDir: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const d of existsSync(runsDir) ? readdirSync(runsDir) : []) {
+    try {
+      const read = (f: string) => JSON.parse(readFileSync(join(runsDir, d, f), 'utf8'));
+      if (!existsSync(join(runsDir, d, 'verify.json')) || !read('verify.json').passed) continue;
+      const p = read('plan.json') as { target: string; coverage?: Coverage }, tenant = tenantWord(p.target);
+      for (const f of p.coverage?.features ?? []) if (f.on && !out.get(f.id)?.some((t) => sameTenant(t, tenant))) out.set(f.id, [...(out.get(f.id) ?? []), tenant]);
+    } catch { /* a run that can't be read proves nothing */ }
+  }
+  return out;
 }
 
 export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
@@ -399,7 +415,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (it.self?.type === 'TRIGGER_SUBSCRIPTION') cautions.push({ id: `trigger:${key}`, key, text: `${key}: event trigger subscriptions are "not checked" for secrets, so it is written with partial updates only and read back after the write.` });
   }
 
-  for (const x of cov.secrets) if (['enter', 'supplied'].includes(x.state) && !x.key.startsWith('WORKFLOW::')) x.names = namesFor(x.env ?? secretVarName(x.key.split('::').slice(1).join('::'), x.field), i.names);
+  for (const x of cov.secrets) if (['enter', 'supplied', 'replaced'].includes(x.state) && !x.key.startsWith('WORKFLOW::')) x.names = namesFor(x.env ?? secretVarName(x.key.split('::').slice(1).join('::'), x.field), i.names);
 
   // Tenant settings: field by field, never-copy fields, network and sign-in checks.
   for (const it of items.filter((o) => ['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CONFIG'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {
@@ -509,7 +525,10 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     for (const k of keys) cov.shownRoutes[k] = ph.phase === 'import1' || ph.phase === 'import2' ? 'import' : (cov.routes[k] === 'confighub' ? 'confighub' : 'object');
     if (keys.length) cov.order.push({ step: ++step, label: stepLabel[ph.phase], keys });
   }
-  for (const f of cov.features.filter((y) => y.on && !y.tried)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `Not yet tried on a real tenant: ${f.label} (used by ${f.keys.length} object${f.keys.length === 1 ? '' : 's'}).` });
+  const untried = cov.features.filter((y) => y.on && !y.tried);
+  const proven = untried.length ? verifiedIn(dirname(i.run.dir)) : new Map<string, string[]>();
+  for (const f of untried) f.here = !!proven.get(f.id)?.some((t) => sameTenant(t, i.target.tenantName));
+  for (const f of untried.filter((y) => !y.here)) cautions.push({ id: `untried:${f.id}`, key: f.keys[0], text: `First use in ${i.target.tenantName}: ${f.label} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'}). Look at the result after the deploy. This is said until a deployment with it was verified there.` });
   i.run.save('coverage.json', cov);
   return { coverage: cov, blockers, cautions, notes, highRisk };
 }
@@ -531,6 +550,12 @@ const inputs = new Map<string, DeployInputs>();
 export function setDeployInputs(runId: string, i: DeployInputs): void { inputs.set(runId, i); }
 export function deployInputsOf(runId: string): DeployInputs { return inputs.get(runId) ?? {}; }
 export function clearDeployInputs(runId: string): void { inputs.delete(runId); }
+
+/** Secrets the plan reads from a variable that isn't set where the app runs: they can be typed, or come from a file, on the deploy screen. */
+export function secretsNotSet(cov: Coverage | null | undefined, target: string, stage = ''): string[] {
+  const env = envFor([stage, target]);
+  return (cov?.secrets ?? []).filter((s) => (s.state === 'supplied' || s.state === 'replaced') && s.env && !env[s.env]).map((s) => `${s.key}|${s.field}`);
+}
 
 /** Checks before a deploy writes anything: confirmations the plan needs. */
 export function deployChecks(cov: Coverage | null, target: string, i: DeployInputs, stage = '', needed = false): string[] {
@@ -900,7 +925,7 @@ export function coverageSections(cov: Coverage | null | undefined): { title: str
   if (cov.connectors.length) out.push({ title: 'Custom connectors', lines: cov.connectors.map((c) => `${c.name}: ${c.bytes} bytes, sha256 ${c.sha256}`) });
   if (cov.neverDeployed.length) out.push({ title: 'Never deployed to this tenant', lines: cov.neverDeployed });
   if (cov.features.length) {
-    out.push({ title: 'Features used', lines: cov.features.map((f) => `${f.label}: ${f.on ? 'on' : 'off'}, ${f.tried ? 'run on a real tenant' : 'not yet tried on a tenant'} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'})`) });
+    out.push({ title: 'Features used', lines: cov.features.map((f) => `${f.label}: ${f.on ? 'on' : 'off'}, ${f.tried ? 'run on a real tenant' : f.here ? 'verified in this tenant before' : 'first use in this tenant'} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'})`) });
   }
   return out;
 }

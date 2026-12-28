@@ -109,3 +109,27 @@ test('a typed credential is a plan caution of its own; a missing secret keeps th
     await env.stop();
   }
 });
+
+test('sealed files are packed; those of an older version are packed once, and one that cannot be read is left alone', async () => {
+  const { createCipheriv, randomBytes } = await import('node:crypto');
+  const { packExisting, seal } = await import('../src/sealed');
+  const { secretsKey } = await import('../src/connections');
+  const data = join(process.cwd(), `pack-${Date.now()}`), run = join(data, 'runs', 'CHG1');
+  mkdirSync(run, { recursive: true });
+  const value = { objects: Array.from({ length: 2000 }, (_x, i) => ({ self: { type: 'ROLE', name: `Acme role ${i}` }, object: { description: 'the same words again and again' } })) };
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', secretsKey(data), iv);
+  const inside = Buffer.concat([c.update(JSON.stringify(value), 'utf8'), c.final()]);
+  const old = `${JSON.stringify({ sealed: 'aes-256-gcm', iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: inside.toString('base64') })}\n`;
+  writeFileSync(join(run, 'target-before.json'), old);
+  writeFileSync(join(run, 'bundle.json'), old.replace(/"tag":"./, '"tag":"A'));
+  const damaged = readFileSync(join(run, 'bundle.json'), 'utf8');
+  assert.deepEqual(readSealed(data, join(run, 'target-before.json')), value, 'read as it is');
+  const done = await packExisting(data);
+  const now = readFileSync(join(run, 'target-before.json'), 'utf8');
+  assert.equal(done.files, 1);
+  assert.ok(now.length * 5 < old.length, `${old.length} to ${now.length}`);
+  assert.deepEqual(readSealed(data, join(run, 'target-before.json')), value);
+  assert.equal(readFileSync(join(run, 'bundle.json'), 'utf8'), damaged);
+  assert.equal((await packExisting(data)).files, 0, 'once');
+  assert.ok(seal(data, value).length * 5 < old.length);
+});

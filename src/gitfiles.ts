@@ -273,7 +273,7 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
     const lookUp = (name: string, p: Path): string | undefined => {
       const v = values.find((x) => x.name === name);
       const to = v ? valueFor(v, target) : undefined;
-      if (to === undefined) missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${where}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v ? '' : ', and switch on "Values per tenant" under Features'}.`);
+      if (to === undefined) missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${where}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v ? '' : ', and switch on "Values per tenant" under Features'}. For files in Git, a line %%${name}%%=value in config/<tenant>.target.properties does the same.`);
       return to;
     };
     const fill = (s: string, p: Path): unknown => {

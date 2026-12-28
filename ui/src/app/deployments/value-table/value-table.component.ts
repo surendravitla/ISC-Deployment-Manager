@@ -12,6 +12,11 @@ export const inTable = (v: TenantValue): boolean => v.any === true && !v.inside 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PAGE = 25;
 const id = (r: ValueRow) => `${r.key}|${r.field}`;
+/** The same value under the same field name, whatever the object. Empty: a secret, or nothing known of the sandbox. */
+const same = (r: ValueRow) => {
+  const v = r.secret ? '' : r.now?.['Sandbox'] ?? r.values['Sandbox'] ?? '';
+  return v ? `${/(?:\.([A-Za-z0-9_-]+)|\['([^'\]]+)'\])(?:\[\d+\])*$/.exec(r.field)?.slice(1).find(Boolean) ?? ''}|${v}`.toLowerCase() : '';
+};
 
 /** Values per application: a row for each address, account and secret, a column for each tenant. */
 @Component({
@@ -109,6 +114,25 @@ export class ValueTableComponent implements OnInit {
     if ((r.values[stage] ?? '') === v) return;
     r.values = { ...r.values, [stage]: v };
     this.rows.update((all) => [...all]);
+    this.write();
+  }
+
+  /** Rows by what the sandbox has under the same name, to fill many places at once. */
+  private readonly alike = computed(() => {
+    const by = new Map<string, ValueRow[]>();
+    for (const r of this.rows()) { const k = same(r); if (k) by.set(k, [...(by.get(k) ?? []), r]); }
+    return by;
+  });
+  /** How many other places hold the same in the sandbox and have nothing yet for this tenant. */
+  others(r: ValueRow, stage: string): number {
+    return r.values[stage] && same(r) ? (this.alike().get(same(r)) ?? []).filter((x) => x !== r && !x.values[stage]).length : 0;
+  }
+  fillOthers(r: ValueRow, stage: string): void {
+    const v = r.values[stage];
+    let n = 0;
+    for (const x of this.alike().get(same(r)) ?? []) if (!x.values[stage]) { x.values = { ...x.values, [stage]: v }; n += 1; }
+    this.rows.update((all) => [...all]);
+    this.note.set(`Filled in ${n} more ${n === 1 ? 'place' : 'places'} for ${stage}. Save the settings to keep them.`);
     this.write();
   }
 
