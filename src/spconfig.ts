@@ -95,7 +95,7 @@ export function placeStates<T extends SpItem>(items: T[]): T[] {
 /** How each type is read now: by SailPoint's export, or through its own call. The two write some fields differently. */
 export function readingOf(types?: string[]): Record<string, 'export' | 'own'> {
   const own = new Set(extraReader?.types ?? []);
-  return Object.fromEntries((types ?? [...DEFAULT_TYPES, ...own]).map((t) => [t, own.has(t) ? 'own' : 'export']));
+  return Object.fromEntries((types ?? [...DEFAULT_TYPES, ...own]).map((t) => [t, own.has(t) || t === 'LIFECYCLE_STATE' ? 'own' : 'export']));
 }
 
 /** The transform that holds the settings lock (settingslock.ts): the app's own, never compared or deployed. */
@@ -112,7 +112,10 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   const doc = spTypes.length ? await spConfigExport(client, spTypes, description, timeoutSeconds, objectOptions) : { objects: [] as SpItem[] };
   doc.objects = doc.objects.filter((it) => !(it.self?.type === 'TRANSFORM' && (it.self?.name === LOCK_NAME || it.self?.name === APP_ONLY_NAME)));
   doc.objects = placeStates(doc.objects).map(withoutHistory);
-  if (detailsFor && spTypes.includes('LIFECYCLE_STATE')) doc.objects.push(...await statesLeftOut(client, doc.objects, detailsFor));
+  if (spTypes.includes('LIFECYCLE_STATE')) {
+    const wanted = objectOptions ? new Set([...(detailsFor ?? [])].map((k) => k.toLowerCase())) : null;
+    if (!wanted || wanted.size) doc.objects.push(...(await statesLeftOut(client, doc.objects)).filter((x) => !wanted || wanted.has(keyOf(x).toLowerCase())));
+  }
   if (extra.length && extraReader) {
     const sources = new Map(doc.objects.filter((o) => o.self?.type === 'SOURCE' && o.self.name).map((o) => [String(o.self!.name), String(o.self!.id)]));
     const wanted = detailsFor && sourcesWithDetails(detailsFor);
@@ -127,26 +130,30 @@ export async function exportConfig(client: IscClient, types?: string[], descript
 }
 
 /**
- * SailPoint's export can leave a lifecycle state out for minutes or for good, though it is there. The ones a step is about are
- * then read from their identity profile, so one that is there is never taken for new, or for gone.
+ * SailPoint's export can leave a lifecycle state out for minutes or for good, and lists it again the next time. Every profile is
+ * asked for its own list, so a state that is there is never taken for new, for gone, or for a change somebody made.
  */
-async function statesLeftOut(client: IscClient, there: SpItem[], wanted: Iterable<string>): Promise<SpItem[]> {
-  const known = new Set(there.map((x) => keyOf(x).toLowerCase()));
-  const lacking = new Set([...wanted].map((k) => k.replace(/^DELETE::/, '').toLowerCase()).filter((k) => k.startsWith('lifecycle_state::') && k.includes(' / ') && !known.has(k)));
-  const out: SpItem[] = [];
-  if (!lacking.size) return out;
-  for (const p of there.filter((x) => x.self?.type === 'IDENTITY_PROFILE' && x.self.name && x.self.id)) {
-    const place = `lifecycle_state::${p.self!.name} / `.toLowerCase();
-    if (![...lacking].some((k) => k.startsWith(place))) continue;
-    const list = (await client.call(`List lifecycle states of ${p.self!.name}`, () => client.api(LifecycleStatesApi)
-      .getLifecycleStatesV1({ identityProfileId: String(p.self!.id), limit: 250 } as any)).catch(() => [])) as any[] | undefined;
-    for (const s of (list ?? []).filter((x) => lacking.has(`${place}${String(x?.name).toLowerCase()}`))) {
-      const { id, created: _c, modified: _m, identityCount: _i, ...object } = s;
-      out.push(...placeStates([{ version: 1, self: { type: 'LIFECYCLE_STATE', id: String(id), name: String(s.name) },
-        object: { ...object, identityProfileRef: { type: 'IDENTITY_PROFILE', id: String(p.self!.id), name: String(p.self!.name) } } }]));
+async function statesLeftOut(client: IscClient, there: SpItem[]): Promise<SpItem[]> {
+  const known = new Map(there.map((x) => [keyOf(x).toLowerCase(), x]));
+  const profiles = there.filter((x) => x.self?.type === 'IDENTITY_PROFILE' && x.self.name && x.self.id);
+  const found: SpItem[][] = profiles.map(() => []);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(5, profiles.length) }, async () => {
+    for (let n = next++; n < profiles.length; n = next++) {
+      const p = profiles[n], ref = { type: 'IDENTITY_PROFILE', id: String(p.self!.id), name: String(p.self!.name) };
+      const list = (await client.call(`List lifecycle states of ${ref.name}`, () => client.api(LifecycleStatesApi)
+        .getLifecycleStatesV1({ identityProfileId: ref.id, limit: 250 } as any)).catch(() => [])) as any[] | undefined;
+      for (const s of Array.isArray(list) ? list : []) {
+        const { id, created: _c, modified: _m, identityCount: _i, ...object } = s;
+        const [state] = placeStates([{ version: 1, self: { type: 'LIFECYCLE_STATE', id: String(id), name: String(s.name) }, object: { ...object, identityProfileRef: ref } }]);
+        const had = known.get(keyOf(state).toLowerCase());
+        if (!had) found[n].push(state);
+        // The export leaves out access profiles that are switched off, though the state has them.
+        else if (Array.isArray(s.accessProfileIds)) had.object = { ...had.object, accessProfileIds: s.accessProfileIds };
+      }
     }
-  }
-  return out;
+  }));
+  return found.flat();
 }
 
 /** The subscription SailPoint keeps for a workflow that an event starts. It comes and goes with the workflow and is never deployed. */

@@ -78,7 +78,8 @@ export class Sessions {
     return { id, session };
   }
 
-  get(id: string | undefined): Session | null {
+  /** used: a person did something. A page that refreshes itself doesn't keep somebody signed in who has left. */
+  get(id: string | undefined, used = true): Session | null {
     if (!id) return null;
     const key = fingerprint(id);
     const s = this.live.get(key);
@@ -87,7 +88,7 @@ export class Sessions {
       this.live.delete(key);
       return null;
     }
-    s.usedAt = this.now();
+    if (used) s.usedAt = this.now();
     return s;
   }
 

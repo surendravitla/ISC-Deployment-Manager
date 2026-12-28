@@ -122,7 +122,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
   /** The signed-in person's session, renewed with the tenant when it is due. */
   async function sessionOf(req: IncomingMessage): Promise<Session | null> {
     const id = cookiesOf(req)[SESSION];
-    const s = sessions.get(id);
+    const s = sessions.get(id, !req.headers['x-page-refresh']);
     if (!s || !signIn) return null;
     if (!(await signIn.keep(s))) {
       sessions.close(id);
@@ -271,7 +271,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     }
     if (path === '/api/config') return json(res, 200, { name: 'ISC Deployment Manager', version, ok: true });
     // Everyone in an office can share one address, so people who are signed in are counted one by one instead.
-    if (!sessions.get(cookiesOf(req)[SESSION])) limited(callerLimit.hit(callerOf(req)));
+    if (!sessions.get(cookiesOf(req)[SESSION], false)) limited(callerLimit.hit(callerOf(req)));
     const is = (m: string, p: string) => req.method === m && path === p;
     if (is('GET', '/api/auth/login')) return startSignIn(req, res, url);
     if (is('GET', '/api/oauth/callback')) return finishSignIn(req, res, url);

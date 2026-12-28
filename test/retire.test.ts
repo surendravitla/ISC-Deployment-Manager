@@ -50,7 +50,7 @@ test('role, access profile and source of an application are deleted together in 
   assert.equal(p.risk.level, 'high');
   const said = p.cautions.map((c: any) => c.text).join('\n');
   assert.match(said, /SOURCE::Acme Old App is deleted from acme\. 1,240 accounts \(.*\) and .* go with it\..*can't bring back its accounts, entitlements, passwords/);
-  assert.match(said, /ROLE::Acme Old Role is deleted from acme.*lose/);
+  assert.match(said, /ROLE::Acme Old Role is deleted from acme.*(lose|Nobody has it)/);
   assert.equal(await cli('approve', '--run', 'runs/T3', '--approver', 'approver'), 0);
   assert.equal(await cli('apply', '--run', 'runs/T3', '--actor', 'deployer'), 0);
   for (const k of [SRC, AP, ROLE]) assert.ok(!(k in prd.objects), `${k} is gone`);

@@ -426,8 +426,10 @@ test('an object SailPoint leaves out of an export, though it is there, is not ta
     const l1 = JSON.parse(readFileSync('runs/L1/plan.json', 'utf8'));
     assert.deepEqual([l1.adds, Object.values(l1.modifies).flat().map((c: any) => [c.path, c.target, c.bundle])], [[], [['description', 'old', 'new']]], 'read from its profile');
     prd.hiddenFromExport.clear();
-    assert.equal(await planAndApprove('L2', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0);
+    // Left out while planning and listed again afterwards: nobody changed anything.
     prd.hiddenFromExport.add('LIFECYCLE_STATE::ZZ Hire');
+    assert.equal(await planAndApprove('L2', ['LIFECYCLE_STATE::ZZ Leave'], ['--skip-analysis']), 0);
+    prd.hiddenFromExport.clear();
     assert.equal(await run('apply', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
     assert.equal(await run('verify', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
     assert.deepEqual(JSON.parse(readFileSync('runs/L2/verify.json', 'utf8')).configCheck.otherChanges, []);

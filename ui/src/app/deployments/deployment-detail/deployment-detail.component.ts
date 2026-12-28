@@ -12,6 +12,7 @@ import { NamesComponent } from '../../ui/names.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
+import { keepFresh } from '../keep-fresh';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
@@ -771,6 +772,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   /** Nothing typed or opened for one deployment carries over to the next one shown. */
   private clearForms(): void {
+    this.madeAgain.set(false);
     this.actionError.set(null);
     this.typed = {};
     this.typedVersion.update((v) => v + 1);
@@ -915,6 +917,20 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       this.actionError.set(e instanceof Error ? e.message : 'Could not get the report.');
     }
   }
+
+  /** The plan was made again while somebody was reading it. */
+  readonly madeAgain = signal(false);
+  /** Somebody else approved it, sent it back or started a step: shown without loading the page again. Nothing typed is lost. */
+  private readonly fresh = keepFresh(async () => {
+    const was = this.data(), id = this.id;
+    if (!was || this.loading() || this.working() || this.saving() || this.error()) return;
+    const d = await this.api.detail(id, true);
+    if (id !== this.id || this.working() || this.saving() || JSON.stringify(d) === JSON.stringify(was)) return;
+    if (d.plan.created !== was.plan.created) this.madeAgain.set(true);
+    this.data.set(d);
+    this.watchResume();
+    if (d.lastJob?.status === 'running') void this.follow(d.lastJob.id);
+  });
 
   async load(): Promise<void> {
     this.loading.set(true);

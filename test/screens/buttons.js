@@ -556,6 +556,25 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('a paused deploy can be rolled back from its notice', true);
   });
 
+  // ------------------------------------------------------------------ pages left open
+  await step('left open', async () => {
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme Three', { name: 'Acme Three', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
+    const id = await newPlan('BTN-9', ['Acme Three']);
+    const back = (p) => p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    const open = await admin.context().newPage(); await open.goto(`${w.url}/#/deployments`); await settle(open);
+    const list = await approver.context().newPage(); await list.goto(`${w.url}/#/approvals`); await settle(list);
+    const row = () => open.locator('tr', { hasText: 'BTN-9' }).first().innerText();
+    check('the list says that it waits for approval', /Waiting for approval/.test(await row()), await row());
+    check('and it is on Approvals', /BTN-9/.test(await list.locator('main').innerText()));
+    await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
+    await approver.click('button:has-text("Approve")'); await approver.waitForSelector('button:has-text("Approve")', { state: 'detached' });
+    await back(open); await back(list); await back(admin);
+    check('a list left open shows the approval by itself', await soon(async () => /Approved, not deployed/.test(await row())), await row());
+    check('Approvals left open no longer lists it', await soon(async () => !/BTN-9/.test(await list.locator('main').innerText())));
+    check('the deployment left open can be deployed', await soon(async () => admin.locator('button:has-text("Deploy to")').first().isEnabled()));
+    await open.close(); await list.close();
+  });
+
   // ------------------------------------------------------------------ changes made outside the app
   await step('drift', async () => {
     await page('deployments');

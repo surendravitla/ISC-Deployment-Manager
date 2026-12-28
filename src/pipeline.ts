@@ -28,7 +28,7 @@ import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
 import { OwnerChoice, applyOwners } from './owners';
-import { SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
+import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
@@ -1237,7 +1237,7 @@ export function cameWithNew(key: string, created: string[]): boolean {
   const type = key.split('::')[0];
   const name = key.slice(type.length + 2).toLowerCase();
   const owner = type === 'LIFECYCLE_STATE' ? 'IDENTITY_PROFILE' : /^(SOURCE_|MACHINE_CLASSIFICATION$)/.test(type) ? 'SOURCE' : '';
-  const owners = owner ? created.filter((x) => x.startsWith(`${owner}::`)).map((x) => x.slice(owner.length + 2).toLowerCase()) : [];
+  const owners = owner ? created.filter((x) => x.toUpperCase().startsWith(`${owner}::`)).map((x) => x.slice(owner.length + 2).toLowerCase()) : [];
   return owners.some((n) => name === n || name.startsWith(`${n} / `));
 }
 
@@ -1772,12 +1772,16 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const notHeld = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((o) => !held.has(keyOf(o))) });
   // SailPoint gives a new source change detection and classification of its own, and a new profile its first states.
   const deleted = new Set(p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
-  const cameWith = (k: string): boolean => cameWithNew(k, p.adds) || deleted.has(k.toLowerCase())
+  const byOthers = deployedMeanwhile(run, target.tenantName, p.created);
+  // What this deployment and others deployed meanwhile created or deleted, with what belongs to it.
+  const written = [...[...touched].map((k) => k.replace(/^DELETE::/, '')), ...byOthers], madeOrGone = [...p.adds.map((k) => k.replace(/^DELETE::/, '')), ...byOthers];
+  const profiles = written.some((t) => /^identity_profile::/i.test(t));
+  const cameWith = (k: string): boolean => cameWithNew(k, madeOrGone) || deleted.has(k.toLowerCase())
     // A logo the deployment uploaded has a new address in its branding.
     || (k.startsWith('BRANDING_CONFIG::') && [...touched].some((t) => t.startsWith(`BRANDING_LOGO::${k.slice('BRANDING_CONFIG::'.length)} / `)))
-    // A profile's mappings are listed as sources of the identity attributes too: SailPoint writes that itself.
-    || (k === 'IDENTITY_OBJECT_CONFIG::Identity' && [...touched].some((t) => t.startsWith('IDENTITY_PROFILE::')) && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)));
-  const byOthers = deployedMeanwhile(run, target.tenantName, p.created);
+    // A profile's mappings are listed as sources of the identity attributes too, and its source names it: SailPoint writes both itself.
+    || (profiles && k === 'IDENTITY_OBJECT_CONFIG::Identity' && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)))
+    || (profiles && k.startsWith('SOURCE::') && !!others.changed[k]?.every((c) => PROFILE_FIELDS.some((f) => c.path.endsWith(f))));
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
@@ -2129,7 +2133,9 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, again: true });
     differs = [...differs.filter((d) => !again.some((x) => keyOf(x) === d.key)), ...await stillDifferent(run, target, actor, again)];
   }
-  notPutBack.push(...differs);
+  // The address of a logo follows the picture, which has a line of its own.
+  const logos = new Set(notPutBack.filter((n) => n.key.startsWith('BRANDING_LOGO::')).map((n) => `BRANDING_CONFIG::${n.key.slice('BRANDING_LOGO::'.length).replace(/ \/ [^/]*$/, '')}`));
+  notPutBack.push(...differs.filter((d) => !(logos.has(d.key) && d.fields?.length === 1 && d.fields[0] === 'standardLogoURL')));
   const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,

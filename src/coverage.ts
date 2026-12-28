@@ -502,7 +502,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which may stop working once it is gone.` });
       if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.slice(0, 10).join(', ')}${u.usedBy.length > 10 ? ` and ${u.usedBy.length - 10} more` : ''}. Delete ${u.usedBy.length === 1 ? 'that' : 'those'} in the same deployment, or change ${u.usedBy.length === 1 ? 'it' : 'them'} first.`);
     }
-    if (cov.deletes.length) highRisk.push(`${cov.deletes.length} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back${cov.deletes.some((d) => NOT_BROUGHT_BACK[d.key.split('::')[0]]) ? ', but not everything that hangs on it: read what is said beside each' : ''}`);
+    if (cov.deletes.length) highRisk.push(`${cov.deletes.length} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back${cov.deletes.some((d) => NOT_BROUGHT_BACK[d.key.split('::')[0]]) ? ', but not everything that belonged to ' + (cov.deletes.length === 1 ? 'it' : 'them') + '. What is lost is listed beside each' : ''}`);
   }
 
   // Objects only in the target, of this deployment's types.

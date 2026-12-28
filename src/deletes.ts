@@ -150,15 +150,15 @@ export async function whatIsLost(client: IscClient, key: string, current: SpItem
     // Accounts that belong to nobody are lost as well, and search counts only people.
     const accounts = await client.request('Count accounts', 'GET', '/accounts/v1', { params: { filters: `sourceId eq "${current.self?.id ?? ''}"`, limit: 1, count: true } })
       .then((r) => { const v = (r.headers as any)?.['x-total-count'] ?? (r.headers as any)?.['X-Total-Count']; return v === undefined || v === '' ? null : Number(v); }, () => null);
-    return { effect: `${many(accounts, 'account', 'accounts')} (${many(people, 'person has', 'people have')} one) and ${many(ents, 'entitlement', 'entitlements')} go with it.${lost}`.replace(/^./, (c) => c.toUpperCase()) };
+    return { effect: `${many(accounts, 'account', 'accounts')} (${people === 0 ? 'none belongs to a person' : `${many(people, 'person has', 'people have')} one`}) and ${many(ents, 'entitlement', 'entitlements')} go with it.${lost}`.replace(/^./, (c) => c.toUpperCase()) };
   }
   if (type === 'ROLE' || type === 'ACCESS_PROFILE') {
     const n = await count('identities', `@access(type:${type} AND name:${quoted})`);
-    return { effect: `${many(n, 'person has', 'people have')} it and ${n === 1 ? 'loses' : 'lose'} it.${lost}`.replace(/^./, (c) => c.toUpperCase()) };
+    return { effect: `${n === 0 ? 'Nobody has it.' : `${many(n, 'person has', 'people have')} it and ${n === 1 ? 'loses' : 'lose'} it.`}${lost}`.replace(/^./, (c) => c.toUpperCase()) };
   }
   if (type === 'IDENTITY_PROFILE') {
     const n = await count('identities', `identityProfile.name:${quoted}`);
-    return { effect: `Its lifecycle states go with it.${lost}`, ...(n ? { blocker: `${key} still has ${many(n, 'identity', 'identities')}. SailPoint deletes an identity profile only when it has none: move or remove them first.` } : {}) };
+    return { effect: `Its lifecycle states go with it.${n === 0 ? ' It has no identities.' : lost}`, ...(n ? { blocker: `${key} still has ${many(n, 'identity', 'identities')}. SailPoint deletes an identity profile only when it has none: move or remove them first.` } : {}) };
   }
   if (type === 'GOVERNANCE_GROUP') {
     const n = Number((current.object as any)?.memberCount ?? NaN);

@@ -5,6 +5,7 @@ import { RouterModule } from '@angular/router';
 import { FrameService, stageKind } from '../../frame.service';
 import { PlainPipe } from '../plain.pipe';
 import { ApprovalObjectsComponent } from './approval-objects.component';
+import { keepFresh } from '../keep-fresh';
 import { IconComponent } from '../../ui/icon.component';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { ApprovalItem } from '../deployments.models';
@@ -55,6 +56,19 @@ export class ApprovalsComponent implements OnInit {
   keys(a: ApprovalItem): string[] { return a.modifies.map((m) => m.key); }
   kindOf(a: ApprovalItem): string { return stageKind(this.frame.caps(), a.stage, a.target); }
 
+  /** What is ticked stays ticked, unless somebody else decided it meanwhile. */
+  private readonly fresh = keepFresh(async () => {
+    if (this.loading() || this.error() || this.deciding()) return;
+    const items = await this.api.approvals(true);
+    if (!this.deciding() && JSON.stringify(items) !== JSON.stringify(this.items())) this.show(items);
+  });
+  private show(items: ApprovalItem[]): void {
+    // One that was planned again is not the one that was ticked.
+    const was = new Map(this.items().map((a) => [a.id, a.planned]));
+    this.items.set(items);
+    this.chosen.update((s) => new Set([...s].filter((id) => items.some((a) => a.id === id && !a.notYours && !a.openFirst && was.get(id) === a.planned))));
+  }
+
   ngOnInit(): void { void this.load(); }
 
   async load(): Promise<void> {
@@ -62,8 +76,7 @@ export class ApprovalsComponent implements OnInit {
     this.error.set(null);
     try {
       const [items] = await Promise.all([this.api.approvals(), this.frame.load()]);
-      this.items.set(items);
-      this.chosen.update((s) => new Set([...s].filter((id) => items.some((a) => a.id === id && !a.notYours && !a.openFirst))));
+      this.show(items);
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load the approvals.');
     } finally {

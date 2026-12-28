@@ -701,6 +701,7 @@
             <div class="eyebrow">Approval</div><h2 id="approval">{{ approvalTitle() }}</h2>
             <ng-container *ngTemplateOutlet="approvalFacts" />
             @if (d.approval.canDecide) {
+              @if (madeAgain()) { <p class="bad-text" role="status"><strong>This plan was made again while you had it open.</strong> Read it again before you decide.</p> }
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
               @if (d.plan.cautions?.length) { <p class="quiet small">Approving acknowledges the {{ d.plan.cautions!.length === 1 ? 'caution' : d.plan.cautions!.length + ' cautions' }} under Pre-deploy checks.</p> }
               @if (d.plan.coverage?.deletes?.length) {

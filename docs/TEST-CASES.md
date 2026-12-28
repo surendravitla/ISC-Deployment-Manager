@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-213 cases. On a real tenant: 166 yes, 8 planned only, 29 not yet, 10 not needed there. A note says when only part of a case was tried.
+220 cases. On a real tenant: 175 yes, 8 planned only, 26 not yet, 11 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -101,7 +101,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 59 | Also delete what was added | Deleted in the right order | app, coverage | Yes |
 | 60 | A delete fails; Try the deletes again | Tried again, only what is left | app, screens, buttons | Yes. On version 1.1 |
 | 61 | Older deployment under a newer one | Refused until the newer one is rolled back | app | Yes |
-| 62 | A schedule the deployment added | Deleted | everyfeature | Not yet. Was left running: fixed |
+| 62 | A schedule the deployment added | Deleted | everyfeature | Yes. Was left running: fixed |
 
 ## Settings: Features, each one off and on
 
@@ -269,10 +269,10 @@ How most customers work: two tenants, developed in one and deployed to the other
 | 178 | Cloud rule | Created, changed, rolled back; its values, owner and secrets are production's own (planned and reviewed by SailPoint) | e2e, everyfeature, importparts | Not yet between the two |
 | 179 | Connector rule | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created: waits for an admin of the tenant, as SailPoint wants |
 | 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed; detection and schedules not yet |
-| 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes, the connector file. Not yet a custom connector |
 | 182 | Identity profile, lifecycle state | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed |
 | 183 | Identity attributes | Created, changed, rolled back; its values, owner and secrets are production's own (plan only on a shared tenant) | e2e, everyfeature, importparts | Not yet between the two |
-| 184 | Access profile | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 184 | Access profile | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 185 | Role | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 186 | Governance group | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes. The query of an existing one can't change: SailPoint refuses it |
@@ -281,7 +281,7 @@ How most customers work: two tenants, developed in one and deployed to the other
 | 190 | Notification template | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
 | 191 | Password policy, password instructions | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Password policy yes; instructions not yet |
 | 192 | Event trigger subscription | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
-| 193 | Service desk integration | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
+| 193 | Service desk integration | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 194 | Organization settings, access request settings, branding | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Branding yes; the others not between the two |
 | 195 | One application whole: source, rules, transforms, profiles, roles, workflow, form | One deployment, in the right order | e2e | Not yet |
 | 196 | The same again with nothing changed | Nothing to deploy | e2e | Yes |
@@ -314,3 +314,15 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Not yet |
 | 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Not yet |
 | 213 | Upgrade of either, with its data | Everything kept |  | Yes. The server |
+
+## Taking an application out of use
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 214 | Delete a source that access profiles still use | Refused in the plan, with the names of what uses it | retire | Yes |
+| 215 | Role, two access profiles and their source with 250 accounts, deleted in one deployment | The approver sees how many accounts, people and entitlements go; deleted in the right order; verified | retire | Yes |
+| 216 | Rolled back | All four are back; the page lists what no copy holds | retire | Yes |
+| 217 | Identity profile without identities, deleted and rolled back | Back with its lifecycle states | retire | Yes |
+| 218 | The same deployment writes something that needs what it deletes, or takes the last use away | Refused; allowed | retire | Not needed |
+| 219 | A page left open while somebody else approves or deploys | Shows it by itself; ticks and typed text stay | buttons | Not yet |
+| 220 | Send back for changes, plan again, approve | The author sees the comment; the new plan starts without approvals | screens, everyfeature | Yes |

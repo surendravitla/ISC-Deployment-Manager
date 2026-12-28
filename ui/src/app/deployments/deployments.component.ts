@@ -12,6 +12,7 @@ import { ReportProblemComponent } from './report-problem/report-problem.componen
 import { PagerComponent } from '../ui/pager.component';
 import { Digest, DriftStage, DeploymentSummary, JobRecord, ObjectHit, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
+import { keepFresh } from './keep-fresh';
 import { plural, saveBase64, shownStatus, splitKey, statusText, when } from './deployments.utils';
 
 /** Deployments dashboard: every sandbox-to-production change with its status. */
@@ -229,6 +230,12 @@ export class DeploymentsComponent implements OnInit {
     this.driftOpen.set(stage);
     setTimeout(() => document.getElementById('drift')?.scrollIntoView({ block: 'start' }));
   }
+
+  private readonly fresh = keepFresh(async () => {
+    if (this.loading() || this.error()) return;
+    const rows = await this.api.list(true);
+    if (JSON.stringify(rows) !== JSON.stringify(this.rows())) this.rows.set(rows);
+  });
 
   async ngOnInit(): Promise<void> {
     await this.load();

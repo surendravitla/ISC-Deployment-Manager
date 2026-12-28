@@ -10,8 +10,8 @@ export class DeploymentsApiService {
   private readonly http = inject(HttpClient);
   private readonly session = inject(SessionService);
 
-  list(): Promise<DeploymentSummary[]> {
-    return this.get<DeploymentSummary[]>('deployments');
+  list(quiet = false): Promise<DeploymentSummary[]> {
+    return this.get<DeploymentSummary[]>('deployments', quiet);
   }
 
   /** Deployments that hold an object with these words in its name. */
@@ -23,12 +23,12 @@ export class DeploymentsApiService {
     return this.get<Capabilities>('deployments/capabilities');
   }
 
-  detail(id: string): Promise<DeploymentDetail> {
-    return this.get<DeploymentDetail>(`deployments/${encodeURIComponent(id)}`);
+  detail(id: string, quiet = false): Promise<DeploymentDetail> {
+    return this.get<DeploymentDetail>(`deployments/${encodeURIComponent(id)}`, quiet);
   }
 
-  approvals(): Promise<ApprovalItem[]> {
-    return this.get<ApprovalItem[]>('deployments/approvals');
+  approvals(quiet = false): Promise<ApprovalItem[]> {
+    return this.get<ApprovalItem[]>('deployments/approvals', quiet);
   }
 
   progress(id: string): Promise<DeployProgress> {
@@ -281,8 +281,9 @@ export class DeploymentsApiService {
     }
   }
 
-  private get<T>(path: string): Promise<T> {
-    return this.send<T>('GET', path);
+  /** quiet: the page asks by itself, which doesn't count as somebody using the app. */
+  private get<T>(path: string, quiet = false): Promise<T> {
+    return this.send<T>('GET', path, undefined, 'json', true, quiet);
   }
 
   private post<T>(path: string, body: unknown): Promise<T> {
@@ -293,8 +294,8 @@ export class DeploymentsApiService {
    * Every request goes through here. The browser sends the session cookie by itself; a request that changes
    * something also carries the page's own token, which another site can't know.
    */
-  private async send<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, responseType: 'json' | 'text' = 'json', again = true): Promise<T> {
-    const headers: Record<string, string> = method === 'GET' ? {} : { 'x-csrf-token': this.session.csrfToken() };
+  private async send<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, responseType: 'json' | 'text' = 'json', again = true, quiet = false): Promise<T> {
+    const headers: Record<string, string> = quiet ? { 'x-page-refresh': '1' } : method === 'GET' ? {} : { 'x-csrf-token': this.session.csrfToken() };
     try {
       return (await firstValueFrom(this.http.request(method, `/api/${path}`, { body, headers, responseType }))) as T;
     } catch (e) {

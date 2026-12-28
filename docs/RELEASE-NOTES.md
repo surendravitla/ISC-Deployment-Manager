@@ -26,6 +26,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   right order (Settings, Features, "Retire sources, roles and profiles", off until switched on). The plan says who and what is
   affected. The verification fails when something that was to be deleted is still there. A rollback creates the objects again
   and lists what no copy holds: accounts, entitlements, passwords, uploaded files and who had the access.
+- **Pages left open stay up to date.** The list of deployments, Approvals and an open deployment look again every 20 seconds and
+  when somebody comes back to them. That doesn't count as using the app, so a sign-in still ends after 8 hours without use.
+- **Lifecycle states are always complete.** SailPoint's export leaves some out and lists them again later. Every identity profile is
+  now asked for its own list, so such a state is no longer shown as changed by somebody else, as new or as missing.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the

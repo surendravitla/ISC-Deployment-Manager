@@ -253,6 +253,11 @@ test('sessions end: after no use, after the longest time, on sign out, and with 
   s.now += IDLE_MS + 1000;
   assert.equal(await open(), 401);
 
+  // A page left open refreshes itself: that is nobody using the app.
+  await s.signIn();
+  for (let t = 0; t <= IDLE_MS; t += 3600_000) { s.now += 3600_000; await s.call('GET', '/api/deployments', { headers: { 'x-page-refresh': '1' } }); }
+  assert.equal(await open(), 401);
+
   await s.signIn();
   for (let t = 0; t < LONGEST_MS; t += 4 * 3600_000) { s.now += 4 * 3600_000; await open(); }
   s.now += 1000;

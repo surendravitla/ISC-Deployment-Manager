@@ -278,7 +278,7 @@ and everything was rolled back.
 
 ### Every object type: create, change every field, the same again, roll back (December 28)
 
-Versions 1.2.0-rc.55 to rc.58, from Git to one partner tenant, with every approval on. "Fixed" means fixed and run again on the tenant,
+Versions 1.2.0-rc.55 to rc.65, from Git to one partner tenant, with every approval on. "Fixed" means fixed and run again on the tenant,
 unless it says otherwise.
 
 | # | What | Result | Notes |
@@ -294,6 +294,11 @@ unless it says otherwise.
 | F9 | An entitlement the target doesn't have | Refused in the plan, as meant | |
 | F10 | A service desk integration from a file written by hand | Stopped part-way three times, rolled back each time | A kind the tenant doesn't have, no cluster, too few settings. The plan checks the first two now |
 | F11 | Azure DevOps: approvals in the app, or in the pipeline | Asked twice, then fixed | One approval per tenant, in the place chosen; the app shows who approved either way |
+| F12 | 29 objects of 17 kinds in one deployment: new, the same again, every field changed, three deleted, all rolled back | Pass | "Nothing to deploy" the second time. A replaced logo and two replaced connector files can't be put back: the page says so |
+| F13 | An application taken out of use: role, two access profiles, source with 250 accounts and 3 entitlements | Pass | Deleting the source alone was refused, with the names of what used it. The rollback created all four again |
+| F14 | An identity profile without identities, deleted and rolled back | Pass | Back with its five lifecycle states |
+| F15 | "Changed by somebody else" after F13 | False alarm, fixed | SailPoint's export lists some lifecycle states one time and not the next. Each profile is asked for its own list now |
+| F16 | The list of deployments, left open for an hour | Out of date, fixed | It looks again by itself now |
 
 ### Capacity: objects from Git to one tenant
 
