@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-213 cases. On a real tenant: 165 yes, 8 planned only, 30 not yet, 10 not needed there. A note says when only part of a case was tried.
+213 cases. On a real tenant: 166 yes, 8 planned only, 29 not yet, 10 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -275,7 +275,7 @@ How most customers work: two tenants, developed in one and deployed to the other
 | 184 | Access profile | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
 | 185 | Role | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 186 | Governance group | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
-| 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet. Its query was not sent: fixed |
+| 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes. The query of an existing one can't change: SailPoint refuses it |
 | 188 | Workflow, launcher | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Workflows yes; a launcher not yet |
 | 189 | Form | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes, after a fix of the rollback |
 | 190 | Notification template | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |

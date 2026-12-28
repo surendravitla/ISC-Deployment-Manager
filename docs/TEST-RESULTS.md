@@ -276,6 +276,25 @@ and everything was rolled back.
 | E14 | Three sources, two groups, six workflows and a password policy, new | Pass, after the fix of E1 | Secrets that have to be entered are listed |
 | E15 | Three lifecycle states of other identity profiles reported as deleted after a deployment | Failed, then fixed | They were there all the time: SailPoint's export had left them out. What an export lacks is asked for by its id now |
 
+### Every object type: create, change every field, the same again, roll back (December 28)
+
+Versions 1.2.0-rc.55 to rc.58, from Git to one partner tenant, with every approval on. "Fixed" means fixed and run again on the tenant,
+unless it says otherwise.
+
+| # | What | Result | Notes |
+|---|---|---|---|
+| F1 | 14 objects of 10 kinds, new: roles, access profile, SoD policies, lifecycle state, groups, form, workflow, trigger, password policy, branding | Pass | |
+| F2 | The same objects, every field changed | Failed, then fixed | SailPoint refuses a changed SoD query, a changed transform type and a changed trigger: the plan says so now. A policy with two lists needs another call |
+| F3 | The check after F2 | False alarms, fixed | SailPoint writes some fields its own way: tags in capitals, a request's comments, who made a workflow |
+| F4 | The same again, nothing changed | Fixed, to be run again | A lifecycle state with a switched-off access profile looked changed, and so did connector files and logos already sent |
+| F5 | Rolled back | Pass after fixes | A workflow stayed switched on, and the filter of a trigger stayed |
+| F6 | Sources with schedule, classification, correlation, connector files and logo: new, every field changed | Failed, then fixed | Management group and manager correlation from a Git file were not written. The check after the deploy found it |
+| F7 | A new connector for an existing source; the type of a rule | Refused in the plan since | SailPoint takes the first and does half of it |
+| F8 | Access profiles with entitlements, and a role with a rule for who gets it | Written as planned; false alarm, fixed | SailPoint adds empty fields to the rule. The fix is to be run on the tenant |
+| F9 | An entitlement the target doesn't have | Refused in the plan, as meant | |
+| F10 | A service desk integration from a file written by hand | Stopped part-way three times, rolled back each time | A kind the tenant doesn't have, no cluster, too few settings. The plan checks the first two now |
+| F11 | Azure DevOps: approvals in the app, or in the pipeline | Asked twice, then fixed | One approval per tenant, in the place chosen; the app shows who approved either way |
+
 ### Capacity: objects from Git to one tenant
 
 Transforms, roles, governance groups and workflows, all new, on a server with 2 processors and 8 GB of memory. The tenant held
@@ -300,7 +319,6 @@ The app used 90 to 145 MB of memory. What these runs found, all fixed since:
 
 | What | Why not yet |
 |---|---|
-| Machine identity classification | Needs a source with it set in acme-sb |
 | Default password policy | 7 security fields differ in acme-qa: not deployed by choice |
 | Password instructions | Custom instructions are not switched on in acme-sb or acme-qa |
 | Workflow parameters, deploy | No stored parameter of the same name in both tenants |
