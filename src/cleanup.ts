@@ -95,6 +95,20 @@ export async function retireMany(client: IscClient, type: string, items: SpItem[
   return IN_BULK[type] && items.length > BULK_SIZE ? deleteInBulk(client, type, items, say) : new Set();
 }
 
+/**
+ * SailPoint can answer a delete with "done" and keep the object, one in a thousand or so. So it is asked for afterwards, and deleted
+ * again when it is still there. A source and an identity profile go in the background: they are waited for where they are deleted.
+ */
+export async function deleteForSure(client: IscClient, it: SpItem, del: () => Promise<void>): Promise<void> {
+  await del();
+  if (['SOURCE', 'IDENTITY_PROFILE'].includes(String(it.self?.type))) return;
+  for (let n = 0; await stillThere(client, it) === true; n++) {
+    if (n >= 5) throw new IscError(`SailPoint accepted the delete of ${keyOf(it)} ${n + 1} times and still has it. Delete it in SailPoint, or try again later.`);
+    await sleep(Math.min(n ? 5 : 1, sourceRetrySeconds));
+    try { await del(); } catch (e) { if ((e as IscError).status === 404) return; throw e; }
+  }
+}
+
 async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
   const type = it.self!.type!;
   const id = String(it.self!.id ?? it.object?.id ?? '');
@@ -210,7 +224,7 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
       const passes = (m: string) => (userJustDeleted && /referenced by|in use by/i.test(m)) || (key.startsWith('IDENTITY_PROFILE::') && /tasks? (is|are) in progress/i.test(m)) || (profileJustDeleted && /in use by/i.test(m));
       for (let attempt = 0; ; attempt++) {
         try {
-          await deleteOne(client, it);
+          await deleteForSure(client, it, () => deleteOne(client, it));
           break;
         } catch (e) {
           if (attempt >= 12 || !passes((e as Error).message)) throw e;
@@ -264,7 +278,7 @@ export async function retireOne(client: IscClient, it: SpItem, states: SpItem[],
   launchersGone = [];
   profileIds = new Map(states.filter((o) => o.self?.type === 'IDENTITY_PROFILE').map((o) => [String(o.self?.name), String(o.self?.id ?? o.object?.id ?? '')]));
   for (let attempt = 0; ; attempt++) {
-    try { await deleteOne(client, it); break; } catch (e) {
+    try { await deleteForSure(client, it, () => deleteOne(client, it)); break; } catch (e) {
       if ((e as IscError).status === 404) return;
       if (attempt >= 12 || !/referenced by|in use|tasks? (is|are) in progress/i.test((e as Error).message)) throw e;
       say?.(`${keyOf(it)} still counts as used in ${client.tenantName}: trying again shortly`);

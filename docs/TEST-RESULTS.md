@@ -306,6 +306,8 @@ unless it says otherwise.
 | F21 | An application with 10,000 accounts and 453 entitlements taken out of use | Pass | SailPoint removed the source in under 3 minutes; the rollback created all four objects again |
 | F22 | 1,270 planned deletes | Only 50 planned: fixed | All are planned now, or refused with the number |
 | F23 | The server's backup, restored elsewhere | Pass | 183 deployments and all connections readable |
+| F24 | 1,270 deletes in one deployment | 1,269 gone, one form left: fixed | Deleted in 4 minutes. SailPoint answered "done" for the form and kept it; the check after the deploy found it. The app deletes again now |
+| F25 | Those 1,270 rolled back | Pass | All back in 4 minutes |
 
 ### Capacity: objects from Git to one tenant
 

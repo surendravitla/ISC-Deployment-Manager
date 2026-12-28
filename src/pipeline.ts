@@ -1989,13 +1989,14 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     const withSource = ['source_schedule', 'source_attr_sync', 'source_ncd', 'machine_classification'].includes(type) && [...goneSources].some((g) => name === g || name.startsWith(`${g} / `));
     if ((withSource || (type === 'lifecycle_state' && goneProfiles.some((g) => name.startsWith(`${g} / `)))) && !all.objects.includes(x)) all.objects.push(x);
   }
+  const nobodyHad = new Set((run.load<Coverage | null>('coverage.json', null)?.deletes ?? []).filter((d) => d.effect?.startsWith('Nobody has it')).map((d) => d.key.toLowerCase()));
   const notWhole: { key: string; reason: string; fields?: string[] }[] = [];
   const entitled = (x: SpItem) => /"type":"ENTITLEMENT"/.test(JSON.stringify(x.object ?? {}));
   all.objects = all.objects.flatMap((x) => {
     const key = keyOf(x), low = key.toLowerCase(), type = key.split('::')[0];
     if (!deletedKeys.has(low)) return [x];
     if (type === 'SOURCE') notWhole.push({ key, reason: 'Created again from the saved copy. Its accounts, entitlements, passwords and uploaded files are in no copy: enter the passwords in SailPoint, upload the files, and aggregate it.' });
-    if (type === 'ROLE') notWhole.push({ key, reason: 'Created again from the saved copy. People who had it by request or by hand don\'t get it back by themselves.' });
+    if (type === 'ROLE' && !nobodyHad.has(low)) notWhole.push({ key, reason: 'Created again from the saved copy. People who had it by request or by hand don\'t get it back by themselves.' });
     if (type === 'IDENTITY_PROFILE') notWhole.push({ key, reason: 'Created again from the saved copy, without identities. They come with the next aggregation of its source.' });
     // An entitlement exists only after its source was aggregated again.
     if (!goneSources.size || !entitled(x)) return [x];
@@ -2016,6 +2017,9 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const restore: ExportDoc = { ...all, objects: all.objects.filter((o) => !own(keyOf(o))) };
   let result: hub.Job | null = null;
   const method = draftId ? 'confighub' : (o.method ?? run.load<DeployRecord | null>('deploy.json', null)?.method ?? (run.has('deploy-journal.json') ? 'auto' : 'confighub'));
+  // With hundreds of objects, people want to see how far it is.
+  let soFar = 0;
+  const putBackSoFar = () => { soFar++; if (soFar % 25 === 0) o.say?.(`Put back ${soFar.toLocaleString('en-US')} of ${all.objects.length.toLocaleString('en-US')} objects`); };
   const restoreOwn = async (list: SpItem[]): Promise<void> => {
     if (!list.length) return;
     const policy = o.policy;
@@ -2026,7 +2030,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
       run, target, source: null, policy, dataDir: dataDirOfRun(run), bundle: snapshot, before: snapshot, inputs: {}, rollback: true,
       audit: (event, data) => run.audit(event, actor, { ...data, rollback: true }),
     });
-    const out = await applyObjects(target, list, current, null, () => undefined, { handlers, matched: ownIds });
+    const out = await applyObjects(target, list, current, null, () => undefined, { handlers, matched: ownIds, onWritten: putBackSoFar });
     run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null, own: true });
     if (out.error) {
       const lost = /secret/i.test(out.error);
@@ -2051,7 +2055,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     if (objs.length) {
       const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...typesNeeded(objs), ...objs.map((it) => keyOf(it).split('::')[0])])];
       const current = await exportConfig(target, types, `iscdm rollback ${run.id}`, undefined, undefined, objs.map(keyOf));
-      const out = await applyObjects(target, objs, current, null, undefined, { matched: ownIds });
+      const out = await applyObjects(target, objs, current, null, undefined, { matched: ownIds, onWritten: putBackSoFar });
       run.audit('restored-objects', actor, { objects: out.changes.map(changeLine), error: out.error ?? null });
       if (out.error) throw new IscError(`Rollback: ${out.error}`);
       result = result ?? { jobId: '', status: 'COMPLETE' };

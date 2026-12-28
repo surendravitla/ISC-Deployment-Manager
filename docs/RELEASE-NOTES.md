@@ -45,6 +45,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A deploy that runs is not shown as paused.** The page said "Deploy paused part-way" beside a deploy that was still going on.
 - **Only what the plan lists is written.** An object the plan calls unchanged was sent to SailPoint again with the others. It is left
   out now, so nothing is written that nobody approved.
+- **A delete is checked.** SailPoint now and then answers a delete with "done" and keeps the object. The app asks for it afterwards
+  and deletes it again, in a deployment and in a rollback. A rollback also says how many objects it has put back so far.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the

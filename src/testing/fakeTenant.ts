@@ -140,6 +140,8 @@ export class FakeTenant {
   metadata: { key: string; name: string; values: { value: string; name?: string }[] }[] = [];
   /** Names whose next PATCH is answered 200 and changes nothing. */
   ignorePatch = new Set<string>();
+  /** Objects whose first delete is answered with "done" and does nothing, as SailPoint does now and then. */
+  keepsOnce = new Set<string>();
   /** Objects a bulk delete leaves where they are, as SailPoint does for one it can't delete. */
   keptInBulk = new Set<string>();
   /** Objects the sign-in can't see: left out of exports, as for a sign-in with a lower user level ("TYPE::name"). */
@@ -644,6 +646,7 @@ export class FakeTenant {
           return this.send(res, 400, { detailCode: '400.2.0.3 Object in use by activity', messages: [{ text: `Unable to delete Source because it is in use by [identityProfiles].` }] });
         }
         if (type === 'WORKFLOW' && this.objects[key].object?.enabled) return this.send(res, 400, { messages: [{ text: 'not allowed: cannot delete a workflow when it is enabled' }] });
+        if (this.keepsOnce.delete(key)) { res.writeHead(204); return void res.end(); }
         delete this.objects[key];
         this.deleted.push(key);
         res.writeHead(204);

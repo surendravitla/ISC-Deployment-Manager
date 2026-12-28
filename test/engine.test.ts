@@ -79,6 +79,7 @@ test('every chosen delete is planned, too many are refused, and a deploy that ru
   const keys = Array.from({ length: 120 }, (_, n) => `TRANSFORM::Acme Unused ${n + 1}`);
   for (const k of keys) env.prd.add(item('TRANSFORM', k.split('::')[1], { type: 'lower' }));
   const policy = (more: object = {}) => writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { deletes: true } }, ...more }));
+  env.prd.keepsOnce.add(keys[7]);
   policy({ max_objects: 100 });
   const own = { ...o, policyPath: 'policy.json' };
   await rejectsWith((async () => startPlan(own, v('test-author'), { ticket: 'CHG3', title: 'x', keys: [], canaries: [], deletes: keys } as any))(), 400, /at most 100 objects\. 120 are chosen/);
@@ -99,5 +100,5 @@ test('every chosen delete is planned, too many are refused, and a deploy that ru
   }
   assert.ok(looked > 3, 'looked at while it ran');
   assert.equal((await waitForJob((own as any).dataDir ?? '.', deploy.id)).status, 'succeeded');
-  assert.ok(keys.every((k) => !(k in env.prd.objects)));
+  assert.ok(keys.every((k) => !(k in env.prd.objects)), 'also the one SailPoint said was deleted and kept');
 });

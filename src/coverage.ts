@@ -939,7 +939,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
         for (const k of await retireMany(c.target, type, free, w.say)) goneInBulk.add(k.toLowerCase());
       }
       if (!goneInBulk.has(d.toLowerCase())) await retireOne(c.target, curNow, live.doc.objects, w.say);
-    } else await deleteObject(c.target, d, curNow);
+    } else await (await import('./cleanup')).deleteForSure(c.target, curNow, () => deleteObject(c.target, d, curNow));
     c.audit('deleted', { key: d });
     return { action: 'updated', id: d, fields: ['deleted'] };
   };
