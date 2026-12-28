@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { ListView, PAGE_SIZE } from './list-view';
+import { ListView } from './list-view';
 
 /** Under a long list: which rows are shown, and the pages before and after. Not there when one page holds them all. */
 @Component({
@@ -24,7 +24,7 @@ export class PagerComponent {
   readonly list = input.required<ListView<any>>();
   readonly label = input('');
   readonly range = computed(() => {
-    const l = this.list(), n = l.rows().length, from = l.at() * PAGE_SIZE;
-    return `${(from + 1).toLocaleString('en-US')} to ${Math.min(n, from + PAGE_SIZE).toLocaleString('en-US')} of ${n.toLocaleString('en-US')}`;
+    const l = this.list(), n = l.rows().length, from = l.at() * l.size;
+    return `${(from + 1).toLocaleString('en-US')} to ${Math.min(n, from + l.size).toLocaleString('en-US')} of ${n.toLocaleString('en-US')}`;
   });
 }

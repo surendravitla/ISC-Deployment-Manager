@@ -671,7 +671,8 @@ them); on the command line, `rollback --delete-added`. Automatic rollbacks delet
 - A source's own settings (schedules, attribute sync, change detection, classification) go with their source.
 - When a delete is refused for a reason that can pass (an object still used by another one, a rate limit), the
   object stays listed as still in the target. **Try the deletes again** on the deployment page deletes what is
-  left, once a deployer confirms. Only objects that deployment added are ever deleted.
+  left, once a deployer confirms. After a rate limit the app does this by itself at the time it can go on, while it is
+  running. Only objects that deployment added are ever deleted.
 
 ## Settings screen
 

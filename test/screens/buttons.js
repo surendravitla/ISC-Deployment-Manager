@@ -414,6 +414,46 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('Try the deletes again removes what was left', !('TRANSFORM::Cost Center 26' in qa.objects));
   });
 
+  // ------------------------------------------------------------------ many objects: every long list in pages
+  await step('many objects', async () => {
+    const names = Array.from({ length: 60 }, (_, i) => `Acme Many ${String(i).padStart(2, '0')}`);
+    const owner = { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' };
+    for (const n of names) sbx.add(item('ROLE', n, { name: n, description: 'many', enabled: false, requestable: false, owner }));
+    for (const n of names.slice(0, 12)) sbx.add(item('WORKFLOW', `${n} flow`, { name: `${n} flow`, enabled: false, owner, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'End', steps: { End: { actionId: 'sp:operator-success', type: 'success' } } } }));
+    const keys = [...names.map((n) => `ROLE::${n}`), ...names.slice(0, 12).map((n) => `WORKFLOW::${n} flow`)];
+    await page('deployments');
+    const made = await admin.evaluate(async (k) => {
+      const me = await (await fetch('/api/auth/me')).json();
+      return await (await fetch('/api/deployments', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ ticket: 'BTN-M', title: 'Many', keys: k, canaries: [], includeDependencies: false }) })).json();
+    }, keys);
+    check('a large deployment is planned', !!made.id, JSON.stringify(made).slice(0, 300));
+    let job = made;
+    for (let i = 0; i < 300 && job.status === 'running'; i++) { await admin.waitForTimeout(200); job = await plan(`jobs/${made.id}`); }
+    check('and the plan is made', job.status === 'succeeded', String(job.error).slice(0, 400));
+    await page(`deployment?id=${made.deploymentId}`); await idle();
+    const height = () => admin.evaluate(() => document.documentElement.scrollHeight);
+    check('workflows of a large deployment are in pages', await soon(() => admin.locator('nav[aria-label="Pages: workflows"]').first().isVisible()), (await admin.locator('main').innerText()).slice(0, 600));
+    await admin.click('[role=tab]:has-text("Who is affected")');
+    check('so are roles that people gain or lose', await soon(() => admin.locator('nav[aria-label="Pages: roles and access profiles"]').isVisible()));
+    await look(admin, 'Many objects, who is affected', 'many-affected');
+    await admin.click('[role=tab]:has-text("Evidence")');
+    check('and what was checked', await soon(() => admin.locator('nav[aria-label="Pages: checked objects"]').isVisible()));
+    await admin.click('[role=tab]:has-text("Plan")');
+    await approve(made.deploymentId);
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    await admin.click('button:has-text("Roll back") >> nth=0');
+    check('what a rollback deletes is in pages too', await soon(() => admin.locator('nav[aria-label="Pages: added objects"]').isVisible()));
+    await admin.getByLabel('Why roll back?').fill('test');
+    await admin.locator('label:has-text("Also delete the") input').check();
+    await admin.click('button:has-text("Roll back now")');
+    await admin.waitForSelector('summary:has-text("Show the 72 names")', { timeout: 60_000 });
+    await admin.click('summary:has-text("Show the 72 names")');
+    check('72 names are a number, and there a page at a time on request', await admin.locator('[aria-labelledby=rolled] app-names li').count() === 25 && await height() < 9000, `${await admin.locator('[aria-labelledby=rolled] app-names li').count()} shown, ${await height()} px`);
+    await look(admin, 'Many objects, rolled back', 'many-rolled-back');
+    check('all of them are gone', !keys.some((k) => k in qa.objects));
+  });
+
   // ------------------------------------------------------------------ secrets on the deploy screen, held-back and paused deploys
   await step('typed secret', async () => {
     sbx.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, connectorAttributes: { url: 'x', password: 'sandbox-pw', encrypted: 'password' } }));
@@ -430,6 +470,12 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await approve(stock);
     check('a secret whose variable is not set is asked for on the deploy screen', await soon(async () => /connectorAttributes.password\s*Needed/.test(await admin.locator('#deploy').innerText())), await admin.locator('#deploy').innerText());
     await admin.setInputFiles('#deploy input[type=file]', { name: 'secrets.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ISCDM_SECRET_STOCK: 'from-a-file', ISCDM_SECRET_OTHER: 'x' })) });
+    await admin.waitForSelector('text=1 of 1 filled in from secrets.json');
+    check('a name the plan has no use for is said', /Not used here: ISCDM_SECRET_OTHER\./.test(await admin.locator('#deploy').innerText()));
+    await admin.setInputFiles('#deploy input[type=file]', { name: 'secrets.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Value\nISCDM_SECRET_STOCK,"from,a ""file"""\n') });
+    await admin.waitForSelector('text=1 of 1 filled in from secrets.csv');
+    check('a CSV file is read, with commas and quotes in a value', await admin.locator('#deploy input[type=password]').inputValue() === 'from,a "file"');
+    await admin.setInputFiles('#deploy input[type=file]', { name: 'secrets.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ISCDM_SECRET_STOCK: 'from-a-file' })) });
     await admin.waitForSelector('text=1 of 1 filled in from secrets.json');
     await admin.click('button:has-text("Deploy to") >> nth=0');
     await doneDeploying();

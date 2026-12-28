@@ -157,7 +157,7 @@ export function toMarkdown(res: DriftResult, leftName: string, rightName: string
   if (changed.length) {
     L.push('## Different', '');
     for (const [key, changes] of changed) {
-      L.push(`### \`${key}\` - ${changes.length} field(s)`, '', `| Field | ${leftName} | ${rightName} |`, '|---|---|---|');
+      L.push(`### \`${key}\` - ${changes.length} field${changes.length === 1 ? '' : 's'}`, '', `| Field | ${leftName} | ${rightName} |`, '|---|---|---|');
       for (const c of changes.slice(0, maxFields)) L.push(`| \`${c.path}\` | ${short(c.left)} | ${short(c.right)} |`.replace(/\n/g, ' '));
       if (changes.length > maxFields) L.push(`| ... ${changes.length - maxFields} more | | |`);
       L.push('');

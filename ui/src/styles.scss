@@ -143,6 +143,7 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
 // ---- lists of checks, facts, what happened
 .lines { list-style: none; margin: 0; padding: 0 20px; }
 .lines > li { display: flex; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--hair); } .lines > li:last-child { border-bottom: 0; }
+.lines > li.pages { padding: 0; } .lines > li.pages > app-pager { flex: 1; min-width: 0; }
 .lines > li > div { min-width: 0; flex: 1; overflow-wrap: anywhere; } .lines > li > div > a:not(.btn) { display: inline-flex; align-items: center; min-height: 44px; } .lines strong { font-weight: 700; } .lines details { margin-top: 4px; }
 .mark { width: 24px; height: 24px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--off-soft); color: var(--off-text); }
 .mark.ok { background: var(--ok-soft); color: var(--ok-text); } .mark.warn { background: var(--warn-soft); color: var(--warn-text); } .mark.bad { background: var(--bad-soft); color: var(--bad-text); } .mark.info { background: var(--blue-soft); color: var(--blue-dark); }

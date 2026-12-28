@@ -89,6 +89,12 @@ export function clock(d: Date): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false, timeZoneName: 'short' });
 }
 
+/** A day and time that reads the same wherever it is read: "28 Dec 2026, 02:40 UTC". */
+export function moment(when: string | Date): string {
+  const d = new Date(when);
+  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}, ${d.toISOString().slice(11, 16)} UTC`;
+}
+
 /** "ISC allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32." */
 export function waitMessage(kind: Key, tenant: string, until: Date, o: { refused?: boolean; guessed?: boolean } = {}): string {
   const l = publishedLimitOf(tenant, kind) ?? limitOf(tenant, kind);

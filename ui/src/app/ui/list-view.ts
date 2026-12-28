@@ -9,7 +9,7 @@ export class ListView<T> {
   readonly type = signal('');
   readonly page = signal(0);
 
-  constructor(private readonly all: () => readonly T[], private readonly words: (x: T) => string, private readonly typeOf: (x: T) => string = () => '') {}
+  constructor(private readonly all: () => readonly T[], private readonly words: (x: T) => string, private readonly typeOf: (x: T) => string = () => '', readonly size = PAGE_SIZE) {}
 
   private readonly found = computed(() => {
     const q = this.query().trim().toLowerCase();
@@ -26,9 +26,9 @@ export class ListView<T> {
   readonly chosenType = computed(() => (this.types().some((t) => t.label === this.type()) ? this.type() : ''));
   /** Everything that matches, on all pages. */
   readonly rows = computed(() => { const t = this.chosenType(); return t ? this.found().filter((x) => this.typeOf(x) === t) : this.found(); });
-  readonly pages = computed(() => Math.max(1, Math.ceil(this.rows().length / PAGE_SIZE)));
+  readonly pages = computed(() => Math.max(1, Math.ceil(this.rows().length / this.size)));
   readonly at = computed(() => Math.min(this.page(), this.pages() - 1));
-  readonly shown = computed(() => this.rows().slice(this.at() * PAGE_SIZE, (this.at() + 1) * PAGE_SIZE));
+  readonly shown = computed(() => this.rows().slice(this.at() * this.size, (this.at() + 1) * this.size));
 
   search(q: string): void { this.query.set(q); this.page.set(0); }
   choose(type: string): void { this.type.set(type); this.page.set(0); }

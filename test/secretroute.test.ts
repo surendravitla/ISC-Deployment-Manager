@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { forgetCalls, sharedDir } from '../src/ratelimit';
+import { forgetCalls, noteRefused, sharedDir } from '../src/ratelimit';
 import { afterEach, beforeEach, test } from 'node:test';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
@@ -461,6 +461,26 @@ test('a new source with 22 files pauses before the identity profile of the same 
   assert.equal(json('runs/N22/deploy.json').deploy.status, 'COMPLETE');
   assert.ok(prd.objects['IDENTITY_PROFILE::Acme New People']);
   assert.equal(prd.ext.ncd[id].enabled, true);
+});
+
+test('a rollback in a pipeline that has to wait for deletes says "try again later", and the same command deletes the rest', async () => {
+  const { sbx, prd } = env;
+  forgetLimits();
+  for (const n of ['Acme One', 'Acme Two']) sbx.add(item('ROLE', n, { name: n, description: 'x' }));
+  writeFileSync('select.txt', 'ROLE::Acme One\nROLE::Acme Two\n');
+  assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/W1', '--ticket', 'W1', '--author', 'test-author'), 0);
+  assert.equal(await deploy('W1'), 0);
+  const keys = ['ROLE::Acme One', 'ROLE::Acme Two'];
+  keys.forEach((k, i) => { prd.objects[k].self!.id = `2c9180867a7c4f3b017a7c4f3b01${2000 + i}`; });
+  await noteRefused('acme', 'call:DELETE /roles/v1/{id}' as any, new Date(Date.now() + 600_000), false);
+  const back = () => cli('rollback', '--run', 'runs/W1', '--actor', 'test-deployer', '--reason', 'test', '--delete-added');
+  assert.equal(await back(), 75);
+  assert.equal(json('runs/W1/rollback.json').manualCleanup.length, 2);
+  forgetLimits();
+  assert.equal(await back(), 0);
+  assert.ok(!keys.some((k) => k in prd.objects));
+  assert.deepEqual(json('runs/W1/rollback.json').manualCleanup, []);
 });
 
 test('22 connector files: 20 go up, the deploy pauses, and carries on with the last 2, none sent twice', async () => {

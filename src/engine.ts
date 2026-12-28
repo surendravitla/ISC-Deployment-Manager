@@ -59,7 +59,7 @@ import { AuditEvent, Run, canonicalHash, now } from './run';
 import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, publishedUse, restoreAllowance } from './gate';
 import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
 import { countByType, namesByType } from './visibility';
-import { configureRateLimits } from './ratelimit';
+import { configureRateLimits, moment } from './ratelimit';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, keyOf, normalize, select } from './spconfig';
 
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -351,7 +351,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     id: run.id, ticket: p.ticket, title: p.title || p.ticket || run.id, author: p.author, target: tenantWord(p.target),
     adds: addedKeys(p).length, deletes: deletedKeys(p).length, modifies: Object.keys(p.modifies).length, warnings: p.warnings.length,
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
-    stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(events),
+    stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(run.id, events),
     planned: p.created, problems: Math.max((p.blockers ?? []).length, stopped.length),
     approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve').map((a) => a.approver),
     ...lastDone(events), held: null,
@@ -397,15 +397,15 @@ export function deployProgress(o: EngineOptions, id: string): DeployProgress {
 }
 
 /** The latest wait for a rate limit, unless the step it was waiting for has happened since or its time has passed. */
-function waitingOf(events: ReturnType<Run['events']>): DeploymentSummary['waiting'] {
-  let resumes = false;
+function waitingOf(id: string, events: ReturnType<Run['events']>): DeploymentSummary['waiting'] {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i] as unknown as { event: string; message?: string; until?: string };
     if (MOVED_ON.has(e.event)) return null;
-    if (e.event === 'resume-scheduled') resumes = true;
     if (e.event === 'deploy-waiting' || e.event === 'rollback-waiting' || e.event === 'plan-waiting') {
       if (!e.until || Date.parse(e.until) <= Date.now()) return null;
-      return { step: e.event === 'deploy-waiting' ? 'deploy' : e.event === 'plan-waiting' ? 'plan' : 'rollback', message: e.message ?? '', until: e.until, resumes };
+      const step = e.event === 'deploy-waiting' ? 'deploy' : e.event === 'plan-waiting' ? 'plan' : 'rollback';
+      // Only this running app starts it again: after a restart a person does.
+      return { step, message: e.message ?? '', until: e.until, resumes: resumeTimers.has(`${id}:${step}`) };
     }
   }
   return null;
@@ -823,8 +823,8 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   const pausedJ = pausedJournal(run);
   if (busy) deployReason = busyText;
   else if (run.has('deploy.json') && !pausedJ) {
-    deployReason = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status === 'PARTIAL'
-      ? 'This deploy stopped part-way. Roll back what it changed, then plan again.' : 'Already deployed.';
+    deployReason = run.has('rollback.json') ? 'This deployment is finished. To deploy the same objects again, make a new one.'
+      : run.load<{ deploy: { status: string } }>('deploy.json').deploy.status === 'PARTIAL' ? 'This deploy stopped part-way. Roll back what it changed, then plan again.' : 'Already deployed.';
   }
   else if (run.has('withdrawn.json')) deployReason = 'This deployment was withdrawn. Plan it again as a new one.';
   else if (pausedJ && Date.now() > resumeByOf(pausedJ).getTime()) deployReason = `Paused more than ${resumeLimitHours()} hours ago. Roll back, then plan again.`;
@@ -1305,7 +1305,7 @@ export function estimate(o: EngineOptions, req: { checks?: Partial<Checks>; obje
   return {
     checks: r.checks, locked: policy.locked_checks, refused: r.refused,
     planSeconds: Math.max(estimateSeconds(r.checks, n, Math.max(0, Number(req.canaries) || 0)), last[Math.floor(last.length / 2)] ?? 0),
-    deploySeconds: estimateDeploySeconds(r.checks, n),
+    deploySeconds: estimateDeploySeconds(r.checks, n, Math.max(0, Number(req.canaries) || 0)),
   };
 }
 
@@ -1731,8 +1731,8 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
     run.save('deploy-journal.json', j);
     const by = resumeByOf(j);
     const ago = due[0] === '15m' ? '15 minutes' : due[0] === '1h' ? 'an hour' : '4 hours';
-    await remindPaused(run, policy, null, due[0], `Deploy still paused after ${ago}, with ${writtenBefore(j).length} object(s) written. `
-      + `Resume it (before ${by.toISOString()}) or roll back what was written.`);
+    await remindPaused(run, policy, null, due[0], `Deploy still paused after ${ago}, with ${writtenBefore(j).length} object${writtenBefore(j).length === 1 ? '' : 's'} written. `
+      + `Resume it (before ${moment(by)}) or roll back what was written.`);
     out.push({ id: run.id, after: due[0] });
   }
   return out;

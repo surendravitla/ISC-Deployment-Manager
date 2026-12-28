@@ -15,14 +15,20 @@ import { DeploymentsApiService } from '../deployments-api.service';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, impactRows, plural, saveBase64, scopeRows, splitKey, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
-/** The names and values of a secrets file: a JSON object, or lines of NAME=value. */
+/** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
 function secretsIn(text: string): Map<string, string> | null {
   try {
     const o = JSON.parse(text.replace(/^\ufeff/, ''));
     if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
-    return new Map(Object.entries(o).filter((e): e is [string, string] => typeof e[1] === 'string'));
+    return new Map(Object.entries(o).filter((e): e is [string, string] => typeof e[1] === 'string').map(([n, v]) => [n.toUpperCase(), v]));
   } catch { /* not JSON */ }
-  const lines = text.replace(/^\ufeff/, '').split(/\r?\n/).map((l) => /^\s*(?:%%)?([A-Za-z_][A-Za-z0-9_]*)(?:%%)?\s*=(.*)$/.exec(l)).filter((m): m is RegExpExecArray => !!m);
+  const rows = text.replace(/^\ufeff/, '').split(/\r?\n/);
+  // A table saved as CSV: a name and its value in the first two columns.
+  if (/^"?name"?\s*[,;]\s*"?value"?/i.test(rows[0] ?? '')) {
+    const cells = rows.slice(1).map((l) => /^\s*"?(?:%%)?([A-Za-z_][A-Za-z0-9_]*)(?:%%)?"?\s*[,;](?:"((?:[^"]|"")*)"|([^,;]*))/.exec(l)).filter((m): m is RegExpExecArray => !!m);
+    return new Map(cells.map((m) => [m[1].toUpperCase(), m[2] !== undefined ? m[2].replace(/""/g, '"') : m[3]]));
+  }
+  const lines = rows.map((l) => /^\s*(?:%%)?([A-Za-z_][A-Za-z0-9_]*)(?:%%)?\s*=(.*)$/.exec(l)).filter((m): m is RegExpExecArray => !!m);
   return lines.length ? new Map(lines.map((m) => [m[1].toUpperCase(), m[2]])) : null;
 }
 
@@ -315,14 +321,19 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (!f) return;
     const given = secretsIn(await f.text());
     el.value = '';
-    if (!given) { this.secretFileNote.set(`${f.name} could not be read. It has to be JSON with names and values, or lines of NAME=value.`); return; }
+    if (!given) { this.secretFileNote.set(`${f.name} could not be read. It has to be JSON with names and values, lines of NAME=value, or CSV with the columns name and value.`); return; }
     const wanted = (this.data()?.plan.coverage?.secrets ?? []).filter((x) => x.names?.length && this.typedAllowed(x.key));
     let filled = 0;
+    const known = new Set(wanted.flatMap((x) => x.names!));
+    const strangers = [...given.keys()].filter((n) => !known.has(n));
+    const quoted = [...given].filter(([n, v]) => known.has(n) && /^"[^]*"$/.test(v)).map(([n]) => n);
     for (const x of wanted) {
       const v = x.names!.map((n) => given.get(n)).find((y) => !!y);
       if (v) { this.setTyped(x.key, x.field, v); filled += 1; }
     }
-    this.secretFileNote.set(`${filled} of ${wanted.length} filled in from ${f.name}.${filled < wanted.length ? ' The others are still empty: check their names in the file.' : ''}`);
+    this.secretFileNote.set(`${filled} of ${wanted.length} filled in from ${f.name}.${filled < wanted.length ? ' The others are still empty: check their names in the file.' : ''}`
+      + `${strangers.length ? ` Not used here: ${strangers.slice(0, 5).join(', ')}${strangers.length > 5 ? ` and ${strangers.length - 5} more` : ''}.` : ''}`
+      + `${quoted.length ? ` The quotes around ${quoted.slice(0, 5).join(', ')} are taken as part of the value.` : ''}`);
   }
 
   setDeleteName(key: string, value: string): void {
@@ -648,6 +659,24 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly valueList = new ListView(() => this.data()?.plan.substitutions ?? [], (x) => `${splitKey(x.key).name} ${x.value ?? ''} ${x.path} ${x.from} ${x.to}`, (x) => splitKey(x.key).type);
   readonly secretList = new ListView(() => this.data()?.plan.coverage?.secrets ?? [], (x) => `${splitKey(x.key).name} ${x.field}`, (x) => splitKey(x.key).type);
   readonly scopeList = new ListView(() => this.scope(), (r) => `${r.objectName} ${r.field}`, (r) => r.objectType);
+  // Lists that grow with the deployment are shown a page at a time: one can hold thousands of objects.
+  private readonly named = (x: { key: string }) => splitKey(x.key).name;
+  private readonly kindOf = (x: { key: string }) => splitKey(x.key).type;
+  readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
+  readonly coverageList = new ListView(() => this.analysis()?.coverage ?? [], this.named, this.kindOf);
+  readonly workflowImpactList = new ListView(() => this.analysis()?.workflows ?? [], this.named, undefined, 10);
+  readonly stateList = new ListView(() => this.analysis()?.lifecycle ?? [], this.named, undefined, 10);
+  readonly sourceImpactList = new ListView(() => this.analysis()?.sources ?? [], this.named, undefined, 10);
+  readonly workflowList = new ListView(() => this.data()?.plan.coverage?.workflows ?? [], this.named, undefined, 10);
+  readonly sourceList = new ListView(() => this.data()?.plan.coverage?.sources ?? [], this.named, undefined, 10);
+  readonly reviewList = new ListView(() => this.reviewItems(), this.named, undefined, 10);
+  readonly cautionList = new ListView(() => this.data()?.plan.cautions ?? [], (c) => c.text);
+  readonly warningList = new ListView(() => this.openWarnings(), (w) => String(w), undefined, 10);
+  readonly missingList = new ListView(() => this.configCheck()?.missing ?? [], (k) => k, undefined, 10);
+  readonly mismatchList = new ListView(() => this.mismatched(), (m) => m[0], undefined, 10);
+  readonly notPutBackList = new ListView(() => this.rollbackInfo()?.notPutBack ?? [], this.named, undefined, 10);
+  /** The ones with something to know before deleting come first. */
+  readonly addedList = new ListView(() => [...this.addedObjects()].sort((a, b) => Number(!!b.warning) - Number(!!a.warning)), this.named);
   readonly impact = computed(() => (this.data() ? impactRows(this.data()!.plan) : []));
   readonly profiles = computed(() => Object.entries(this.data()?.plan.impact?.profiles ?? {}));
   readonly changedPeople = computed(() =>

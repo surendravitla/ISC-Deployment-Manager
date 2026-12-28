@@ -207,7 +207,8 @@
               <ul class="lines">
                 @if (r.deleted?.length) { <li><span class="mark ok"><app-icon name="trash" [size]="14" /></span><div><strong>No longer in {{ d.target }}</strong> (added by this deployment): <app-names [keys]="r.deleted!" /></div></li> }
                 @for (g of notDeleted(); track g.reason) { <li><span class="mark" [class.bad]="!g.waits" [class.warn]="g.waits"><app-icon [name]="g.waits ? 'clock' : 'error'" [size]="14" /></span><div><strong>{{ g.waits ? 'Not deleted yet' : 'Couldn\'t delete' }}</strong>: <app-names [keys]="g.keys" /> <p>{{ g.reason | plain }}</p></div></li> }
-                @for (f of r.notPutBack ?? []; track f.key) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>{{ r.restored.includes(f.key) || f.fields ? 'Not fully put back' : 'Not put back' }}: {{ objectName(f.key) }}</strong>. {{ f.reason | plain }}</div></li> }
+                @for (f of notPutBackList.shown(); track f.key) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>{{ r.restored.includes(f.key) || f.fields ? 'Not fully put back' : 'Not put back' }}: {{ objectName(f.key) }}</strong>. {{ f.reason | plain }}</div></li> }
+                @if (notPutBackList.pages() > 1) { <li class="pages"><app-pager [list]="notPutBackList" label="not put back" /></li> }
                 @if (r.requestsWaiting; as q) { @if (q.length) {
                   <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ q.length === 1 ? 'A connector rule of this deployment never was live' : q.length + ' connector rules of this deployment never were live' }}, so there was nothing to take out.</strong> SailPoint still holds the {{ q.length === 1 ? 'request for it. Reject it there (Approvals, Connector Rules), or it goes' : 'requests for them. Reject them there (Approvals, Connector Rules), or they go' }} live once approved.
                     <details><summary>Show the {{ q.length === 1 ? 'rule' : q.length + ' rules' }}</summary><ul>@for (k of q; track k) { <li>{{ objectName(k) }}</li> }</ul></details></div></li>
@@ -248,8 +249,10 @@
                     @if (ruleWaits(k)) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> is not live yet: SailPoint waits for an admin's approval.</div></li> }
                     @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> waited for an admin's approval in SailPoint when this was checked, and is live now.</div></li> }
                   }
-                  @for (k of cc.missing; track k) { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> isn't in {{ d.target }} after deploy.</div></li> }
-                  @for (m of mismatched(); track m[0]) { <li><span class="mark bad"><app-icon name="compare" [size]="14" /></span><div><strong>{{ splitKey(m[0]).name }}</strong> differs from the plan: {{ m[1].join(', ') }}</div></li> }
+                  @for (k of missingList.shown(); track k) { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> isn't in {{ d.target }} after deploy.</div></li> }
+                @if (missingList.pages() > 1) { <li class="pages"><app-pager [list]="missingList" label="missing objects" /></li> }
+                  @for (m of mismatchList.shown(); track m[0]) { <li><span class="mark bad"><app-icon name="compare" [size]="14" /></span><div><strong>{{ splitKey(m[0]).name }}</strong> differs from the plan: {{ m[1].join(', ') }}</div></li> }
+                @if (mismatchList.pages() > 1) { <li class="pages"><app-pager [list]="mismatchList" label="objects that differ" /></li> }
                   @if (cc.otherChanges.length) { <li><span class="mark warn"><app-icon name="people" [size]="14" /></span><div><strong>{{ cc.otherChanges.length }} other {{ plural('object', cc.otherChanges.length) }}</strong> changed in {{ d.target }} since planning (not by this deployment): {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? '...' : '' }}</div></li> }
                 }
                 @if (onFailure() && !v.passed) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div>The checks for this deployment said: {{ onFailure() === 'report' ? 'report only, no automatic rollback' : onFailure() === 'rollback' ? 'roll back' : 'roll back and delete added objects' }}.</div></li> }
@@ -279,7 +282,7 @@
               </div>
               <details class="panel-foot"><summary>How each object is written</summary>
                 <p class="quiet">The waves run in this order. Each object is written the way shown; nothing here changes after approval.</p>
-                <ol class="plain">@for (st of cv.order; track st.step) { <li><strong>{{ st.label }}</strong><span class="sub break">@for (k of st.keys; track k; let last = $last) { {{ stepItem(k, cv.shownRoutes?.[k] ?? cv.routes[k]) }}{{ last ? '' : '; ' }} }</span></li> }</ol>
+                <ol class="plain">@for (st of cv.order; track st.step) { <li><strong>{{ st.label }}</strong><span class="sub break">@if (st.keys.length > 50) { <app-names [keys]="st.keys" /> } @else { @for (k of st.keys; track k; let last = $last) { {{ stepItem(k, cv.shownRoutes?.[k] ?? cv.routes[k]) }}{{ last ? '' : '; ' }} } }</span></li> }</ol>
               </details>
             </section>
           }
@@ -298,11 +301,12 @@
                 </div></li>
               }
               @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="lock" [size]="14" /></span><div>{{ w | plain }}</div></li> }
-              @for (w of openWarnings(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w | plain }}</div></li> }
+              @for (w of warningList.shown(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w | plain }}</div></li> }
+                @if (warningList.pages() > 1) { <li class="pages"><app-pager [list]="warningList" label="warnings" /></li> }
               @for (k of leaveOutable(); track k) {
                 <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div>{{ splitKey(k).name }} can be left out. <div class="actions"><button class="btn" type="button" (click)="planWithout(k)">Plan again without it</button></div></div></li>
               }
-              @for (c of d.plan.cautions ?? []; track c.id) {
+              @for (c of cautionList.shown(); track c.id) {
                 <li><span class="mark warn"><app-icon name="flag" [size]="14" /></span><div><strong>Approvers acknowledge:</strong> {{ c.text | plain }}
                   @if (ownerOf(c); as owner) {
                     @if (!d.deploy && !d.actions.withdrawn && canReplan()) {
@@ -336,6 +340,7 @@
                     }
                   }</div></li>
               }
+                @if (cautionList.pages() > 1) { <li class="pages"><app-pager [list]="cautionList" label="what approvers acknowledge" /></li> }
               @for (v of d.plan.visibility ?? []; track v.tenant + v.side) {
                 @for (w of v.warnings ?? []; track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Sign-in scopes:</strong> {{ w | plain }}</div></li> }
                 @if (!v.problems.length) {
@@ -343,7 +348,8 @@
                     @if (v.notes.length) { <span class="sub">Not checked: {{ v.notes.join(' ') }}</span> }</div></li>
                 }
               }
-              @for (f of reviewItems(); track $index) { <li><span class="mark warn"><app-icon name="eye" [size]="14" /></span><div><strong>Review:</strong> {{ splitKey(f.key).name }} - {{ f.message }}</div></li> }
+              @for (f of reviewList.shown(); track $index) { <li><span class="mark warn"><app-icon name="eye" [size]="14" /></span><div><strong>Review:</strong> {{ splitKey(f.key).name }} - {{ f.message }}</div></li> }
+                @if (reviewList.pages() > 1) { <li class="pages"><app-pager [list]="reviewList" label="to review" /></li> }
               @if (d.plan.importCheck; as ic) {
                 <li><span class="mark" [class.ok]="!ic.errors.length && ic.status === 'COMPLETE'" [class.warn]="ic.errors.length || ic.status !== 'COMPLETE'"><app-icon [name]="ic.status === 'COMPLETE' ? 'check' : 'alert'" [size]="14" /></span><div><strong>SailPoint import preview:</strong> {{ ic.status === 'UNAVAILABLE' ? "couldn't run" : ic.status.toLowerCase() }}, {{ ic.errors.length }} {{ plural('error', ic.errors.length) }}, {{ ic.warnings.length }} {{ plural('warning', ic.warnings.length) }}. Nothing was changed.</div></li>
               }
@@ -376,12 +382,13 @@
               <section class="panel" aria-labelledby="sources">
                 <div class="panel-head"><h2 id="sources">Sources</h2></div>
                 <ul class="lines">
-                  @for (s of cv.sources; track s.key) {
+                  @for (s of sourceList.shown(); track s.key) {
                     <li><span class="mark"><app-icon name="server" [size]="14" /></span><div><strong>{{ s.name }}</strong>&ngsp;<span class="quiet">({{ s.connectorType }})</span>: {{ s.routeReason }}
                       @if (sourceChanges(s); as ch) { @if (ch.length) { <span class="sub">Changes: {{ ch.join('; ') }}</span> } }
                       @if (s.keptLists.length) { <span class="sub">Kept as in {{ d.target }} and changed inside by path: {{ s.keptLists.join(', ') }}</span> }
                       @for (n of s.notes; track $index) { <span class="sub">{{ n | plain }}</span> }</div></li>
                   }
+                @if (sourceList.pages() > 1) { <li class="pages"><app-pager [list]="sourceList" label="sources" /></li> }
                 </ul>
               </section>
             }
@@ -389,7 +396,7 @@
               <section class="panel" aria-labelledby="workflows">
                 <div class="panel-head"><h2 id="workflows">Workflows</h2></div>
                 <ul class="lines">
-                  @for (w of cv.workflows; track w.key) {
+                  @for (w of workflowList.shown(); track w.key) {
                     <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div><strong>{{ w.name }}</strong>:
                       @if (w.create && w.needsCredentials) { new, created switched off. Generate the credentials of its external trigger in {{ d.target }}, then switch it on. }
                       @else if (w.create) { new, created switched off{{ w.enabledInSandbox && !w.staysOff ? ', then switched on' : '' }}. }
@@ -400,6 +407,7 @@
                       @if (w.enterAfter.length) { <span class="sub warn-text">New secret at {{ w.enterAfter.join(', ') }}: enter it in SailPoint after the deploy.@if (cv.mayLeaveOut.includes(w.key)) { The deployer may leave this workflow out. }</span> }
                       @if (w.missingParameters.length) { <span class="sub warn-text">Parameters not in {{ d.target }}: {{ w.missingParameters.join(', ') }}</span> }</div></li>
                   }
+                @if (workflowList.pages() > 1) { <li class="pages"><app-pager [list]="workflowList" label="workflows" /></li> }
                 </ul>
               </section>
             }
@@ -546,11 +554,12 @@
               <section class="panel" aria-labelledby="access">
                 <div class="panel-head"><h2 id="access">Who gains or loses access</h2><span class="badge" [class.warn]="lost()" [class.ok]="!lost()">{{ lost() ? 'Some people lose access' : 'Nobody loses access' }}</span></div>
                 <p class="panel-note">Counted on {{ d.target }}'s identities with the same search ISC uses, before anything is deployed.</p>
+                <app-list-types [list]="accessList" label="roles and access profiles" />
                 <div class="scroll" tabindex="0" role="region" aria-label="Who gains or loses access">
                   <table class="table top w860">
                     <thead><tr><th scope="col">Role or access profile</th><th scope="col" class="num">Gain</th><th scope="col" class="num">Lose</th><th scope="col" class="num">Has it now</th><th scope="col">What it gives</th><th scope="col">Test identities</th></tr></thead>
                     <tbody>
-                      @for (r of a.access; track r.key) {
+                      @for (r of accessList.shown(); track r.key) {
                         <tr [class.has-note]="!!r.note"><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
                           <td class="num"><strong [class.ok-text]="r.gained">{{ r.gained ? '+' : '' }}{{ count(r.gained) }}</strong>@if (r.change === 'new' && r.gained === 0 && r.lost === 0) { <span class="sub">nobody yet</span> }@if (r.sample.gained.length && r.gained) { <span class="sub">e.g. {{ r.sample.gained.slice(0, 3).join(', ') }}</span> }</td>
                           <td class="num"><strong [class.bad-text]="r.lost">{{ r.lost ? '-' : '' }}{{ count(r.lost) }}</strong>@if (r.sample.lost.length && r.lost) { <span class="sub">e.g. {{ r.sample.lost.slice(0, 3).join(', ') }}</span> }</td>
@@ -564,6 +573,7 @@
                     </tbody>
                   </table>
                 </div>
+                <app-pager [list]="accessList" label="roles and access profiles" />
               </section>
             }
           }
@@ -599,22 +609,25 @@
                     <li><span class="mark"><app-icon name="shield" [size]="14" /></span><div><strong>SailPoint's SoD prediction for test identities</strong>
                       <ul class="plain">@for (r of a.sodPredictions!; track r.identity) { <li [class.bad-text]="r.policies.length">{{ r.identity }}: {{ r.policies.length ? 'would violate ' + r.policies.join(', ') : 'no violations predicted' }}@if (r.skipped.length) { <span class="quiet"> (not predicted: {{ r.skipped.join(', ') }})</span> }</li> }</ul></div></li>
                   }
-                  @for (w of a.workflows; track w.key) {
+                  @for (w of workflowImpactList.shown(); track w.key) {
                     <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div><strong>Workflow: {{ splitKey(w.key).name }}</strong>&ngsp;<span class="badge" [class.ok]="w.enabledAfter">{{ w.enabledAfter ? 'On after deploy' : 'Off after deploy' }}</span>
                       <div>{{ w.trigger }}</div>
                       <ol class="plain">@for (st of w.steps; track $index) { <li [class.warn-text]="st.risky">{{ st.name }} <span class="quiet">({{ st.action }})</span></li> }</ol>
                       @for (n of w.notes; track $index) { <span class="sub">{{ n | plain }}</span> }</div></li>
                   }
-                  @for (r of a.lifecycle; track r.key) {
+                @if (workflowImpactList.pages() > 1) { <li class="pages"><app-pager [list]="workflowImpactList" label="workflows" /></li> }
+                  @for (r of stateList.shown(); track r.key) {
                     <li><span class="mark"><app-icon name="refresh" [size]="14" /></span><div><strong>Lifecycle state: {{ r.state }}</strong>
                       <div>{{ r.peopleInState ?? '?' }} {{ r.peopleInState === 1 ? 'person is' : 'people are' }} in this state today. Changes apply to people who move into it from now on.</div>
                       <ul class="plain">@for (c of r.changes; track $index) { <li>{{ c | plain }}</li> } @empty { <li>No change in what it does.</li> }</ul></div></li>
                   }
-                  @for (r of a.sources; track r.key) {
+                @if (stateList.pages() > 1) { <li class="pages"><app-pager [list]="stateList" label="lifecycle states" /></li> }
+                  @for (r of sourceImpactList.shown(); track r.key) {
                     <li><span class="mark"><app-icon name="server" [size]="14" /></span><div><strong>Source: {{ splitKey(r.key).name }}</strong>&ngsp;<span class="badge" [class.ok]="r.connectionBefore === 'ok'">Connection before: {{ r.connectionBefore }}</span>
                       @if (r.areas.length) { <div>Changes: {{ r.areas.join(', ') }}</div> }
                       <ul class="plain">@for (n of r.notes; track $index) { <li>{{ n | plain }}</li> }</ul></div></li>
                   }
+                @if (sourceImpactList.pages() > 1) { <li class="pages"><app-pager [list]="sourceImpactList" label="sources" /></li> }
                 </ul>
               </section>
             }
@@ -643,11 +656,13 @@
             <section class="panel" aria-labelledby="coverage">
               <div class="panel-head"><h2 id="coverage">What was checked</h2></div>
               <p class="panel-note">Every object in this change, the checks that ran on it, and what couldn't be checked before deploy.</p>
+              <app-list-types [list]="coverageList" label="checked objects" />
               <div class="scroll" tabindex="0" role="region" aria-label="What was checked">
                 <table class="table top w760"><thead><tr><th scope="col">Object</th><th scope="col">Checked</th><th scope="col">Not checked before deploy</th></tr></thead>
-                  <tbody>@for (c of analysis()!.coverage; track c.key) { <tr><th scope="row">{{ splitKey(c.key).name }}<span class="sub">{{ splitKey(c.key).type }}</span></th>
+                  <tbody>@for (c of coverageList.shown(); track c.key) { <tr><th scope="row">{{ splitKey(c.key).name }}<span class="sub">{{ splitKey(c.key).type }}</span></th>
                     <td>@for (x of c.checks; track $index) { <div class="has"><app-icon name="check" class="ok-text" [size]="14" /> {{ x | plain }}</div> }</td><td class="quiet">@for (x of c.gaps; track $index) { <div>{{ x | plain }}</div> } @empty { - }</td></tr> }</tbody></table>
               </div>
+              <app-pager [list]="coverageList" label="checked objects" />
             </section>
           }
           <ng-container *ngTemplateOutlet="whatHappened" />
@@ -693,7 +708,7 @@
             @if (d.plan.coverage; as cv) {
               @if (typedFields().length) {
                 <fieldset class="group"><legend>Secrets for {{ d.target }}</legend><p class="quiet small">Sent with this deploy only and never saved. One marked "Needed" has a name in the plan and no value on the app's server. Any other can be left empty and entered in SailPoint afterwards.</p>
-                  <div class="actions"><label class="btn file"><app-icon name="upload" />Fill in from a file<input #secretFile type="file" class="sr" accept=".json,.properties" (change)="secretsFromFile(secretFile)"></label></div>
+                  <div class="actions"><label class="btn file"><app-icon name="upload" />Fill in from a file<input #secretFile type="file" class="sr" accept=".json,.properties,.env,.csv" (change)="secretsFromFile(secretFile)"></label></div>
                   <p class="quiet small" role="status">{{ secretFileNote() || 'One file can hold the secrets of every application: names and values, as Settings, Values per tenant writes the names. It is read in this browser and not kept.' }}</p>
                   @for (f of typedFields(); track f.key + f.field) { <label class="field"><span>{{ splitKey(f.key).name }}: {{ f.field }}@if (needsSecret(f)) { <strong class="warn-text">Needed</strong> }@if (f.names?.length) { <span class="sub break mono">{{ f.names![0] }}</span> }</span><input type="password" autocomplete="new-password" [ngModel]="typedValue(f.key, f.field)" (ngModelChange)="setTyped(f.key, f.field, $event)"></label> }
                 </fieldset>
@@ -732,7 +747,8 @@
               <p class="quiet small">Objects this deployment changed go back to how they were when it was planned.</p>
               @if (addedObjects().length) {
                 <label class="tick"><input type="checkbox" [ngModel]="deleteAdded()" (ngModelChange)="deleteAdded.set($event)"><span>Also delete the {{ addedObjects().length }} {{ plural('object', addedObjects().length) }} this deployment added. This can't be undone.</span></label>
-                <ul class="plain small added">@for (o of addedObjects(); track o.key) { <li>{{ splitKey(o.key).name }} <span class="quiet">({{ splitKey(o.key).type }})</span>@if (o.warning) { <span class="warn-text"> - {{ o.warning }}</span> }</li> }</ul>
+                <ul class="plain small added">@for (o of addedList.shown(); track o.key) { <li>{{ splitKey(o.key).name }} <span class="quiet">({{ splitKey(o.key).type }})</span>@if (o.warning) { <span class="warn-text"> - {{ o.warning }}</span> }</li> }
+                @if (addedList.pages() > 1) { <li class="pages"><app-pager [list]="addedList" label="added objects" /></li> }</ul>
               }
               <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running()">Roll back now</button><button class="btn" type="button" (click)="rollbackOpen.set(false)">Cancel</button></div>
             }

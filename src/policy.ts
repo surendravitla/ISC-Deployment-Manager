@@ -492,10 +492,10 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
     for (const r of requirementStates(plan.approvalRequirements, approvers, approvals)) {
       if (r.met) continue;
       const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');
-      problems.push(`${r.name}: needs ${r.count} approval(s)${who ? ` from ${who}` : ''}; has ${r.have.length}.`);
+      problems.push(`${r.name}: needs ${r.count} approval${r.count === 1 ? '' : 's'}${who ? ` from ${who}` : ''}; has ${r.have.length}.`);
     }
   } else if (approvers.size < policy.min_approvals) {
-    problems.push(`Needs ${policy.min_approvals} independent approval(s); has ${approvers.size}.`);
+    problems.push(`Needs ${policy.min_approvals} independent approval${policy.min_approvals === 1 ? '' : 's'}; has ${approvers.size}.`);
   }
   const win = windowProblem(policy, plan.stage ?? 'target', at);
   if (win) problems.push(win);

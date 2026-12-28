@@ -177,22 +177,22 @@ export interface PlanOptions {
   sourceNames?: Record<string, string[]> | null;
 }
 
-/** Rough plan time in seconds, so authors can see what each check costs. */
+/** Rough plan time in seconds, so authors can see what each check costs. Measured: 46 s for 100 objects, 55 s for 3,000. */
 export function estimateSeconds(c: Checks, objects: number, testIdentities: number, relatedSources = 2): number {
-  let t = 25 + objects * 0.2;
+  let t = 30 + objects * 0.01;
   const sources = c.source_checks === 'none' ? 0 : c.source_checks === 'all' ? 80 : relatedSources;
   t += Math.ceil(sources / 6) * (c.source_check_depth === 'deep' ? 12 : 5);
-  if (c.import_preview) t += 20;
-  if (c.access_impact) t += Math.min(objects, 50) * 1.5;
+  if (c.import_preview) t += 10;
+  if (c.access_impact) t += Math.min(objects, 50) * 0.5;
   if (c.sod === 'tenant') t += 15;
   const ids = testIdentities + (c.test_identities === 'auto' ? c.auto_test_identities_per_group * 3 : 0);
   t += ids * 0.5;
   return Math.round(t);
 }
 
-/** Rough deploy-and-verify time in seconds. */
-export function estimateDeploySeconds(c: Checks, objects: number): number {
-  return Math.round(30 + objects * 0.3 + c.verify_wait_seconds + (c.config_check_after_deploy ? 30 : 0) + (c.source_checks === 'none' ? 0 : 10));
+/** Rough deploy-and-verify time in seconds. Measured: 100 s for 100 objects, 270 s for 3,000. The wait is for test identities only. */
+export function estimateDeploySeconds(c: Checks, objects: number, testIdentities = 0): number {
+  return Math.round(80 + objects * 0.07 + (testIdentities || c.test_identities === 'auto' ? c.verify_wait_seconds : 0) + (c.config_check_after_deploy ? 30 : 0) + (c.source_checks === 'none' ? 0 : 10));
 }
 
 /** Names of sources a set of deployed objects are, or point to (owner sources, authoritative sources...). */
@@ -1281,7 +1281,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     const why = reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
       : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer";
     throw new DeployPaused(`Deploy paused after ${writtenBefore(j).length} of ${objs.length + importable.length} objects because ${why}. `
-      + `${until ? `It can resume from ${until}. ` : ''}Resume it by ${resumeByOf(j).toISOString()}, or roll back what was written.
+      + `${until ? `It can resume from ${rl.moment(until)}. ` : ''}Resume it by ${rl.moment(resumeByOf(j))}, or roll back what was written.
 ${message}`, reason, until);
   };
 

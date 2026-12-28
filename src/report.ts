@@ -222,7 +222,7 @@ export function render(run: Run): string {
     if (v.configCheck) {
       const c = v.configCheck;
       const bad = Object.entries(c.mismatched);
-      o.push(`<h3>Configuration check after deploy</h3><p>${bad.length || c.missing.length ? '' : 'Every deployed object matches the plan. '}${c.otherChanges.length} other object(s) changed in the target since planning.</p>`);
+      o.push(`<h3>Configuration check after deploy</h3><p>${bad.length || c.missing.length ? '' : 'Every deployed object matches the plan. '}${c.otherChanges.length} other object${c.otherChanges.length === 1 ? '' : 's'} changed in the target since planning.</p>`);
       if (c.missing.length) o.push('<p>Missing after deploy:</p><ul>', ...c.missing.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
       if (bad.length) o.push('<p>Not as planned:</p><ul>', ...bad.map(([k, f]) => `<li><code>${e(k)}</code>: ${e(f.join(', '))}</li>`), '</ul>');
       if (c.otherChanges.length) o.push('<p class="meta">Changed by someone else:</p><ul>', ...c.otherChanges.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
@@ -238,7 +238,7 @@ export function render(run: Run): string {
   }
   if (run.has('rollback.json')) {
     const r = rollbackOf(run)!;
-    o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}. Restored ${r.restored.length} object(s).</p>`);
+    o.push(`<h2>Rollback</h2><p>By <b>${e(r.actor)}</b> at ${e(r.at)} - ${e(r.reason)}. Restored ${r.restored.length} object${r.restored.length === 1 ? '' : 's'}.</p>`);
     if (r.deleted?.length) o.push('<p>No longer in the target (added by the deployment):</p><ul>', ...r.deleted.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     if (r.deleteFailed?.length) o.push("<p>Couldn't delete:</p><ul>", ...r.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
     if (r.notPutBack?.length) o.push('<p>Not put back, or not fully:</p><ul>', ...r.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');

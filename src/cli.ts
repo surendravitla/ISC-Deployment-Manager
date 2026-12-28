@@ -50,7 +50,7 @@ import { Approval, CHECK_KEYS, Checks, checkPlan, loadPolicy, openApprovals, res
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
-import { Plan, VerifyResult } from './pipeline';
+import { Plan, VerifyResult, retryCleanup } from './pipeline';
 import { canonicalHash } from './run';
 import { render } from './report';
 import { Run } from './run';
@@ -479,7 +479,11 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       }
       case 'rollback': {
         const rbRun = new Run(need(a, 'run'));
-        const r = await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, a['delete-added'] === true || a['delete-added'] === 'true');
+        const del = a['delete-added'] === true || a['delete-added'] === 'true';
+        // Rolled back before, and some deletes had to wait for SailPoint's allowance: only those are left to do.
+        const waited = del && !!rbRun.load<{ deleteWaitsUntil?: string } | null>('rollback.json', null)?.deleteWaitsUntil;
+        const r = waited ? await retryCleanup(rbRun, targetOf(a, policy, rbRun), actor(a, 'actor'), log)
+          : await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, del);
         log(`Restored ${r.restored.length} objects.`);
         if (r.deleted.length) log(`No longer in the target, of what this deployment added: ${r.deleted.join(', ')}`);
         for (const f of r.notPutBack ?? []) log(`Not put back: ${f.key}: ${f.reason}`);
@@ -494,6 +498,10 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           r.requestsWaiting.forEach((k) => log(`  ${k}`));
         }
         if (r.restoreWaiting?.length) log(`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${r.restoreWaiting.join(', ')}`);
+        if (r.deleteFailed.length && r.deleteFailed.every((f) => f.reason.startsWith('Not deleted yet')) && !r.restoreWaiting?.length && !r.notPutBack?.length && !r.requestsWaiting?.length) {
+          log('The rest can be deleted later: run the same command again (exit code 75).');
+          return 75;
+        }
         return r.deleteFailed.length || r.restoreWaiting?.length || r.notPutBack?.length || r.requestsWaiting?.length ? 1 : 0;
       }
       case 'report': {

@@ -38,6 +38,16 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Less disk space.** The sealed copies of a tenant kept for a rollback are packed, also those of earlier deployments (in the background
   after the upgrade). Settings shows how much space is used and by what. The page warns below 2 GB free, and below 200 MB nothing new
   is planned or deployed; a rollback still is. An earlier version of the app can't read packed files: keep a backup before upgrading.
+- **Thousands of objects in one deployment**, tried with 3,000 on a tenant with 409 sources: about a minute to plan and five to deploy.
+  A step reads the schedules and other details of its own sources only, which saves minutes each time. Roles and access profiles are
+  deleted 50 at a time. A rollback SailPoint makes wait goes on by itself, and long lists on a deployment come in pages.
+- **What was deployed is read back and compared with the plan by default.** An admin can switch it off for new deployments
+  (Settings, Checks). Settings saved earlier stay as they are.
+- **Fixed: changes that were none.** An owner written with other capitals, the member counts of a governance group and a trigger
+  mode SailPoint fills in no longer count as a difference.
+- **Fixed: a paused deploy that stopped when it went on**, because SailPoint gives each new source details of its own, or because
+  an identity profile of the same deployment had not been written yet.
+- **The plan shows every value it replaces**, also in fields only a source itself holds, such as its cluster.
 - **Fast with a long history.** A list of 1,000 deployments that wait took more than 20 seconds; it takes a fifth of a second.
 - **Values from Excel, for many applications.** The downloaded file shows what the sandbox has in every line (the column was empty),
   and a second sheet lists each value that repeats, such as one client id in 200 workflow steps: fill it in there once. On the page

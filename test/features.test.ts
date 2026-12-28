@@ -143,7 +143,7 @@ test('approvals by risk: source changes also need a security approver', async ()
   let d = await decide(o(), id, approver, 'approve');
   assert.deepEqual(d.approval.requirements.map((r) => [r.name, r.met]), [['Independent approval', true], ['Security review', false]]);
   d = await getDeployment(o(), id, deployer);
-  assert.match(d.actions.cannotDeployReason!, /Security review: needs 1 approval\(s\) from group "Security Approvers"; has 0/);
+  assert.match(d.actions.cannotDeployReason!, /Security review: needs 1 approval from group "Security Approvers"; has 0/);
   // Dave isn't an approver, but the security rule names his group.
   d = await decide(o(), id, dave, 'approve');
   assert.ok(d.approval.requirements.every((r) => r.met));

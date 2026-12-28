@@ -180,7 +180,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
     tasks.push(['Slack', () => post(env.SLACK_WEBHOOK_URL!, {
       text: title,
       blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text: `*${title}*\n${text.join('\n')}` } },
+        { type: 'section', text: { type: 'mrkdwn', text: `*${title}*\n${text.join('\n')}`.slice(0, 2900) } },
         ...(links.length ? [{ type: 'actions', elements: links.map((l) => ({ type: 'button', text: { type: 'plain_text', text: l.label }, url: l.url })) }] : []),
       ],
     })]);

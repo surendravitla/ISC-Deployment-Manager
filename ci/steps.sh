@@ -146,7 +146,13 @@ case "${1:-}" in
     need DEPLOYER; need REASON
     set -- --run "$RUN" --actor "$DEPLOYER" --reason "$REASON"
     [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
-    rc=0; iscdm rollback "$@" || rc=$?
+    # 75: SailPoint takes no more deletes for now. The rest is tried again, twice at most.
+    tries=${TRIES:-3}; n=1; rc=0
+    while :; do
+      rc=0; iscdm rollback "$@" || rc=$?
+      [ "$rc" -eq 75 ] && [ "$n" -lt "$tries" ] || break
+      n=$((n + 1)); echo "Waiting ${WAIT:-600} seconds for SailPoint's allowance."; sleep "${WAIT:-600}"
+    done
     iscdm report --run "$RUN" || true
     tell done
     exit "$rc"

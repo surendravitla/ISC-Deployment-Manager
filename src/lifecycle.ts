@@ -7,7 +7,7 @@ import { checkPlan } from './policy';
 import { IscClient, IscError } from './client';
 import { NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
 import { RECORD_PREFIX, pruneRecords, recordUpload, requestBackup } from './confighub';
-import { isRateLimitWait } from './ratelimit';
+import { isRateLimitWait, moment } from './ratelimit';
 import * as pipeline from './pipeline';
 import { Plan } from './pipeline';
 import { NotifyEvent, Policy } from './policy';
@@ -29,6 +29,10 @@ export async function announce(run: Run, policy: Policy, client: IscClient | nul
   }
 }
 
+const objects = (n: number): string => `${n.toLocaleString('en-US')} object${n === 1 ? '' : 's'}`;
+/** Names for a message: all of a few, the first ten of many. */
+const some = (keys: string[]): string => (keys.length <= 20 ? keys.join(', ') : `${keys.slice(0, 10).join(', ')} and ${(keys.length - 10).toLocaleString('en-US')} more`);
+
 export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o: pipeline.PlanOptions, policy: Policy): Promise<Plan> {
   const p = await pipeline.plan(run, bundle, target, o);
   run.save('report.html', render(run));
@@ -40,7 +44,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   }
   await announce(run, policy, target, 'planned', o.author,
     `Planned: ${pipeline.planCounts(p)}. Waiting for approval.`,
-    p.warnings.map((w) => `Warning: ${w}`));
+    [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])]);
   return p;
 }
 
@@ -87,7 +91,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     } else if ((e as Error).name === 'StillRunning') {
       // Not a failure: SailPoint is still working on it, and deploying again follows the same job.
     } else if (pipeline.isDeployPaused(e)) {
-      await announce(run, policy, target, 'failed', actor, `Deploy paused: ${(e as Error).message.split('\n')[0].slice(0, 300)}`, [], 'Deployment paused');
+      await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it goes on by itself.' : ''}`, [], 'Deployment paused');
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`);
     }
@@ -158,7 +162,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
   const unexpected = Object.keys(v.unexpectedChanges).length;
   if (v.passed) {
     const waiting = v.waitingForSecrets ?? [];
-    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + 'Verification passed: no unexpected changes, no new source failures.'
+    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `Verification passed: ${v.configCheck ? 'every deployed object was read back as planned, ' : ''}no unexpected changes, no new source failures.`
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
       [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`)]);
   } else {
@@ -173,11 +177,11 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
 
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord): Promise<void> {
   await announce(run, policy, client, 'rolled_back', actor,
-    `Rolled back: ${r.restored.length} objects restored${r.deleted?.length ? `, ${r.deleted.length} added objects deleted` : ''}. Reason: ${r.reason}`,
-    [...(r.manualCleanup.length ? [`Added by this deployment and still in ${client.tenantName}: ${r.manualCleanup.join(', ')}`] : []),
-      ...(r.notPutBack?.length ? [`Not put back, or not fully: ${r.notPutBack.map((x) => x.key).join(', ')}`] : []),
-      ...(r.requestsWaiting?.length ? [`Reject in SailPoint (Approvals, Connector Rules), or they go live once approved: ${r.requestsWaiting.join(', ')}`] : []),
-      ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${r.restoreWaiting.join(', ')}`] : [])]);
+    `Rolled back: ${objects(r.restored.length)} put back as before${r.deleted?.length ? `, ${r.deleted.length.toLocaleString('en-US')} added by this deployment deleted` : ''}. Reason: ${r.reason}`,
+    [...(r.manualCleanup.length ? [`Added by this deployment and still in ${client.tenantName}: ${some(r.manualCleanup)}${r.deleteWaitsUntil ? `. SailPoint takes no more deletes of this kind before ${moment(r.deleteWaitsUntil)}` : ''}`] : []),
+      ...(r.notPutBack?.length ? [`Not put back, or not fully: ${some(r.notPutBack.map((x) => x.key))}`] : []),
+      ...(r.requestsWaiting?.length ? [`Reject in SailPoint (Approvals, Connector Rules), or they go live once approved: ${some(r.requestsWaiting)}`] : []),
+      ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint (Approvals, Connector Rules). Until then the deployed one stays live: ${some(r.restoreWaiting)}`] : [])]);
 }
 
 export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void) {
