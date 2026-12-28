@@ -1973,6 +1973,46 @@ const APP_VERSION = (() => {
  * and their error messages with names, addresses and quoted text taken out.
  */
 export async function supportBundle(o: EngineOptions, viewer: Viewer | null, id?: string): Promise<{ name: string; base64: string }> {
+  const { info } = aboutTheApp(o, viewer, id);
+  const data = zip([{ name: 'support.json', data: Buffer.from(`${JSON.stringify(info, null, 2)}\n`) }, { name: 'READ-ME-FIRST.txt', data: Buffer.from(README_LINE) }]);
+  return { name: `iscdm-problem-report-${new Date().toISOString().slice(0, 10)}.zip`, base64: data.toString('base64') };
+}
+
+const README_LINE = 'This file was made by "Report a problem" in ISC Deployment Manager. It was saved on your computer and sent to nobody.\nAttach it when you ask for help, and write what you did and what you expected.\n\nIt holds versions, which settings are set (not their values), counts, step names and error messages with names,\naddresses, ids and quoted text taken out. Read support.json before you attach it: it is plain text.\n';
+
+/** GitHub refuses a longer address, and what is posted is in it. */
+const LONGEST_LINK = 7000;
+
+/**
+ * The text of an issue on the project's GitHub page: what the person typed and the facts of the problem report that
+ * help most, with names taken out of both. The app posts nothing: the person opens the link and submits it, from
+ * their own GitHub account. No link when an admin switched it off or no repository is named.
+ */
+export async function problemText(o: EngineOptions, viewer: Viewer | null, said: string, id?: string): Promise<{ title: string; body: string; url: string | null }> {
+  const { info, plain } = aboutTheApp(o, viewer, id);
+  // GitHub reads <name> as HTML and shows nothing.
+  const shown = (t: string) => t.replace(/<([a-z]+)>/g, '[$1]');
+  const words = shown(plain(said)).trim().slice(0, 3000);
+  if (words.length < 10) throw new EngineError('Write what happened first: a sentence or two is enough.', 400);
+  const first = words.split('\n')[0];
+  const title = first.length > 90 ? `${first.slice(0, 87)}...` : first;
+  const facts = [
+    `- Version ${info.version}, Node.js ${info.node}, ${info.platform} ${info.arch}, ${info.desktop ? 'on one computer' : 'team server'}`,
+    `- Features on: ${info.features.join(', ') || 'none'}`,
+    ...(info.deployment ? [`- Deployment: ${info.deployment.status}, ${info.deployment.adds} new, ${info.deployment.modifies} changed (${info.deployment.types.join(', ')}), ${info.deployment.blockers} to fix, ${info.deployment.warnings} warnings`] : []),
+  ];
+  const errors = info.jobs.filter((j) => j.error).slice(0, 5).map((j) => `- ${j.kind}, ${j.status}: ${shown(String(j.error)).slice(0, 400)}`);
+  const text = () => `### What happened\n\n${words}\n\n### About the app\n\n${facts.join('\n')}\n${errors.length ? `\n### Last errors\n\n${errors.join('\n')}\n` : ''}\nMade with "Report a problem". Names of people, tenants and objects, addresses and secrets the app knows were taken out.\n`;
+  const repository = String((loadRules(dataDirOf(o)) as { product?: { repository?: string } }).product?.repository ?? '');
+  const link = () => `https://github.com/${repository}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(text())}`;
+  while (link().length > LONGEST_LINK && errors.length) errors.pop();
+  const on = policyOf(o).public_reports !== false && /^[\w.-]+\/[\w.-]+$/.test(repository);
+  if (on && link().length > LONGEST_LINK) throw new EngineError('That is too long for GitHub. Shorten it, or save the file instead and attach it.', 400);
+  return { title, body: text(), url: on ? link() : null };
+}
+
+/** What a problem report holds, and how names are taken out of a text. */
+function aboutTheApp(o: EngineOptions, viewer: Viewer | null, id?: string) {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const p = policyOf(o);
   const all = listDeployments(o);
@@ -1991,6 +2031,13 @@ export async function supportBundle(o: EngineOptions, viewer: Viewer | null, id?
   add('<person>', viewer.name, ...Object.values(p.roles).flatMap((r) => r.users));
   tenants.forEach((n, i) => names.set(n, `tenant-${i + 1}`));
   const known = [...names].sort((a, b) => b[0].length - a[0].length);
+  /** Names, addresses and ids out of what a person typed: their own quotes stay. */
+  const plain = (text: unknown): string => {
+    let t = String(text ?? '');
+    for (const [n, word] of known) t = t.split(n).join(word);
+    return t.replace(/https?:\/\/[^\s"')]+/g, '<address>').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<email>')
+      .replace(/\b[0-9a-f]{32}\b/gi, '<id>').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>');
+  };
   const scrub = (text: unknown): string => {
     let t = String(text ?? '');
     for (const [n, word] of known) t = t.split(n).join(word);
@@ -2031,9 +2078,7 @@ export async function supportBundle(o: EngineOptions, viewer: Viewer | null, id?
     settings: shape({ ...p, extras: { ...p.extras, features: undefined } }),
     deployment, jobs,
   };
-  const readme = 'This file was made by "Report a problem" in ISC Deployment Manager. It was saved on your computer and sent to nobody.\nAttach it when you ask for help, and write what you did and what you expected.\n\nIt holds versions, which settings are set (not their values), counts, step names and error messages with names,\naddresses, ids and quoted text taken out. Read support.json before you attach it: it is plain text.\n';
-  const data = zip([{ name: 'support.json', data: Buffer.from(`${JSON.stringify(info, null, 2)}\n`) }, { name: 'READ-ME-FIRST.txt', data: Buffer.from(readme) }]);
-  return { name: `iscdm-problem-report-${new Date().toISOString().slice(0, 10)}.zip`, base64: data.toString('base64') };
+  return { info, plain };
 }
 
 // ------------------------------------------------------------------------------- newer release

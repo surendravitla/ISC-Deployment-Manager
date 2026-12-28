@@ -64,6 +64,8 @@ export interface Policy {
   read_only: boolean;
   /** Look for a newer release on GitHub (version number only). */
   check_updates: boolean;
+  /** "Report a problem" offers to open an issue on the project's public GitHub page. The file can be saved either way. */
+  public_reports: boolean;
   auto_rollback: boolean;
   rollback_delete_added: boolean;
   /** Source connections tested by plan and verify: related (touched or referenced), all, or none. */
@@ -268,6 +270,7 @@ export const DEFAULT_POLICY: Policy = {
   open_listed_only: false,
   read_only: false,
   check_updates: true,
+  public_reports: true,
   require_ticket: true,
   confighub_approval: 'auto',
   blocked_types: [],

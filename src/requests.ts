@@ -85,6 +85,7 @@ const ROUTES: Route[] = [
   route('DELETE', '/deployments/templates/:templateId', (o, v, p) => E.deleteTemplate(o, v, p.templateId)),
   route('GET', '/deployments/jobs/:jobId', (o, _v, p) => E.jobStatus(o, p.jobId)),
   route('GET', '/deployments/support-bundle', (o, v) => E.supportBundle(o, v)),
+  route('POST', '/deployments/problem-text', (o, v, _p, b) => E.problemText(o, v, text(b.said) ?? '', text(b.id) || undefined)),
   route('GET', '/deployments/:id/support-bundle', (o, v, p) => E.supportBundle(o, v, p.id)),
   route('GET', '/deployments/:id/evidence-zip', (o, v, p) => E.evidenceZipNow(o, p.id, v)),
   route('GET', '/deployments/:id', (o, v, p) => E.getDeployment(o, p.id, v)),

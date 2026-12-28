@@ -463,6 +463,20 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.ok(info.jobs.some((j: any) => /^SOURCE::<name>: refused by <person> at <address> \(HTTP 400: bad\)\. TRANSFORM::<name>/.test(j.error ?? '')), text);
   assert.equal(info.settings.min_approvals, 0);
 
+  // The same as an issue: what the person typed too, without the names the app knows. A link only, nothing is sent.
+  const ask = async (said: string, id = '') => (await handleRequest(o(), person, 'POST', '/deployments/problem-text', { said, id })).body as any;
+  const issue = await ask('Blake Boss pressed "Deploy" for New Transform on https://hr.acme.example/x & nothing came.\nMail me: avery@acme.example', 'ACME-EV1');
+  assert.match(issue.body, /\[person\] pressed "Deploy" for \[name\] on \[address\] & nothing came/);
+  assert.match(issue.body, /\[email\][\s\S]*Version [\s\S]*Deployment: [\s\S]*1 new[\s\S]*Last errors[\s\S]*refused by \[person\]/);
+  const url = new URL(issue.url);
+  assert.equal(url.host, 'github.com'); assert.match(url.pathname, /\/issues\/new$/);
+  assert.equal(url.searchParams.get('body'), issue.body); assert.equal(url.searchParams.get('title'), issue.title);
+  assert.ok(!/Avery|Blake|Acme Quality|HR Payroll|New Transform|hr\.acme|ACME-EV1/.test(decodeURIComponent(issue.url)), issue.url);
+  assert.match((await ask('too short')).error, /Write what happened/);
+  assert.match((await ask('\u4e00'.repeat(2500))).error, /too long for GitHub/);
+  writeFileSync(o().policyPath, JSON.stringify({ public_reports: false }));
+  assert.equal((await ask('Nothing happened after I pressed it')).url, null, 'switched off');
+
   // Newer release: read for the repository the rules file names, unless switched off or no repository is named.
   useReleaseLookup(async () => ({ tag: 'v99.0.0', url: 'https://example.invalid/releases/v99.0.0' }));
   const up = ((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update;

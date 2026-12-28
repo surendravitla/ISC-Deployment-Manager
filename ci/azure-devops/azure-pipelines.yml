@@ -53,7 +53,7 @@ parameters:
 variables:
   - group: isc-deployment
   - { name: APP_REPOSITORY, value: 'https://github.com/surendravitla/ISC-Deployment-Manager.git' }
-  - { name: APP_VERSION, value: v1.2.0-rc.46 }   # pin a version
+  - { name: APP_VERSION, value: v1.2.0-rc.47 }   # pin a version
   - ${{ if eq(variables['Build.Reason'], 'Manual') }}:
       - { name: RUN_TICKET, value: '${{ parameters.ticket }}' }
   - ${{ else }}:
@@ -68,7 +68,8 @@ stages:
             ${{ if ne(s.after, '') }}:
               displayName: Plan for ${{ s.stage }}
               dependsOn: ${{ s.after }}
-              condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+              # Not succeeded(): that is false as soon as any stage before was skipped, as one of the two approvals always is.
+              condition: and(eq(dependencies.${{ s.after }}.result, 'Succeeded'), ne(variables['Build.Reason'], 'PullRequest'))
             jobs:
               - job: plan
                 steps:
@@ -126,7 +127,7 @@ stages:
 
           - stage: Approve${{ s.id }}
             dependsOn: Plan${{ s.id }}
-            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), ne(variables['APPROVE_IN'], 'app'))
+            condition: and(eq(dependencies.Plan${{ s.id }}.result, 'Succeeded'), ne(variables['Build.Reason'], 'PullRequest'), ne(variables['APPROVE_IN'], 'app'))
             jobs:
               - deployment: approve
                 environment: deployment-approval
@@ -161,7 +162,7 @@ stages:
           - stage: Exception${{ s.id }}
             displayName: One more approval${{ iif(eq(s.stage, ''), '', format(' for {0}', s.stage)) }}
             dependsOn: Approve${{ s.id }}
-            condition: and(succeeded(), eq(dependencies.Approve${{ s.id }}.outputs['approve.approve.record.more'], 'yes'))
+            condition: and(eq(dependencies.Approve${{ s.id }}.result, 'Succeeded'), eq(dependencies.Approve${{ s.id }}.outputs['approve.approve.record.more'], 'yes'))
             jobs:
               - deployment: approve
                 environment: exception-approval
@@ -193,7 +194,7 @@ stages:
           - stage: Wait${{ s.id }}
             displayName: Wait for the approval in the app${{ iif(eq(s.stage, ''), '', format(', {0}', s.stage)) }}
             dependsOn: Plan${{ s.id }}
-            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), eq(variables['APPROVE_IN'], 'app'))
+            condition: and(eq(dependencies.Plan${{ s.id }}.result, 'Succeeded'), ne(variables['Build.Reason'], 'PullRequest'), eq(variables['APPROVE_IN'], 'app'))
             jobs:
               - job: wait
                 timeoutInMinutes: 360

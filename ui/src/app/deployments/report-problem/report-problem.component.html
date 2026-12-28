@@ -1,0 +1,25 @@
+<section class="panel" aria-labelledby="report">
+  <div class="panel-head"><h2 id="report">Report a problem</h2><button class="btn" type="button" (click)="closed.emit()">Close</button></div>
+  <div class="report">
+    <label class="field"><span>What did you do, what happened, and what did you expect?</span>
+      <textarea rows="5" maxlength="3000" [ngModel]="said()" (ngModelChange)="type($event)"></textarea>
+      <span class="sub">The issue is public. Leave out names of people, your company's tenants, passwords and anything else that isn't for everyone.</span></label>
+    <div class="actions">
+      <button class="btn" [class.btn-primary]="!draft()" type="button" (click)="show()" [disabled]="busy() || said().trim().length < 10"><app-icon name="eye" />Show what would be posted</button>
+      <button class="btn" type="button" (click)="save()" [disabled]="busy()" title="Saves a file on your computer to attach when you ask for help. Nothing is sent."><app-icon name="download" />Save a file instead</button>
+    </div>
+    @if (draft(); as d) {
+      <div class="field"><span class="label">{{ d.title }}</span><pre tabindex="0" role="region" aria-label="What would be posted">{{ d.body }}</pre></div>
+      @if (d.url) {
+        <p>Nothing has been sent. The button opens this on GitHub, in a new tab. Read it there, sign in with your own GitHub account and press the button to create it. The answer comes there too.</p>
+        <div class="actions"><a class="btn btn-primary" [href]="d.url" target="_blank" rel="noopener noreferrer" (click)="opened.set(true)"><app-icon name="arrow" />Open on GitHub</a></div>
+        @if (opened()) { <p role="status">Opened in a new tab. It is posted only once you create it there.</p> }
+      } @else { <p>An admin switched off reports on GitHub. Copy the text above, or save the file, and give it to whoever helps you.</p> }
+    }
+    @if (saved(); as f) {
+      <p role="status"><strong>Saved on your computer: {{ f }}.</strong> Nothing was sent to anyone. Attach this file when you ask for help.
+        It holds the app's version, which settings are on, and the last steps with their error messages. Names of people, tenants and objects, addresses and secrets are taken out. It is plain text, so you can read it first.</p>
+    }
+    @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  </div>
+</section>

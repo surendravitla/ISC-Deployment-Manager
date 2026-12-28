@@ -226,6 +226,20 @@ is signed in; the second was run in a browser against simulated tenants before t
 Messages (S12, S24) use the same code as in version 1.1 and were not run again. Every case, with whether it was seen on a
 real tenant, is in [TEST-CASES.md](TEST-CASES.md).
 
+### Pipelines with the app, on two real tenants
+
+Each change is one transform with a value of its own for each tenant. "Test" and "production" are two test tenants.
+
+| # | Check | Result | Notes |
+|---|---|---|---|
+| P1 | GitLab: test, then production, each approved in the app | Pass | Each tenant got its own value; both verified |
+| P2 | GitHub: the same | Pass | |
+| P3 | Azure DevOps: the same | Pass after a fix | The first run ended after the test tenant without a word: a skipped stage kept production from starting |
+| P4 | Jenkins: one tenant, approved in the app | Pass | Two tenants not yet run on real tenants; run against simulated ones |
+| P5 | GitHub: roll back production only, and delete what it added | Pass | The test tenant kept its deployment; the app showed both |
+| P6 | Azure DevOps: a change that brings its own new value in `policy.json` | Refused, as meant | Rules come from before the change. The pipeline says so since |
+| P7 | The app is updated while a pipeline waits for its approval | Pass | Waited on, against a simulated app |
+
 ## Still to run
 
 | What | Why not yet |

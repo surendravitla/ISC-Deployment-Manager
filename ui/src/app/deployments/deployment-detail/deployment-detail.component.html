@@ -70,12 +70,7 @@
 
   <main class="wrap page">
     @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p><div class="actions"><button class="btn" type="button" (click)="load()">Try again</button></div></div></div> }
-    @if (reported(); as f) {
-      <div class="callout info" role="status"><app-icon name="download" [size]="20" /><div>
-        <p><strong>Saved on your computer: {{ f }}.</strong> Nothing was sent to anyone. Attach this file when you ask for help, and write what you did and what you expected.
-          It holds the app's version, which settings are on, and the steps of this deployment with their error messages. Names of people, tenants and objects, addresses and secrets are taken out. It is plain text, so you can read it first.</p>
-        <div class="actions"><button class="btn" type="button" (click)="reported.set('')">Close</button></div></div></div>
-    }
+    @if (reporting()) { <app-report-problem [id]="d.id" (closed)="reporting.set(false)" /> }
     @if (actionError()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ actionError() | plain }}</p></div></div> }
     @if (running()) {
       @if (progress()?.job?.slow; as slow) {
@@ -786,7 +781,7 @@
             <button class="linklike" type="button" (click)="evidenceZip()" [disabled]="evidenceBusy()"><app-icon name="download" />Evidence zip</button>
             <button class="linklike" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
             <button class="linklike" type="button" (click)="goTo('evidence', 'activity')"><app-icon name="list" />Activity for this deployment</button>
-            <button class="linklike" type="button" (click)="reportProblem()" title="Saves a file on your computer to attach when you ask for help. Nothing is sent."><app-icon name="bug" />Report a problem</button>
+            <button class="linklike" type="button" (click)="reportProblem()"><app-icon name="bug" />Report a problem</button>
             @if (!templateOpen()) { @if (!viewOnly() && !d.pipeline) { <button class="linklike" type="button" (click)="templateOpen.set(true); templateName.set(d.title)"><app-icon name="bookmark" />Save as a template</button> } }
             @else {
               <label class="field"><span>Template name</span><input type="text" maxlength="120" [ngModel]="templateName()" (ngModelChange)="templateName.set($event)"></label>

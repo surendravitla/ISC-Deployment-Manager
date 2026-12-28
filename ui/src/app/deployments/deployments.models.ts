@@ -600,7 +600,7 @@ export interface Settings {
   checks: Checks;
   locked_checks: (keyof Checks)[];
   deploy: { deploy_via: 'auto' | 'spconfig' | 'confighub'; respect_confighub_approvals: boolean; backup_after_deploy: boolean; record_in_confighub: boolean; confighub_records_keep: number;
-    confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean };
+    confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
     admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
     min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;

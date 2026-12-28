@@ -445,6 +445,7 @@
   "Back up to Configuration Hub after each deploy",
   "Read-only mode",
   "Tell me about newer releases",
+  "Report problems on GitHub",
   "Allow deploying with warnings",
   "Approvals needed",
   "Authors can't approve their own deployments",

@@ -7,6 +7,7 @@ import { PlainPipe } from './plain.pipe';
 import { IconComponent } from '../ui/icon.component';
 import { ListTypesComponent } from '../ui/list-types.component';
 import { ListView } from '../ui/list-view';
+import { ReportProblemComponent } from './report-problem/report-problem.component';
 import { PagerComponent } from '../ui/pager.component';
 import { Digest, DriftStage, DeploymentSummary, ScanResult } from './deployments.models';
 import { DeploymentsApiService } from './deployments-api.service';
@@ -15,7 +16,7 @@ import { plural, saveBase64, splitKey, when } from './deployments.utils';
 /** Deployments dashboard: every sandbox-to-production change with its status. */
 @Component({
   selector: 'app-deployments',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe, ReportProblemComponent],
   templateUrl: './deployments.component.html',
   styleUrl: './deployments.component.scss',
 })
@@ -26,18 +27,10 @@ export class DeploymentsComponent implements OnInit {
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
 
-  /** Saves the problem report file. */
-  /** The problem report just saved, so the page says what it is. */
-  readonly reported = signal('');
-
-  async reportProblem(): Promise<void> {
-    try {
-      const f = await this.api.supportBundle();
-      saveBase64(f.name, f.base64);
-      this.reported.set(f.name);
-    } catch (e) {
-      this.error.set(e instanceof Error ? e.message : 'Could not make the problem report.');
-    }
+  /** "Report a problem" is open. */
+  readonly reporting = signal(false);
+  reportProblem(): void {
+    this.reporting.set(true);
   }
   readonly rows = signal<DeploymentSummary[]>([]);
   readonly caps = this.frame.caps;

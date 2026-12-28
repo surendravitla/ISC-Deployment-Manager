@@ -28,7 +28,7 @@ afterEach(async () => { await env.stop(); });
 const FULL: Settings = {
   checks: { source_checks: 'all', source_check_depth: 'deep', sod: 'tenant', access_impact: false, test_identities: 'auto', auto_test_identities_per_group: 4, import_preview: false, config_check_after_deploy: true, verify_wait_seconds: 33, on_verify_failure: 'rollback', watch_after_hours: 5 },
   locked_checks: ['sod', 'import_preview'],
-  deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false },
+  deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
     min_approvals: 3, forbid_self_approval: false, forbid_approver_as_deployer: false, open_listed_only: true, require_ticket: false },
   approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
@@ -145,7 +145,7 @@ const ALLOWED: Record<string, string[]> = {
   'POST /deployments/credentials/:x/replace': [D], 'POST /deployments/credentials/:x/check': [U], 'POST /deployments/credentials/:x/undo': [D],
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
-  'GET /deployments/support-bundle': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
+  'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
   'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };

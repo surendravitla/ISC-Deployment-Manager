@@ -7,6 +7,7 @@ import { PlainPipe } from '../plain.pipe';
 import { IconComponent } from '../../ui/icon.component';
 import { ListTypesComponent } from '../../ui/list-types.component';
 import { ListView } from '../../ui/list-view';
+import { ReportProblemComponent } from '../report-problem/report-problem.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -26,7 +27,7 @@ function secretsIn(text: string): Map<string, string> | null {
 
 @Component({
   selector: 'app-deployment-detail',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, PlainPipe, ReportProblemComponent],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
@@ -114,7 +115,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     else if (approve.state === 'done' && !dead) Object.assign(deploy, { state: 'now', note: 'Ready' });
     if (v) Object.assign(verify, v.passed ? { state: 'done', note: 'Passed' } : { state: 'bad', note: 'Failed' });
     if (v?.passed && d.rulesNotLive?.length && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.ruleRefused() ? 'A rule is not live' : 'Waits for SailPoint' });
-    else if (d.deployedAt && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.running() ? 'Running' : 'Not verified' });
+    else if (!v && d.deployedAt && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.running() ? 'Running' : 'Not verified' });
     if (d.rolledBackAt) Object.assign(close, { state: 'done', note: `Rolled back ${when(d.rolledBackAt)}` });
     else if (d.laterStages?.length) Object.assign(close, { state: 'done', note: `Moved on to ${d.laterStages[0].stage}` });
     else if (v?.passed) Object.assign(close, { state: 'now', note: d.nextStage ? `Next: ${d.nextStage.name}` : 'Or roll back' });
@@ -615,20 +616,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Saves the problem report file for this deployment. */
-  /** The problem report just saved, so the page says what it is. */
-  readonly reported = signal('');
-
-  async reportProblem(): Promise<void> {
-    this.actionError.set(null);
-    try {
-      const f = await this.api.supportBundle(this.id);
-      saveBase64(f.name, f.base64);
-      this.reported.set(f.name);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (e) {
-      this.actionError.set(e instanceof Error ? e.message : 'Could not make the problem report.');
-    }
+  /** "Report a problem" is open. */
+  readonly reporting = signal(false);
+  reportProblem(): void {
+    this.reporting.set(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async exportEvidence(): Promise<void> {

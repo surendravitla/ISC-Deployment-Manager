@@ -26,6 +26,8 @@ test('each file calls the shared steps, pins the same version and passes the key
   for (const k of Object.keys(head.spec.inputs)) assert.deepEqual(gl.variables[k.toUpperCase()], { value: `$[[ inputs.${k} ]]`, expand: false });
   const az = load(file('azure-devops/azure-pipelines.yml')) as any;
   assert.ok(!/^\s*- [*&]/m.test(file('azure-devops/azure-pipelines.yml')), 'Azure DevOps reads no YAML anchors');
+  // succeeded() is false once any stage before was skipped, and one of the two ways to approve always is: a second tenant was never reached.
+  assert.ok(!/condition:.*succeeded\(\)/.test(file('azure-devops/azure-pipelines.yml')));
   // Every step that opens the run files gets their key.
   const envs: any[] = [];
   const walk = (v: any): void => { if (v && typeof v === 'object') { if (/steps\.sh/.test(String(v.script))) envs.push(v.env ?? {}); Object.values(v).forEach(walk); } };

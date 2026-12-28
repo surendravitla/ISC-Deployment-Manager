@@ -39,6 +39,7 @@ export interface Settings {
     allow_warnings: boolean;
     read_only: boolean;
     check_updates: boolean;
+    public_reports: boolean;
   };
   people: {
     admins: RoleRule;
@@ -177,6 +178,7 @@ export function readSettings(path: string | null): Settings {
       allow_warnings: p.allow_warnings,
       read_only: !!p.read_only,
       check_updates: p.check_updates !== false,
+      public_reports: p.public_reports !== false,
     },
     people: {
       admins: role('admins'), authors: role('authors'), approvers: role('approvers'), deployers: role('deployers'), viewers: role('viewers'),
@@ -284,6 +286,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     allow_warnings: !!d.allow_warnings,
     read_only: !!d.read_only,
     check_updates: d.check_updates !== false,
+    public_reports: d.public_reports !== false,
   };
 
   const pe = s.people ?? {};

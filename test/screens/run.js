@@ -340,13 +340,24 @@ async function main() {
     w.qa.delayMs = 0;
     await settle(admin);
     check('deployed and verified', await admin.locator('.pills').innerText().then((t) => t.includes('Deployed and verified')), await admin.locator('.pills').innerText());
+    check('the step bar says the check passed', /Verify\s*Passed/.test(await admin.locator('.steps').innerText()), await admin.locator('.steps').innerText());
     check('the next stage is the one blue button', (await blue(admin)).join('|') === 'Deploy to Production', (await blue(admin)).join('|'));
     await look(admin, 'Deployed', 'deployed');
 
     for (const [name, sig] of [['Change report', '<!do'], ['Evidence zip', 'PK'], ['Report a problem', 'PK']]) {
-      const [d] = await Promise.all([admin.waitForEvent('download'), admin.locator('.links').last().getByRole('button', { name }).click()]);
+      const problem = name === 'Report a problem', button = problem ? admin.getByRole('button', { name: 'Save a file instead' }) : admin.locator('.links').last().getByRole('button', { name });
+      if (problem) {
+        await admin.locator('.links').last().getByRole('button', { name }).click();
+        await admin.locator('app-report-problem textarea').fill('Deploy did nothing for Display Name. I expected it to start.');
+        await admin.getByRole('button', { name: 'Show what would be posted' }).click();
+        const link = admin.getByRole('link', { name: 'Open on GitHub' }); await link.waitFor();
+        const to = new URL(await link.getAttribute('href'));
+        check('a problem opens as an issue on GitHub, filled in and without names', to.origin === 'https://github.com' && to.pathname.endsWith('/issues/new') && /Deploy did nothing for \[name\]/.test(to.searchParams.get('body')) && !/Display Name|acme-/.test(to.search), to.searchParams.get('body'));
+        await look(admin, 'Report a problem', 'report');
+      }
+      const [d] = await Promise.all([admin.waitForEvent('download'), button.click()]);
       const f = await d.path();
-      if (name === 'Report a problem') check('it says what was saved, and that nothing was sent', /Saved on your computer: iscdm-problem-report.*Nothing was sent to anyone/s.test(await admin.locator('.callout.info').allInnerTexts().then((t) => t.join(' '))));
+      if (name === 'Report a problem') check('it says what was saved, and that nothing was sent', /Saved on your computer: iscdm-problem-report.*Nothing was sent to anyone/s.test(await admin.locator('app-report-problem').innerText()));
       check(`${name} downloads whole`, statSync(f).size > 500 && readFileSync(f).subarray(0, sig.length).toString().toLowerCase() === sig.toLowerCase());
     }
 

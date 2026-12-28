@@ -133,6 +133,11 @@ export class DeploymentsApiService {
     return this.get(id ? `deployments/${encodeURIComponent(id)}/support-bundle` : 'deployments/support-bundle');
   }
 
+  /** What an issue about a problem would say, with names taken out, and the link that opens it on GitHub. */
+  problemText(said: string, id?: string): Promise<{ title: string; body: string; url: string | null }> {
+    return this.post('deployments/problem-text', { said, id: id ?? '' });
+  }
+
   exportEvidence(id: string): Promise<EvidenceRecord> {
     return this.post<EvidenceRecord>(`deployments/${encodeURIComponent(id)}/evidence`, {});
   }
