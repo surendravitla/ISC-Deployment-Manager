@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
@@ -21,7 +21,7 @@ type Filter = 'changes' | 'new' | 'changed' | 'all' | 'chosen';
   templateUrl: './deployment-new.component.html',
   styleUrl: './deployment-new.component.scss',
 })
-export class DeploymentNewComponent implements OnInit {
+export class DeploymentNewComponent implements OnInit, OnDestroy {
   private readonly api = inject(DeploymentsApiService);
   private readonly router = inject(Router);
   private readonly frame = inject(FrameService);
@@ -316,15 +316,23 @@ export class DeploymentNewComponent implements OnInit {
             : `The next wave: ${replan.keys.length} objects that waited. Plan them once what they waited for is there.`);
       }
       this.refreshEstimate();
-      void this.api.list().then((rows) => {
-        const busy = rows.find((r) => r.busy && r.target === this.targetName());
-        this.other.set(busy ? busy.ticket || busy.id : null);
-      }).catch(() => undefined);
+      void this.seeOther();
+      this.watching = setInterval(() => { if (!document.hidden) void this.seeOther(); }, 20_000);
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : 'Could not load.');
     } finally {
       this.loading.set(false);
     }
+  }
+
+  private watching?: ReturnType<typeof setInterval>;
+  ngOnDestroy(): void { clearInterval(this.watching); }
+  /** Another deployment being written to the same tenant: looked at again while the page is open. */
+  private async seeOther(): Promise<void> {
+    const rows = await this.api.list().catch(() => null);
+    if (!rows) return;
+    const busy = rows.find((r) => r.busy && r.target === this.targetName());
+    this.other.set(busy ? busy.ticket || busy.id : null);
   }
 
   async compare(): Promise<void> {

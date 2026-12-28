@@ -7,7 +7,9 @@ import { FEATURES } from '../src/extras';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { main } from '../src/cli';
 import { withTargetsOwn } from '../src/extratypes';
-import { sayOnce, writtenBefore } from '../src/pipeline';
+import { freePriorities, sayOnce, writtenBefore } from '../src/pipeline';
+import { withOwnerOf } from '../src/objectapi';
+import { IscError } from '../src/client';
 import { whatWasDeployed } from '../src/lifecycle';
 import { normalize, sourcesWithDetails, withoutHistory } from '../src/spconfig';
 import { compareForDeploy } from '../src/drift';
@@ -268,4 +270,23 @@ test('a person written with other capitals, counts of SailPoint and a mode it fi
   assert.deepEqual(compareForDeploy(normalize(file), normalize(there)).changed, {});
   there.objects[0].object.owner.name = 'Blake.Boss';
   assert.deepEqual(Object.keys(compareForDeploy(normalize(file), normalize(there)).changed), ['ROLE::Acme Staff'], 'another person is still a change');
+});
+
+test('identity profiles: a priority that is taken in the target becomes a free one, or stays the target\'s own', () => {
+  const p = (name: string, priority: number) => ({ version: 1, self: { type: 'IDENTITY_PROFILE', name }, object: { name, priority } });
+  const there = { objects: [p('Acme Staff', 10), p('Acme Partners', 20), p('Acme Vendors', 30)] } as any;
+  const r = freePriorities({ objects: [p('Acme New', 10), p('Acme Vendors', 20), p('Acme Other', 40)] } as any, there, 'acme');
+  assert.deepEqual(r.bundle.objects.map((o: any) => o.object.priority), [50, 30, 40]);
+  assert.deepEqual(r.applied.map((a) => [a.key, a.from, a.to, a.value]), [['IDENTITY_PROFILE::Acme New', '10', '50', 'Taken by "Acme Staff"'], ['IDENTITY_PROFILE::Acme Vendors', '20', '30', 'Taken by "Acme Partners"']]);
+  assert.equal(r.cautions.length, 1);
+  assert.match(r.cautions[0].text, /gets priority 50 in acme: "Acme Staff" has 10 there/);
+  assert.deepEqual(freePriorities({ objects: [p('Acme Staff', 10)] } as any, there, 'acme').applied, [], 'its own is no conflict');
+});
+
+test('a workflow owner refused for the name is sent by id alone', async () => {
+  const sent: any[] = [];
+  const send = async (b: any) => { sent.push(b.owner); if (b.owner.name) throw new IscError('Create workflow -> HTTP 400: {"message":"owner.name does not match the name of owner.id"}', 400); return 'made'; };
+  assert.equal(await withOwnerOf({ name: 'Acme', owner: { type: 'IDENTITY', id: 'i1', name: 'Avery' } }, send), 'made');
+  assert.deepEqual(sent, [{ type: 'IDENTITY', id: 'i1', name: 'Avery' }, { type: 'IDENTITY', id: 'i1' }]);
+  await assert.rejects(withOwnerOf({ owner: { type: 'IDENTITY', id: 'i1' } }, async () => { throw new IscError('other', 400); }), /other/);
 });

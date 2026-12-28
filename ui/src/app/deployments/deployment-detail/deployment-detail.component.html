@@ -769,7 +769,7 @@
             <div class="panel-body">
               @if (d.pipeline) { <p class="quiet small">To change it, push another commit: {{ d.pipeline.tool }} plans it again. Withdraw it here when nobody will deploy it any more{{ d.pipeline.approveIn === 'app' ? '' : '; that only closes this entry, it stops nothing in ' + d.pipeline.tool }}.</p> }
               @else { <p class="quiet small">"Plan again" re-reads both tenants and plans the same objects under the same ticket. "Change and plan again" lets you change the objects first. Either way, any approval it already has won't count: the new plan is approved again.</p> }
-              <div class="actions">
+              <div class="actions stack">
                 @if (!d.pipeline) { <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button><button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button> }
                 @if (!withdrawOpen()) { <button class="btn btn-bad" type="button" (click)="withdrawOpen.set(true)" [disabled]="running()">Withdraw</button> }
               </div>

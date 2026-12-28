@@ -17,7 +17,7 @@ import { ListView } from './list-view';
       </nav>
     }`,
   styles: `
-    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px var(--list-edge, 20px); border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; }
     .pager span:first-child { margin-right: auto; }`,
 })
 export class PagerComponent {

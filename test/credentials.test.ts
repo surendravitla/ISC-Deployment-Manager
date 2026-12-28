@@ -186,3 +186,23 @@ test('off, too short a text, a second ticket, a reject without a reason, read-on
   assert.deepEqual([(await call(author, 'GET', '')).body.on, existsSync('data/credentials/CHG1.json')], [false, true]);
   assert.equal(httpSteps(null).length, 0);
 });
+
+test('a credential is replaced in any connected tenant, the sandbox too, and a request finds its own tenant after the path changed', async () => {
+  const seen = (await call(author, 'GET', '')).body.tenants;
+  assert.deepEqual(seen.map((t: any) => [t.name, t.tenant]), [['target', 'acme'], ['sandbox', 'acme-sb']]);
+  env.sbx.add(item('WORKFLOW', 'Sandbox call', { id: 'w-sb', name: 'Sandbox call', enabled: true, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'Send', steps: { Send: header(), End: { actionId: 'sp:operator-success', type: 'success' } } } }));
+  const f = (await call(author, 'POST', '/find', { stage: 'sandbox', query: 'acme.desk' })).body.result;
+  assert.equal(f.tenant, 'acme-sb');
+  assert.deepEqual(f.places.map((p: any) => p.name), ['Sandbox call']);
+  const r = (await call(author, 'POST', '', { stage: 'sandbox', ticket: 'CHG7', title: 'Desk token', query: 'acme.desk', places: f.places.map((p: any) => p.id) })).body;
+  assert.equal(r.tenant, 'acme-sb');
+  assert.match(r.link, /acme-sb|127\.0\.0\.1/);
+  // The path gets another name for the target: a request made for "target" still goes to acme.
+  const g = await find('acme.desk');
+  await ask('acme.desk', g.places.slice(0, 1), 'CHG8');
+  writeFileSync('policy.json', JSON.stringify({ stages: [{ name: 'production', target_prefix: 'ISC_DST' }], extras: { features: { credential_replace: true } } }));
+  await call(approver, 'POST', '/CHG8/decision', { decision: 'approve' });
+  const done = await call(deployer, 'POST', '/CHG8/replace', { value: NEW });
+  assert.equal(done.body.status, 'succeeded', JSON.stringify(done.body));
+  assert.ok((await call(author, 'GET', '/CHG8')).body.results[g.places[0].id].ok);
+});

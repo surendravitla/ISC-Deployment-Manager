@@ -320,6 +320,13 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run.save('matched-ids.json', matched.ids);
   }
 
+  const order = freePriorities(bundle, targetExport, target.tenantName);
+  if (order.applied.length) {
+    bundle = order.bundle;
+    sub.applied.push(...order.applied);
+    run.save('bundle.json', bundle);
+  }
+
   say('Checking that the sign-ins can see all of each tenant');
   const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const visibility: VisibilityCheck[] = [];
@@ -328,6 +335,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   visibility.push(await checkVisibility(target, 'target', types, countByType(targetExport, types), { names: namesByType(targetExport, types), scopeTypes: bundleTypes, readOnly }));
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids });
+  pc.cautions.push(...order.cautions);
 
   // A service desk integration names its sources by id inside its settings: compared with the target's ids.
   const targetSourceIds = idByName(targetExport, 'SOURCE');
@@ -1148,6 +1156,34 @@ export function targetChanges(tenant: string, planned: ExportDoc, current: Expor
     }
   }
   return out;
+}
+
+/**
+ * SailPoint wants another priority for each identity profile and refuses the import otherwise. One that is taken by a
+ * profile this deployment doesn't touch becomes the target's own (the profile is there) or the next free one (it is new).
+ */
+export function freePriorities(bundle: ExportDoc, there: ExportDoc, tenant: string): { bundle: ExportDoc; applied: AppliedSubstitution[]; cautions: Caution[] } {
+  const applied: AppliedSubstitution[] = [];
+  const cautions: Caution[] = [];
+  const profiles = (d: ExportDoc) => d.objects.filter((o) => o.self?.type === 'IDENTITY_PROFILE');
+  const nameOf = (o: SpItem) => String(o.self?.name ?? o.object?.name ?? '').toLowerCase();
+  const mine = new Set(profiles(bundle).map(nameOf));
+  const taken = new Map(profiles(there).filter((o) => !mine.has(nameOf(o))).map((o) => [Number(o.object?.priority), String(o.self?.name)]));
+  let last = Math.max(0, ...[...profiles(there), ...profiles(bundle)].map((o) => Number(o.object?.priority)).filter(Number.isFinite));
+  const objects = bundle.objects.map((it) => {
+    const p = Number(it.object?.priority);
+    if (it.self?.type !== 'IDENTITY_PROFILE' || !Number.isFinite(p)) return it;
+    const holder = taken.get(p);
+    if (holder === undefined) { taken.set(p, String(it.self.name)); return it; }
+    const now = Number(profiles(there).find((o) => nameOf(o) === nameOf(it))?.object?.priority);
+    const to = Number.isFinite(now) && !taken.has(now) ? now : (last += 10);
+    taken.set(to, String(it.self.name));
+    const key = keyOf(it);
+    applied.push({ key, path: 'priority', from: String(p), to: String(to), value: `Taken by "${holder}"` });
+    if (!Number.isFinite(now)) cautions.push({ id: `priority:${key}`, key, text: `${key} gets priority ${to} in ${tenant}: "${holder}" has ${p} there, and SailPoint wants another one for each profile. Somebody who fits several profiles gets the one with the lowest number.` });
+    return { ...it, object: { ...it.object, priority: to } } as SpItem;
+  });
+  return { bundle: { ...bundle, objects }, applied, cautions };
 }
 
 /** Whether SailPoint makes this object by itself with one that was just created: details of a source, states of a profile. */

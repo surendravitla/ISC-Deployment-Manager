@@ -9,6 +9,7 @@
  */
 import { IscClient, IscError } from './client';
 import { JSON_PATCH, callNamed, getNamed, listNamed } from './endpoints';
+import { withOwnerOf } from './objectapi';
 
 const SECRET_REF = /^\$\.secrets\.[A-Za-z0-9-]+$/;
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -178,7 +179,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
     const b: any = Object.fromEntries(fields.filter((f) => body[f] !== undefined).map((f) => [f, body[f]]));
     b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), null, plan.given);
     b.enabled = false;
-    const made = (await callNamed<any>(client, `Create workflow ${plan.name}`, 'POST', 'workflows', {}, { data: b })).data;
+    const made = (await withOwnerOf(b, (data) => callNamed<any>(client, `Create workflow ${plan.name}`, 'POST', 'workflows', {}, { data }))).data;
     const id = String(made.id);
     let launcher: string | undefined;
     let leftOff = false;
@@ -228,7 +229,7 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
     await pause(settle);
   }
   try {
-    await callNamed(client, `Update workflow ${plan.name}`, 'PUT', 'workflow', { id: targetId }, { data: b });
+    await withOwnerOf(b, (data) => callNamed(client, `Update workflow ${plan.name}`, 'PUT', 'workflow', { id: targetId }, { data }));
   } catch (e) {
     if (wasOn) {
       try { await setEnabled(client, targetId, plan.name, true); } catch { /* reported below */ }

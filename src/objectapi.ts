@@ -297,6 +297,17 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
 const pick = (o: any, keys: string[]) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 const same = (a: unknown, b: unknown) => stable(a ?? null) === stable(b ?? null);
 
+/**
+ * SailPoint checks a workflow owner's name against its id, and not always by the name its other calls give that person.
+ * The id says who it is: refused for the name, it is sent without one.
+ */
+export async function withOwnerOf<T>(body: any, send: (body: any) => Promise<T>): Promise<T> {
+  try { return await send(body); } catch (e) {
+    if (!(e instanceof IscError) || e.status !== 400 || !body?.owner?.id || !/owner\.name does not match/i.test(e.message)) throw e;
+    return send({ ...body, owner: { type: body.owner.type ?? 'IDENTITY', id: body.owner.id } });
+  }
+}
+
 async function createOne(client: IscClient, type: string, body: any): Promise<string> {
   const b = pick(body, FIELDS[type]);
   const what = `Create ${type} ${body.name}`;
@@ -306,7 +317,7 @@ async function createOne(client: IscClient, type: string, body: any): Promise<st
     case 'ACCESS_PROFILE': made = await client.call(what, () => client.api(AccessProfilesApi).createAccessProfileV1({ accessProfile: b as any })); break;
     case 'ROLE': made = await client.call(what, () => client.api(RolesApi).createRoleV1({ role: b as any })); break;
     case 'FORM_DEFINITION': made = await client.call(what, () => client.api(CustomFormsApi).createFormDefinitionV1({ body: b as any })); break;
-    case 'WORKFLOW': made = await client.call(what, () => client.api(WorkflowsApi).createWorkflowV1({ createWorkflowV1Request: b as any })); break;
+    case 'WORKFLOW': made = await withOwnerOf(b, (x) => client.call(what, () => client.api(WorkflowsApi).createWorkflowV1({ createWorkflowV1Request: x as any }))); break;
     case 'SOD_POLICY': made = await client.call(what, () => client.api(SODPoliciesApi).createSodPolicyV1({ sodPolicy: b as any })); break;
     case 'LIFECYCLE_STATE': made = await client.call(what, () => client.api(LifecycleStatesApi).createLifecycleStateV1({ identityProfileId: body.__profileId, lifecycleState: b as any })); break;
     default: throw new IscError(`No create API for ${type}`);
@@ -328,7 +339,7 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
     case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).patchAccessProfileV1({ id, jsonPatchOperation: ops as any })); break;
     case 'ROLE': await client.call(what, () => client.api(RolesApi).patchRoleV1({ id, jsonPatchOperation: ops as any })); break;
     case 'FORM_DEFINITION': await client.call(what, () => client.api(CustomFormsApi).patchFormDefinitionV1({ formDefinitionID: id, body: ops as any })); break;
-    case 'WORKFLOW': await client.call(what, () => client.api(WorkflowsApi).putWorkflowV1({ id, workflowBody: pick({ ...current, ...body }, FIELDS.WORKFLOW) as any })); break;
+    case 'WORKFLOW': await withOwnerOf(pick({ ...current, ...body }, FIELDS.WORKFLOW), (x) => client.call(what, () => client.api(WorkflowsApi).putWorkflowV1({ id, workflowBody: x as any }))); break;
     case 'SOD_POLICY': await client.call(what, () => client.api(SODPoliciesApi).putSodPolicyV1({ id, sodPolicy: pick({ ...current, ...body }, FIELDS.SOD_POLICY) as any })); break;
     case 'LIFECYCLE_STATE': await client.call(what, () => client.api(LifecycleStatesApi).updateLifecycleStatesV1({ identityProfileId: body.__profileId, lifecycleStateId: id, jsonPatchOperation: ops as any } as any)); break;
     default: throw new IscError(`No update API for ${type}`);

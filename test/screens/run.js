@@ -569,7 +569,9 @@ async function main() {
       await admin.click('.links a:has-text("Credentials")'); await settle(admin);
       await look(admin, 'Credentials', 'credentials');
       const picker = admin.locator('select').first();
-      await picker.selectOption({ index: (await picker.locator('option').count()) - 1 });
+      const named = await picker.locator('option').evaluateAll((all) => all.map((x) => x.value));
+      check('a credential can be replaced in every connected tenant, the source included', named.includes('sandbox') && named.length > 1);
+      await picker.selectOption(named.filter((x) => x !== 'sandbox' && x !== 'sign-in tenant').pop());
       await admin.fill('input[placeholder="acme.service-now.com"]', 'acme.desk');
       await admin.click('button:has-text("Find every place")');
       await admin.waitForSelector('text=Where it is used', { timeout: 30_000 });

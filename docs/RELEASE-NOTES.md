@@ -26,6 +26,17 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the
   people affected and its evidence on four tabs. Every page works at phone width and with a keyboard, in light and dark.
+- **Emails, Slack and Teams messages say what happened and what to do.** One sentence says which deployment, which tenant and what
+  happened, the next line what the reader does now, a small table has the facts (what changed, who asked, who did it, why), and a
+  button opens it. A deploy sends one message once it is checked, not one for the deploy and one for the checks, when both results
+  of the checks are switched on under Settings, Notifications. A webhook still gets every event, with the same fields and more.
+- **A credential can be replaced in every connected tenant,** the sandbox and each stage included. It was the first target only.
+- **A comparison is faster and clearer.** Details of a source that is only in the target are no longer read, which took minutes on a big
+  tenant. While it runs, and after the deployment path changed to other tenants, the old list isn't shown.
+- **Fixed: a new identity profile whose priority is taken in the target** was refused ("Value of priority should be unique"). It gets the
+  next free priority, and the plan says so. **Fixed: a new workflow whose owner SailPoint knows by another name** was refused; the owner is
+  sent by its id alone then.
+- **Everything lines up.** The buttons for each type are an even grid on every page, and lists, search fields and tables share the same edges.
 - **Long lists stay short.** Objects to choose, objects only in the target, files to export, deployments, changes of a plan
   and places of a credential come 25 to a page, with a search and a button for each type.
 - **"Report a problem" can open an issue on GitHub.** The person types what happened, reads what would be posted, with names,

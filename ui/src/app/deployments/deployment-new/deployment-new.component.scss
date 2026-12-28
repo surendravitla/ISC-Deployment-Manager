@@ -1,5 +1,7 @@
-.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px 20px; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--line); }
-.filters .field { flex: 1 1 160px; } .filters .field:first-child { flex-basis: 220px; }
+.filters { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; padding: 16px 20px; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--line); }
+.filters .field { min-width: 0; } .filters .field select, .filters .field input { width: 100%; } .filters .field select { padding-right: 4px; } .filters .field.whole { grid-column: 1 / -1; }
+@media (max-width: 1100px) { .filters { grid-template-columns: 1fr 1fr; } .filters .field:first-child, .filters > .btn { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .filters { grid-template-columns: 1fr; } }
 .objects { max-height: 560px; overflow-y: auto; } .objects thead th { position: sticky; top: 0; z-index: 1; }
 .pick { display: flex; align-items: center; gap: 12px; min-height: 44px; margin: -8px 0; cursor: pointer; }
 .needs { background: var(--blue-soft); color: var(--blue-dark); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 14px 20px; display: grid; gap: 6px; }

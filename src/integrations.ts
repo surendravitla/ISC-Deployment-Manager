@@ -11,7 +11,7 @@
  *   ServiceNow: SN_INSTANCE (https://acme.service-now.com) + SN_USER/SN_PASSWORD, or SN_TOKEN
  *   Jira:       JIRA_BASE_URL + JIRA_USER/JIRA_TOKEN (Cloud), or JIRA_PAT (Server/Data Center)
  */
-import { plainKeys } from './words';
+import { Tone, asHtml, asText, messageOf } from './message';
 import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { IscClient } from './client';
@@ -29,24 +29,21 @@ export interface NoticeContext {
   details?: string[];
   /** Instead of the usual words for the event, e.g. a deploy that paused and didn't fail. */
   heading?: string;
+  /** The stage's name, said beside the tenant ("production"). */
+  stage?: string;
+  /** The sentence that says what happened, instead of the usual one for the event. */
+  lead?: string;
+  /** What the reader has to do, when it is not the usual. */
+  todo?: string;
+  tone?: Tone;
+  /** What stands in the small table, besides the deployment and the tenant. */
+  facts?: [string, string][];
+  detailsTitle?: string;
+  /** Email, Slack and Teams leave it out: another message says the same moments later. A webhook still gets it. */
+  machineOnly?: boolean;
   /** Link to the Deployments page instead of the deployment (drift and digest messages). */
   home?: boolean;
 }
-
-const TITLES: Record<NotifyEvent, string> = {
-  planned: 'Deployment waiting for approval',
-  approved: 'Deployment approved',
-  rejected: 'Deployment rejected',
-  deployed: 'Deployed',
-  verify_passed: 'Deployment verified',
-  verify_failed: 'Deployment verification failed',
-  rolled_back: 'Deployment rolled back',
-  failed: 'Deployment step failed',
-  watch_passed: 'Deployment still healthy',
-  watch_failed: 'Deployment needs attention',
-  drift_found: 'Changes made outside Deployment Manager',
-  digest: 'Deployments digest',
-};
 
 /**
  * The web version's address, when other people can open it: empty when unset, not http(s), or this computer's
@@ -141,7 +138,7 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
 /** Emails sent with ISCDM_EMAIL_TRANSPORT=json (tests and dry runs) are kept here. */
 export const sentEmails: any[] = [];
 
-async function sendEmail(to: string[], subject: string, text: string, env: NodeJS.ProcessEnv): Promise<void> {
+async function sendEmail(to: string[], subject: string, text: string, html: string, env: NodeJS.ProcessEnv): Promise<void> {
   if (!to.length) throw new Error('nobody to send to. Add addresses under Settings, Notifications, or name an approver group whose members have an email address.');
   const transport = env.ISCDM_EMAIL_TRANSPORT === 'json'
     ? nodemailer.createTransport({ jsonTransport: true })
@@ -151,7 +148,7 @@ async function sendEmail(to: string[], subject: string, text: string, env: NodeJ
         secure: env.SMTP_SECURE === 'true',
         auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD } : undefined,
       });
-  const info = await transport.sendMail({ from: env.SMTP_FROM || 'ISC Deployment Manager <no-reply@localhost>', to, subject, text });
+  const info = await transport.sendMail({ from: env.SMTP_FROM || 'ISC Deployment Manager <no-reply@localhost>', to, subject, text, html });
   if (env.ISCDM_EMAIL_TRANSPORT === 'json') sentEmails.push(JSON.parse(String((info as any).message)));
 }
 
@@ -161,31 +158,36 @@ export interface NotifyResult {
   error?: string;
 }
 
+/** Slack reads < > & as its own marks. */
+const slack = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
   if (!policy.notifications.events.includes(ctx.event)) return [];
-  const title = ctx.ticket || ctx.runId ? `${(ctx.heading ?? TITLES[ctx.event])}: ${ctx.ticket || ctx.runId}` : (ctx.heading ?? TITLES[ctx.event]);
+  const m = messageOf(ctx);
+  const title = m.subject;
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
-  const text = [...(ctx.title ? [`${ctx.title}${ctx.target ? ` → ${ctx.target}` : ''}`] : []), plainKeys(ctx.summary), ...(ctx.details ?? []).map(plainKeys), ...(ctx.actor ? [`By ${ctx.actor}`] : [])];
-  const lines = [...text, ...links.map((l) => `${l.label}: ${l.url}`)];
   const tasks: [string, () => Promise<void>][] = [];
 
-  if (env.SMTP_HOST || env.ISCDM_EMAIL_TRANSPORT === 'json') {
+  const people = !ctx.machineOnly;
+  if (people && (env.SMTP_HOST || env.ISCDM_EMAIL_TRANSPORT === 'json')) {
     tasks.push(['Email', async () => {
       const to = new Set(policy.notifications.email.to);
       if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(policy, client)).forEach((e) => to.add(e));
-      await sendEmail([...to], title, lines.join('\n'), env);
+      await sendEmail([...to], title, asText(m, links), asHtml(m, links), env);
     }]);
   }
-  if (env.SLACK_WEBHOOK_URL) {
+  if (people && env.SLACK_WEBHOOK_URL) {
     tasks.push(['Slack', () => post(env.SLACK_WEBHOOK_URL!, {
       text: title,
       blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text: `*${title}*\n${text.join('\n')}`.slice(0, 2900) } },
+        { type: 'section', text: { type: 'mrkdwn', text: `*${slack(m.label)}*\n${slack(m.lead)}\n*What to do:* ${slack(m.next)}`.slice(0, 2900) } },
+        ...(m.facts.length ? [{ type: 'section', fields: m.facts.slice(0, 10).map(([k, v]) => ({ type: 'mrkdwn', text: `*${slack(k)}*\n${slack(v)}`.slice(0, 1900) })) }] : []),
+        ...(m.lines.length ? [{ type: 'section', text: { type: 'mrkdwn', text: `*${slack(m.linesTitle)}*\n${m.lines.map((l) => `- ${slack(l)}`).join('\n')}`.slice(0, 2900) } }] : []),
         ...(links.length ? [{ type: 'actions', elements: links.map((l) => ({ type: 'button', text: { type: 'plain_text', text: l.label }, url: l.url })) }] : []),
       ],
     })]);
   }
-  if (env.TEAMS_WEBHOOK_URL) {
+  if (people && env.TEAMS_WEBHOOK_URL) {
     tasks.push(['Microsoft Teams', () => post(env.TEAMS_WEBHOOK_URL!, {
       type: 'message',
       attachments: [{
@@ -195,8 +197,11 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
           type: 'AdaptiveCard',
           version: '1.4',
           body: [
-            { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Medium', wrap: true },
-            ...text.map((l) => ({ type: 'TextBlock', text: l, wrap: true, spacing: 'Small' })),
+            { type: 'TextBlock', text: m.label, weight: 'Bolder', color: { todo: 'Warning', good: 'Good', bad: 'Attention', plain: 'Default' }[m.tone], wrap: true },
+            { type: 'TextBlock', text: m.lead, weight: 'Bolder', size: 'Medium', wrap: true, spacing: 'Small' },
+            { type: 'TextBlock', text: `**What to do:** ${m.next}`, wrap: true, spacing: 'Small' },
+            ...(m.facts.length ? [{ type: 'FactSet', facts: m.facts.map(([k, v]) => ({ title: k, value: v })) }] : []),
+            ...(m.lines.length ? [{ type: 'TextBlock', text: m.linesTitle, weight: 'Bolder', wrap: true }, ...m.lines.map((l) => ({ type: 'TextBlock', text: `- ${l}`, wrap: true, spacing: 'Small' }))] : []),
           ],
           actions: links.map((l) => ({ type: 'Action.OpenUrl', title: l.label, url: l.url })),
         },

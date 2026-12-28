@@ -164,7 +164,14 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
   if (want.has('PASSWORD_POLICY')) for (const p of await safe(() => listNamed<any>(client, 'List password policies', 'password_policies'), [])) out.push(item('PASSWORD_POLICY', String(p.name), p, p.id));
   if (want.has('SERVICE_DESK_INTEGRATION')) for (const s of await safe(() => listNamed<any>(client, 'List service desk integrations', 'service_desks'), [])) out.push(item('SERVICE_DESK_INTEGRATION', String(s.name), s, s.id));
   if (want.has('TRIGGER_SUBSCRIPTION')) for (const s of await safe(() => listNamed<any>(client, 'List event trigger subscriptions', 'trigger_subscriptions'), [])) out.push(item('TRIGGER_SUBSCRIPTION', String(s.name), s, s.id));
-  for (const [name, id] of sources) {
+  // Several sources at a time: every call still waits its turn under the tenant's allowance.
+  const todo = [...sources];
+  const found: SpItem[][] = todo.map(() => []);
+  let next = 0;
+  const reader = async (): Promise<void> => {
+    for (let n = next++; n < todo.length; n = next++) await details(todo[n], found[n]);
+  };
+  const details = async ([name, id]: [string, string], out: SpItem[]): Promise<void> => {
     if (want.has('SOURCE_SCHEDULE')) {
       for (const s of await safe(() => getNamed<any[]>(client, `Read schedules of ${name}`, 'source_schedules', { id }), [])) {
         out.push(item('SOURCE_SCHEDULE', `${name} / ${s.type}`, { ...s, name: `${name} / ${s.type}`, source: { type: 'SOURCE', name } }, `${id}-${s.type}`));
@@ -179,7 +186,9 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
       const empty = type === 'SOURCE_ATTR_SYNC' && Array.isArray(v?.attributes) && v.attributes.length === 0;
       if (v && Object.keys(v).length && !empty) out.push(item(type, name, { ...stripSourceRef(v), name, source: { type: 'SOURCE', name } }, `${id}-${type}`));
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, todo.length) }, reader));
+  for (const f of found) out.push(...f);
   return out;
 }
 

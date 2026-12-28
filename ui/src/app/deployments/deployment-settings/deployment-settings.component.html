@@ -532,7 +532,7 @@
             <div class="card-head"><strong>Never deploy to a tenant</strong>
               <button class="btn" type="button" [disabled]="!canEdit()" (click)="addNeverDeploy()"><app-icon name="plus" />Object</button></div>
             <span class="sub">Objects that exist for one tenant only, such as test workflows. They never appear in plans for the tenants listed. A * in the name stands for any text: WORKFLOW::Test*.</span>
-            <div class="scroll" tabindex="0" role="region" aria-label="Values per tenant"><table class="table w600 edit">
+            <div class="scroll flush" tabindex="0" role="region" aria-label="Values per tenant"><table class="table w600 edit">
               <thead><tr><th scope="col">Object</th><th scope="col">Never deploy to</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
               <tbody>
                 @for (x of d.extras.never_deploy; track $index; let i = $index) {
@@ -705,7 +705,7 @@
         <section class="panel" id="s-evidence" [hidden]="current() !== 'evidence'" aria-labelledby="h-evidence">
           <div class="panel-head"><h2 tabindex="-1" id="h-evidence">Evidence</h2></div>
           <p class="panel-note">Each deployment's plan, approvals, deploy and verification are kept in the app. You can also copy them somewhere your auditors can reach. Passwords and keys are not typed here: they go under Connections, in the Evidence storage card.</p>
-          <p><button type="button" class="btn" (click)="jump('connections')">Go to Connections</button></p>
+          <p class="actions suggest"><button type="button" class="btn" (click)="jump('connections')">Go to Connections</button></p>
           <div class="rows">
             <div class="row">
               <label for="e-folder">Folder<span class="sub">A folder on the computer that runs the app: a network share, or a SharePoint or OneDrive folder synced to that computer. A web link can't be used. Without one, download the evidence from each deployment as a .zip.</span></label>

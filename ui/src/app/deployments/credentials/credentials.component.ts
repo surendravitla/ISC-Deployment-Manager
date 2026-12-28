@@ -30,7 +30,8 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   readonly on = signal(true);
   readonly error = signal<string | null>(null);
   readonly busy = signal('');
-  readonly stages = signal<string[]>([]);
+  /** Every connected tenant: those of the deployment path, the sandbox and the one people sign in with. */
+  readonly tenants = signal<{ name: string; tenant: string | null }[]>([]);
   readonly requests = signal<CredentialRequest[]>([]);
   readonly open = signal<CredentialRequest | null>(null);
 
@@ -47,7 +48,6 @@ export class CredentialsComponent implements OnInit, OnDestroy {
   readonly again = signal('');
   readonly firstOnly = signal(true);
 
-  readonly tenantOf = computed(() => this.frame.caps()?.stages?.find((s) => s.name === this.stage())?.tenant ?? this.stage());
   readonly list = new ListView(() => this.found()?.places ?? [], (p) => `${p.name} ${p.where} ${p.account} ${p.address}`, (p) => (p.how === 'parameter' ? 'Parameter' : p.how === 'step' ? 'Workflow' : 'Source'));
   readonly shown = this.list.rows;
   readonly picked = computed(() => (this.found()?.places ?? []).filter((p) => this.chosen().has(p.id)));
@@ -72,13 +72,13 @@ export class CredentialsComponent implements OnInit, OnDestroy {
     try {
       const [l] = await Promise.all([this.api.credentials(), this.frame.load()]);
       this.on.set(l.on);
-      this.stages.set(l.stages);
+      this.tenants.set(l.tenants ?? l.stages.map((name) => ({ name, tenant: null })));
       if (!this.stage()) this.stage.set(l.stages[l.stages.length - 1] ?? '');
       this.requests.set(l.requests);
       const r = id ? l.requests.find((x) => x.id === id) ?? null : null;
       if (id && !r) this.error.set(`There is no request ${id}.`);
       this.open.set(r);
-      if (r) this.frame.showTarget(r.stage, r.tenant); else this.frame.showSource();
+      if (r && r.stage !== 'sandbox') this.frame.showTarget(r.stage, r.tenant); else this.frame.showSource();
     } catch (e) { this.error.set(this.text(e)); } finally { this.loading.set(false); }
   }
 

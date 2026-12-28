@@ -121,6 +121,11 @@ test('a path that starts with another connection: that tenant is compared, shown
   assert.equal(j.status, 'succeeded', j.error);
   const scan = getScan(o());
   assert.equal(scan!.target, 'acme-prod');
+  // The path is changed afterwards: that list is of another tenant, so it is not shown any more.
+  policy({});
+  assert.equal(getScan(o()), null);
+  policy({ stages: [{ name: 'production', target_prefix: 'ISC_PRD' }] });
+  assert.ok(getScan(o()));
   assert.equal((await getDeployment(o(), await create({ keys: ['SOURCE::HR'], canaries: [] }), deployer)).target, 'acme-prod');
 });
 

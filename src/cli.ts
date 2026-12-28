@@ -553,6 +553,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const results = await notify({ ...policy, notifications: { ...policy.notifications, events: ['planned'] } }, {
           event: 'planned', runId: 'TEST', ticket: 'TEST', title: 'Test message from ISC Deployment Manager', target: 'test',
           actor: process.env.ISCDM_ACTOR || 'iscdm', summary: 'If you can read this, notifications work.',
+          heading: 'Test message', tone: 'plain', lead: 'If you can read this, notifications work.', todo: 'Nothing. This is only a test.',
         }, null);
         results.forEach((r) => log(`${r.ok ? 'SENT' : 'FAIL'}  ${r.channel}${r.error ? `  ${r.error}` : ''}`));
         return results.every((r) => r.ok) ? 0 : 1;

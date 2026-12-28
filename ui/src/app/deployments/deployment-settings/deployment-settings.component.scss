@@ -19,7 +19,7 @@
 .row > label:not(.check), .row-label { font-weight: 700; } .row .sub { margin-top: 2px; }
 .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; } .row > .check { margin: -8px 0; } .scroll + .rows { border-top: 1px solid var(--line); }
 .lock { color: var(--quiet); font-size: 13px; }
-.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .stack, .events { display: grid; gap: 10px; } .events { gap: 0; }
+.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .stack, .events { display: grid; gap: 10px; } .events { gap: 0; } .row:has(> .events) { align-items: start; } .row:has(> .events) > .row-label { padding-top: 12px; }
 .card { border-top: 1px solid var(--line); padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; } .card > :not(.btn) { min-width: 0; } .card h3 { margin: 0; font-size: 15px; }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; } .card-head .name { flex: 1 1 200px; width: auto; }
 .card-row { flex-direction: row; flex-wrap: wrap; align-items: end; } .card-row > strong { align-self: center; } .card-row > label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink2); } .card-row .grow { flex: 1 1 200px; }
@@ -28,7 +28,7 @@
 .conn-row { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 6px 20px; align-items: center; } .conn-row > label { font-weight: 700; font-size: 13px; color: var(--ink2); }
 .conn-control { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; } .conn-control input, .conn-control select { flex: 1 1 200px; width: auto; }
 .conn-actions { justify-content: flex-end; } .conn-note { flex: 1 1 200px; font-weight: 600; }
-.edit td, .edit th { padding: 10px 12px; } .edit td:first-child, .edit th:first-child { padding-left: 20px; } .edit input[type='text'] { min-width: 130px; }
+.edit td, .edit th { padding: 10px 12px; } .edit td:first-child, .edit th:first-child { padding-left: var(--list-edge, 20px); } .edit td:last-child, .edit th:last-child { padding-right: var(--list-edge, 20px); } .card { --list-edge: 0px; } .edit input[type='text'] { min-width: 130px; }
 .conn-row > label { overflow-wrap: anywhere; }
 .row-actions { white-space: nowrap; }
 .rates { display: grid; gap: 10px; } .rate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .rate > span:first-child { flex: 1 1 100%; font-size: 13px; font-weight: 600; } .rate input { width: 88px; }

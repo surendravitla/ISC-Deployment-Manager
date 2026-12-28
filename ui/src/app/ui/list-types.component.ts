@@ -15,9 +15,10 @@ import { ListView } from './list-view';
       </div>
     }`,
   styles: `
-    .types { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
-    button { font: 600 13px/18px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0 14px; min-height: 44px; cursor: pointer; }
-    button span { color: var(--quiet); font-weight: 500; margin-left: 4px; }
+    .types { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; padding: 14px var(--list-edge, 20px); border-bottom: 1px solid var(--line); }
+    @media (max-width: 640px) { .types { grid-template-columns: 1fr 1fr; } }
+    button { font: 600 13px/18px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; min-height: 44px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; min-width: 0; }
+    button span { color: var(--quiet); font-weight: 500; font-variant-numeric: tabular-nums; }
     button:hover { border-color: var(--blue); }
     button[aria-pressed='true'] { background: var(--blue-soft); border-color: var(--blue); color: var(--blue-dark); }
     button[aria-pressed='true'] span { color: inherit; }`,

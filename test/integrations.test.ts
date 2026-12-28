@@ -33,9 +33,13 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   await planCHG1({ roles: { approvers: { groups: ['Deployment Approvers'] } }, notifications: { email: { to: ['iam-team@acme.test'] } }, app_url: 'https://promo.acme.test' });
   assert.equal(sentEmails.length, 1);
   assert.deepEqual(sentEmails[0].to.map((t: any) => t.address).sort(), ['iam-team@acme.test', 'test-approver@acme.test']);
-  assert.match(sentEmails[0].subject, /waiting for approval: CHG1/);
+  assert.match(sentEmails[0].subject, /^Approval needed: CHG1 in /);
+  assert.match(sentEmails[0].text, /wants to deploy CHG1 to .*\n\nWhat to do: Open it, look at what changes, then approve or reject it/);
+  assert.match(sentEmails[0].text, /Changes: +\d+ new, \d+ changed/);
+  assert.match(sentEmails[0].html, /<strong>What to do:<\/strong>/);
   assert.match(sentEmails[0].text, /https:\/\/promo\.acme\.test\/#\/deployment\?id=CHG1/);
-  assert.match(svc.at('/slack')[0].body.text, /waiting for approval/);
+  assert.match(svc.at('/slack')[0].body.text, /Approval needed: CHG1/);
+  assert.match(JSON.stringify(svc.at('/slack')[0].body.blocks), /What to do/);
   const hook = svc.at('/hook')[0];
   assert.equal(hook.body.event, 'planned');
   const expected = createHmac('sha256', 's3cret').update(JSON.stringify(hook.body)).digest('hex');

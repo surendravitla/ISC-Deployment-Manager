@@ -1125,7 +1125,13 @@ const scanDir = (o: EngineOptions, git = false) => join(dataDirOf(o), git ? 'sca
 
 export function getScan(o: EngineOptions, git = false): ScanResult | null {
   const f = join(scanDir(o, git), 'result.json');
-  return existsSync(f) ? (JSON.parse(readText(f)) as ScanResult) : null;
+  const s = existsSync(f) ? (JSON.parse(readText(f)) as ScanResult) : null;
+  if (!s) return null;
+  // Made before the connections or the deployment path were changed: a list of other tenants says nothing about these.
+  const source = client(o, 'source')?.tenantName;
+  const target = stageClient(stages(o)[0])?.tenantName;
+  const other = (was: string, now?: string) => !!was && !!now && !sameTenant(was, now);
+  return other(s.target, target) || (!git && other(s.source, source)) ? null : s;
 }
 
 /** The object files of the repository in Settings, at one branch, tag or commit. */
@@ -1163,7 +1169,8 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     // A source's files and a branding's logos go with it; a finished connector is chosen by itself.
     sandbox.objects = sandbox.objects.filter((it) => !['CONNECTOR_FILE', 'BRANDING_LOGO'].includes(String(it.self?.type)));
     step(`Reading ${dst.tenantName}`);
-    const target = await exportConfig(dst, types, 'iscdm compare (target)');
+    // Details of a source that is only in the target go with that source: reading them all takes minutes on a big tenant.
+    const target = await exportConfig(dst, types, 'iscdm compare (target)', undefined, undefined, sandbox.objects.map(keyOf));
     step('Comparing');
     const mine = owners.length ? applyOwners(sandbox, owners).bundle : sandbox;
     const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
@@ -1925,7 +1932,8 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
   if (wrote && stage) markDeployed(dataDirOf(o), stage.name, [...plan.adds, ...Object.keys(plan.modifies)]);
   if (isNew && link.approveIn === 'app' && !link.problems.length && !wrote) {
     await notify(policy, { event: 'planned', runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
-      summary: `Planned in ${link.tool} and waiting for approval here: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`) }, client(o, 'target')).catch(() => []);
+      summary: `Planned in ${link.tool} and waiting for approval here: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
+      facts: [['Changes', `${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed`], ['Planned in', link.tool], ['Asked for by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
   const held = listDeployments(o).find((s) => s.id === id)?.held ?? null;
@@ -2212,6 +2220,8 @@ async function runDrift(o: EngineOptions, st: Stage, actor: string, step: (s: st
     await notify(policy, {
       event: 'drift_found', runId: '', ticket: '', title: '', target: r.tenant, actor: '',
       summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed since ${r.baselineAt.slice(0, 10)}, and not through a deployment: someone changed them there, or SailPoint did.`,
+      stage: st.name, detailsTitle: 'What changed', todo: 'Open it and look. Keep the change (accept it), or plan a deployment that puts it back.',
+      lead: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} changed since ${r.baselineAt.slice(0, 10)}, and not through a deployment.`, facts: [['Tenant', `${r.tenant} (${st.name})`], ['Who did it', 'Somebody in SailPoint, or SailPoint itself']],
       // An object SailPoint holds without a name is known by its id only.
       details: [...items.map((x) => x.replace(/::[0-9a-f]{32}(?= |$)/, (id) => `${id} (it has no name)`)).slice(0, 15), ...(items.length > 15 ? [`and ${items.length - 15} more`] : [])],
       home: true,
@@ -2333,7 +2343,7 @@ export async function runDueDigest(o: EngineOptions, at = new Date()): Promise<D
   if (!dg.lines.length && !d.send_when_empty) return dg;
   await notify(policy, {
     event: 'digest', runId: '', ticket: '', title: '', target: '', actor: '',
-    summary: dg.summary, details: dg.lines.slice(0, 30), home: true,
+    summary: dg.summary, details: dg.lines.slice(0, 30), detailsTitle: 'Details', todo: 'Look at what waits for you.', facts: [], home: true,
   }, client(o, 'target')).catch(() => []);
   return dg;
 }
@@ -2973,20 +2983,27 @@ function writeCredential(o: EngineOptions, r: CredentialRequest): void {
   mkdirSync(credentialDir(o), { recursive: true });
   writeSealed(dataDirOf(o), credentialFile(o, r.id), r);
 }
-const stageOf = (o: EngineOptions, name: string): Stage => {
-  const st = name ? stages(o).find((s) => s.name === name) : stages(o)[0];
-  if (!st) throw new EngineError('Choose the tenant.', 400);
-  return st;
-};
-function credentialClient(o: EngineOptions, stage: string): IscClient {
-  const c = stageClient(stageOf(o, stage));
-  if (!c) throw new EngineError('The connection to this tenant isn\'t set up.', 503);
-  return c;
+/** Every connected tenant, for a credential to replace there: the deployment path, then the sandbox and the tenant people sign in with. */
+function credentialTenants(o: EngineOptions): { name: string; tenant: string | null; client: IscClient | null }[] {
+  const out = stages(o).map((s) => { const c = stageClient(s); return { name: s.name, tenant: c?.tenantName ?? null, client: c }; });
+  for (const [name, which] of [['sandbox', 'source'], ['sign-in tenant', 'target']] as const) {
+    const c = client(o, which);
+    if (c && !out.some((x) => x.name === name || (x.tenant && sameTenant(x.tenant, c.tenantName)))) out.push({ name, tenant: c.tenantName, client: c });
+  }
+  return out;
+}
+/** By the name it is listed under; a request made earlier finds its own tenant, also after the path was changed. */
+function credentialTenant(o: EngineOptions, name: string, tenant?: string): { name: string; client: IscClient } {
+  const all = credentialTenants(o);
+  const t = tenant ? all.find((x) => x.tenant && sameTenant(x.tenant, tenant)) : name ? all.find((x) => x.name === name) : all[0];
+  if (!t) throw new EngineError(tenant ? `The app is no longer connected to ${tenant}.` : 'Choose the tenant.', 400);
+  if (!t.client) throw new EngineError('The connection to this tenant isn\'t set up.', 503);
+  return { name: t.name, client: t.client };
 }
 
 /** Where people sign in to this tenant, from the address of its API. */
-function credentialAddress(o: EngineOptions, stage: string): string {
-  try { return stageClient(stageOf(o, stage))?.tenant.baseUrl.replace('.api.', '.') ?? ''; } catch { return ''; }
+function credentialAddress(o: EngineOptions, tenant: string): string {
+  try { return credentialTenant(o, '', tenant).client.tenant.baseUrl.replace('.api.', '.'); } catch { return ''; }
 }
 
 async function credentialView(o: EngineOptions, r: CredentialRequest, viewer: Viewer | null): Promise<CredentialView> {
@@ -3008,15 +3025,15 @@ async function credentialView(o: EngineOptions, r: CredentialRequest, viewer: Vi
     : p.forbid_approver_as_deployer && yes.has(me) ? 'You approved this, so somebody else has to replace it.' : !mine.length ? 'Every place has to be changed in SailPoint.' : win ? win : d.allowed ? null : d.reason ?? 'You are not a deployer.';
   const { state, ...rest } = r;
   return { ...rest, status, approvalsNeeded: needed, canDecide: !cannotDecide, cannotDecide, canReplace: !cannotReplace, cannotReplace,
-    canUndo: !r.undone && !p.read_only && d.allowed && state.undo.length > 0, link: (credentialAddress(o, r.stage) || `https://${r.tenant}.identitynow.com`) };
+    canUndo: !r.undone && !p.read_only && d.allowed && state.undo.length > 0, link: (credentialAddress(o, r.tenant) || `https://${r.tenant}.identitynow.com`) };
 }
 
-export async function listCredentials(o: EngineOptions, viewer: Viewer | null): Promise<{ on: boolean; stages: string[]; requests: CredentialView[] }> {
+export async function listCredentials(o: EngineOptions, viewer: Viewer | null): Promise<{ on: boolean; stages: string[]; tenants: { name: string; tenant: string | null }[]; requests: CredentialView[] }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const on = featureOn(policyOf(o).extras, 'credential_replace');
   const ids = existsSync(credentialDir(o)) ? readdirSync(credentialDir(o)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
   const all = await Promise.all(ids.map((id) => credentialView(o, readCredential(o, id), viewer)));
-  return { on, stages: stages(o).map((s) => s.name), requests: all.sort((x, y) => y.created.localeCompare(x.created)) };
+  return { on, stages: stages(o).map((s) => s.name), tenants: credentialTenants(o).map(({ name, tenant }) => ({ name, tenant })), requests: all.sort((x, y) => y.created.localeCompare(x.created)) };
 }
 
 export async function getCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<CredentialView> {
@@ -3030,7 +3047,7 @@ export async function startFindCredential(o: EngineOptions, viewer: Viewer | nul
   needCredentials(o);
   const q = b.query.trim().slice(0, 200);
   if (q && q.length < 4) throw new EngineError('Type at least 4 characters of the address, the account or the name.', 400);
-  const c = credentialClient(o, b.stage);
+  const c = credentialTenant(o, b.stage).client;
   return startJob(dataDirOf(o), 'credential-find', `credential-${Date.now().toString(36)}`, who.name, async (step) => {
     const found: Found = await findPlaces(c, q, secretNames(dataDirOf(o)), step);
     return { ...found, tenant: c.tenantName, query: q } as unknown as Record<string, unknown>;
@@ -3045,8 +3062,8 @@ export async function requestCredential(o: EngineOptions, viewer: Viewer | null,
   if (!RUN_ID.test(ticket)) throw new EngineError('Give a ticket: letters, digits, dots, dashes and underscores.', 400);
   if (existsSync(credentialFile(o, ticket))) throw new EngineError(`There is a request ${ticket} already.`, 409);
   if (!b.title.trim()) throw new EngineError('Say which credential this is.', 400);
-  const st = stageOf(o, b.stage);
-  const c = credentialClient(o, st.name);
+  const st = credentialTenant(o, b.stage);
+  const c = st.client;
   const found = await findPlaces(c, b.query.trim().slice(0, 200), secretNames(dataDirOf(o)));
   const want = new Set(b.places);
   const places = found.places.filter((x) => want.has(x.id));
@@ -3060,7 +3077,16 @@ export async function requestCredential(o: EngineOptions, viewer: Viewer | null,
 }
 
 function tell(p: Policy, r: CredentialRequest, actor: string, event: 'planned' | 'approved' | 'rejected' | 'deployed' | 'failed', heading: string, summary: string): void {
-  void notify(p, { event, runId: '', ticket: r.ticket, title: r.title, target: r.tenant, actor, heading, summary, home: true }, null).catch(() => undefined);
+  const n = `${r.places.length} place${r.places.length === 1 ? '' : 's'}`;
+  const [lead, todo] = {
+    planned: [`${actor} wants to replace a credential in ${r.tenant}.`, 'Open it, look at the places it would change, then approve or reject it. The new value is typed after the approval.'],
+    approved: [`${actor} approved replacing a credential in ${r.tenant}.`, 'If you asked for it: open it and type the new value.'],
+    rejected: [`${actor} rejected replacing a credential in ${r.tenant}. Nothing was changed.`, 'Read the reason. Nothing else to do.'],
+    deployed: [`The credential was replaced in ${r.tenant}.`, 'Nothing. This is for your information.'],
+    failed: [`The credential was not replaced everywhere in ${r.tenant}.`, 'Open it to see which places are left and why.'],
+  }[event];
+  void notify(p, { event, runId: '', ticket: r.ticket, title: r.title, target: r.tenant, stage: r.stage, actor, heading, summary, lead, todo,
+    facts: [['Places', n], ['Asked for by', r.author], [event === 'rejected' ? 'Reason' : 'Result', event === 'planned' ? '' : summary]], home: true }, null).catch(() => undefined);
 }
 
 async function changeCredential(o: EngineOptions, id: string, change: (r: CredentialRequest) => void | Promise<void>): Promise<CredentialRequest> {
@@ -3099,7 +3125,7 @@ export async function startReplaceCredential(o: EngineOptions, viewer: Viewer | 
   const v = await credentialView(o, r0, viewer);
   if (!v.canReplace) throw new EngineError(v.cannotReplace ?? 'Not allowed.', 409);
   if (!b.value.trim()) throw new EngineError('Type the new one.', 400);
-  const c = credentialClient(o, r0.stage);
+  const c = credentialTenant(o, r0.stage, r0.tenant).client;
   if (c.tenantName !== r0.tenant) throw new EngineError(`This was approved for ${r0.tenant}, and the connection is to ${c.tenantName} now. Search and ask again.`, 409);
   const places = r0.places.filter((x) => !x.byHand && !r0.results[x.id]?.ok && (!b.only.length || b.only.includes(x.id)));
   if (!places.length) throw new EngineError('Nothing is left to replace.', 409);
@@ -3123,7 +3149,7 @@ export async function startReplaceCredential(o: EngineOptions, viewer: Viewer | 
 export async function startCheckCredential(o: EngineOptions, viewer: Viewer | null, id: string): Promise<JobRecord> {
   const who = await mustHaveRole(o, 'authors', viewer);
   needCredentials(o);
-  const c = credentialClient(o, readCredential(o, id).stage);
+  const c = credentialTenant(o, '', readCredential(o, id).tenant).client;
   return startJob(dataDirOf(o), 'credential', `credential-${id}`, who.name, async (step) => {
     step('Looking at the workflows that are changed by hand');
     const r = readCredential(o, id);
@@ -3140,7 +3166,7 @@ export async function startUndoCredential(o: EngineOptions, viewer: Viewer | nul
   needCredentials(o);
   const r0 = readCredential(o, id);
   if (!(await credentialView(o, r0, viewer)).canUndo) throw new EngineError('There is nothing to put back.', 409);
-  const c = credentialClient(o, r0.stage);
+  const c = credentialTenant(o, r0.stage, r0.tenant).client;
   const who = viewer!;
   return startJob(dataDirOf(o), 'credential', `credential-${id}`, who.name, async (step) => {
     const r = readCredential(o, id);

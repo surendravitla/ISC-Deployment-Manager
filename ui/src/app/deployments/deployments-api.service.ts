@@ -172,7 +172,7 @@ export class DeploymentsApiService {
   addPipelineKey(name: string, approve: boolean): Promise<{ key: string; keys: PipelineKey[] }> { return this.post('deployments/pipeline-keys', { name, approve }); }
   changePipelineKey(id: string, change: { approve?: boolean; remove?: boolean }): Promise<PipelineKey[]> { return this.post(`deployments/pipeline-keys/${encodeURIComponent(id)}`, change); }
   evidenceOf(ids: string[]): Promise<{ name: string; base64: string; deployments: number }> { return this.post('deployments/evidence-zip', { ids }); }
-  credentials(): Promise<{ on: boolean; stages: string[]; requests: CredentialRequest[] }> { return this.get('deployments/credentials'); }
+  credentials(): Promise<{ on: boolean; stages: string[]; tenants?: { name: string; tenant: string | null }[]; requests: CredentialRequest[] }> { return this.get('deployments/credentials'); }
   findCredential(stage: string, query: string): Promise<JobRecord> { return this.post('deployments/credentials/find', { stage, query }); }
   askCredential(b: { stage: string; query: string; ticket: string; title: string; places: string[] }): Promise<CredentialRequest> { return this.post('deployments/credentials', b); }
   decideCredential(id: string, decision: 'approve' | 'reject', comment: string): Promise<CredentialRequest> { return this.post(`deployments/credentials/${encodeURIComponent(id)}/decision`, { decision, comment }); }
