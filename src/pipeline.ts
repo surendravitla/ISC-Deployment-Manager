@@ -363,6 +363,11 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const it of bundle.objects) {
     if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and gets no members: people aren't copied between tenants. Add them there, or a request it approves reaches nobody.` });
     if (it.self?.type === 'SOD_POLICY' && (it.object as any)?.scheduled === true) pc.cautions.push({ id: `sod-schedule:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} runs on a schedule. SailPoint doesn't export the schedule: set it in ${target.tenantName} after the deploy.` });
+    if (it.self?.type === 'SOURCE') {
+      const cur = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase());
+      const named = (o: any) => (Array.isArray(o?.passwordPolicies) ? o.passwordPolicies : []).map((x: any) => String(x?.name ?? '')).sort();
+      if (cur && named(it.object).join('|') !== named(cur.object).join('|')) pc.cautions.push({ id: `password-policies:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has ${named(it.object).length ? `the password ${named(it.object).length === 1 ? 'policy' : 'policies'} ${named(it.object).join(', ')}` : 'no password policy'}, and another choice in ${target.tenantName}. SailPoint doesn't let a deployment change that on an existing source, so it stays: choose it there by hand.` });
+    }
     if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so they aren't copied: add them in ${target.tenantName} after the deploy.` });
   }
 
@@ -1352,7 +1357,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     noteNeverReached();
     run.audit('deploy-paused', actor, { reason, message: message.slice(0, 500), until: until ?? null, written: writtenBefore(j), resumeBy: resumeByOf(j).toISOString() });
     const why = reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
-      : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer";
+      : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer, or had an error of its own";
     throw new DeployPaused(`Deploy paused after ${writtenBefore(j).length} of ${objs.length + importable.length} objects because ${why}. `
       + `${until ? `It can resume from ${rl.moment(until)}. ` : ''}Resume it by ${rl.moment(resumeByOf(j))}, or roll back what was written.
 ${message}`, reason, until);

@@ -80,6 +80,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   says it now and names the two ways out.
 - **Fixed: a workflow that a deployment switched on stayed on after the rollback.** It is on or off as the tenant had it now.
 - A rollback puts sources back before the identity profiles that use them.
+- **Fixed: a change of an SoD policy with two lists and its owner together ended in an error inside SailPoint** and stopped the deploy part-way.
+- The password policies of an existing source: SailPoint takes them only when a source is created. The rest is deployed, and the plan says what to choose by hand.
+- Tags of an SoD policy are compared as SailPoint keeps them, in capitals.
 - **Fixed: changes that SailPoint never makes stopped a deploy part-way.** The type of a transform, the trigger of an event trigger subscription, and
   switching on an access profile that has no entitlements: the plan says it now, with the way out. The same for another connector on an existing source,
   which SailPoint takes without a word and only half applies.

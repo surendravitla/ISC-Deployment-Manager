@@ -377,7 +377,11 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
     case 'ROLE': await client.call(what, () => client.api(RolesApi).patchRoleV1({ id, jsonPatchOperation: ops as any })); break;
     case 'FORM_DEFINITION': await client.call(what, () => client.api(CustomFormsApi).patchFormDefinitionV1({ formDefinitionID: id, body: ops as any })); break;
     case 'WORKFLOW': await withOwnerOf(pick({ ...current, ...body }, FIELDS.WORKFLOW), (x) => client.call(what, () => client.api(WorkflowsApi).putWorkflowV1({ id, workflowBody: x as any }))); break;
-    case 'SOD_POLICY': await client.call(what, () => client.api(SODPoliciesApi).putSodPolicyV1({ id, sodPolicy: pick({ ...current, ...body }, FIELDS.SOD_POLICY) as any })); break;
+    // Two lists: only the changed fields. Sending the whole policy with another list and another owner ends in an error inside SailPoint,
+    // with part of it written. One with a query takes nothing but the whole policy.
+    case 'SOD_POLICY': if (String(current?.type ?? body.type ?? '').toUpperCase() !== 'GENERAL') {
+      await client.call(what, () => client.api(SODPoliciesApi).patchSodPolicyV1({ id, jsonPatchOperation: ops as any }));
+    } else await client.call(what, () => client.api(SODPoliciesApi).putSodPolicyV1({ id, sodPolicy: pick({ ...current, ...body }, FIELDS.SOD_POLICY) as any })); break;
     case 'LIFECYCLE_STATE': await client.call(what, () => client.api(LifecycleStatesApi).updateLifecycleStatesV1({ identityProfileId: body.__profileId, lifecycleStateId: id, jsonPatchOperation: ops as any } as any)); break;
     default: throw new IscError(`No update API for ${type}`);
   }

@@ -285,6 +285,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     }
     // Whether a policy has a schedule is known by SailPoint; the schedule isn't exported.
     if (item.self?.type === 'SOD_POLICY') delete o.scheduled;
+    // It keeps their tags in capitals, letters and digits only.
+    if (item.self?.type === 'SOD_POLICY' && Array.isArray(o.tags)) o.tags = (o.tags as unknown[]).map((t) => String(t).toUpperCase().replace(/[^\p{L}\p{N}]/gu, ''));
     // SailPoint writes the query of a policy with two lists of access itself, from the lists.
     if (item.self?.type === 'SOD_POLICY' && String(o.type ?? '').toUpperCase() !== 'GENERAL') delete o.policyQuery;
     // Where a form is used is for SailPoint to say.

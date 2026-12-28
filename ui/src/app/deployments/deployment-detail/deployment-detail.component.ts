@@ -549,7 +549,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       : reason === 'sign-in' ? 'SailPoint stopped accepting the sign-in'
         : reason === 'busy' ? 'SailPoint was running another job of the same kind'
         : reason === 'stopped' ? 'the app stopped mid-deploy (closed, or the computer was switched off)'
-        : "SailPoint didn't answer";
+        : "SailPoint didn't answer, or had an error of its own";
   }
 
   /** "Roll back now" beside "Resume": opens the rollback form further down and moves to it. */

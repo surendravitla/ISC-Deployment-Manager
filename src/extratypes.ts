@@ -100,9 +100,14 @@ const OWN_FIELDS = new Set(['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CON
 
 /** A deployment's settings and branding as they would be written: the fields that belong to a tenant are the target's. */
 export function asWritten(items: SpItem[], target: SpItem[], extra: Record<string, string[]>, dataDir?: string | null): SpItem[] {
-  if (!items.some((it) => OWN_FIELDS.has(String(it.self?.type)))) return items;
+  if (!items.some((it) => OWN_FIELDS.has(String(it.self?.type)) || it.self?.type === 'SOURCE')) return items;
   const there = new Map(target.map((o) => [`${o.self?.type}::${o.self?.name}`.toLowerCase(), o]));
   return items.map((it) => {
+    if (it.self?.type === 'SOURCE') {
+      // SailPoint takes the password policies of a source only when it is created.
+      const cur = there.get(`source::${it.self.name}`.toLowerCase());
+      return cur && it.object && 'passwordPolicies' in it.object ? { ...it, object: { ...it.object, passwordPolicies: (cur.object as any)?.passwordPolicies ?? null } } : it;
+    }
     if (!OWN_FIELDS.has(String(it.self?.type))) return it;
     const key = `${it.self?.type}::${it.self?.name}`;
     const cur = there.get(key.toLowerCase());

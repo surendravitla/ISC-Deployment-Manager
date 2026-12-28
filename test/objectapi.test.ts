@@ -144,6 +144,14 @@ test('auto route: governance groups, forms, workflows, SoD policies and lifecycl
     assert.equal(await run('apply', '--run', 'runs/O4S', '--actor', 'test-deployer'), 0);
     sbx.objects['SOD_POLICY::ZZ SoD'].object!.policyQuery = 'name:somebody';
     await planAndApprove('O4Q', ['SOD_POLICY::ZZ SoD'], ['--skip-analysis']);
+    // One with two lists takes only its changed fields; its tags are kept in capitals.
+    const two = (right: string, tags: string[]) => ({ description: right, ownerRef: owner, type: 'CONFLICTING_ACCESS_BASED', state: 'ENFORCED', tags, conflictingAccessCriteria: { leftCriteria: { name: 'A', criteriaList: [] }, rightCriteria: { name: right, criteriaList: [] } } });
+    sbx.add(item('SOD_POLICY', 'ZZ Two', two('new', ['acme-x'])));
+    prd.add(item('SOD_POLICY', 'ZZ Two', { ...two('old', ['ACMEX']), ownerRef: { type: 'IDENTITY', id: 'own1', name: 'Acme Owner' } }));
+    assert.equal(await planAndApprove('O4T', ['SOD_POLICY::ZZ Two'], ['--skip-analysis']), 0);
+    assert.deepEqual(JSON.parse(readFileSync('runs/O4T/plan.json', 'utf8')).modifies['SOD_POLICY::ZZ Two'].map((c: any) => c.path), ['conflictingAccessCriteria.rightCriteria.name', 'description']);
+    assert.equal(await run('apply', '--run', 'runs/O4T', '--actor', 'test-deployer'), 0);
+    assert.equal(prd.objects['SOD_POLICY::ZZ Two'].object!.conflictingAccessCriteria.rightCriteria.name, 'new');
     // Who made or last changed a policy is history: no difference.
     sbx.objects['SOD_POLICY::ZZ SoD'].object!.policyQuery = 'name:nobody';
     Object.assign(sbx.objects['SOD_POLICY::ZZ SoD'].object!, { creatorId: 'a1', modifierId: 'b1' });

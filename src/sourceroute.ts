@@ -72,7 +72,7 @@ export const PROFILE_FIELDS = ['cloudAuthoritativeSourcePrecedence', 'cloudIdent
 
 /** Only SailPoint's export has these; a source's own API refuses them. */
 const EXPORT_ONLY = ['provisioningPolicies', 'correlationConfigDetails', 'crossTenantConnectorAttributes', 'provisionAsCsv', 'connectorScriptName'];
-const SKIP_TOP = new Set([...EXPORT_ONLY, 'schemas', 'accountCorrelationConfig', 'connectorId', 'connectorImplementationId', 'connectorAttributes.spConnectorInstanceName', 'authoritative', 'features', 'type',
+const SKIP_TOP = new Set([...EXPORT_ONLY, 'schemas', 'accountCorrelationConfig', 'connectorId', 'connectorImplementationId', 'connectorAttributes.spConnectorInstanceName', 'authoritative', 'features', 'type', 'passwordPolicies',
   ...PROFILE_FIELDS.map((f) => `connectorAttributes.${f}`)]);
 
 export function secretNames(dataDir?: string | null): Set<string> {
