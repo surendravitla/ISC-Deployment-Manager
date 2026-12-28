@@ -70,6 +70,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   governance group gets no members and when the schedule of an SoD policy has to be set by hand.
 - **An object SailPoint leaves out of an export isn't taken for deleted.** Its export can lack a lifecycle state that is there. The app asks
   for it by its id before it says that somebody deleted it, before a deploy stops because of it, and before a state is planned as new.
+- **Fixed: a next stage the rules don't have** was planned for the first tenant instead. The pipeline stops now and says which stages there are:
+  a stage is added to `policy.json` first, and deployed to from the change after it.
 - **"Nothing to deploy" is a status of its own** and no longer "Needs fixing". A rollback of a deploy that stopped lists only what it wrote.
 - **Fixed: differences SailPoint makes itself.** The provisioning policy and the lifecycle states it adds to new sources and identity profiles
   no longer fail the checks or stop a deployment, and connector files of a tenant without an upload history are known.

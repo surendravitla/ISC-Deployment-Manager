@@ -151,3 +151,13 @@ test('test, then production: planned for the second tenant once verified in the 
     assert.deepEqual([value(env.prd), value(second)], ['for test', undefined]);
   } finally { await second.stop(); }
 });
+
+test('a next stage the rules do not have stops there: it is never planned for the first tenant instead', { skip }, async () => {
+  assert.equal((await step('plan', range())).code, 0);
+  assert.equal((await step('approve', { APPROVER: 'blake' })).code, 0);
+  assert.equal((await step('deploy', { DEPLOYER: 'casey' })).code, 0);
+  const next = await step('plan', { TICKET: 'CHG1-production', PREVIOUS: 'CHG1', STAGE: 'production' });
+  assert.equal(next.code, 1, next.out);
+  assert.match(next.out, /no stage named "production"; they have target\./);
+  assert.ok(!existsSync('runs/CHG1-production/plan.json'));
+});

@@ -165,8 +165,18 @@ function optionalClient(prefix: string): IscClient | null {
 function targetOf(a: Args, policy: ReturnType<typeof loadPolicy>, run?: Run): IscClient {
   if (str(a, 'target')) return IscClient.fromEnv(str(a, 'target'));
   const stage = str(a, 'stage') || (run?.has('plan.json') ? run.load<Plan>('plan.json').stage : '') || '';
-  const st = policy.stages.find((x) => x.name === stage);
-  return IscClient.fromEnv(st?.target_prefix ?? 'ISC_DST');
+  const known = stagesOf(policy);
+  const st = known.find((x) => x.name === stage);
+  const client = IscClient.fromEnv(st?.target_prefix ?? 'ISC_DST');
+  if (stage && !st) {
+    // Never another tenant in its place: a stage the rules don't have would be written to the first one.
+    const planned = run?.has('plan.json') ? run.load<Plan>('plan.json').target : '';
+    if (!planned || planned.toLowerCase() !== client.tenantName.toLowerCase()) {
+      throw new IscError(`The rules have no stage named "${stage}"; they have ${known.map((x) => x.name).join(', ')}. Nothing was written. `
+        + 'In a pipeline the rules are those from before the change that is deployed: add the stage to policy.json first, merge it, and then deploy.');
+    }
+  }
+  return client;
 }
 
 /** The table of values beside the objects in Git: config/values.csv. */
