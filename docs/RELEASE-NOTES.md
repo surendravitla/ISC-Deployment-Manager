@@ -85,6 +85,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   computer. Before, the deployment still read "Deployed and verified", and its own deletions were taken for somebody else's changes.
 - **A team's shared folder that can't be reached.** The app says which folder is away and goes on when it is back. Before, it showed an empty
   list and began a new folder in its place. A refused rollback of a pipeline stands in the activity too.
+- **Power cuts and lost lines.** Tried with hundreds of random cases: a deployment or rollback cut off anywhere ends as planned when it is
+  started again. New is that an object SailPoint made before the cut is finished (a workflow switched on, a source with its schemas), that
+  a second cut is no problem either, and that starting a finished deployment again writes nothing.
 - **What is left of the sandbox is found.** The plan names every object that still has the address of the sandbox tenant in it, in a
   transform, a rule or a form as well, and a rule with a password in its code.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
@@ -336,6 +339,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   the plan blocked what they were for. Matches are now made when planning and shown for approval.
 - **Fixed: "Plan again without it"** made a second deployment, held behind the first. It corrects the same one.
 - **Fixed: held-back workflows and sources** are deployed by the same rules as in the deploy: own secrets kept, switched off first.
+- **Held-back objects deployed later** are checked like the rest of the deployment, and a rollback no longer takes them for a change of somebody else.
+- **A secret that is still to be entered** in a workflow is listed as such and no longer fails the check after the deploy.
 - **Fixed: a connector rule written or edited in Git** was refused by SailPoint's import for having no signature. Rules from
   Git are written through SailPoint's own call for them.
 - **Fixed: a source that always looked changed** after its first deploy, because SailPoint adds settings of its own to a new

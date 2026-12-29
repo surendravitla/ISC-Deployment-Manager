@@ -81,6 +81,20 @@ test('a new secret in a workflow that is on: high risk, stays off, and can be le
   assert.equal(await apply('CHG21'), 0);
   assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.definition.steps.Call.attributes.body, 'old body', 'left out');
   assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.enabled, true);
+
+  // Deployed later, it is no change of somebody else for a rollback; what a person does to it afterwards is.
+  const { deployHeldBack, changedSinceDeploy, configCheck } = await import('../src/pipeline');
+  const { loadPolicy } = await import('../src/policy');
+  const { Run } = await import('../src/run');
+  const { IscClient } = await import('../src/client');
+  const r = new Run('runs/CHG21'), target = IscClient.fromEnv('ISC_DST'), policy = loadPolicy('policy.json');
+  await configCheck(r, target, policy);
+  setDeployInputs('CHG21', {});
+  assert.deepEqual((await deployHeldBack(r, target, null, 'test-deployer', undefined, policy)).deployed, ['WORKFLOW::Acme Notify']);
+  assert.deepEqual((await configCheck(r, target, policy)).mismatched, {});
+  assert.deepEqual(await changedSinceDeploy(r, target), []);
+  prd.objects['WORKFLOW::Acme Notify'].object!.description = 'by somebody';
+  assert.deepEqual((await changedSinceDeploy(r, target)).map((x) => x.key), ['WORKFLOW::Acme Notify']);
 });
 
 test('a new secret in a workflow that is on, deployed: the workflow stays off', async () => {
@@ -94,6 +108,11 @@ test('a new secret in a workflow that is on, deployed: the workflow stays off', 
   assert.equal(o.definition.steps.Call.attributes.body, 'new body');
   assert.equal(o.enabled, false);
   assert.ok(!JSON.stringify(o).includes('sbx-1111'));
+  const { configCheck } = await import('../src/pipeline');
+  const { Run } = await import('../src/run');
+  const { IscClient } = await import('../src/client');
+  const { loadPolicy } = await import('../src/policy');
+  assert.deepEqual((await configCheck(new Run('runs/CHG22'), IscClient.fromEnv('ISC_DST'), loadPolicy('policy.json'))).mismatched, {}, 'the secret to enter by hand is no difference');
 });
 
 test('with the feature off, a workflow with a secret is blocked', async () => {

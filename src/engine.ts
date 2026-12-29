@@ -1758,6 +1758,8 @@ export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: 
   return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
     step(`Deploying the held-back objects to ${dst.tenantName}`);
     const r = await deployHeldBackRun(run, dst, sourceOf(o, run), who.name, step, policyOf(o));
+    // What came later is checked like the rest, where the rest was checked.
+    if (r.deployed.length && run.has('verify.json')) { step('Verifying'); await verifyRun(run, dst, policyOf(o), who.name, undefined, true); }
     run.save('report.html', render(run));
     return { deployed: r.deployed.length, stillHeld: r.stillHeld.length };
   }, undefined, dst.tenantName);

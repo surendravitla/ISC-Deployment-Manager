@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-247 cases. On a real tenant: 200 yes, 8 planned only, 28 not yet, 11 not needed there. A note says when only part of a case was tried.
+249 cases. On a real tenant: 201 yes, 8 planned only, 28 not yet, 12 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -373,4 +373,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 245 | A laptop is closed in the middle of a deployment | The others are told in time; any deployer goes on, and nothing is written twice | team | Not yet |
 | 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Not yet |
 | 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Not yet |
-
+| 248 | Lost lines, refused calls and expired sign-ins at random moments of a deployment and a rollback | Started again, both end as planned; nothing twice | faults | Not needed |
+| 249 | The program is killed at random moments, also twice | As 248 | killed, crash | Yes. The server, at object 41 of 85 |
