@@ -59,8 +59,8 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   return p;
 }
 
-export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false) {
-  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack);
+export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false) {
+  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule);
   const plan = run.load<Plan>('plan.json');
   run.save('report.html', render(run));
   await announce(run, policy, client, decision === 'approve' ? 'approved' : 'rejected', who,

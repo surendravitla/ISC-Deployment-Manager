@@ -296,7 +296,7 @@
             }
             <p class="quiet small">{{ strictnessNow() ? 'This fills in the rules further down, which you can still change one by one.' : 'The rules further down are a mix of your own. Choosing one of these fills them in.' }}</p>
           </fieldset>
-          <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in (approvers: anyone but the author); for admins, empty means SailPoint tenant admins only. Members are managed in SailPoint.</p>
+          <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in (approvers: anyone but the author); for admins, empty means SailPoint tenant admins only. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
             <table class="table w600 edit">
               <thead><tr><th scope="col">Role</th><th scope="col">Governance groups</th><th scope="col">People</th></tr></thead>

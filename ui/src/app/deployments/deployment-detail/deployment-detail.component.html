@@ -706,10 +706,11 @@
           <section [class]="d.approval.canDecide ? 'box' : 'box plain'" aria-labelledby="approval">
             <div class="eyebrow">Approval</div><h2 id="approval">{{ approvalTitle() }}</h2>
             <ng-container *ngTemplateOutlet="approvalFacts" />
+            @if (d.approval.tooFew) { <p class="bad-text" role="status">{{ d.approval.tooFew }}</p> }
             @if (d.approval.canDecide) {
               @if (madeAgain()) { <p class="bad-text" role="status"><strong>This plan was made again while you had it open.</strong> Read it again before you decide.</p> }
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
-              @if (d.plan.cautions?.length) { <p class="quiet small">Approving acknowledges the {{ d.plan.cautions!.length === 1 ? 'caution' : d.plan.cautions!.length + ' cautions' }} under Pre-deploy checks.</p> }
+              @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the {{ d.plan.cautions!.length === 1 ? 'caution' : d.plan.cautions!.length + ' cautions' }} under Pre-deploy checks.</p> }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
                   <ul class="names">@for (x of allDeletes() ? d.plan.coverage!.deletes : d.plan.coverage!.deletes.slice(0, 25); track x.key) { <li>{{ typeLabel(x.key) }}: <strong>{{ splitKey(x.key).name }}</strong>@if (x.effect) { <span class="sub">{{ x.effect }}</span> }</li> }</ul>
@@ -717,7 +718,9 @@
                   <p class="quiet small">A copy of each is kept first, so a rollback can {{ retiring() ? 'create it again, without what is named above' : 'bring it back' }}.</p></div>
               }
               @if (decisionError()) { <p class="error" role="alert">{{ decisionError() }}</p> }
+              @if (d.approval.approvalNotNeeded) { <p class="quiet"><app-icon name="check" /> {{ d.approval.approvalNotNeeded }}</p> } @else {
               <button class="btn" [class.btn-primary]="primary() === 'approve'" type="button" (click)="decide('approve')" [disabled]="saving() || running()"><app-icon name="check" />{{ approveLabel() }}</button>
+              }
               <button class="btn" type="button" (click)="decide('changes')" [disabled]="saving() || running()"><app-icon name="undo" />Send back for changes</button>
               <button class="btn btn-bad" type="button" (click)="decide('reject')" [disabled]="saving() || running()">Reject</button>
             } @else {

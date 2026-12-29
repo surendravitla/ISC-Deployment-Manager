@@ -206,3 +206,14 @@ test('a credential is replaced in any connected tenant, the sandbox too, and a r
   assert.equal(done.body.status, 'succeeded', JSON.stringify(done.body));
   assert.ok((await call(author, 'GET', '/CHG8')).body.results[g.places[0].id].ok);
 });
+
+test('two approvers press at once: one is recorded, the other is told who', async () => {
+  const f = await find('desk-client'); await ask('desk-client', f.places);
+  const two = [approver, { name: 'zoe', identityId: 'id-zoe' }];
+  writeFileSync(o().policyPath, JSON.stringify({ ...JSON.parse(readFileSync(o().policyPath, 'utf8')), roles: { approvers: { users: two.map((x) => x.name) } } }));
+  const said = await Promise.all(two.map((x) => call(x, 'POST', '/CHG1/decision', { decision: 'approve' })));
+  assert.deepEqual(said.map((x) => x.status).sort(), [200, 409]);
+  const r = (await call(author, 'GET', '/CHG1')).body;
+  assert.equal(r.approvals.length, 1);
+  assert.equal(said.find((x) => x.status === 409)!.body.error, `Already approved by ${r.approvals[0].by}. No further approval is needed.`);
+});

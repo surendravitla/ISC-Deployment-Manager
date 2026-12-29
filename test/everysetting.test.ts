@@ -63,6 +63,7 @@ test('every settings field is saved, and read back as it was typed', async () =>
   assert.deepEqual(missing, []);
   const same = shape(v.settings).filter((k) => { const at = (x: any) => k.split('.').filter(Boolean).reduce((y, z) => y?.[z], x); return JSON.stringify(at(v.settings)) === JSON.stringify(at(next)); });
   assert.deepEqual(same.filter((k) => !/ca_file|admins.users/.test(k)), [], 'each differs from how it starts');
+  for (const g of ['Acme Admins', 'G1', 'G2', 'G3', 'G4', 'Security', ...next.people.viewers.groups]) env.prd.groups[g] = { id: `g-${g}`, members: [] };
   const r = await saveSettings(o(), who('admin'), next, v.version);
   assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'schedules', 'stages', 'ticket'].filter((k) => k !== 'digest'));
   const got = await getSettings(o(), who('admin'));

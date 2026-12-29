@@ -360,6 +360,8 @@ export interface ApprovalState {
   approverRule: string;
   canDecide: boolean;
   cannotDecideReason: string | null;
+  approvalNotNeeded?: string | null;
+  tooFew?: string | null;
   requirements?: ApprovalRequirement[];
 }
 
@@ -657,6 +659,7 @@ export interface SettingsView {
   setup?: SetupState;
   /** Where the server keeps its records (admins only). */
   storage?: { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file'; usedBytes?: number; largest?: { id: string; bytes: number }[] };
+  groupsFrom?: string | null;
   you?: { name: string; isTenantAdmin: boolean; source: 'sign-in' | 'SailPoint' | 'unknown' };
 }
 

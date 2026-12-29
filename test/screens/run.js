@@ -749,7 +749,8 @@ async function main() {
     let gone = 0;
     await admin.route('**/chunk-*.js', (r) => (gone++ ? r.continue() : r.fulfill({ status: 404, body: '' })));
     await admin.click('.links a:has-text("Export to Git")');
-    check('after an upgrade, a link on a page left open still opens its page', gone > 0 && await admin.waitForSelector('h1:has-text("Export to Git")', { timeout: 15_000 }).then(() => true, () => false), `${gone}`);
+    const opened = await admin.waitForSelector('h1:has-text("Export to Git")', { timeout: 15_000 }).then(() => true, () => false);
+    check('after an upgrade, a link on a page left open still opens its page', opened && gone > 0, `${opened} ${gone}`);
     await admin.unroute('**/chunk-*.js');
     consoleErrors.length = before;
 

@@ -143,7 +143,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       const bs = d.approval.blockerSummary;
       return !a.canChange ? '' : bs && bs.blocked.length > 1 && bs.ready.length ? 'ready' : 'replan';
     }
-    return a.canDeploy ? 'deploy' : d.approval.canDecide ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
+    return a.canDeploy ? 'deploy' : d.approval.canDecide && !d.approval.approvalNotNeeded ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
   });
 
   readonly blockedCount = computed(() => {
@@ -990,7 +990,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       this.comment.set('');
       void this.frame.countApprovals();
     } catch (e) {
-      this.decisionError.set(e instanceof Error ? e.message : 'That did not work. Try again.');
+      const said = e instanceof Error ? e.message : 'That did not work. Try again.';
+      // Somebody else may have decided a moment earlier: show how it stands now.
+      await this.load().catch(() => undefined);
+      this.decisionError.set(said);
     } finally {
       this.saving.set(false);
     }

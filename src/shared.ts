@@ -95,13 +95,32 @@ export function acquire(dataDir: string, name: string, what = 'This', staleMs = 
   throw new LockBusy(cur ?? { owner: '?', host: 'another computer', at: new Date().toISOString() }, what);
 }
 
-/** Runs `fn` while holding a lock. */
-export async function withLock<T>(dataDir: string, name: string, what: string, fn: () => Promise<T> | T): Promise<T> {
-  const l = acquire(dataDir, name, what);
+const turns = new Map<string, Promise<void>>();
+
+/**
+ * Runs `fn` while holding a lock, one after the other: two people who press a button of the same server at once wait for each
+ * other, and one on another computer is waited for a moment before it is said who is busy.
+ */
+export async function withLock<T>(dataDir: string, name: string, what: string, fn: () => Promise<T> | T, waitMs = 8_000): Promise<T> {
+  const key = lockPath(dataDir, name), before = turns.get(key) ?? Promise.resolve();
+  let done!: () => void;
+  const turn = before.then(() => new Promise<void>((r) => { done = r; }));
+  turns.set(key, turn);
+  await before;
+  await Promise.resolve();
   try {
-    return await fn();
+    const until = Date.now() + waitMs;
+    let l: ReturnType<typeof acquire>;
+    for (;;) {
+      try { l = acquire(dataDir, name, what); break; } catch (e) {
+        if (!(e instanceof LockBusy) || Date.now() >= until) throw e;
+        await new Promise((r) => { setTimeout(r, 100); });
+      }
+    }
+    try { return await fn(); } finally { l.release(); }
   } finally {
-    l.release();
+    done();
+    if (turns.get(key) === turn) turns.delete(key);
   }
 }
 

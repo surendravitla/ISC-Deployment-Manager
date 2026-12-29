@@ -762,7 +762,7 @@ export function planMarkdown(p: Plan): string {
   return `${L.join('\n')}\n`;
 }
 
-export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false): Approval {
+export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, byRule = false): Approval {
   const p = run.load<Plan>('plan.json');
   if (decision === 'approve' && p.blockers?.length) {
     throw new IscError(`This plan needs fixing before anyone can approve it:\n  - ${p.blockers.join('\n  - ')}`);
@@ -770,7 +770,7 @@ export function approve(run: Run, approver: string, decision: 'approve' | 'rejec
   if (decision === 'approve' && run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
   const approvals = run.load<Approval[]>('approvals.json', []);
   const acknowledged = decision === 'approve' ? (p.cautions ?? []).map((c) => c.id) : [];
-  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
+  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(byRule ? { byRule } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
   approvals.push(rec);
   run.save('approvals.json', approvals);
   run.audit(rec.sendBack ? 'sent-back' : decision, approver, { comment });

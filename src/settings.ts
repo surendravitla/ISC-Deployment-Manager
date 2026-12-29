@@ -99,6 +99,8 @@ export interface SettingsView {
   /** The settings lock kept in the target tenant. */
   lock?: { on: boolean; matches: boolean; by: string; at: string; tenant: string | null };
   /** The signed-in person, and whether SailPoint says they're a tenant admin (and where that came from). */
+  /** The tenant governance groups for roles are read from: the one people sign in with. */
+  groupsFrom?: string | null;
   you?: { name: string; isTenantAdmin: boolean; source: 'sign-in' | 'SailPoint' | 'unknown' };
   lastChange?: { at: string; by: string; sections: string[] };
 }

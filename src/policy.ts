@@ -428,6 +428,8 @@ export interface Approval {
   bundleHash: string;
   /** Approval-rule groups the approver belonged to when approving. */
   inGroups?: string[];
+  /** Given by somebody only an approval rule names, who is no approver in Settings: counts for that rule only. */
+  byRule?: boolean;
   /** The plan's cautions this approval acknowledged (approving acknowledges every caution shown). */
   acknowledged?: string[];
   /** Given in the app for a pipeline: the other names the pipeline may know this approver by. */
@@ -482,12 +484,19 @@ export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approv
 /**
  * The approvals a plan needs: those written into it, and never fewer independent ones than Settings asks for now.
  * Raised after the plan was made, the higher number counts; lowered, the plan keeps what it was approved under.
+ * Somebody made an approver after the plan was made counts too. Who may still approve is checked when they do.
  */
 export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements'> & { adds?: string[] }): ApprovalRequirement[] {
   // A planned delete is approved by somebody, also when Settings ask for no approval.
   const least = Math.max(policy.min_approvals, plan.adds?.some((k) => k.startsWith('DELETE::')) ? 1 : 0);
   if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: least, groups: [], users: [] }];
-  return plan.approvalRequirements.map((r, i) => (i ? r : { ...r, count: Math.max(r.count, least) }));
+  const now = policy.roles.approvers, both = (a: string[], b: string[]) => [...a, ...b.filter((x) => !a.some((y) => y.toLowerCase() === x.toLowerCase()))];
+  return plan.approvalRequirements.map((r, i) => {
+    if (i) return r;
+    // Nobody named, then or now: anyone counts.
+    const anyone = [r, now].some((x) => !x.groups.length && !x.users.length);
+    return { ...r, count: Math.max(r.count, least), groups: anyone ? [] : both(r.groups, now.groups), users: anyone ? [] : both(r.users, now.users) };
+  });
 }
 
 /** What the approvals so far leave open, one line for each requirement. */

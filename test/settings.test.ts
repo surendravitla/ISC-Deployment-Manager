@@ -56,6 +56,7 @@ test('with no admin list, only SailPoint tenant admins can change settings', asy
 });
 
 test('saving keeps other settings, keeps the previous file, records who changed what, and takes effect', async () => {
+  env.prd.groups.Security = { id: 'g-security', members: [] };
   const v = await getSettings(o(), admin);
   const s = structuredClone(v.settings);
   s.checks.source_check_depth = 'deep';
@@ -216,9 +217,9 @@ test('SailPoint tenant admins are always admins of the app; others need to be in
   // A tenant admin adds a governance group of admins; its members can then change settings too.
   v = await getSettings(o(), orgAdmin);
   const s = structuredClone(v.settings);
+  env.prd.groups['Deployment Admins'] = { id: 'g-admins', members: [{ id: 'id-hal', name: 'Hal Helpdesk' }] };
   s.people.admins = { groups: ['Deployment Admins'], users: [] };
   await saveSettings(o(), orgAdmin, s, v.version);
-  env.prd.groups['Deployment Admins'] = { id: 'g-admins', members: [{ id: 'id-hal', name: 'Hal Helpdesk' }] };
   clearGroupCache();
   assert.equal((await getSettings(o(), helpdesk)).canEdit, true);
   const other = { name: 'Olga Other', identityId: 'id-olga', authorities: [] as string[] };
@@ -418,7 +419,9 @@ test('read-only mode: plans are made, the two checks that need write rights are 
   assert.equal(d.actions.canDeploy, false);
   assert.match(d.actions.cannotDeployReason, /Read-only mode is on/);
   assert.equal(d.activityProblem, null);
-  assert.equal((await handleRequest(o(), person, 'POST', '/deployments/ACME-RO1/decision', { decision: 'approve', comment: '' })).status, 200);
+  const unneeded = await handleRequest(o(), person, 'POST', '/deployments/ACME-RO1/decision', { decision: 'approve', comment: '' });
+  assert.equal(unneeded.status, 409);
+  assert.match((unneeded.body as any).error, /No approval is needed/);
   const dep = await handleRequest(o(), person, 'POST', '/deployments/ACME-RO1/deploy', {});
   assert.equal(dep.status, 409);
   assert.match((dep.body as any).error, /Read-only mode is on/);

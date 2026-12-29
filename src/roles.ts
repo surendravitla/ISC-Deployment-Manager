@@ -6,6 +6,7 @@
 import { AuthUsersApi, GovernanceGroupsApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
 import { listAll } from './visibility';
+import { personFinder } from './pipelinerecords';
 import { Policy, RoleName } from './policy';
 
 export interface Viewer {
@@ -49,6 +50,38 @@ const same = (a?: string | null, b?: string | null): boolean => !!a && !!b && a.
 
 export function matchesMember(viewer: Viewer, m: Member): boolean {
   return same(m.id, viewer.identityId) || same(m.name, viewer.name) || same(m.email, viewer.email) || same(m.email, viewer.name);
+}
+
+/**
+ * Whether this person is in a group of `client`'s tenant. People sign in with one tenant and the group is read from the target,
+ * where the same person has another id, and members are listed by display name: then the person is looked up there by user name.
+ */
+async function inGroup(client: IscClient, groupName: string, viewer: Viewer): Promise<boolean> {
+  const members = await groupMembers(client, groupName);
+  if (members.some((m) => matchesMember(viewer, m))) return true;
+  if (!members.length) return false;
+  const there = await personFinder(client, [])([viewer.name]).catch(() => null);
+  return !!there?.id && members.some((m) => same(m.id, there.id));
+}
+
+/** How many different people these groups and names are, without those in `except`. Null: anyone, or it can't be read. */
+export async function peopleIn(rule: { groups: string[]; users: string[] }, except: Iterable<string>, client: IscClient | null): Promise<number | null> {
+  if (!rule.groups.length && !rule.users.length) return null;
+  if (rule.groups.length && !client) return null;
+  const left = new Set([...except].map((x) => x.toLowerCase())), users = new Set(rule.users.map((u) => u.toLowerCase()));
+  try {
+    const members = new Map<string, Member>();
+    for (const g of rule.groups) for (const m of await groupMembers(client!, g)) members.set((m.id ?? m.name ?? '').toLowerCase(), m);
+    const inside = async (name: string): Promise<boolean> => {
+      for (const g of rule.groups) if (await inGroup(client!, g, { name })) return true;
+      return false;
+    };
+    let n = members.size;
+    // Somebody both named and in a group is one person.
+    for (const u of users) if (!left.has(u) && !(await inside(u))) n++;
+    for (const x of left) if (await inside(x)) n--;
+    return n;
+  } catch { return null; }
 }
 
 export interface TenantAdminStatus {
@@ -103,7 +136,7 @@ export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer |
   for (const g of rule.groups) {
     if (!client) break;
     try {
-      if ((await groupMembers(client, g)).some((m) => matchesMember(viewer, m))) return { allowed: true, open: false };
+      if (await inGroup(client, g, viewer)) return { allowed: true, open: false };
     } catch (e) {
       return { allowed: false, open: false, reason: (e as Error).message };
     }
@@ -145,7 +178,7 @@ export async function viewerGroups(groups: string[], viewer: Viewer, client: Isc
   if (!client) return out;
   for (const g of groups) {
     try {
-      if ((await groupMembers(client, g)).some((m) => matchesMember(viewer, m))) out.push(g);
+      if (await inGroup(client, g, viewer)) out.push(g);
     } catch {
       /* reported where roles are checked */
     }

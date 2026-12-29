@@ -92,6 +92,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   An object that was left out is no longer said to have been refused by SailPoint.
 - **Rollback of lifecycle states.** SailPoint gives a state an identity state of its own when it is changed. A rollback called that "not fully restored", and
   the next rollback took it for a change of somebody else.
+- **Several approvers at the same moment.** Exactly as many approvals as needed are recorded, with name, time and comment. Whoever presses Approve later
+  reads "Already approved by Avery Acme. No further approval is needed." and may still deploy. Before, each of them was recorded and then kept from deploying.
+  An approval, a rejection, a withdrawal and the start of a deploy now go one after the other. Two approvals of a credential request can't overwrite each other.
+- **Governance groups as approvers, authors or deployers.** Settings says which tenant the groups are read from, and refuses a group that doesn't exist there:
+  nobody could approve or deploy then. If people sign in with another tenant, where the same person has another id, the app finds them by user name.
+- **More approvals asked for than people may give.** A deployment that needs 2 approvals when only one person may approve waited without a word. It now says so,
+  and where an admin changes it. An approver added after a plan was made counts for that plan.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

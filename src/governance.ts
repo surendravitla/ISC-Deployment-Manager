@@ -97,9 +97,10 @@ export function requirementGroups(policy: Policy): string[] {
 export function requirementStates(reqs: ApprovalRequirement[], valid: Set<string>, approvals: Approval[]): RequirementState[] {
   return reqs.map((r) => {
     const have = [...valid].filter((name) => {
-      if (!r.groups.length && !r.users.length) return true;
+      const a = approvals.filter((x) => x.approver.toLowerCase() === name && x.decision === 'approve').pop();
+      // Somebody only a rule names is no approver of every deployment.
+      if (!r.groups.length && !r.users.length) return !a?.byRule;
       if (r.users.some((u) => u.toLowerCase() === name)) return true;
-      const a = approvals.find((x) => x.approver.toLowerCase() === name && x.decision === 'approve');
       return (a?.inGroups ?? []).some((g) => r.groups.includes(g));
     });
     return { ...r, have, met: have.length >= r.count };
