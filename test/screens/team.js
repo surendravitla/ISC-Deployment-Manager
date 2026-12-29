@@ -14,7 +14,8 @@ const codes=new Map();const pages=http.createServer((q,s)=>{let b='';q.on('data'
  if(u.pathname==='/oauth/info')return say(200,{authorizeEndpoint:base+'/oauth/authorize'});
  if(u.pathname==='/oauth/authorize'){const c=Math.random().toString(36).slice(2);codes.set(c,person);s.writeHead(302,{location:u.searchParams.get('redirect_uri')+'?code='+c+'&state='+encodeURIComponent(u.searchParams.get('state'))});return s.end()}
  const who=codes.get(new URLSearchParams(b).get('code'))||person;say(200,{access_token:jwt({user_name:who,identity_id:'id-'+who,authorities:who==='mei.chen'?['ORG_ADMIN']:[]}),refresh_token:'r',expires_in:3600})})});await new Promise(r=>pages.listen(0,'127.0.0.1',r));
-const team=fs.mkdtempSync(path.join(os.tmpdir(),'team-'));fs.mkdirSync(team+'/runs');
+// TEAM_FOLDER: a network folder to use instead of a local one.
+const team=fs.mkdtempSync(path.join(process.env.TEAM_FOLDER||os.tmpdir(),'team-'));fs.mkdirSync(team+'/runs');
 const pair=(p,t)=>({[p+'_TENANT']:t.name,[p+'_BASE_URL']:t.baseUrl,[p+'_CLIENT_ID']:'x',[p+'_CLIENT_SECRET']:'y'});
 const laptop=(name,port)=>{const L={name,port,url:'http://localhost:'+port,jar:{},csrf:''};
  L.start=async()=>{const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(AWS|ISC|ISCDM)_/.test(k))),HOST:'127.0.0.1',PORT:String(port),WEBSITE_URL:L.url,ISCDM_HOST_ID:name,ISCDM_DATA:team,ISCDM_RUNS:team+'/runs',ISCDM_POLICY:team+'/policy.json',ISCDM_PUBLIC:R+'ui/dist',TENANT_URL:'http://127.0.0.1:'+pages.address().port,CLIENT_ID:'c',CLIENT_SECRET:'s',...pair('ISC_SRC',sbx),...pair('ISC_DST',prd),ISCDM_POLL_SECONDS:'0',ISCDM_VISIBILITY_RECOUNT_SECONDS:'0',ISCDM_UPDATE_CHECK:'off',ISCDM_HEARTBEAT_MS:'500'};

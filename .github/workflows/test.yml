@@ -29,6 +29,18 @@ jobs:
       # The screens in a real browser (Chrome is on GitHub's machines); once is enough.
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: npm run test:screens
+      # Two laptops of a team with a real Windows network folder between them; the app closed in the middle; the screens.
+      - if: matrix.os == 'windows-latest' && matrix.node == 22
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory C:\team-share | Out-Null
+          New-SmbShare -Name team -Path C:\team-share -FullAccess Everyone | Out-Null
+          $env:TEAM_FOLDER = '\\localhost\team'
+          node test\screens\team.js; if ($LASTEXITCODE) { exit 1 }
+          node test\screens\killed.js; if ($LASTEXITCODE) { exit 1 }
+          node test\screens\faults.js; if ($LASTEXITCODE) { exit 1 }
+      - if: matrix.os == 'windows-latest' && matrix.node == 22
+        run: node test/screens/run.js
 
   # The server setup for Windows without Docker, on real Windows Server machines.
   windows-server:
