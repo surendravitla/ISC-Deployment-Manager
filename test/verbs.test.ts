@@ -55,6 +55,11 @@ test('what SailPoint adds to a source by itself later is no change; the same set
   assert.deepEqual(added.changed, {});
   const changed = compare(src({ healthCheckTimeout: 30 }), withoutAddedLater(src({ healthCheckTimeout: 30 }), src({ healthCheckTimeout: 60 })));
   assert.deepEqual(changed.changed['SOURCE::A'].map((c) => c.path), ['connectorAttributes.healthCheckTimeout']);
+  // Seen on a tenant: a state without an identity state gets one when it is changed, and keeps it.
+  const state = (identityState: string | null, description = 'x') => ({ 'LIFECYCLE_STATE::P / Active': { name: 'Active', identityState, description } });
+  assert.deepEqual(compare(state(null), withoutAddedLater(state(null), state('ACTIVE'))).changed, {});
+  const said = (a: any, b: any) => Object.values(compare(a, withoutAddedLater(a, b)).changed).flat().map((c) => c.path);
+  assert.deepEqual([said(state(null), state('ACTIVE', 'y')), said(state('ACTIVE'), state('INACTIVE_LONG_TERM'))], [['description'], ['identityState']]);
   const old = normalize({ objects: [item('MACHINE_CLASSIFICATION', 'A', { sourceId: '1', enabled: true })] } as any);
   assert.deepEqual(old, normalize({ objects: [item('MACHINE_CLASSIFICATION', 'A', { enabled: true })] } as any));
 });

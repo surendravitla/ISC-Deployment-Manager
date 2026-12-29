@@ -2505,7 +2505,7 @@ export async function changedSinceDeploy(run: Run, target: IscClient): Promise<L
   const all = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...[...mine].map((k) => k.split('::')[0])])].sort(), `iscdm changed since ${run.id}`, undefined, undefined, mine);
   const now = await whole(target, after.objects, pick({ ...all, objects: await withClusters(target, after.objects, all.objects) }));
   run.save('before-rollback.json', now);
-  const c = compare(normalize(after), normalize(now));
+  const was = normalize(after), c = compare(was, withoutAddedLater(was, normalize(now)));
   return [...Object.entries(c.changed).map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
     .sort((a, b) => a.key.localeCompare(b.key));
 }

@@ -63,6 +63,11 @@ export function withoutAddedLater(before: Normalized, now: Normalized): Normaliz
     const was = before[k]?.connectorAttributes;
     const is = (v as any)?.connectorAttributes;
     const extra = k.startsWith('SOURCE::') && was && is ? ADDED_LATER.filter((f) => f in is && !(f in was)) : [];
+    // A lifecycle state without an identity state is given one by SailPoint after a later change, and it doesn't take it off again.
+    if (k.startsWith('LIFECYCLE_STATE::') && before[k] && ((before[k] as any).identityState ?? null) === null && (v as any)?.identityState) {
+      out[k] = { ...(v as any), identityState: (before[k] as any).identityState ?? null };
+      continue;
+    }
     out[k] = extra.length ? { ...(v as any), connectorAttributes: Object.fromEntries(Object.entries(is).filter(([f]) => !extra.includes(f))) } : v;
   }
   return out;
