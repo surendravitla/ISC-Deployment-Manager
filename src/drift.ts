@@ -111,6 +111,7 @@ const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdent
 /** Written by adding the deployment's fields to what the target has. */
 /** Types written field by field: one the deployment's copy doesn't mention stays as the target has it. */
 const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG', 'GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
+const MADE_WITH = new Set(['authoritative', 'provisionAsCsv', 'connectorScriptName']);
 const plainWord = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
 /**
@@ -118,9 +119,9 @@ const plainWord = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9]/g, '').t
  * whichever way it is written, and SailPoint adds some of its own to a new source. Those are no change; neither is the
  * connector type, which SailPoint writes "Delimited File" on one source and "DelimitedFile" on another.
  */
-export function compareForDeploy(sandbox: Normalized, target: Normalized): DriftResult & { stays: Record<string, string[]> } {
+export function compareForDeploy(sandbox: Normalized, target: Normalized): DriftResult & { stays: Record<string, string[]>; fixed: Record<string, string[]> } {
   const res = compare(sandbox, target);
-  const stays: Record<string, string[]> = {};
+  const stays: Record<string, string[]> = {}, fixed: Record<string, string[]> = {};
   for (const [key, changes] of Object.entries(res.changed)) {
     if (MERGED.has(key.split('::')[0])) {
       // Only the fields the deployment has are written, so a file in Git may hold a few of them.
@@ -144,11 +145,16 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
       return !!at && !(m[3] in at);
     };
     const onlyThere = changes.filter((c) => c.left === null && (unsaid(c.path) || (c.path.startsWith('connectorAttributes.') && !c.path.endsWith(']'))));
-    const left = changes.filter((c) => !onlyThere.includes(c) && !PROFILE_PATHS.has(c.path) && !(c.path === 'type' && plainWord(c.left) === plainWord(c.right)));
+    // Set when a source is made; SailPoint lets nobody change them afterwards, so they are told and not planned.
+    const set = changes.filter((c) => MADE_WITH.has(c.path) && plainWord(c.left) !== plainWord(c.right) && !onlyThere.includes(c));
+    if (set.length) fixed[key] = set.map((c) => c.path);
+    const left = changes.filter((c) => !onlyThere.includes(c) && !PROFILE_PATHS.has(c.path) && !MADE_WITH.has(c.path)
+      // Another spelling of the type, or another word for it while the connector is the same.
+      && !(c.path === 'type' && (plainWord(c.left) === plainWord(c.right) || (!!mine.connectorClass && mine.connectorClass === (target[key] as any)?.connectorClass))));
     if (onlyThere.length) stays[key] = onlyThere.map((c) => c.path);
     if (left.length) res.changed[key] = left; else delete res.changed[key];
   }
-  return { ...res, stays };
+  return { ...res, stays, fixed };
 }
 
 function short(v: unknown, n = 120): string {

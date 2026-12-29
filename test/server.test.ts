@@ -7,9 +7,10 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createApp, pageOf } from '../server/app';
-import { apiUrlOf, readConfig, ServerConfig } from '../server/config';
+import { apiUrlOf, readConfig, ServerConfig, signInClientOf } from '../server/config';
 import { IDLE_MS, LONGEST_MS, RateLimit, STATE_MS } from '../server/sessions';
 import { handleRequest } from '../src/requests';
+import { readSignInClient, saveSignInClient } from '../src/signinstore';
 import { setPollSeconds } from '../src/client';
 import { waitForJob } from '../src/jobs';
 import { Env, setup } from './helpers';
@@ -32,10 +33,11 @@ class Setup {
   tenant!: Server;
   app!: Server;
   base = '';
+  tenantUrl = '';
   config!: ServerConfig;
   dir = mkdtempSync(join(tmpdir(), 'iscdm-server-'));
 
-  async start(over: Partial<ServerConfig> = {}, signIn = true): Promise<void> {
+  async start(over: Partial<ServerConfig> = {}, signIn = true, onFolder?: (folder: string) => string | null): Promise<void> {
     this.tenant = createServer((req, res) => {
       const say = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
       if (req.url === '/oauth/info') return say(200, { authorizeEndpoint: `${tenantUrl}/oauth/authorize` });
@@ -43,6 +45,7 @@ class Setup {
       req.on('data', (d) => { text += d; });
       req.on('end', () => {
         const form = new URLSearchParams(text);
+        if (form.get('client_secret') !== 'app-client-secret') return say(401, { error: 'invalid_client' });
         this.exchanges.push(form);
         if (form.get('grant_type') === 'refresh_token' && this.refresh !== 'ok') return this.refresh === 'down' ? say(503, {}) : say(400, { error: 'invalid_grant' });
         if (form.get('grant_type') === 'authorization_code' && form.get('code') !== 'good-code') return say(400, { error: 'invalid_grant' });
@@ -54,6 +57,7 @@ class Setup {
     });
     await new Promise<void>((r) => this.tenant.listen(0, '127.0.0.1', r));
     const tenantUrl = `http://127.0.0.1:${(this.tenant.address() as AddressInfo).port}`;
+    this.tenantUrl = tenantUrl;
     const publicDir = join(this.dir, 'public');
     mkdirSync(join(this.dir, 'runs'), { recursive: true });
     mkdirSync(publicDir, { recursive: true });
@@ -70,7 +74,7 @@ class Setup {
       signIn: signIn ? { tenantUrl, apiUrl: tenantUrl, clientId: 'app-client', clientSecret: 'app-client-secret', redirectUri: `${this.base}/api/oauth/callback`, scopes: 'sp:scopes:all' } : null,
       ...over,
     };
-    this.app = createApp({ config: this.config, engine: { handleRequest: handleRequest as any }, version: '1.2.0', clock: () => this.now, log: (l) => this.logs.push(l) });
+    this.app = createApp({ config: this.config, engine: { handleRequest: handleRequest as any }, version: '1.2.0', clock: () => this.now, log: (l) => this.logs.push(l), onSignInClient: (v) => saveSignInClient(this.dir, v), onFolder });
     await new Promise<void>((r) => this.app.listen(port, '127.0.0.1', r));
   }
 
@@ -522,4 +526,50 @@ test('people who are signed in do not use up what others at the same address may
   let last = 0;
   for (let i = 0; i < 601; i++) last = (await s.call('GET', '/api/auth/me', stranger)).status;
   assert.equal(last, 429, 'someone not signed in is still limited');
+});
+
+test('a copy on one person\'s own computer connects its tenant on the first page: checked, kept encrypted, and only from its own page', async () => {
+  await s.start({ setUpHere: true }, false);
+  const origin = s.base, body = { tenant: s.tenantUrl, clientId: 'app-client', clientSecret: 'app-client-secret' };
+  assert.equal((await s.call('GET', '/api/auth/me')).json.setUpHere, true);
+  const post = (b: object, headers: Record<string, string> = { origin }) => s.call('POST', '/api/setup', { body: b, headers });
+  assert.equal((await post(body, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post(body, {})).status, 403);
+  assert.match((await post({ ...body, clientSecret: '' })).json.error, /all three fields/);
+  assert.match((await post({ ...body, tenant: 'not a tenant' })).json.error, /not a tenant address/);
+  assert.match((await post({ ...body, clientSecret: 'wrong' })).json.error, /does not know this client/);
+  assert.match((await post({ ...body, tenant: 'http://127.0.0.1:1' })).json.error, /did not answer/);
+  assert.equal((await post(body)).status, 200);
+  assert.deepEqual(readSignInClient(s.dir), { tenantUrl: s.tenantUrl, clientId: 'app-client', clientSecret: 'app-client-secret' });
+  assert.ok(!readFileSync(join(s.dir, 'sign-in.enc.json'), 'utf8').includes('app-client'));
+  assert.ok(!s.logs.join('\n').includes('app-client-secret'));
+  await s.signIn();
+  assert.equal((await s.call('GET', '/api/deployments')).status, 200);
+});
+
+test('a server that others reach never offers to connect a tenant without a sign-in', async () => {
+  assert.equal(readConfig({ HOST: '127.0.0.1' }).setUpHere, true);
+  for (const env of [{}, { HOST: '0.0.0.0' }, { HOST: '127.0.0.1', TENANT_URL: 'https://acme.identitynow.com', CLIENT_ID: 'a', CLIENT_SECRET: 'b' }]) assert.equal(readConfig(env).setUpHere, undefined);
+  await s.start({}, false);
+  assert.equal((await s.call('POST', '/api/setup', { body: {}, headers: { origin: s.base } })).status, 404);
+  for (const said of ['acme', 'acme.identitynow.com', 'https://acme.identitynow.com/ui/', 'https://acme.api.identitynow.com']) {
+    assert.equal(signInClientOf('http://localhost:3000', { tenantUrl: said, clientId: 'a', clientSecret: 'b' }).apiUrl, 'https://acme.api.identitynow.com', said);
+  }
+});
+
+test('alone or with a team: the folder is chosen on the first page, checked, and kept for the start script', async () => {
+  const { teamFolderProblem } = await import('../src/signinstore');
+  const file = join(s.dir, 'team-folder.txt'), asked: string[] = [];
+  await s.start({ setUpHere: true, folderFile: file }, false, (f) => { asked.push(f); return f ? teamFolderProblem(f) : null; });
+  const post = (folder: string, headers: Record<string, string> = { origin: s.base }) => s.call('POST', '/api/setup/folder', { body: { folder }, headers });
+  assert.equal((await s.call('GET', '/api/auth/me')).json.teamFolder, '');
+  assert.equal((await post('/x', { origin: 'https://evil.example' })).status, 403);
+  assert.match((await post('team')).json.error, /whole path/);
+  assert.match((await post(join(s.dir, 'OneDrive', 'x'))).json.error, /sync service/);
+  writeFileSync(join(s.dir, 'plain'), 'a file');
+  assert.match((await post(join(s.dir, 'plain', 'x'))).json.error, /can't be reached/);
+  assert.equal((await post('/tmp/a\nb')).status, 400);
+  assert.equal((await post(join(s.dir, 'team'))).status, 200);
+  assert.equal((await post('')).status, 200);
+  assert.deepEqual(asked.slice(-2), [join(s.dir, 'team'), '']);
 });

@@ -5,10 +5,10 @@
 .about .eyebrow, .foot { color: #b8c9dd; }
 h1 { margin: 10px 0 0; font-size: clamp(30px, 5vw, 44px); line-height: 1.1; font-weight: 800; letter-spacing: -.03em; }
 .path { display: flex; align-items: center; gap: 8px; color: #7b93b8; }
-.stop { flex: 1 1 0; min-width: 0; border: 1px solid #3a5078; border-top-width: 4px; border-radius: 6px; padding: 12px; background: #1a2d4c; color: #fff; font-size: 13px; font-weight: 700; }
+.stop { flex: 1 1 0; min-width: 0; border: 1px solid #3a5078; border-top-width: 4px; border-radius: 6px; padding: 12px 8px; background: #1a2d4c; color: #fff; font-size: 13px; font-weight: 700; }
 .stop.sandbox { border-top-color: #5bd08a; } .stop.test { border-top-color: #ffc95c; } .stop.production { border-top-color: #e5554a; }
-ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
-li strong { display: block; font-size: 15px; color: #fff; }
+.about ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.about li strong { display: block; font-size: 15px; color: #fff; }
 .about li { display: flex; gap: 14px; color: #b8c9dd; }
 .tile { width: 40px; height: 40px; flex: none; border: 1px solid #3a5078; border-radius: 6px; background: #1a2d4c; color: #fff; display: inline-flex; align-items: center; justify-content: center; }
 .foot { font-size: 13px; border-top: 1px solid #24375a; padding-top: 16px; }
@@ -30,8 +30,14 @@ h2 { margin: 8px 0 0; font-size: 28px; line-height: 34px; font-weight: 800; lett
 .other summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--blue); text-decoration: underline; }
 .other p { margin: 0 0 12px; }
 ol { margin: 8px 0 0; padding: 0 32px 28px 52px; display: grid; gap: 10px; }
+.setup { padding: 0 32px 24px; display: grid; gap: 14px; } .setup .problem { margin-inline: 0; } .setup .ways { padding: 6px 0 4px; }
+.choice { display: grid; gap: 8px; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; } button.choice { cursor: pointer; } button.choice:hover { border-color: var(--blue); }
+.choice > strong { font-size: 16px; } .choice > span { color: var(--quiet); font-size: 14px; }
+.another { display: flex; flex-wrap: wrap; gap: 4px 20px; } .another p { flex: 1 0 100%; margin: 0; overflow-wrap: anywhere; }
+.another { margin: 0 32px 24px; }
+ol code { overflow-wrap: anywhere; }
 .under { margin: 16px 0 0; font-size: 13px; color: var(--quiet); text-align: center; }
 @media (max-width: 640px) {
   .path { gap: 4px; } .stop { padding: 10px 8px; font-size: 12px; } .about { padding: 28px 16px; gap: 24px; flex: 1 1 100%; min-width: 0; } .about ul, .foot { display: none; }
-  .side { flex: 1 1 100%; padding: 24px 16px 40px; } .head { padding: 24px 20px 8px; } .tenant-line, .problem { margin-inline: 20px; } .ways { padding: 20px; } .note { padding: 16px 20px; }
+  .side { flex: 1 1 100%; padding: 24px 16px 40px; } .head { padding: 24px 20px 8px; } .tenant-line, .problem { margin-inline: 20px; } .ways { padding: 20px; } .note { padding: 16px 20px; } .setup { padding-inline: 20px; } .another { margin-inline: 20px; }
 }

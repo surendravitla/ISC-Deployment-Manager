@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { compareForDeploy } from '../src/drift';
 import { ExportDoc, normalize } from '../src/spconfig';
+import { item } from '../src/testing/fakeTenant';
 import { cli, setup } from './helpers';
 
 const GUID = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
@@ -70,4 +71,25 @@ test('what the plan calls unchanged is not written: only what was approved goes 
     assert.deepEqual([...d.imported, ...d.objects.map((x: any) => x.key)], ['TRANSFORM::New Transform']);
     assert.equal(await cli('verify', '--run', 'runs/S1', '--actor', 'deployer'), 0);
   } finally { await env.stop(); }
+});
+
+test('a source: what its connector can do is written, and what SailPoint fixes when it is made is told, not planned', async () => {
+  const env = await setup();
+  try {
+    const src = (features: string[], provisionAsCsv: boolean) => ({ name: 'Acme CRM', connectorName: 'JDBC', connector: 'jdbc', connectorClass: 'x.Jdbc', features, provisionAsCsv, connectorAttributes: {} });
+    env.sbx.add(item('SOURCE', 'Acme CRM', src(['PROVISIONING', 'ENABLE'], true), 'S-CRM'));
+    env.prd.add(item('SOURCE', 'Acme CRM', src(['PROVISIONING'], false), 'P-CRM'));
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { source_route: true } } }));
+    process.env.ISCDM_POLICY = 'policy.json';
+    writeFileSync('select.txt', 'SOURCE::Acme CRM\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/S2', '--ticket', 'S2', '--author', 'author'), 0);
+    const p = JSON.parse(readFileSync('runs/S2/plan.json', 'utf8'));
+    assert.ok(Object.values(p.modifies).flat().every((c: any) => c.path.startsWith('features')), JSON.stringify(p.modifies));
+    assert.match(p.kept.join('\n'), /SOURCE::Acme CRM: .*provisionAsCsv.* different in acme\. SailPoint sets it when a source is made/);
+    assert.equal(await cli('approve', '--run', 'runs/S2', '--approver', 'approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/S2', '--actor', 'deployer'), 0);
+    assert.equal(await cli('verify', '--run', 'runs/S2', '--actor', 'deployer'), 0);
+    assert.deepEqual((env.prd.objects['SOURCE::Acme CRM'].object as any).features, ['PROVISIONING', 'ENABLE']);
+  } finally { delete process.env.ISCDM_POLICY; await env.stop(); }
 });

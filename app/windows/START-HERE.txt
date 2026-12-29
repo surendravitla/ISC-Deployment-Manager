@@ -4,31 +4,25 @@ For one person on one computer; a team uses the server edition. It runs on compu
 signature, and nothing is installed. It is the team server, started on this computer and used in your browser.
 
 Start
-  Double-click ISC-Deployment-Manager.cmd. Your browser opens http://localhost:3000. The first time, that page says
-  how to connect your tenant. Keep the black window open while you use the app. Closing it stops the app.
+  Double-click ISC-Deployment-Manager.cmd. Your browser opens http://localhost:3000. Keep the black window open while you
+  use the app. Closing it stops the app.
 
-Connect your tenant
-  1. In the tenant people sign in to, an admin creates an OAuth client:
-       Admin > Global > Security Settings > API Management > New
-       Grant types: Authorization Code and Refresh Token. Scope: sp:scopes:all.
-       Redirect URL: http://localhost:3000/api/oauth/callback
-  2. Open settings.env in this folder with Notepad (the first start created it), fill in TENANT_URL, CLIENT_ID
-     and CLIENT_SECRET, and save.
-  3. Close the black window and double-click ISC-Deployment-Manager.cmd again.
+Connect your tenant (once)
+  The page that opens asks whether you work alone or with a team in one shared network folder. Then it asks for the tenant address and the ID and secret of an OAuth client, checks them
+  with SailPoint and takes you to the sign-in. There is no file to edit.
 
 What is in this folder
   node.exe                    Node.js @NODE_VERSION@, exactly as published on nodejs.org. Signed by the OpenJS Foundation.
                               Right-click > Properties > Digital Signatures shows the signature.
                               SHA-256: @NODE_SHA@
-  start.cjs                   A short, readable script that reads settings.env and starts the app. Not signed.
+  start.cjs                   A short, readable script that starts the app. Not signed.
   app\                        The app itself: the same files as in the published container image. Not signed.
   ISC-Deployment-Manager.cmd  Starts node.exe with start.cjs.
-  settings.example.env        The settings to fill in.
+  settings.example.env        Only for another port or another folder: rename it to settings.env.
   NODE-LICENSE.txt            The licence of Node.js.
 
 Where things are kept
-  settings.env holds the OAuth client's secret. Keep this folder to yourself.
-  Deployments, settings made in the app and saved connections are kept in
+  Deployments, settings, saved connections and the OAuth client (its secret encrypted) are kept in
   %LOCALAPPDATA%\isc-deployment-manager-server, apart from this folder, so a newer copy finds them again.
   To remove everything: delete this folder and that one.
 

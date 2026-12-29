@@ -12,12 +12,41 @@
         <li><span class="tile"><app-icon name="undo" [size]="20" /></span><span><strong>Verified, with a way back</strong>Checked after the deploy, and rolled back from a sealed snapshot.</span></li>
       </ul>
     </div>
-    <div class="foot">Runs on your own server.</div>
+    <div class="foot">{{ me().setUpHere ? 'Runs on this computer only.' : 'Runs on your own server.' }}</div>
   </section>
   <section class="side">
     <div class="center">
       <div class="card">
-        @if (me().signInReady) {
+        @if (choosing()) {
+          <div class="head"><div class="eyebrow">First start</div><h2>Who works with it?</h2><p>You can change this later on the sign-in page.</p></div>
+          <div class="setup">
+            <button class="choice" type="button" (click)="useFolder('')" [disabled]="saving()"><strong>Just me</strong><span>I plan and deploy alone. Everything is kept on this computer, and nobody else sees it.</span></button>
+            <form class="choice" (ngSubmit)="useFolder(folder().trim())"><strong>My team</strong><span>Everybody runs the app on their own computer and uses the same folder. Each sees every plan, who made it, who approved it and the whole history, and approves from their own computer.</span>
+              <label class="field"><span>Shared folder</span><input type="text" name="folder" autocomplete="off" spellcheck="false" placeholder="\\server\share\deployments" [ngModel]="folder()" (ngModelChange)="folder.set($event)"></label>
+              <span class="quiet small">A network folder everybody on the team may write to, not a OneDrive or Dropbox folder. The first person connects the tenant; the others only sign in.</span>
+              @if (setupError(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}</span></p> }
+              <button class="btn btn-primary" type="submit" [disabled]="saving() || !folder().trim()">{{ saving() ? 'Opening the folder' : 'Use this folder' }}</button></form>
+            @if (changing()) { <button class="linklike" type="button" (click)="changing.set(false)">Cancel</button> }
+          </div>
+          <div class="note"><app-icon name="info" /><span>For a larger team, or to approve from a phone, run the server edition instead: one address for everybody. The README says how.</span></div>
+        } @else if (me().setUpHere && (!me().signInReady || again())) {
+          <div class="head"><div class="eyebrow">{{ me().signInReady ? 'This computer' : 'First start' }}</div><h2>Connect your tenant</h2><p>You do this once. After that you just sign in.</p></div>
+          <ol>
+            <li>In SailPoint, open Admin, Global, Security Settings, API Management and press New. A tenant admin can do this.</li>
+            <li>Choose the grant types <strong>Authorization Code</strong> and <strong>Refresh Token</strong>, and the scope <code>sp:scopes:all</code>.</li>
+            <li>Paste this as the redirect URL: <code>{{ callback }}</code> <button class="linklike" type="button" (click)="copy()">{{ copied() ? 'Copied' : 'Copy' }}</button></li>
+            <li>Save it, and enter what SailPoint shows you here.</li>
+          </ol>
+          <form class="setup" (ngSubmit)="connect()">
+            <label class="field"><span>Tenant address</span><input type="text" name="tenant" autocomplete="off" spellcheck="false" placeholder="acme.identitynow.com" [ngModel]="tenant()" (ngModelChange)="tenant.set($event)"></label>
+            <label class="field"><span>Client ID</span><input type="text" name="clientId" autocomplete="off" spellcheck="false" [ngModel]="clientId()" (ngModelChange)="clientId.set($event)"></label>
+            <label class="field"><span>Client secret</span><input type="password" name="clientSecret" autocomplete="off" [ngModel]="clientSecret()" (ngModelChange)="clientSecret.set($event)"></label>
+            @if (setupError(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}</span></p> }
+            <div class="ways"><button class="btn btn-primary" type="submit" [disabled]="saving()">{{ saving() ? 'Checking with SailPoint' : 'Check and connect' }}</button>
+              @if (me().signInReady) { <button class="btn" type="button" (click)="again.set(false)">Cancel</button> }</div>
+          </form>
+          <div class="note"><app-icon name="lock" /><span>{{ me().teamFolder ? 'The secret is kept encrypted in your team\'s folder, so the others only have to sign in.' : 'The secret is kept encrypted on this computer only.' }}</span></div>
+        } @else if (me().signInReady) {
           <div class="head"><div class="eyebrow">Welcome</div><h2>Sign in</h2><p>Use your SailPoint account for this tenant.</p></div>
           <div class="tenant-line"><span class="mono">{{ me().tenant }}</span>
             @if (reachable() === true) { <span class="badge ok">Reachable</span> } @else if (reachable() === false) { <span class="badge bad">Not answering</span> }</div>
@@ -34,6 +63,9 @@
               <a class="btn" [href]="out" target="_blank" rel="noopener noreferrer">Sign out of SailPoint</a>
             </details>
           }
+          @if (me().setUpHere) { <div class="another">@if (me().teamFolder) { <p class="quiet small">Shared with your team in {{ me().teamFolder }}</p> }
+            <button class="linklike" type="button" (click)="again.set(true)">Connect another tenant</button>
+            @if (me().teamFolder !== null) { <button class="linklike" type="button" (click)="folder.set(me().teamFolder ?? ''); changing.set(true)">{{ me().teamFolder ? 'Use another folder, or work alone' : 'Work with a team' }}</button> }</div> }
         } @else {
           <div class="head"><div class="eyebrow">New server</div><h2>Signing in is not set up yet</h2><p>An admin of the server does this once.</p></div>
           <ol>

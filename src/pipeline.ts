@@ -19,6 +19,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
+import { fieldList } from './words';
 import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
@@ -519,6 +520,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
     kept: linesOnce([...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
+      ...Object.entries(res.fixed).map(([k, f]) => `${k}: ${fieldList(f)} ${f.length === 1 ? 'is' : 'are'} different in ${target.tenantName}. SailPoint sets ${f.length === 1 ? 'it' : 'them'} when a source is made and doesn't let anybody change ${f.length === 1 ? 'it' : 'them'}, so ${target.tenantName} keeps its own.`),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
     blockers: sayOnce([
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),

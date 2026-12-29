@@ -24,13 +24,17 @@ export interface ServerConfig {
   websiteUrl: string;
   /** Null when no sign-in client is set: the app then only shows how to set one up. */
   signIn: SignInClient | null;
+  /** Only this computer reaches the app and its environment names no sign-in client: it is then entered on the first page. */
+  setUpHere?: boolean;
+  /** Where the start script reads which folder to use: a team's shared one, or none for the person's own. */
+  folderFile?: string;
   runsDir: string;
   dataDir: string;
   policyPath: string;
   publicDir: string;
 }
 
-const loopback = (host: string): boolean => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+export const loopback = (host: string): boolean => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 
 /** https://acme.identitynow.com -> https://acme.api.identitynow.com */
 export function apiUrlOf(tenantUrl: string): string {
@@ -41,7 +45,7 @@ export function apiUrlOf(tenantUrl: string): string {
   return `https://${parts.join('.')}`;
 }
 
-function address(name: string, value: string): string {
+export function address(name: string, value: string): string {
   let u: URL;
   try {
     u = new URL(/^[a-z]+:\/\//i.test(value) ? value : `https://${value}`);
@@ -50,6 +54,13 @@ function address(name: string, value: string): string {
   }
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback(u.hostname))) throw new Error(`${name} must start with https://`);
   return u.origin;
+}
+
+/** The sign-in client as entered on the first page: "acme", "acme.identitynow.com" and the full address all mean the same tenant. */
+export function signInClientOf(websiteUrl: string, v: { tenantUrl: string; clientId: string; clientSecret: string }): SignInClient {
+  const said = v.tenantUrl.trim().replace(/^https?:\/\/([a-z0-9-]+)\.api\./i, 'https://$1.');
+  const tenantUrl = address('The tenant address', /^[a-z0-9-]+$/i.test(said) ? `https://${said}.identitynow.com` : said);
+  return { tenantUrl, apiUrl: apiUrlOf(tenantUrl), clientId: v.clientId.trim(), clientSecret: v.clientSecret.trim(), redirectUri: `${websiteUrl}/api/oauth/callback`, scopes: 'sp:scopes:all' };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -79,6 +90,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     };
   }
   return {
+    ...(!signIn && loopback(env.HOST?.trim() ?? '') ? { setUpHere: true, ...(env.ISCDM_FOLDER_FILE ? { folderFile: env.ISCDM_FOLDER_FILE } : {}) } : {}),
     host: env.HOST?.trim() || undefined, port, websiteUrl, signIn, runsDir,
     dataDir: env.ISCDM_DATA || dirname(runsDir),
     policyPath: env.ISCDM_POLICY || '/data/policy.json',

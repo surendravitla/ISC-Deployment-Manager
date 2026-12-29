@@ -364,6 +364,8 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (item.self?.type === 'SOD_POLICY' && String(o.type ?? '').toUpperCase() !== 'GENERAL') delete o.policyQuery;
     // Where a form is used is for SailPoint to say.
     if (item.self?.type === 'FORM_DEFINITION') delete o.usedBy;
+    // Whether an attribute is managed is in the export only: SailPoint works it out, and its own call for a schema doesn't have it.
+    if (item.self?.type === 'SOURCE' && Array.isArray(o.schemas)) o.schemas = (o.schemas as any[]).map((x) => (Array.isArray(x?.attributes) ? { ...x, attributes: x.attributes.map(({ isManaged: _, ...a }: any) => a) } : x));
     // SailPoint names the correlation of a source and numbers its rules, in the order they stand in.
     const corr = o.correlationConfigDetails as any;
     if (item.self?.type === 'SOURCE' && Array.isArray(corr?.attributeAssignments)) {

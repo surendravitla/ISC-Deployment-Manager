@@ -11,6 +11,7 @@ export * from './run';
 export * from './sanity';
 export * from './settings';
 export * from './connections';
+export * from './signinstore';
 export * from './shared';
 export { handleRequest } from './requests';
 export * from './desktop';

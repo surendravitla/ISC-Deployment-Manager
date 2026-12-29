@@ -3,10 +3,11 @@
  * Node.js without a web framework. What a signed-in person may do is decided by the engine, not here.
  */
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import type { ServerConfig } from './config';
+import { signInClientOf, type ServerConfig } from './config';
 import { claimsOf, Refused, TenantSignIn } from './signin';
 import { fingerprint, RateLimit, sameText, secret, Session, Sessions, STATE_MS } from './sessions';
 
@@ -26,6 +27,10 @@ export interface AppParts {
   version: string;
   clock?: () => number;
   log?: (line: string) => void;
+  /** Keeps the sign-in client entered on the first page of a copy that runs on one person's own computer. */
+  onSignInClient?: (v: { tenantUrl: string; clientId: string; clientSecret: string }) => void;
+  /** Uses a team's shared folder from now on, or the person's own again (''). Returns why it can't. The app starts again by itself. */
+  onFolder?: (folder: string) => string | null;
 }
 
 class HttpError extends Error {
@@ -85,7 +90,7 @@ async function bodyOf(req: IncomingMessage, limit: number): Promise<unknown> {
   }
 }
 
-export function createApp({ config, engine, version, clock = Date.now, log = (l) => console.log(l) }: AppParts): Server {
+export function createApp({ config, engine, version, clock = Date.now, log = (l) => console.log(l), onSignInClient, onFolder }: AppParts): Server {
   const secure = config.websiteUrl.startsWith('https://');
   const port = new URL(config.websiteUrl).port;
   // On http (this computer only) cookies are shared by every port, so the name carries the port.
@@ -96,7 +101,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     `${name}=${value}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}${maxAge === undefined ? '' : `; Max-Age=${maxAge}`}`;
 
   const sessions = new Sessions(clock);
-  const signIn = config.signIn ? new TenantSignIn(config.signIn, log, clock) : null;
+  let signIn = config.signIn ? new TenantSignIn(config.signIn, log, clock) : null;
   const signInLimit = new RateLimit(120, 5 * 60_000, clock);
   const callerLimit = new RateLimit(600, 60_000, clock);
   const sessionLimit = new RateLimit(1200, 60_000, clock);
@@ -184,7 +189,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
   }
 
   async function me(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const about = { version, signInReady: !!signIn, tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null,
+    const about = { version, signInReady: !!signIn, ...(config.setUpHere ? { setUpHere: true, teamFolder: teamFolder() } : {}), tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null,
       tenantSignOut: config.signIn ? `${config.signIn.tenantUrl}/logout` : null };
     const s = await sessionOf(req);
     json(res, 200, s ? { ...about, signedIn: true, name: s.name, csrfToken: s.csrf } : { ...about, signedIn: false });
@@ -193,6 +198,51 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
   /** Whether the tenant answers right now, for the sign-in page. */
   async function tenantState(res: ServerResponse): Promise<void> {
     json(res, 200, { tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null, reachable: signIn ? await signIn.reachable() : null });
+  }
+
+  /** The shared folder in use; '' for the person's own; null when it can't be chosen here. */
+  const teamFolder = (): string | null => {
+    if (!config.folderFile || !onFolder) return null;
+    try { return readFileSync(config.folderFile, 'utf8').trim(); } catch { return ''; }
+  };
+
+  function fromOwnPage(req: IncomingMessage): void {
+    // Another website open in the same browser can't send this: it is asked for by the app's own page, at the app's own address.
+    const own = new URL(config.websiteUrl);
+    if (req.headers.host !== own.host || req.headers.origin !== own.origin) throw new HttpError(403, `Open ${config.websiteUrl} on this computer to do this.`);
+    limited(signInLimit.hit(callerOf(req)));
+  }
+
+  /** Works alone, or with a team in one shared folder. */
+  async function useFolder(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!config.setUpHere || teamFolder() === null) throw new HttpError(404, 'Not found');
+    fromOwnPage(req);
+    const folder = String(((await bodyOf(req, SMALL_BODY) ?? {}) as Record<string, unknown>).folder ?? '').trim();
+    if (/[\r\n\0]/.test(folder) || folder.length > 500) throw new HttpError(400, 'That is not the path of a folder.');
+    const why = onFolder!(folder);
+    if (why) throw new HttpError(400, why);
+    json(res, 200, { folder });
+  }
+
+  /** The first page of a copy on somebody's own computer: which tenant to sign in to, and with which client. */
+  async function setUp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!config.setUpHere || !onSignInClient) throw new HttpError(404, 'Not found');
+    fromOwnPage(req);
+    const b = (await bodyOf(req, SMALL_BODY) ?? {}) as Record<string, unknown>;
+    const given = { tenantUrl: String(b.tenant ?? '').trim(), clientId: String(b.clientId ?? '').trim(), clientSecret: String(b.clientSecret ?? '').trim() };
+    if (!given.tenantUrl || !given.clientId || !given.clientSecret) throw new HttpError(400, 'Fill in all three fields.');
+    let client;
+    try { client = signInClientOf(config.websiteUrl, given); } catch { throw new HttpError(400, 'That is not a tenant address. It looks like https://acme.identitynow.com'); }
+    const next = new TenantSignIn(client, log, clock);
+    const said = await next.check();
+    if (said === 'no-answer') throw new HttpError(400, `${new URL(client.tenantUrl).host} did not answer. Check the tenant address and that this computer is online.`);
+    if (said === 'client') throw new HttpError(400, 'SailPoint does not know this client ID and secret. Copy both again, or create the client again if the secret is lost.');
+    onSignInClient({ tenantUrl: client.tenantUrl, clientId: client.clientId, clientSecret: client.clientSecret });
+    config.signIn = client;
+    signIn = next;
+    sessions.endAll();
+    log(`Signing in was connected to ${new URL(client.tenantUrl).host}.`);
+    json(res, 200, { tenant: new URL(client.tenantUrl).host });
   }
 
   async function signOut(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -277,6 +327,8 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     if (is('GET', '/api/oauth/callback')) return finishSignIn(req, res, url);
     if (is('GET', '/api/auth/me')) return me(req, res);
     if (is('GET', '/api/auth/tenant')) return tenantState(res);
+    if (is('POST', '/api/setup')) return setUp(req, res);
+    if (is('POST', '/api/setup/folder')) return useFolder(req, res);
     if (is('POST', '/api/auth/logout')) return signOut(req, res);
     if (path.startsWith('/api/pipeline/')) return pipeline(req, res, url);
     // The path is passed on as it was sent: the engine decodes the parts itself.

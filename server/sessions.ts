@@ -92,6 +92,8 @@ export class Sessions {
     return s;
   }
 
+  endAll(): void { this.live.clear(); this.pending.clear(); }
+
   close(id: string | undefined): void {
     if (id) this.live.delete(fingerprint(id));
   }

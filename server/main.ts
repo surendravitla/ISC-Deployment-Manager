@@ -1,14 +1,22 @@
 /** Starts the web server with the deployment engine inside it. */
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createApp, Engine, EngineOptions } from './app';
-import { readConfig } from './config';
+import { readConfig, signInClientOf } from './config';
+
+/** The start script (app/windows/start.cjs) starts the app again when it ends with this. */
+const START_AGAIN = 75;
 
 // Activity entries name no computer here: it would be this server for everyone.
 process.env.ISCDM_WEB = '1';
 
 const { loadSecretBundles } = require('../secretvars.js') as { loadSecretBundles(): number };
-const engine = require('../index.js') as Engine & { startWatchScheduler(o: EngineOptions): () => void };
+const engine = require('../index.js') as Engine & {
+  startWatchScheduler(o: EngineOptions): () => void;
+  readSignInClient(dataDir: string): { tenantUrl: string; clientId: string; clientSecret: string } | null;
+  teamFolderProblem(folder: string): string | null;
+  saveSignInClient(dataDir: string, v: { tenantUrl: string; clientId: string; clientSecret: string }): void;
+};
 
 function versionOf(): string {
   try { return String(JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')).version); } catch { return 'unknown'; }
@@ -19,14 +27,28 @@ async function main(): Promise<void> {
   const config = readConfig();
   process.env.WEBSITE_URL = config.websiteUrl;
   mkdirSync(config.runsDir, { recursive: true });
-  if (config.signIn) engine.startWatchScheduler({ runsDir: config.runsDir, dataDir: config.dataDir, policyPath: config.policyPath });
-  const server = createApp({ config, engine, version: versionOf() });
+  if (config.setUpHere) {
+    const kept = engine.readSignInClient(config.dataDir);
+    if (kept) config.signIn = signInClientOf(config.websiteUrl, kept);
+  }
+  let watching = false;
+  const watch = () => { if (!watching) engine.startWatchScheduler({ runsDir: config.runsDir, dataDir: config.dataDir, policyPath: config.policyPath }); watching = true; };
+  if (config.signIn) watch();
+  const server = createApp({ config, engine, version: versionOf(), onSignInClient: (v) => { engine.saveSignInClient(config.dataDir, v); watch(); },
+    onFolder: (folder) => {
+      const why = folder ? engine.teamFolderProblem(folder) : null;
+      if (why) return why;
+      writeFileSync(config.folderFile!, folder);
+      // The start script starts the app again, in that folder.
+      setTimeout(() => process.exit(START_AGAIN), 500);
+      return null;
+    } });
   server.on('error', (e: NodeJS.ErrnoException) => {
     console.error(e.code === 'EADDRINUSE' ? `Port ${config.port} is in use by another program. Set PORT to another number.` : `The server could not start: ${e.message}`);
     process.exit(1);
   });
   const ready = () => console.log(`ISC Deployment Manager ${versionOf()} is ready at ${config.websiteUrl}`
-    + (config.signIn ? ` (sign-in: ${new URL(config.signIn.tenantUrl).host})` : '. Signing in is not set up yet: set TENANT_URL, CLIENT_ID and CLIENT_SECRET'));
+    + (config.signIn ? ` (sign-in: ${new URL(config.signIn.tenantUrl).host})` : config.setUpHere ? '. The page that opens connects your tenant' : '. Signing in is not set up yet: set TENANT_URL, CLIENT_ID and CLIENT_SECRET'));
   // HOST limits who can reach the server: 127.0.0.1 for a copy that runs on one person's computer.
   if (config.host) server.listen(config.port, config.host, ready);
   else server.listen(config.port, ready);

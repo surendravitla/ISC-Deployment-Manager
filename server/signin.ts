@@ -110,6 +110,17 @@ export class TenantSignIn {
     throw new Error(`the tenant answered HTTP ${status}`);
   }
 
+  /** Asks the tenant about a code that can't exist: it names the client first, so a wrong ID or secret is told apart from everything else. */
+  async check(): Promise<'ok' | 'client' | 'no-answer'> {
+    try {
+      const r = await axios.post(`${this.client.apiUrl}/oauth/token`,
+        new URLSearchParams({ grant_type: 'authorization_code', code: 'connection-check', redirect_uri: this.client.redirectUri, client_id: this.client.clientId, client_secret: this.client.clientSecret }).toString(),
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, timeout: 15_000, maxRedirects: 0, validateStatus: () => true });
+      if (r.status === 401 || r.data?.error === 'invalid_client' || r.data?.error === 'unauthorized_client') return 'client';
+      return r.status >= 400 && r.status < 500 && r.data && typeof r.data === 'object' ? 'ok' : 'no-answer';
+    } catch { return 'no-answer'; }
+  }
+
   exchange(code: string): Promise<Tokens> {
     return this.tokens({ grant_type: 'authorization_code', code, redirect_uri: this.client.redirectUri });
   }

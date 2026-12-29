@@ -205,7 +205,8 @@ jobs:
           $me = Invoke-RestMethod http://localhost:3000/api/auth/me
           if ($me.signInReady -or $me.signedIn) { throw 'It should say that signing in is not set up yet.' }
           if ((Invoke-WebRequest -UseBasicParsing http://localhost:3000/).Content -notmatch '<app-root>') { throw 'The screens are missing.' }
-          if (-not (Test-Path .\settings.env)) { throw 'settings.env was not created.' }
+          if (-not $me.setUpHere) { throw 'The first page should connect the tenant.' }
+          if (Test-Path .\settings.env) { throw 'Nobody should have to edit a file.' }
           $listen = Get-NetTCPConnection -LocalPort 3000 -State Listen
           if ($listen.LocalAddress -ne '127.0.0.1') { throw "It listens on $($listen.LocalAddress), not only on this computer." }
           Get-Process node | Stop-Process -Force

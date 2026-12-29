@@ -154,14 +154,14 @@ function writeStore(dataDir: string, s: Store): void {
   renameSync(`${p}.saving`, p);
 }
 
-function encrypt(k: Buffer, value: string): Pick<Stored, 'iv' | 'tag' | 'data'> {
+export function encrypt(k: Buffer, value: string): Pick<Stored, 'iv' | 'tag' | 'data'> {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', k, iv);
   const data = Buffer.concat([c.update(value, 'utf8'), c.final()]);
   return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') };
 }
 
-function decrypt(k: Buffer, s: Stored): string {
+export function decrypt(k: Buffer, s: Pick<Stored, 'iv' | 'tag' | 'data'>): string {
   const d = createDecipheriv('aes-256-gcm', k, Buffer.from(s.iv, 'base64'));
   d.setAuthTag(Buffer.from(s.tag, 'base64'));
   return Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString('utf8');

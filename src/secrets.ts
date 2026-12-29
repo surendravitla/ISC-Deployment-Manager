@@ -225,6 +225,8 @@ export function diffPatch(sandbox: unknown, target: unknown, o: PatchOptions): P
     }
     if (Array.isArray(s) && Array.isArray(t)) {
       if (same(s, t, p)) return;
+      // What a connector can do is a set: SailPoint lists it in any order.
+      if (pathText(p) === 'features' && same([...s].sort(), [...t].sort(), p)) return;
       if (!holdsSecret(t, p) && !holdsSecret(s, p)) {
         plan.ops.push({ op: 'replace', path: pointer(p), value: withoutSecrets(s, names, p) });
         plan.changes.push(`${pathText(p)}: list replaced (${t.length} to ${s.length} entries)`);

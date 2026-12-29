@@ -206,6 +206,23 @@ are no longer used and can be removed from it). Deployments, settings, the encry
 live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
 secrets have to be entered again.
 
+## What it costs to run
+
+The app needs no database and no other paid program.
+
+| Setup | What is needed | Usual cost |
+|---|---|---|
+| Windows computers with a shared folder | A network folder everybody on the team may write to | None: most companies have one |
+| A server you have | Docker, and about 150 MB of memory for the app | None |
+| A new small server in a cloud | 1 processor, 2 GB of memory, a few GB of disk | What your provider asks for its smallest servers |
+
+A server also needs a name and an HTTPS certificate; neither has to be bought. Inside the company, IT gives both. On the internet,
+a cloud provider gives a name with the server, or a subdomain of your own is pointed at it, and Caddy gets a free certificate and
+renews it (ports 80 and 443). The app only has to reach SailPoint, so a server inside the company network or VPN is enough and is
+the better choice. The Windows edition needs neither.
+
+What does take time: setting the server up once, installing new versions, and keeping a backup of the data folder.
+
 ## On one Windows computer: the signed edition
 
 `ISC-Deployment-Manager-windows-signed.zip` is the download for Windows. It holds `node.exe` exactly as
@@ -215,22 +232,35 @@ nothing is installed. This project signs nothing in the zip and does not change 
 Every release starts the zip once on a Windows machine at GitHub, checks the signature there and opens the
 app. **It has not yet been used with a real tenant from a person's own Windows computer.**
 
-Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. Your browser opens `http://localhost:3000`
-which says how to connect your tenant. Keep the black window open while you use the app; closing it stops the app. To
-connect it:
+Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. Your browser opens `http://localhost:3000`. Keep the
+black window open while you use the app; closing it stops the app. The first time, the page **Connect your tenant** opens:
 
 1. In the tenant you sign in to, an admin creates an OAuth client (**Admin › Global › Security Settings ›
-   API Management › New**): grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all`,
-   redirect URL `http://localhost:3000/api/oauth/callback`.
-2. Open `settings.env` in the unzipped folder with Notepad (the first start created it), fill in `TENANT_URL`,
-   `CLIENT_ID` and `CLIENT_SECRET`, and save.
-3. Close the black window and double-click **ISC-Deployment-Manager.cmd** again.
+   API Management › New**): grant types **Authorization Code** and **Refresh Token**, scope `sp:scopes:all`, and the
+   redirect URL the page shows, with a button that copies it.
+2. Enter the tenant address, the client ID and the client secret on the page and press **Check and connect**. The app asks
+   SailPoint whether they are right, keeps the secret encrypted on that computer, and shows the sign-in.
+
+There is no file to edit. **Connect another tenant** on the sign-in page changes it later.
+
+It is the same app as on a server, with the same checks and the same rules. What differs is who sees what:
+
+| Two people change the same object | On a server | Two computers, each its own folder | Two computers, one shared folder |
+|---|---|---|---|
+| Each sees the other's plan, and the later one is held | Yes | No | Yes |
+| A deploy stops when the tenant changed since its plan | Yes | Yes | Yes |
+| Another person approves | From any device | On the same computer | On their own computer |
+
+The first page asks **Just me** or **My team**. For a team, everybody enters the same shared folder: the first person connects the
+tenant, the others only sign in. Use a network share, not a OneDrive or Dropbox folder. Give only the team
+access to it: it holds the saved connections and, unless `ISCDM_SECRETS_KEY` is set, the key they are encrypted with. For a larger team, or to approve from a
+phone, use the server.
 
 `START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›
 Properties › Digital Signatures shows the signature. Deployments and settings are kept in
 `%LOCALAPPDATA%\isc-deployment-manager-server`, apart from the unzipped folder, so a newer zip finds them again.
-To use another folder, set
-`ISCDM_DATA` in `settings.env`. To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
+To use another folder or port,
+rename `settings.example.env` to `settings.env` and set it there. To remove everything, delete both folders. Only that computer can reach the app. A company that allows only
 programs from an approved list will refuse this too.
 
 ## From the source (no Docker)
