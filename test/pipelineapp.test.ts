@@ -140,6 +140,22 @@ test('approved in the pipeline: only shown here, and the pipeline goes on when t
   assert.equal((await step('deploy', { ...away, APPROVE_IN: 'app', DEPLOYER: 'casey.git' })).code, 1);
 });
 
+test('where neither the app nor policy.json asks for an approval, the pipeline goes on without one; where one of them does, it waits', { skip }, async () => {
+  settings({ min_approvals: 0 }, { pipeline_people: people });
+  vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body.key, APPROVE_IN: 'app' };
+  assert.equal((await step('plan')).code, 0);
+  assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 76, 'policy.json asks for one');
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
+  git('add', '.'); git('-c', 'user.name=avery', '-c', 'user.email=avery@acme.example', 'commit', '-qm', 'rules');
+  commit('avery', 'two');
+  assert.equal((await step('plan')).code, 0);
+  const w = await step('wait', { DEPLOYER: 'avery.git', ISCDM_APP_WAIT: '0' });
+  assert.deepEqual([w.code, /No approval is needed/.test(w.out)], [0, true], w.out);
+  const d = await step('deploy', { DEPLOYER: 'avery.git' });
+  assert.equal(d.code, 0, d.out);
+  assert.equal((await call(admin, 'GET', '/Git-GL-1')).body.status, 'Deployed and verified');
+});
+
 test('a plan made again needs a new approval; rejected, withdrawn, another plan and a removed key stop the deploy', { skip }, async () => {
   settings({}, { pipeline_people: people });
   const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;

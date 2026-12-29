@@ -2110,7 +2110,7 @@ async function pipelineApprovals(o: EngineOptions, key: PipelineKey, ticket: str
   // Who deploys, under the name SailPoint has: an approver may go by another one in the pipeline.
   const deployer = plainText(q.deployer, 200);
   const find = personFinder(client(o, 'target'), policy.extras.pipeline_people);
-  if (policy.forbid_approver_as_deployer) {
+  if (policy.forbid_approver_as_deployer && yes.length) {
     const names = namesOf([deployer]);
     const who = names.length ? await find([deployer]) : null;
     const same = yes.find((a) => names.includes(a.approver.toLowerCase()) || (who && a.approver.toLowerCase() === who.name.toLowerCase()));

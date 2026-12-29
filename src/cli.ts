@@ -462,7 +462,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const list = await approvalsFromApp(run, need(a, 'deployer'), Number(str(a, 'wait', '0')) || 0, log);
         run.save('approvals.json', list);
         run.audit('approved-in-app', str(a, 'deployer'), { approvers: list.map((x) => x.approver) });
-        log(`Approved in the app by ${list.map((x) => x.approver).join(', ')}.`);
+        log(list.length ? `Approved in the app by ${list.map((x) => x.approver).join(', ')}.` : 'No approval is needed.');
         return 0;
       }
       case 'verify': {

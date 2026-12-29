@@ -105,8 +105,9 @@ export async function approvalsFromApp(run: Run, deployer: string, waitMinutes: 
       continue;
     }
     if (a.state === 'approved') {
-      const list = a.approvals as Approval[];
-      if (!list.length || list.some((x) => x.bundleHash !== p.bundleHash || x.decision !== 'approve')) throw new IscError('The app answered with an approval of something else. Nothing was deployed.');
+      // Empty where neither the app nor policy.json asks for one; the deploy checks policy.json again.
+      const list = (a.approvals ?? []) as Approval[];
+      if (list.some((x) => x.bundleHash !== p.bundleHash || x.decision !== 'approve')) throw new IscError('The app answered with an approval of something else. Nothing was deployed.');
       return list;
     }
     if (a.state !== 'waiting') throw new IscError(`${a.text}${a.url ? ` ${a.url}` : ''}`);
