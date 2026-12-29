@@ -187,6 +187,10 @@ export class FakeTenant {
   delayMs = 0;
   /** How many imports of an identity profile are refused because identity tasks are still running. */
   identityTasksFor = 0;
+  /** How many more times an import is refused because another one runs. */
+  otherImportFor = 0;
+  /** What the other import does to the tenant when it is done. */
+  otherImportDoes: (() => void) | null = null;
   /** Told of each import's document. */
   onImport: ((doc: any, preview: boolean) => void) | null = null;
   /** Identity ids SailPoint reports as tenant admins (ORG_ADMIN). */
@@ -660,6 +664,10 @@ export class FakeTenant {
 
     // SP-Config import
     if (m === 'POST' && path === '/sp-config/v1/import') {
+      if (this.otherImportFor > 0 && !/true/.test(String(url.searchParams.get('preview') ?? ''))) {
+        if (--this.otherImportFor === 0) this.otherImportDoes?.();
+        return this.send(res, 400, { messages: [{ localeOrigin: 'DEFAULT', locale: 'en-US', text: 'Another import is in progress for the tenant.' }], detailCode: '400.1 Bad request content' });
+      }
       const ctype = String(req.headers['content-type'] ?? '');
       const boundary = ctype.split('boundary=')[1];
       if (!boundary) return this.send(res, 400, { error: 'expected multipart' });

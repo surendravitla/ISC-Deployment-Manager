@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
-import { BUSY_IDENTITIES, SlowDown, hearingWaits } from './slowdown';
+import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, hearingWaits } from './slowdown';
 import { HOST, OWNER, acquire, lockHeld, processAlive, writeAtomic } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
@@ -135,7 +135,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   };
   const slowed = (w: SlowDown) => {
     job.slow = { until: new Date(Date.now() + w.seconds * 1000).toISOString(), tenant: w.tenant, what: w.what };
-    note(w.what === BUSY_IDENTITIES ? `${w.tenant} is still working through its identities and takes no identity profile until that is done: trying again in ${Math.ceil(w.seconds)} seconds`
+    note(w.what === OTHER_IMPORT ? `Another import is running on ${w.tenant}, and SailPoint takes one at a time: trying again in ${Math.ceil(w.seconds)} seconds` : w.what === BUSY_IDENTITIES ? `${w.tenant} is still working through its identities and takes no identity profile until that is done: trying again in ${Math.ceil(w.seconds)} seconds`
       : `${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} second${Math.ceil(w.seconds) === 1 ? '' : 's'}, then carrying on from the same object`);
     persist(dataDir, job);
   };

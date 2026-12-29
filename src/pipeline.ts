@@ -11,7 +11,7 @@ import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, r
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
-import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
+import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
 import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, preflightPeople, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
@@ -923,7 +923,21 @@ function importStoppedPartWay(run: Run, actor: string, res: ImportOutcome, recor
       : '\nNothing was imported.'));
 }
 
+/** Events that say how an attempt to deploy ended. */
+const ENDED = new Set(['deployed', 'deploy-failed', 'deploy-paused', 'apply-blocked', 'resume-refused']);
+
 export async function apply(run: Run, target: IscClient, policy: Policy, actor: string, draftId?: string,
+  progress?: (step: string) => void, source: IscClient | null = null): Promise<DeployRecord> {
+  const ends = () => run.events().filter((x) => ENDED.has(x.event)).length;
+  const before = ends();
+  try { return await applyNow(run, target, policy, actor, draftId, progress, source); } catch (e) {
+    // The record says why, also when SailPoint refused the first call and nothing was written: the app shows it for a pipeline's deployment.
+    if (ends() === before && !rl.isRateLimitWait(e) && !isStillRunning(e)) run.audit('deploy-failed', actor, { written: [], error: (e as Error).message.slice(0, 1000) });
+    throw e;
+  }
+}
+
+async function applyNow(run: Run, target: IscClient, policy: Policy, actor: string, draftId?: string,
   progress?: (step: string) => void, source: IscClient | null = null): Promise<DeployRecord> {
   const say = progress ?? (() => undefined);
   const p = run.load<Plan>('plan.json');
@@ -942,7 +956,15 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
     say(`SailPoint is running ${running.length} task${running.length === 1 ? '' : 's'} on ${target.tenantName} (${[...new Set(running)].join(', ')}). The deploy goes ahead; checks after it may see their effects.`);
     run.audit('tasks-running', actor, { tasks: running });
   }
-  if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') return applyAuto(run, target, actor, bundle, say, source, policy);
+  if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') {
+    // Another import runs on the tenant: this deploy starts over when that is done, so it also sees what that one changed.
+    for (let i = 0; ; i++) {
+      try { return await applyAuto(run, target, actor, bundle, say, source, policy); } catch (e) {
+        if (!isOtherImport(e) || i >= 180) throw e;
+        await waitForOtherImport(target, say);
+      }
+    }
+  }
   // Objects that can hold a secret (and attachments, deletes) go through their own API after SailPoint's import or draft.
   const cov = run.load<Coverage | null>('coverage.json', null);
   const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id), String(run.load<Plan>('plan.json').stage ?? ''), secretsNeeded(run.load<Plan>('plan.json')));
@@ -1479,7 +1501,7 @@ ${message}`, reason, until);
       j.importing = { keys: part.map(keyOf), at: now() };
       run.save('deploy-journal.json', j);
       try {
-        res = await following(job, run, actor, () => importConfig(target, { ...bundle, objects: file }, { name: `iscdm-${run.id}${phase.phase === 'import2' ? '-2' : ''}`, ...job }));
+        res = await following(job, run, actor, () => importConfig(target, { ...bundle, objects: file }, { name: `iscdm-${run.id}${phase.phase === 'import2' ? '-2' : ''}`, ...job, ...(j.written.length || j.importDone ? {} : { otherImport: 'throw' as const }) }));
       } catch (e) {
         // Still running at SailPoint: the next attempt follows the same job. Any other answer: nothing was imported.
         if (isStillRunning(e)) j.importing.stillRunning = true; else delete j.importing;

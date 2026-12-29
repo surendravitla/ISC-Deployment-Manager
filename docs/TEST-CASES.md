@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-239 cases. On a real tenant: 196 yes, 8 planned only, 24 not yet, 11 not needed there. A note says when only part of a case was tried.
+240 cases. On a real tenant: 197 yes, 8 planned only, 24 not yet, 11 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -359,4 +359,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 236 | A new source with an address and user of the sandbox | Told; can be given as values per tenant | values | Yes |
 | 237 | The owner of a source is written with other capitals, is missing, or shares a name with others | Found whatever the capitals; the other two are blocked when planning | needs | Yes |
 | 238 | A rule, call or mail with other addresses inside than the target has, or with one of a test system | Told, with both addresses | ownvalues | Yes |
-| 239 | Files that give one object different ids, as when they were exported at different times | The name decides; nothing is reported missing that is in the plan | needs | Not yet |
+| 239 | Files that give one object different ids, as when they were exported at different times | The name decides; nothing is reported missing that is in the plan | needs | Yes |
+| 240 | Several pipelines and the app deploy to one tenant at once | Each waits for the import of the other; what that one changed is seen first | oneimport | Not yet |

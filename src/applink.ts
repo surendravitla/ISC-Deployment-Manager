@@ -30,7 +30,8 @@ export function whereRun(): { tool: string; url: string } {
   if (e.GITLAB_CI) return { tool: 'GitLab', url: e.CI_PIPELINE_URL ?? '' };
   if (e.GITHUB_ACTIONS) return { tool: 'GitHub', url: `${e.GITHUB_SERVER_URL}/${e.GITHUB_REPOSITORY}/actions/runs/${e.GITHUB_RUN_ID}` };
   if (e.TF_BUILD) return { tool: 'Azure DevOps', url: encodeURI(`${e.SYSTEM_COLLECTIONURI ?? ''}${e.SYSTEM_TEAMPROJECT ?? ''}/_build/results`) + `?buildId=${e.BUILD_BUILDID}` };
-  if (e.JENKINS_URL) return { tool: 'Jenkins', url: e.BUILD_URL ?? '' };
+  // Without an address in its own settings Jenkins gives no JENKINS_URL, only the names of the build.
+  if (e.JENKINS_URL || e.JENKINS_HOME || /^jenkins-/.test(e.BUILD_TAG ?? '')) return { tool: 'Jenkins', url: e.BUILD_URL ?? '' };
   return { tool: 'Pipeline', url: '' };
 }
 

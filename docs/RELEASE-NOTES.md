@@ -75,6 +75,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   SAP system, files on a share, buckets, queues and channels.
 - **Files with different ids for one object.** Files exported at different times, or written by hand, can give the same source two ids.
   SailPoint's import check then said that it was missing, though it was in the same deployment. The name decides now.
+- **Several pipelines at once.** SailPoint takes one import at a time on a tenant. A deployment that met another one failed; it waits now,
+  for an hour at most, and then looks at the tenant again before it writes. Where an attempt stops with nothing written, the app says why
+  beside "Approved, not deployed", for a pipeline's deployment as well.
 - **What is left of the sandbox is found.** The plan names every object that still has the address of the sandbox tenant in it, in a
   transform, a rule or a form as well, and a rule with a password in its code.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test

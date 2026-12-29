@@ -9,7 +9,7 @@ import { File as NodeFile } from 'node:buffer';
 import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
 import { plainItem } from './gitfiles';
-import { BUSY_IDENTITIES, noteWait } from './slowdown';
+import { BUSY_IDENTITIES, OTHER_IMPORT, noteWait } from './slowdown';
 import { reserve } from './ratelimit';
 import { ExportDoc, keyOf, withoutRunState } from './spconfig';
 
@@ -59,6 +59,20 @@ function messageText(m: any): string {
 const BUSY = /while identity tasks? (is|are) in progress/i;
 const BUSY_TRIES = 40;
 
+/** SailPoint runs one import at a time on a tenant: another deployment, a pipeline or somebody in the console has one running. */
+export const isOtherImport = (e: unknown): boolean => /another import is in progress/i.test(String((e as Error)?.message ?? ''));
+const otherImportSeconds = () => Math.min(20, getPollSeconds() * 10);
+/** How often an import is offered again while another one runs: about an hour, and ten minutes for a preview. */
+const OTHER_TRIES = 180, OTHER_PREVIEW_TRIES = 30;
+
+/** Waits for the other import once. */
+export async function waitForOtherImport(client: IscClient, say?: (s: string) => void): Promise<void> {
+  const seconds = otherImportSeconds();
+  say?.(`Another import is running on ${client.tenantName}, and SailPoint takes one at a time; trying again in ${seconds} seconds`);
+  noteWait({ seconds, tenant: client.tenantName, what: OTHER_IMPORT });
+  await sleep(seconds);
+}
+
 export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportOptions = {}): Promise<ImportOutcome> {
   let out = await importOnce(client, doc, o);
   const imported = new Set(out.imported);
@@ -78,14 +92,13 @@ export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportO
 interface ImportOptions {
   preview?: boolean; name?: string; timeoutSeconds?: number;
   say?: (s: string) => void; onStarted?: (jobId: string) => void; followJobId?: string;
+  /** Another import running: say so instead of waiting, because the caller has to look at the tenant again first. */
+  otherImport?: 'throw';
 }
 
 const RULE_IMPORT = 'call:POST /connector-rules/v1/import';
 
-async function importOnce(client: IscClient, doc: ExportDoc, o: {
-  preview?: boolean; name?: string; timeoutSeconds?: number;
-  say?: (s: string) => void; onStarted?: (jobId: string) => void; followJobId?: string;
-} = {}): Promise<ImportOutcome> {
+async function importOnce(client: IscClient, doc: ExportDoc, o: ImportOptions = {}): Promise<ImportOutcome> {
   const api = client.api(SPConfigApi);
   const preview = o.preview === true;
   // Never carry one tenant's aggregation bookmarks or counts into another (see isRunState).
@@ -95,10 +108,17 @@ async function importOnce(client: IscClient, doc: ExportDoc, o: {
   // An earlier attempt started this import and stopped following it: follow the same job, don't import again.
   // An import with connector rules in it uses SailPoint's own call for importing them, which has an allowance.
   if (!preview && !o.followJobId && doc.objects.some((x) => keyOf(x).startsWith('CONNECTOR_RULE::'))) await reserve(client.tenantName, RULE_IMPORT);
-  const started: any = o.followJobId ? { jobId: o.followJobId } : await client.call(`SP-Config import${preview ? ' preview' : ''}`, () =>
+  const start = () => client.call(`SP-Config import${preview ? ' preview' : ''}`, () =>
     // No "options" part: some tenants answer HTTP 500 to a preview that carries {excludeBackup: true}. Previews make
     // no backup anyway, and real imports keep SailPoint's default (back up first), which rollback relies on.
     api.importSpConfigV1({ data: file, preview }));
+  let started: any = o.followJobId ? { jobId: o.followJobId } : null;
+  for (let i = 0; !started; i++) {
+    try { started = await start(); } catch (e) {
+      if (!isOtherImport(e) || o.otherImport === 'throw' || i >= (preview ? OTHER_PREVIEW_TRIES : OTHER_TRIES)) throw e;
+      await waitForOtherImport(client, o.say);
+    }
+  }
   const jobId = String(started?.jobId ?? started?.id ?? '');
   if (!jobId) throw new IscError(`SP-Config import did not return a job id: ${JSON.stringify(started).slice(0, 300)}`);
   if (!o.followJobId) o.onStarted?.(jobId);

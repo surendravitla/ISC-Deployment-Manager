@@ -390,6 +390,12 @@ function whyOf(run: Run, label: string, events: ReturnType<Run['events']>): stri
     const no = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'reject').pop();
     return no?.comment ? `${no.approver}: ${no.comment}` : null;
   }
+  // An attempt that wrote nothing leaves it approved. The app says why it isn't deployed, until something else happens to it.
+  if (label === 'Approved, not deployed') {
+    const last = [...events].reverse().find((x) => ['deploy-failed', 'apply-blocked', 'planned', 'approve', 'deploy-resumed'].includes(x.event)) as { event: string; error?: string; errors?: string[]; problems?: string[] } | undefined;
+    const said = last?.event === 'deploy-failed' || last?.event === 'apply-blocked' ? last.error || last.errors?.[0] || last.problems?.[0] : undefined;
+    return said ? `The last attempt to deploy stopped, and nothing was written: ${plainError(said).slice(0, 400)}` : null;
+  }
   if (label !== 'Deploy stopped part-way') return null;
   const e = [...events].reverse().find((x) => x.event === 'deploy-failed') as { error?: string; errors?: string[] } | undefined;
   const said = e?.error || e?.errors?.[0];

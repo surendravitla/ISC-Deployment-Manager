@@ -7,6 +7,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 /** SailPoint works through people first: said in its own words, since it isn't a limit. */
 export const BUSY_IDENTITIES = 'identity tasks in progress';
 
+/** The tenant takes one import at a time, whoever started the other one. */
+export const OTHER_IMPORT = 'another import in progress';
+
 export interface SlowDown { seconds: number; tenant: string; what: string }
 
 const listening = new AsyncLocalStorage<(w: SlowDown) => void>();
