@@ -79,6 +79,12 @@ const LIVE = new Set(['IDENTITY', 'ENTITLEMENT', 'CLUSTER']);
 const isRefType = (t: string) => !!EXPORT_REF_TYPES[t] || LIVE.has(t);
 const hex32 = /^[0-9a-f]{32}$/i;
 const dashed = (id: string) => (hex32.test(id) ? `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}` : id);
+/** Who has this name in any capitals: by user name, otherwise by display name. */
+function anyCapitals(hits: any[], name: string): any[] {
+  const is = (x: unknown) => String(x ?? '').toLowerCase() === name.toLowerCase();
+  const byName = hits.filter((h) => is(h.name));
+  return byName.length ? byName : hits.filter((h) => is(h.displayName));
+}
 const plain = (id: string) => id.replace(/-/g, '');
 
 /** Finds target ids by name, for configuration objects, identities and entitlements. */
@@ -86,6 +92,8 @@ export class Resolver {
   private readonly config = new Map<string, string>();
   private readonly cache = new Map<string, string | null>();
   /** References prefetch searched for and found none or several of. */
+  /** Names more than one person has. */
+  several = new Set<string>();
   private readonly settled = new Set<string>();
   /** Sandbox id (any format) → target id. */
   readonly ids = new Map<string, string>();
@@ -165,6 +173,7 @@ export class Resolver {
       const api = this.client.api(SearchApi);
       return ((await this.client.call(`Search ${index}`, () => api.searchPostV1({ search: { indices: [index], query: { query } } as any, limit: 250 }))) ?? []) as any[];
     };
+    const unseen: string[] = [];
     for (const part of chunks([...people])) {
       const hits = await many('identities', part.map((n) => `name.exact:${JSON.stringify(n)} OR displayName.exact:${JSON.stringify(n)}`).join(' OR ')).catch(() => null);
       if (!hits || hits.length >= 250) continue;
@@ -173,7 +182,18 @@ export class Resolver {
         let mine = hits.filter((h) => h.name === n);
         if (mine.length !== 1) mine = hits.filter((h) => h.displayName === n || h.name === n);
         if (mine.length === 1) this.cache.set(`IDENTITY|${n}||`, String(mine[0].id));
-        else this.settled.add(`IDENTITY|${n}||`);
+        else if (!mine.length) unseen.push(n);
+        else { this.settled.add(`IDENTITY|${n}||`); this.several.add(n); }
+      }
+    }
+    // Not written this way: once more, whatever the capitals. A user name is the same one in capitals.
+    for (const part of chunks(unseen)) {
+      const hits = await many('identities', part.map((n) => `name:${JSON.stringify(n)} OR displayName:${JSON.stringify(n)}`).join(' OR ')).catch(() => null);
+      if (!hits || hits.length >= 250) continue;
+      for (const n of part) {
+        const mine = anyCapitals(hits, n);
+        if (mine.length === 1) this.cache.set(`IDENTITY|${n}||`, String(mine[0].id));
+        else { this.settled.add(`IDENTITY|${n}||`); if (mine.length) this.several.add(n); }
       }
     }
     for (const part of chunks([...ents.values()])) {
@@ -218,7 +238,9 @@ export class Resolver {
       const q = JSON.stringify(name);
       let hits = (await this.search('identities', `name.exact:${q}`)).filter((h) => h.name === name);
       if (hits.length !== 1) hits = (await this.search('identities', `displayName.exact:${q}`)).filter((h) => h.displayName === name || h.name === name);
+      if (!hits.length) hits = anyCapitals(await this.search('identities', `name:${q} OR displayName:${q}`), name);
       id = hits.length === 1 ? String(hits[0].id) : null;
+      if (id === null) { this.settled.add(sig); if (hits.length > 1) this.several.add(name); }
     } else if (type === 'ENTITLEMENT') {
       const q = `name.exact:${JSON.stringify(name)}${sourceName ? ` AND source.name.exact:${JSON.stringify(sourceName)}` : ''}`;
       const hits = (await this.search('entitlements', q)).filter((h) => h.name === name && (!sourceName || h.source?.name === sourceName));
@@ -440,6 +462,22 @@ async function missingMetadata(client: IscClient, items: SpItem[]): Promise<stri
     for (const v of a.values ?? []) if (!values.has(String(v?.value ?? v))) out.push(`${key}: the access model attribute ${name} has no value "${v?.name || v?.value || v}" in ${client.tenantName}. Add it there first.`);
   }
   return out;
+}
+
+/** The people that sources and other types with a route of their own name: they are written by id, so each has to be found now, not during the deploy. */
+export async function preflightPeople(client: IscClient, items: SpItem[], target: ExportDoc, matched: string[] = []): Promise<string[]> {
+  const r = new Resolver(client, target, null);
+  r.matched = new Set(matched);
+  await r.prefetch(items);
+  const problems = new Set<string>();
+  for (const it of items) {
+    const refs: Ref[] = [];
+    collectRefs(keyOf(it), it.object ?? {}, '', refs);
+    for (const ref of refs) if (ref.type === 'IDENTITY' && ref.name && !(ref.id && r.matched.has(ref.id)) && !await r.resolve('IDENTITY', ref.name)) {
+      problems.add(`${ref.from}: ${ref.path || 'it'} needs identity "${ref.name}", ${r.several.has(ref.name) ? 'and several people in the target have that name. Choose one' : "which wasn't found in the target"}.`);
+    }
+  }
+  return [...problems];
 }
 
 export async function preflightObjects(client: IscClient, items: SpItem[], target: ExportDoc, source: IscClient | null = null,

@@ -12,7 +12,7 @@ import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig } from './spimport';
-import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, typesNeeded } from './objectapi';
+import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, preflightPeople, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -24,8 +24,8 @@ import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSec
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
-import { withoutValue } from './valuetable';
-import { leftFromSandbox, ownLines, ownValues } from './ownvalues';
+import { likelyFields, withoutValue } from './valuetable';
+import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalues';
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
@@ -295,6 +295,16 @@ const NEVER_CHANGES: Record<string, [string, string]> = {
   TRANSFORM: ['type', 'the type of an existing transform'], CONNECTOR_RULE: ['type', 'the type of an existing connector rule'], TRIGGER_SUBSCRIPTION: ['triggerId', 'the trigger of an existing subscription'],
 };
 
+/** What SailPoint's import check found wrong, in plain words, and not what the app said better already. */
+export function importSaid(errors: string[], said: string[]): string[] {
+  return errors.flatMap((m) => {
+    const ref = /Unable to resolve reference for object \[type: (\w+), id: [^,\]]*, name: (.+?)\]/.exec(m);
+    if (!ref) return [`SailPoint import check: ${m}`];
+    const what = `${ref[1]} "${ref[2]}"`;
+    return said.some((x) => x.includes(what)) ? [] : [`SailPoint import check: ${what} is used by something in this deployment and wasn't found in the target.`];
+  });
+}
+
 export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient, o: PlanOptions): Promise<Plan> {
   const say = o.progress ?? (() => undefined);
   if (o.policy) configureExtras(o.policy);
@@ -470,6 +480,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       say(`Checking that ${objs.length} object${objs.length === 1 ? '' : 's'} can be written through SailPoint's APIs (references found in ${target.tenantName})`);
       for (const p of await preflightObjects(target, objs, targetExport, o.source ?? null, bundle.objects.map(keyOf), matched?.ids)) routeBlockers.push(`Deploy check: ${p}`);
     }
+    const sources = bundle.objects.filter((it) => keyOf(it).startsWith('SOURCE::'));
+    if (sources.length) for (const p of await preflightPeople(target, sources, targetExport, matched?.ids)) routeBlockers.push(`Deploy check: ${p}`);
   }
   // With SailPoint's import alone, a type it can't import would be approved, "deployed" and never written.
   if (via === 'spconfig') for (const k of notImportable(bundle, cv?.coverage ?? null)) routeBlockers.push(importOnlyText(k));
@@ -538,6 +550,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (o.previous.problem) stageBlockers.push(`Deployment path: ${o.previous.problem}`);
     else if (o.previous.sourceBundleHash !== sourceBundleHash) stageBlockers.push(`Deployment path: this bundle isn't the one verified in ${o.previous.runId}.`);
   }
+  // Fields with an address of their own are spoken of field by field.
+  const toldPlaces = new Set(bundle.objects.flatMap((x) => likelyFields(x).map((f) => `${keyOf(x)}|${pathText(f.path)}`)));
   const p: Plan = {
     runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author, ...(o.writers?.length ? { writers: o.writers } : {}),
     target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
@@ -549,7 +563,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
     blockers: sayOnce([
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
-      ...(importCheck?.errors ?? []).map((m) => `SailPoint import check: ${m}`),
+      ...importSaid(importCheck?.errors ?? [], analysis.findings.filter((f) => f.level === 'blocker').map((f) => f.message)),
       ...stageBlockers,
       ...(blocksMissing && !exception ? unfilled.map((c) => c.text) : []),
       ...routeBlockers,
@@ -560,7 +574,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     visibility,
     cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
-      ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
+      ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
+      ...addressesInside(bundle.objects.filter((x) => touched.has(keyOf(x))), targetExport, target.tenantName, stage, toldPlaces), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
     importCheck,
     ...(deprecations ? { deprecations } : {}),
     impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,

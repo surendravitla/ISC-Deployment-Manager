@@ -72,6 +72,47 @@ export function ownValues(bundle: ExportDoc, there: ExportDoc, o: { keep: boolea
   return { bundle: { ...bundle, objects }, own };
 }
 
+const INSIDE = /\b(?:https?|ldaps?|s?ftp|wss?):\/\/([A-Za-z0-9.-]+)|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gi;
+const placesIn = (t: string): Set<string> => new Set([...t.matchAll(INSIDE)].map((m) => (m[1] ?? m[0]).toLowerCase()));
+const TESTING = /(?:^|[.@_-])(?:non-?prod|pre-?prod|dev|devl|test|tst|qa|uat|sit|sbx|sandbox|stg|stage|staging)\d*(?=[.@_-]|$)/i;
+
+/** Every text of an object with its place. */
+function texts(o: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (v: unknown, p: Path): void => {
+    if (typeof v === 'string') out.set(pathText(p), v);
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (!RUN_STATE.test(k)) walk(x, [...p, Array.isArray(v) ? Number(k) : k]);
+  };
+  walk(o, []);
+  return out;
+}
+
+/**
+ * Addresses inside longer texts: the code of a rule, the body of a call, the text of a mail. They can't be kept field by field, so it is said
+ * when the target's own would go, and when what comes looks like the address of a test system. `told`: places the plan speaks of already.
+ */
+export function addressesInside(items: SpItem[], there: ExportDoc, tenant: string, stage: string, told: Set<string>): { id: string; key: string; text: string }[] {
+  const now = new Map(there.objects.map((x) => [keyOf(x).toLowerCase(), x]));
+  const testing = TESTING.test(tenant) || TESTING.test(stage);
+  return items.flatMap((it) => {
+    const key = keyOf(it), theirs = now.get(key.toLowerCase());
+    const own = theirs ? texts(theirs.object) : null;
+    const lost = new Set<string>(), come = new Set<string>(), test = new Set<string>();
+    for (const [path, text] of texts(it.object)) {
+      if (told.has(`${key}|${path}`)) continue;
+      const mine = placesIn(text), was = placesIn(own?.get(path) ?? '');
+      const fresh = [...mine].filter((x) => !was.has(x)), gone = [...was].filter((x) => !mine.has(x));
+      if (fresh.length && gone.length) { fresh.forEach((x) => come.add(x)); gone.forEach((x) => lost.add(x)); }
+      else if (!testing) fresh.filter((x) => TESTING.test(x)).forEach((x) => test.add(x));
+    }
+    const few = (s: Set<string>) => [...s].slice(0, 4).join(', ') + (s.size > 4 ? ` and ${s.size - 4} more` : '');
+    return [
+      ...(lost.size ? [{ id: `address-inside:${key}`, key, text: `${key} has addresses inside its text or code, and they are other ones in ${tenant}: ${few(lost)} there now, ${few(come)} after this. Make sure these are meant for ${tenant}, or correct them in the object and plan again.` }] : []),
+      ...(test.size ? [{ id: `test-address:${key}`, key, text: `${key} brings what looks like the address of a test system to ${tenant}, inside its text or code: ${few(test)}. Correct it in the object, or give ${tenant}'s own under Values per tenant.` }] : []),
+    ];
+  });
+}
+
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
 const nameOf = (path: string) => path.replace(/^(connectorAttributes|definition)\./, '');
 

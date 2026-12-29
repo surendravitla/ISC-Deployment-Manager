@@ -18,7 +18,8 @@ const url = '$.connectorAttributes.url';
 
 test('fields that usually differ between tenants, and those that do not', () => {
   for (const [k, v] of [['url', 'https://x.acme.test'], ['host', 'db1'], ['clientId', 'abc'], ['client_id', 'abc'], ['IQServiceHost', 'iq1'], ['userName', 'svc'], ['anything', 'ldap://dc1:389'], ['notify', 'ops@acme.test'], ['domainDN', 'DC=acme,DC=test']] as const) assert.equal(differsByTenant(k, v), true, k);
-  for (const [k, v] of [['pageSize', 100], ['searchScope', 'SUBTREE'], ['sequenceNumberForEndpoint', '1'], ['contextUrl', 'users/list'], ['enabled', true], ['connectorClass', 'sailpoint.connector.Rest'], ['usernameAttribute', 'uid'], ['url', '/users'], ['url', '{{$.step.url}}'], ['description', 'hello'], ['host', '']] as const) assert.equal(differsByTenant(k, v), false, k);
+  for (const [k, v] of [['client', '100'], ['filePath', '/mnt/hr/users.csv'], ['share', '\\\\files\\hr\\x'], ['roleName', 'arn:aws:iam::1:role/x'], ['bucketName', 'acme-hr']] as const) assert.equal(differsByTenant(k, v), true, k);
+  for (const [k, v] of [['rootPath', '$'], ['resourcePath', '/api/users/x'], ['contextPath', '/api/users'], ['pageSize', 100], ['searchScope', 'SUBTREE'], ['sequenceNumberForEndpoint', '1'], ['contextUrl', 'users/list'], ['enabled', true], ['connectorClass', 'sailpoint.connector.Rest'], ['usernameAttribute', 'uid'], ['url', '/users'], ['url', '{{$.step.url}}'], ['description', 'hello'], ['host', '']] as const) assert.equal(differsByTenant(k, v), false, k);
   const w = item('WORKFLOW', 'Acme Flow', { definition: { steps: { 'HTTP Request': { attributes: { url: 'https://api-sandbox.acme.test', oAuthClientId: 'c1', headers: { 'x-api-key': 'abcdefgh123' } } } } } });
   assert.deepEqual(likelyFields(w).map((f) => f.path.join('/')), ['definition/steps/HTTP Request/attributes/url', 'definition/steps/HTTP Request/attributes/oAuthClientId']);
 });

@@ -109,3 +109,43 @@ test('a rule named in the connection of a source has to be there, also in an ope
   assert.match(odd.said, /"strict".* looks like the name of a rule/);
   assert.equal((await of({ buildMapRule: '', useRule: 'true', mergeMapsRule: null })).blockers, '');
 });
+
+test('the owner of a source is found whatever the capitals, as the plan says; one that is missing or shared by several is told before the deploy', async () => {
+  const owned = (name: string) => source({ features: [], owner: { type: 'IDENTITY', id: 'sbx-1', name } });
+  const env = await setup();
+  try {
+    env.prd.addIdentity('7'.repeat(32), 'Riley.Stone', 'Employees', { name: 'Riley.Stone' });
+    env.sbx.add(owned('riley.stone'));
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: { source_route: true } } }));
+    process.env.ISCDM_POLICY = 'policy.json';
+    writeFileSync('select.txt', 'SOURCE::Acme CRM\n');
+    assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/D', '--ticket', 'D', '--author', 'a'), 0);
+    assert.equal(await cli('approve', '--run', 'runs/D', '--approver', 'b'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/D', '--actor', 'c'), 0);
+    assert.equal((env.prd.objects['SOURCE::Acme CRM'].object as any).owner.id, '7'.repeat(32));
+    assert.equal(await cli('verify', '--run', 'runs/D', '--actor', 'c'), 0);
+  } finally { delete process.env.ISCDM_POLICY; await env.stop(); }
+  const missing = (await planOf('SOURCE::Acme CRM', (e) => { e.sbx.add(owned('No Body')); })).blockers;
+  assert.match(missing, /Needs identity "No Body" \(owner\)/);
+  assert.equal(missing.split('\n').length, 1, 'said once');
+  const twice = await planOf('SOURCE::Acme CRM', (e) => { for (const id of ['8', '9']) e.prd.addIdentity(id.repeat(32), 'Sam Hill', 'Employees', { name: 'Sam Hill' }); e.sbx.add(owned('Sam Hill')); });
+  assert.match(twice.blockers, /owner needs identity "Sam Hill", and several people in the target have that name/);
+});
+
+test('an attribute that a schema leaves unset is no change to one with an empty text', async () => {
+  const { normalize } = await import('../src/spconfig'), { compareForDeploy } = await import('../src/drift');
+  const of = (v: unknown): any => ({ version: 1, objects: [source({ schemas: [{ name: 'account', nativeObjectType: 'user', identityAttribute: v, displayAttribute: 'name' }] })] });
+  assert.deepEqual(compareForDeploy(normalize(of('')), normalize(of(null))).changed, {});
+  assert.equal(Object.keys(compareForDeploy(normalize(of('id')), normalize(of(''))).changed).length, 1);
+});
+
+test("what SailPoint's import check can't resolve is said in plain words, and only when the plan hasn't said it", async () => {
+  const { importSaid } = await import('../src/pipeline');
+  const raw = 'SOURCE: Unable to resolve reference for object [type: SOURCE, id: b8e7-1, name: Acme Gone] ({"operationType":"SOURCE"})';
+  assert.deepEqual(importSaid([raw], ['Needs SOURCE "Acme Gone" (source), which is neither']), []);
+  assert.deepEqual(importSaid([raw, 'Another'], []), ['SailPoint import check: SOURCE "Acme Gone" is used by something in this deployment and wasn\'t found in the target.', 'SailPoint import check: Another']);
+  const p = await planOf('ROLE::A', (e) => { e.sbx.add(named('ROLE', 'A', { enabled: false, owner: ref('IDENTITY', 'No Body', 'x'), accessProfiles: [], entitlements: [] })); });
+  assert.match(p.blockers, /Needs identity "No Body"/);
+  assert.match(p.said, /The owner "No Body"/, 'the button to choose another owner stands beside this');
+});

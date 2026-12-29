@@ -308,6 +308,11 @@ unless it says otherwise.
 | F23 | The server's backup, restored elsewhere | Pass | 183 deployments and all connections readable |
 | F24 | 1,270 deletes in one deployment | 1,269 gone, one form left: fixed | Deleted in 4 minutes. SailPoint answered "done" for the form and kept it; the check after the deploy found it. The app deletes again now |
 | F25 | Those 1,270 rolled back | Pass | All back in 4 minutes |
+| F26 | A source with a create policy, without the transforms it uses, and with them | Pass | Blocked with both names; with them in the same plan deployed, verified, rolled back |
+| F27 | A transform named with other capitals; a rule in the connection that is nowhere | Pass | Both blocked, with the right spelling and the place |
+| F28 | A source and a workflow in both tenants, each with its own address and user name | Pass | The target kept its own; only the other fields were written. Asked for, the plan replaces them with high risk |
+| F29 | Two people change the same workflow | Pass | The second was held, warned when planning from the old copy, and deployed only their own change. The first can't be rolled back before the second |
+| F30 | An owner written with other capitals | Fixed | A source passed the plan and would have been refused during the deployment |
 
 ### Capacity: objects from Git to one tenant
 

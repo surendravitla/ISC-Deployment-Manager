@@ -331,6 +331,10 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (item.self?.type === 'TRIGGER_SUBSCRIPTION') { delete o.triggerName; if (o.filter === '') o.filter = null; }
     // SailPoint drops the settings of a service desk integration that hold nothing.
     if (item.self?.type === 'SERVICE_DESK_INTEGRATION' && o.attributes) o.attributes = withoutEmpty(o.attributes);
+    // An attribute a schema doesn't name is unset or an empty text.
+    if (item.self?.type === 'SOURCE' && Array.isArray(o.schemas)) {
+      o.schemas = (o.schemas as any[]).map((x) => (x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v === '' && /Attribute$/.test(k) ? null : v])) : x));
+    }
     // No description, or an empty one: the same.
     if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.

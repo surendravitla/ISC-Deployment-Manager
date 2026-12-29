@@ -331,17 +331,23 @@ export function withProperties(values: TenantValue[], tenant: string, given: Rec
 
 const ENDS = new Set(['url', 'uri', 'host', 'hostname', 'server', 'servers', 'domain', 'port', 'user', 'username', 'login', 'issuer', 'audience', 'database', 'dbname', 'sid',
   'instance', 'endpoint', 'address', 'email', 'bucket', 'region', 'principal', 'workspace', 'subdomain', 'dn', 'forest', 'tenant', 'environment', 'arn', 'scope',
-  'client id', 'tenant id', 'account id', 'user id', 'subscription id', 'project id', 'org id', 'app id', 'application id', 'key id', 'user name', 'host name', 'search base', 'account name', 'service account', 'domain name', 'forest name']);
+  'client id', 'tenant id', 'account id', 'user id', 'subscription id', 'project id', 'org id', 'app id', 'application id', 'key id', 'user name', 'host name', 'search base', 'account name', 'service account', 'domain name', 'forest name',
+  'client', 'kid', 'key alias', 'organization', 'org', 'company', 'company id', 'channel', 'queue', 'topic', 'bucket name', 'container name', 'role arn']);
+/** A place on a disk or a file share, unless the field holds the path of a call. */
+const DISK = /^(?:\/[^/\s]+\/[^\s]|\\\\[^\s\\]+\\|[A-Za-z]:\\)/;
+const DISK_FIELD = /(file|file_?name|(?<!context|root|json|resource|request|url|x)_?path|folder|directory|share)$/i;
 /** Settings of how a connector works, which no tenant has of its own. */
 const NEVER = /(searchScope|sequenceNumberForEndpoint|ordinalNumberForEndpoint)$/i;
 const NOT_ENDS = /(class|type|script|template|version|format|namespace|attribute|filter|rule|pattern|schema|mapping)$/i;
-const ADDRESS = /^(https?|ldaps?|jdbc|sftp|ftp|wss?|amqps?):\S+$|^[^\s@]+@[^\s@]+\.[^\s@]+$|^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/i;
+const ADDRESS = /^arn:[a-z-]+:\S+$|^\\\\[^\s\\]+\\\S|^(https?|ldaps?|jdbc|sftp|ftp|wss?|amqps?):\S+$|^[^\s@]+@[^\s@]+\.[^\s@]+$|^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/i;
 
 /** Whether a field usually differs between tenants: an address, an account to sign in with, the name of an environment. */
 export function differsByTenant(leaf: string, value: unknown): boolean {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean' || typeof value === 'object') return false;
   const v = String(value);
-  if (/^\$\.|\{\{|^\/|^%%/.test(v) || v.length > 1000) return false;
+  if (/^\$\.|\{\{|^%%/.test(v) || v.length > 1000) return false;
+  if (DISK_FIELD.test(leaf) && DISK.test(v)) return true;
+  if (v.startsWith('/')) return false;
   if (ADDRESS.test(v)) return true;
   const words = leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   if (NEVER.test(leaf) || NOT_ENDS.test(leaf) || !words.length) return false;
