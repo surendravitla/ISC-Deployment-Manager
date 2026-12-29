@@ -10,8 +10,8 @@ import { Extras, validateExtras } from './extras';
 import { createHash } from 'node:crypto';
 import { evidenceFolderProblem } from './evidence';
 import { madeFrom } from './run';
-import { writeAtomic } from './shared';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { writeAtomic, makeDir } from './shared';
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DEFAULT_RATE_LIMITS, LimitKind, RateLimits } from './ratelimit';
 
@@ -530,7 +530,7 @@ export function writeSettings(path: string, next: Settings, by: string): string[
   else delete out.digest;
   out.roles = { ...(raw.roles ?? {}), admins: next.people.admins, authors: next.people.authors, approvers: next.people.approvers, deployers: next.people.deployers, viewers: next.people.viewers };
 
-  mkdirSync(dirname(path), { recursive: true });
+  makeDir(dirname(path));
   if (existsSync(path)) writeFileSync(join(dirname(path), 'policy.previous.json'), readFileSync(path));
   const tmp = `${path}.saving`;
   writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n');

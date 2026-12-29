@@ -7,11 +7,11 @@
  */
 import { readText } from './text';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
 import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, hearingWaits } from './slowdown';
-import { HOST, OWNER, acquire, lockHeld, mustBeThere, processAlive, writeAtomic } from './shared';
+import { HOST, OWNER, acquire, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
@@ -51,7 +51,7 @@ const file = (dataDir: string, id: string) => join(dataDir, 'jobs', `${id}.json`
 
 function persist(dataDir: string, job: JobRecord): void {
   mustBeThere(dataDir);
-  mkdirSync(join(dataDir, 'jobs'), { recursive: true });
+  makeDir(join(dataDir, 'jobs'));
   writeAtomic(file(dataDir, job.id), JSON.stringify(job, null, 2));
 }
 

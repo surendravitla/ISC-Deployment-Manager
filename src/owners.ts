@@ -3,7 +3,8 @@
  * person who is (or the admin the app signs in as, as a stand-in). Admins can remember a choice for a tenant,
  * so later deployments use it too. Choices are applied when planning, so the approval covers them.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { makeDir } from './shared';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { IscClient } from './client';
 import { AppliedSubstitution } from './governance';
@@ -52,7 +53,7 @@ export function readRemembered(dataDir: string): Record<string, OwnerChoice[]> {
 
 export function writeRemembered(dataDir: string, all: Record<string, OwnerChoice[]>): void {
   const f = join(dataDir, FILE);
-  mkdirSync(dirname(f), { recursive: true });
+  makeDir(dirname(f));
   writeFileSync(f, JSON.stringify(all, null, 2));
 }
 

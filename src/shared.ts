@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /** This process, as other computers see it. */
 export const HOST = process.env.ISCDM_HOST_ID || hostname();
@@ -41,6 +41,25 @@ export function mustBeThere(dir: string): void {
   if (home && home.dir === dir && markOf(dir) !== home.mark) throw new FolderAway(dir);
 }
 
+/**
+ * Makes a folder and what is above it, but never the folder everything is kept in: Windows still knows a network folder for
+ * some seconds after it is gone, and an empty one in its place would look as if everything were lost.
+ */
+export function makeDir(dir: string): void {
+  const base = home?.dir, below = base ? relative(base, dir) : '..';
+  if (!base || below.startsWith('..') || isAbsolute(below)) { mkdirSync(dir, { recursive: true }); return; }
+  let at = base;
+  for (const part of below.split(/[\\/]/).filter(Boolean)) {
+    at = join(at, part);
+    try { mkdirSync(at); } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') continue;
+      if (code === 'ENOENT') throw new FolderAway(base);
+      throw e;
+    }
+  }
+}
+
 interface LockFile { owner: string; host: string; at: string; what?: string }
 
 const lockPath = (dataDir: string, name: string) => join(dataDir, 'locks', `${name.replace(/[^A-Za-z0-9._-]/g, '_')}.lock`);
@@ -64,7 +83,7 @@ export class LockBusy extends Error {
 export function acquire(dataDir: string, name: string, what = 'This', staleMs = 3 * 60_000): { renew: () => void; release: () => void } {
   const p = lockPath(dataDir, name);
   mustBeThere(dataDir);
-  mkdirSync(join(dataDir, 'locks'), { recursive: true });
+  makeDir(join(dataDir, 'locks'));
   const body = (): string => JSON.stringify({ owner: OWNER, host: HOST, at: new Date().toISOString(), what } satisfies LockFile);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {

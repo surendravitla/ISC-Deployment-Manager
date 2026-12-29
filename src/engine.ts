@@ -53,7 +53,7 @@ import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
-import { HOST, holdLease, withLock, writeAtomic } from './shared';
+import { HOST, holdLease, withLock, writeAtomic, makeDir } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
 import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
@@ -789,7 +789,7 @@ const PLAN_EXPORTS = ['bundle.json', 'bundle-source.json', 'target-before.json',
 /** Moves the current plan's files to history/plan-N and returns N. Plans older than the last `keep` lose their exports. */
 function archivePlan(run: Run, keep = 3): number {
   const hist = join(run.dir, 'history');
-  mkdirSync(hist, { recursive: true });
+  makeDir(hist);
   let n = 1;
   while (existsSync(join(hist, `plan-${n}`))) n++;
   const to = join(hist, `plan-${n}`);
@@ -1354,7 +1354,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     const byHand = src ? await notMoved(src, dst) : [];
     const result: ScanResult = { ...(byHand.length ? { notMoved: byHand } : {}), at: now(), by: who.name, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
     const dir = scanDir(o, !!git);
-    mkdirSync(dir, { recursive: true });
+    makeDir(dir);
     // Kept so dependency suggestions on the New deployment page need no further tenant reads.
     writeSealed(dataDirOf(o), join(dir, 'sandbox.json'), sandbox);
     writeSealed(dataDirOf(o), join(dir, 'target.json'), target);
@@ -1486,7 +1486,7 @@ function newRunId(o: EngineOptions, ticket: string): string {
   // Taken by making its folder (which only one computer can do), or by reusing an unfinished one nobody is busy with.
   const take = (id: string): boolean => {
     const dir = join(o.runsDir, id);
-    mkdirSync(o.runsDir, { recursive: true });
+    makeDir(o.runsDir);
     try {
       mkdirSync(dir);
       return true;
@@ -2582,7 +2582,7 @@ export interface Template {
 const templatesFile = (o: EngineOptions) => join(dataDirOf(o), 'templates.json');
 const readTemplates = (o: EngineOptions): Template[] => (existsSync(templatesFile(o)) ? JSON.parse(readText(templatesFile(o))) : []);
 const writeTemplates = (o: EngineOptions, list: Template[]) => {
-  mkdirSync(dataDirOf(o), { recursive: true });
+  makeDir(dataDirOf(o));
   writeFileSync(templatesFile(o), JSON.stringify(list, null, 2));
 };
 const cleanKeys = (keys: unknown): string[] => [...new Set((Array.isArray(keys) ? keys : []).map(String).filter((k) => k.includes('::')))].slice(0, 20_000);
@@ -2947,7 +2947,7 @@ export async function changePlatform(o: EngineOptions, viewer: Viewer | null,
     throw new EngineError('Unknown change.', 400);
   }
   const log = join(dataDirOf(o), 'observations', 'changes.jsonl');
-  mkdirSync(dirname(log), { recursive: true });
+  makeDir(dirname(log));
   appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), by: who.name, ...req }) + '\n');
   return getPlatform(o, viewer);
 }
@@ -3269,7 +3269,7 @@ function readCredential(o: EngineOptions, id: string): CredentialRequest {
   return r;
 }
 function writeCredential(o: EngineOptions, r: CredentialRequest): void {
-  mkdirSync(credentialDir(o), { recursive: true });
+  makeDir(credentialDir(o));
   writeSealed(dataDirOf(o), credentialFile(o, r.id), r);
 }
 /** Every connected tenant, for a credential to replace there: the deployment path, then the sandbox and the tenant people sign in with. */

@@ -115,6 +115,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Signing out.** The page now says that you are still signed in to SailPoint in this browser, with a button to end that too.
 - **What the app does not move** (segments, campaign filters, password sync groups, access request applications) is named when you compare, so that somebody
   creates it in SailPoint. A description longer than SailPoint takes is said in the plan.
+- **Governance groups with members.** A group whose members don't exist in the target blocked the plan, and a group with other members in the sandbox stayed
+  "changed" for ever. Members belong to each tenant: the group is deployed, and the target keeps its own members.
+- **A team folder that goes away** is never made again as an empty folder, also when Windows still remembers it for some seconds.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

@@ -321,6 +321,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const tenantNames = [o.stage ?? '', target.tenantName].filter(Boolean);
   const nd = o.policy ? neverDeployFilter(sourceBundle, o.policy.extras, tenantNames) : { bundle: sourceBundle, left: [] as string[] };
   nd.bundle = logosFor(nd.bundle, tenantNames);
+  // Who is in a governance group belongs to each tenant. Left out here, nobody has to exist in the target for a group to be deployed.
+  const withMembers = new Set<string>();
+  nd.bundle = { ...nd.bundle, objects: nd.bundle.objects.map((x) => {
+    if (x.self?.type !== 'GOVERNANCE_GROUP' || !x.object || !('members' in x.object)) return x;
+    const { members, ...object } = x.object as Record<string, unknown>;
+    if (Array.isArray(members) && members.length) withMembers.add(keyOf(x));
+    return { ...x, object };
+  }) };
   const began = o.startedAt ?? Date.now();
   const origin = originOf(sourceBundle);
   const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames)
@@ -566,6 +574,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
     kept: linesOnce([...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
       ...Object.entries(res.fixed).map(([k, f]) => `${k}: ${fieldList(f)} ${f.length === 1 ? 'is' : 'are'} different in ${target.tenantName}. SailPoint sets ${f.length === 1 ? 'it' : 'them'} when a source is made and doesn't let anybody change ${f.length === 1 ? 'it' : 'them'}, so ${target.tenantName} keeps its own.`),
+      ...[...withMembers].filter((k) => thereNow.has(k.toLowerCase())).map((k) => `${k}: ${target.tenantName} keeps its own members. People aren't copied between tenants.`),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
     blockers: sayOnce([
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),

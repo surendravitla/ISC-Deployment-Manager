@@ -5,8 +5,9 @@
  * Objects the app deployed or rolled back are taken into the baseline at the next check without being
  * reported, so the app's own changes never show as drift. "Accept" makes the tenant as it is now the baseline.
  */
+import { makeDir } from './shared';
 import { whole } from './leftout';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient } from './client';
 import { compare } from './drift';
@@ -184,7 +185,7 @@ const readingBefore: Record<string, string> = Object.fromEntries(DEFAULT_TYPES.m
 
 export async function checkDrift(client: IscClient, dataDir: string, stage: string, actor: string, types?: string[], progress: (s: string) => void = () => undefined, keepDays = 365): Promise<DriftReport> {
   const dir = dirOf(dataDir, stage);
-  mkdirSync(dir, { recursive: true });
+  makeDir(dir);
   progress(`Reading ${client.tenantName}`);
   let current = await exportConfig(client, types?.length ? types : undefined, `iscdm drift check ${stage}`);
   writeJson(join(dir, 'current.json'), current);

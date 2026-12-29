@@ -13,10 +13,10 @@
  */
 import { readText } from './text';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isSealedName, open, seal } from './sealed';
-import { HOST, writeAtomic } from './shared';
+import { HOST, writeAtomic, makeDir } from './shared';
 import { userInfo } from 'node:os';
 import { stable } from './spconfig';
 
@@ -46,7 +46,7 @@ export interface AuditEvent {
 
 export class Run {
   constructor(readonly dir: string) {
-    mkdirSync(dir, { recursive: true });
+    makeDir(dir);
   }
 
   get id(): string {

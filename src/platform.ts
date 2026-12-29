@@ -9,10 +9,10 @@
  * cannot stop someone who also holds the key.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { secretsKey } from './connections';
-import { LockBusy, acquire, writeAtomic } from './shared';
+import { LockBusy, acquire, writeAtomic, makeDir } from './shared';
 
 // ------------------------------------------------------------------------------------------------ rules
 
@@ -220,7 +220,7 @@ export function readObservations(dataDir: string, tenant: string): Observations 
 }
 
 function write(dataDir: string, o: Observations): void {
-  mkdirSync(dirOf(dataDir), { recursive: true });
+  makeDir(dirOf(dataDir));
   o.updatedAt = new Date().toISOString();
   const body = JSON.stringify(o);
   const file = JSON.stringify({ body, sig: sign(dataDir, body) }, null, 1);

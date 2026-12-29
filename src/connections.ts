@@ -11,8 +11,9 @@
  *   to the environment value, if any. They are applied to the running process at once, so nothing restarts.
  * - Every change is written to settings-audit.jsonl without the value.
  */
+import { makeDir } from './shared';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface ConnectionField {
@@ -135,7 +136,7 @@ export function secretsKey(dataDir: string): Buffer {
   }
   const file = join(dataDir, 'connections.key');
   if (!existsSync(file)) {
-    mkdirSync(dataDir, { recursive: true });
+    makeDir(dataDir);
     writeFileSync(file, randomBytes(32).toString('base64'), { mode: 0o600, flag: 'wx' });
   }
   try { chmodSync(file, 0o600); } catch { /* Windows: permissions come from the folder */ }
@@ -148,7 +149,7 @@ function readStore(dataDir: string): Store {
 }
 
 function writeStore(dataDir: string, s: Store): void {
-  mkdirSync(dataDir, { recursive: true });
+  makeDir(dataDir);
   const p = storePath(dataDir);
   writeFileSync(`${p}.saving`, JSON.stringify(s, null, 2), { mode: 0o600 });
   renameSync(`${p}.saving`, p);
@@ -267,7 +268,7 @@ export function saveConnections(dataDir: string, groups: ConnectionGroup[], chan
   if (!changed.length) return { changed, problems };
   writeStore(dataDir, s);
   applyConnections(dataDir, true);
-  mkdirSync(dirname(auditPath(dataDir)), { recursive: true });
+  makeDir(dirname(auditPath(dataDir)));
   appendFileSync(auditPath(dataDir), JSON.stringify({ at, by, sections: ['connections'], changes: { connections: audit } }) + '\n');
   return { changed, problems };
 }

@@ -11,7 +11,8 @@
  * sandbox); then every list holding a secret is taken out of the import file and patched by path afterwards.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { makeDir } from './shared';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { JSON_PATCH, callNamed, getNamed, listNamed, multipart } from './endpoints';
@@ -129,7 +130,7 @@ export function safetyStatus(dataDir: string, _tenant: string, connectorType: st
 function saveSafety(dataDir: string, tenant: string, connectorType: string, r: SafetyResult): void {
   const all = readSafety(dataDir);
   (all[tenant] ??= {})[connectorType] = r;
-  mkdirSync(dataDir, { recursive: true });
+  makeDir(dataDir);
   writeFileSync(safetyFile(dataDir), JSON.stringify(all, null, 2));
 }
 
@@ -718,6 +719,6 @@ export function recordUploaded(dataDir: string, tenant: string, source: string, 
   let all: any = {};
   try { all = JSON.parse(readFileSync(f, 'utf8')); } catch { /* new */ }
   for (const x of files) ((all[tenant] ??= {})[source] ??= {})[x.name] = x.sha256;
-  mkdirSync(dataDir, { recursive: true });
+  makeDir(dataDir);
   writeFileSync(f, JSON.stringify(all, null, 2));
 }

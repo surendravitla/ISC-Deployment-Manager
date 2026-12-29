@@ -4,10 +4,11 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
+import { makeDir } from './shared';
 import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
 import { GitItem, originOf, repoFiles, secretEnvOf } from './gitfiles';
-import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient, IscError } from './client';
 import { DELETABLE, NOT_BROUGHT_BACK, RETIRABLE, deleteFeature, deleteObject, deletesInOrder, inUse, notDeletedReason, whatIsLost } from './deletes';
@@ -77,7 +78,7 @@ export function saveAttachment(dataDir: string, name: string, bytes: Buffer): { 
   if (!/^[A-Za-z0-9 ._()-]{1,120}$/.test(name)) throw new IscError('The file name may hold letters, digits, spaces and . _ - ( ) only.');
   const sum = sha256(bytes);
   const dir = join(attachDir(dataDir), sum);
-  mkdirSync(dir, { recursive: true });
+  makeDir(dir);
   writeFileSync(join(dir, name), bytes);
   return { name, bytes: bytes.length, sha256: sum };
 }
@@ -964,7 +965,7 @@ export function keepAttachmentsWithRun(run: Run, dataDir: string, bundle: Export
     const f = join(attachDir(dataDir), a.sha256, a.name);
     if (!existsSync(f)) continue;
     const dir = join(run.dir, 'files', a.sha256);
-    mkdirSync(dir, { recursive: true });
+    makeDir(dir);
     copyFileSync(f, join(dir, a.name));
   }
 }

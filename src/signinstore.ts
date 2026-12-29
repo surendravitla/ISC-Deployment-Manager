@@ -2,10 +2,10 @@
  * The sign-in client of a copy that runs on one person's own computer, entered on the page that opens the first time. Kept in
  * `sign-in.enc.json` in the data folder, encrypted with the same key as the saved connections. A server takes it from its environment.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { decrypt, encrypt, secretsKey } from './connections';
-import { syncedFolderProblem } from './shared';
+import { syncedFolderProblem, makeDir } from './shared';
 
 export interface StoredSignIn { tenantUrl: string; clientId: string; clientSecret: string }
 const fileOf = (dataDir: string) => join(dataDir, 'sign-in.enc.json');
@@ -32,7 +32,7 @@ export function teamFolderProblem(folder: string): string | null {
   if (synced) return synced;
   const probe = join(folder, `.write-test-${process.pid}`);
   try {
-    mkdirSync(folder, { recursive: true });
+    makeDir(folder);
     writeFileSync(probe, 'x');
     rmSync(probe);
     return null;

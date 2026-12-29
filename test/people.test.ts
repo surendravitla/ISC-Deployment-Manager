@@ -233,3 +233,18 @@ test('one person on their own computer deploys without a second person, also a d
   } finally { delete process.env.ISCDM_ALONE; }
   assert.deepEqual([loadPolicy(null).min_approvals, loadPolicy(null).forbid_self_approval, loadPolicy(null).forbid_approver_as_deployer], [1, true, true]);
 });
+
+test('a team folder that went away is never made again, also when Windows still says it is there', async () => {
+  const { makeDir, rememberHome } = await import('../src/shared');
+  const { existsSync, renameSync } = await import('node:fs');
+  const dir = join(env.dir, 'team'); mkdirSync(dir);
+  rememberHome(dir);
+  makeDir(join(dir, 'a', 'b')); makeDir(join(dir, 'a', 'b'));
+  assert.ok(existsSync(join(dir, 'a', 'b')));
+  renameSync(dir, `${dir}-away`);
+  assert.throws(() => makeDir(join(dir, 'a', 'c')), /can't be reached/);
+  assert.equal(existsSync(dir), false);
+  // Folders elsewhere are made as before.
+  makeDir(join(env.dir, 'x', 'y')); assert.ok(existsSync(join(env.dir, 'x', 'y')));
+  rememberHome(join(env.dir, 'none'));
+});

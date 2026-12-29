@@ -248,6 +248,7 @@ What it sets up:
 | Rights | It runs as `LOCAL SERVICE`, not as an administrator |
 | Network | The app answers HTTPS on port 443 itself, and the Windows firewall lets that port in. Port 80 only sends people on to HTTPS, if no other web server uses it |
 
+- **Deployments from Git, or exports to Git:** install Git for Windows on the server as well. Everything else works without it.
 - **Update:** unzip the newer download and run its `Install-Server.cmd`. Nothing is asked again; deployments and settings stay.
 - **New certificate:** `Install-Server.cmd -CertificateFile C:\new.pfx`.
 - **Another port than 443:** put it in the address, `https://deployments.company.com:8443`.
