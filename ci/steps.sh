@@ -8,7 +8,8 @@
 #   steps.sh approve    records APPROVER (several: one on each line) and says how many approvals are still needed
 #   steps.sh wait       with APPROVE_IN=app: waits until the deployment is approved in the app, for ISCDM_APP_WAIT minutes (60)
 #   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
-#   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added
+#   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added.
+#                       It stops when somebody changed one of its objects since; UNDO_LATER=true undoes that too
 #
 # From the tool: TICKET, TITLE, AUTHOR, ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY,
 # ISC_SRC_* for objects of the sandbox, and ISCDM_SECRET_<NAME> for secrets the files name.
@@ -147,6 +148,7 @@ case "${1:-}" in
     need DEPLOYER; need REASON
     set -- --run "$RUN" --actor "$DEPLOYER" --reason "$REASON"
     [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
+    [ "${UNDO_LATER:-false}" = true ] && set -- "$@" --undo-later
     tell start 'rolling back'
     # 75: SailPoint takes no more deletes for now. The rest is tried again, twice at most.
     tries=${TRIES:-3}; n=1; rc=0

@@ -14,7 +14,7 @@
  *   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--left FILE]
  *   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
  *   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
- *   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
+ *   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added] [--undo-later]
  *   report    --run runs/CHG1 [--out report.html]
   watch     --run runs/CHG1                         re-check sources and test identities now
   evidence  --run runs/CHG1                         export the evidence with its SHA-256 manifest
@@ -50,7 +50,8 @@ import { Approval, CHECK_KEYS, Checks, checkPlan, loadPolicy, openApprovals, res
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
-import { Plan, VerifyResult, retryCleanup } from './pipeline';
+import { Plan, VerifyResult, changedSinceDeploy, retryCleanup } from './pipeline';
+import { fieldList } from './words';
 import { canonicalHash } from './run';
 import { render } from './report';
 import { Run } from './run';
@@ -78,7 +79,7 @@ Deployment lifecycle (one folder per change under runs/):
   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--left FILE]
   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
-  rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added]
+  rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added] [--undo-later]
   report    --run runs/CHG1 [--out report.html]
   send      --run runs/CHG1 [--people people.txt] [--repository URL] [--approve-in app] [--doing deploying]   a pipeline's records to the app (ISCDM_APP_URL, ISCDM_APP_KEY)
   app-approvals --run runs/CHG1 --deployer test-deployer [--wait MINUTES]                 the approvals given there
@@ -90,7 +91,7 @@ Operations:
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
 Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
 
-const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
+const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { _: [] };
@@ -484,6 +485,14 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const del = a['delete-added'] === true || a['delete-added'] === 'true';
         // Rolled back before, and some deletes had to wait for SailPoint's allowance: only those are left to do.
         const waited = del && !!rbRun.load<{ deleteWaitsUntil?: string } | null>('rollback.json', null)?.deleteWaitsUntil;
+        // As in the app: somebody's newer change of the same object is not undone without a word.
+        const later = waited || a['undo-later'] ? [] : await changedSinceDeploy(rbRun, targetOf(a, policy, rbRun));
+        if (later.length) {
+          err(`ERROR: The rollback has not started. ${later.length === 1 ? 'An object' : `${later.length} objects`} of this deployment ${later.length === 1 ? 'was' : 'were'} changed after it, and a rollback would undo that too:`);
+          for (const x of later.slice(0, 50)) err(`  ${x.key}${x.gone ? ' (deleted)' : x.fields.length ? ` (${fieldList(x.fields)})` : ''}`);
+          err('To roll back anyway: --undo-later, or UNDO_LATER=true in a pipeline.');
+          return 1;
+        }
         const r = waited ? await retryCleanup(rbRun, targetOf(a, policy, rbRun), actor(a, 'actor'), log)
           : await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, del);
         log(`Restored ${r.restored.length} objects.`);

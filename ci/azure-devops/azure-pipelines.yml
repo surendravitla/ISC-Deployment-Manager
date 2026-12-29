@@ -52,12 +52,13 @@ parameters:
   - { name: rollbackOf, displayName: "Tenant to roll back: its id in the path (empty: the first)", type: string, default: ' ' }
   - { name: reason, displayName: Reason for the rollback, type: string, default: ' ' }
   - { name: deleteAdded, displayName: Also delete what it added, type: boolean, default: false }
+  - { name: undoLater, displayName: Also undo what others changed in its objects after it, type: boolean, default: false }
 
 variables:
   - group: isc-deployment
   # A private copy: 'https://$(APP_REPOSITORY_KEY)@github.com/acme/deployment-manager.git', with that key as a secret in the group.
   - { name: APP_REPOSITORY, value: 'https://github.com/surendravitla/ISC-Deployment-Manager.git' }
-  - { name: APP_VERSION, value: v1.2.0-rc.71 }   # pin a version
+  - { name: APP_VERSION, value: v1.2.0-rc.72 }   # pin a version
   - { name: APPROVE_IN, value: pipeline }         # or app: people approve in the app, and only there
   - { name: DEPLOY, value: auto }                 # with app: manual to have somebody start each deploy here
   - ${{ if eq(variables['Build.Reason'], 'Manual') }}:
@@ -311,12 +312,14 @@ stages:
                         DEPLOYER="$(node .iscdm/ci/azure-devops/record-approver.js Rollback)" || { [ $? = 3 ] && DEPLOYER="$BUILD_REQUESTEDFOREMAIL"; }
                         REASON="${RUN_REASON# }"; REASON="${REASON:-Rolled back from the pipeline}"
                         DELETE_ADDED="$(echo "$RUN_DELETE" | tr 'TF' 'tf')"
-                        export TICKET DEPLOYER REASON DELETE_ADDED
+                        UNDO_LATER="$(echo "$RUN_UNDO" | tr 'TF' 'tf')"
+                        export TICKET DEPLOYER REASON DELETE_ADDED UNDO_LATER
                         sh .iscdm/ci/steps.sh rollback
                       displayName: Roll back
                       env:
                         RUN_REASON: ${{ parameters.reason }}
                         RUN_DELETE: ${{ parameters.deleteAdded }}
+                        RUN_UNDO: ${{ parameters.undoLater }}
                         ISC_PRD_CLIENT_ID: $(ISC_PRD_CLIENT_ID)
                         ISC_PRD_CLIENT_SECRET: $(ISC_PRD_CLIENT_SECRET)
                         SYSTEM_ACCESSTOKEN: $(System.AccessToken)

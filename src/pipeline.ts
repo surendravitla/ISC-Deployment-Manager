@@ -33,7 +33,7 @@ import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource,
 import { looksSecret, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
-import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater } from './spconfig';
+import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
 import { Caution, httpSteps, isTold, linesOnce, planChecks, saidOnce, sharedNames } from './planchecks';
 import { classify as classifyAnswer } from './platform';
@@ -533,7 +533,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    cautions: saidOnce([...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
+    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
     importCheck,
     ...(deprecations ? { deprecations } : {}),
     impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,
@@ -1718,6 +1718,42 @@ function deployedMeanwhile(run: Run, tenant: string, since: string): Set<string>
     } catch { /* one that can't be read says nothing */ }
   }
   return out;
+}
+
+/**
+ * Changes of others that this plan would undo: the last deployment that wrote the same field found there what this one writes now. That
+ * happens when somebody works from an older copy, a branch without a colleague's change for example.
+ */
+export function takesBack(run: Run, tenant: string, modifies: Plan['modifies']): Caution[] {
+  const all = dirname(run.dir), keys = Object.keys(modifies);
+  if (!keys.length || !existsSync(all)) return [];
+  const last = new Map<string, { at: string; ticket: string; by: string; before: unknown; after: unknown }>();
+  for (const d of readdirSync(all)) {
+    if (join(all, d) === run.dir) continue;
+    try {
+      const other = new Run(join(all, d));
+      if (!other.has('deploy.json') || other.has('rollback.json')) continue;
+      const q = other.load<Plan>('plan.json');
+      if (!sameTenant(q.target, tenant) || !keys.some((k) => q.modifies[k])) continue;
+      const at = other.load<DeployRecord>('deploy.json').at;
+      for (const k of keys) for (const c of q.modifies[k] ?? []) {
+        const id = `${k}|${c.path}`, had = last.get(id);
+        if (!had || had.at < at) last.set(id, { at, ticket: q.ticket || other.id, by: q.author, before: c.target, after: c.bundle });
+      }
+    } catch { /* one that can't be read says nothing */ }
+  }
+  const same = (a: unknown, b: unknown) => stable(a ?? null) === stable(b ?? null);
+  return keys.flatMap((k) => {
+    const by = new Map<string, { at: string; by: string; paths: string[] }>();
+    for (const c of modifies[k]) {
+      const was = last.get(`${k}|${c.path}`);
+      if (!was || !same(was.before, c.bundle) || !same(was.after, c.target)) continue;
+      const g = by.get(was.ticket) ?? { at: was.at, by: was.by, paths: [] };
+      g.paths.push(c.path); by.set(was.ticket, g);
+    }
+    return [...by].map(([ticket, g]) => ({ id: `takes-back:${k}:${ticket}`, key: k,
+      text: `${k}: this takes back what ${ticket} (by ${g.by}) deployed at ${g.at.slice(0, 16).replace('T', ' ')} UTC: ${fieldList(g.paths)}. If that isn't meant, bring that change into yours and plan again.` }));
+  });
 }
 
 export async function configCheck(run: Run, target: IscClient, policy?: Policy): Promise<ConfigCheck> {

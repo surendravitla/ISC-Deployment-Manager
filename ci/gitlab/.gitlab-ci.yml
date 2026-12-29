@@ -42,11 +42,12 @@ spec:
     rollback_job: { default: "", description: "Roll back: number of the deploy job" }
     reason: { default: "Rolled back from the pipeline", description: "Roll back: why" }
     delete_added: { default: "false", options: ["false", "true"], description: "Roll back: also delete what it added" }
+    undo_later: { default: "false", options: ["false", "true"], description: "Roll back: also undo what others changed in its objects after it" }
 ---
 variables:
   # A private copy: "https://oauth2:$APP_REPOSITORY_KEY@github.com/acme/deployment-manager.git", with that key as a masked variable.
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.71"        # pin a version
+  APP_VERSION: "v1.2.0-rc.72"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
@@ -65,6 +66,7 @@ variables:
   # With two tenants: the environment of the first one, such as test, so that each has its own protection.
   FIRST_ENVIRONMENT: production
   DELETE_ADDED: { value: "$[[ inputs.delete_added ]]", expand: false }
+  UNDO_LATER: { value: "$[[ inputs.undo_later ]]", expand: false }
 
 default:
   image: node:22

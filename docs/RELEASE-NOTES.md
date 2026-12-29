@@ -54,6 +54,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   sign in, and everybody sees each other's plans and approves from their own computer.
 - **Features of a source are written.** A changed list of what a source's connector may do was planned and never written. What SailPoint
   fixes when a source is made (whether it is authoritative, for example) is told now, not planned.
+- **Several people, one object.** A plan says when it would take back what a colleague deployed, with the deployment, the person and the
+  fields, for example when a branch lacks their change. A rollback from a pipeline or the command line now stops, as in the app,
+  when somebody changed one of its objects since.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the

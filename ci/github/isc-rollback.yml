@@ -7,6 +7,7 @@ on:
       reason:       { description: "Why", required: true }
       next_stage:   { description: "Roll back the second tenant (NEXT_STAGE) instead of the first", type: boolean, default: false }
       delete_added: { description: "Also delete what it added. This can't be undone", type: boolean, default: false }
+      undo_later:   { description: "Also undo what others changed in its objects after it", type: boolean, default: false }
 permissions:
   contents: read
   actions: read
@@ -14,7 +15,7 @@ permissions:
 concurrency: { group: isc-deploy, cancel-in-progress: false }
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.71
+  APP_VERSION: v1.2.0-rc.72
 jobs:
   rollback:
     runs-on: ubuntu-latest
@@ -38,6 +39,7 @@ jobs:
       PR: ${{ inputs.pull_request }}
       REASON: ${{ inputs.reason }}
       DELETE_ADDED: ${{ inputs.delete_added }}
+      UNDO_LATER: ${{ inputs.undo_later }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -60,6 +62,7 @@ jobs:
           [ -n "$run" ] || { echo "::error::There is no record of a deployment of pull request $PR."; exit 1; }
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "evidence-$NEXT$sha" --dir runs
           [ "$DELETE_ADDED" = true ] && set -- --delete-added
+          [ "$UNDO_LATER" = true ] && set -- "$@" --undo-later
           [ -z "$ISCDM_APP_URL" ] || node .iscdm/dist/cli.js send --run "runs/$RUN" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" --doing "rolling back" || true
           node .iscdm/dist/cli.js rollback --run "runs/$RUN" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
           node .iscdm/dist/cli.js report --run "runs/$RUN"
