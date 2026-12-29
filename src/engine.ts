@@ -2071,8 +2071,9 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
   const wrote = !!(files['deploy.json'] || files['deploy-journal.json'] || files['rollback.json']);
   if (wrote && stage) markDeployed(dataDirOf(o), stage.name, [...plan.adds, ...Object.keys(plan.modifies)]);
   if (isNew && link.approveIn === 'app' && !link.problems.length && !wrote) {
-    await notify(policy, { event: 'planned', runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
-      summary: `Planned in ${link.tool} and waiting for approval here: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
+    const asks = approvalsNeeded(policy, plan, true).some((r) => r.count > 0);
+    await notify(policy, { event: 'planned', machineOnly: !asks, runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
+      summary: `Planned in ${link.tool}${asks ? ' and waiting for approval here' : ', no approval is needed'}: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
       facts: [['Changes', `${plan.adds.length} to create or delete, ${Object.keys(plan.modifies).length} to change`], ['Planned in', link.tool], ['Requested by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
@@ -3276,7 +3277,7 @@ export async function requestCredential(o: EngineOptions, viewer: Viewer | null,
   const r: CredentialRequest = { id: ticket, ticket, title: b.title.trim().slice(0, 200), stage: st.name, tenant: c.tenantName, query: b.query.trim().slice(0, 200), author: who.name, created: at, places, approvals: [], results: {}, state: { made: {}, undo: [] },
     events: [{ at, by: who.name, event: 'asked', text: `${places.length} place${places.length === 1 ? '' : 's'}` }] };
   writeCredential(o, r);
-  tell(p, r, who.name, 'planned', 'Credential to replace, waiting for approval', `${places.length} place${places.length === 1 ? '' : 's'} in ${r.tenant}. The new value is typed after the approval.`);
+  if (p.min_approvals > 0) tell(p, r, who.name, 'planned', 'Credential to replace, waiting for approval', `${places.length} place${places.length === 1 ? '' : 's'} in ${r.tenant}. The new value is typed after the approval.`);
   return credentialView(o, r, viewer);
 }
 

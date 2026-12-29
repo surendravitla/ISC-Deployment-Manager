@@ -87,6 +87,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Pipelines with no approval asked for.** With `APPROVE_IN` set to `app` and 0 approvals in both the app and policy.json, the pipeline stopped. It deploys now.
 - **Laptops with a shared folder.** When one laptop lost its network at a bad moment, a deployment on another could fail with "HTTP 409". It waits up to
   30 seconds now and goes on.
+- **No false approval emails.** With 0 approvals in Settings, a new plan still sent "Approval needed" by email, Slack and Teams. Nobody is asked now.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

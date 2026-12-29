@@ -50,6 +50,14 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   assert.equal(await cli('notify-test'), 1); // Teams endpoint is down, so the test command reports a failure
 });
 
+test('a plan that needs no approval asks nobody for one', async () => {
+  Object.assign(process.env, { ISCDM_EMAIL_TRANSPORT: 'json', SLACK_WEBHOOK_URL: `${svc.baseUrl}/slack`, WEBHOOK_URL: `${svc.baseUrl}/hook` });
+  const before = [sentEmails.length, svc.at('/slack').length];
+  await planCHG1({ min_approvals: 0, notifications: { email: { to: ['iam-team@acme.test'] } } });
+  assert.deepEqual([sentEmails.length, svc.at('/slack').length], before);
+  assert.match(svc.at('/hook').at(-1)!.body.summary, /No approval is needed\.$/);
+});
+
 test('Teams gets an Adaptive Card with a link', async () => {
   Object.assign(process.env, { TEAMS_WEBHOOK_URL: `${svc.baseUrl}/teams` });
   await planCHG1({ app_url: 'https://promo.acme.test' });

@@ -4,7 +4,7 @@
  */
 import { fieldList, plainError, rollbackLines, verifyFailure } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
-import { checkPlan } from './policy';
+import { checkPlan, requirementsNow } from './policy';
 import { IscClient, IscError } from './client';
 import { NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
 import { RECORD_PREFIX, pruneRecords, recordUpload, requestBackup } from './confighub';
@@ -50,10 +50,12 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
     run.audit('needs-fixing', o.author, { problems: problems.slice(0, 20) });
     return p;
   }
+  // Where no approval is needed there is nobody to ask: no message to people, only to the webhook and the ticket.
+  const asks = requirementsNow(policy, p).some((r) => r.count > 0);
   await announce(run, policy, target, 'planned', o.author,
-    `Planned: ${pipeline.planCounts(p)}. Waiting for approval.`,
+    `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { facts: [['Changes', changes(p)], ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings' });
+    { facts: [['Changes', changes(p)], ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
   return p;
 }
 
