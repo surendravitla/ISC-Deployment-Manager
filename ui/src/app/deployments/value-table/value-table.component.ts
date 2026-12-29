@@ -41,7 +41,7 @@ export class ValueTableComponent implements OnInit, OnDestroy {
   readonly search = signal('');
   readonly onlyMissing = signal(false);
   readonly shown = signal(PAGE);
-  /** Names of the variables the app looks for by itself, per secret and tenant. */
+  /** Names of the variables the app looks for automatically, per secret and tenant. */
   readonly names = signal<Record<string, Record<string, string>>>({});
   private readonly file = viewChild<ElementRef<HTMLInputElement>>('file');
   private writing: Promise<void> = Promise.resolve();

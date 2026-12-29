@@ -802,7 +802,7 @@
               </div>
             </div>
             <div class="row">
-              <label for="l-resume">Start again by itself after a wait<span class="sub">When a deploy, rollback or delete has to wait for one of these limits, it starts again at the time shown, as long as the app is open. Off: someone starts it again.</span></label>
+              <label for="l-resume">Start again automatically after a wait<span class="sub">When a deploy, rollback or delete has to wait for one of these limits, it starts again at the time shown, as long as the app is open. Off: someone starts it again.</span></label>
               <label class="check"><input id="l-resume" type="checkbox" [ngModel]="d.limits.resume_after_wait !== false" (ngModelChange)="d.limits.resume_after_wait = $event; touched()"> On</label>
             </div>
             <div class="row">
@@ -837,7 +837,7 @@
           @if (platformNote(); as n) { <p [class.error]="!n.ok" [class.quiet]="n.ok" role="status">{{ n.text }}</p> }
           @for (p of platform()?.published ?? []; track p.tenant) {
             <h3>SailPoint's limits on {{ p.tenant }}</h3>
-            <p class="quiet">The app counts its own calls and waits before a limit is reached; the work then continues by itself. Every other call: 100 in 10 seconds for each client.</p>
+            <p class="quiet">The app counts its own calls and waits before a limit is reached; the work then continues automatically. Every other call: 100 in 10 seconds for each client.</p>
             <div class="table-wrap"><table class="table w600">
               <thead><tr><th scope="col">Call</th><th scope="col">Limit</th><th scope="col">Used now</th></tr></thead>
               <tbody>@for (c of p.calls; track c.call) {

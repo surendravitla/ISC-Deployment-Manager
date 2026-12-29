@@ -951,7 +951,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
-  /** When a waiting step starts again by itself, looks again just after its time and follows it. */
+  /** When a waiting step starts again automatically, looks again just after its time and follows it. */
   private watchResume(): void {
     if (this.resumeTimer) clearTimeout(this.resumeTimer);
     this.resumeTimer = null;

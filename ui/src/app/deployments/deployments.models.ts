@@ -499,7 +499,7 @@ export interface JobRecord {
   error?: string;
   wait?: { message: string; until: string };
   result?: any;
-  /** The tenant asked the app to slow down; it carries on by itself. */
+  /** The tenant asked the app to slow down; it carries on automatically. */
   slow?: { until: string; tenant: string; what: string };
   deploymentId?: string;
 }
@@ -514,7 +514,7 @@ export interface ActionState {
   cannotRollbackReason: string | null;
   /** After a rollback: objects this deployment added that are still in the target. */
   leftToDelete?: string[];
-  /** The rest is deleted by itself once SailPoint's allowance is there again. */
+  /** The rest is deleted automatically once SailPoint's allowance is there again. */
   goesOnDeleting?: boolean;
   canRetryCleanup?: boolean;
   cannotRetryCleanupReason?: string | null;

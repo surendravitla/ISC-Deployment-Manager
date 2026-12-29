@@ -463,7 +463,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
         const at = done.wait?.until ? new Date(done.wait.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
         this.planWaiting.set(`Plan waiting${at ? ` until ${at}` : ''}. ${done.wait?.message ?? ''} `
           + (this.caps()?.resumeAfterWait !== false
-            ? 'It starts again by itself then, while the app is open; the deployment appears in the list once it is planned.'
+            ? 'It starts again automatically then, while the app is open; the deployment appears in the list once it is planned.'
             : `Choose "Make the plan" again${at ? ` after ${at}` : ' later'}.`));
         return;
       }

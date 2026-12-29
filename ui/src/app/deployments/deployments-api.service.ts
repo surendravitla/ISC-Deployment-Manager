@@ -281,7 +281,7 @@ export class DeploymentsApiService {
     }
   }
 
-  /** quiet: the page asks by itself, which doesn't count as somebody using the app. */
+  /** quiet: the page asks automatically, which doesn't count as somebody using the app. */
   private get<T>(path: string, quiet = false): Promise<T> {
     return this.send<T>('GET', path, undefined, 'json', true, quiet);
   }
@@ -291,7 +291,7 @@ export class DeploymentsApiService {
   }
 
   /**
-   * Every request goes through here. The browser sends the session cookie by itself; a request that changes
+   * Every request goes through here. The browser sends the session cookie automatically; a request that changes
    * something also carries the page's own token, which another site can't know.
    */
   private async send<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, responseType: 'json' | 'text' = 'json', again = true, quiet = false): Promise<T> {

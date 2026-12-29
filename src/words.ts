@@ -45,12 +45,11 @@ export interface RollbackLine { what: 'changed' | 'brought back' | 'deleted'; te
 export function rollbackLines(r: { restored: string[]; deleted?: string[] }, adds: string[]): RollbackLine[] {
   const gone = new Set(adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
   const back = r.restored.filter((k) => gone.has(k.toLowerCase())), changed = r.restored.filter((k) => !gone.has(k.toLowerCase())), deleted = r.deleted ?? [];
-  const those = (n: number) => `${n.toLocaleString('en-US')} object${n === 1 ? '' : 's'} that this deployment had`;
-  const was = (n: number) => (n === 1 ? 'was' : 'were');
+  const n = (k: string[], what: string) => `${k.length.toLocaleString('en-US')} ${what} object${k.length === 1 ? ' was' : 's were'}`;
   return ([
-    { what: 'changed', keys: changed, text: `${those(changed.length)} changed ${was(changed.length)} set back to ${changed.length === 1 ? 'its' : 'their'} earlier version.` },
-    { what: 'brought back', keys: back, text: `${those(back.length)} deleted ${was(back.length)} brought back.` },
-    { what: 'deleted', keys: deleted, text: `${those(deleted.length)} created ${was(deleted.length)} deleted.` },
+    { what: 'changed', keys: changed, text: `${n(changed, 'changed')} restored to ${changed.length === 1 ? 'its previous version' : 'their previous versions'}.` },
+    { what: 'brought back', keys: back, text: `${n(back, 'deleted')} recreated.` },
+    { what: 'deleted', keys: deleted, text: `${n(deleted, 'new')} removed.` },
   ] as RollbackLine[]).filter((x) => x.keys.length);
 }
 

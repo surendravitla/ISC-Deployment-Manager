@@ -540,7 +540,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const [call, n] of Object.entries(calls)) {
     const l = limitOf(i.target.tenantName, `call:${call}`);
     if (!l || n <= l.per) continue;
-    cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and continues by itself: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
+    cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and continues automatically: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
   }
 
   // A file or picture that isn't sent isn't a change: it stays out of the plan's list and of the order.

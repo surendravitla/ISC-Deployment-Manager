@@ -39,7 +39,7 @@
     <div class="rows">
       <div class="row"><label for="pl-name">Name of the pipeline<span class="sub">Shown with its deployments, for example "GitLab HR".</span></label>
         <input id="pl-name" type="text" maxlength="40" [ngModel]="name()" (ngModelChange)="name.set($event)"></div>
-      <div class="row"><span class="row-label">Approve its deployments in the app<span class="sub">The pipeline waits for the approval given here and then deploys by itself. It has no approval step of its own. Off: it approves by itself, and the app only shows it.</span></span>
+      <div class="row"><span class="row-label">Approve its deployments in the app<span class="sub">The pipeline waits for the approval given here and then deploys automatically. It has no approval step of its own. Off: it approves automatically, and the app only shows it.</span></span>
         <label class="check"><input type="checkbox" [ngModel]="approve()" (ngModelChange)="approve.set($event)"> On</label></div>
       <div class="row"><span class="row-label">Key<span class="sub">Hands in deployments of this pipeline and reads their approval. It opens nothing else.</span></span>
         <button class="btn" type="button" (click)="add()" [disabled]="busy() || !name().trim()"><app-icon name="plus" />Make a key</button></div>

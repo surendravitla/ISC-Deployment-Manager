@@ -105,9 +105,9 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     } else if ((e as Error).name === 'StillRunning') {
       // Not a failure: SailPoint is still working on it, and deploying again follows the same job.
     } else if (pipeline.isDeployPaused(e)) {
-      await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues by itself.' : ''}`, [], {
-        heading: 'Deploy paused', tone: 'todo', lead: `The deployment of ${p.ticket || run.id} to ${p.target} is paused before the end.`,
-        todo: e.until && policy.resume_after_wait !== false ? `You don't need to do anything while the app is running: it continues by itself at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
+      await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues automatically.' : ''}`, [], {
+        heading: 'Deploy paused', tone: 'todo', lead: `The deployment of ${p.ticket || run.id} to ${p.target} is paused.`,
+        todo: e.until && policy.resume_after_wait !== false ? `No action is needed while the app is running. It continues automatically at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
         facts: [['Reason', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', plainError((e as Error).message).slice(0, 400)], ['Started by', actor]] });
@@ -120,7 +120,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     ? `Deployed to ${p.target}. ${whatWasDeployed(p, deploy)}`
     : deploy.method === 'spconfig'
       ? `Deployed with SP-Config import (job ${deploy.deploy.jobId}).`
-      : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`, deploy.heldBack?.length ? [`SailPoint refused these objects, so they were left out: ${some(deploy.heldBack.map((x) => x.key))}`] : [],
+      : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`, deploy.heldBack?.length ? [`These objects were held back and not deployed: ${some(deploy.heldBack.map((x) => x.key))}`] : [],
     // The message about the checks follows within minutes and says it is deployed: one of the two is enough for people.
     { facts: [['Result', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : changes(p)], ['Deployed by', actor]], machineOnly: (o.verify !== false || !!o.checksFollow) && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
   if (policy.record_in_confighub && deploy.method !== 'confighub') {
@@ -176,7 +176,7 @@ export function whatWasDeployed(p: Pick<Plan, 'adds'>, d: pipeline.DeployRecord)
   const parts = ([[added, 'created'], [changed, 'changed'], [deleted, 'deleted']] as [number, string][]).filter(([n]) => n);
   // "4 objects were created and 1 was changed."
   const said = list(parts.map(([n, w], i) => `${i ? n.toLocaleString('en-US') : objects(n)} ${n === 1 ? 'was' : 'were'} ${w}`));
-  return `${said ? `${said}.` : 'No object had to be changed.'}${held ? ` ${objects(held)} ${held === 1 ? 'was' : 'were'} left out, because SailPoint refused ${held === 1 ? 'it' : 'them'}.` : ''}`;
+  return `${said ? `${said}.` : 'No object had to be changed.'}${held ? ` ${objects(held)} ${held === 1 ? 'was' : 'were'} held back and not deployed.` : ''}`;
 }
 
 /** A reminder that a deploy is still paused part-way (sent after 15 minutes, 1 hour and 4 hours). */
@@ -212,7 +212,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
         ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} is not as planned. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
         ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
       { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
-        ...(v.rollback ? { todo: 'You don\'t need to do anything now. The app rolled the deployment back automatically, and a second message says what was done.' } : {}) });
+        ...(v.rollback ? { todo: 'No action is needed. The app rolled the deployment back automatically. A second message describes what was done.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);
   }
   return v;
@@ -222,15 +222,15 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
   const done = rollbackLines(r, run.load<Plan>('plan.json').adds);
   const left = [
     ...(r.manualCleanup.length ? [`These objects were created by the deployment and are still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` SailPoint accepts no more deletes of this kind before ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
-    ...(r.notPutBack?.length ? [`These objects could not be set back completely: ${some(r.notPutBack.map((x) => x.key))}. The deployment page says why.`] : []),
+    ...(r.notPutBack?.length ? [`These objects could not be fully restored: ${some(r.notPutBack.map((x) => x.key))}. The deployment page says why.`] : []),
     ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there under Approvals, Connector Rules. If somebody approves them, they go live.`] : []),
     ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until it is approved, the deployed version stays live.`] : [])];
-  const result = done.map((x) => x.text).join(' ') || `Nothing in ${client.tenantName} had to be changed.`;
-  const LABEL = { changed: 'Set back', 'brought back': 'Brought back', deleted: 'Deleted' };
+  const result = done.map((x) => x.text).join(' ') || `Nothing had to be changed in ${client.tenantName}.`;
+  const LABEL = { changed: 'Restored', 'brought back': 'Recreated', deleted: 'Removed' };
   await announce(run, policy, client, 'rolled_back', actor, `Rolled back. ${result} Reason: ${r.reason}`, left, {
-    facts: [['Result', `${result}${left.length ? '' : ` Nothing of this deployment is left in ${client.tenantName}.`}`],
+    facts: [['Result', `${result}${left.length ? '' : ` The deployment is completely undone in ${client.tenantName}.`}`],
       ...done.map((x) => [LABEL[x.what], some(x.keys)] as [string, string]), ['Reason', r.reason], ['Rolled back by', actor]],
-    ...(left.length ? { todo: r.deleteWaitsUntil ? 'You don\'t need to do anything while the app is running: it deletes the remaining objects by itself.' : 'Some things are left to do. They are listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
+    ...(left.length ? { todo: r.deleteWaitsUntil ? 'No action is needed while the app is running. It deletes the remaining objects automatically.' : 'Some things are left to do. They are listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
 }
 
 export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void) {

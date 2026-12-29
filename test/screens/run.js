@@ -387,9 +387,9 @@ async function main() {
       if (rolledBack) {
         d.rolledBackAt = new Date().toISOString(); d.rolledBackBy = 'alex.morgan';
         d.rollback = { at: d.rolledBackAt, actor: 'alex.morgan', reason: 'The idle timeout was wrong', restored: ['SOURCE::Acme HR', 'WORKFLOW::Old joiner'], deleted: ['TRANSFORM::Cost Center 01'], deleteFailed: [], manualCleanup: [], lines: [
-          { what: 'changed', text: '1 object that this deployment had changed was set back to its earlier version.', keys: ['SOURCE::Acme HR'] },
-          { what: 'brought back', text: '1 object that this deployment had deleted was brought back.', keys: ['WORKFLOW::Old joiner'] },
-          { what: 'deleted', text: '1 object that this deployment had created was deleted.', keys: ['TRANSFORM::Cost Center 01'] }] };
+          { what: 'changed', text: '1 changed object was restored to its previous version.', keys: ['SOURCE::Acme HR'] },
+          { what: 'brought back', text: '1 deleted object was recreated.', keys: ['WORKFLOW::Old joiner'] },
+          { what: 'deleted', text: '1 new object was removed.', keys: ['TRANSFORM::Cost Center 01'] }] };
       }
       await route.fulfill({ response: r, json: d });
     };
@@ -400,7 +400,7 @@ async function main() {
     await look(admin, 'Verification failed', 'check-failed');
     await admin.unroute(theOne, failing); await admin.route(theOne, undone); await admin.reload(); await settle(admin);
     const undoneText = await admin.locator('section[aria-labelledby="rolled"]').innerText();
-    check('a rollback says what was set back, brought back and deleted', ['was set back to its earlier version', 'was brought back', 'was deleted'].every((x) => undoneText.includes(x)), undoneText);
+    check('a rollback says what was set back, brought back and deleted', ['was restored to its previous version', 'was recreated', 'was removed'].every((x) => undoneText.includes(x)), undoneText);
     await look(admin, 'Rolled back, in words', 'rolled-back-words');
     await admin.unroute(theOne, undone); await admin.reload(); await settle(admin);
 

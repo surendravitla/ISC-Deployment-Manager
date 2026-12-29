@@ -78,7 +78,7 @@ export async function removeUpload(client: IscClient, id: string): Promise<void>
 export function draftByHand(tenant: string, upload: string, why: 'licence' | undefined, what: 'deploy' | 'rollback'): string {
   return `Waiting for a draft. ${why ? `${tenant} isn't licensed for scheduled actions, which this app needs to prepare one` : "Configuration Hub hasn't prepared one through its API"}. `
     + `In Configuration Hub on ${tenant}, open Uploads, choose "${upload}" and select Prepare Draft for Deployment, then Create Draft. `
-    + `This ${what} continues by itself once the draft exists (it waits up to 30 minutes). SailPoint's own page may then show an error, because the draft is already used: close it.`;
+    + `This ${what} continues automatically once the draft exists (it waits up to 30 minutes). SailPoint's own page may then show an error, because the draft is already used: close it.`;
 }
 
 export async function uploadBundle(client: IscClient, bundle: ExportDoc, name: string, timeoutSeconds = 1800): Promise<string> {

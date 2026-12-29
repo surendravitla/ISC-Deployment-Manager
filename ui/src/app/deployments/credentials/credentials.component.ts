@@ -159,7 +159,7 @@ export class CredentialsComponent implements OnInit, OnDestroy {
       let job = await start();
       while (job.status === 'running') {
         if (this.stopped) return;
-        this.busy.set(job.slow ? `${job.slow.tenant} asked the app to slow down. It carries on by itself.` : `${job.step}...`);
+        this.busy.set(job.slow ? `${job.slow.tenant} asked the app to slow down. It carries on automatically.` : `${job.step}...`);
         await new Promise((r) => setTimeout(r, 700));
         job = await this.api.job(job.id);
       }

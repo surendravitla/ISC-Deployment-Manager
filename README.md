@@ -467,7 +467,7 @@ Each plan shows the steps it will run, in this order:
 Types neither route covers are named in the plan as blockers. Those can still be deployed with
 `"deploy_via": "confighub"`. `"deploy_via": "spconfig"` uses the import API alone. Configuration Hub's API
 can only make drafts through a scheduled action, and on some tenants that produces no draft. In that case
-the app tells the deployer to prepare the draft in Configuration Hub, then continues by itself.
+the app tells the deployer to prepare the draft in Configuration Hub, then continues automatically.
 
 ## Rate limits (shared per target tenant)
 
@@ -479,7 +479,7 @@ SailPoint platform shows each with what is used of it now.
 
 | Call | SailPoint allows (per tenant) | Used by this app |
 |---|---|---|
-| Configuration Hub deploy (`POST /configuration-hub/v1/deploys`) | 5 per 10 minutes | Deploys and rollbacks with `"deploy_via": "confighub"` (one each; 2 when a failed verification rolls back by itself) |
+| Configuration Hub deploy (`POST /configuration-hub/v1/deploys`) | 5 per 10 minutes | Deploys and rollbacks with `"deploy_via": "confighub"` (one each; 2 when a failed verification rolls back automatically) |
 | Configuration Hub upload (`POST /configuration-hub/v1/backups/uploads`) | 10 per 20 minutes | The same deploys and rollbacks (one each), and the record of each deploy when "Record in Configuration Hub" is on |
 | Create a connector rule (`POST /connector-rules/v1`) | 10 per 20 minutes | New rules from Git, one each |
 | Change a connector rule (`PUT /connector-rules/v1/{id}`) | 15 per 10 minutes | Changed rules from Git, one each |
@@ -492,7 +492,7 @@ SailPoint platform shows each with what is used of it now.
 | Every other call | 100 per 10 seconds for each client and API version | Kept to 80 |
 
 A plan that needs more of these calls than fit says so, with the waiting it means. The deploy writes what fits, waits and
-continues by itself. SailPoint has also paused creating and changing workflows that have an HTTP action. Existing ones keep
+continues automatically. SailPoint has also paused creating and changing workflows that have an HTTP action. Existing ones keep
 running. The plan says which workflows have one; if the tenant refuses it, that workflow is held back before anything of it
 is switched off, and the rest deploys.
 
@@ -513,9 +513,9 @@ How the app keeps to them:
 - **Plans count their searches.** SailPoint limits searches per tenant (a plan of 217 access objects was refused
   on a real tenant after 81). Owners and entitlements are looked up 40 to a search, and impact counts stop at
   "Most searches in one plan" (Settings › Limits and links, 60 by default), changed objects first. The plan lists
-  what it didn't count. A plan stopped by a limit starts again by itself like a deploy, at most 3 times in a row.
+  what it didn't count. A plan stopped by a limit starts again automatically like a deploy, at most 3 times in a row.
 - **A wait is not a failure.** The deployment stays approved and ready, the page shows when it can start, and
-  the evidence report lists the wait under "Waits for ISC rate limits". With "Start again by itself after a wait"
+  the evidence report lists the wait under "Waits for ISC rate limits". With "Start again automatically after a wait"
   on (Settings › Limits and links, on by default), the deploy, rollback or delete starts again at that time while
   the app is open, and the page follows it. A wait longer than 6 hours is left for a person. A draft prepared before a waiting
   Configuration Hub deploy is used again, so the next attempt needs no second upload. If only the record upload
@@ -578,12 +578,12 @@ rest again in halves until each refused object stands alone (at most 16 more imp
 with SailPoint's reason. If nothing of the deploy went in, the deploy fails and there is nothing to roll back.
 
 SailPoint takes no new or changed identity profile while it is still working through identities, for example just after a
-deploy of many roles. That passes by itself, so the deploy says so, waits and tries again, for about ten minutes, before
+deploy of many roles. That passes automatically, so the deploy says so, waits and tries again, for about ten minutes, before
 holding the profile back.
 
 When SailPoint allows it again, **Deploy held-back objects** on the deployment page deploys them under the same
 approval, after checking that they haven't changed in the sandbox and that the target hasn't changed since the plan.
-If either has, plan them again in a new deployment. The app never retries by itself: every try is a write to the tenant.
+If either has, plan them again in a new deployment. The app never retries automatically: every try is a write to the tenant.
 If SailPoint refuses an object again, it stays held back and shows "Tried again" with the time. A rollback with
 "also delete what this deployment added" lists and counts only what was written, not the objects still held back.
 
@@ -712,7 +712,7 @@ them); on the command line, `rollback --delete-added`. Automatic rollbacks delet
 - A source's own settings (schedules, attribute sync, change detection, classification) go with their source.
 - When a delete is refused for a reason that can pass (an object still used by another one, a rate limit), the
   object stays listed as still in the target. **Try the deletes again** on the deployment page deletes what is
-  left, once a deployer confirms. After a rate limit the app does this by itself at the time it can go on, while it is
+  left, once a deployer confirms. After a rate limit the app does this automatically at the time it can go on, while it is
   running. Only objects that deployment added are ever deleted.
 
 ## Settings screen
@@ -924,7 +924,7 @@ and evidence.
   | Path in the folder | What it is |
   |---|---|
   | `connector-files/<source>/<file>` | Files a source needs, such as a JDBC driver |
-  | `custom-connectors/<connector>/<file>.zip` | A finished custom connector, one .zip. Chosen by itself on New deployment |
+  | `custom-connectors/<connector>/<file>.zip` | A finished custom connector, one .zip. Chosen automatically on New deployment |
   | `branding-logos/<branding>/<tenant or stage>.png` | The logo for one tenant; `default.png` is for the others |
 
 - **A file that was deleted deletes nothing.** Choose a delete under "Only in" the target, as before.
@@ -947,7 +947,7 @@ A pipeline can do the same by pull request, with no server: see [ci/github/READM
 
 A secret is never in a file. Where one belongs, the file says `${secret:NAME}`, for example `${secret:HR_PASSWORD}`, and
 the deploy reads it from the variable `ISCDM_SECRET_HR_PASSWORD`, on the server or in the pipeline that deploys. An export
-writes these names by itself; you may change them.
+writes these names automatically; you may change them.
 
 - A tenant's own variable comes first: `ISCDM_SECRET_PRODUCTION_HR_PASSWORD` (the stage's or the tenant's name), then
   `ISCDM_SECRET_HR_PASSWORD`. A new source's secret is found by that name without an entry in Settings.
@@ -1321,7 +1321,7 @@ other than the one who sent it. Limit who can reach the app's server and its dat
 1. Draft creation. Configuration Hub's API can only create a draft through a one-time `CREATE_DRAFT`
    scheduled action. On some tenants that action is accepted and runs but produces no draft. A tenant without the licence for scheduled actions refuses it. The app then tells the deployer (after 2 minutes, or at once without the licence) to open
    Configuration Hub › Uploads › `iscdm-<deployment>` › Prepare Draft for Deployment, and
-   continues by itself once the draft exists.
+   continues automatically once the draft exists.
    Seen on a tenant without the licence: the draft made by hand is picked up within seconds.
    A tenant holds 10 uploads; when all places are taken, the app removes the oldest upload of its own deploys, never anyone else's.
    Rollbacks that only remove added objects don't need a draft.

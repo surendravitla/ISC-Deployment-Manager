@@ -175,7 +175,7 @@ const STATUS_TEXT: Record<string, string> = {
   'Rolled back': 'It was deployed, and its changes were undone afterwards. Open it to see exactly what was done and whether anything is left to do.',
 };
 
-/** The status as it is shown. A plan that a pipeline has approved by itself waits there, not here. */
+/** The status as it is shown. A plan that a pipeline has approved automatically waits there, not here. */
 export function shownStatus(status: string, pipeline?: { tool: string; approveIn: string } | null): string {
   return status === 'Waiting for approval' && pipeline?.approveIn === 'pipeline' ? `Waiting for approval in ${pipeline.tool}` : status;
 }

@@ -460,9 +460,9 @@ test('a rollback says in full sentences what was set back, brought back and dele
   const { rollbackLines } = await import('../src/words');
   const r = rollbackLines({ restored: ['TRANSFORM::A', 'WORKFLOW::B', 'FORM_DEFINITION::C'], deleted: ['ROLE::D', 'ROLE::E'] }, ['DELETE::WORKFLOW::B', 'ROLE::D', 'ROLE::E']);
   assert.deepEqual(r.map((x) => [x.text, x.keys]), [
-    ['2 objects that this deployment had changed were set back to their earlier version.', ['TRANSFORM::A', 'FORM_DEFINITION::C']],
-    ['1 object that this deployment had deleted was brought back.', ['WORKFLOW::B']],
-    ['2 objects that this deployment had created were deleted.', ['ROLE::D', 'ROLE::E']]]);
+    ['2 changed objects were restored to their previous versions.', ['TRANSFORM::A', 'FORM_DEFINITION::C']],
+    ['1 deleted object was recreated.', ['WORKFLOW::B']],
+    ['2 new objects were removed.', ['ROLE::D', 'ROLE::E']]]);
   assert.deepEqual(rollbackLines({ restored: [] }, []), []);
 });
 
