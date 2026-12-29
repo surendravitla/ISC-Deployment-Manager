@@ -56,7 +56,8 @@ if (-not [Uri]::TryCreate($Address, [UriKind]::Absolute, [ref]$uri) -or $uri.Sch
   Fail "$Address is not an address the app can use. It looks like https://deployments.company.com, with nothing after the name."
 }
 if (-not $BehindProxy -and $update -and -not $CertificateFile -and (Kept 'HOST') -eq '127.0.0.1') { $BehindProxy = $true }
-if ($Port -eq 0) { $Port = $(if ($BehindProxy) { 3000 } else { $uri.Port }) }
+$wasProxy = (Kept 'HOST') -eq '127.0.0.1'
+if ($Port -eq 0) { $Port = $(if (-not $BehindProxy) { $uri.Port } elseif ($wasProxy -and (Kept 'PORT')) { [int](Kept 'PORT') } else { 3000 }) }
 
 # ---------------------------------------------------------------- the folder for the data, closed to everybody else
 New-Item -ItemType Directory -Force -Path $DataFolder | Out-Null

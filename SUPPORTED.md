@@ -80,6 +80,7 @@ Configuration Hub approvals when they are switched on.
 | Pipeline templates (GitHub, GitLab, Azure DevOps, Jenkins) | Tested | Two tenants, approvals in the app or in the pipeline, rollback of one tenant only |
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
 | Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Tested in part | Each release starts it on a Windows machine, checks the signature and opens the app; not yet used with a tenant from a person's own Windows computer |
+| Team server on Windows Server 2022 and 2025, without Docker | Tested in part | Every release is installed, stopped by force, updated, given a new certificate and removed on both. Not yet used with a real tenant from a Windows Server |
 | Version 1.2's own web server and screens | Tested | On a Linux server behind HTTPS, from a computer and a phone |
 | Tenants with thousands of objects | Tested | 3,000 objects in one deployment into a tenant with about 1,800; 5,000 planned |
 | Deploy from a Git branch, tag or commit | Tested | The commit is fixed when planning |

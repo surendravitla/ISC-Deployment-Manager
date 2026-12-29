@@ -784,13 +784,17 @@
                     @if (laterChanges().length > 20) { <li>and {{ laterChanges().length - 20 }} more</li> }</ul></div></div>
               }
               <label class="field"><span>Why roll back?</span><textarea rows="2" [ngModel]="rollbackReason()" (ngModelChange)="rollbackReason.set($event)"></textarea></label>
-              <p class="quiet small">Objects that this deployment changed are set back to the version saved when it was planned.@if (deletedHere()) { Objects that it deleted are brought back.@if (retiring()) { Accounts, entitlements, passwords, uploaded files and who had the access can't be brought back. } }</p>
+              @if (onlyNew()) {
+                <p><strong>Rolling back deletes {{ addedObjects().length === 1 ? 'the object' : 'the ' + addedObjects().length + ' objects' }} this deployment created in {{ d.target }}.</strong> It changed nothing else. This can't be undone.</p>
+              } @else {
+                <p class="quiet small">Objects that this deployment changed are set back to the version saved when it was planned.@if (deletedHere()) { Objects that it deleted are brought back.@if (retiring()) { Accounts, entitlements, passwords, uploaded files and who had the access can't be brought back. } }</p>
+              }
               @if (addedObjects().length) {
-                <label class="tick"><input type="checkbox" [ngModel]="deleteAdded()" (ngModelChange)="deleteAdded.set($event)"><span>Also delete the {{ addedObjects().length }} {{ plural('object', addedObjects().length) }} this deployment created. This can't be undone.</span></label>
+                @if (!onlyNew()) { <label class="tick"><input type="checkbox" [ngModel]="deleteAdded()" (ngModelChange)="deleteAdded.set($event)"><span>Also delete the {{ addedObjects().length }} new {{ plural('object', addedObjects().length) }} this deployment created. This can't be undone. Without this, {{ addedObjects().length === 1 ? 'it stays' : 'they stay' }} in {{ d.target }}.</span></label> }
                 <ul class="plain small added">@for (o of addedList.shown(); track o.key) { <li>{{ splitKey(o.key).name }} <span class="quiet">({{ splitKey(o.key).type }})</span>@if (o.warning) { <span class="warn-text"> - {{ o.warning }}</span> }</li> }
                 @if (addedList.pages() > 1) { <li class="pages"><app-pager [list]="addedList" label="added objects" /></li> }</ul>
               }
-              <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running()">{{ laterChanges().length ? 'Roll back anyway' : 'Roll back now' }}</button><button class="btn" type="button" (click)="cancelRollback()">Cancel</button></div>
+              <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running()">{{ laterChanges().length ? 'Roll back anyway' : onlyNew() ? 'Roll back and delete ' + addedObjects().length + ' ' + plural('object', addedObjects().length) : 'Roll back now' }}</button><button class="btn" type="button" (click)="cancelRollback()">Cancel</button></div>
             }
             @if (d.rollbackPoint) { <p class="quiet small"><app-icon name="shield" /> Earlier versions saved {{ when(d.rollbackPoint.takenAt) }}</p> }
           }

@@ -230,6 +230,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly cleanupOpen = signal(false);
   readonly rollbackReason = signal('');
   readonly deleteAdded = signal(false);
+  /** Nothing was changed or deleted, only created: then deleting is all a rollback can do, and there is nothing to choose. */
+  readonly onlyNew = computed(() => { const d = this.data(); return !!d && this.addedObjects().length > 0 && !Object.keys(d.plan.modifies).length && !this.deletedHere(); });
   readonly splitKey = splitKey;
   readonly leaveOut = signal<string[]>([]);
   readonly confirmAddress = signal(false);
@@ -861,7 +863,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       return;
     }
     try {
-      const job = await this.api.rollback(this.id, this.rollbackReason().trim(), this.deleteAdded(), !!this.laterChanges().length);
+      const job = await this.api.rollback(this.id, this.rollbackReason().trim(), this.deleteAdded() || this.onlyNew(), !!this.laterChanges().length);
       this.rollbackOpen.set(false);
       this.laterChanges.set([]);
       const done = await this.follow(job.id);

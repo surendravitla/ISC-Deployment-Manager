@@ -103,11 +103,15 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   the decision was not recorded and who approved first, also when a selected deployment is decided by somebody else.
 - **Several approvals, step by step.** The page and the message say how many of the approvals are given. After the first of two, the message no longer tells the
   deployer to press Deploy. The next approver no longer waits until the messages about the one before have been sent.
+- **A server on Windows, without Docker.** `server\Install-Server.cmd` in the Windows download installs the app as a server on Windows Server: it starts with
+  Windows, answers HTTPS with your certificate, and is updated or removed the same way. No IIS or other program is needed.
 - **"Just me" on a Windows computer.** It asked for the approval of a second person who isn't there, so one person could never deploy. No approval is asked for
   now until Settings say otherwise. The first page compares the three ways to run the app: alone, a team with a shared folder, a server.
 - **Only this copy of the app may deploy.** The settings lock is now kept in every tenant of the deployment path. A copy that somebody starts on their own
   computer is refused there and says where to plan the change instead; it can't take the lock over.
 - **Settings when working alone.** Roles and approval rules are not shown to one person on their own computer.
+- **Rolling back new objects.** When a deployment only created objects, there is no box to tick: the page says that rolling back deletes them, and the button
+  says how many.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.
@@ -655,7 +659,7 @@ says which were not yet tried on a tenant.
 - New: read-only mode (Settings > Deploy). Plan, impact and drift only: deploy, roll back and deletes are refused for everyone and the screens show "Read-only", so connections with read rights are enough. Plans made in this mode leave out source connection tests and SailPoint's import preview, and say so.
 - New: the activity entries of a deployment are chained (each carries the SHA-256 of the one before). A line changed, removed or added outside the app is reported on the deployment's page. Records from earlier versions are left as they are.
 - New page [SUPPORTED.md](../SUPPORTED.md): each object type and feature with its status (tested, planned only, untested, not built).
-- New: "Lock these settings in the target tenant" (Settings > People and approvals, off until a SailPoint tenant admin switches it on). The fingerprint of the saved settings is kept in the target tenant in a transform of the app's own; a settings file changed outside the app then stops planning, approving and deploying until it is put back or a tenant admin saves again. Only a tenant admin can change locked settings or remove the lock. The transform is left out of compares, plans and drift checks.
+- New: "Only this copy of the app may deploy" (Settings > People and approvals, off until a SailPoint tenant admin switches it on). The fingerprint of the saved settings is kept in the target tenant in a transform of the app's own; a settings file changed outside the app then stops planning, approving and deploying until it is put back or a tenant admin saves again. Only a tenant admin can change locked settings or remove the lock. The transform is left out of compares, plans and drift checks.
 - A settings file edited outside the app is noticed: the Deployments page shows a warning to everyone until an admin checks Settings and saves, and the settings history records when it was noticed and who accepted it. The README says what this can and can't protect, and how to keep the rules where users can't edit them.
 - An activity entry's time, event and person can no longer be replaced by a detail of the same name.
 - A workflow in the repository (test.yml) builds and tests every push and pull request on Linux and Windows.

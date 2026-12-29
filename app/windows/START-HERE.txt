@@ -20,6 +20,7 @@ What is in this folder
   app\                        The app itself: the same files as in the published container image. Not signed.
   ISC-Deployment-Manager.cmd  Starts node.exe with start.cjs.
   settings.example.env        Only for another port or another folder: rename it to settings.env.
+  server\                     Installs the app as a server for your company on Windows Server: run Install-Server.cmd there.
   NODE-LICENSE.txt            The licence of Node.js.
 
 Where things are kept
@@ -28,8 +29,8 @@ Where things are kept
   To remove everything: delete this folder and that one.
 
 Only this computer can reach the app: it listens on localhost. A colleague starts it on their own computer with the same
-shared folder, to approve for example. For a larger team, or to approve from a phone, run the container image on a server
-(README, "Install the app: team server").
+shared folder, to approve for example. For the whole company, or to approve from a phone, install it on a server: on Windows with
+server\Install-Server.cmd, on Linux with the Docker image (README, "Install the app").
 
 If your company only allows programs from an approved list, this will be refused too. The README's section
 for security teams is written for the people who decide on such a request.

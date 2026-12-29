@@ -272,10 +272,13 @@ function lockTenants(o: EngineOptions): IscClient[] {
   return out;
 }
 
-/** This copy of the app: the same for everybody who shares its data folder. */
-function homeOf(o: EngineOptions): string {
+/** This copy of the app: the same for everybody who shares its data folder. Made when a lock is set; before that, any lock is another copy's. */
+function homeOf(o: EngineOptions, make = false): string {
   const p = join(dataDirOf(o), 'home-id');
-  if (!existsSync(p)) writeAtomic(p, randomUUID());
+  if (!existsSync(p)) {
+    if (!make) return '';
+    writeAtomic(p, randomUUID());
+  }
   return readText(p).trim();
 }
 
@@ -2846,7 +2849,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     const site = process.env.WEBSITE_URL ?? '';
     for (const c of lockTenants(o)) {
       try {
-        if (wantLock) await writeLock(c, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name, home: homeOf(o), ...(site && !/\/\/(localhost|127\.)/.test(site) ? { address: site } : {}) });
+        if (wantLock) await writeLock(c, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name, home: homeOf(o, true), ...(site && !/\/\/(localhost|127\.)/.test(site) ? { address: site } : {}) });
         else await removeLock(c);
       } catch (e) {
         lockSeen.clear();

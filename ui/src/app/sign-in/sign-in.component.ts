@@ -32,7 +32,7 @@ export class SignInComponent implements OnInit {
     ['Can pipelines ask for approval in the app?', 'No', 'No', 'Yes'],
     ['Links in emails and chat messages', 'Not included', 'Not included', 'Open the deployment directly'],
     ['Updating to a new version', 'On your computer', 'On every computer', 'Once, on the server'],
-    ['What you need', 'A Windows computer', 'Windows computers and a network folder', 'A Linux server or virtual machine with Docker, a web address and an HTTPS certificate'],
+    ['What you need', 'A Windows computer', 'Windows computers and a network folder', 'A Windows or Linux server, a web address and an HTTPS certificate'],
   ];
   private readonly router = inject(Router);
   private readonly query = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });

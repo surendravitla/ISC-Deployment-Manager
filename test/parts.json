@@ -448,7 +448,7 @@
   "Authors can't approve their own deployments",
   "Approvers can't deploy what they approved",
   "Tenant admins need to be listed too",
-  "Lock these settings in the target tenant",
+  "Only this copy of the app may deploy",
   "A change ticket is required",
   "Object types",
   "Risk at least",

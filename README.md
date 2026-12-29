@@ -144,7 +144,7 @@ What differs between the three ways to run the app (the first page of the Window
 | Can pipelines ask for approval in the app? | No | No | Yes |
 | Links in emails and chat messages | Not included | Not included | Open the deployment directly |
 | Updating to a new version | On your computer | On every computer | Once, on the server |
-| What you need | A Windows computer | Windows computers and a network folder | A Linux server or virtual machine with Docker, a web address and an HTTPS certificate |
+| What you need | A Windows computer | Windows computers and a network folder | A Windows or Linux server, a web address and an HTTPS certificate |
 
 Planning, checks, verification and rollback work the same way in all three.
 
@@ -224,6 +224,39 @@ are no longer used and can be removed from it). Deployments, settings, the encry
 live in that volume (`app/data/` with docker compose). Back it up: it is your evidence. Without the key, saved
 secrets have to be entered again.
 
+## Install the app: team server on Windows Server
+
+For companies that run Windows only. It is the same server as in the Docker image, without Docker, IIS or any other program. It
+runs on Windows Server 2022 and 2025; every release is installed, stopped, updated and removed on both by GitHub.
+
+You need: a name for the app that points to the server in your DNS, for example `deployments.company.com`; a certificate for that
+name as a `.pfx` file with its private key, from your IT or any certificate provider; and the OAuth client described under
+"Before you start", with the redirect URL `https://deployments.company.com/api/oauth/callback`.
+
+1. Download `ISC-Deployment-Manager-windows-signed.zip` on the server, unblock it (Properties, Unblock) and unzip it.
+2. In the folder `server`, double-click **Install-Server.cmd** and allow it to run as an administrator.
+3. Enter the address, the certificate file and its password, the tenant address, and the client ID and secret.
+4. Open the address in a browser and sign in as a SailPoint tenant admin.
+
+What it sets up:
+
+| | |
+|---|---|
+| The program | `C:\Program Files\ISC Deployment Manager` |
+| Deployments, settings, certificate and log | `C:\ProgramData\ISC Deployment Manager`. Only administrators and the app can open it. Back it up |
+| Starting | A scheduled task, "ISC Deployment Manager". It starts with Windows, with nobody signed in, and again within a minute if it stops |
+| Rights | It runs as `LOCAL SERVICE`, not as an administrator |
+| Network | The app answers HTTPS on port 443 itself, and the Windows firewall lets that port in. Port 80 only sends people on to HTTPS, if no other web server uses it |
+
+- **Update:** unzip the newer download and run its `Install-Server.cmd`. Nothing is asked again; deployments and settings stay.
+- **New certificate:** `Install-Server.cmd -CertificateFile C:\new.pfx`.
+- **Another port than 443:** put it in the address, `https://deployments.company.com:8443`.
+- **IIS or a load balancer answers HTTPS already:** `Install-Server.cmd -BehindProxy`. The app then listens on `http://127.0.0.1:3000` of that
+  computer only; pass on the host name people typed.
+- **Remove it:** `Uninstall-Server.cmd`. Deployments and settings are kept, unless you add `-RemoveData`.
+- **Where scripts have to be signed:** the two scripts are short and readable, and not signed. Your IT can sign them with your
+  company's certificate, or run the same steps by hand.
+
 ## What it costs to run
 
 The app needs no database and no other paid program.
@@ -231,16 +264,14 @@ The app needs no database and no other paid program.
 | Setup | What is needed | Usual cost |
 |---|---|---|
 | Windows computers with a shared folder | A network folder everybody on the team may write to | None: most companies have one |
-| A server you have | Docker, and about 150 MB of memory for the app | None |
+| A Windows server you have | About 150 MB of memory for the app. No Docker, no IIS | None |
+| A Linux server you have | Docker, and about 150 MB of memory for the app | None |
 | A new small server in a cloud | 1 processor, 2 GB of memory, a few GB of disk | What your provider asks for its smallest servers |
 
 A server also needs a name and an HTTPS certificate; neither has to be bought. Inside the company, IT gives both. On the internet,
 a cloud provider gives a name with the server, or a subdomain of your own is pointed at it, and Caddy gets a free certificate and
 renews it (ports 80 and 443). The app only has to reach SailPoint, so a server inside the company network or VPN is enough and is
 the better choice. The Windows edition needs neither.
-
-**Only Windows servers?** Run a small Linux virtual machine on one (Hyper-V, VMware) with Docker Engine in it, which needs no licence. Docker Desktop for
-Windows also works for trying it, but larger companies need a paid subscription for it: see Docker's licence terms.
 
 What does take time: setting the server up once, installing new versions, and keeping a backup of the data folder.
 
