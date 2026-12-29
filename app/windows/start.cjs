@@ -66,6 +66,8 @@ function start() {
       ...env,
       NODE_ENV: 'production',
       PORT: port,
+      // "Just me": nobody else could approve, so no approval is asked for until Settings say otherwise.
+      ISCDM_ALONE: env.ISCDM_DATA || chosen() ? '' : '1',
       // Only this computer can reach it.
       HOST: env.HOST || '127.0.0.1',
       REDIRECT_URI: env.REDIRECT_URI || `${address}/api/oauth/callback`,

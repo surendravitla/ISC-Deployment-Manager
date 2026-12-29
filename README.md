@@ -130,6 +130,24 @@ later; the files in Git stay as they are.
 | **On one Windows computer, signed edition** | One person, or trying the product | The same server, started on that computer by a signed `node.exe` and used in the browser. Only that computer can reach it. Roles and approvals there guide an honest user: someone who can edit the app's files on their own computer can go around them |
 | **Read-only mode** (either setup) | A first look, and security reviews | Nothing can be changed. With Settings › Deploying › Read-only mode on, the app plans, shows impact and checks drift, and deploy and roll back are off for everyone, so connections with read rights are enough. Plans leave out source connection tests and SailPoint's import preview, which need rights to change the target |
 
+What differs between the three ways to run the app (the first page of the Windows edition shows the same):
+
+| | Just me | My team | Company server |
+|---|---|---|---|
+| Who can see the deployments | Only you | Everyone who can open the shared folder | Everyone you give access to |
+| What people install | The Windows app | The Windows app, on every computer | Nothing. They open a web address |
+| Where people approve | No approval is needed | On their own computer, in the app | On any computer or phone, in the browser |
+| Can someone skip the approval? | No approval is needed | Yes, if they change the app's files or the shared folder | No. People have no access to the app's files |
+| Where the tenant connections are saved | On your computer, with encrypted secrets | In the shared folder, with encrypted secrets | On the server only, with encrypted secrets |
+| If you close your laptop during a deployment | It pauses. You resume it later | It pauses. You or another deployer resumes it | It continues on the server |
+| Scheduled checks and the daily summary | Run only while the app is open | Run only while someone has the app open | Run day and night |
+| Can pipelines ask for approval in the app? | No | No | Yes |
+| Links in emails and chat messages | Not included | Not included | Open the deployment directly |
+| Updating to a new version | On your computer | On every computer | Once, on the server |
+| What you need | A Windows computer | Windows computers and a network folder | A server with Docker, a web address and an HTTPS certificate |
+
+Planning, checks, verification and rollback work the same way in all three.
+
 A team that needs approvals nobody can go around runs the team server (the next section) and gives deploy rights
 in SailPoint to the server's connection only.
 
@@ -230,7 +248,7 @@ the Node.js project publishes it, signed by the OpenJS Foundation, with the app 
 Windows starts a signed program from a known publisher, so there is no "Windows protected your PC" screen, and
 nothing is installed. This project signs nothing in the zip and does not change `node.exe` by a single byte.
 Every release starts the zip once on a Windows machine at GitHub, checks the signature there and opens the
-app. **It has not yet been used with a real tenant from a person's own Windows computer.**
+app. It was started and connected to a real tenant from a person's own Windows computer.
 
 Unzip the whole zip and double-click **ISC-Deployment-Manager.cmd**. Your browser opens `http://localhost:3000`. Keep the
 black window open while you use the app; closing it stops the app. The first time, the page **Connect your tenant** opens:
@@ -253,8 +271,7 @@ It is the same app as on a server, with the same checks and the same rules. What
 
 The first page asks **Just me** or **My team**. For a team, everybody enters the same shared folder: the first person connects the
 tenant, the others only sign in. Use a network share, not a OneDrive or Dropbox folder. Give only the team
-access to it: it holds the saved connections and, unless `ISCDM_SECRETS_KEY` is set, the key they are encrypted with. For a larger team, or to approve from a
-phone, use the server.
+access to it: it holds the saved connections and, unless `ISCDM_SECRETS_KEY` is set, the key they are encrypted with. When to use the server instead: "Which setup to use" above.
 
 `START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›
 Properties › Digital Signatures shows the signature. Deployments and settings are kept in

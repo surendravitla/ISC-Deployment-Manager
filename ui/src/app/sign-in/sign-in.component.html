@@ -15,20 +15,34 @@
     <div class="foot">{{ me().setUpHere ? 'Runs on this computer only.' : 'Runs on your own server.' }}</div>
   </section>
   <section class="side">
-    <div class="center">
+    <div class="center" [class.wide]="choosing()">
       <div class="card">
         @if (choosing()) {
           <div class="head"><div class="eyebrow">First start</div><h2>Who works with it?</h2><p>You can change this later on the sign-in page.</p></div>
           <div class="setup">
-            <button class="choice" type="button" (click)="useFolder('')" [disabled]="saving()"><strong>Just me</strong><span>I plan and deploy alone. Everything is kept on this computer, and nobody else sees it.</span></button>
-            <form class="choice" (ngSubmit)="useFolder(folder().trim())"><strong>My team</strong><span>Everybody runs the app on their own computer and uses the same folder. Each sees every plan, who made it, who approved it and the whole history, and approves from their own computer.</span>
+            <button class="choice" type="button" (click)="useFolder('')" [disabled]="saving()"><strong>Just me</strong><span>I plan and deploy on my own. Everything stays on this computer, and nobody else can see it.</span><span class="fits"><strong>Best for:</strong> trying out the product, or one person who manages the tenants alone.</span></button>
+            <form class="choice" (ngSubmit)="useFolder(folder().trim())"><strong>My team</strong><span>Each person runs the app on their own computer, and all of them use the same shared folder. Everyone sees every plan, who made it, who approved it and the full history, and can approve from their own computer.</span><span class="fits"><strong>Best for:</strong> a small team that works together closely and has no server.</span>
               <label class="field"><span>Shared folder</span><input type="text" name="folder" autocomplete="off" spellcheck="false" placeholder="\\server\share\deployments" [ngModel]="folder()" (ngModelChange)="folder.set($event)"></label>
-              <span class="quiet small">A network folder everybody on the team may write to, not a OneDrive or Dropbox folder. The first person connects the tenant; the others only sign in.</span>
+              <span class="quiet small">Use a network folder that everyone on the team can write to, not a OneDrive or Dropbox folder. The first person connects the tenant. Everyone else only signs in.</span>
               @if (setupError(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}</span></p> }
               <button class="btn btn-primary" type="submit" [disabled]="saving() || !folder().trim()">{{ saving() ? 'Opening the folder' : 'Use this folder' }}</button></form>
+            <div class="choice plain"><strong>A server for your company</strong><span>IT sets it up once. Everyone else opens a web address in the browser and installs nothing.</span>
+              <ul class="why">
+                <li>Approvals cannot be skipped. The settings, the records and the tenant connections are on the server, where people cannot change the files.</li>
+                <li>Deployments, scheduled checks and the daily summary continue when all laptops are closed.</li>
+                <li>People can approve from any computer or phone. Links in emails and chat messages open the deployment directly.</li>
+                <li>Pipelines in GitHub, GitLab, Azure DevOps and Jenkins can ask for approval in the app.</li>
+                <li>There is one place to update and one place to back up.</li>
+              </ul>
+              <span class="fits"><strong>Best for:</strong> production tenants, audits, and larger teams.</span>
+              <span class="fits"><strong>What IT needs:</strong> a server with Docker, a web address for the app, and an HTTPS certificate for that address. The certificate can be free. The steps are in the README under "Install the app: team server".</span></div>
+            <details class="compare"><summary>Compare all three</summary>
+              <div class="scroll whole" tabindex="0" role="region" aria-label="The three setups compared"><table class="table top">
+                <thead><tr><th scope="col">Question</th><th scope="col">Just me</th><th scope="col">My team</th><th scope="col">Company server</th></tr></thead>
+                <tbody>@for (r of setups; track r[0]) { <tr><th scope="row">{{ r[0] }}</th><td>{{ r[1] }}</td><td>{{ r[2] }}</td><td>{{ r[3] }}</td></tr> }</tbody></table></div>
+              <p class="quiet small">Planning, checks, verification and rollback work the same way in all three.</p></details>
             @if (changing()) { <button class="linklike" type="button" (click)="changing.set(false)">Cancel</button> }
           </div>
-          <div class="note"><app-icon name="info" /><span>For a larger team, or to approve from a phone, run the server edition instead: one address for everybody. The README says how.</span></div>
         } @else if (me().setUpHere && (!me().signInReady || again())) {
           <div class="head"><div class="eyebrow">{{ me().signInReady ? 'This computer' : 'First start' }}</div><h2>Connect your tenant</h2><p>You do this once. After that you just sign in.</p></div>
           <ol>

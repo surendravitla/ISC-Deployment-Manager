@@ -20,6 +20,20 @@ const PROBLEMS: Record<string, string> = {
   styleUrl: './sign-in.component.scss',
 })
 export class SignInComponent implements OnInit {
+  /** What really differs between the three ways to run the app: the same rows as in the README. */
+  readonly setups = [
+    ['Who can see the deployments', 'Only you', 'Everyone who can open the shared folder', 'Everyone you give access to'],
+    ['What people install', 'The Windows app', 'The Windows app, on every computer', 'Nothing. They open a web address'],
+    ['Where people approve', 'No approval is needed', 'On their own computer, in the app', 'On any computer or phone, in the browser'],
+    ['Can someone skip the approval?', 'No approval is needed', "Yes, if they change the app's files or the shared folder", "No. People have no access to the app's files"],
+    ['Where the tenant connections are saved', 'On your computer, with encrypted secrets', 'In the shared folder, with encrypted secrets', 'On the server only, with encrypted secrets'],
+    ['If you close your laptop during a deployment', 'It pauses. You resume it later', 'It pauses. You or another deployer resumes it', 'It continues on the server'],
+    ['Scheduled checks and the daily summary', 'Run only while the app is open', 'Run only while someone has the app open', 'Run day and night'],
+    ['Can pipelines ask for approval in the app?', 'No', 'No', 'Yes'],
+    ['Links in emails and chat messages', 'Not included', 'Not included', 'Open the deployment directly'],
+    ['Updating to a new version', 'On your computer', 'On every computer', 'Once, on the server'],
+    ['What you need', 'A Windows computer', 'Windows computers and a network folder', 'A server with Docker, a web address and an HTTPS certificate'],
+  ];
   private readonly router = inject(Router);
   private readonly query = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
   readonly session = inject(SessionService);

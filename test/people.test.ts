@@ -186,3 +186,50 @@ test('more approvals are asked for than people may give: the deployment says so,
   assert.equal((await getDeployment(o(), id, who('dee'))).actions.canDeploy, true);
   assert.match((await atOnce(yes(id, 'ben')))[0], /Only members of/);
 });
+
+test('messages are sent after the decision is recorded: a slow server keeps nobody waiting, and the first of two is not told to deploy', async () => {
+  const { createServer } = await import('node:http');
+  const got: any[] = [];
+  const slow = createServer((q, r) => { let b = ''; q.on('data', (x) => { b += x; }); q.on('end', () => { got.push(JSON.parse(b)); setTimeout(() => r.end('ok'), 1500); }); });
+  await new Promise<void>((r) => { slow.listen(0, '127.0.0.1', r); });
+  const before = process.env.SLACK_WEBHOOK_URL;
+  try {
+    policy({ min_approvals: 2 });
+    const id = await create();
+    process.env.SLACK_WEBHOOK_URL = `http://127.0.0.1:${(slow.address() as any).port}/x`;
+    const all = Promise.all([yes(id, 'ada'), yes(id, 'ben')]);
+    const start = Date.now();
+    const count = () => { try { return saved(id).length; } catch { return 0; } };
+    while (count() < 2 && Date.now() - start < 1200) await new Promise((r) => { setTimeout(r, 20); });
+    assert.equal(count(), 2, 'the second is recorded while the first message is still being sent');
+    await all;
+    const texts = got.map((x) => JSON.stringify(x));
+    assert.equal(texts.length, 2);
+    const one = texts.filter((t) => /One more approval is needed before it can be deployed/.test(t));
+    assert.equal(one.length, 1);
+    assert.ok(!/press Deploy/.test(one[0]), one[0]);
+    assert.ok(/press Deploy/.test(texts.find((t) => t !== one[0])!));
+    const d = await getDeployment(o(), id, who('dee'));
+    assert.deepEqual([d.activityProblem, logged(id, 'notified').length], [null, 2]);
+  } finally {
+    if (before === undefined) delete process.env.SLACK_WEBHOOK_URL; else process.env.SLACK_WEBHOOK_URL = before;
+    slow.closeAllConnections(); await new Promise((r) => { slow.close(r); });
+  }
+});
+
+test('one person on their own computer deploys without a second person, also a delete; the same settings in a team or on a server ask for one', async () => {
+  const { loadPolicy } = await import('../src/policy');
+  const { capabilities } = await import('../src/engine');
+  process.env.ISCDM_ALONE = '1';
+  try {
+    writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false } }));
+    const id = await create();
+    const d = await getDeployment(o(), id, who('avery'));
+    assert.deepEqual([d.status, d.actions.canDeploy, d.actions.cannotDeployReason], ['No approval needed, not deployed', true, null]);
+    assert.equal((await capabilities(o(), who('avery'))).openToEveryone, null);
+    // What is saved in Settings counts here too.
+    writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 1, forbid_self_approval: true }));
+    assert.deepEqual([loadPolicy(o().policyPath).min_approvals, loadPolicy(o().policyPath).forbid_self_approval], [1, true]);
+  } finally { delete process.env.ISCDM_ALONE; }
+  assert.deepEqual([loadPolicy(null).min_approvals, loadPolicy(null).forbid_self_approval, loadPolicy(null).forbid_approver_as_deployer], [1, true, true]);
+});

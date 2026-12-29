@@ -40,6 +40,8 @@ export class ApprovalsComponent implements OnInit {
   readonly done = signal<{ decision: 'approve' | 'reject' | 'changes'; names: string[] } | null>(null);
   /** Why a decision was refused, by deployment. */
   readonly refused = signal<Record<string, string>>({});
+  /** The same for a deployment that no longer waits for this person, so there is no row to say it in. */
+  readonly gone = signal<{ id: string; name: string; why: string }[]>([]);
 
   readonly picked = computed(() => this.mine().filter((a) => this.chosen().has(a.id)));
   /** High-risk and held ones are left out of "Select all": they are ticked one by one. */
@@ -65,6 +67,9 @@ export class ApprovalsComponent implements OnInit {
   private show(items: ApprovalItem[]): void {
     // One that was planned again is not the one that was ticked.
     const was = new Map(this.items().map((a) => [a.id, a.planned]));
+    const left = this.picked().filter((a) => !items.some((b) => b.id === a.id && !b.notYours));
+    if (left.length) this.gone.update((g) => [...g, ...left.map((a) => ({ id: a.id, name: a.ticket || a.id,
+      why: items.find((b) => b.id === a.id)?.notYours ?? 'You had selected it, but somebody else decided it or withdrew it in the meantime. Nothing is recorded for you.' }))]);
     this.items.set(items);
     this.chosen.update((s) => new Set([...s].filter((id) => items.some((a) => a.id === id && !a.notYours && !a.openFirst && was.get(id) === a.planned))));
   }
@@ -97,6 +102,7 @@ export class ApprovalsComponent implements OnInit {
     const list = this.picked();
     this.formError.set(null);
     this.done.set(null);
+    this.gone.set([]);
     if (!list.length) return;
     if (decision === 'changes' && !this.comment().trim()) {
       this.formError.set('Say what has to be changed, so the author can do it.');
@@ -111,8 +117,9 @@ export class ApprovalsComponent implements OnInit {
     for (const a of list) {
       this.deciding.set(a.ticket || a.id);
       try {
-        await this.api.decide(a.id, decision, this.comment().trim(), a.planned);
-        names.push(a.ticket || a.id);
+        const d = await this.api.decide(a.id, decision, this.comment().trim(), a.planned);
+        const reqs = d.approval?.requirements ?? [], need = reqs.reduce((n, r) => n + r.count, 0), have = reqs.reduce((n, r) => n + Math.min(r.count, r.have?.length ?? 0), 0);
+        names.push((a.ticket || a.id) + (decision === 'approve' && need > 1 ? ` (${have} of ${need} approvals${have < need ? `, ${need - have} more needed` : ''})` : ''));
       } catch (e) {
         refused[a.id] = e instanceof Error ? e.message : 'That did not work. Try again.';
       }
@@ -125,5 +132,6 @@ export class ApprovalsComponent implements OnInit {
     // A comment never carries over to the next decision.
     this.comment.set('');
     await this.load();
+    this.gone.set(list.filter((a) => refused[a.id] && !this.mine().some((b) => b.id === a.id)).map((a) => ({ id: a.id, name: a.ticket || a.id, why: refused[a.id] })));
   }
 }

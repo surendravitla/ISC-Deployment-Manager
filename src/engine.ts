@@ -32,14 +32,13 @@ import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } fro
 import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
-import { announce, deployRun, planRun, recordDecision, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun } from './lifecycle';
+import { announce, deployRun, planRun, decisionOn, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun } from './lifecycle';
 import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
-  Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, writersOf,
-} from './policy';
+  Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, writersOf, worksAlone } from './policy';
 import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, substitute, windowProblem } from './governance';
 import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed, outsideChanges, shownDrift, OutsideChange } from './tenantdrift';
 import { notify } from './integrations';
@@ -643,7 +642,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     spaceLow: ((free) => (free !== null && free < SPACE_LOW ? megabytes(free) : null))(freeSpace(dataDirOf(o))),
     discussions: ((r) => (r ? `https://github.com/${r}/discussions` : null))(publicPage(o)),
     update: await updateCheck(o).catch(() => null),
-    openToEveryone: admin.allowed && process.env.ISCDM_WEB === '1' && !listed(p.roles.viewers) ? (listed(p.roles.approvers) ? 'open' : 'approve') : null,
+    openToEveryone: admin.allowed && process.env.ISCDM_WEB === '1' && !worksAlone() && !listed(p.roles.viewers) ? (listed(p.roles.approvers) ? 'open' : 'approve') : null,
     setup: setupState(o, p),
     features: { ...p.extras.features },
     deployFrom: p.extras.git.deploy_from,
@@ -1195,13 +1194,16 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
   const policy = policyOf(o);
   const inGroups = await viewerGroups([...new Set([...requirementGroups(policy), ...(run.load<Plan>('plan.json').approvalRequirements ?? []).flatMap((r) => r.groups)])], viewer, client(o, 'target'));
   // One decision at a time per deployment, across computers sharing the data folder.
-  await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
+  const alone = <T>(fn: () => Promise<T> | T) => withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, fn);
+  const tell = await alone(async () => {
     asSeen();
     const fresh = await approvalState(o, mustRun(o, id), viewer);
     if (!fresh.canDecide) throw new EngineError(fresh.cannotDecideReason ?? 'Not allowed.', 409);
     if (decision === 'approve' && fresh.approvalNotNeeded) throw new EngineError(fresh.approvalNotNeeded, 409);
-    await recordDecision(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes', fresh.byRule);
+    return decisionOn(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes', fresh.byRule).tell;
   });
+  // Only what is written to the activity takes a turn again, never the sending.
+  await tell((entry) => alone(entry).catch(() => entry()));
   return getDeployment(o, id, viewer);
 }
 

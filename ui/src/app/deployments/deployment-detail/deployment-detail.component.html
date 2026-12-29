@@ -702,6 +702,7 @@
           </section>
         }
 
+        @if ((d.deploy || d.actions.withdrawn) && decisionError()) { <p class="error" role="alert">Your decision was not recorded: {{ decisionError() }}</p> }
         @if (!d.deploy && !d.actions.withdrawn) {
           <section [class]="d.approval.canDecide ? 'box' : 'box plain'" aria-labelledby="approval">
             <div class="eyebrow">Approval</div><h2 id="approval">{{ approvalTitle() }}</h2>

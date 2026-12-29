@@ -4,29 +4,30 @@
  */
 import { fieldList, plainError, rollbackLines, verifyFailure } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
-import { checkPlan, requirementsNow } from './policy';
+import { checkPlan, openApprovals, requirementsNow } from './policy';
 import { IscClient, IscError } from './client';
 import { NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
 import { RECORD_PREFIX, pruneRecords, recordUpload, requestBackup } from './confighub';
 import { isRateLimitWait, moment } from './ratelimit';
 import * as pipeline from './pipeline';
 import { Plan } from './pipeline';
-import { NotifyEvent, Policy } from './policy';
+import { Approval, NotifyEvent, Policy } from './policy';
 import { render } from './report';
 import { exportEvidence } from './evidence';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
 
-export async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = [], more: Partial<NoticeContext> = {}): Promise<void> {
+export async function announce(run: Run, policy: Policy, client: IscClient | null, event: NotifyEvent, actor: string, summary: string, details: string[] = [], more: Partial<NoticeContext> = {},
+  record: (entry: () => void) => Promise<void> | void = (entry) => entry()): Promise<void> {
   const p = run.load<Plan>('plan.json');
   const ctx: NoticeContext = { event, runId: run.id, ticket: p.ticket, title: p.title, target: p.target, stage: p.stage, actor, summary, details, requester: p.writers?.[0] ?? p.author, ...more };
   const results = await notify(policy, ctx, client);
-  if (results.length) run.audit('notified', actor, { notice: event, results });
+  if (results.length) await record(() => run.audit('notified', actor, { notice: event, results }));
   try {
     const posted = await postTicketUpdate(policy, p.ticket, `[ISC Deployment Manager] ${summary}${details.length ? `\n${details.join('\n')}` : ''}`);
-    if (posted) run.audit('ticket-updated', actor, { system: policy.ticket.system, notice: event });
+    if (posted) await record(() => run.audit('ticket-updated', actor, { system: policy.ticket.system, notice: event }));
   } catch (e) {
-    run.audit('ticket-update-failed', actor, { error: (e as Error).message });
+    await record(() => run.audit('ticket-update-failed', actor, { error: (e as Error).message }));
   }
 }
 
@@ -60,14 +61,27 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
 }
 
 export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false) {
+  const { rec, tell } = decisionOn(run, policy, client, who, decision, comment, inGroups, sendBack, byRule);
+  await tell();
+  return rec;
+}
+
+/** Records a decision. `tell` sends the messages, which takes seconds: call it when the next approver may go on. */
+export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false) {
   const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule);
   const plan = run.load<Plan>('plan.json');
   run.save('report.html', render(run));
-  await announce(run, policy, client, decision === 'approve' ? 'approved' : 'rejected', who,
-    decision === 'approve' ? `Approved by ${who}.` : sendBack ? `Sent back for changes by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
-    { ...(sendBack ? { heading: 'Changes requested', tone: 'todo' as const, lead: `${who} sent ${plan.ticket || run.id} back for changes. Nothing was changed in ${plan.target}.`, todo: 'If this is your deployment, open it, read what to change, and press "Change and plan again". The new plan goes to the approvers by itself.' } : {}),
-      facts: [['Requested by', plan.author], [decision === 'approve' ? 'Approved by' : sendBack ? 'Sent back by' : 'Rejected by', who], [decision === 'approve' ? 'Comment' : sendBack ? 'What to change' : 'Reason', comment]], ...(comment ? { details: [] } : {}) });
-  return rec;
+  const yes = decision === 'approve', ticket = plan.ticket || run.id;
+  const missing = yes ? openApprovals(policy, plan, run.load<Approval[]>('approvals.json', []), plan.bundleHash).reduce((n, r) => n + r.count, 0) : 0;
+  const more = missing === 1 ? 'One more approval is needed before it can be deployed.' : `${missing} more approvals are needed before it can be deployed.`;
+  const words = sendBack
+    ? { heading: 'Changes requested', tone: 'todo' as const, lead: `${who} sent ${ticket} back for changes. Nothing was changed in ${plan.target}.`, todo: 'If this is your deployment, open it, read what to change, and press "Change and plan again". The new plan goes to the approvers automatically.' }
+    : missing ? { heading: `Approved, ${missing} more needed`, tone: 'todo' as const, todo: `${more} If you are an approver and have not approved it yet, open the deployment and review it.` }
+    : yes && run.has('pipeline.json') ? { todo: 'The pipeline deploys it now. No action is needed.' } : {};
+  const tell = (alone?: (entry: () => void) => Promise<void>) => announce(run, policy, client, yes ? 'approved' : 'rejected', who,
+    yes ? `Approved by ${who}.${missing ? ` ${more}` : ''}` : sendBack ? `Sent back for changes by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
+    { ...words, facts: [['Requested by', plan.author], [yes ? 'Approved by' : sendBack ? 'Sent back by' : 'Rejected by', who], [yes ? 'Comment' : sendBack ? 'What to change' : 'Reason', comment]], ...(comment ? { details: [] } : {}) }, alone);
+  return { rec, tell };
 }
 
 export interface DeployOutcome {

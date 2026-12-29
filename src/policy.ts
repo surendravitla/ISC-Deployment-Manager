@@ -380,8 +380,12 @@ export function stagesOf(policy: Policy): Stage[] {
   return policy.stages.length ? policy.stages : [{ name: 'target', target_prefix: 'ISC_DST' }];
 }
 
+/** One person on their own computer ("Just me"): there is nobody else to approve. What is saved in Settings still counts. */
+export const worksAlone = (): boolean => process.env.ISCDM_ALONE === '1';
+
 export function loadPolicy(path?: string | null): Policy {
   const d = structuredClone(DEFAULT_POLICY);
+  if (worksAlone()) Object.assign(d, { min_approvals: 0, forbid_self_approval: false, forbid_approver_as_deployer: false });
   if (!path || !existsSync(path)) return d;
   let f: Partial<Policy>;
   try {

@@ -99,6 +99,12 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   nobody could approve or deploy then. If people sign in with another tenant, where the same person has another id, the app finds them by user name.
 - **More approvals asked for than people may give.** A deployment that needs 2 approvals when only one person may approve waited without a word. It now says so,
   and where an admin changes it. An approver added after a plan was made counts for that plan.
+- **Approved a moment too late.** On the Approvals page the second of two approvers saw nothing: the reason stood in a row that was gone. The page now says that
+  the decision was not recorded and who approved first, also when a selected deployment is decided by somebody else.
+- **Several approvals, step by step.** The page and the message say how many of the approvals are given. After the first of two, the message no longer tells the
+  deployer to press Deploy. The next approver no longer waits until the messages about the one before have been sent.
+- **"Just me" on a Windows computer.** It asked for the approval of a second person who isn't there, so one person could never deploy. No approval is asked for
+  now until Settings say otherwise. The first page compares the three ways to run the app: alone, a team with a shared folder, a server.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

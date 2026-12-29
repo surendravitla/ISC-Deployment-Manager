@@ -27,6 +27,8 @@ async function main(): Promise<void> {
   loadSecretBundles();
   const config = readConfig();
   process.env.WEBSITE_URL = config.websiteUrl;
+  // Only the copy that a person starts on their own computer can be for one person.
+  if (!config.setUpHere) delete process.env.ISCDM_ALONE;
   mkdirSync(config.runsDir, { recursive: true });
   engine.rememberHome(config.dataDir);
   if (config.setUpHere) {

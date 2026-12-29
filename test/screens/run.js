@@ -5,7 +5,9 @@
  * SHOTS=<folder> also saves pictures of the pages there.
  */
 const { chromium } = require('playwright-core');
-const { existsSync, mkdirSync, statSync, readFileSync } = require('node:fs');
+const { spawn } = require('node:child_process');
+const { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, readFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { world } = require('./world.js');
 const axe = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
@@ -339,6 +341,24 @@ async function main() {
     await second.waitForSelector('text=planned again after you opened the page');
     check('approved together, except the plan that had changed', await second.locator('.callout:has-text("Approved")').innerText().then((t) => t.includes('CHG-1050') && !t.includes('CHG-1051')) && await second.locator('.item').count() === 2);
     check('what was refused is no longer ticked, and the comment is gone', await second.locator('.item input:checked').count() === 0 && await second.getByLabel('Comment').inputValue() === '', `${await admin.locator('.objects .pick input:checked').count()} chosen`);
+    // Somebody else approves a moment earlier: its row is gone, so the page itself has to say what became of this click.
+    const without = async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: (await r.json()).filter((x) => x.ticket !== 'CHG-1052') }); };
+    const late = async (route) => { await second.route('**/api/deployments/approvals', without); await route.fulfill({ status: 409, json: { error: 'Already approved by kim.roe. No further approval is needed.' } }); };
+    await second.getByRole('checkbox', { name: 'Select CHG-1052' }).check();
+    await second.route('**/decision', late);
+    await second.click('.box button:has-text("Approve 1 deployment")');
+    const told = await second.waitForSelector('.callout[role=alert]', { timeout: 10_000 }).then((x) => x.innerText(), () => '');
+    check('who approves a moment too late is told who was first, though the row is gone', /not recorded/.test(told) && /CHG-1052.*: Already approved by kim\.roe/s.test(told) && await second.locator('.item').count() === 1, told);
+    await look(second, 'Approvals, approved by somebody else first', 'approvals-too-late');
+    await second.unroute('**/decision', late); await second.unroute('**/api/deployments/approvals', without);
+    await second.reload(); await settle(second);
+    await second.getByRole('checkbox', { name: 'Select CHG-1052' }).check();
+    await second.route('**/api/deployments/approvals', without);
+    await second.click('button:has-text("Refresh")');
+    const vanished = await second.waitForSelector('.callout[role=alert]', { timeout: 10_000 }).then((x) => x.innerText(), () => '');
+    check('a ticked one that somebody else decided does not vanish without a word', /CHG-1052.*somebody else decided it/s.test(vanished), vanished);
+    await second.unroute('**/api/deployments/approvals', without);
+    await second.reload(); await settle(second);
     for (const t of ['CHG-1051', 'CHG-1052']) await second.getByRole('checkbox', { name: `Select ${t}` }).check();
     await second.click('.box button:has-text("Reject")');
     check('rejecting several asks why', (await second.locator('.box [role=alert]').innerText()).includes('Say why'));
@@ -739,6 +759,20 @@ async function main() {
       await admin.goto(`${w.url}/#/deployment-settings#pipelines`); await admin.reload(); await settle(admin);
       await admin.click('#s-pipelines button:has-text("Remove") >> nth=0'); await admin.click('button:has-text("Remove the key")'); await admin.waitForSelector('#s-pipelines >> text=No pipeline yet');
       check('a removed key opens nothing', (await tell({})).status === 401);
+    }
+
+    // The first page of the Windows edition, before anything is chosen.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'first-')), port = 40000 + Math.floor(Math.random() * 9000);
+      const first = spawn(process.execPath, [join(__dirname, '..', '..', 'dist', 'server', 'main.js')], { stdio: 'ignore', env: { PATH: process.env.PATH, HOST: '127.0.0.1', PORT: String(port), WEBSITE_URL: `http://localhost:${port}`, ISCDM_ALONE: '1',
+        ISCDM_DATA: dir, ISCDM_RUNS: join(dir, 'runs'), ISCDM_POLICY: join(dir, 'policy.json'), ISCDM_FOLDER_FILE: join(dir, 'team.txt'), ISCDM_PUBLIC: join(__dirname, '..', '..', 'ui', 'dist') } });
+      try {
+        const p = await (await admin.context().browser().newContext({ viewport: { width: 1360, height: 900 } })).newPage();
+        for (let i = 0; i < 50; i++) { if (await p.goto(`http://localhost:${port}/`).then(() => true, () => false)) break; await p.waitForTimeout(200); }
+        await p.click('summary:has-text("Compare all three")');
+        check('the first page compares the three ways to run the app, and the table fits on a computer', await p.locator('.compare tbody tr').count() >= 10 && await p.locator('.compare .scroll').evaluate((x) => x.scrollWidth <= x.clientWidth + 1));
+        await look(p, 'First start', 'first-start');
+      } finally { first.kill(); rmSync(dir, { recursive: true, force: true }); }
     }
 
     // An upgrade replaces the files of the pages: a page left open loads the app again instead of doing nothing.

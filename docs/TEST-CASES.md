@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-260 cases. On a real tenant: 215 yes, 9 planned only, 24 not yet, 12 not needed there. A note says when only part of a case was tried.
+260 cases. On a real tenant: 217 yes, 9 planned only, 22 not yet, 12 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -377,8 +377,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 249 | The program is killed at random moments, also twice | As 248 | killed, crash | Yes. The server, at object 41 of 85 |
 | 250 | Something needs a held-back object by its name only: a create policy, another transform | Held back with it; "Deploy held-back objects" takes what is needed first | importparts, needs | Yes |
 | 251 | A held-back object is deployed later, then the deployment is rolled back | It is checked like the rest, and is not taken for a change of somebody else | coverage | Yes |
-| 252 | One approval needed, three approvers (or members of the approver group) press Approve at once | One is recorded; the others read who it was and may still deploy | people | Not yet |
-| 253 | Two approvals needed, three press at once; one person presses five times or from two devices | Two names recorded; one person counts once | people | Not yet |
+| 252 | One approval needed, three approvers (or members of the approver group) press Approve at once | One is recorded; the others read who it was and may still deploy | people | Yes. A fault fixed: on Approvals the second one was told nothing |
+| 253 | Two approvals needed, three press at once; one person presses five times or from two devices | Two names recorded; one person counts once | people | Yes, two people |
 | 254 | One approves and one rejects at the same moment | The rejection counts | people | Not yet |
 | 255 | The approver group holds the author, is emptied or deleted, or a member leaves after approving | The author can't approve; a clear reason; an approval given stays | people | Not yet. Only that the author in it cannot approve |
 | 256 | A rule asks for a second group | Both groups approve; a member of both gives both; who can't add anything reads what is missing | people, features | Not yet |
