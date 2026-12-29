@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { IscClient } from '../src/client';
 import { deployHeldBack } from '../src/pipeline';
+import { loadPolicy } from '../src/policy';
 import { status } from '../src/report';
 import { Run } from '../src/run';
 import { item } from '../src/testing/fakeTenant';
@@ -178,4 +179,36 @@ test('two identity profiles each have an "Active" state: only the right one is c
     assert.equal(await cli('rollback', '--run', 'runs/L1', '--actor', 'test-deployer', '--reason', 'test'), 0);
     assert.deepEqual(on(), [true, true]);
   } finally { await env.stop(); }
+});
+
+test('what needs a held-back transform by name is held back with it, and both go in later in the right order', async () => {
+  const odd = 'Acme < odd';
+  const env = await setup();
+  for (const x of [
+    item('TRANSFORM', 'Acme Good', { name: 'Acme Good', type: 'static', attributes: { value: 'x' } }),
+    item('TRANSFORM', odd, { name: odd, type: 'static', attributes: { value: 'x' } }),
+    item('TRANSFORM', 'Acme Uses', { name: 'Acme Uses', type: 'upper', attributes: { input: { type: 'reference', attributes: { id: odd } } } }),
+    item('SOURCE', 'Acme App', { name: 'Acme App', type: 'Delimited File', connectorAttributes: {},
+      provisioningPolicies: [{ name: 'Account', usageType: 'CREATE', fields: [{ name: 'id', transform: { type: 'reference', attributes: { id: 'Acme Uses' } } }] }] }),
+  ]) env.sbx.add(x);
+  env.prd.refusedOnImport.add(`TRANSFORM::${odd}`);
+  try {
+    const keys = ['TRANSFORM::Acme Good', `TRANSFORM::${odd}`, 'TRANSFORM::Acme Uses', 'SOURCE::Acme App'];
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { source_route: true } } }));
+    writeFileSync('select.txt', keys.join('\n') + '\n');
+    assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/P9', '--ticket', 'P9', '--author', 'test-author'), 0);
+    assert.equal(await cli('approve', '--run', 'runs/P9', '--approver', 'test-approver'), 0);
+    assert.equal(await cli('apply', '--run', 'runs/P9', '--actor', 'test-deployer'), 0);
+    const run = new Run('runs/P9'), d = run.load('deploy.json');
+    assert.ok('TRANSFORM::Acme Good' in env.prd.objects);
+    assert.deepEqual(d.heldBack.map((h: any) => [h.key, h.because]), [[`TRANSFORM::${odd}`, undefined], ['TRANSFORM::Acme Uses', `TRANSFORM::${odd}`], ['SOURCE::Acme App', 'TRANSFORM::Acme Uses']]);
+    assert.ok(!('SOURCE::Acme App' in env.prd.objects) && !('TRANSFORM::Acme Uses' in env.prd.objects));
+    const target = IscClient.fromEnv('ISC_DST'), policy = loadPolicy('policy.json');
+    assert.equal((await deployHeldBack(run, target, null, 'test-deployer', undefined, policy)).stillHeld.length, 3, 'still refused, so nothing that needs it goes in');
+    env.prd.refusedOnImport.clear();
+    assert.deepEqual((await deployHeldBack(run, target, null, 'test-deployer', undefined, policy)).deployed, keys.slice(1));
+  } finally {
+    await env.stop();
+  }
 });

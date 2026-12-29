@@ -9,6 +9,7 @@
  *   s3          bucket/prefix/region; credentials from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
  */
 import { zip } from './zip';
+import { web } from './web';
 import { createHash, createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { blankCredentials, isSealedName } from './sealed';
@@ -151,7 +152,7 @@ async function toAzure(run: Run, names: string[]): Promise<DestinationResult> {
     const base = `${u.origin}${u.pathname.replace(/\/$/, '')}`;
     for (const n of names) {
       const url = `${base}/${encodeURIComponent(run.id)}/${encodeURIComponent(n)}${u.search}`;
-      const r = await fetch(url, {
+      const r = await web(url, {
         method: 'PUT', body: evidenceBytes(run, n),
         headers: { 'x-ms-blob-type': 'BlockBlob', 'x-ms-version': '2021-12-02', 'Content-Type': 'application/octet-stream' },
       });
@@ -194,7 +195,7 @@ async function toS3(run: Run, s3: NonNullable<Policy['evidence']['s3']>, names: 
       const objectKey = `${prefix}${run.id}/${n}`.split('/').map(encodeURIComponent).join('/');
       const url = new URL(`${endpoint.replace(/\/$/, '')}/${objectKey}`);
       const body = evidenceBytes(run, n);
-      const r = await fetch(url, { method: 'PUT', body, headers: signS3('PUT', url, body, region, key, secret, process.env.AWS_SESSION_TOKEN) });
+      const r = await web(url, { method: 'PUT', body, headers: signS3('PUT', url, body, region, key, secret, process.env.AWS_SESSION_TOKEN) });
       if (!r.ok) throw new Error(`${n}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
     }
     return { destination: 's3', ok: true, location: `s3://${s3.bucket}/${prefix}${run.id}/` };

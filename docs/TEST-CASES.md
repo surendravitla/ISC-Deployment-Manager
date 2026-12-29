@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-249 cases. On a real tenant: 201 yes, 8 planned only, 28 not yet, 12 not needed there. A note says when only part of a case was tried.
+251 cases. On a real tenant: 207 yes, 9 planned only, 23 not yet, 12 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -82,7 +82,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 |---|---|---|---|---|
 | 46 | Deploy and verify | Written in order, checked afterwards | app, objectapi, screens, walk | Yes. Up to 150 objects |
 | 47 | Secret typed on the deploy screen | Sent once, kept nowhere | secretroute, screens, buttons | Yes. On version 1.1 |
-| 48 | Leave out a workflow that needs a new secret | Stays as it was | coverage, screens, buttons | Not yet |
+| 48 | Leave out a workflow that needs a new secret | Stays as it was | coverage, screens, buttons | Yes |
 | 49 | Deploy held-back objects | Same rules as the deploy | objectapi, importparts, screens, buttons | Yes. Rules on version 1.1; workflows fixed now, not yet |
 | 50 | SailPoint slows down, or an allowance is used up | Waits, says so, starts again | ratelimit, resume | Yes |
 | 51 | SailPoint stops answering; Resume; Roll back now | Paused; nothing written twice | objectapi, screens, buttons | Yes |
@@ -220,7 +220,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 148 | The plan says when a deployment needs more than fits | How many calls, which limit, how long it waits | ruleapproval | Yes |
 | 149 | Rollback reaches the limit for deleting rules | Says when; Try the deletes again finishes it | ratelimit | Not yet |
 | 150 | New workflow with an HTTP action, which SailPoint has paused | Held back with SailPoint's reason; the rest deploys | platform, objectapi | Not yet. The test tenant still accepts one |
-| 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Not yet |
+| 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Planned only. The test tenant still accepts such a change, and it was deployed |
 | 152 | The HTTP action is allowed again: Mark fixed, Deploy held-back objects | Deployed under the same approval | platform, screens, buttons | Not yet. SailPoint has given no date |
 | 153 | Searches in a large plan | 40 names in a search; counts stop at the setting | features, platform | Yes. 217 objects |
 
@@ -230,7 +230,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 |---|---|---|---|---|
 | 154 | Find values | Addresses, accounts and secrets of sources and workflows, with what each tenant has | valuetable, screens, buttons | Yes. 143 objects, 2,680 values; three faults fixed |
 | 155 | Download Excel, fill in, upload | The sandbox's value in every line; read back without a remark | valuetable, buttons | Yes. Uploaded and deployed; download with the fix not yet |
-| 156 | One value that repeats in many places | Filled in once, in the second sheet or with one button | valuetable | Not yet |
+| 156 | One value that repeats in many places | Filled in once, in the second sheet or with one button | valuetable | Yes. Twelve workflows |
 | 157 | CSV, with commas or semicolons | Read as Excel saves it | valuetable, buttons | Yes. Both, deployed |
 | 158 | Properties files, one for each tenant | Read as Java reads them; a password in one is left out and said | valuetable, buttons | Yes. Deployed |
 | 159 | A tenant's usual name in a file or heading, such as prod | Known after one question | valuetable, buttons | Yes |
@@ -297,7 +297,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 199 | 500 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes |
 | 200 | 1,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. 1,270 |
 | 201 | 3,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes |
-| 202 | 5,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 202 | 5,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. Planned in 2 minutes, deployed and verified in 12 |
 | 203 | A history of 1,000 deployments | The list opens at once | tenantname | Not needed |
 | 204 | A list of thousands to choose from | 25 on a page, search, one type at a time | buttons | Yes. 1,439 objects |
 
@@ -355,14 +355,14 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 232 | A source or workflow in both tenants, with another address or user in each | The target keeps its own; the plan lists both | ownvalues | Yes |
 | 233 | The author asks for the sandbox's address or user | High risk; each value is named | ownvalues | Yes |
 | 234 | The sandbox tenant's address inside a transform, rule, form or workflow | Told, object by object | ownvalues | Yes |
-| 235 | A password typed into the code of a rule | Told; the password itself is not shown | ownvalues | Not yet |
+| 235 | A password typed into the code of a rule | Told; the password itself is not shown | ownvalues | Yes. Planned only, then withdrawn |
 | 236 | A new source with an address and user of the sandbox | Told; can be given as values per tenant | values | Yes |
 | 237 | The owner of a source is written with other capitals, is missing, or shares a name with others | Found whatever the capitals; the other two are blocked when planning | needs | Yes |
 | 238 | A rule, call or mail with other addresses inside than the target has, or with one of a test system | Told, with both addresses | ownvalues | Yes |
 | 239 | Files that give one object different ids, as when they were exported at different times | The name decides; nothing is reported missing that is in the plan | needs | Yes |
 | 240 | Several pipelines and the app deploy to one tenant at once | Each waits for the import of the other; what that one changed is seen first | oneimport | Yes |
 | 241 | Names and values with quotes, accents, slashes, emoji, line breaks and 4,000 characters | What SailPoint refuses is told and held back; the rest arrives letter by letter | needs | Yes |
-| 242 | Something written needs an object that was held back | The check after the deploy fails and names both | needs | Not yet |
+| 242 | Something written needs an object that was held back | The check after the deploy fails and names both | needs | Yes |
 
 ## A team with laptops
 
@@ -371,7 +371,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 243 | Planned on one laptop, approved on another, deployed on the first | Each sees the other's step at once; the author can't approve | team | Not yet |
 | 244 | Two laptops deploy at one moment, or change the same object | One waits; the second is held until planned again | team | Not yet |
 | 245 | A laptop is closed in the middle of a deployment | The others are told in time; any deployer goes on, and nothing is written twice | team | Not yet |
-| 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Not yet |
+| 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Yes. On the server, 5,000 objects; two laptops not yet |
 | 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Not yet |
 | 248 | Lost lines, refused calls and expired sign-ins at random moments of a deployment and a rollback | Started again, both end as planned; nothing twice | faults | Not needed |
 | 249 | The program is killed at random moments, also twice | As 248 | killed, crash | Yes. The server, at object 41 of 85 |
+| 250 | Something needs a held-back object by its name only: a create policy, another transform | Held back with it; "Deploy held-back objects" takes what is needed first | importparts, needs | Not yet |
+| 251 | A held-back object is deployed later, then the deployment is rolled back | It is checked like the rest, and is not taken for a change of somebody else | coverage | Not yet |

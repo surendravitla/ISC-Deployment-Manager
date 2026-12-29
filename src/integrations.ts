@@ -12,6 +12,7 @@
  *   Jira:       JIRA_BASE_URL + JIRA_USER/JIRA_TOKEN (Cloud), or JIRA_PAT (Server/Data Center)
  */
 import { Tone, asHtml, asText, messageOf } from './message';
+import { web } from './web';
 import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { IscClient } from './client';
@@ -133,7 +134,7 @@ export function configuredChannels(env: NodeJS.ProcessEnv = process.env): string
 }
 
 async function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const r = await web(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`${new URL(url).host} answered HTTP ${r.status}`);
 }
 
@@ -149,6 +150,7 @@ async function sendEmail(to: string[], subject: string, text: string, html: stri
         port: Number(env.SMTP_PORT ?? 587),
         secure: env.SMTP_SECURE === 'true',
         auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD } : undefined,
+        connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 60_000,
       });
   const info = await transport.sendMail({ from: env.SMTP_FROM || 'ISC Deployment Manager <no-reply@localhost>', to, subject, text, html });
   if (env.ISCDM_EMAIL_TRANSPORT === 'json') sentEmails.push(JSON.parse(String((info as any).message)));
@@ -251,7 +253,7 @@ function jiraAuth(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 async function getJson(url: string, headers: Record<string, string>): Promise<any> {
-  const r = await fetch(url, { headers: { Accept: 'application/json', ...headers } });
+  const r = await web(url, { headers: { Accept: 'application/json', ...headers } });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`${new URL(url).host} answered HTTP ${r.status}`);
   return r.json();
@@ -295,7 +297,7 @@ export async function postTicketUpdate(policy: Policy, ticket: string, text: str
     const q = new URLSearchParams({ sysparm_query: `number=${ticket}`, sysparm_fields: 'sys_id', sysparm_limit: '1' });
     const rec = (await getJson(`${base}/api/now/table/change_request?${q}`, snAuth(env)))?.result?.[0];
     if (!rec) throw new Error(`ServiceNow change ${ticket} not found`);
-    const r = await fetch(`${base}/api/now/table/change_request/${rec.sys_id}`, {
+    const r = await web(`${base}/api/now/table/change_request/${rec.sys_id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...snAuth(env) },
       body: JSON.stringify({ work_notes: text }),
     });
@@ -303,7 +305,7 @@ export async function postTicketUpdate(policy: Policy, ticket: string, text: str
     return true;
   }
   const base = env.JIRA_BASE_URL!.replace(/\/+$/, '');
-  const r = await fetch(`${base}/rest/api/2/issue/${encodeURIComponent(ticket)}/comment`, {
+  const r = await web(`${base}/rest/api/2/issue/${encodeURIComponent(ticket)}/comment`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...jiraAuth(env) },
     body: JSON.stringify({ body: text }),
   });

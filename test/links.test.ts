@@ -33,12 +33,15 @@ test('which buttons a message gets, by setup', () => {
 test('a Teams card carries one button per link, and never an iscdm:// link', async () => {
   const sent: any[] = [];
   const real = globalThis.fetch;
+  const proxies = Object.entries(process.env).filter(([k]) => /^(https?|all)_proxy$/i.test(k));
+  for (const [k] of proxies) delete process.env[k];
   globalThis.fetch = (async (_u: string, init: any) => { sent.push(JSON.parse(init.body)); return new Response('', { status: 202 }); }) as any;
   try {
     const r = await notify(policy({ app_url: 'https://deployments.acme.example' }), { event: 'planned', runId: 'CHG1', ticket: 'CHG1', title: 'Transform', target: 'acme-qa', actor: 'acme.author', summary: 'Planned.' }, null, { TEAMS_WEBHOOK_URL: 'https://teams.acme.example/hook' });
     assert.deepEqual(r, [{ channel: 'Microsoft Teams', ok: true }]);
   } finally {
     globalThis.fetch = real;
+    for (const [k, v] of proxies) process.env[k] = v;
   }
   const actions = sent[0].attachments[0].content.actions;
   assert.deepEqual(actions.map((a: any) => a.title), ['Open in the app', 'Open in the browser']);

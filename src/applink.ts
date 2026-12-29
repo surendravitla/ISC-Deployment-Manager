@@ -3,6 +3,7 @@
  * approval where that is given there. Needs ISCDM_APP_URL and ISCDM_APP_KEY; without them nothing is sent.
  */
 import { existsSync } from 'node:fs';
+import { web } from './web';
 import { join } from 'node:path';
 import { IscError } from './client';
 import type { Plan } from './pipeline';
@@ -40,7 +41,7 @@ async function ask(link: { url: string; key: string }, method: string, path: str
   for (let n = 0; n < 3; n++) {
     if (n) await new Promise((r) => setTimeout(r, Number(process.env.ISCDM_APP_RETRY_MS ?? 5000) * n));
     try {
-      const r = await fetch(`${link.url}/api/pipeline${path}`, {
+      const r = await web(`${link.url}/api/pipeline${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(60_000),
         headers: { Authorization: `Bearer ${link.key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
       });

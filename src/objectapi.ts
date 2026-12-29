@@ -661,8 +661,27 @@ export function refsTo(it: SpItem): string[] {
     Object.values(o).forEach(walk);
   };
   walk(it.object);
+  // Transforms, sources and rules that are named without a type: a create policy, a transform or a source's settings.
+  const refs: Ref[] = [];
+  collectRefs(keyOf(it), it.object ?? {}, '', refs);
+  for (const r of refs) if (r.name) for (const t of EXPORT_REF_TYPES[r.type] ?? []) out.add(`${t}::${r.name}`);
   out.delete(keyOf(it));
   return [...out];
+}
+
+/** Those that need one of these objects, directly or through another one, with the one each needs. */
+export function needing(items: SpItem[], keys: string[]): Map<string, string> {
+  const names = new Map(keys.map((k) => [k.toLowerCase(), k])), out = new Map<string, string>();
+  const refs = items.map((it) => ({ key: keyOf(it), to: refsTo(it).map((k) => k.toLowerCase()) }));
+  for (let more = names.size > 0; more;) {
+    more = false;
+    for (const x of refs) {
+      const hit = names.has(x.key.toLowerCase()) ? undefined : x.to.find((k) => names.has(k));
+      if (hit === undefined) continue;
+      out.set(x.key, names.get(hit)!); names.set(x.key.toLowerCase(), x.key); more = true;
+    }
+  }
+  return out;
 }
 
 /** Every kind of object these ones refer to and SailPoint exports: a deploy reads them to find the target's own ids. */

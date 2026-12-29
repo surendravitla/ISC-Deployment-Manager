@@ -12,7 +12,7 @@ import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
-import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, preflightObjects, preflightPeople, typesNeeded } from './objectapi';
+import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -906,7 +906,9 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
     }
   };
   // Names that SailPoint is known to refuse are tried last and one by one, so the others are in with one import.
-  const odd = left.filter((it) => nameProblem(it)), fine = left.filter((it) => !nameProblem(it));
+  const odd = left.filter((it) => nameProblem(it));
+  // What needs one of those waits until it is known whether that went in.
+  const waits = needing(left, odd.map(keyOf)), fine = left.filter((it) => !nameProblem(it) && !waits.has(keyOf(it)));
   if (odd.length && fine.length) {
     jobs += 1;
     say(`Importing ${fine.length} object${fine.length === 1 ? '' : 's'} again, without the ${odd.length} whose name SailPoint may refuse`);
@@ -914,15 +916,33 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
     if (res.backupJobId) backupJobIds.push(res.backupJobId);
     if (res.status === 'COMPLETE' && !res.errors.length) imported.push(...fine.map(keyOf)); else await tryPart(fine, res);
   } else await tryPart(fine, first);
-  for (const it of odd) {
-    // Longer than SailPoint documents: there is nothing to try.
-    if (keyOf(it).startsWith('TRANSFORM::') && String(it.self?.name).length > TRANSFORM_NAME) { held.push({ key: keyOf(it), reason: `Not imported. ${nameProblem(it)}`, via: 'import' }); continue; }
-    if (jobs >= MAX_PART_IMPORTS) { held.push({ key: keyOf(it), reason: `Not imported. ${nameProblem(it)}`, via: 'import' }); continue; }
-    jobs += 1;
-    say(`Importing ${keyOf(it)} again to find what SailPoint refuses (try ${jobs})`);
-    const res = await importConfig(target, { ...bundle, objects: [it] }, { name: `${name}-part-${jobs}` });
-    if (res.backupJobId) backupJobIds.push(res.backupJobId);
-    if (res.status === 'COMPLETE' && !res.errors.length) imported.push(keyOf(it)); else held.push({ key: keyOf(it), reason: reasonOf(res, it), via: 'import' });
+  // Then those names and what waited for them, a round at a time: what needs one that was refused stays out.
+  let open = left.filter((it) => nameProblem(it) || waits.has(keyOf(it)));
+  while (open.length) {
+    const out = needing(open, held.map((h) => h.key));
+    for (const [key, because] of out) held.push({ key, reason: `It needs ${because}, which was held back.`, because, via: 'import' });
+    open = open.filter((it) => !out.has(keyOf(it)));
+    const names = new Set(open.map((it) => keyOf(it).toLowerCase()));
+    const ready = open.filter((it) => !refsTo(it).some((k) => names.has(k.toLowerCase())));
+    // Some that need each other go together.
+    const round = ready.length ? ready : open, plain = round.filter((it) => !nameProblem(it));
+    if (plain.length) {
+      jobs += 1;
+      say(`Importing ${plain.length} object${plain.length === 1 ? '' : 's'} that waited for the others`);
+      const res = await importConfig(target, { ...bundle, objects: plain }, { name: `${name}-part-${jobs}` });
+      if (res.backupJobId) backupJobIds.push(res.backupJobId);
+      if (res.status === 'COMPLETE' && !res.errors.length) imported.push(...plain.map(keyOf)); else await tryPart(plain, res);
+    }
+    for (const it of round.filter((x) => nameProblem(x))) {
+      // Longer than SailPoint documents: there is nothing to try.
+      if (jobs >= MAX_PART_IMPORTS || (keyOf(it).startsWith('TRANSFORM::') && String(it.self?.name).length > TRANSFORM_NAME)) { held.push({ key: keyOf(it), reason: `Not imported. ${nameProblem(it)}`, via: 'import' }); continue; }
+      jobs += 1;
+      say(`Importing ${keyOf(it)} again to find what SailPoint refuses (try ${jobs})`);
+      const res = await importConfig(target, { ...bundle, objects: [it] }, { name: `${name}-part-${jobs}` });
+      if (res.backupJobId) backupJobIds.push(res.backupJobId);
+      if (res.status === 'COMPLETE' && !res.errors.length) imported.push(keyOf(it)); else held.push({ key: keyOf(it), reason: reasonOf(res, it), via: 'import' });
+    }
+    open = open.filter((it) => !round.includes(it));
   }
   return { imported, held, jobs, backupJobIds };
 }
@@ -1524,8 +1544,16 @@ ${message}`, reason, until);
     if (phase.phase === 'import1' || phase.phase === 'import2') {
       // The second import takes every importable object the first one didn't, so nothing is left out.
       const first = DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types;
-      const part = importable.filter((it) => (phase.phase === 'import1') === first.includes(keyOf(it).split('::')[0]));
+      const all = importable.filter((it) => (phase.phase === 'import1') === first.includes(keyOf(it).split('::')[0]));
+      // The first import may have held back something these need.
+      const without = phase.phase === 'import2' && j.heldBack?.length ? needing(all, j.heldBack.map((h) => h.key)) : new Map<string, string>();
+      const part = all.filter((it) => !without.has(keyOf(it)));
       const done = phase.phase === 'import1' ? j.importDone : j.import2Done;
+      if (!done) for (const [key, because] of without) {
+        if (j.heldBack!.some((h) => h.key === key)) continue;
+        say(`Holding back ${key}: it needs ${because}, which was held back`);
+        j.heldBack!.push({ key, reason: `It needs ${because}, which was held back.`, because, via: 'import' });
+      }
       if (!part.length || done) continue;
       // Sources in the import: lists holding a target secret are taken out of the file; secrets are read before and after.
       const srcs = part.filter((it) => it.self?.type === 'SOURCE');
@@ -1782,7 +1810,15 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
   const viaImport = new Set(held.filter((h) => h.via === 'import').map((h) => h.key));
   const reimported: string[] = [];
   const refusedAgain: HeldBack[] = [];
-  for (const it of items.filter((x) => viaImport.has(keyOf(x))).slice(0, MAX_PART_IMPORTS)) {
+  // What the others need goes first.
+  const again = items.filter((x) => viaImport.has(keyOf(x))), all = again.map(keyOf);
+  const depth = (it: SpItem, seen: string[] = []): number => {
+    const up = refsTo(it).filter((k) => all.includes(k) && !seen.includes(k));
+    return up.length ? 1 + Math.max(...up.map((k) => depth(again.find((x) => keyOf(x) === k)!, [...seen, keyOf(it)]))) : 0;
+  };
+  for (const it of again.map((x) => ({ x, d: depth(x) })).sort((a, b) => a.d - b.d).map((y) => y.x).slice(0, MAX_PART_IMPORTS)) {
+    const because = needing([it], refusedAgain.map((h) => h.key)).get(keyOf(it));
+    if (because) { refusedAgain.push({ key: keyOf(it), via: 'import', reason: `It needs ${because}, which was held back.`, because }); continue; }
     say(`Importing ${keyOf(it)} again`);
     const res = await importConfig(target, { ...bundle, objects: [it] }, { name: `iscdm-${run.id}-held` });
     if (res.status === 'COMPLETE' && !res.errors.length) reimported.push(keyOf(it));

@@ -14,7 +14,8 @@
  * never below one deploy plus its rollback, or 1 per window for a learned one. A real refusal from SailPoint
  * always wins over the floor.
  */
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import * as https from 'node:https';
 import * as tls from 'node:tls';
 import { join } from 'node:path';
@@ -290,12 +291,36 @@ async function afterAnswer(client: IscClient, config: any, status: number, heade
 
 export interface NetworkSettings { proxy?: string | null; no_proxy?: string | null; ca_file?: string | null }
 
+let gitCa = { file: '', holds: '' };
+/** What Settings put into the environment: taken out again when it is cleared there, and what the server was started with comes back. */
+const started = new Map<string, string | undefined>();
+function fromSettings(names: string[], value: string | null | undefined): void {
+  for (const k of names) {
+    if (value) { if (!started.has(k)) started.set(k, process.env[k]); process.env[k] = value; } else if (started.has(k)) {
+      const was = started.get(k);
+      if (was === undefined) delete process.env[k]; else process.env[k] = was;
+      started.delete(k);
+    }
+  }
+}
+
 /** Proxy and extra trusted certificate (a company's inspection proxy, for example). */
 export function applyNetwork(n: NetworkSettings = {}): { caApplied: boolean } {
-  if (n.proxy) { process.env.HTTPS_PROXY = n.proxy; process.env.https_proxy = n.proxy; }
-  if (n.no_proxy) { process.env.NO_PROXY = n.no_proxy; process.env.no_proxy = n.no_proxy; }
-  if (!n.ca_file) return { caApplied: false };
+  fromSettings(['HTTPS_PROXY', 'https_proxy'], n.proxy);
+  fromSettings(['NO_PROXY', 'no_proxy'], n.no_proxy);
+  if (!n.ca_file) { fromSettings(['GIT_SSL_CAINFO'], null); return { caApplied: false }; }
   const extra = readFileSync(n.ca_file, 'utf8');
+  // Git takes one file with all the certificates to trust.
+  if (!process.env.GIT_SSL_CAINFO || started.has('GIT_SSL_CAINFO')) {
+    try {
+      if (gitCa.holds !== extra) {
+        const file = join(tmpdir(), `iscdm-certificates-${process.pid}.pem`);
+        writeFileSync(file, [...tls.rootCertificates, extra].join('\n'), { mode: 0o600 });
+        gitCa = { file, holds: extra };
+      }
+      fromSettings(['GIT_SSL_CAINFO'], gitCa.file);
+    } catch { /* Git trusts what the computer trusts */ }
+  }
   const set = (tls as unknown as { setDefaultCACertificates?: (c: string[]) => void }).setDefaultCACertificates;
   if (set) {
     set([...tls.rootCertificates, extra]);

@@ -806,7 +806,7 @@
               <label class="check"><input id="l-resume" type="checkbox" [ngModel]="d.limits.resume_after_wait !== false" (ngModelChange)="d.limits.resume_after_wait = $event; touched()"> On</label>
             </div>
             <div class="row">
-              <label for="l-proxy">Proxy to reach SailPoint<span class="sub">Leave empty for a direct connection. No user name or password here.</span></label>
+              <label for="l-proxy">Company proxy<span class="sub">For SailPoint, Git, chat, tickets and evidence stores. Email goes to your mail server directly. Leave it empty for a direct connection. No user name or password here.</span></label>
               <input id="l-proxy" type="text" placeholder="http://proxy.acme.com:8080" [(ngModel)]="d.limits.network.proxy" (ngModelChange)="touched()">
             </div>
             <div class="row">

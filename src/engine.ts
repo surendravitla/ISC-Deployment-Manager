@@ -8,6 +8,7 @@
  *   jobs/             background job records
  */
 import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
+import { web } from './web';
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
@@ -2270,7 +2271,7 @@ function aboutTheApp(o: EngineOptions, viewer: Viewer | null, id?: string) {
 type LatestRelease = { tag: string; url: string } | null;
 let fetchLatest = async (repository: string): Promise<LatestRelease> => {
   if (process.env.ISCDM_UPDATE_CHECK === 'off') return null;
-  const r = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, { headers: { accept: 'application/vnd.github+json' } });
+  const r = await web(`https://api.github.com/repos/${repository}/releases/latest`, { headers: { accept: 'application/vnd.github+json' } });
   if (!r.ok) return null;
   const j = (await r.json()) as { tag_name?: string; html_url?: string };
   return j.tag_name ? { tag: j.tag_name, url: String(j.html_url ?? '') } : null;
