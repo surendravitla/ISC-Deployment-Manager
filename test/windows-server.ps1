@@ -33,6 +33,13 @@ $all = @("-Address $Site", '-CertificatePassword $s', '-TenantUrl https://acme.i
 
 $r = Install ($all + "-CertificateFile '$Work\other.pfx'")
 Check 'a certificate for another address is refused' ($r.code -eq 1 -and $r.out -match 'not for deployments\.acme\.example') $r.out
+$web = $null -ne (Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue)
+if ($web) {
+  # GitHub's machines have IIS on port 80, as a customer's server may.
+  $r = Install ($all + "-CertificateFile '$Work\one.pfx'")
+  Check 'with IIS on port 80 it is installed, and says so' ($r.code -eq 0 -and $r.out -match 'Port 80 is used by another program' -and $null -ne (Answers $Site)) $r.out
+  Stop-Service W3SVC, WAS -Force -ErrorAction SilentlyContinue; & net stop http /y | Out-Null
+}
 $r = Install ($all + "-CertificateFile '$Work\one.pfx'")
 Write-Host $r.out
 Check 'installed' ($r.code -eq 0 -and $r.out -match 'is running\. Open https://deployments\.acme\.example') $r.code
@@ -43,7 +50,7 @@ Check 'the certificate is the one given' ((Serving) -eq $one)
 Check 'nothing is left in the certificate store' (@(Get-ChildItem Cert:\LocalMachine\My).Count -eq $before)
 Check 'the screens are there' ((Invoke-WebRequest -UseBasicParsing "$Site/").Content -match '<app-root>')
 Check 'signing in is set up' ((Invoke-RestMethod "$Site/api/auth/me").signInReady -eq $true)
-$plain = [Net.WebRequest]::Create("http://$Name/x"); $plain.AllowAutoRedirect = $false; $ans = $plain.GetResponse()
+$plain = [Net.WebRequest]::Create("http://$Name/x"); $plain.AllowAutoRedirect = $false; $ans = $(try { $plain.GetResponse() } catch { $_.Exception.InnerException.Response })
 Check 'http sends people on to https' ([int]$ans.StatusCode -eq 301 -and $ans.Headers['Location'] -eq "$Site/x") $ans.Headers['Location']; $ans.Close()
 $node = Join-Path $Program 'node.exe'
 $p = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -eq $node }

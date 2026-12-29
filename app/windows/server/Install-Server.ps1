@@ -135,13 +135,19 @@ if ($busy) {
   if ($update) { Enable-ScheduledTask -TaskName $Task | Out-Null }
   Fail "Port $Port is used by another program ($other). Stop it, or give the app another port with -Port."
 }
+# Port 80 only sends people on who type the address without https. Another web server, such as IIS, may have it already.
+$redirect = -not $BehindProxy -and $Port -eq 443
+if ($redirect -and (Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue)) {
+  $redirect = $false
+  Write-Host 'Port 80 is used by another program, for example IIS. That is no problem: people open the address with https.' -ForegroundColor Yellow
+}
 if ((Resolve-Path $from).Path -ne $ProgramFolder) {
   & robocopy $from $ProgramFolder /MIR /NFL /NDL /NJH /NJS /NP /R:3 /W:2 | Out-Null
   if ($LASTEXITCODE -ge 8) { Fail "The program could not be copied to $ProgramFolder (robocopy $LASTEXITCODE)." }
   $global:LASTEXITCODE = 0
 }
 $own = [ordered]@{ WEBSITE_URL = $Address; PORT = $Port; TENANT_URL = $TenantUrl; CLIENT_ID = $ClientId.Trim(); CLIENT_SECRET = $secret.Trim() }
-if ($BehindProxy) { $own.HOST = '127.0.0.1' } else { $own.HTTPS_PFX = $pfx; $own.HTTPS_PASSWORD = $pfxPassword; if ($Port -eq 443) { $own.HTTPS_REDIRECT_PORT = 80 } }
+if ($BehindProxy) { $own.HOST = '127.0.0.1' } else { $own.HTTPS_PFX = $pfx; $own.HTTPS_PASSWORD = $pfxPassword; if ($redirect) { $own.HTTPS_REDIRECT_PORT = 80 } }
 # Lines somebody added by hand, such as ISCDM_SECRETS_KEY, stay.
 foreach ($k in $kept.Keys) { if (-not $own.Contains($k) -and $k -notin 'HOST', 'HTTPS_PFX', 'HTTPS_PASSWORD', 'HTTPS_REDIRECT_PORT') { $own[$k] = $kept[$k] } }
 [IO.File]::WriteAllLines($envFile, [string[]](@('# Written by Install-Server.ps1. Restart the scheduled task "ISC Deployment Manager" after a change.') + @($own.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })))
@@ -149,7 +155,7 @@ foreach ($k in $kept.Keys) { if (-not $own.Contains($k) -and $k -notin 'HOST', '
 # ---------------------------------------------------------------- the firewall and the task
 Get-NetFirewallRule -DisplayName $Task -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 if (-not $BehindProxy) {
-  $ports = @($Port); if ($Port -eq 443) { $ports += 80 }
+  $ports = @($Port); if ($redirect) { $ports += 80 }
   New-NetFirewallRule -DisplayName $Task -Direction Inbound -Action Allow -Protocol TCP -LocalPort $ports -Program $node | Out-Null
 }
 $action = New-ScheduledTaskAction -Execute $node -Argument "`"$(Join-Path $ProgramFolder 'server\start-server.cjs')`" `"$DataFolder`"" -WorkingDirectory $ProgramFolder
