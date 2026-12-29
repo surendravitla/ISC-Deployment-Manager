@@ -331,7 +331,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   }) };
   const began = o.startedAt ?? Date.now();
   const origin = originOf(sourceBundle);
-  const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames)
+  const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, !!o.policy && featureOn(o.policy.extras, 'tenant_values'))
     : { bundle: nd.bundle, applied: [], missing: [] as string[] };
   const sub0 = substitute(filled.bundle, o.substitutions ?? []);
   const tv = o.policy && featureOn(o.policy.extras, 'tenant_values') && o.policy.extras.tenant_values.length

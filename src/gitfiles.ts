@@ -27,9 +27,19 @@ import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
 export { SECRET_PREFIX };
 const MASK = '********';
 const TOKEN = /^\$\{secret:([A-Z][A-Z0-9_]{0,99})\}$/;
-const ANY_TOKEN = /\$\{secret:/;
+const ANY_TOKEN = /\$\{\s*secrets?\s*[:.=]/i;
 const PLACEHOLDER = /^%%([A-Z][A-Z0-9_]*)(?::(number|boolean|json))?%%$/;
 const INSIDE = /%%([A-Z][A-Z0-9_]*)%%/g;
+/** Meant as a placeholder and not written as one: small letters, a space, a dash, a word after the colon, or one % at an end. */
+const NEARLY = /%%?\s*([A-Za-z][\w.-]{0,63}(?::[\w.-]*)?)\s*%%?/g;
+/** Placeholders that would reach the tenant as they stand. A % sign in ordinary text is none. */
+function nearly(s: string): string[] {
+  if (!s.includes('%%')) return [];
+  const found = [...s.matchAll(NEARLY)].filter((m) => m[0].startsWith('%%') || m[0].endsWith('%%')).map((m) => m[0]);
+  // Opened and never closed.
+  for (const m of s.matchAll(/%%([A-Z][A-Z0-9_]{2,})(?![A-Z0-9_%:])/g)) if (!found.some((x) => x.includes(m[1]))) found.push(m[0]);
+  return [...new Set(found)];
+}
 const ID_TEXT = /[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 export interface Reference { id: string; type: string; name: string }
@@ -276,9 +286,9 @@ export function sameIds(objects: GitItem[]): GitItem[] {
     const references = it.references?.map((r) => ({ ...r, id: meant(r.type, r.name, r.id) ?? r.id }));
     const object = walk(it.object, true), api = it.api ? walk(it.api, true) : undefined;
     if (!swap.size && !references && JSON.stringify(object) === JSON.stringify(it.object)) return it;
-    // Ids that stand alone in a text: the form of a workflow's step, the group of an approval.
+    // Ids that stand alone in a text: the form of a workflow's step, the group of an approval, and the source a service desk's catalog item is listed under.
     const text = (v: any): any => (typeof v === 'string' ? (v.length < 32 ? v : v.replace(/\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi, (id) => swap.get(plainId(id)) ?? id))
-      : Array.isArray(v) ? v.map(text) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, text(x)])) : v);
+      : Array.isArray(v) ? v.map(text) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [text(k), text(x)])) : v);
     return { ...it, object: text(object), ...(api ? { api: text(api) } : {}), ...(references ? { references } : {}) } as GitItem;
   });
 }
@@ -311,7 +321,7 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
 export const originOf = (b: ExportDoc | null | undefined): GitOrigin | null => ((b as any)?.git as GitOrigin | undefined) ?? null;
 
 /** Fills the %%NAME%% placeholders of a bundle read from Git with the target's values. */
-export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], target: string[]): { bundle: ExportDoc; applied: AppliedSubstitution[]; missing: string[] } {
+export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], target: string[], on = values.length > 0): { bundle: ExportDoc; applied: AppliedSubstitution[]; missing: string[] } {
   const applied: AppliedSubstitution[] = [];
   const missing = new Set<string>();
   const objects = bundle.objects.map((it) => {
@@ -320,7 +330,7 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
     const lookUp = (name: string, p: Path): string | undefined => {
       const v = values.find((x) => x.name === name);
       const to = v ? valueFor(v, target) : undefined;
-      if (to === undefined) missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${where}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v ? '' : ', and switch on "Values per tenant" under Features'}. For files in Git, a line %%${name}%%=value in config/<tenant>.target.properties does the same.`);
+      if (to === undefined) missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${where}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v || on ? '' : ', and switch on "Values per tenant" under Features'}. For files in Git, a line %%${name}%%=value in config/<tenant>.target.properties does the same.`);
       return to;
     };
     const fill = (s: string, p: Path): unknown => {
@@ -345,7 +355,23 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
       return changed ? out : undefined;
     };
     const g = it as GitItem;
+    if (/%%/.test(String(it.self?.name ?? ''))) missing.add(`${key}: a placeholder can't stand in the name of an object. The name is how the object is found in every tenant: write it out.`);
     const object = rewrite(it.object, fill) as Record<string, any>;
+    // What is left over would be deployed as it stands: one written wrongly, or one inside a value.
+    const said = new Set([...missing].filter((x) => x.startsWith(`${key} (`)).map((x) => /placeholder (\w+)/.exec(x)?.[1]));
+    const look = (v: unknown, p: Path): void => {
+      if (typeof v === 'string') {
+        for (const t of nearly(v)) {
+          const name = /[A-Za-z][\w.-]*/.exec(t)?.[0] ?? t;
+          if (said.has(name)) continue;
+          const from = applied.find((a) => a.key === key && a.path === pathText(p) && a.to.includes(t));
+          missing.add(from ? `${key} (${pathText(p)}): the value of the placeholder ${from.value} holds ${t}, which is not filled in there. Give the value itself.`
+            : `${key} (${pathText(p)}) holds ${t}, which is not a placeholder as it is written, so it would reach ${where} as it stands. A placeholder is %%NAME%%: capitals, digits and underscores between two % signs on each side.`);
+        }
+      } else if (Array.isArray(v)) v.forEach((x, i) => look(x, [...p, i]));
+      else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) look(x, [...p, k]);
+    };
+    look(object, []);
     const seen = applied.length;
     const api = g.api ? rewrite(g.api, fill) as Record<string, any> : undefined;
     applied.length = seen; // the API's copy holds the same values again

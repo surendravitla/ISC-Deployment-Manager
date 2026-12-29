@@ -8,7 +8,7 @@ import { decide, getDeployment, getScan, gitPreview, gitSave, startDeploy, start
 import { applyTenantValues, toPlaceholders } from '../src/tenantvalues';
 import { validateExtras } from '../src/extras';
 import { planWorkflow, withTargetSecrets } from '../src/workflowroute';
-import { fillPlaceholders, fromFile, readFolder, tokenize, withoutVolatile } from '../src/gitfiles';
+import { fillPlaceholders, fromFile, readFolder, sameIds, tokenize, withoutVolatile } from '../src/gitfiles';
 import { checkFolder, checkRef, checkUrl, gitEnv, readRepository } from '../src/gitsource';
 import { IscClient } from '../src/client';
 import { getSettings, saveSettings } from '../src/engine';
@@ -381,6 +381,40 @@ test('values per tenant: inside text, numbers, true or false, lists, one object 
   assert.deepEqual(fillPlaceholders(one('ROLE', 'R', { d: '100%% sure %%A%%' }), odd, ['Production']).bundle.objects[0].object, { d: '100%% sure $& $1' });
   assert.match(validateExtras({ tenant_values: [{ name: 'X', any: true, values: { Production: '1' } }] }).problems.join(' '), /give the path/);
   assert.match(validateExtras({ tenant_values: [{ name: 'X', inside: true, values: { Sandbox: 'ab' } }] }).problems.join(' '), /too short/);
+});
+
+test('placeholders written wrongly never reach a tenant, and values arrive exactly as they are', () => {
+  const one = (type: string, name: string, object: any) => ({ version: 1, tenant: 't', objects: [{ version: 1, self: { type, id: 'a1', name }, object }] }) as any;
+  const val = (name: string, value: string, extra: any = {}) => ({ name, path: '', inside: true, any: false, objects: [], values: { Production: value }, ...extra }) as any;
+  const vals = [val('HOST', 'hr.acme.example')];
+  const why = (object: any, v = vals): string => fillPlaceholders(one('SOURCE', 'HR', object), v, ['Production']).missing.join(' | ');
+  for (const bad of ['%%host%%', '%% HOST %%', '%%HO-ST%%', '%%HOST', 'https://%%HOST/api', '%HOST%%', '%%HOST%', '%%HOST:numbr%%', '%%Host%%', '%%HOST.NAME%%']) assert.ok(why({ url: bad }), `${bad} must block`);
+  assert.match(why({ url: '%%host%%' }), /%%host%%.*not a placeholder as it is written/);
+  assert.match(why({ url: '%%HOTS%%' }), /HOTS/);
+  assert.equal(why({ url: '%%HOTS%%' }).split(' | ').length, 1);
+  // Ordinary text with percent signs is none.
+  for (const fine of ['100%% sure', '50% of 20% off', 'a%20b%2Fc', 'rate: 5 %', '%', '%%', 'LIKE "%adm%"', '%TEMP%', '100%%', '5%% and 6%% more']) assert.equal(why({ url: fine }), '', fine);
+  // A value that holds a placeholder is not filled in again.
+  assert.match(why({ url: '%%HOST%%' }, [val('HOST', '%%OTHER%%'), val('OTHER', 'x')]), /the value of the placeholder HOST holds %%OTHER%%/);
+  assert.match(why({ url: '%%HOST%%' }, [val('HOST', '%%HOST%%')]), /holds %%HOST%%/);
+  // A name decides which object it is.
+  assert.match(fillPlaceholders(one('ROLE', 'Staff %%HOST%%', { d: 'x' }), vals, ['Production']).missing.join(' '), /can't stand in the name/);
+  // Whatever a value holds arrives as it is.
+  for (const v of ['a"b', "it's", 'C:\\\\share\\new', '$& $1 $$ $`', 'l\u00edne one\nline two\ttab', '</script>', '{"a":[1,2]}', ' spaces ', '\u65e5\u672c', 'x'.repeat(20000), '%', '50%']) {
+    const r = fillPlaceholders(one('SOURCE', 'HR', { url: 'https://%%HOST%%/x', only: '%%HOST%%' }), [val('HOST', v)], ['Production']);
+    assert.deepEqual(r.missing, []);
+    assert.deepEqual(r.bundle.objects[0].object, { url: `https://${v}/x`, only: v });
+  }
+  // The feature is on already: the message doesn't ask to switch it on.
+  assert.doesNotMatch(fillPlaceholders(one('ROLE', 'R', { d: '%%NONE%%' }), vals, ['Production'], true).missing.join(' '), /switch on/i);
+});
+
+test('one source under two ids in the files: also where the id is the name of a field', () => {
+  const desk = { version: 1, self: { type: 'SERVICE_DESK_INTEGRATION', id: 'd1', name: 'Acme Desk' }, references: [{ id: '11111111222243338444555555555577', type: 'SOURCE', name: 'Acme CSV' }],
+    object: { attributes: { requesterSource: '11111111222243338444555555555577', catalogItem: { '11111111222243338444555555555577': 'laptop' } } } } as any;
+  const source = { version: 1, self: { type: 'SOURCE', id: 'aaaa1111aaaa1111aaaa1111aaaa1111', name: 'Acme CSV' }, object: { name: 'Acme CSV' } } as any;
+  const at = sameIds([desk, source])[0].object as any;
+  assert.deepEqual(at.attributes, { requesterSource: 'aaaa1111aaaa1111aaaa1111aaaa1111', catalogItem: { aaaa1111aaaa1111aaaa1111aaaa1111: 'laptop' } });
 });
 
 test('workflow secrets entered beforehand can be given per tenant', () => {

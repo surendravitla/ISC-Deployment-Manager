@@ -462,6 +462,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   delete can be approved on the command line; admins who aren't authors see the remembered owners; "Plan again" keeps a
   finished connector from Git; remembering one owner no longer remembers the others.
 - **A saved template can be deleted** on New deployment.
+- **A placeholder written wrongly blocks the plan.** Small letters, a space or a dash in the name, a missing percent sign, an unknown
+  word after the colon, a placeholder inside a value, or one in the name of an object: the plan names the object, the field and what
+  is wrong. Before, only a correctly written one without a value was noticed, and the others would have reached the tenant as text.
+- **A ServiceNow integration from Git finds its source also in the list of catalog items.** Files written at different times can
+  name one source by two ids. That list, which is kept by the id, now gets the right one too; SailPoint refused it before.
 - **Values per tenant do more.** A value can stand inside longer text, be a number, true or false or a whole list, be meant
   for one object only, or replace whatever the sandbox has at a place. A workflow secret already entered in the target can
   be given as a value too. The Settings page shows an example of each.
