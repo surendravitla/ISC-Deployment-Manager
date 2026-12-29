@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-260 cases. On a real tenant: 211 yes, 9 planned only, 28 not yet, 12 not needed there. A note says when only part of a case was tried.
+260 cases. On a real tenant: 215 yes, 9 planned only, 24 not yet, 12 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -380,9 +380,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 252 | One approval needed, three approvers (or members of the approver group) press Approve at once | One is recorded; the others read who it was and may still deploy | people | Not yet |
 | 253 | Two approvals needed, three press at once; one person presses five times or from two devices | Two names recorded; one person counts once | people | Not yet |
 | 254 | One approves and one rejects at the same moment | The rejection counts | people | Not yet |
-| 255 | The approver group holds the author, is emptied or deleted, or a member leaves after approving | The author can't approve; a clear reason; an approval given stays | people | Not yet |
+| 255 | The approver group holds the author, is emptied or deleted, or a member leaves after approving | The author can't approve; a clear reason; an approval given stays | people | Not yet. Only that the author in it cannot approve |
 | 256 | A rule asks for a second group | Both groups approve; a member of both gives both; who can't add anything reads what is missing | people, features | Not yet |
-| 257 | Approve and withdraw, two deploys, two rollbacks, two admins saving, at the same moment | One goes through, the other is told why | people | Not yet |
-| 258 | People sign in with the sandbox tenant, the approver group is in the target | The member is recognised, a non-member is not | people | Not yet |
-| 259 | A governance group that doesn't exist is entered for a role | Not saved, with the group and the tenant named | people | Not yet |
-| 260 | More approvals are needed than people may give; an approver is added afterwards | The deployment says so; the approver added later counts | people | Not yet |
+| 257 | Approve and withdraw, two deploys, two rollbacks, two admins saving, at the same moment | One goes through, the other is told why | people | Yes |
+| 258 | People sign in with the sandbox tenant, the approver group is in the target | The member is recognised, a non-member is not | people | Yes |
+| 259 | A governance group that doesn't exist is entered for a role | Not saved, with the group and the tenant named | people | Yes |
+| 260 | More approvals are needed than people may give; an approver is added afterwards | The deployment says so; the approver added later counts | people | Yes |
