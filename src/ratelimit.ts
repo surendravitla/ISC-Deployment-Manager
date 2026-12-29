@@ -140,12 +140,14 @@ const FILE = 'rate-limits.json';
 
 async function withLedger<T>(fn: (l: Ledger) => { result: T; changed: boolean }): Promise<T> {
   if (!ledgerDir) return fn(memory).result;
-  for (let i = 0; ; i++) {
+  // One left behind, by a computer whose network went away in that moment, is taken over after 30 seconds: wait for that.
+  const until = Date.now() + 40_000;
+  for (;;) {
     let lock;
     try {
       lock = acquire(ledgerDir, 'rate-limits', 'The rate-limit record', 30_000);
     } catch (e) {
-      if (e instanceof LockBusy && i < 50) { await sleep(0.1); continue; }
+      if (e instanceof LockBusy && Date.now() < until) { await sleep(0.1); continue; }
       throw e;
     }
     try {

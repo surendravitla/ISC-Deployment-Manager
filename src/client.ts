@@ -9,6 +9,7 @@
  * Prefixes: ISC_SRC (sandbox, export only) and ISC_DST (target).
  */
 import { apiAddress, tenantWord } from './tenantname';
+import { FolderAway, LockBusy } from './shared';
 import { noteWait } from './slowdown';
 import axios, { AxiosError, AxiosResponse } from 'axios';
 import { Configuration } from 'sailpoint-api-client';
@@ -252,6 +253,8 @@ export class IscClient {
       } catch (e) {
         // A wait decided before the call was sent (the tenant's allowance is used up): nothing to retry here.
         if ((e as Error)?.name === 'RateLimitWait') throw e;
+        // Nor when the team's shared folder was away: that is said in its own words, and is no answer of SailPoint.
+        if (e instanceof FolderAway || e instanceof LockBusy) throw e;
         // An AxiosError (calls made directly), or the error built above (calls through the SDK).
         const err = e as AxiosError & { status?: number; data?: unknown; headers?: Record<string, unknown> };
         const status = err.response?.status ?? err.status;

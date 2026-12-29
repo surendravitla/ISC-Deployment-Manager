@@ -1,15 +1,16 @@
 ISC Deployment Manager @VERSION@, signed edition for Windows
 
-For one person on one computer; a team uses the server edition. It runs on computers that refuse programs without a known publisher's
-signature, and nothing is installed. It is the team server, started on this computer and used in your browser.
+For one person, or for a team that keeps its deployments in one shared network folder. It runs on computers that refuse programs
+without a known publisher's signature, and nothing is installed. It is the team server, started on this computer and used in your browser.
 
 Start
   Double-click ISC-Deployment-Manager.cmd. Your browser opens http://localhost:3000. Keep the black window open while you
   use the app. Closing it stops the app.
 
 Connect your tenant (once)
-  The page that opens asks whether you work alone or with a team in one shared network folder. Then it asks for the tenant address and the ID and secret of an OAuth client, checks them
-  with SailPoint and takes you to the sign-in. There is no file to edit.
+  The page that opens asks whether you work alone or with a team in one shared network folder. Then it asks for the tenant
+  address and the ID and secret of an OAuth client, checks them with SailPoint and takes you to the sign-in. There is no file
+  to edit. In a team only the first person does this; the others enter the same folder and sign in.
 
 What is in this folder
   node.exe                    Node.js @NODE_VERSION@, exactly as published on nodejs.org. Signed by the OpenJS Foundation.
@@ -26,8 +27,9 @@ Where things are kept
   %LOCALAPPDATA%\isc-deployment-manager-server, apart from this folder, so a newer copy finds them again.
   To remove everything: delete this folder and that one.
 
-Only this computer can reach the app: it listens on localhost. For a team, run the container image on a
-server instead (README, "Install the app: team server").
+Only this computer can reach the app: it listens on localhost. A colleague starts it on their own computer with the same
+shared folder, to approve for example. For a larger team, or to approve from a phone, run the container image on a server
+(README, "Install the app: team server").
 
 If your company only allows programs from an approved list, this will be refused too. The README's section
 for security teams is written for the people who decide on such a request.

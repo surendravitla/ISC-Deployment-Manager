@@ -4,7 +4,7 @@
  * without the header is tried a couple of times, then waits; and the app spaces its own calls per tenant.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -260,4 +260,17 @@ test('details are read for the sources asked about only, and for none when they 
       assert.equal(reads(), before + 1, `${types[0]}: the one asked about`);
     }
   } finally { useExtraTypes(null); }
+});
+
+test('a record held by a computer whose network went away is waited for, not taken for an answer of SailPoint', async () => {
+  configureRateLimits({ dir: env.dir });
+  mkdirSync(join(env.dir, 'locks'), { recursive: true });
+  const at = (ago: number) => writeFileSync(join(env.dir, 'locks', 'rate-limits.lock'), JSON.stringify({ owner: 'LAPTOP-A#1', host: 'LAPTOP-A', at: new Date(Date.now() - ago).toISOString() }));
+  at(23_000);
+  const began = Date.now();
+  await reserve('prd', 'confighub_deploys');
+  assert.ok(Date.now() - began > 5_500, 'taken over when it is 30 seconds old');
+  const c = new IscClient({ name: 'prd', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+  const { LockBusy } = await import('../src/shared');
+  await assert.rejects(c.call('SPConfig export', async () => { throw new LockBusy({ owner: 'a', host: 'LAPTOP-A', at: new Date().toISOString() }, 'The rate-limit record'); }), /The rate-limit record is in use on LAPTOP-A/);
 });
