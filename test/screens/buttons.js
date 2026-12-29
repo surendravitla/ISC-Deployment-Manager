@@ -446,7 +446,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('button:has-text("Roll back") >> nth=0');
     check('what a rollback deletes is in pages too', await soon(() => admin.locator('nav[aria-label="Pages: added objects"]').isVisible()));
     await admin.getByLabel('Why roll back?').fill('test');
-    check('with new objects only there is nothing to tick, and the button says what it deletes', await admin.locator('label:has-text("Also delete the")').count() === 0 && /Rolling back deletes the 72 objects/.test(await text()));
+    check('with new objects only there is nothing to tick, and the button says what it deletes', await admin.locator('label:has-text("Also delete the")').count() === 0 && /Rolling back deletes the 72 objects/.test(await admin.locator('main').innerText()));
     await admin.click('button.btn-danger:has-text("Roll back and delete 72 objects")');
     await admin.waitForSelector('summary:has-text("Show the 72 names")', { timeout: 60_000 });
     await admin.click('summary:has-text("Show the 72 names")');
