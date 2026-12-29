@@ -82,6 +82,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   characters, and gives no reason. The plan says so before, and the deployment finds and holds back those objects in a fraction of the
   time. What needs such an object is held back with it, also when it names it only inside a create policy or another transform.
   Something written that uses an object held back is a failed check now, with both names.
+- **Jenkins, approved later than the pipeline waits.** The build ended after 60 minutes, and the plan had to be made and approved again. It stays open now:
+  approve in the app, then press "Go on" in the build.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

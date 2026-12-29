@@ -85,6 +85,9 @@ export async function sendRecords(run: Run, policy: Policy, o: { people?: string
   });
 }
 
+/** Nobody said no: the same files can go on once it is approved. The command ends with 76. */
+export class NotApprovedYet extends IscError {}
+
 /** The approvals given in the app for exactly this plan. Throws with the reason when the deploy may not start. */
 export async function approvalsFromApp(run: Run, deployer: string, waitMinutes: number, say: (s: string) => void): Promise<Approval[]> {
   const link = appLink();
@@ -106,8 +109,9 @@ export async function approvalsFromApp(run: Run, deployer: string, waitMinutes: 
       if (!list.length || list.some((x) => x.bundleHash !== p.bundleHash || x.decision !== 'approve')) throw new IscError('The app answered with an approval of something else. Nothing was deployed.');
       return list;
     }
-    if (a.state !== 'waiting' || Date.now() >= until) throw new IscError(`${a.text}${a.url ? ` ${a.url}` : ''}`);
-    if (!told) say(`${a.text} ${a.url ?? ''} Waiting for up to ${waitMinutes} minutes.`);
+    if (a.state !== 'waiting') throw new IscError(`${a.text}${a.url ? ` ${a.url}` : ''}`);
+    if (Date.now() >= until) throw new NotApprovedYet(`${a.text}${a.url ? ` ${a.url}` : ''}`);
+    if (!told) say(`${a.text} ${a.url ?? ''} Waiting for up to ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`);
     await new Promise((r) => setTimeout(r, Number(process.env.ISCDM_APP_POLL_MS ?? 20_000)));
   }
 }

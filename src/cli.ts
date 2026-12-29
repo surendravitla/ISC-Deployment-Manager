@@ -58,7 +58,7 @@ import { Run } from './run';
 import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
 import { useRulesFrom } from './platform';
-import { approvalsFromApp, sendRecords } from './applink';
+import { NotApprovedYet, approvalsFromApp, sendRecords } from './applink';
 import { configureRateLimits, isRateLimitWait } from './ratelimit';
 import { exportConfig, keyOf, normalize, select } from './spconfig';
 
@@ -588,6 +588,11 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
       // Exit code 75 ("try again later"), so pipelines can tell a wait from a failure.
       err(`WAITING: ${e.message}`);
       return 75;
+    }
+    if (e instanceof NotApprovedYet) {
+      // Exit code 76 ("not approved yet"): the same files can go on after the approval.
+      err(`NOT APPROVED YET: ${e.message}`);
+      return 76;
     }
     if ((e as Error).name === 'StillRunning') {
       err(`STILL RUNNING: ${(e as Error).message}`);

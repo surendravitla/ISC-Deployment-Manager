@@ -81,7 +81,7 @@ test('approved in the app: not by who wrote it, not deployed before it or by the
   assert.ok(!existsSync('runs/GL-1/approvals.json'), 'the pipeline records no approval of its own');
 
   // The pipeline waits while somebody reads it, and continues by itself.
-  assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 1);
+  assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 76);
   const waiting = step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '1' });
   await new Promise((r) => setTimeout(r, 1500));
   // The app is updated in the meantime: gone for a moment, then back at the same address.
@@ -91,7 +91,7 @@ test('approved in the app: not by who wrote it, not deployed before it or by the
   const yes = await call(person('blake'), 'POST', `${at}/decision`, { decision: 'approve', comment: 'Read it' });
   assert.equal(yes.body.status, 'Approved, not deployed', JSON.stringify(yes.body).slice(0, 300));
   const went = await waiting;
-  assert.deepEqual([went.code, /Waiting for up to 1 minutes/.test(went.out), /Approved in the app by blake/.test(went.out)], [0, true, true], went.out);
+  assert.deepEqual([went.code, /Waiting for up to 1 minute\./.test(went.out), /Approved in the app by blake/.test(went.out)], [0, true, true], went.out);
   for (const [path, body] of [['deploy', {}], ['rollback', { reason: 'x' }], ['cleanup', {}], ['next-stage', {}], ['held-back', {}], ['rule-approvals', {}]] as const) {
     assert.match((await call(admin, 'POST', `${at}/${path}`, body)).body.error, /GitLab runs this deployment/, path);
   }

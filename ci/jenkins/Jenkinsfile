@@ -45,7 +45,7 @@ pipeline {
   }
   environment {
     APP_REPOSITORY = 'https://github.com/surendravitla/ISC-Deployment-Manager.git'
-    APP_VERSION = 'v1.2.0-rc.80'     // pin a version
+    APP_VERSION = 'v1.2.0-rc.81'     // pin a version
     ISC_SRC_TENANT = 'acme-sb'
     ISC_DST_TENANT = 'acme'
     // ISC_DST_BASE_URL = 'https://acme.api.identitynow.com'   only if the address is another one
@@ -136,7 +136,13 @@ pipeline {
             }
             stage(inApp ? "Wait for the approval in the app: ${name}" : "Approve: ${name}") {
               if (inApp) {
-                files { withEnv(["TICKET=${ticket}", "DEPLOYER=${env.STARTED_BY}"]) { app('wait') } }
+                // Approved later than ISCDM_APP_WAIT minutes: the build stays, and somebody presses "Go on" once it is approved.
+                def rc = 76
+                while (rc == 76) {
+                  files { withEnv(["TICKET=${ticket}", "DEPLOYER=${env.STARTED_BY}"]) { rc = sh(returnStatus: true, script: 'sh .iscdm/ci/steps.sh wait') } }
+                  if (rc == 76) { input(message: "${ticket} is not approved in the app yet. Approve it there, then press Go on.", ok: 'Go on') }
+                }
+                if (rc != 0) { error("${ticket} may not be deployed. The reason is above.") }
               } else {
                 // Asked again until there are as many approvals as the plan needs, each from somebody else.
                 def left = 1, had = []
