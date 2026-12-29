@@ -381,6 +381,8 @@ export interface AuditEvent {
   actor: string;
   /** The computer and the account signed in to it, when the action was made on the command line. */
   from?: string;
+  /** Of a message: each way it was sent, and whether that worked. */
+  results?: { channel: string; ok: boolean; to?: string[]; error?: string }[];
 }
 
 export interface DeploymentDetail extends DeploymentSummary {

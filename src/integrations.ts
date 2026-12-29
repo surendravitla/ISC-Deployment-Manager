@@ -159,6 +159,8 @@ async function sendEmail(to: string[], subject: string, text: string, html: stri
 export interface NotifyResult {
   channel: string;
   ok: boolean;
+  /** The addresses an email went to. */
+  to?: string[];
   error?: string;
 }
 
@@ -170,7 +172,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
   const m = messageOf(ctx);
   const title = m.subject;
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
-  const tasks: [string, () => Promise<void>][] = [];
+  const tasks: [string, () => Promise<void | string[]>][] = [];
 
   const people = !ctx.machineOnly;
   if (people && (env.SMTP_HOST || env.ISCDM_EMAIL_TRANSPORT === 'json')) {
@@ -179,6 +181,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
       if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(policy, client)).forEach((e) => to.add(e));
       if (ctx.requester && ctx.event !== 'planned' && policy.notifications.email.requester !== false) for (const e of await emailOf(ctx.requester, client)) to.add(e);
       await sendEmail([...to], title, asText(m, links), asHtml(m, links), env);
+      return [...to];
     }]);
   }
   if (people && env.SLACK_WEBHOOK_URL) {
@@ -223,8 +226,8 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
   const results: NotifyResult[] = [];
   for (const [channel, run] of tasks) {
     try {
-      await run();
-      results.push({ channel, ok: true });
+      const to = await run();
+      results.push({ channel, ok: true, ...(to?.length ? { to } : {}) });
     } catch (e) {
       results.push({ channel, ok: false, error: (e as Error).message });
     }

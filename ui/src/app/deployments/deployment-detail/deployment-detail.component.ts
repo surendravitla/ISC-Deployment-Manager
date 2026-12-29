@@ -213,6 +213,13 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       : 'changed some of the same objects after this was planned. Plan this one again, so it starts from what is there now.';
   }
 
+  /** "Email to ann@acme.example", or why it wasn't sent. */
+  messageSent(r: { channel: string; ok: boolean; to?: string[]; error?: string }): string {
+    if (!r.ok) return `${r.channel} not sent: ${r.error ?? 'no reason given'}`;
+    const to = r.to ?? [];
+    return to.length ? `${r.channel} to ${to.slice(0, 5).join(', ')}${to.length > 5 ? ` and ${to.length - 5} more` : ''}` : r.channel;
+  }
+
   eventTone(e: string): string {
     return /fail|lost|blocked|refused|reject|needs-fixing/.test(e) ? 'bad' : /waiting|paused|held-back$|rolled|closed|withdrawn|running|left-off|to-enter/.test(e) ? 'warn' : '';
   }

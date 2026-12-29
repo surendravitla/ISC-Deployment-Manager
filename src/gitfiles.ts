@@ -358,7 +358,7 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
     if (/%%/.test(String(it.self?.name ?? ''))) missing.add(`${key}: a placeholder can't stand in the name of an object. The name is how the object is found in every tenant: write it out.`);
     const object = rewrite(it.object, fill) as Record<string, any>;
     // What is left over would be deployed as it stands: one written wrongly, or one inside a value.
-    const said = new Set([...missing].filter((x) => x.startsWith(`${key} (`)).map((x) => /placeholder (\w+)/.exec(x)?.[1]));
+    const said = new Set([...missing].filter((x) => x.includes(`${key} (`)).map((x) => (/placeholder (\w+)/.exec(x) ?? /^(\w+) stands for/.exec(x))?.[1]));
     const look = (v: unknown, p: Path): void => {
       if (typeof v === 'string') {
         for (const t of nearly(v)) {
@@ -366,7 +366,7 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
           if (said.has(name)) continue;
           const from = applied.find((a) => a.key === key && a.path === pathText(p) && a.to.includes(t));
           missing.add(from ? `${key} (${pathText(p)}): the value of the placeholder ${from.value} holds ${t}, which is not filled in there. Give the value itself.`
-            : `${key} (${pathText(p)}) holds ${t}, which is not a placeholder as it is written, so it would reach ${where} as it stands. A placeholder is %%NAME%%: capitals, digits and underscores between two % signs on each side.`);
+            : `${key} (${pathText(p)}) holds ${t}, which is not a placeholder as it is written, so it would reach ${where} as it stands. ${/%%[A-Z][A-Z0-9_]*:/.test(t) ? 'After the colon stands number, boolean or json.' : 'A placeholder is %%NAME%%: capitals, digits and underscores between two % signs on each side.'}`);
         }
       } else if (Array.isArray(v)) v.forEach((x, i) => look(x, [...p, i]));
       else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) look(x, [...p, k]);

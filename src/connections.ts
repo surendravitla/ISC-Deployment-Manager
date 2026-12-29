@@ -57,7 +57,7 @@ export function connectionGroups(stages: { name: string; target_prefix: string }
         { key: 'SMTP_SECURE', label: 'TLS from the start', secret: false, choices: ['false', 'true'], hint: 'true for port 465' },
         { key: 'SMTP_USER', label: 'User', secret: false },
         { key: 'SMTP_PASSWORD', label: 'Password', secret: true },
-        { key: 'SMTP_FROM', label: 'From address', secret: false, hint: 'e.g. Deployments <deployments@acme.com>' },
+        { key: 'SMTP_FROM', label: 'From address', secret: false, hint: 'e.g. Deployments <deployments@acme.com>. It has to be an address your mail server lets this user send from.' },
       ],
     },
     { id: 'teams', label: 'Microsoft Teams', fields: [{ key: 'TEAMS_WEBHOOK_URL', label: 'Workflows webhook address', secret: true }] },

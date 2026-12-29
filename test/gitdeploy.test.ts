@@ -391,6 +391,8 @@ test('placeholders written wrongly never reach a tenant, and values arrive exact
   for (const bad of ['%%host%%', '%% HOST %%', '%%HO-ST%%', '%%HOST', 'https://%%HOST/api', '%HOST%%', '%%HOST%', '%%HOST:numbr%%', '%%Host%%', '%%HOST.NAME%%']) assert.ok(why({ url: bad }), `${bad} must block`);
   assert.match(why({ url: '%%host%%' }), /%%host%%.*not a placeholder as it is written/);
   assert.match(why({ url: '%%HOTS%%' }), /HOTS/);
+  assert.match(why({ url: '%%HOST:numbr%%' }), /After the colon stands number, boolean or json/);
+  assert.match(why({ port: '%%HOST:number%%' }), /^HOST stands for a number[^|]*$/);
   assert.equal(why({ url: '%%HOTS%%' }).split(' | ').length, 1);
   // Ordinary text with percent signs is none.
   for (const fine of ['100%% sure', '50% of 20% off', 'a%20b%2Fc', 'rate: 5 %', '%', '%%', 'LIKE "%adm%"', '%TEMP%', '100%%', '5%% and 6%% more']) assert.equal(why({ url: fine }), '', fine);

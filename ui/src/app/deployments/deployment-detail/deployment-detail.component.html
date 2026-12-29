@@ -7,6 +7,7 @@
       <ol class="story">
         @for (e of d.events; track $index) {
           <li [class]="eventTone(e.event)"><time [attr.datetime]="e.at">{{ when(e.at) }}</time><strong>{{ eventLabels[e.event] || e.event }}</strong>
+            @if (e.event === 'notified') { @for (r of e.results; track r.channel) { <span class="sub break" [class.bad-text]="!r.ok">{{ messageSent(r) }}</span> } }
             <span class="sub">{{ e.actor }}@if (e.from) { <span title="Computer and account this was done from">, from {{ e.from }}</span> }</span></li>
         }
       </ol>

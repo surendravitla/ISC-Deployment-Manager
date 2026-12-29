@@ -47,6 +47,7 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   const audit = readAudit();
   const notified = audit.find((e) => e.event === 'notified');
   assert.ok(notified.results.some((r: any) => r.channel === 'Microsoft Teams' && !r.ok));
+  assert.ok(notified.results.find((r: any) => r.channel === 'Email').to.length > 0);
   assert.equal(await cli('notify-test'), 1); // Teams endpoint is down, so the test command reports a failure
 });
 
