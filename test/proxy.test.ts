@@ -60,3 +60,24 @@ test('with a proxy in Settings, chat, tickets and evidence stores are reached th
     target.close(); proxy.close(); target.closeAllConnections(); proxy.closeAllConnections();
   }
 });
+
+test('a proxy that does not lead to SailPoint is not saved: nobody could sign in to put it right', async () => {
+  const { proxyProblem } = await import('../src/engine');
+  const { IscClient } = await import('../src/client');
+  const c = new IscClient({ name: 'acme', baseUrl: 'https://acme.api.example', clientId: 'x', clientSecret: 'y' });
+  const refuses = createServer((_q, r) => { r.writeHead(501).end(); });
+  refuses.on('connect', (_q, s) => { s.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
+  const net = (proxy: string, no_proxy = '') => ({ proxy, no_proxy, ca_file: '' });
+  try {
+    const at = `http://127.0.0.1:${await listen(refuses)}`;
+    assert.match(String(await proxyProblem(net(at), c)), /gets HTTP 403 for acme\.api\.example/);
+    assert.match(String(await proxyProblem(net('http://127.0.0.1:9'), c)), /doesn't reach acme\.api\.example through the proxy http:\/\/127\.0\.0\.1:9 .*Check the address and the port/);
+    assert.equal(await proxyProblem(net('http://127.0.0.1:9', 'localhost, .api.example'), c), null, 'this address skips the proxy');
+  } finally { refuses.close(); refuses.closeAllConnections(); }
+  // One that leads there.
+  const tenant = createServer((_q, r) => { r.writeHead(200).end('{}'); }), way = createServer((q, r) => { r.writeHead(/oauth\/info$/.test(q.url ?? '') ? 200 : 404).end('{}'); });
+  try {
+    const plain = new IscClient({ name: 'acme', baseUrl: `http://127.0.0.1:${await listen(tenant)}`, clientId: 'x', clientSecret: 'y' });
+    assert.equal(await proxyProblem(net(`http://127.0.0.1:${await listen(way)}`), plain), null);
+  } finally { for (const s of [tenant, way]) { s.close(); s.closeAllConnections(); } }
+});

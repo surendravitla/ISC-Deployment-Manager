@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-251 cases. On a real tenant: 207 yes, 9 planned only, 23 not yet, 12 not needed there. A note says when only part of a case was tried.
+251 cases. On a real tenant: 211 yes, 9 planned only, 19 not yet, 12 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -164,7 +164,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 112 | Notifications: each event by email, Slack, Teams, webhook | Sent; a broken channel doesn't stop a deployment | integrations, links | Yes. Email, Slack, Teams; webhook not yet |
 | 113 | Change tickets: ServiceNow and Jira | Waits for approval; posts updates | integrations | Yes. Jira; no ServiceNow to test with |
 | 114 | Evidence: folder, Azure, S3; a web link as folder | Copied with checksums; the link is refused | features, settings, screens, buttons | Yes. Azure and S3 |
-| 115 | Drift and daily summary | Checked on time; sent once a day | additions | Not yet. Check now was tried |
+| 115 | Drift and daily summary | Checked on time; sent once a day | additions | Yes. A false change of two workflows fixed |
 | 116 | Limits and links; proxy and certificate | Kept to | ratelimit, platform | Yes |
 | 117 | SailPoint platform: Mark fixed, Restore allowance, Dismiss | Each does its own | platform, screens, buttons | Yes. On version 1.1 |
 
@@ -312,7 +312,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes. On version 1.1; 1.2 not yet |
 | 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Not yet |
 | 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Not yet |
-| 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Not yet |
+| 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Yes. The proxy; the certificate not yet |
 | 213 | Upgrade of either, with its data | Everything kept |  | Yes. The server |
 
 ## Taking an application out of use
@@ -375,5 +375,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Not yet |
 | 248 | Lost lines, refused calls and expired sign-ins at random moments of a deployment and a rollback | Started again, both end as planned; nothing twice | faults | Not needed |
 | 249 | The program is killed at random moments, also twice | As 248 | killed, crash | Yes. The server, at object 41 of 85 |
-| 250 | Something needs a held-back object by its name only: a create policy, another transform | Held back with it; "Deploy held-back objects" takes what is needed first | importparts, needs | Not yet |
-| 251 | A held-back object is deployed later, then the deployment is rolled back | It is checked like the rest, and is not taken for a change of somebody else | coverage | Not yet |
+| 250 | Something needs a held-back object by its name only: a create policy, another transform | Held back with it; "Deploy held-back objects" takes what is needed first | importparts, needs | Yes |
+| 251 | A held-back object is deployed later, then the deployment is rolled back | It is checked like the rest, and is not taken for a change of somebody else | coverage | Yes |

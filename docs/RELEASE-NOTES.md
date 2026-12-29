@@ -84,7 +84,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   Something written that uses an object held back is a failed check now, with both names.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
-  the next start.
+  the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.
+- **Changes outside the app.** A workflow that starts from a form was reported as changed by somebody else after "Event triggers" was switched on, though nobody had
+  touched it.
 - **A rollback that was cut off** is shown as such ("Rollback stopped part-way") and is finished by rolling back again, also from another
   computer. Before, the deployment still read "Deployed and verified", and its own deletions were taken for somebody else's changes.
 - **A team's shared folder that can't be reached.** The app says which folder is away and goes on when it is back. Before, it showed an empty

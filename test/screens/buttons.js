@@ -222,6 +222,8 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
   await step('new deployment', async () => {
     await page('deployment-new');
     await admin.click('button:has-text("Compare")');
+    // The list of the last comparison is still there for a moment.
+    await admin.waitForTimeout(500); await admin.waitForSelector('.panel-note.busy', { state: 'detached', timeout: 60_000 });
     await admin.waitForSelector('button:has-text("Select all"):not([disabled])', { timeout: 60_000 });
     await admin.getByLabel('Search by name or type').fill('Cost Center 1');
     await admin.click('button:has-text("Select all shown")');

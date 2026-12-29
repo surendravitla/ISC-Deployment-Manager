@@ -295,12 +295,17 @@ let gitCa = { file: '', holds: '' };
 /** What Settings put into the environment: taken out again when it is cleared there, and what the server was started with comes back. */
 const started = new Map<string, string | undefined>();
 function fromSettings(names: string[], value: string | null | undefined): void {
-  for (const k of names) {
-    if (value) { if (!started.has(k)) started.set(k, process.env[k]); process.env[k] = value; } else if (started.has(k)) {
-      const was = started.get(k);
-      if (was === undefined) delete process.env[k]; else process.env[k] = was;
-      started.delete(k);
-    }
+  // All are looked at before one is written: Windows takes HTTPS_PROXY and https_proxy for the same name.
+  if (value) {
+    const were = names.map((k) => process.env[k]);
+    names.forEach((k, n) => { if (!started.has(k)) started.set(k, were[n]); });
+    for (const k of names) process.env[k] = value;
+    return;
+  }
+  for (const k of names.filter((x) => started.has(x))) {
+    const was = started.get(k);
+    if (was === undefined) delete process.env[k]; else process.env[k] = was;
+    started.delete(k);
   }
 }
 

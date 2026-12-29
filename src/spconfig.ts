@@ -300,10 +300,12 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
   const out: Normalized = {};
   const names = new Map<string, string>();
   const plainId = (id: unknown) => String(id ?? '').replace(/-/g, '').toLowerCase();
-  for (const x of [...known, ...(doc.objects ?? [])]) {
-    for (const id of [x.self?.id, x.object?.id]) if (id) names.set(plainId(id), keyOf(x));
-    for (const r of (x as { references?: { id: string; type: string; name: string }[] }).references ?? []) names.set(plainId(r.id), `${r.type}::${r.name}`);
-  }
+  // The first name found for an id counts, so two readings of one tenant that know the same objects name it alike. What starts a
+  // workflow has the workflow's own id and is no object by itself.
+  const first = (id: unknown, name: string) => { if (id && !names.has(plainId(id))) names.set(plainId(id), name); };
+  const all = [...known, ...(doc.objects ?? [])].filter((x) => !ofAWorkflow(x));
+  for (const x of all) for (const id of [x.self?.id, x.object?.id]) first(id, keyOf(x));
+  for (const x of all) for (const r of (x as { references?: { id: string; type: string; name: string }[] }).references ?? []) first(r.id, `${r.type}::${r.name}`);
   const named = (v: any): any => {
     if (typeof v === 'string') return v.length < 32 ? v : v.replace(AN_ID, (id) => names.get(plainId(id)) ?? id);
     if (Array.isArray(v)) return v.map(named);

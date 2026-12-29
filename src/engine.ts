@@ -9,6 +9,7 @@
  */
 import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { web } from './web';
+import axios from 'axios';
 import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
@@ -2682,6 +2683,23 @@ export async function testConnection(o: EngineOptions, viewer: Viewer | null, pr
   }
 }
 
+/** Null: SailPoint is reached through this proxy. */
+export async function proxyProblem(net: { proxy: string; no_proxy: string; ca_file: string }, c: IscClient | null): Promise<string | null> {
+  if (!c) return null;
+  const host = new URL(c.tenant.baseUrl).hostname;
+  if (net.no_proxy.split(/[\s,]+/).filter(Boolean).some((x) => x === '*' || host === x || host.endsWith(`.${x.replace(/^\*?\./, '')}`))) return null;
+  const u = new URL(net.proxy);
+  try {
+    const r = await axios.get(`${c.tenant.baseUrl}/oauth/info`, { proxy: { protocol: u.protocol.slice(0, -1), host: u.hostname, port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80) }, timeout: 15_000, validateStatus: () => true });
+    if (r.status < 400) return null;
+    return `through the proxy ${net.proxy} the app gets HTTP ${r.status} for ${host}. The proxy may not allow that address.`;
+  } catch (e) {
+    const { code, message } = e as Error & { code?: string };
+    if (/CERT|SELF_SIGNED|UNABLE_TO/.test(String(code))) return net.ca_file ? null : `the proxy ${net.proxy} answers with a certificate the app doesn't know. Enter your company's certificate under "Extra trusted certificate".`;
+    return `the app doesn't reach ${host} through the proxy ${net.proxy} (${message || code}). Check the address and the port.`;
+  }
+}
+
 export async function saveSettings(o: EngineOptions, viewer: Viewer | null, input: unknown, version: string): Promise<SettingsView & { changed: string[] }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   if (!o.policyPath) throw new EngineError('This server has no policy file to save to (set ISCDM_POLICY).', 400);
@@ -2703,6 +2721,12 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   }
   if (!(await canOpen(opens, viewer, client(o, 'target')))) {
     throw new EngineError('Not saved: you would no longer be able to open Deployments. Add yourself (or a group you are in) under "Who can open Deployments" or the admin list first.', 400);
+  }
+  // Nor cut the app off from SailPoint: with a wrong proxy nobody could sign in to put it right.
+  const net = settings.limits.network;
+  if (net.proxy && net.proxy !== policyOf(o).network?.proxy) {
+    const why = await proxyProblem(net, client(o, 'target') ?? client(o, 'source'));
+    if (why) throw new EngineError(`Not saved: ${why}`, 400);
   }
   // Locked settings: only a SailPoint tenant admin changes them, or sets or removes the lock.
   const lock = await lockState(o, true);
