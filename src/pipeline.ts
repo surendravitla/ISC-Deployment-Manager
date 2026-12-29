@@ -1,7 +1,7 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
-import { peopleWhoLeft } from './roles';
+import { noLongerApprovers, peopleWhoLeft } from './roles';
 import { ConnectorMove, useVersion } from './connectors';
 import { sameTenant } from './tenantname';
 import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
@@ -11,7 +11,7 @@ import * as rl from './ratelimit';
 import { Change, compare, compareForDeploy } from './drift';
 import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
-import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
+import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, movedPeople, preview } from './impact';
@@ -23,7 +23,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
-import { fieldList } from './words';
+import { TYPE_LABELS, fieldList } from './words';
 import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
@@ -33,6 +33,7 @@ import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalu
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
+import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, secretPaths } from './secrets';
@@ -152,6 +153,8 @@ export function bundleWarnings(bundle: ExportDoc): string[] {
 }
 
 export interface PlanOptions {
+  /** What is known about the end of the token in use. */
+  credential?: { blocker?: string; caution?: string };
   /** Objects that were in the Git folder at the last deployment from it and are not any more. */
   removedFromGit?: { commit: string; keys: string[] };
   ticket: string;
@@ -412,7 +415,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (o.source) visibility.push(await checkVisibility(o.source, 'source', bundleTypes, o.sourceCounts ?? null, { names: o.sourceNames ?? undefined }));
   visibility.push(targetSeen);
   say('Checking workflows and owners');
-  const pc = await planChecks(target, bundle, { matched: matched?.ids });
+  const pc = await planChecks(target, bundle, { matched: matched?.ids, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
   pc.cautions.push(...order.cautions);
   const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects) {
@@ -615,7 +618,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     risk.reasons.push(...cv.highRisk.map((r) => r.replace(/\.$/, '')));
   }
   const stage = o.stage ?? 'target';
-  const stageBlockers: string[] = [];
+  const stageBlockers: string[] = [o.credential?.blocker, o.policy ? needsWindow(o.policy, [...res.onlyLeft, ...Object.keys(modifies)], stage) : null].filter((x): x is string => !!x);
   const sourceBundleHash = canonicalHash(sourceBundle);
   if (o.previous) {
     if (o.previous.problem) stageBlockers.push(`Deployment path: ${o.previous.problem}`);
@@ -623,13 +626,20 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   }
   // Fields with an address of their own are spoken of field by field.
   const toldPlaces = new Set(bundle.objects.flatMap((x) => likelyFields(x).map((f) => `${keyOf(x)}|${pathText(f.path)}`)));
+  const changedKeys = [...res.onlyLeft, ...Object.keys(modifies)];
+  const movesPeople = changedKeys.filter((k) => k.startsWith('IDENTITY_PROFILE::'));
+  // SailPoint's import preview knows a few kinds only: what it didn't look at is said, so nobody takes "no problems found" for all of them.
+  const previewed = new Set(importCheck && importCheck.status !== 'UNAVAILABLE' ? importable.objects.map(keyOf) : []);
+  const notPreviewed = importCheck ? [...new Set(changedKeys.filter((k) => !previewed.has(k) && !PSEUDO_TYPES.has(k.split('::')[0])).map((k) => (TYPE_LABELS[k.split('::')[0]] ?? k.split('::')[0]).toLowerCase()))] : [];
   const p: Plan = {
     runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author, ...(o.writers?.length ? { writers: o.writers } : {}),
     target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
     adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
     warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
-    kept: linesOnce([...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
+    kept: linesOnce([...(movesPeople.length ? [`${movesPeople.join(', ')}: SailPoint works the change out for everybody in the profile by itself, at the latest with its daily processing. The app can't hold that back, so look at the numbers of people above first.`] : []),
+      ...(notPreviewed.length ? [`SailPoint's import preview doesn't look at these kinds of objects: ${notPreviewed.join(', ')}. The app checked them itself.`] : []),
+      ...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
       ...Object.entries(res.fixed).map(([k, f]) => `${k}: ${fieldList(f)} ${f.length === 1 ? 'is' : 'are'} different in ${target.tenantName}. SailPoint sets ${f.length === 1 ? 'it' : 'them'} when a source is made and doesn't let anybody change ${f.length === 1 ? 'it' : 'them'}, so ${target.tenantName} keeps its own.`),
       ...[...withMembers].filter((k) => thereNow.has(k.toLowerCase())).map((k) => `${k}: ${target.tenantName} keeps its own members. People aren't copied between tenants.`),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
@@ -644,7 +654,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))),
+    cautions: saidOnce([...(o.credential?.caution ? [{ id: 'credential', key: '', text: o.credential.caution }] : []), ...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))), ...(o.policy ? practiceCautions(o.policy, bundle, touched) : []),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
       ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
       ...addressesInside(bundle.objects.filter((x) => touched.has(keyOf(x))), targetExport, target.tenantName, stage, toldPlaces), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
@@ -835,7 +845,7 @@ export function planMarkdown(p: Plan): string {
   return `${L.join('\n')}\n`;
 }
 
-export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, byRule = false): Approval {
+export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, byRule = false, approverId = ''): Approval {
   const p = run.load<Plan>('plan.json');
   if (decision === 'approve' && p.blockers?.length) {
     throw new IscError(`This plan needs fixing before anyone can approve it:\n  - ${p.blockers.join('\n  - ')}`);
@@ -843,7 +853,7 @@ export function approve(run: Run, approver: string, decision: 'approve' | 'rejec
   if (decision === 'approve' && run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
   const approvals = run.load<Approval[]>('approvals.json', []);
   const acknowledged = decision === 'approve' ? (p.cautions ?? []).map((c) => c.id) : [];
-  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(byRule ? { byRule } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
+  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(approverId ? { approverId } : {}), ...(byRule ? { byRule } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
   approvals.push(rec);
   run.save('approvals.json', approvals);
   run.audit(rec.sendBack ? 'sent-back' : decision, approver, { comment });
@@ -1051,6 +1061,9 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
   }
 }
 
+/** Groups for roles live in the tenant people sign in with, which is the target connection of the app, not always the stage's. */
+const groupsClient = (target: IscClient): IscClient => { try { return IscClient.fromEnv('ISC_DST'); } catch { return target; } };
+
 async function applyNow(run: Run, target: IscClient, policy: Policy, actor: string, draftId?: string,
   progress?: (step: string) => void, source: IscClient | null = null): Promise<DeployRecord> {
   const say = progress ?? (() => undefined);
@@ -1060,14 +1073,17 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
   const problems = checkApply(policy, p, given, actor, canonicalHash(bundle));
   if (!problems.length && given.length) {
     // An approval counts as long as the person does: whoever has left meanwhile is taken out, and what is left has to be enough.
-    const left = await peopleWhoLeft(target, given.filter((x) => x.decision === 'approve').map((x) => x.approver));
+    // So does the right to approve: somebody taken off the list or out of the group since is no approver any more.
+    const gone = await peopleWhoLeft(target, given.filter((x) => x.decision === 'approve').map((x) => x.approver));
+    const noRight = (await noLongerApprovers(policy, groupsClient(target), given.filter((x) => x.decision === 'approve' && x.approverId && !gone.includes(x.approver)))), left = [...gone, ...noRight];
     const without = left.length ? checkApply(policy, p, given.filter((x) => !left.includes(x.approver)), actor, canonicalHash(bundle)) : [];
     if (without.length) {
       // Kept in the record, and no longer counted, so that somebody else can approve.
-      run.save('approvals.json', given.map((x) => (left.includes(x.approver) && x.decision === 'approve' ? { ...x, lapsed: `The account of ${x.approver} is disabled in ${target.tenantName}.` } : x)));
+      run.save('approvals.json', given.map((x) => (left.includes(x.approver) && x.decision === 'approve' ? { ...x, lapsed: gone.includes(x.approver) ? `The account of ${x.approver} is disabled in ${target.tenantName}.` : `${x.approver} may no longer approve deployments.` } : x)));
       for (const name of left) run.audit('approval-lapsed', actor, { approver: name });
     }
-    if (without.length) problems.push(`The approval of ${left.join(', ')} no longer counts: ${left.length === 1 ? 'the account is' : 'their accounts are'} disabled in ${target.tenantName}. Somebody else has to approve.`, ...without);
+    if (without.length) problems.push([gone.length ? `The approval of ${gone.join(', ')} no longer counts: ${gone.length === 1 ? 'the account is' : 'their accounts are'} disabled in ${target.tenantName}.` : '',
+      noRight.length ? `The approval of ${noRight.join(', ')} no longer counts: ${noRight.length === 1 ? 'this person is' : 'these people are'} no longer among the approvers in Settings.` : '', 'Somebody else has to approve.'].filter(Boolean).join(' '), ...without);
   }
   if (problems.length) {
     run.audit('apply-blocked', actor, { problems });
@@ -1331,7 +1347,7 @@ export function pauseReasonOf(e: unknown): PauseReason | null {
   if (rl.isRateLimitWait(e)) return 'rate';
   const status = (e as { status?: number })?.status;
   if (status === 429) return 'rate';
-  if (status === 401) return 'sign-in';
+  if (status === 401 || (e as IscError)?.credentials) return 'sign-in';
   // "Another job of this kind is running": it passes once that job ends.
   if ((e as IscError)?.plain?.category === 'busy') return 'busy';
   if (status !== undefined && status >= 500) return 'unavailable';

@@ -85,6 +85,31 @@
         <section class="panel" id="s-connections" [hidden]="current() !== 'connections'" aria-labelledby="h-connections">
           <div class="panel-head"><h2 tabindex="-1" id="h-connections">Connections</h2></div>
           <p class="panel-note">How the app reaches SailPoint and your other systems. Passwords, secrets and tokens are hidden as you type, stored encrypted on the server, and never shown again: you can replace or remove them, not read them. Each connection is saved with its own button.</p>
+          @if (credentials().length || looking()) {
+            <div class="card conn">
+              <div class="conn-head"><h3>When the tokens end</h3>
+                <span class="sub">Read from SailPoint once a day. You are told in the app and by message 30, 14, 7 and 1 days before a token ends. Its owner or a tenant admin can set a later date in SailPoint, for up to 3 months after it ended.</span></div>
+              <div class="table-scroll"><table class="table w860">
+                <thead><tr><th>Tenant</th><th>Token or client</th><th>Owner</th><th>Ends</th><th>Last used</th><th>Checked</th></tr></thead>
+                <tbody>
+                  @for (c of credentials(); track c.prefix) {
+                    <tr>
+                      <td>{{ c.tenant }}</td>
+                      <td>{{ c.name || (c.kind === 'client' ? 'API client' : 'Not known') }}@if (c.name) {<span class="sub">{{ c.kind === 'client' ? 'API client' : 'Personal access token' }}</span>}@if (!c.works) {<span class="sub bad-text">{{ c.problem }}</span>}</td>
+                      <td>{{ c.owner || 'Not known' }}@if (c.ownerActive === false) {<span class="sub bad-text">No longer active</span>}</td>
+                      <td>@if (endOf(c); as e) {<span [class.bad-text]="e.tone === 'bad'" [class.warn-text]="e.tone === 'warn'">{{ e.text }}</span>@if (e.there) {<span class="sub">{{ e.there }}</span>}}</td>
+                      <td>{{ c.lastUsed ? when(c.lastUsed) : 'Not known' }}</td>
+                      <td>{{ when(c.checkedAt) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table></div>
+              <div class="actions conn-actions">
+                @if (lookError()) { <span class="conn-note bad-text" role="status">{{ lookError() }}</span> }
+                @if (view()?.canEdit) { <button class="btn" type="button" (click)="lookAtCredentials()" [disabled]="looking()">{{ looking() ? 'Checking...' : 'Check now' }}</button> }
+              </div>
+            </div>
+          }
           @for (g of view()?.connections?.groups ?? []; track g.id) {
             <div class="card conn">
               <div class="conn-head">
@@ -344,6 +369,10 @@
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.forbid_approver_as_deployer" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
+              <span class="row-label">Identity profiles need more care<span class="sub">A new or changed identity profile needs one more approval than usual, and is only deployed in a deploy window. SailPoint works out everybody in the profile again after such a change, and that can't be held back.</span></span>
+              <label class="check"><input type="checkbox" [(ngModel)]="d.people.guard_identity_profiles" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="row">
               <span class="row-label">Tenant admins need to be listed too<span class="sub">With people under "Who can open Deployments": a SailPoint tenant admin who isn't listed there, or in another role, can't open Deployments either</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.open_listed_only" (ngModelChange)="touched()"> On</label>
             </div>
@@ -415,6 +444,32 @@
                   <input type="text" [ngModel]="listText(r.users)" (ngModelChange)="r.users = textList($event); touched()"></label>
               </div>
               <button class="btn btn-icon" type="button" aria-label="Remove this deploy right" (click)="remove(d.deploy_rights, i)"><app-icon name="trash" [size]="18" /></button>
+            </div>
+          }
+        </section>
+
+        <section class="panel" id="s-practice" [hidden]="current() !== 'practice'" aria-labelledby="h-practice">
+          <div class="panel-head">
+            <h2 tabindex="-1" id="h-practice">Good practice</h2>
+            <button class="btn" type="button" (click)="addNameRule()"><app-icon name="plus" />Naming rule</button>
+          </div>
+          <p class="panel-note">What a reviewer would point out about the objects of a deployment. Each one that is on gives a caution on the plan. None of them stops a deployment.</p>
+          <div class="rows">
+            @for (p of view()?.practices ?? []; track p.id) {
+              <div class="row">
+                <span class="row-label">{{ p.label }}<span class="sub">{{ p.detail }}</span></span>
+                <label class="check"><input type="checkbox" [ngModel]="d.practices.on.includes(p.id)" (ngModelChange)="togglePractice(p.id, $event)" [attr.aria-label]="p.label"> On</label>
+              </div>
+            }
+          </div>
+          @for (n of d.practices.names; track $index; let i = $index) {
+            <div class="card">
+              <div class="fields">
+                <label>Names of
+                  <select [(ngModel)]="n.type" (ngModelChange)="touched()">@for (t of nameTypes; track t) { <option [value]="t">{{ typeLabel(t) }}</option> }</select></label>
+                <label>Look like<input type="text" class="mono" placeholder="APP-*" [(ngModel)]="n.pattern" (ngModelChange)="touched()"></label>
+                <button class="btn btn-icon" type="button" aria-label="Remove this naming rule" (click)="remove(d.practices.names, i)"><app-icon name="trash" [size]="18" /></button>
+              </div>
             </div>
           }
         </section>

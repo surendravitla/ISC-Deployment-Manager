@@ -154,7 +154,7 @@ export function plainSecrets(object: unknown, known: Set<string> = new Set()): s
   return out;
 }
 
-export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null; matched?: string[] } = {}): Promise<PlanCheckResult> {
+export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null; matched?: string[]; /** Identity attributes the target's own profiles fill already. */ attributes?: string[] } = {}): Promise<PlanCheckResult> {
   const out: PlanCheckResult = { cautions: [], blockers: [], notes: [] };
   const tenant = target.tenantName;
   const sizeWarn = loadRules(o.dataDir).plan_checks?.workflow_size_warn_bytes ?? 1_500_000;
@@ -210,6 +210,20 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     }
   }
 
+  // An identity profile can fill only identity attributes that exist. SailPoint's import drops the others or stops without saying which.
+  const maps = bundle.objects.filter((it) => keyOf(it).startsWith('IDENTITY_PROFILE::')).map((it) => ({ key: keyOf(it), names: ((it.object?.identityAttributeConfig as any)?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? '')).filter(Boolean) as string[] }));
+  if (maps.some((m) => m.names.length)) {
+    const there = await target.request<{ name?: string }[]>('Read the identity attributes', 'GET', '/identity-attributes/v1', { params: { includeSystem: true, includeSilent: true }, retries: 1 }).then((r) => r.data, () => null);
+    if (Array.isArray(there) && there.length) {
+      const have = new Set([...there.map((a) => String(a.name ?? '').toLowerCase()), ...(o.attributes ?? []).map((n) => n.toLowerCase()),
+        ...bundle.objects.filter((it) => it.self?.type === 'IDENTITY_OBJECT_CONFIG').flatMap((it) => ((it.object as any)?.objectAttributeDetails ?? []).map((d: any) => String(d?.name ?? '').toLowerCase()))]);
+      for (const m of maps) {
+        const gone = m.names.filter((n) => !have.has(n.toLowerCase()));
+        if (gone.length) out.blockers.push(`${m.key} fills ${gone.length === 1 ? `the identity attribute "${gone[0]}", which ${tenant} doesn't have` : `identity attributes ${tenant} doesn't have: ${gone.join(', ')}`}. Add "Identity attributes" (IDENTITY_OBJECT_CONFIG) to this deployment, or create ${gone.length === 1 ? 'it' : 'them'} in ${tenant} first.`);
+      }
+    }
+  }
+
   // Owners are looked up together, 40 names a search, instead of one search each.
   type Hit = { name?: string; inactive?: boolean; attributes?: Record<string, unknown> };
   const owners = [...ownersOf(bundle, new Set(o.matched ?? []))].slice(0, MAX_OWNER_LOOKUPS);
@@ -238,7 +252,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     const hits = found.get(name) ?? [];
     const of = keys.length === 1 ? keys[0] : `${keys.length} objects (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})`;
     if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. SailPoint may refuse the object or leave it without an owner.` });
-    else if (hits.length > 1) out.cautions.push({ id: `owner-ambiguous:${name}`, key: keys[0], text: `More than one identity in ${tenant} is named "${name}" (owner of ${of}). Check that the right person ends up as owner.` });
+    else if (hits.length > 1) out.blockers.push(`${hits.length} people in ${tenant} are named "${name}" (owner of ${of}), and SailPoint would take any of them. Choose the owner for ${tenant} on this page.`);
     else {
       const h = hits[0];
       const state = String(h.attributes?.cloudLifecycleState ?? '').toLowerCase();

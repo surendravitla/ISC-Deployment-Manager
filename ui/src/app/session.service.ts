@@ -50,8 +50,8 @@ export class SessionService {
   }
 
   /** Whether the tenant people sign in to answers right now. */
-  async tenantAnswers(): Promise<boolean | null> {
-    try { return (await firstValueFrom(this.http.get<{ reachable: boolean | null }>('/api/auth/tenant'))).reachable; } catch { return null; }
+  async tenantAnswers(): Promise<{ reachable: boolean | null; problem?: string }> {
+    try { return await firstValueFrom(this.http.get<{ reachable: boolean | null; problem?: string }>('/api/auth/tenant')); } catch { return { reachable: null }; }
   }
 
   /** Connects the tenant to sign in to. Throws with what to correct. */

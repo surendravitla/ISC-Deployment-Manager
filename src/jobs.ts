@@ -17,7 +17,7 @@ import { HOST, OWNER, acquire, ageOf, lockHeld, mustBeThere, processAlive, write
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
 const STOPPED_AFTER_MS = HEARTBEAT_MS * 6;
 
-export type JobKind = 'credential-find' | 'credential' | 'find-values' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check' | 'export' | 'verify';
+export type JobKind = 'compare' | 'credential-find' | 'credential' | 'find-values' | 'scan' | 'plan' | 'deploy' | 'rollback' | 'cleanup' | 'drift' | 'safety-check' | 'export' | 'verify';
 export interface JobRecord {
   id: string;
   kind: JobKind;

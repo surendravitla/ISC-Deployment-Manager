@@ -5,6 +5,7 @@
  * in files those are %%NAME:number%%, %%NAME:boolean%% and %%NAME:json%%.
  * Paths are a small JSONPath subset: $.a.b, $..b (any depth), $.a[*].b, $.a[0] and $.a['a name with spaces'].
  */
+import { parseBig } from './bignumbers';
 import { TenantValue } from './extras';
 import { AppliedSubstitution } from './governance';
 import { Path, pathText } from './secrets';
@@ -70,13 +71,13 @@ const forObject = (values: TenantValue[], key: string): TenantValue[] => {
 
 type Kind = 'text' | 'number' | 'boolean' | 'json';
 
-const parsed = (t: string): unknown => { try { return JSON.parse(t); } catch { return undefined; } };
+const parsed = (t: string): unknown => { try { return parseBig(t); } catch { return undefined; } };
 
 /** What a value's text is as a number, yes or no, or a list: the same kind as what it replaces. Undefined when it isn't one. */
 export function typedValue(kind: Kind, text: string): unknown {
   if (kind === 'text') return text;
   const t = text.trim();
-  if (kind === 'number') return t !== '' && Number.isFinite(Number(t)) ? Number(t) : undefined;
+  if (kind === 'number') return t !== '' && Number.isFinite(Number(t)) ? parseBig(/^-?\d+$/.test(t) ? String(BigInt(t)) : JSON.stringify(Number(t))) : undefined;
   if (kind === 'boolean') return /^(true|false)$/i.test(t) ? t.toLowerCase() === 'true' : undefined;
   const v = parsed(t);
   return v && typeof v === 'object' ? v : undefined;
@@ -92,6 +93,7 @@ function hits(v: TenantValue, key: string, node: unknown, p: Path): Kind | 'insi
   if (v.any && v.path) return node === null || typeof node === 'string' ? 'text' : typeof node === 'object' ? 'json' : (typeof node as Kind);
   if (typeof node === 'string') return node === from ? 'text' : v.inside && from.length > SHORT && node.includes(from) ? 'inside' : null;
   if (!v.path) return null;
+  if (typeof node === 'string' && /^\u2063-?\d+$/.test(node)) return node.slice(1) === from.trim() ? 'number' : null;
   if (typeof node === 'number' || typeof node === 'boolean') return String(node) === from.trim() ? (typeof node as Kind) : null;
   if (node && typeof node === 'object') { const f = typedValue('json', from); return f !== undefined && stable(f) === stable(node) ? 'json' : null; }
   return null;

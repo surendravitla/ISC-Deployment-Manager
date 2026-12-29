@@ -8,6 +8,8 @@ import { IconComponent } from '../ui/icon.component';
 const PROBLEMS: Record<string, string> = {
   expired: 'That sign-in took too long, or was started in another browser. Sign in again.',
   refused: 'The tenant did not complete the sign-in. Try again, or try the other button.',
+  client: 'SailPoint no longer accepts this app\'s sign-in client: its secret was changed, or the client was deleted or switched off. Nobody can sign in until whoever runs the app enters the new client ID and secret.',
+  redirect: 'The address of this app is not among the redirect addresses of its sign-in client in SailPoint. Add the address below to the client under Admin, Global, Security Settings, API Management.',
   'no-name': 'The tenant did not say who signed in, so the app can\'t tell people apart. Ask an admin to check the OAuth client.',
   'no-answer': 'The tenant did not answer. Try again in a moment.',
 };
@@ -40,8 +42,11 @@ export class SignInComponent implements OnInit {
   readonly me = this.session.me;
   readonly reachable = signal<boolean | null>(null);
   readonly to = computed(() => this.query().get('to') ?? '');
+  /** What the tenant says about the sign-in client, before anybody tries. */
+  readonly clientProblem = signal('');
+  readonly why = computed(() => this.clientProblem() || this.query().get('problem') || '');
   readonly problem = computed(() => {
-    const p = this.query().get('problem');
+    const p = this.why();
     return p ? PROBLEMS[p] ?? 'The sign-in did not complete. Try again.' : null;
   });
   readonly signedOut = computed(() => this.query().get('out') === '1');
@@ -101,6 +106,6 @@ export class SignInComponent implements OnInit {
   ngOnInit(): void {
     // Already signed in (a second tab, or the Back button).
     if (this.me().signedIn) void this.router.navigateByUrl(/^\/[a-z]/.test(this.to()) ? this.to() : '/deployments', { replaceUrl: true });
-    else if (this.me().signInReady) void this.session.tenantAnswers().then((r) => this.reachable.set(r));
+    else if (this.me().signInReady) void this.session.tenantAnswers().then((r) => { this.reachable.set(r.reachable); this.clientProblem.set(r.problem ?? ''); });
   }
 }

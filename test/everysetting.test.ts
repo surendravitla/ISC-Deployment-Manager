@@ -30,11 +30,12 @@ const FULL: Settings = {
   locked_checks: ['sod', 'import_preview'],
   deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, backup_before_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
-    min_approvals: 3, forbid_self_approval: false, forbid_approver_as_deployer: false, open_listed_only: true, require_ticket: false },
+    min_approvals: 3, forbid_self_approval: false, forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false },
   approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
   change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
   smoke_checks: [{ name: 'App answers', kind: 'url', url: 'https://hr.acme.example/health', status: 204, contains: 'ok', stages: ['target'] }, { name: 'People', kind: 'search', query: 'attributes.department:HR', index: 'identities', compare: 'at_most', count: 7 }],
+  practices: { on: ['description', 'empty_access'], names: [{ type: 'ROLE', pattern: 'APP-*' }] },
   deploy_rights: [{ types: ['SOURCE'], groups: ['G9'], users: ['u9'] }],
   environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
   evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' }, keep_copies_days: 45, keep_deployments_days: 400 },
@@ -67,7 +68,7 @@ test('every settings field is saved, and read back as it was typed', async () =>
   assert.deepEqual(same.filter((k) => !/ca_file|admins.users/.test(k)), [], 'each differs from how it starts');
   for (const g of ['Acme Admins', 'G1', 'G2', 'G3', 'G4', 'Security', ...next.people.viewers.groups]) env.prd.groups[g] = { id: `g-${g}`, members: [] };
   const r = await saveSettings(o(), who('admin'), next, v.version);
-  assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'deploy_rights', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'schedules', 'smoke_checks', 'stages', 'ticket'].filter((k) => k !== 'digest'));
+  assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'deploy_rights', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'practices', 'schedules', 'smoke_checks', 'stages', 'ticket'].filter((k) => k !== 'digest'));
   const got = await getSettings(o(), who('admin'));
   const { lock_in_tenant: _l, ...people } = got.settings.people as any;
   assert.deepEqual({ ...got.settings, people }, next);
@@ -93,6 +94,8 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.deploy.confighub_records_keep = 99; }, /Records to keep/);
   bad((s) => { s.deploy.confighub_record_prefix = 'short'; }, /at least 8 characters/);
   bad((s) => { s.deploy.confighub_backup_prefix = ' '; }, /Backup name start/);
+  bad((s) => { s.practices.on = ['nope']; }, /no check called "nope"/);
+  bad((s) => { s.practices.names[0].pattern = ''; }, /naming rule needs/);
   bad((s) => { s.people.min_approvals = 11; }, /Approvals needed/);
   bad((s) => { s.approval_rules[0].name = ''; }, /needs a name/);
   bad((s) => { s.approval_rules[0].when = {}; }, /needs at least one condition/);
@@ -140,16 +143,16 @@ test('every settings field refuses what makes no sense, in plain words', () => {
 const A = 'admin'; const U = 'author'; const P = 'approver'; const D = 'deployer'; const V = 'viewer';
 const ALL = [A, U, P, D, V];
 const ALLOWED: Record<string, string[]> = {
-  'GET /deployments': ALL, 'POST /deployments/find': ALL, 'GET /deployments/git/:x': [U], 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
+  'GET /deployments': ALL, 'POST /deployments/find': ALL, 'GET /deployments/git/:x': [U], 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/tenants': ALL, 'GET /deployments/compare': ALL, 'POST /deployments/compare': [A, U, P, D], 'POST /deployments/versions': ALL, 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
   'GET /deployments/capabilities': ALL, 'GET /deployments/scan': ALL, 'GET /deployments/scan/git': ALL, 'POST /deployments/scan': [U], 'POST /deployments/estimate': ALL, 'POST /deployments/overlaps': ALL,
   'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'GET /deployments/drift/history': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
-  'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'GET /deployments/platform': ALL,
+  'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'POST /deployments/settings/connections/look': [A], 'GET /deployments/platform': ALL,
   'POST /deployments/attachments': [U], 'GET /deployments/safety': [U], 'POST /deployments/safety-check': [A], 'POST /deployments/values/table': [A, U], 'POST /deployments/values/find': [A, U], 'POST /deployments/git/preview': [U], 'GET /deployments/git/:x/zip': [U], 'POST /deployments/git/save': [U],
   'GET /deployments/credentials': ALL, 'GET /deployments/credentials/:x': ALL, 'POST /deployments/credentials': [U], 'POST /deployments/credentials/find': [U], 'POST /deployments/credentials/:x/decision': [P], 'POST /deployments/credentials/:x/withdraw': [U],
   'POST /deployments/credentials/:x/replace': [D], 'POST /deployments/credentials/:x/check': [U], 'POST /deployments/credentials/:x/undo': [D],
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
-  'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
+  'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x/change-request': ALL, 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
   'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };

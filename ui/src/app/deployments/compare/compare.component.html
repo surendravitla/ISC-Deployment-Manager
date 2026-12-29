@@ -1,0 +1,91 @@
+<div class="band"><div class="wrap band-top">
+  <div class="band-title">
+    <div class="eyebrow">Compare</div>
+    <h1>Compare tenants and look back</h1>
+    <p>Only reading: nothing on this page changes a tenant.</p>
+  </div>
+</div></div>
+
+<main class="wrap page">
+  @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() }}</p></div></div> }
+  @if (busy()) { <div class="loading" role="status"><span class="spin"></span> {{ busy() }}</div> }
+
+  <section class="panel" aria-labelledby="two">
+    <div class="panel-head"><h2 id="two">Two tenants</h2></div>
+    <div class="panel-body">
+      <div class="find">
+        <label class="field"><span>This tenant</span><select [ngModel]="left()" (ngModelChange)="left.set($event)">@for (t of tenants(); track t.prefix) { <option [value]="t.prefix">{{ t.tenant }}</option> }</select></label>
+        <label class="field"><span>With this one</span><select [ngModel]="right()" (ngModelChange)="right.set($event)">@for (t of tenants(); track t.prefix) { <option [value]="t.prefix">{{ t.tenant }}</option> }</select></label>
+        <button class="btn btn-primary" type="button" (click)="compare()" [disabled]="!!busy() || !left() || left() === right()"><app-icon name="compare" />Compare</button>
+      </div>
+      @if (tenants().length < 2) { <p class="quiet">The app needs a connection to at least two tenants for this. An admin adds them under Settings, Connections.</p> }
+      @if (result(); as r) {
+        <p class="quiet">{{ r.left }} and {{ r.right }}, compared {{ when(r.at) }} by {{ r.by }}. {{ r.same | number }} objects are the same.</p>
+        <div class="actions" role="group" aria-label="Which differences">
+          <button class="btn" type="button" [attr.aria-pressed]="!show()" [class.on]="!show()" (click)="show.set('')">All {{ rows().length | number }}</button>
+          <button class="btn" type="button" [attr.aria-pressed]="show() === 'changed'" [class.on]="show() === 'changed'" (click)="show.set('changed')">Different</button>
+          <button class="btn" type="button" [attr.aria-pressed]="show() === 'left'" [class.on]="show() === 'left'" (click)="show.set('left')">Only in {{ r.left }}</button>
+          <button class="btn" type="button" [attr.aria-pressed]="show() === 'right'" [class.on]="show() === 'right'" (click)="show.set('right')">Only in {{ r.right }}</button>
+          <button class="btn" type="button" (click)="csv()" [disabled]="!rows().length"><app-icon name="download" />Download for Excel</button>
+        </div>
+        @if (rows().length) {
+          <label class="field"><span>Find an object</span><input type="search" [ngModel]="list.query()" (ngModelChange)="list.search($event)"></label>
+          <app-list-types [list]="list" label="objects" />
+          <ul class="rows-list">
+            @for (x of list.shown(); track x.key + x.how) {
+              <li>
+                <div class="line"><span class="what"><strong>{{ x.name }}</strong><span class="sub">{{ typeLabel(x.type) }}</span></span>
+                  @if (x.how === 'changed') {
+                    <button class="btn" type="button" (click)="openRow.set(openRow() === x.key ? '' : x.key)" [attr.aria-expanded]="openRow() === x.key" [attr.aria-label]="'Differences of ' + x.name">{{ r.changed[x.key].length === 1 ? '1 field' : r.changed[x.key].length + ' fields' }}<app-icon [name]="openRow() === x.key ? 'up' : 'down'" /></button>
+                  } @else { <span class="badge">Only in {{ x.how === 'left' ? r.left : r.right }}</span> }</div>
+                @if (openRow() === x.key) {
+                  <div class="scroll whole" tabindex="0" role="region" [attr.aria-label]="'Differences of ' + x.name"><table class="table w600">
+                    <thead><tr><th>Field</th><th>{{ r.left }}</th><th>{{ r.right }}</th></tr></thead>
+                    <tbody>@for (c of r.changed[x.key]; track c.path) { <tr><td class="mono">{{ c.path }}</td><td class="mono">{{ c.left }}</td><td class="mono">{{ c.right }}</td></tr> }</tbody>
+                  </table></div>
+                }
+              </li>
+            }
+          </ul>
+          <app-pager [list]="list" label="objects" />
+        } @else { <p class="quiet">No differences.</p> }
+      }
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="back">
+    <div class="panel-head"><h2 id="back">Earlier versions of one object</h2></div>
+    <div class="panel-body">
+      <p class="quiet">What the app has kept of an object from the deployments of a tenant. An earlier version can be planned again, with the same approvals and checks as any other change.</p>
+      <div class="find four">
+        @if (stages().length > 1) { <label class="field"><span>Tenant</span><select [ngModel]="stage()" (ngModelChange)="stage.set($event); versions.set(null)"><option value="">{{ stages()[0].tenant }}</option>@for (s of stages().slice(1); track s.name) { <option [value]="s.name">{{ s.tenant }}</option> }</select></label> }
+        <label class="field"><span>Kind</span><select [ngModel]="type()" (ngModelChange)="type.set($event); versions.set(null)">@for (t of types; track t) { <option [value]="t">{{ typeLabel(t) }}</option> }</select></label>
+        <label class="field"><span>Name</span><input type="text" autocomplete="off" list="known-names" [ngModel]="name()" (ngModelChange)="name.set($event); versions.set(null)" (keydown.enter)="name().trim() && find()"></label>
+        <datalist id="known-names">@for (n of names(); track n) { <option [value]="n"></option> }</datalist>
+        <button class="btn btn-primary" type="button" (click)="find()" [disabled]="!!busy() || !name().trim()"><app-icon name="clock" />Show versions</button>
+      </div>
+      @if (versions(); as v) {
+        @if (v.cannot) { <p>{{ v.cannot }}</p> }
+        @if (!v.versions.length) { <p>No deployment to {{ v.tenant }} has kept a copy of this object. Check the kind and the name, with its capitals.</p> }
+        <ul class="rows-list">
+          @for (x of v.versions; track x.run + x.side; let first = $first) {
+            <li>
+              <div class="line">
+                <span class="what"><strong>{{ when(x.at) }}</strong>@if (first) { <span class="badge ok">Latest known</span> }
+                  <span class="sub">{{ x.side === 'after' ? 'Written by' : 'As it was before' }} <a [routerLink]="['/deployment']" [queryParams]="{ id: x.run }">{{ x.ticket || x.run }}</a>{{ x.by ? ', ' + x.by : '' }}</span>
+                  @if (x.absent) { <span class="sub">It didn't exist yet, or had been deleted.</span> }
+                  @if (x.fields?.length) { <span class="sub">Changed: {{ x.fields!.join(', ') }}</span> }</span>
+                @if (!x.absent && !v.cannot && frame.caps()?.canAuthor) { <button class="btn" type="button" (click)="planning.set(x); ticket.set('')" [attr.aria-label]="'Plan the version of ' + when(x.at)">Plan this version</button> }
+              </div>
+              @if (planning() === x) {
+                <div class="find two"><label class="field"><span>Change ticket{{ frame.caps()?.requireTicket ? '' : ' (optional)' }}</span><input type="text" maxlength="60" [ngModel]="ticket()" (ngModelChange)="ticket.set($event)"></label>
+                  <button class="btn btn-primary" type="button" (click)="plan()" [disabled]="!!busy() || (!!frame.caps()?.requireTicket && !ticket().trim())">Plan it</button>
+                  <button class="btn" type="button" (click)="planning.set(null)">Cancel</button></div>
+              }
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  </section>
+</main>

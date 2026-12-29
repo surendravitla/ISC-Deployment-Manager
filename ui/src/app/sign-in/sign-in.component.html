@@ -64,7 +64,7 @@
           <div class="head"><div class="eyebrow">Welcome</div><h2>Sign in</h2><p>Use your SailPoint account for this tenant.</p></div>
           <div class="tenant-line"><span class="mono">{{ me().tenant }}</span>
             @if (reachable() === true) { <span class="badge ok">Reachable</span> } @else if (reachable() === false) { <span class="badge bad">Not answering</span> }</div>
-          @if (problem(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}</span></p> }
+          @if (problem(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}@if (why() === 'redirect') { <br><code>{{ callback }}</code> }</span></p> }
           @if (signedOut() && me().tenantSignOut) {
             <div class="still" role="status"><p><strong>You are signed out of this app, but still signed in to SailPoint in this browser.</strong></p>
               <p>Both buttons below use that SailPoint sign-in, without asking for a password. To end it as well, or to use another account, sign out of SailPoint first.</p>

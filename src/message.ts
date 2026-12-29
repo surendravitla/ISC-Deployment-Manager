@@ -25,7 +25,7 @@ const LABELS: Record<NotifyEvent, [string, Tone]> = {
   planned: ['Approval needed', 'todo'], approved: ['Approved', 'good'], rejected: ['Rejected', 'bad'],
   deployed: ['Deployed', 'good'], verify_passed: ['Deployed and checked', 'good'], verify_failed: ['Post-deployment verification failed', 'bad'],
   rolled_back: ['Rolled back', 'plain'], failed: ['Deploy failed', 'bad'], watch_passed: ['Checked again: no problems', 'good'], watch_failed: ['Problem found', 'bad'],
-  drift_found: ['Changed outside the app', 'todo'], digest: ['Summary', 'plain'],
+  drift_found: ['Changed outside the app', 'todo'], credential_ends: ['Token ends soon', 'todo'], digest: ['Summary', 'plain'],
 };
 const NO_ACTION = 'No action is needed. This message is for information only.';
 

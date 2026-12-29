@@ -58,10 +58,17 @@ export function certificateOf(c: CertificateFiles): SecureContextOptions {
 
 export const loopback = (host: string): boolean => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 
+/** The tenant is given by a web address of the customer's own, which has no API address that can be worked out. */
+export class OwnAddress extends Error {
+  constructor(host: string) { super(`${host} is a web address of your own for the tenant, and its API has another one. Set API_URL to the API address, for example https://acme.api.identitynow.com`); }
+}
+
 /** https://acme.identitynow.com -> https://acme.api.identitynow.com */
 export function apiUrlOf(tenantUrl: string): string {
   const u = new URL(tenantUrl);
   if (loopback(u.hostname)) return u.origin;
+  // A web address of your own for the tenant says nothing about where its API is.
+  if (!/^[^.]+\.(identitynow(-[a-z]+)?\.com|saas\.sailpoint\.com)$/i.test(u.hostname)) throw new OwnAddress(u.hostname);
   const parts = u.hostname.split('.');
   parts.splice(1, 0, 'api');
   return `https://${parts.join('.')}`;
@@ -105,7 +112,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   if (!missing.length) {
     const tenantUrl = address('TENANT_URL', env.TENANT_URL!.trim());
     signIn = {
-      tenantUrl, apiUrl: apiUrlOf(tenantUrl), clientId: env.CLIENT_ID!.trim(), clientSecret: env.CLIENT_SECRET!.trim(),
+      tenantUrl, apiUrl: env.API_URL?.trim() ? address('API_URL', env.API_URL.trim()) : apiUrlOf(tenantUrl), clientId: env.CLIENT_ID!.trim(), clientSecret: env.CLIENT_SECRET!.trim(),
       redirectUri: env.REDIRECT_URI?.trim() || `${websiteUrl}/api/oauth/callback`,
       scopes: env.OAUTH_SCOPES?.trim() || 'sp:scopes:all',
       authorizeUrl: env.AUTHORIZE_URL?.trim() || undefined,

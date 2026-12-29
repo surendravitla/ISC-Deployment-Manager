@@ -1,12 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { IconComponent } from '../../ui/icon.component';
-import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, FeatureInfo, FreezePeriod, JobRecord, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
+import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, Credential, FeatureInfo, FreezePeriod, JobRecord, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { when } from '../deployments.utils';
+import { typeLabel, when } from '../deployments.utils';
 import { PipelineKeysComponent } from '../pipeline-keys/pipeline-keys.component';
 import { ValueTableComponent, inTable } from '../value-table/value-table.component';
 
@@ -18,7 +18,7 @@ export const SETTINGS_GROUPS: { id: string; label: string; sections: { id: strin
     { id: 'storage', label: 'Where deployments are kept' }, { id: 'connections', label: 'Connections' },
     { id: 'stages', label: 'Deployment path' }, { id: 'features', label: 'Features' }] },
   { id: 'rules', label: 'Rules', sections: [
-    { id: 'checks', label: 'Checks' }, { id: 'own', label: 'Your own checks after a deploy' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
+    { id: 'checks', label: 'Checks' }, { id: 'practice', label: 'Good practice' }, { id: 'own', label: 'Your own checks after a deploy' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
     { id: 'rules', label: 'Risky-change approvals' }, { id: 'rights', label: 'Deploy rights' }, { id: 'when', label: 'Deploy windows' }] },
   { id: 'tenant', label: 'Per tenant', sections: [
     { id: 'env', label: 'Values per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
@@ -34,7 +34,7 @@ const SECTION_OF: [string, string][] = [
   ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
   ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
   ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
-  ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
+  ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['practices', 'practice'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
   ['limits', 'limits'], ['app_url', 'limits'], ['links', 'limits'], ['default_canaries', 'limits'],
 ];
@@ -67,7 +67,7 @@ export function said(v: unknown): string {
 /** What the page calls the settings whose own name says too little. */
 const CHANGE_LABELS: Record<string, string> = {
   'people.min_approvals': 'Approvals needed', 'people.forbid_self_approval': "Authors can't approve their own deployments",
-  'people.forbid_approver_as_deployer': "Approvers can't deploy what they approved", 'people.require_ticket': 'A change ticket is needed',
+  'people.forbid_approver_as_deployer': "Approvers can't deploy what they approved", 'people.guard_identity_profiles': 'Identity profiles need more care', 'people.require_ticket': 'A change ticket is needed',
   'people.open_listed_only': 'Tenant admins need to be listed too',
   'deploy.respect_confighub_approvals': 'Respect Configuration Hub approvals', 'deploy.read_only': 'Read-only mode',
   'checks.config_check_after_deploy': 'Full configuration check after deploy', 'checks.import_preview': 'SailPoint import preview',
@@ -103,7 +103,7 @@ export const EVENT_LABELS: { id: string; label: string }[] = [
 
 const SECTION_NAMES: Record<string, string> = {
   checks: 'checks', deploy: 'deploying', people: 'people and approvals', approval_rules: 'extra approvals',
-  change_windows: 'change windows', freeze_periods: 'freeze periods', smoke_checks: 'your own checks', deploy_rights: 'deploy rights', environments: 'environment values',
+  change_windows: 'change windows', freeze_periods: 'freeze periods', smoke_checks: 'your own checks', practices: 'good practice', deploy_rights: 'deploy rights', environments: 'environment values',
   evidence: 'evidence', schedules: 'drift check and daily summary', notifications: 'notifications',
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
   extras: 'features, values per tenant, secrets and Git',
@@ -577,6 +577,15 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.touched();
   }
   addRight(): void { this.draft()!.deploy_rights.push({ types: [], groups: [], users: [] }); this.touched(); }
+  togglePractice(id: string, on: boolean): void {
+    const p = this.draft()!.practices;
+    p.on = on ? [...p.on.filter((x) => x !== id), id] : p.on.filter((x) => x !== id);
+    this.touched();
+  }
+  readonly typeLabel = typeLabel;
+  readonly nameTypes = ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'WORKFLOW', 'TRANSFORM', 'GOVERNANCE_GROUP', 'FORM_DEFINITION', 'CONNECTOR_RULE', 'IDENTITY_PROFILE', 'SOD_POLICY'];
+  addNameRule(): void { this.draft()!.practices.names.push({ type: 'ROLE', pattern: '' }); this.touched(); }
+
   addSmoke(): void { this.draft()!.smoke_checks.push({ name: '', kind: 'url', url: '', status: 200 }); this.touched(); }
   addFreeze(): void {
     this.draft()!.freeze_periods.push({ from: '', to: '', reason: '', time_zone: HERE } as FreezePeriod);
@@ -637,6 +646,38 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     return out;
   }
 
+  // ---------------------------------------------------------------- when the tokens end
+
+  readonly looking = signal(false);
+  readonly lookError = signal('');
+  readonly credentials = computed(() => this.view()?.connections?.credentials ?? []);
+  private readonly lookOnce = effect(() => {
+    if (this.current() !== 'connections' || !this.view()?.canEdit || this.looked) return;
+    this.looked = true;
+    const sets = (this.view()?.connections?.groups ?? []).filter((g) => /^(src|dst|stage-)/.test(g.id) && this.state(`${this.testPrefix(g)}_CLIENT_ID`)?.set).length;
+    const old = this.credentials().some((c) => Date.now() - Date.parse(c.checkedAt) > 24 * 3600_000);
+    if (sets > this.credentials().length || old) void this.lookAtCredentials();
+  });
+  private looked = false;
+
+  async lookAtCredentials(): Promise<void> {
+    this.looking.set(true); this.lookError.set('');
+    try {
+      const credentials = await this.api.lookAtCredentials();
+      this.view.update((v) => (v?.connections ? { ...v, connections: { ...v.connections, credentials } } : v));
+    } catch (e) { this.lookError.set((e as Error).message); } finally { this.looking.set(false); }
+  }
+
+  /** "31 Mar 2027, 00:00 (in 92 days)", in the person's own time zone, and the tenant's when it differs. */
+  endOf(c: Credential): { text: string; there: string; tone: 'bad' | 'warn' | '' } {
+    if (!c.expires) return { text: c.never ? "Never. SailPoint doesn't recommend that" : c.kind === 'client' ? 'API clients have no end date' : c.note ?? 'Not known', there: '', tone: c.never ? 'warn' : '' };
+    const at = new Date(c.expires), left = Math.floor((at.getTime() - Date.now()) / 86_400_000);
+    const form = (timeZone?: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(timeZone ? { timeZone } : {}) }).format(at);
+    const here = form(), there = c.timeZone ? form(c.timeZone) : here;
+    return { text: `${here} (${at.getTime() <= Date.now() ? 'ended' : left < 1 ? 'in less than a day' : `in ${left} day${left === 1 ? '' : 's'}`})`,
+      there: there !== here ? `${there} in ${c.timeZone}, the tenant's time zone` : '', tone: at.getTime() <= Date.now() || left < 7 ? 'bad' : left <= 30 ? 'warn' : '' };
+  }
+
   groupDirty(g: ConnectionGroup): boolean {
     this.connInput();
     return this.groupChanges(g).length > 0;
@@ -674,6 +715,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   /** SailPoint groups can be tested; the prefix is the part before _CLIENT_ID. */
   testPrefix(g: ConnectionGroup): string | null {
     if (g.id === 'git') return 'ISCDM_GIT';
+    if (g.id.startsWith('siem-')) return g.id;
     const f = g.fields.find((x) => x.key.endsWith('_CLIENT_ID'));
     return f ? f.key.replace(/_CLIENT_ID$/, '') : null;
   }

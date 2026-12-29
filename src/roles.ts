@@ -203,6 +203,23 @@ export async function peopleWhoLeft(client: IscClient, names: string[]): Promise
   return out;
 }
 
+/** Of the people who approved in the app, those who are no longer approvers: taken off the list, or out of the group. What can't be read changes nothing. */
+export async function noLongerApprovers(policy: Policy, client: IscClient, approvals: { approver: string; approverId?: string; byRule?: boolean; inGroups?: string[] }[]): Promise<string[]> {
+  const out: string[] = [], rule = policy.roles.approvers;
+  for (const a of approvals) {
+    const groups = a.byRule ? a.inGroups ?? [] : rule.groups, users = a.byRule ? [] : rule.users;
+    if (!groups.length && (a.byRule || !users.length)) continue;
+    // An address in the list can be anybody's of that name: not decided here.
+    if (users.some((u) => same(u, a.approver) || u.includes('@'))) continue;
+    let still = false;
+    for (const g of groups) {
+      try { if (await inGroup(client, g, { name: a.approver, identityId: a.approverId })) { still = true; break; } } catch { still = true; break; }
+    }
+    if (!still) out.push(a.approver);
+  }
+  return out;
+}
+
 /** Which of these governance groups the viewer belongs to (groups that can't be read are skipped). */
 export async function viewerGroups(groups: string[], viewer: Viewer, client: IscClient | null): Promise<string[]> {
   const out: string[] = [];

@@ -100,6 +100,29 @@ export function connectionGroups(stages: { name: string; target_prefix: string }
         { key: 'EVIDENCE_S3_ENDPOINT', label: 'S3-compatible endpoint', secret: false, hint: 'Only for storage other than AWS' },
       ],
     },
+    {
+      id: 'siem-splunk', label: 'Security log: Splunk', hint: 'Who planned, approved, deployed and changed settings is sent on within five minutes, through the HTTP Event Collector.', fields: [
+        { key: 'SIEM_SPLUNK_URL', label: 'Address', secret: false, hint: 'e.g. https://http-inputs-acme.splunkcloud.com or https://splunk.acme.com:8088' },
+        { key: 'SIEM_SPLUNK_TOKEN', label: 'Collector token', secret: true },
+        { key: 'SIEM_SPLUNK_INDEX', label: 'Index', secret: false, hint: 'Empty: the index the token is set to' },
+      ],
+    },
+    {
+      id: 'siem-sentinel', label: 'Security log: Microsoft Sentinel', hint: 'The same records, through a data collection rule of your Log Analytics workspace. The app registration needs the role Monitoring Metrics Publisher on the rule.', fields: [
+        { key: 'SIEM_SENTINEL_ENDPOINT', label: 'Logs ingestion address', secret: false, hint: 'e.g. https://acme-logs-abcd.eastus-1.ingest.monitor.azure.com' },
+        { key: 'SIEM_SENTINEL_RULE', label: 'Rule ID', secret: false, hint: 'The immutable ID of the data collection rule, dcr-...' },
+        { key: 'SIEM_SENTINEL_STREAM', label: 'Stream', secret: false, hint: 'e.g. Custom-IscDeployments_CL' },
+        { key: 'SIEM_SENTINEL_TENANT', label: 'Entra tenant ID', secret: false },
+        { key: 'SIEM_SENTINEL_CLIENT_ID', label: 'Client ID', secret: false },
+        { key: 'SIEM_SENTINEL_CLIENT_SECRET', label: 'Client secret', secret: true },
+      ],
+    },
+    {
+      id: 'siem-syslog', label: 'Security log: syslog', hint: 'The same records for any other product that takes syslog (RFC 5424).', fields: [
+        { key: 'SIEM_SYSLOG_HOST', label: 'Server', secret: false, hint: 'e.g. logs.acme.com:6514' },
+        { key: 'SIEM_SYSLOG_PROTOCOL', label: 'Sent over', secret: false, choices: ['tls', 'tcp', 'udp'], hint: 'tls unless chosen otherwise. With tcp and udp the records travel unencrypted' },
+      ],
+    },
   );
   return groups;
 }

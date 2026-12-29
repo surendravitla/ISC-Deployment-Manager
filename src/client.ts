@@ -9,7 +9,8 @@
  * Prefixes: ISC_SRC (sandbox, export only) and ISC_DST (target).
  */
 import { apiAddress, tenantWord } from './tenantname';
-import { FolderAway, LockBusy, LockLost } from './shared';
+import { parseBig, plainBig } from './bignumbers';
+import { FolderAway, LockBusy, LockLost, NewerData } from './shared';
 import { noteWait, stillMine } from './slowdown';
 import axios, { AxiosError, AxiosResponse } from 'axios';
 import { Configuration } from 'sailpoint-api-client';
@@ -19,6 +20,8 @@ export class IscError extends Error {
   plain?: { text: string; next: string; category: string; ruleId?: string };
   /** True when a firewall in front of SailPoint refused the call with a web page, before SailPoint saw it. */
   edgeRefusal?: boolean;
+  /** True when the connection's own credentials were refused: nothing works until they are renewed. */
+  credentials?: boolean;
   constructor(message: string, readonly status?: number) {
     super(message);
     this.name = 'IscError';
@@ -122,6 +125,8 @@ export function tenantFromEnv(prefix: string, env: NodeJS.ProcessEnv = process.e
 type ApiCtor<T> = new (configuration: Configuration) => T;
 
 /** One tenant. Builds SDK API objects and refreshes the token before it gets old. */
+const CREDENTIALS_NEXT = 'Extend the token in SailPoint, or enter a new client ID and secret under Settings, Connections (in a pipeline: its variables). Then start the step again: it goes on with what is left.';
+
 /** Client credentials sign-in: one form post to the tenant's token address. */
 async function fetchToken(url: string, clientId: string, clientSecret: string): Promise<string> {
   const body = new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }).toString();
@@ -135,7 +140,14 @@ async function fetchToken(url: string, clientId: string, clientSecret: string): 
     const err = e as AxiosError<{ error_description?: string; error?: string }>;
     const status = err.response?.status;
     const why = err.response?.data?.error_description ?? err.response?.data?.error ?? err.message;
-    throw new IscError(`Signing in to ${new URL(url).host} failed${status ? ` (HTTP ${status})` : ''}: ${why}`, status);
+    const out = new IscError(`Signing in to ${new URL(url).host} failed${status ? ` (HTTP ${status})` : ''}: ${why}`, status);
+    if (status === 401 || (status === 400 && /invalid_(client|grant)|unauthorized/i.test(why))) {
+      const text = `SailPoint no longer accepts the credentials for ${tenantWord(new URL(url).host.split('.')[0])}: the personal access token or API client ending in ${clientId.slice(-4)} has expired, was deleted, or its secret was changed.`;
+      out.message = `${text} (HTTP ${status}: ${why}) ${CREDENTIALS_NEXT}`;
+      out.plain = { text, next: CREDENTIALS_NEXT, category: 'credentials' };
+      out.credentials = true;
+    }
+    throw out;
   }
 }
 
@@ -177,6 +189,22 @@ export class IscClient {
       const inst = (this.config as unknown as { axiosInstance?: { interceptors: { request: { use: (ok: (c: any) => any) => void }; response: { use: (ok: unknown, bad: (e: any) => Promise<never>) => void } } } }).axiosInstance;
       // Nothing is written once another computer has taken over the step this one was running. Added before the gate, so it is asked last, after any wait.
       inst?.interceptors.request.use((c: any) => { if (String(c.method ?? 'get').toLowerCase() !== 'get') stillMine(); return c; });
+      // A write whose answer never came may have been done. It is only sent again when it can't have left this computer;
+      // otherwise the step stops, and looks in the tenant before it goes on.
+      inst?.interceptors.request.use((c: any) => {
+        if (/^(post|patch)$/i.test(String(c.method)) && !/\/search\/v1/.test(String(c.url))) c['axios-retry'] = { retries: 3, retryCondition: (e: { code?: string }) => ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(String(e?.code)) };
+        return c;
+      });
+      // Whole numbers above 2^53 pass through unchanged (see bignumbers.ts).
+      if (inst) (inst as any).defaults.transformResponse = [(data: unknown) => { if (typeof data !== 'string' || !data) return data; try { return parseBig(data); } catch { return data; } }];
+      inst?.interceptors.request.use((c: any) => {
+        if (typeof c.data === 'string') c.data = plainBig(c.data);
+        else if (c.data && typeof c.data === 'object' && (Array.isArray(c.data) || Object.getPrototypeOf(c.data) === Object.prototype)) {
+          const text = JSON.stringify(c.data), out = plainBig(text);
+          if (out !== text) c.data = out;
+        }
+        return c;
+      });
       if (inst && gate) gate.install(inst, this);
       inst?.interceptors.response.use(undefined, (error: any) => {
         if (error?.isAxiosError && error.response) {
@@ -215,12 +243,15 @@ export class IscClient {
   /** A call the SDK has no method for, through the same connection (and the same gate) as every other call. */
   async request<T = unknown>(what: string, method: string, path: string,
     o: { params?: Record<string, unknown>; data?: unknown; headers?: Record<string, string>; retries?: number } = {}): Promise<AxiosResponse<T>> {
-    const inst = (this.configuration() as unknown as { axiosInstance: { request: (c: unknown) => Promise<AxiosResponse<T>> } }).axiosInstance;
-    const token = await this.token();
-    return this.callResponse(what, () => inst.request({
-      method, url: `${this.tenant.baseUrl}${path}`, params: o.params, data: o.data, maxBodyLength: Infinity,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(o.headers ?? {}) },
-    }), o.retries ?? 5, { read: method.toUpperCase() === 'GET' });
+    const send = async (): Promise<AxiosResponse<T>> => {
+      const token = await this.token();
+      const inst = (this.configuration() as unknown as { axiosInstance: { request: (c: unknown) => Promise<AxiosResponse<T>> } }).axiosInstance;
+      return inst.request({
+        method, url: `${this.tenant.baseUrl}${path}`, params: o.params, data: o.data, maxBodyLength: Infinity,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(o.headers ?? {}) },
+      });
+    };
+    return this.callResponse(what, send, o.retries ?? 5, { read: method.toUpperCase() === 'GET' });
   }
 
   api<T>(Ctor: ApiCtor<T>): T {
@@ -249,6 +280,7 @@ export class IscClient {
   async callResponse<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number; read?: boolean } = {}): Promise<AxiosResponse<T>> {
     const maxWait = o.maxWaitSeconds ?? 60;
     const base = Number(process.env.ISCDM_RETRY_BASE_SECONDS ?? '1');
+    let renewed = false;
     for (let attempt = 0; ; attempt++) {
       try {
         return await fn();
@@ -256,7 +288,7 @@ export class IscClient {
         // A wait decided before the call was sent (the tenant's allowance is used up): nothing to retry here.
         if ((e as Error)?.name === 'RateLimitWait') throw e;
         // Nor when the team's shared folder was away: that is said in its own words, and is no answer of SailPoint.
-        if (e instanceof FolderAway || e instanceof LockBusy || e instanceof LockLost) throw e;
+        if (e instanceof FolderAway || e instanceof LockBusy || e instanceof LockLost || e instanceof NewerData) throw e;
         // An AxiosError (calls made directly), or the error built above (calls through the SDK).
         const err = e as AxiosError & { status?: number; data?: unknown; headers?: Record<string, unknown> };
         const status = err.response?.status ?? err.status;
@@ -273,6 +305,13 @@ export class IscClient {
           if (attempt >= retries) throw new RateLimited(what);
           noteWait({ seconds: base * 2 ** attempt, tenant: this.tenantName, what });
           await sleep(base * 2 ** attempt);
+          continue;
+        }
+        // The token in use was refused. A new one is fetched once; if the credentials themselves are no longer accepted, that says so.
+        if (status === 401 && !renewed) {
+          renewed = true;
+          this.config = undefined;
+          await this.token();
           continue;
         }
         // SailPoint sometimes fails a read under load and answers the same one a moment later. Only reads: a write may have been done.

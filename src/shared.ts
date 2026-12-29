@@ -44,11 +44,14 @@ export function openData(dir: string, version: string): string | null {
   if (names.length) {
     backup = `backup-before-${version.replace(/[^A-Za-z0-9._-]/g, '_')}`;
     if (!existsSync(join(dir, backup))) {
-      const making = join(dir, `${backup}.tmp`);
-      rmSync(making, { recursive: true, force: true });
+      // Two laptops may start the new version at the same moment: each makes a copy of its own, and the first one that is complete stays.
+      const making = join(dir, `${backup}.${randomUUID().slice(0, 8)}.tmp`);
       mkdirSync(making, { recursive: true });
-      for (const n of names.filter((x) => x !== `${backup}.tmp`)) cpSync(join(dir, n), join(making, n), { recursive: true });
-      renameSync(making, join(dir, backup));
+      for (const n of names) cpSync(join(dir, n), join(making, n), { recursive: true });
+      try { renameSync(making, join(dir, backup)); } catch (e) {
+        rmSync(making, { recursive: true, force: true });
+        if (!existsSync(join(dir, backup))) throw e;
+      }
     }
   }
   writeAtomic(p, `${JSON.stringify({ format: DATA_FORMAT, version, at: new Date().toISOString(), ...(backup ? { backup } : {}) }, null, 2)}\n`);
@@ -75,6 +78,25 @@ export class FolderAway extends Error {
 /** A team's folder on a network goes away with the network. An empty one made in its place would look as if everything were gone. */
 export function mustBeThere(dir: string): void {
   if (home && home.dir === dir && markOf(dir) !== home.mark) throw new FolderAway(dir);
+  mustNotBeNewer(dir);
+}
+
+export class NewerData extends Error {
+  readonly status = 409;
+  constructor(dir: string, version: string) {
+    super(`Another computer has started version ${version} on ${dir}, which keeps its data in a newer way than this version. Nothing more is written from here. Close the app, install version ${version} on this computer too, and start it again.`);
+    this.name = 'NewerData';
+  }
+}
+let looked = { dir: '', at: 0, newer: '' };
+/** A colleague may have updated while this one was running: looked at before each change, at most every two seconds. */
+function mustNotBeNewer(dir: string): void {
+  if (looked.dir !== dir || Date.now() - looked.at > 2_000) {
+    let newer = '';
+    try { const k = JSON.parse(readFileSync(join(dir, 'data-format.json'), 'utf8')); if (Number(k.format) > DATA_FORMAT) newer = String(k.version || 'a newer one'); } catch { /* none yet */ }
+    looked = { dir, at: Date.now(), newer };
+  }
+  if (looked.newer) throw new NewerData(dir, looked.newer);
 }
 
 /**
@@ -168,6 +190,7 @@ export function acquire(dataDir: string, name: string, what = 'This', staleMs = 
         renew,
         // Asked before each write. After a sleep the lock is renewed first, so that nobody takes it between this look and the write.
         mine: () => {
+          mustNotBeNewer(dataDir);
           if (Date.now() - renewed > staleMs / 3) renew();
           let cur = readLock(p);
           if (!cur) {
@@ -253,6 +276,28 @@ export function holdLease(dataDir: string, name: string, ttlMs: number): boolean
     if (e instanceof LockBusy) return false;
     throw e;
   }
+}
+
+/**
+ * A team server keeps its records for itself. A second server or container on the same folder would run the same checks and resume the same
+ * deploys, so it isn't started. One that has just been replaced gets a moment to go. Laptops that share a folder on purpose take turns instead.
+ */
+export async function onlyServer(dataDir: string, lost: (why: string) => void, o: { staleMs?: number; everyMs?: number; say?: (s: string) => void } = {}): Promise<() => void> {
+  const staleMs = o.staleMs ?? 45_000, everyMs = o.everyMs ?? 10_000, until = Date.now() + staleMs + 2 * everyMs;
+  let held: ReturnType<typeof acquire>;
+  for (let told = false; ; told = true) {
+    try { held = acquire(dataDir, 'server', 'The data folder', staleMs); break; } catch (e) {
+      if (!(e instanceof LockBusy)) throw e;
+      if (Date.now() > until) throw new Error(`another server of this app is already running on the data folder ${dataDir} (on ${e.holder.host}). Two servers can't share one folder. Give this one a folder of its own, or stop the other one first. Run one container only: scaling out is not supported.`);
+      if (!told) o.say?.(`Another server uses the data folder ${dataDir} (on ${e.holder.host}). Waiting for up to a minute, in case it is being replaced.`);
+      await new Promise((r) => setTimeout(r, Math.min(everyMs, 2_000)));
+    }
+  }
+  const t = setInterval(() => {
+    try { held.renew(); held.mine(); } catch (e) { if (e instanceof LockLost) { clearInterval(t); lost(`Another server has taken over the data folder ${dataDir}. This one stops, so that nothing is done twice.`); } }
+  }, everyMs);
+  t.unref();
+  return () => { clearInterval(t); held.release(); };
 }
 
 /** Whether a process on this computer is still running. */

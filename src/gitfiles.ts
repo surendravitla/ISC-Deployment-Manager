@@ -12,6 +12,7 @@
  * variable ISCDM_SECRET_NAME. Only variables with that prefix can be read, so a file in the repository can't ask for
  * the app's own credentials.
  */
+import { parseBig } from './bignumbers';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -171,7 +172,7 @@ function deeper(v: unknown, levels: number): boolean {
 export function fromFile(text: string, where: string, extraNames: Set<string> = new Set(), code?: (name: string) => string): GitItem {
   let f: any;
   // Some Windows editors put an invisible mark at the start of a file.
-  try { f = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
+  try { f = parseBig(text.replace(/^\uFEFF/, '')); } catch (e) { throw new IscError(`${where} isn't valid JSON: ${(e as Error).message}`); }
   if (deeper(f, 200)) throw new IscError(`${where} is nested more than 200 levels deep. No object of SailPoint is.`);
   if (!f || typeof f !== 'object' || !/^[A-Z][A-Z_]{1,60}$/.test(String(f.type ?? '')) || typeof f.name !== 'string' || !f.name.trim() || !f.object || typeof f.object !== 'object' || Array.isArray(f.object)) {
     throw new IscError(`${where} needs "type", "name" and "object".`);

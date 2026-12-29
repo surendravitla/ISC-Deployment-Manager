@@ -1,12 +1,12 @@
 /** Several computers using the same data folder (the desktop app's shared-folder mode). */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { getJob, isBusy, startJob, waitForJob } from '../src/jobs';
-import { HOST, LockBusy, acquire, holdLease, openData, syncedFolderProblem, withLock } from '../src/shared';
+import { HOST, LockBusy, acquire, holdLease, mustBeThere, onlyServer, openData, syncedFolderProblem, withLock } from '../src/shared';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'iscdm-shared-'));
 const otherPc = (at = new Date()) => JSON.stringify({ owner: 'OTHER-PC#4242', host: 'OTHER-PC', at: at.toISOString(), what: 'x' });
@@ -270,4 +270,45 @@ test('data of a newer version is refused, and the first start of a newer version
   const before = readdirSync(old).sort();
   assert.throws(() => openData(old, '1.2.1'), /last used by version 3\.0\.0.*Nothing was changed.*backup-before-3\.0\.0/);
   assert.deepEqual(readdirSync(old).sort(), before);
+});
+
+test('a second server on the same data folder is refused; one that is replaced waits for the first to go', async () => {
+  const { spawn } = await import('node:child_process');
+  const { join: j } = await import('node:path');
+  const d = dir();
+  // The other server: another computer's name, and it goes on renewing its hold.
+  const code = `const s=require(${JSON.stringify(j(__dirname, '..', 'src', 'shared.js'))});s.onlyServer(${JSON.stringify(d)},()=>{},{staleMs:900,everyMs:100}).then(()=>{console.log('up');setInterval(()=>{},1000)})`;
+  const other = spawn(process.execPath, ['-e', code], { env: { ...process.env, ISCDM_HOST_ID: 'container-1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((r) => other.stdout.once('data', r));
+  await assert.rejects(onlyServer(d, () => undefined, { staleMs: 900, everyMs: 100 }), /another server of this app is already running on the data folder .* \(on container-1\)\. Two servers can't share one folder/);
+  setTimeout(() => other.kill('SIGKILL'), 200);
+  const said: string[] = [];
+  const leave = await onlyServer(d, () => undefined, { staleMs: 900, everyMs: 100, say: (s) => said.push(s) });
+  assert.match(said.join(), /Waiting for up to a minute/);
+  leave();
+});
+
+test('a colleague starts a newer version while this one runs: nothing more is written from here', async () => {
+  const d = dir();
+  openData(d, '1.2.0');
+  const hold = acquire(d, 'x');
+  hold.mine();
+  writeFileSync(join(d, 'data-format.json'), JSON.stringify({ format: 99, version: '3.0.0' }));
+  await new Promise((r) => setTimeout(r, 2100));
+  assert.throws(() => hold.mine(), /has started version 3\.0\.0 .*Nothing more is written from here/);
+  assert.throws(() => mustBeThere(d), /install version 3\.0\.0/);
+});
+
+test('two laptops start the new version at the same moment: both start, and the copy from before is whole', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { spawn } = await import('node:child_process');
+  const { join: j } = await import('node:path');
+  void spawnSync;
+  const d = dir();
+  for (let i = 0; i < 40; i++) writeFileSync(join(d, `f${i}.json`), `{"i":${i}}`);
+  const code = `const s=require(${JSON.stringify(j(__dirname, '..', 'src', 'shared.js'))});s.openData(${JSON.stringify(d)},'1.2.0')`;
+  const ends = await Promise.all([1, 2, 3].map(() => new Promise<number>((r) => { spawn(process.execPath, ['-e', code], { stdio: 'inherit' }).on('exit', (c) => r(c ?? 1)); })));
+  assert.deepEqual(ends, [0, 0, 0]);
+  for (let i = 0; i < 40; i++) assert.equal(readFileSync(join(d, 'backup-before-1.2.0', `f${i}.json`), 'utf8'), `{"i":${i}}`);
+  assert.deepEqual(readdirSync(d).filter((n) => n.endsWith('.tmp')), []);
 });

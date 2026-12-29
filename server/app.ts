@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { certificateOf, signInClientOf, type ServerConfig } from './config';
+import { certificateOf, OwnAddress, signInClientOf, type ServerConfig } from './config';
 import { claimsOf, Refused, TenantSignIn } from './signin';
 import { fingerprint, RateLimit, sameText, secret, Session, Sessions, STATE_MS } from './sessions';
 
@@ -166,14 +166,18 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     go(res, await signIn.address(state, url.searchParams.get('password') === '1'), [cookie(BROWSER, browser, STATE_MS / 1000)]);
   }
 
+  /** Which part of the sign-in client is wrong, as far as the tenant says. */
+  const whyOf = (text: string): string => (/redirect/i.test(text) ? 'redirect' : /(invalid|unauthorized)_client/i.test(text) ? 'client' : 'refused');
+
   async function finishSignIn(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     limited(signInLimit.hit(callerOf(req)));
     if (!signIn) return go(res, `${config.websiteUrl}/#/sign-in`);
     const pending = sessions.finish(url.searchParams.get('state') ?? '', cookiesOf(req)[BROWSER] ?? '');
     if (!pending) return go(res, signInPage('expired'));
-    if (url.searchParams.get('error')) {
+    const said = url.searchParams.get('error');
+    if (said) {
       log(`The tenant ended a sign-in: ${String(url.searchParams.get('error')).replace(/[^\w .-]/g, '').slice(0, 80)}`);
-      return go(res, signInPage('refused', pending.to));
+      return go(res, signInPage(whyOf(`${said} ${url.searchParams.get('error_description') ?? ''}`), pending.to));
     }
     const code = url.searchParams.get('code');
     if (!code) return go(res, signInPage('refused', pending.to));
@@ -189,7 +193,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
       go(res, `${config.websiteUrl}/#${pending.to}`, [cookie(SESSION, id), cookie(BROWSER, '', 0)]);
     } catch (e) {
       log(`A sign-in failed: ${(e as Error).message}.`);
-      go(res, signInPage(e instanceof Refused ? 'refused' : 'no-answer', pending.to));
+      go(res, signInPage(e instanceof Refused ? whyOf(e.reason) : 'no-answer', pending.to));
     }
   }
 
@@ -202,7 +206,8 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
 
   /** Whether the tenant answers right now, for the sign-in page. */
   async function tenantState(res: ServerResponse): Promise<void> {
-    json(res, 200, { tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null, reachable: signIn ? await signIn.reachable() : null });
+    json(res, 200, { tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null, reachable: signIn ? await signIn.reachable() : null,
+      ...(signIn && (await signIn.reachable()) && (await signIn.clientState()) === 'client' ? { problem: 'client' } : {}) });
   }
 
   /** The shared folder in use; '' for the person's own; null when it can't be chosen here. */
@@ -237,7 +242,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     const given = { tenantUrl: String(b.tenant ?? '').trim(), clientId: String(b.clientId ?? '').trim(), clientSecret: String(b.clientSecret ?? '').trim() };
     if (!given.tenantUrl || !given.clientId || !given.clientSecret) throw new HttpError(400, 'Fill in all three fields.');
     let client;
-    try { client = signInClientOf(config.websiteUrl, given); } catch { throw new HttpError(400, 'That is not a tenant address. It looks like https://acme.identitynow.com'); }
+    try { client = signInClientOf(config.websiteUrl, given); } catch (e) { throw new HttpError(400, e instanceof OwnAddress ? 'That is a web address of your own for the tenant. Enter the tenant\'s name in SailPoint instead, for example acme: signing in works with both.' : 'That is not a tenant address. It looks like https://acme.identitynow.com'); }
     const next = new TenantSignIn(client, log, clock);
     const said = await next.check();
     if (said === 'no-answer') throw new HttpError(400, `${new URL(client.tenantUrl).host} did not answer. Check the tenant address and that this computer is online.`);

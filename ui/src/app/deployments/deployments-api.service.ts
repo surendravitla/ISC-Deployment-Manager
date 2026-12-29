@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 @Injectable({ providedIn: 'root' })
@@ -43,7 +43,7 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/scan', gitRef === undefined ? {} : { from: 'git', ref: gitRef });
   }
 
-  create(req: { exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off'; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
+  create(req: { restore?: { run: string; side: 'before' | 'after' }; exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off'; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
     return this.post<JobRecord>('deployments', req);
   }
 
@@ -128,11 +128,27 @@ export class DeploymentsApiService {
     return this.send<SettingsView>('PUT', 'deployments/settings/connections', { changes });
   }
 
+  /** When the tokens of the connections end, read from SailPoint now. */
+  lookAtCredentials(): Promise<Credential[]> {
+    return this.post<Credential[]>('deployments/settings/connections/look', {});
+  }
+
   testConnection(prefix: string): Promise<{ ok: boolean; message: string }> {
     return this.post<{ ok: boolean; message: string }>('deployments/settings/connections/test', { prefix });
   }
 
   /** The evidence of one deployment as a .zip (base64), to save. */
+  /** The change request for the change advisory board, as a PDF (base64). */
+  changeRequest(id: string): Promise<{ name: string; base64: string }> {
+    return this.get(`deployments/${encodeURIComponent(id)}/change-request`);
+  }
+
+  tenantsToCompare(): Promise<{ prefix: string; tenant: string }[]> { return this.get('deployments/tenants'); }
+  comparison(): Promise<TenantComparison | null> { return this.get('deployments/compare'); }
+  startComparison(left: string, right: string): Promise<JobRecord> { return this.post('deployments/compare', { left, right }); }
+  /** The earlier versions of one object that the deployments of a tenant hold. */
+  versions(key: string, stage: string): Promise<{ tenant: string; versions: ObjectVersion[]; cannot: string | null }> { return this.post('deployments/versions', { key, stage }); }
+
   evidenceZip(id: string): Promise<{ name: string; base64: string; files: number; manifestHash: string }> {
     return this.get(`deployments/${encodeURIComponent(id)}/evidence-zip`);
   }

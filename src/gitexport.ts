@@ -9,6 +9,7 @@
  */
 import { TenantValue, matcher } from './extras';
 import { execFile } from 'node:child_process';
+import { plainBig } from './bignumbers';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -144,10 +145,10 @@ export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot:
       writeFileSync(join(staged, codeFile), script);
       files.push({ path: codeFile, key, replaced: [], since: sinceLast(repoFolder, codeFile, script) });
     }
-    const text = JSON.stringify(canon({
+    const text = plainBig(JSON.stringify(canon({
       type, name: it.self?.name, ...(it.self?.id ? { id: it.self.id } : {}), object: clean, ...(codeFile ? { code: codeFile.split('/').pop() } : {}), ...(api ? { api: blankSecrets(api) } : {}), ...(references.length ? { references } : {}),
       ...(it.jwsHeader ? { jwsHeader: it.jwsHeader } : {}), ...(it.jwsSignature ? { jwsSignature: it.jwsSignature } : {}),
-    }), null, 2) + '\n';
+    }), null, 2)) + '\n';
     writeFileSync(join(staged, rel), text);
     files.push({ path: rel, key, replaced, since: sinceLast(repoFolder, rel, text) });
   }
@@ -192,6 +193,14 @@ export function compareUrl(remote: string, base: string, branch: string): string
   return null;
 }
 
+/** Git on Windows changes line ends unless told not to; a rule's code would then look changed. A file that is there already stays. */
+function keepLineEnds(folder: string): boolean {
+  const p = join(folder, '.gitattributes');
+  if (existsSync(p)) return false;
+  writeFileSync(p, '# Written by ISC Deployment Manager: the same line ends on every computer.\n*.json text eol=lf\n*.bsh text eol=lf\n*.csv text eol=lf\n*.zip binary\n*.jar binary\n');
+  return true;
+}
+
 export interface PushResult { saved: number; branch?: string; commit?: string; pushed: boolean; pullRequest?: { how: 'compare page' | 'gitlab' | 'gh'; url?: string } }
 
 /**
@@ -217,9 +226,10 @@ export async function saveExport(preview: ExportPreview, o: {
     await git(folder, ['switch', '-c', o.branch, `origin/${info.defaultBranch}`]).catch(async () => git(folder, ['switch', '-c', o.branch]));
   }
   for (const entry of readdirSync(preview.staged)) cpSync(join(preview.staged, entry), join(folder, entry), { recursive: true });
+  const rules = keepLineEnds(folder);
   const r: PushResult = { saved: preview.files.length, pushed: false };
   if (!o.push) return r;
-  await git(folder, ['add', '--', ...new Set(preview.files.map((f) => f.path.split('/')[0]))]);
+  await git(folder, ['add', '--', ...new Set([...preview.files.map((f) => f.path.split('/')[0]), ...(rules ? ['.gitattributes'] : [])])]);
   await git(folder, ['commit', '-m', o.message]);
   r.commit = await git(folder, ['rev-parse', 'HEAD']);
   r.branch = o.branch;
@@ -251,6 +261,7 @@ async function pushToRepository(preview: ExportPreview, o: { branch: string; con
     const to = join(r.workDir, r.subfolder);
     mkdirSync(to, { recursive: true });
     for (const entry of readdirSync(preview.staged)) cpSync(join(preview.staged, entry), join(to, entry), { recursive: true });
+    keepLineEnds(to);
     await say(['add', '--all']);
     if (!await say(['status', '--porcelain'])) throw new IscError(`Nothing to save: every file is the same as in ${base}.`);
     const name = r.author.replace(/[<>\n\r]/g, '').slice(0, 80) || 'ISC Deployment Manager';

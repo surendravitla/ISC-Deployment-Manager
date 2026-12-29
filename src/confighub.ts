@@ -10,6 +10,7 @@
  * draft from the uploaded backup in the Config Hub UI and pass --draft-id; the rest stays automated.
  */
 import { plainItem } from './gitfiles';
+import { plainBig } from './bignumbers';
 import { File as NodeFile } from 'node:buffer';
 import { ConfigurationHubApi } from 'sailpoint-api-client';
 import { isRateLimitWait, limitedCall } from './ratelimit';
@@ -85,7 +86,7 @@ export async function uploadBundle(client: IscClient, bundle: ExportDoc, name: s
   await makeRoom(client);
   const api = client.api(ConfigurationHubApi);
   // node:buffer's File works on Node 20, where the global File isn't guaranteed.
-  const file = new NodeFile([JSON.stringify({ ...bundle, git: undefined, replaceSecrets: undefined, workflowState: undefined, objects: bundle.objects.map(plainItem) })], `${name}.json`, { type: 'application/json' }) as unknown as File;
+  const file = new NodeFile([plainBig(JSON.stringify({ ...bundle, git: undefined, replaceSecrets: undefined, workflowState: undefined, objects: bundle.objects.map(plainItem) }))], `${name}.json`, { type: 'application/json' }) as unknown as File;
   // Counted against the tenant's upload allowance; may wait briefly, or stop with RateLimitWait.
   const resp = await limitedCall(client, 'confighub_uploads', 'Config Hub upload', () => api.createUploadedConfigurationV1({ data: file, name }));
   const id = jobIdOf(resp as Job);

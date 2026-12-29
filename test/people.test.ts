@@ -266,3 +266,31 @@ test('an approver whose account was disabled before the deploy no longer counts'
   const k = await startDeploy(o(), id, who('dee'));
   assert.equal((await waitForJob(o().dataDir, k.id)).status, 'succeeded');
 });
+
+test('an approver taken out of the group before the deploy no longer counts; somebody else approves and it goes on', async () => {
+  policy({ min_approvals: 1 });
+  const id = await create();
+  await yes(id, 'cleo');
+  group('Acme Approvers', ['ada', 'ben']);
+  const j = await startDeploy(o(), id, who('dee'));
+  const done = await waitForJob(o().dataDir, j.id);
+  assert.equal(done.status, 'failed');
+  assert.match(done.error!, /The approval of cleo no longer counts: this person is no longer among the approvers in Settings\. Somebody else has to approve/);
+  assert.equal(await yes(id, 'ada').then(() => 'ok'), 'ok');
+  assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id)).status, 'succeeded');
+});
+
+test('identity profiles that need more care: one more approval, and only in a deploy window', async () => {
+  env.sbx.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', description: 'new' })); env.prd.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', description: 'old' }));
+  const start = async () => {
+    const j = await startPlan(o(), who('avery'), { ticket: `CHG${++n}`, title: 'People', keys: ['IDENTITY_PROFILE::Acme People'], canaries: [] } as any);
+    assert.equal((await waitForJob(o().dataDir, j.id)).status, 'succeeded');
+    return getDeployment(o(), j.deploymentId, who('dee'));
+  };
+  policy({ guard_identity_profiles: true, min_approvals: 1 });
+  assert.match((await start()).plan.blockers.join(), /only deployed in a change window, and there is none for target/);
+  policy({ guard_identity_profiles: true, min_approvals: 1, change_windows: [{ days: [], start: '00:00', end: '00:00', time_zone: 'UTC' }] });
+  const d = await start();
+  assert.deepEqual(d.plan.approvalRequirements!.map((r) => [r.name, r.count]), [['Independent approval', 1], ['Identity profile', 2]]);
+  assert.match(d.plan.kept!.join(), /SailPoint works the change out for everybody in the profile by itself/);
+});

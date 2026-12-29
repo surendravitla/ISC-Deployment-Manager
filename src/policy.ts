@@ -34,12 +34,14 @@ import { Job } from './confighub';
 import type { ApprovalRequirement } from './governance';
 import { DEFAULT_RATE_LIMITS, RateLimits } from './ratelimit';
 import { DEFAULT_EXTRAS, Extras, validateExtras } from './extras';
-import { requirementStates, windowProblem } from './governance';
+import { needsWindow, requirementStates, windowProblem } from './governance';
 
 export interface Policy {
   min_approvals: number;
   forbid_self_approval: boolean;
   forbid_approver_as_deployer: boolean;
+  /** A changed or new identity profile needs one more approval, and is only deployed in a change window. */
+  guard_identity_profiles?: boolean;
   /** With people listed under roles.viewers: SailPoint tenant admins need to be listed too. */
   open_listed_only: boolean;
   require_ticket: boolean;
@@ -119,6 +121,8 @@ export interface Policy {
   freeze_periods: FreezePeriod[];
   /** Checks of your own after each deploy. */
   smoke_checks: SmokeCheck[];
+  /** Good practice: the checks that are on, and how objects are to be named (* stands for anything). */
+  practices?: { on: string[]; names: { type: string; pattern: string }[] };
   /** Who may deploy which object types, for those that not every deployer may. */
   deploy_rights: DeployRight[];
   /** Extra approvals for risky changes, on top of min_approvals. */
@@ -284,7 +288,7 @@ export interface RoleRule {
   groups: string[];
   users: string[];
 }
-export type NotifyEvent = 'planned' | 'approved' | 'rejected' | 'deployed' | 'verify_passed' | 'verify_failed' | 'rolled_back' | 'failed' | 'watch_passed' | 'watch_failed' | 'drift_found' | 'digest';
+export type NotifyEvent = 'planned' | 'approved' | 'rejected' | 'deployed' | 'verify_passed' | 'verify_failed' | 'rolled_back' | 'failed' | 'watch_passed' | 'watch_failed' | 'drift_found' | 'credential_ends' | 'digest';
 export interface NotificationSettings {
   events: NotifyEvent[];
   email: { to: string[]; approver_group: boolean; /** Whoever asked for a deployment hears what becomes of it. */ requester: boolean };
@@ -481,6 +485,8 @@ export interface Approval {
   acknowledged?: string[];
   /** Given in the app for a pipeline: the other names the pipeline may know this approver by. */
   alsoKnownAs?: string[];
+  /** Given in the app, where the person's rights were checked: they are checked again when the deploy starts. */
+  approverId?: string;
   /** Why it no longer counts, although it was given. */
   lapsed?: string;
 }
@@ -575,6 +581,7 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   }
   const win = windowProblem(policy, plan.stage ?? 'target', at);
   if (win) problems.push(win);
+  else { const none = needsWindow(policy, [...plan.adds, ...Object.keys(plan.modifies)], plan.stage ?? 'target'); if (none) problems.push(none); }
   return problems;
 }
 

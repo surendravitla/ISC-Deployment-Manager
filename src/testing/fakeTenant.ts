@@ -338,6 +338,9 @@ export class FakeTenant {
     return Buffer.concat(chunks);
   }
 
+  /** The token has expired, was deleted, or its secret was changed: nothing is accepted any more. */
+  tokenRefused = false;
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     this.callTimes.push(Date.now());
     if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
@@ -349,9 +352,10 @@ export class FakeTenant {
     const json = (): any => (raw.length ? JSON.parse(raw.toString('utf8')) : {});
     let mm: RegExpMatchArray | null;
 
+    if (path === '/oauth/token' && this.tokenRefused) return this.send(res, 401, { error: 'invalid_client', error_description: 'Client authentication failed' });
     if (path === '/oauth/token') return this.send(res, 200, { access_token: this.accessToken(), expires_in: 3600, token_type: 'bearer' });
     const auth = String(req.headers.authorization ?? '');
-    if (!auth.startsWith('Bearer tok-') && auth !== `Bearer ${this.accessToken()}`) return this.send(res, 401, { error: 'no token' });
+    if (this.tokenRefused || !auth.startsWith('Bearer tok-') && auth !== `Bearer ${this.accessToken()}`) return this.send(res, 401, { error: 'no token' });
     for (const [k, rule] of this.rateLimit) {
       const call = `${m} ${path}`;
       if (call !== k && !(k.endsWith('/*') && call.startsWith(k.slice(0, -1)))) continue;
@@ -484,10 +488,10 @@ export class FakeTenant {
       return this.send(res, 200, { violationContexts: contexts });
     }
     const eq = (field: string) => new RegExp(`${field.replace('.', '\\.')} eq "([^"]*)"`).exec(url.searchParams.get('filters') ?? '')?.[1];
-    if (m === 'GET' && path === '/identities/v1') return this.send(res, 200, Object.keys(this.identities).filter((id) => this.aliases[id] === eq('alias')).map((id) => ({ id, name: this.identities[id].name, alias: this.aliases[id] })));
+    if (m === 'GET' && path === '/identities/v1') return this.send(res, 200, Object.keys(this.identities).filter((id) => (eq('email') !== undefined ? this.identities[id].raw.mail === eq('email') : this.aliases[id] === eq('alias'))).map((id) => ({ id, name: this.identities[id].name, alias: this.aliases[id] })));
     if (m === 'GET' && path.startsWith('/identities/v1/')) {
       const id = path.split('/')[3];
-      return this.identities[id] ? this.send(res, 200, { id, name: this.identities[id].name, alias: this.aliases[id] }) : this.send(res, 404, {});
+      return this.identities[id] ? this.send(res, 200, { id, name: this.identities[id].name, alias: this.aliases[id], emailAddress: this.identities[id].raw.mail }) : this.send(res, 404, {});
     }
     if (m === 'GET' && path === '/entitlements/v1') {
       return this.send(res, 200, this.entitlements.filter((e) => e.attribute === eq('attribute') && e.value === eq('value') && this.objects[`SOURCE::${e.source}`]?.self?.id === eq('source.id')).map((e) => ({ ...e, source: { name: e.source } })));

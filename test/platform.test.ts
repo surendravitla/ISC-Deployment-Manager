@@ -366,7 +366,8 @@ test('plan checks: secrets the export leaves out, very large workflows, and owne
     item('ROLE', 'Acme Admins', { owner: { type: 'IDENTITY', name: 'Acme Missing Owner' } }),
   ] } as any);
   const ids = r.cautions.map((c) => c.id).sort();
-  assert.deepEqual(ids, ['owner-ambiguous:Acme Shared Name', 'owner-inactive:Acme Leaver', 'owner-missing:Acme Missing Owner', 'secrets:WORKFLOW::Acme mover', 'size:WORKFLOW::Acme bulk']);
+  assert.deepEqual(ids, ['owner-inactive:Acme Leaver', 'owner-missing:Acme Missing Owner', 'secrets:WORKFLOW::Acme mover', 'size:WORKFLOW::Acme bulk']);
+  assert.match(r.blockers.join(), /^2 people in acme are named "Acme Shared Name" \(owner of WORKFLOW::Acme bulk\)/);
   assert.match(r.cautions.find((c) => c.id.startsWith('secrets'))!.text, /2 fields that hold secrets \(steps\.Send\.attributes\.clientSecret, steps\.Send\.attributes\.password\)/);
 });
 

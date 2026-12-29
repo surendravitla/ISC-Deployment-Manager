@@ -29,12 +29,16 @@ const ROUTES: Route[] = [
   route('POST', '/deployments', (o, v, _p, b) => E.startPlan(o, v, {
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
-    replace: text(b.replace) || undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
+    replace: text(b.replace) || undefined, restore: obj(b.restore) ? { run: text(obj(b.restore)!.run), side: obj(b.restore)!.side === 'after' ? 'after' : 'before' } : undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
     workflowState: ['', 'follow', 'off'].includes(b.workflowState as string) ? b.workflowState as '' | 'follow' | 'off' : undefined,
     attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
     owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true, replaceOwn: b.replaceOwn === true, rememberFor: strings(b.rememberFor),
     leftForLater: Array.isArray(b.leftForLater) ? b.leftForLater : undefined,
   }), 202),
+  route('GET', '/deployments/tenants', (o, v) => E.tenantsToCompare(o, v)),
+  route('GET', '/deployments/compare', (o, v) => E.lastTenantCompare(o, v)),
+  route('POST', '/deployments/compare', (o, v, _p, b) => E.startTenantCompare(o, v, text(b.left), text(b.right)), 202),
+  route('POST', '/deployments/versions', (o, v, _p, b) => E.objectVersions(o, v, text(b.key), text(b.stage) || undefined)),
   route('POST', '/deployments/owners/find', (o, v, _p, b) => E.findOwners(o, v, { q: text(b.q), stage: text(b.stage) || undefined })),
   route('GET', '/deployments/owners/remembered', (o, v) => E.rememberedOwners(o, v)),
   route('POST', '/deployments/owners/forget', (o, v, _p, b) => E.forgetOwner(o, v, { tenant: text(b.tenant), from: text(b.from) })),
@@ -55,6 +59,7 @@ const ROUTES: Route[] = [
   route('PUT', '/deployments/settings', (o, v, _p, b) => E.saveSettings(o, v, obj(b.settings) ?? {}, text(b.version))),
   route('PUT', '/deployments/settings/connections', (o, v, _p, b) => E.saveConnectionSettings(o, v, Array.isArray(b.changes) ? b.changes : [])),
   route('POST', '/deployments/settings/connections/test', (o, v, _p, b) => E.testConnection(o, v, text(b.prefix))),
+  route('POST', '/deployments/settings/connections/look', (o, v) => E.lookAtCredentials(o, v)),
   route('GET', '/deployments/platform', (o, v) => E.getPlatform(o, v)),
   route('POST', '/deployments/attachments', (o, v, _p, b) => E.attachFile(o, v, { name: text(b.name), content: text(b.content) })),
   route('POST', '/deployments/values/table', (o, v, _p, b) => E.valueTable(o, v, { tenant_values: b.tenant_values, secret_env: b.secret_env, rows: b.rows, csv: text(b.csv), properties: text(b.properties), tenant: text(b.tenant), xlsx: text(b.xlsx), make: text(b.make), tenant_names: b.tenant_names })),
@@ -92,6 +97,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/support-bundle', (o, v) => E.supportBundle(o, v)),
   route('POST', '/deployments/problem-text', (o, v, _p, b) => E.problemText(o, v, text(b.said) ?? '', text(b.id) || undefined)),
   route('GET', '/deployments/:id/support-bundle', (o, v, p) => E.supportBundle(o, v, p.id)),
+  route('GET', '/deployments/:id/change-request', (o, v, p) => E.changeRequest(o, p.id, v)),
   route('GET', '/deployments/:id/evidence-zip', (o, v, p) => E.evidenceZipNow(o, p.id, v)),
   route('GET', '/deployments/:id', (o, v, p) => E.getDeployment(o, p.id, v)),
   route('GET', '/deployments/:id/progress', (o, _v, p) => E.deployProgress(o, p.id)),
@@ -130,7 +136,9 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
       if (m !== 'GET' && clean !== '/deployments/settings') await E.mustMatchLock(o);
       return { status: r.status ?? 200, body: await r.handle(o, viewer, params, obj(body) ?? {}) };
     } catch (err) {
-      const code = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : 500;
+      const given = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : 500;
+      // SailPoint refusing a connection of the app is not the end of the person's own sign-in, which is what 401 means to the screens.
+      const code = given === 401 && (err as Error).name === 'IscError' ? 502 : given;
       if (code === 500) log(err);
       return { status: code, body: { error: code === 500 ? 'The deployment engine hit an error. Check the app\'s log.' : (err as Error).message } };
     }

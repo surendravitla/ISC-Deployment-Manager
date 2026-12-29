@@ -169,7 +169,8 @@ export interface NotifyResult {
 const slack = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
-  if (!policy.notifications.events.includes(ctx.event)) return [];
+  // A token that ends is always told: nothing works afterwards.
+  if (ctx.event !== 'credential_ends' && !policy.notifications.events.includes(ctx.event)) return [];
   const m = messageOf(ctx);
   const title = m.subject;
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);

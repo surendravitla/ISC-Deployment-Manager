@@ -4,7 +4,7 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
-import { CLOUD_CLUSTER, ConnectorMove, currentVersion, useVersion, connectorIn, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
+import { CLOUD_CLUSTER, ownTags, ConnectorMove, currentVersion, useVersion, connectorIn, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
 import { makeDir } from './shared';
 import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
@@ -281,10 +281,15 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         targetConnectors ??= await customConnectors(i.target);
         const found = targetConnectors ? !!findConnector(targetConnectors, name) : null;
         cov.connectors.push({ name, bytes: Number(it.object?.bytes), sha256: String(it.object?.sha256), inTarget: found });
+        const mine = targetConnectors ? findConnector(targetConnectors, name) : null;
+        const users = mine ? i.targetExport.objects.filter((o) => o.self?.type === 'SOURCE' && ([o.object?.connector, o.object?.connectorScriptName, (o.object?.connectorAttributes as any)?.spConnectorSpecId].includes(String((mine as any).id)) || namesMatch(o.object, name))).map((o) => String(o.self?.name)) : [];
+        const tags = mine ? (await ownTags(i.target, String((mine as any).id))) : [];
+        const using = !found ? '' : ` ${users.length ? `${users.length} source${users.length === 1 ? '' : 's'} there use${users.length === 1 ? 's' : ''} it: ${users.slice(0, 8).join(', ')}${users.length > 8 ? ` and ${users.length - 8} more` : ''}.` : 'No source there uses it.'}`
+          + `${tags.length ? ` Your own tags on it (${tags.join(', ')}) stay on the versions they are on.` : ''}`;
         cautions.push({ id: `connector-version:${key}`, key, text: found === false
           ? `${key}: there is no custom connector named "${name}" in ${i.target.tenantName}, so it is created there and then this version is uploaded. A rollback that also deletes what was added removes it.`
           : found
-          ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. Its sources run on it from then on. A rollback makes the version before it the one in use again; the new one stays in the list of versions.`
+          ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. Its sources run on it from then on. A rollback makes the version before it the one in use again; the new one stays in the list of versions.${using}`
           : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed, so it isn't known whether "${name}" is there; it is created if missing.` });
       }
       highRisk.push(`${key}: a custom connector version is uploaded (${it.object?.name}, checksum ${String(it.object?.sha256).slice(0, 12)}).`);

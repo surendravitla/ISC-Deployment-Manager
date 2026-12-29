@@ -92,6 +92,9 @@ export function approvalRequirements(policy: Policy, keys: string[], risk: Risk,
     name: 'Independent approval', count: policy.min_approvals,
     groups: policy.roles.approvers.groups, users: policy.roles.approvers.users,
   }];
+  if (policy.guard_identity_profiles && keys.some((k) => k.startsWith('IDENTITY_PROFILE::'))) {
+    out.push({ name: 'Identity profile', count: policy.min_approvals + 1, groups: policy.roles.approvers.groups, users: policy.roles.approvers.users });
+  }
   for (const r of policy.approval_rules ?? []) {
     if (!ruleApplies(r, keys, risk, analysis, stage)) continue;
     out.push({ name: r.name, count: r.require.count ?? 1, groups: r.require.groups ?? [], users: r.require.users ?? [] });
@@ -135,7 +138,7 @@ const toMinutes = (hhmm: string): number => {
 };
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-function inWindow(w: ChangeWindow, at: Date): boolean {
+export function inWindow(w: ChangeWindow, at: Date): boolean {
   const tz = w.time_zone || 'UTC';
   const now = partsIn(at, tz);
   const start = toMinutes(w.start);
@@ -154,6 +157,13 @@ function frozen(f: FreezePeriod, at: Date): boolean {
   // The day where the team is, not in Greenwich.
   const day = partsIn(at, f.time_zone || 'UTC').date;
   return day >= f.from && day <= f.to;
+}
+
+/** Identity profiles that are only deployed in a change window, where none is set up for this stage. */
+export function needsWindow(policy: Policy, keys: string[], stage: string): string | null {
+  if (!policy.guard_identity_profiles || !keys.some((k) => k.startsWith('IDENTITY_PROFILE::'))) return null;
+  if ((policy.change_windows ?? []).some((w) => !w.stages?.length || w.stages.includes(stage))) return null;
+  return `Identity profiles are only deployed in a change window, and there is none for ${stage}. An admin adds one under Settings, Deploy windows.`;
 }
 
 /** Why a deploy may not happen now, or null. */

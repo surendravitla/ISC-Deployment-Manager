@@ -445,6 +445,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
       await new Promise((r) => setTimeout(r, 10_000));
       there = connectorIn((await connectorsThere(target)) ?? [], sandboxFull);
     }
+    if (!there && isSaas(sandboxFull) && o.connectorJustMade?.(sandboxFull)) throw new IscError(`${plan.key}: SailPoint doesn't list the connector uploaded by this deployment yet, after waiting a minute. Nothing of this source was written. Try again in a few minutes: resume the deploy, or roll it back.`);
     body = withConnectorOf(body, there);
     for (const [k, v] of Object.entries(body)) if (v === null) delete body[k];
     const problems = await translateRefs(body, o.resolve);

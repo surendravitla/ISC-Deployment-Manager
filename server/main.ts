@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createApp, Engine, EngineOptions } from './app';
 import { createServer } from 'node:http';
 import type { Server as SecureServer } from 'node:https';
-import { certificateOf, readConfig, signInClientOf } from './config';
+import { certificateOf, loopback, readConfig, signInClientOf } from './config';
 
 /** The start script (app/windows/start.cjs) starts the app again when it ends with this. */
 const START_AGAIN = 75;
@@ -17,6 +17,7 @@ const engine = require('../index.js') as Engine & {
   startWatchScheduler(o: EngineOptions): () => void;
   rememberHome(dir: string): void;
   openData(dir: string, version: string): string | null;
+  onlyServer(dataDir: string, lost: (why: string) => void, o?: { say?: (s: string) => void }): Promise<() => void>;
   readSignInClient(dataDir: string): { tenantUrl: string; clientId: string; clientSecret: string } | null;
   teamFolderProblem(folder: string): string | null;
   saveSignInClient(dataDir: string, v: { tenantUrl: string; clientId: string; clientSecret: string }): void;
@@ -33,6 +34,11 @@ async function main(): Promise<void> {
   // Only the copy that a person starts on their own computer can be for one person.
   if (!config.setUpHere) delete process.env.ISCDM_ALONE;
   mkdirSync(config.runsDir, { recursive: true });
+  // A laptop only listens to itself, and may share its folder with others. A team server behind a proxy says what it is.
+  if (!loopback(config.host ?? '') || process.env.ISCDM_SERVER === '1') {
+    const leave = await engine.onlyServer(config.dataDir, (why) => { console.error(why); process.exit(1); }, { say: console.log });
+    for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { leave(); process.exit(0); });
+  }
   const copy = engine.openData(config.dataDir, versionOf());
   if (copy) console.log(`Settings and connections from before this update were copied to ${join(config.dataDir, copy)}`);
   engine.rememberHome(config.dataDir);

@@ -30,7 +30,8 @@ import { importConfig } from './spimport';
 import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
-import { compareForDeploy } from './drift';
+import { looksSecret } from './secrets';
+import { compare, compareForDeploy } from './drift';
 import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
 import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
@@ -39,6 +40,11 @@ import { announce, deployRun, planRun, decisionOn, remindPaused, rollbackRun, ve
 import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
+import { Credential, day, dueWarning, ended, knownFor, lookAgain, warningOf } from './expiry';
+import { SIEM_NAMES, SiemKind, forwardAudit, sendTo, siemState, siemsSet, testRecord } from './siem';
+import { NOT_RESTORED, ObjectVersion, objectOf, versionsOf } from './versions';
+import { changeRequestPdf } from './cab';
+import { PRACTICES } from './practices';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, writersOf, worksAlone } from './policy';
@@ -627,6 +633,8 @@ export interface Capabilities {
   singleUser: boolean;
   /** The product's public discussions page, or null when links to GitHub are off. */
   discussions: string | null;
+  /** Tokens that end soon or have ended, and connections that no longer work, for the people who plan, approve or run the app. */
+  credentials: string[];
   /** How much space is left where the records are kept, once it gets short. */
   spaceLow: string | null;
   /** A newer release, when there is one and the check is on. */
@@ -676,6 +684,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     canApprove: approver.allowed, canAdmin: admin.allowed,
     viewOnly: !author.allowed && !deployer.allowed && !approver.allowed && !admin.allowed,
     singleUser: process.env.ISCDM_WEB !== '1',
+    credentials: [...(admin.allowed ? siemsSet().flatMap((k) => { const e = siemState(dataDirOf(o), k)?.error; return e ? [`The audit records are not reaching ${SIEM_NAMES[k]}: ${e} They are kept and sent when it works again.`] : []; }) : []), ...(author.allowed || deployer.allowed || approver.allowed || admin.allowed ? credentialsKnown(o).flatMap((c) => warningOf(c) ?? []) : [])],
     spaceLow: ((free) => (free !== null && free < SPACE_LOW ? megabytes(free) : null))(freeSpace(dataDirOf(o))),
     discussions: ((r) => (r ? `https://github.com/${r}/discussions` : null))(publicPage(o)),
     update: await updateCheck(o).catch(() => null),
@@ -1240,7 +1249,7 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
     const fresh = await approvalState(o, mustRun(o, id), viewer);
     if (!fresh.canDecide) throw new EngineError(fresh.cannotDecideReason ?? 'Not allowed.', 409);
     if (decision === 'approve' && fresh.approvalNotNeeded) throw new EngineError(fresh.approvalNotNeeded, 409);
-    return decisionOn(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes', fresh.byRule).tell;
+    return decisionOn(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes', fresh.byRule, viewer.identityId ?? '').tell;
   });
   // Only what is written to the activity takes a turn again, never the sending.
   await tell((entry) => alone(entry).catch(() => entry()));
@@ -1391,6 +1400,8 @@ export interface NewDeployment {
   attachments?: Attachment[];
   /** Objects to delete in the target (TYPE::name), as planned changes. */
   deletes?: string[];
+  /** One earlier version of an object of this tenant, planned again. */
+  restore?: { run: string; side: 'before' | 'after' };
   /** People in the target chosen as owners in place of sandbox owners it doesn't have. */
   owners?: OwnerChoice[];
   /** Remember these owner choices for the target tenant (admins only). */
@@ -1535,6 +1546,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     req.gitRef = req.gitRef ?? before.git?.commit;
     req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
     req.workflowState = req.workflowState ?? before.workflowState;
+    req.restore = req.restore ?? fixing.load<NewDeployment['restore'] | null>('restore.json', null) ?? undefined;
     // Planning a later stage again (another owner, say) goes on from the same verified deployment.
     if (before.previousRun && (req.stage ?? '') === (before.stage ?? '')) {
       if (req.keys?.length && (before.requested ?? []).some((k) => !req.keys.includes(k))) {
@@ -1558,7 +1570,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (idx === 0 || previous.stage !== list[idx - 1].name) throw new EngineError(`${req.previousRun} isn't a ${idx > 0 ? list[idx - 1].name : 'previous'}-stage deployment.`, 400);
     const prev = openRun(o, String(req.previousRun))!;
     prevBundle = prev.has('bundle-source.json') ? prev.load<ExportDoc>('bundle-source.json') : prev.load<ExportDoc>('bundle.json');
-  } else if (idx > 0 && stage.requires_previous !== false) {
+  } else if (idx > 0 && stage.requires_previous !== false && !req.restore) {
     throw new EngineError(`${stage.name} only accepts deployments verified in ${list[idx - 1].name}. Open that deployment and choose "Deploy to ${stage.name}".`, 400);
   }
   const keys = prevBundle ? prevBundle.objects.map(keyOf) : [...new Set((req.keys || []).filter((k) => typeof k === 'string' && k.includes('::')))];
@@ -1571,15 +1583,16 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   if ((req.attachments ?? []).length > 50) throw new EngineError(`Attach at most 50 files to a deployment. ${req.attachments!.length} are attached.`, 400);
   const chosen = resolveChecks(policy, cleanChecks(req.checks));
   const inc = req.includeDependencies === 'all' ? 'all' : req.includeDependencies === 'required' ? 'required' : false;
-  const gitRef = prevBundle ? '' : String(req.gitRef ?? '').trim();
+  const again = req.restore && !prevBundle ? earlierVersion(o, req.restore, req.keys?.[0] ?? '', needStageClient(stage).tenantName) : null;
+  const gitRef = prevBundle || again ? '' : String(req.gitRef ?? '').trim();
   if (gitRef) {
     checkRef(gitRef);
     if (!featureOn(policy.extras, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
   }
   const refused = sourceRefused(policy, prevBundle ? !!originOf(prevBundle) : !!gitRef);
-  if (refused) throw new EngineError(refused, 409);
+  if (refused && !again) throw new EngineError(refused, 409);
   if (req.replaceSecrets && !featureOn(policy.extras, 'secret_replace')) throw new EngineError(featureOffText('secret_replace'), 409);
-  const src = prevBundle || gitRef ? null : needClient(o, 'source');
+  const src = prevBundle || gitRef || again ? null : needClient(o, 'source');
   const dst = needStageClient(stage);
   const subs = policy.environments?.[stage.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? [];
   const given = cleanOwnerChoices(req.owners);
@@ -1610,6 +1623,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (waiting.length) run.audit('left-for-later', who.name, { objects: waiting.length });
   }
   if (given.length) run.audit('owners-chosen', who.name, { owners: given.map((c) => ({ from: c.from, to: c.to, standIn: !!c.standIn })), remembered: !!req.rememberOwners });
+  if (again) { run.save('restore.json', req.restore); run.audit('earlier-version', who.name, { from: req.restore!.run, side: req.restore!.side, object: keys[0] }); }
   run.audit('requested', who.name, { objects: keys.length, stage: stage.name, previousRun: previous?.runId ?? null, checksChanged: Object.keys(cleanChecks(req.checks)) });
   const work = async (step: (s: string) => void) => {
     const startedAt = Date.now();
@@ -1623,6 +1637,9 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (prevBundle) {
       step(`Reusing the bundle verified in ${previous!.stage} (${previous!.runId})`);
       bundle = prevBundle;
+    } else if (again) {
+      step(`Taking ${keys[0]} as it was in ${req.restore!.run}`);
+      bundle = { version: 1, timestamp: new Date().toISOString(), tenant: dst.tenantName, description: `iscdm bundle ${id}`, options: {}, objects: [again] } as unknown as ExportDoc;
     } else if (gitRef) {
       step('Reading the chosen objects from Git');
       const files = await fromGit(o, gitRef);
@@ -1674,8 +1691,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
-      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
   };
@@ -1694,6 +1711,71 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   });
   const job = go();
   return { ...job, deploymentId: id };
+}
+
+function earlierVersion(o: EngineOptions, r: { run: string; side: 'before' | 'after' }, key: string, tenant: string): SpItem {
+  const run = openRun(o, String(r.run)), why = NOT_RESTORED[key.split('::')[0]];
+  if (why) throw new EngineError(why, 400);
+  if (!run || run.load<Plan | null>('plan.json', null)?.target.toLowerCase() !== tenant.toLowerCase()) throw new EngineError('That deployment is not one of this tenant.', 404);
+  const it = objectOf(run, r.side === 'after' ? 'after' : 'before', key);
+  if (!it) throw new EngineError(copiesRemoved(run.dir) ?? `${key} wasn't in ${tenant} at that time.`, 409);
+  return it;
+}
+
+/** The earlier versions of one object in a stage's tenant that the app has a copy of. */
+export async function objectVersions(o: EngineOptions, viewer: Viewer | null, key: string, stageName?: string): Promise<{ tenant: string; versions: (Omit<ObjectVersion, 'mark'> & { fields?: string[] })[]; cannot: string | null }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  if (!/^[A-Z][A-Z_]+::./.test(key)) throw new EngineError('Choose an object first.', 400);
+  const tenant = needStageClient(stageNamed(o, stageName)).tenantName;
+  const runs = listDeployments(o).flatMap((d) => { const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null); return run && p ? [{ run, ticket: p.ticket, planned: p.created, author: p.author, target: p.target }] : []; });
+  const all = versionsOf(runs, key, tenant);
+  return { tenant, cannot: NOT_RESTORED[key.split('::')[0]] ?? null, versions: all.slice(0, 200).map(({ mark: _, ...v }, i) => {
+    const older = all[i + 1];
+    if (!older || v.absent || older.absent) return v;
+    const one = (x: ObjectVersion) => ({ X: JSON.parse(x.mark) }) as any;
+    return { ...v, fields: Object.values(compare(one(older), one(all[i])).changed).flat().slice(0, 12).map((c) => c.path) };
+  }) };
+}
+
+// ------------------------------------------------------------------------------- compare two tenants
+
+export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string }[]>; same: number }
+const comparisonFile = (o: EngineOptions) => join(dataDirOf(o), 'cache', 'comparison.json');
+
+/** The tenants the app has a connection to, for the choice on the page. */
+export function tenantsToCompare(o: EngineOptions, viewer: Viewer | null): { prefix: string; tenant: string }[] {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  return sailpointConnections(o).map((c) => ({ prefix: c.prefix, tenant: c.client.tenantName }));
+}
+
+/** Reads two tenants and compares every object. Nothing is planned or written. */
+export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null, left: string, right: string): Promise<JobRecord> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const roles = await Promise.all((['authors', 'approvers', 'deployers', 'admins'] as const).map((r) => checkRole(policyOf(o), r, viewer, client(o, 'target'))));
+  if (!roles.some((r) => r.allowed)) throw new EngineError('You can look at deployments. Comparing tenants is for the people who plan, approve or deploy.', 403);
+  const all = sailpointConnections(o), a = all.find((c) => c.prefix === left)?.client, b = all.find((c) => c.prefix === right)?.client;
+  if (!a || !b) throw new EngineError('Choose two tenants the app has a connection to.', 400);
+  if (left === right || a.tenant.baseUrl === b.tenant.baseUrl) throw new EngineError('Choose two different tenants.', 400);
+  policyOf(o);
+  return startJob(dataDirOf(o), 'compare', null, viewer.name, async (step) => {
+    step(`Reading ${a.tenantName} and ${b.tenantName}`);
+    const [x, y] = await Promise.all([exportConfig(a, undefined, 'iscdm compare tenants'), exportConfig(b, undefined, 'iscdm compare tenants')]);
+    step('Comparing');
+    const l = normalize({ ...x, objects: x.objects }), r = normalize({ ...y, objects: y.objects });
+    const res = compare(l, r);
+    const say = (v: unknown, path: string) => { const t = typeof v === 'string' ? v : JSON.stringify(v ?? null); return v !== null && looksSecret(path.split('.').at(-1) ?? '', t) ? '(a secret)' : t.slice(0, 500); };
+    const out: TenantComparison = { at: now(), by: viewer.name, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
+      same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length,
+      changed: Object.fromEntries(Object.entries(res.changed).map(([k, cs]) => [k, cs.slice(0, 50).map((c) => ({ path: c.path, left: say(c.left, c.path), right: say(c.right, c.path) }))])) };
+    makeDir(join(dataDirOf(o), 'cache'));
+    writeSealed(dataDirOf(o), comparisonFile(o), out);
+    return { onlyLeft: out.onlyLeft.length, onlyRight: out.onlyRight.length, changed: Object.keys(out.changed).length };
+  });
+}
+
+export function lastTenantCompare(o: EngineOptions, viewer: Viewer | null): TenantComparison | null {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  try { return readSealed<TenantComparison>(dataDirOf(o), comparisonFile(o)); } catch { return null; }
 }
 
 /** Starts the plan for the next stage, reusing this deployment's verified bundle and the author's checks. */
@@ -1997,6 +2079,15 @@ export async function runDueRetention(o: EngineOptions, at = new Date()): Promis
   return applyRetention(o.runsDir, dataDirOf(o), policy, list as any, at);
 }
 
+/** Sends new activity to the security log. A failure is written to the server's log once, and tried again at the next turn. */
+let siemFailed = '';
+async function forwardDue(o: EngineOptions): Promise<void> {
+  applyConnections(dataDirOf(o));
+  try { await forwardAudit({ runsDir: o.runsDir, dataDir: dataDirOf(o), policyPath: o.policyPath }); siemFailed = ''; } catch (e) {
+    if (siemFailed !== (e as Error).message) console.error((siemFailed = (e as Error).message));
+  }
+}
+
 /** Checks for due re-checks, drift checks and the digest every few minutes while the app runs. Returns a function that stops it. */
 export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () => void {
   let running = false;
@@ -2009,7 +2100,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueDigest(o), () => runDueRetention(o)]) {
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCredentials(o), () => runDueDigest(o), () => runDueRetention(o), () => forwardDue(o)]) {
       try {
         await step();
       } catch {
@@ -2038,6 +2129,12 @@ export async function exportEvidenceNow(o: EngineOptions, id: string, viewer: Vi
 }
 
 /** The evidence of one deployment as a .zip to save (base64), for approvers, deployers and admins. Nothing is stored. */
+export function changeRequest(o: EngineOptions, id: string, viewer: Viewer | null): { name: string; base64: string } {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const run = mustRun(o, id), x = run.load<Plan>('plan.json').ticket || run.id;
+  return { name: `change-request-${x.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`, base64: changeRequestPdf(run, policyOf(o)).toString('base64') };
+}
+
 export async function evidenceZipNow(o: EngineOptions, id: string, viewer: Viewer | null): Promise<{ name: string; base64: string; files: number; manifestHash: string }> {
   const run = mustRun(o, id);
   if (!viewer) throw new EngineError('Sign in first.', 401);
@@ -2575,6 +2672,7 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
       lines.push(`Changed outside the app: ${n} object${n === 1 ? '' : 's'} in ${r!.tenant} (${st.name}), checked ${r!.at.slice(0, 16).replace('T', ' ')} UTC`);
     }
   }
+  lines.push(...credentialsKnown(o).flatMap((c) => warningOf(c, at) ?? []));
   const parts = [
     waitingApproval && `${waitingApproval} deployment${waitingApproval === 1 ? ' waits' : 's wait'} for approval.`, readyToDeploy && `${readyToDeploy} ${readyToDeploy === 1 ? 'is' : 'are'} ready to deploy.`,
     needsAttention && `${needsAttention} need${needsAttention === 1 ? 's' : ''} attention.`, drift && `${drift} object${drift === 1 ? ' was' : 's were'} changed outside the app.`,
@@ -2711,6 +2809,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     editReason: r.allowed ? undefined : r.reason,
     stages: stagesOf(policy).map((s) => s.name),
     fileOnly: FILE_ONLY,
+    practices: PRACTICES.map(({ id, label, detail }) => ({ id, label, detail })),
     lastChange: lastSettingsChange(o.policyPath ?? null),
     connections: connectionsView(o, policy),
     setup: setupState(o, policy),
@@ -2751,7 +2850,44 @@ function storageOf(o: EngineOptions): StorageView {
 
 function connectionsView(o: EngineOptions, policy: Policy) {
   const groups = connectionGroups(policy.stages);
-  return { groups, states: connectionStates(dataDirOf(o), groups) };
+  return { groups, states: connectionStates(dataDirOf(o), groups), credentials: credentialsKnown(o) };
+}
+
+/** The SailPoint connections that are set, each once. */
+function sailpointConnections(o: EngineOptions): { prefix: string; client: IscClient }[] {
+  applyConnections(dataDirOf(o));
+  const prefixes = new Set([o.sourcePrefix ?? 'ISC_SRC', o.targetPrefix ?? 'ISC_DST', ...policyOf(o).stages.map((s) => s.target_prefix)]);
+  return [...prefixes].flatMap((prefix) => { try { return [{ prefix, client: IscClient.fromEnv(prefix) }]; } catch { return []; } });
+}
+
+/** What was last read about each connection's token or client. */
+const credentialsKnown = (o: EngineOptions): Credential[] => sailpointConnections(o).flatMap(({ prefix, client: c }) => knownFor(dataDirOf(o), prefix, c.tenant.clientId) ?? []);
+
+/** Reads the end date, the owner and the last use of every connection's token again. */
+export async function lookAtCredentials(o: EngineOptions, viewer: Viewer | null): Promise<Credential[]> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  await mustHaveRole(o, 'admins', viewer);
+  return Promise.all(sailpointConnections(o).map(({ prefix, client: c }) => lookAgain(dataDirOf(o), prefix, c)));
+}
+
+/** Once a day: looks at every connection, and tells the admins at 30, 14, 7 and 1 days before a token ends, when it has ended, and when a connection stops working. */
+export async function runDueCredentials(o: EngineOptions, at = new Date()): Promise<string[]> {
+  const policy = policyOf(o), said: string[] = [];
+  for (const { prefix, client: c } of sailpointConnections(o)) {
+    const was = knownFor(dataDirOf(o), prefix, c.tenant.clientId);
+    if (was && at.getTime() - Date.parse(was.checkedAt) < 23 * 3600_000) continue;
+    const now = await lookAgain(dataDirOf(o), prefix, c, at);
+    const text = dueWarning(dataDirOf(o), now, at);
+    if (!text) continue;
+    said.push(text);
+    await notify(policy, {
+      event: 'credential_ends', runId: '', ticket: '', title: '', target: now.tenant, actor: '', summary: text, lead: text.split('. ')[0] + '.',
+      todo: now.works && !ended(now, at) ? 'Set a later date for it in SailPoint, or enter a new client under Settings, Connections. Until then everything goes on as before.' : 'Set a later date for it in SailPoint, or enter a new client under Settings, Connections. Until then nothing can be planned, deployed or rolled back there.',
+      facts: [['Name', now.name ?? ''], ['Owner', now.owner ?? ''], ['Ends', now.expires ? `${day(now.expires, now.timeZone)} ${now.timeZone || 'UTC'}` : ''], ['Last used', now.lastUsed ? moment(now.lastUsed) : '']],
+      details: [text], home: true,
+    }, client(o, 'target')).catch(() => []);
+  }
+  return said;
 }
 
 /**
@@ -2781,6 +2917,14 @@ export async function testConnection(o: EngineOptions, viewer: Viewer | null, pr
       return { ok: true, message: `Read ${g.read_branch} at commit ${commit.slice(0, 12)}.` };
     } catch (e) { return { ok: false, message: (e as Error).message.slice(0, 300) }; }
   }
+  if (/^siem-(splunk|sentinel|syslog)$/.test(prefix)) {
+    const kind = prefix.slice(5) as SiemKind;
+    applyConnections(dataDirOf(o));
+    if (!siemsSet().includes(kind)) return { ok: false, message: 'Fill in and save the fields first.' };
+    try { await sendTo(kind, [testRecord(viewer.name)]); } catch (e) { return { ok: false, message: (e as Error).message.slice(0, 300) }; }
+    const st = siemState(dataDirOf(o), kind);
+    return { ok: true, message: `A test record was sent to ${SIEM_NAMES[kind]}.${kind === 'syslog' ? ' Syslog gives no answer, so look there whether it arrived.' : ''}${st?.sentAt ? ` ${st.number.toLocaleString('en-US')} records sent so far, the last on ${moment(st.sentAt)}.` : ' New activity is sent from now on.'}` };
+  }
   const policy = policyOf(o);
   const known = connectionGroups(policy.stages).some((g) => g.fields.some((f) => f.key === `${prefix}_CLIENT_ID`));
   if (!known) throw new EngineError('Unknown connection.', 400);
@@ -2792,7 +2936,9 @@ export async function testConnection(o: EngineOptions, viewer: Viewer | null, pr
   }
   try {
     await c.call('Connection test', () => c.api(SourcesApi).listSourcesV1({ limit: 1 } as any));
-    return { ok: true, message: `Connected to ${c.tenantName}.` };
+    const known = await lookAgain(dataDirOf(o), prefix, c);
+    const ends = warningOf(known) ?? (known.expires ? `Its token ends on ${day(known.expires, known.timeZone)} ${known.timeZone || 'UTC'}.` : '');
+    return { ok: true, message: `Connected to ${c.tenantName}.${ends ? ` ${ends}` : ''}` };
   } catch (e) {
     return { ok: false, message: `Couldn't connect to ${c.tenantName}: ${(e as Error).message.slice(0, 200)}` };
   }

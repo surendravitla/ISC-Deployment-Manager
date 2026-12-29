@@ -54,6 +54,8 @@ import { Plan, VerifyResult, changedSinceDeploy, retryCleanup } from './pipeline
 import { fieldList } from './words';
 import { canonicalHash } from './run';
 import { render } from './report';
+import { readCredential, warningOf } from './expiry';
+import { parseBig, plainBig } from './bignumbers';
 import { Run } from './run';
 import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
@@ -135,7 +137,7 @@ function lines(path: string): string[] {
 
 function write(path: string, data: unknown): void {
   mkdirSync(dirname(path) || '.', { recursive: true });
-  writeFileSync(path, typeof data === 'string' ? data : `${JSON.stringify(data, null, 2)}\n`);
+  writeFileSync(path, typeof data === 'string' ? data : `${plainBig(JSON.stringify(data, null, 2))}\n`);
 }
 
 function actor(a: Args, k: string): string {
@@ -146,7 +148,7 @@ function actor(a: Args, k: string): string {
 
 const fileFolder = (name: string): string => name.replace(/[\\/:*?"<>|]+/g, '_').trim();
 
-const readJson = (p: string): any => JSON.parse(readText(p));
+const readJson = (p: string): any => parseBig(readText(p));
 
 /** --checks "key=value,key=value" into check choices. */
 function parseChecks(spec: string): Partial<Checks> {
@@ -236,6 +238,23 @@ function withBundleValues<P extends ReturnType<typeof loadPolicy>>(policy: P, bu
   return { ...policy, extras };
 }
 
+/** The end of the token of the connection this command uses, said from 30 days before. True when one no longer works. */
+async function warnAboutTokens(client: IscClient | null, say: (s: string) => void): Promise<boolean> {
+  if (!client) return false;
+  const c = await readCredential(client, '');
+  const text = warningOf(c);
+  if (!text) return false;
+  // GitHub and Azure DevOps show such a line at the top of the run.
+  const level = c.works ? 'warning' : 'error';
+  say(`${process.env.GITHUB_ACTIONS ? `::${level}::` : process.env.TF_BUILD ? `##vso[task.logissue type=${level}]` : `${level.toUpperCase()}: `}${text}`);
+  return !c.works;
+}
+
+/** The connection a command writes to or reads from, or null when that is said later in its own words. */
+function tokenOf(a: Args, policy: ReturnType<typeof loadPolicy>): IscClient | null {
+  try { return targetOf(a, policy, str(a, 'run') ? new Run(str(a, 'run')) : undefined); } catch { return null; }
+}
+
 export async function main(argv: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
   let a: Args;
   try {
@@ -260,6 +279,10 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
     if (['apply', 'verify', 'watch', 'rollback'].includes(cmd) && str(a, 'run')) {
       const r = new Run(str(a, 'run'));
       if (r.has('bundle-source.json')) policy = withBundleValues(policy, r.load('bundle-source.json'), r.has('plan.json') ? String(r.load<Plan>('plan.json').stage ?? '') : '', r.has('plan.json') ? String(r.load<Plan>('plan.json').target ?? '') : '');
+    }
+    if (['export', 'plan', 'apply', 'verify', 'watch', 'rollback', 'drift'].includes(cmd)) {
+      const ends = await warnAboutTokens(cmd === 'export' ? optionalClient(str(a, 'prefix', 'ISC_SRC')) : tokenOf(a, policy), err);
+      if (ends) return 1;
     }
     switch (cmd) {
       case 'export': {

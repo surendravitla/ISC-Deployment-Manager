@@ -193,6 +193,13 @@ test('owner_alias and entitlement_values: people and entitlements with another n
     const again = await planned('A3', ['ACCESS_PROFILE::Acme Read']);
     assert.deepEqual([...again.p.adds, ...Object.keys(again.p.modifies)], []);
 
+    // Another user name in production, and the same address there.
+    sbx.addIdentity('SBX-Q', 'Kim Doe (test)', 'Employees', { mail: 'kim@acme.example' }); sbx.aliases['SBX-Q'] = 'kdoe.test';
+    prd.addIdentity('PRD-Q', 'Kim Doe', 'Employees', { mail: 'kim@acme.example' }); prd.aliases['PRD-Q'] = 'kdoe';
+    sbx.add(item('ROLE', 'Acme Role Q', { name: 'Acme Role Q', owner: { type: 'IDENTITY', id: 'SBX-Q', name: 'Kim Doe (test)' } }));
+    const mail = await planned('A5', ['ROLE::Acme Role Q']);
+    assert.deepEqual(mail.p.substitutions.map((s: any) => [s.path, s.to, s.value]), [['owner', 'Kim Doe', 'Matched by email address']]);
+
     // Two people with the same alias: never guessed.
     prd.addIdentity('PRD-P2', 'P. Lee', 'Employees', {}); prd.aliases['PRD-P2'] = 'plee';
     delete prd.objects['ACCESS_PROFILE::Acme Read'];

@@ -467,6 +467,7 @@ export interface Capabilities {
   /** May look at deployments and nothing else. */
   viewOnly?: boolean;
   spaceLow?: string | null;
+  credentials?: string[];
   update?: { current: string; latest: string; url: string } | null;
   setup?: SetupState;
 }
@@ -630,12 +631,13 @@ export interface Settings {
     confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
     admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
-    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
+    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
   };
   approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
   smoke_checks: SmokeCheck[];
+  practices: { on: string[]; names: { type: string; pattern: string }[] };
   deploy_rights: { types: string[]; groups: string[]; users: string[] }[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string }; keep_copies_days?: number; keep_deployments_days?: number };
@@ -654,6 +656,16 @@ export interface Settings {
 export interface ConnectionField { key: string; label: string; secret: boolean; hint?: string; choices?: string[]; }
 export interface ConnectionGroup { id: string; label: string; hint?: string; fields: ConnectionField[]; }
 export interface ConnectionState { key: string; set: boolean; source: 'screen' | 'server' | null; value?: string; setAt?: string; setBy?: string; }
+export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string }[]>; same: number }
+/** An object as a deployment found it or wrote it. */
+export interface ObjectVersion { at: string; run: string; side: 'before' | 'after'; ticket: string; by: string; absent?: boolean; fields?: string[] }
+
+/** What SailPoint says about the token or client of a connection. */
+export interface Credential {
+  prefix: string; tenant: string; works: boolean; problem?: string; kind: 'token' | 'client' | 'unknown'; name?: string; owner?: string; ownerActive?: boolean;
+  expires?: string; never?: boolean; lastUsed?: string; timeZone?: string; checkedAt: string; note?: string;
+}
+
 export interface SettingsView {
   /** The settings lock kept in the target tenant. */
   lock?: SettingsLock;
@@ -665,7 +677,8 @@ export interface SettingsView {
   fileOnly: string[];
   lastChange?: { at: string; by: string; sections: string[] };
   changed?: string[];
-  connections?: { groups: ConnectionGroup[]; states: Record<string, ConnectionState> };
+  practices?: { id: string; label: string; detail: string }[];
+  connections?: { groups: ConnectionGroup[]; states: Record<string, ConnectionState>; credentials?: Credential[] };
   setup?: SetupState;
   /** Where the server keeps its records (admins only). */
   storage?: { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file'; usedBytes?: number; largest?: { id: string; bytes: number }[] };

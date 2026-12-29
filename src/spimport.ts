@@ -5,6 +5,7 @@
  * backs up the target's configuration before importing. With preview it only reports what would
  * happen and changes nothing, which the plan uses to have SailPoint itself check references.
  */
+import { plainBig } from './bignumbers';
 import { File as NodeFile } from 'node:buffer';
 import { SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
@@ -103,7 +104,7 @@ async function importOnce(client: IscClient, doc: ExportDoc, o: ImportOptions = 
   const preview = o.preview === true;
   // Never carry one tenant's aggregation bookmarks or counts into another (see isRunState).
   const { git: _origin, replaceSecrets: _replace, workflowState: _state, ...sent } = doc as ExportDoc & { git?: unknown; replaceSecrets?: unknown; workflowState?: unknown };
-  const body = JSON.stringify({ ...sent, objects: doc.objects.map((x) => { const it = plainItem(x); return it.object ? { ...it, object: withoutRunState(it.object) } : it; }) });
+  const body = plainBig(JSON.stringify({ ...sent, objects: doc.objects.map((x) => { const it = plainItem(x); return it.object ? { ...it, object: withoutRunState(it.object) } : it; }) }));
   const file = new NodeFile([body], `${o.name ?? 'iscdm-import'}.json`, { type: 'application/json' }) as unknown as File;
   // An earlier attempt started this import and stopped following it: follow the same job, don't import again.
   // An import with connector rules in it uses SailPoint's own call for importing them, which has an allowance.

@@ -66,6 +66,12 @@ export async function currentVersion(client: IscClient, id: string): Promise<num
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
+/** Tags the customer made for the connector, besides SailPoint's own "latest". */
+export async function ownTags(client: IscClient, id: string): Promise<string[]> {
+  const r = await getNamed<any>(client, 'Read the tags of a connector', 'custom_connector_tags', { id }).catch(() => null);
+  return (Array.isArray(r) ? r : r?.items ?? []).filter((t: any) => t?.tagName && t.tagName !== 'latest').map((t: any) => `${t.tagName}: version ${t.activeVersion}`);
+}
+
 /** Makes a version the one in use, and reads back whether it is. */
 export async function useVersion(client: IscClient, id: string, name: string, version: number): Promise<void> {
   await callNamed(client, `Make version ${version} of ${name} the one in use`, 'PUT', 'custom_connector_tag', { id, tag: 'latest' }, { data: { activeVersion: version } });

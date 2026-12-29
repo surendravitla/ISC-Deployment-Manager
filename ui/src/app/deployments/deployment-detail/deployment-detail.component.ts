@@ -400,8 +400,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** Missing owners named in the plan's cautions (sandbox owners the target doesn't have). */
-  readonly missingOwners = computed(() => [...new Set((this.data()?.plan.cautions ?? [])
-    .map((c) => /^owner-missing:(.+)$/.exec(c.id)?.[1]).filter((n): n is string => !!n))]);
+  readonly missingOwners = computed(() => [...new Set([...(this.data()?.plan.cautions ?? []).map((c) => /^owner-missing:(.+)$/.exec(c.id)?.[1]),
+    // Several people of one name: the author says which.
+    ...(this.data()?.plan.blockers ?? []).map((b) => /^\d+ people in .+? are named "(.+)" \(owner of /.exec(b)?.[1])].filter((n): n is string => !!n))]);
 
   /** First deployment: plans only the objects with no blocker, under the same ticket. The others wait for a later deployment. */
   async planReady(): Promise<void> {
@@ -643,6 +644,20 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       this.evidenceNote.set(`Saved ${f.name}: ${f.files} files. Manifest ${f.manifestHash.slice(0, 12)}.`);
     } catch (e) {
       this.actionError.set(e instanceof Error ? e.message : 'Could not export the evidence.');
+    } finally {
+      this.evidenceBusy.set(false);
+    }
+  }
+
+  /** What a change advisory board asks for, as one PDF. */
+  async changeRequest(): Promise<void> {
+    this.actionError.set(null);
+    this.evidenceBusy.set(true);
+    try {
+      const f = await this.api.changeRequest(this.id);
+      saveBase64(f.name, f.base64);
+    } catch (e) {
+      this.actionError.set(e instanceof Error ? e.message : 'Could not make the PDF.');
     } finally {
       this.evidenceBusy.set(false);
     }

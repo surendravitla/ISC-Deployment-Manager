@@ -26,6 +26,10 @@
   @if (caps()?.spaceLow; as left) {
     <div class="callout bad" role="alert"><app-icon name="server" [size]="20" /><div><p><strong>Only {{ left }} of disk space is left on the app's server.</strong> Below 200 MB nothing new can be planned or deployed. Ask whoever runs the server to make the disk larger or free some space.</p></div></div>
   }
+  @for (c of caps()?.credentials ?? []; track c) {
+    <div class="callout warn" role="alert"><app-icon name="lock" [size]="20" /><div><p>{{ c }}</p>
+      @if (caps()?.canAdmin) { <div class="actions"><a class="btn" routerLink="/deployment-settings" fragment="connections">Connections</a></div> }</div></div>
+  }
   @if (caps()?.update; as up) {
     <div class="callout info" role="status"><app-icon name="download" [size]="20" /><div>
       <p>Version {{ up.latest }} is available (this is {{ up.current }}). <a [href]="up.url" target="_blank" rel="noopener">Release notes and downloads</a>. An admin can switch this notice off under Settings, Deploying.</p>

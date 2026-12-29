@@ -1,0 +1,71 @@
+/** The change request for a change advisory board: what, why, when, who, the risk, what is affected, how it is checked and how it is undone. */
+import { moment } from './ratelimit';
+import { Approval, Policy, recordNote } from './policy';
+import { requirementStates } from './governance';
+import { Pdf } from './pdf';
+import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys } from './pipeline';
+import { status } from './report';
+import { Run } from './run';
+import { fieldWords, plainKeys } from './words';
+
+const show = (v: unknown): string => { const t = typeof v === 'string' ? v : JSON.stringify(v ?? null); return v === null || v === undefined || v === '' ? '(empty)' : t.length > 300 ? `${t.slice(0, 297)}...` : t; };
+const count = (n: number, one: string): string => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
+
+export function changeRequestPdf(run: Run, policy: Policy): Buffer {
+  const p = run.load<Plan>('plan.json'), all = run.load<Approval[]>('approvals.json', []), [label] = status(run);
+  const x = p.ticket || run.id, where = `${p.target}${p.stage && p.stage !== 'target' ? ` (${p.stage})` : ''}`;
+  const d = new Pdf(`${x}, ${where}. Made ${moment(new Date())} from the plan with checksum ${p.bundleHash.slice(0, 16)}.`);
+  const adds = addedKeys(p), dels = deletedKeys(p), mods = Object.entries(p.modifies);
+  d.title(`Change request ${x}`);
+  d.text(p.title && p.title !== x ? p.title : 'SailPoint Identity Security Cloud configuration change', 0.25);
+  const windows = (policy.change_windows ?? []).filter((w) => !w.stages?.length || w.stages.includes(p.stage ?? 'target'));
+  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  d.table(['', ''], [
+    ['Tenant', where], ['Requested by', `${p.author}, ${moment(p.created)}`], ['Status', label], ['Risk', p.risk ? `${p.risk.level}${p.risk.reasons.length ? `: ${p.risk.reasons.map(plainKeys).join('; ')}` : ''}` : 'Not rated'],
+    ['Changes', `${count(adds.length, 'object')} created, ${mods.length.toLocaleString('en-US')} changed, ${dels.length.toLocaleString('en-US')} deleted`],
+    ['Deploy window', windows.length ? windows.map((w) => `${w.days?.length ? `${w.days.map((n) => names[n - 1]).join(', ')} ` : ''}${w.start} to ${w.end} ${w.time_zone || 'UTC'}`).join('; ') : 'Any time after approval'],
+    ...(p.git ? [['Source', `${p.git.repository}, commit ${p.git.commit.slice(0, 12)}`]] : []),
+  ], [1, 4]);
+
+  const said = [...(p.analysis?.findings ?? []).filter((f) => f.level === 'high').map((f) => plainKeys(`${f.key}: ${f.message}`)), ...(p.cautions ?? []).map((c) => plainKeys(c.text))];
+  if (p.blockers?.length) { d.heading('To be fixed before approval'); d.list(p.blockers.map(plainKeys)); }
+  d.heading('What the board should know');
+  if (said.length) d.list(said.slice(0, 60)); else d.text('The checks found nothing that needs a decision.');
+  if (said.length > 60) d.text(`And ${said.length - 60} more, on the deployment's page.`);
+
+  d.heading('Who is affected');
+  const access = (p.analysis?.access ?? []).filter((a) => a.gained || a.lost || a.holders);
+  const people = Object.entries((p.impact as { profiles?: Record<string, { sample?: { people: number; stateChanges: number; looked: number } }> } | undefined)?.profiles ?? {}).filter(([, v]) => v.sample);
+  d.list([
+    ...access.slice(0, 40).map((a) => plainKeys(`${a.key}: ${count(a.gained ?? 0, 'person').replace('persons', 'people')} gain it, ${(a.lost ?? 0).toLocaleString('en-US')} lose it, ${(a.holders ?? 0).toLocaleString('en-US')} have it now.`)),
+    ...people.map(([n, v]) => `Identity profile ${n}: ${v.sample!.people.toLocaleString('en-US')} people. Of ${v.sample!.looked} looked at, ${v.sample!.stateChanges} would get another lifecycle state.`),
+    ...(!access.length && !people.length ? ['No role, access profile or identity profile changes who has access.'] : []),
+  ]);
+
+  d.heading('What changes');
+  if (adds.length) { d.text('Created'); d.list(adds.slice(0, 200).map(plainKeys)); if (adds.length > 200) d.text(`And ${adds.length - 200} more.`); }
+  if (dels.length) { d.text('Deleted'); d.list(dels.slice(0, 200).map((k) => plainKeys(k.replace(/^DELETE::/, '')))); }
+  const lines = mods.flatMap(([k, cs]) => cs.slice(0, 25).map((c) => [plainKeys(k), fieldWords(c.path), show(c.target), show(c.bundle)]));
+  if (lines.length) { d.table(['Object', 'Field', 'Now', 'After'], lines.slice(0, 400), [3, 3, 4, 4]); if (lines.length > 400) d.text(`And ${lines.length - 400} more fields, in the report of the deployment.`); }
+
+  d.heading('How it is checked');
+  d.list(['Before writing: the tenant is compared with the plan again. If somebody changed one of these objects since, nothing is written.', 'After writing: every object is read back from the tenant and compared with the plan.',
+    ...(p.checks?.source_checks && p.checks.source_checks !== 'none' ? ['The connections of the sources concerned are tested before and after.'] : []),
+    ...((p.requestedTestIdentities?.length ?? 0) + (p.autoTestIdentities?.length ?? 0) ? [`${count((p.requestedTestIdentities?.length ?? 0) + (p.autoTestIdentities?.length ?? 0), 'test identity').replace('identitys', 'identities')} compared before and after.`] : []),
+    ...(policy.smoke_checks ?? []).filter((c) => !c.stages?.length || c.stages.includes(p.stage ?? 'target')).map((c) => `Own check: ${c.name}.`)]);
+  d.heading('How it is undone');
+  d.list([p.checks?.on_verify_failure === 'rollback' ? 'A failed check rolls the deployment back by itself.' : 'If a check fails, a deployer decides whether to roll back.',
+    'A rollback puts the changed objects back as they were in the copy of the tenant taken before the deploy, and deletes what was created.', ...(dels.length ? ['Deleted objects are created again from that copy, without accounts, passwords and who had the access.'] : [])]);
+
+  d.heading('Approvals');
+  const yes = all.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash);
+  const need = requirementStates(p.approvalRequirements ?? [], new Set(yes.map((a) => a.approver.toLowerCase())), yes);
+  if (need.length) d.list(need.map((r) => `${r.name}: ${r.have.length} of ${r.count}${r.have.length ? ` (${r.have.join(', ')})` : ''}`));
+  if (all.length) d.table(['Who', 'Decision', 'When', 'Comment'], all.map((a) => [a.approver, a.lapsed ? 'Approved, no longer counts' : a.decision === 'approve' ? 'Approved' : a.sendBack ? 'Asked for changes' : 'Rejected', moment(a.at), a.comment || '']), [2, 2, 2, 4]);
+
+  const done = run.load<DeployRecord | null>('deploy.json', null), checked = run.load<VerifyResult | null>('verify.json', null);
+  if (done) { d.heading('What happened'); d.list([`Deployed by ${done.actor}, ${moment(done.at)}.`, ...(checked ? [`Verification: ${checked.passed ? 'passed' : 'failed'}.`] : []), ...(run.has('rollback.json') ? ['Rolled back.'] : [])]); }
+  if (recordNote()) d.text(recordNote()!, 0.35);
+  if (d.lost) d.text(`${count(d.lost, 'letter')} of another script can't be shown in this file and ${d.lost === 1 ? 'stands' : 'stand'} as "?". The report of the deployment shows them.`, 0.35);
+  return d.build(`Change request ${x}`);
+}

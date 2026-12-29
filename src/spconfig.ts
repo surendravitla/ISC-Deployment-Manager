@@ -296,6 +296,12 @@ const AS_WRITTEN: Record<string, string[]> = { TRANSFORM: ['attributes'], WORKFL
 /** {"TYPE::name": normalized object} keyed by type and name, because ids differ between tenants. */
 const AN_ID = /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
 
+const hasReturns = (v: unknown): boolean => (typeof v === 'string' ? v.includes('\r\n') : !!v && typeof v === 'object' && Object.values(v).some(hasReturns));
+const withoutReturns = (v: any): any => (typeof v === 'string' ? v.replace(/\r\n/g, '\n') : Array.isArray(v) ? v.map(withoutReturns)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutReturns(x)])) : v);
+/** The line ends of Windows and of everything else say the same: a script saved on Windows is not a change. */
+const sameLineEnds = (it: SpItem): SpItem => (hasReturns(it.object) ? { ...it, object: withoutReturns(it.object) } : it);
+
 /**
  * Objects in a form to compare across tenants. An id written as plain text (the form a workflow shows, the workflow a
  * trigger filters on) is another one in every tenant, so it reads as the name of what it points to. `known` holds the
@@ -330,7 +336,7 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
   };
   for (const item of doc.objects ?? []) {
     if (ofAWorkflow(item)) continue;
-    const o = { ...(withoutHistory(item).object ?? {}) } as Record<string, unknown>;
+    const o = { ...(withoutHistory(sameLineEnds(item)).object ?? {}) } as Record<string, unknown>;
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
     if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;

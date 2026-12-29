@@ -6,6 +6,7 @@
  * - Keys the screen doesn't edit (notifications, tickets, stages, templates, ...) are kept as they are.
  * - The previous file is kept as policy.previous.json, and every save is written to settings-audit.jsonl.
  */
+import { PRACTICES } from './practices';
 import { Extras, validateExtras } from './extras';
 import { createHash } from 'node:crypto';
 import { evidenceFolderProblem } from './evidence';
@@ -52,6 +53,7 @@ export interface Settings {
     min_approvals: number;
     forbid_self_approval: boolean;
     forbid_approver_as_deployer: boolean;
+    guard_identity_profiles: boolean;
     /** Tenant admins also need to be listed to open Deployments. */
     open_listed_only: boolean;
     /** Kept in the target tenant, not in the file: the settings as saved are locked there (engine.lockState). */
@@ -62,6 +64,7 @@ export interface Settings {
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
   smoke_checks: SmokeCheck[];
+  practices: { on: string[]; names: { type: string; pattern: string }[] };
   deploy_rights: DeployRight[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: EvidenceSettings;
@@ -89,12 +92,14 @@ export interface SettingsView {
   canEdit: boolean;
   /** Why this person can't edit, when they can't. */
   editReason?: string;
+  /** The good practice checks there are. */
+  practices: { id: string; label: string; detail: string }[];
   /** Stage names, for the "stages" choices of windows, freezes, rules and environment values. */
   stages: string[];
   /** Settings kept in policy.json that this screen doesn't change (none now; kept for older screens). */
   fileOnly: string[];
   /** Connections and secrets: the groups, and per field whether it's set (values for non-secrets only). */
-  connections?: { groups: import('./connections').ConnectionGroup[]; states: Record<string, import('./connections').FieldState> };
+  connections?: { groups: import('./connections').ConnectionGroup[]; states: Record<string, import('./connections').FieldState>; credentials?: import('./expiry').Credential[] };
   /** What a new install still needs. */
   setup?: { complete: boolean; missing: string[] };
   /** Where this server keeps its records (admins only). */
@@ -193,6 +198,7 @@ export function readSettings(path: string | null): Settings {
       min_approvals: p.min_approvals,
       forbid_self_approval: p.forbid_self_approval,
       forbid_approver_as_deployer: p.forbid_approver_as_deployer,
+      guard_identity_profiles: !!p.guard_identity_profiles,
       open_listed_only: !!p.open_listed_only,
       require_ticket: p.require_ticket,
     },
@@ -200,6 +206,7 @@ export function readSettings(path: string | null): Settings {
     change_windows: p.change_windows,
     freeze_periods: p.freeze_periods,
     smoke_checks: p.smoke_checks ?? [],
+    practices: { on: [...(p.practices?.on ?? [])], names: (p.practices?.names ?? []).map((n) => ({ ...n })) },
     deploy_rights: p.deploy_rights ?? [],
     environments: p.environments,
     evidence: p.evidence,
@@ -307,6 +314,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     min_approvals: num(pe.min_approvals, 'Approvals needed', 0, 10),
     forbid_self_approval: !!pe.forbid_self_approval,
     forbid_approver_as_deployer: !!pe.forbid_approver_as_deployer,
+    guard_identity_profiles: !!pe.guard_identity_profiles,
     open_listed_only: !!pe.open_listed_only,
     require_ticket: !!pe.require_ticket,
   };
@@ -360,6 +368,11 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     return out;
   });
 
+  const practices = {
+    on: strList(s.practices?.on).filter((id) => { if (PRACTICES.some((x) => x.id === id)) return true; problems.push(`Good practice has no check called "${id}".`); return false; }),
+    names: (Array.isArray(s.practices?.names) ? s.practices.names : []).map((n: any) => ({ type: String(n?.type ?? '').trim(), pattern: String(n?.pattern ?? '').trim() })).filter((n: { type: string; pattern: string }) => n.type || n.pattern),
+  };
+  for (const n of practices.names) if (!/^[A-Z][A-Z_]+$/.test(n.type) || !n.pattern || n.pattern.length > 100) problems.push('Good practice: each naming rule needs a kind of object and a name with * for the part that varies, for example APP-*.');
   const smoke_checks: SmokeCheck[] = (Array.isArray(s.smoke_checks) ? s.smoke_checks : []).map((c: any, i: number) => {
     const name = String(c?.name ?? '').trim(), label = `Your own check ${i + 1}${name ? ` ("${name}")` : ''}`;
     if (!name) problems.push(`${label} needs a name.`);
@@ -528,7 +541,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
 
   return {
     settings: {
-      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, smoke_checks, deploy_rights, environments, evidence, drift, digest,
+      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, smoke_checks, practices, deploy_rights, environments, evidence, drift, digest,
       notifications, ticket, stages: stageList2, limits, app_url, links, default_canaries, extras: ex.extras,
     },
     problems,
@@ -542,12 +555,13 @@ const SECTION_KEYS: Record<string, (s: Settings) => Record<string, unknown>> = {
   deploy: (s) => ({ ...s.deploy }),
   people: (s) => ({
     min_approvals: s.people.min_approvals, forbid_self_approval: s.people.forbid_self_approval,
-    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
+    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
   }),
   approval_rules: (s) => ({ approval_rules: s.approval_rules }),
   change_windows: (s) => ({ change_windows: s.change_windows }),
   freeze_periods: (s) => ({ freeze_periods: s.freeze_periods }),
   smoke_checks: (s) => ({ smoke_checks: s.smoke_checks }),
+  practices: (s) => ({ practices: s.practices }),
   deploy_rights: (s) => ({ deploy_rights: s.deploy_rights }),
   environments: (s) => ({ environments: s.environments }),
   evidence: (s) => ({ evidence: s.evidence }),
@@ -571,7 +585,7 @@ export function writeSettings(path: string, next: Settings, by: string): string[
   for (const k of LEGACY) delete out[k]; // the checks below replace these older top-level settings
   Object.assign(out, SECTION_KEYS.checks(next), SECTION_KEYS.deploy(next), SECTION_KEYS.people(next),
     SECTION_KEYS.approval_rules(next), SECTION_KEYS.change_windows(next), SECTION_KEYS.freeze_periods(next),
-    SECTION_KEYS.smoke_checks(next), SECTION_KEYS.deploy_rights(next),
+    SECTION_KEYS.smoke_checks(next), SECTION_KEYS.practices(next), SECTION_KEYS.deploy_rights(next),
     SECTION_KEYS.environments(next), SECTION_KEYS.evidence(next), SECTION_KEYS.notifications(next), SECTION_KEYS.ticket(next),
     SECTION_KEYS.stages(next), SECTION_KEYS.limits(next), SECTION_KEYS.extras(next));
   out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days };

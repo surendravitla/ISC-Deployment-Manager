@@ -14,6 +14,7 @@ import { Plan } from './pipeline';
 import { Approval, NotifyEvent, Policy } from './policy';
 import { render } from './report';
 import { evidenceZip, exportEvidence } from './evidence';
+import { forPlan, readCredential } from './expiry';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
 
@@ -43,7 +44,8 @@ const deployed = (run: Run): string => whatWasDeployed(run.load<Plan>('plan.json
 const some = (keys: string[]): string => (keys.length <= 20 ? keys.join(', ') : `${keys.slice(0, 10).join(', ')} and ${(keys.length - 10).toLocaleString('en-US')} more`);
 
 export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o: pipeline.PlanOptions, policy: Policy): Promise<Plan> {
-  const p = await pipeline.plan(run, bundle, target, o);
+  const credential = forPlan(await readCredential(target, ''), policy, o.stage ?? 'target');
+  const p = await pipeline.plan(run, bundle, target, { ...o, credential });
   run.save('report.html', render(run));
   const problems = checkPlan(policy, p);
   if (problems.length) {
@@ -67,8 +69,8 @@ export async function recordDecision(run: Run, policy: Policy, client: IscClient
 }
 
 /** Records a decision. `tell` sends the messages, which takes seconds: call it when the next approver may go on. */
-export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false) {
-  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule);
+export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false, approverId = '') {
+  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule, approverId);
   const plan = run.load<Plan>('plan.json');
   run.save('report.html', render(run));
   const yes = decision === 'approve', ticket = plan.ticket || run.id;

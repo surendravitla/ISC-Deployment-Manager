@@ -148,9 +148,9 @@ if ((Resolve-Path $from).Path -ne $ProgramFolder) {
   $global:LASTEXITCODE = 0
 }
 $own = [ordered]@{ WEBSITE_URL = $Address; PORT = $Port; TENANT_URL = $TenantUrl; CLIENT_ID = $ClientId.Trim(); CLIENT_SECRET = $secret.Trim() }
-if ($BehindProxy) { $own.HOST = '127.0.0.1' } else { $own.HTTPS_PFX = $pfx; $own.HTTPS_PASSWORD = $pfxPassword; if ($redirect) { $own.HTTPS_REDIRECT_PORT = 80 } }
+if ($BehindProxy) { $own.HOST = '127.0.0.1'; $own.ISCDM_SERVER = '1' } else { $own.HTTPS_PFX = $pfx; $own.HTTPS_PASSWORD = $pfxPassword; if ($redirect) { $own.HTTPS_REDIRECT_PORT = 80 } }
 # Lines somebody added by hand, such as ISCDM_SECRETS_KEY, stay.
-foreach ($k in $kept.Keys) { if (-not $own.Contains($k) -and $k -notin 'HOST', 'HTTPS_PFX', 'HTTPS_PASSWORD', 'HTTPS_REDIRECT_PORT') { $own[$k] = $kept[$k] } }
+foreach ($k in $kept.Keys) { if (-not $own.Contains($k) -and $k -notin 'HOST', 'ISCDM_SERVER', 'HTTPS_PFX', 'HTTPS_PASSWORD', 'HTTPS_REDIRECT_PORT') { $own[$k] = $kept[$k] } }
 [IO.File]::WriteAllLines($envFile, [string[]](@('# Written by Install-Server.ps1. Restart the scheduled task "ISC Deployment Manager" after a change.') + @($own.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })))
 
 # ---------------------------------------------------------------- the firewall and the task

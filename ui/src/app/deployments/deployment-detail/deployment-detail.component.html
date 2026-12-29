@@ -60,6 +60,7 @@
       </div>
       <div class="actions">
         <button class="btn" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
+            <button class="linklike" type="button" (click)="changeRequest()" [disabled]="evidenceBusy()"><app-icon name="file" />Change request for the board (PDF)</button>
         @if (!d.deploy && !d.actions.withdrawn && canReplan()) { <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button> }
       </div>
     </div>

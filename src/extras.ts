@@ -39,7 +39,7 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'secret_replace', label: 'Replace secrets already set in the target', detail: 'When the author asks for it, a source\'s secrets are replaced with the ones the deploy is given. A rollback can\'t put the old ones back.' },
   { id: 'credential_replace', label: 'Replace a credential', detail: 'Finds every workflow, source and parameter of a tenant that uses one token or password, and replaces it everywhere after an approval. Workflow steps are moved to Parameter Storage.' },
   { id: 'owner_choice', label: 'Choose owners in the target', detail: "When the owner of an object doesn't exist in the target, choose someone who does. The choice can be remembered." },
-  { id: 'owner_alias', label: 'Owners matched by alias', detail: 'Owners are found by their alias instead of their name.' },
+  { id: 'owner_alias', label: 'Owners matched by alias, email or employee number', detail: 'Owners are found by their alias instead of their name, and otherwise by their email address or employee number. The plan is blocked when several people match.' },
   { id: 'entitlement_values', label: 'Entitlements matched by source, attribute and value', detail: 'Instead of by name only.' },
   { id: 'deprecation_notes', label: 'Deprecation notes on the plan', detail: 'Lists workflow steps and scripts that use something SailPoint is retiring, and retired calls the app made itself. Information only; never stops a deployment.' },
   { id: 'safety_check', label: 'Secret safety check', detail: 'An admin checks, on the sandbox, which secret fields survive the writes of this app for one source type.' },

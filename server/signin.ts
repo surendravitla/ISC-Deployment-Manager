@@ -28,7 +28,9 @@ export function claimsOf(accessToken: string): Claims {
 }
 
 /** The tenant refused (a wrong or used code, a withdrawn sign-in), as opposed to not answering. */
-export class Refused extends Error {}
+export class Refused extends Error {
+  constructor(message: string, readonly reason = '') { super(message); }
+}
 
 export class TenantSignIn {
   private authorizeEndpoint: string | null = null;
@@ -59,6 +61,15 @@ export class TenantSignIn {
 
   private asked: { at: number; answer: boolean } | null = null;
   /** Whether the tenant answers (asked at most once a minute, whoever opens the sign-in page). */
+  private lastCheck: { at: number; answer: 'ok' | 'client' | 'no-answer' } | null = null;
+  /** The sign-in client as the tenant sees it, asked at most every five minutes, or every minute while it is refused. */
+  async clientState(): Promise<'ok' | 'client' | 'no-answer'> {
+    if (this.lastCheck && this.clock() - this.lastCheck.at < (this.lastCheck.answer === 'ok' ? 300_000 : 60_000)) return this.lastCheck.answer;
+    this.lastCheck = { at: this.clock(), answer: await this.check() };
+    if (this.lastCheck.answer === 'client') this.log('The tenant does not accept the sign-in client any more: its ID or secret is no longer valid.');
+    return this.lastCheck.answer;
+  }
+
   async reachable(): Promise<boolean> {
     if (this.asked && this.clock() - this.asked.at < 60_000) return this.asked.answer;
     let answer = false;
@@ -106,7 +117,7 @@ export class TenantSignIn {
       };
     }
     const why = typeof data.error === 'string' ? data.error.slice(0, 80) : 'no reason given';
-    if (status >= 400 && status < 500 && status !== 429) throw new Refused(`the tenant refused (HTTP ${status}, ${why})`);
+    if (status >= 400 && status < 500 && status !== 429) throw new Refused(`the tenant refused (HTTP ${status}, ${why})`, why);
     throw new Error(`the tenant answered HTTP ${status}`);
   }
 

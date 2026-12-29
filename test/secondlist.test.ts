@@ -232,3 +232,16 @@ test('on laptops the report and the evidence say that they are not tamper-proof;
     assert.match(render(run), /kept on one person/);
   } finally { delete process.env.ISCDM_FOLDER_FILE; delete process.env.ISCDM_ALONE; }
 });
+
+test('an identity profile that fills an identity attribute the target lacks is blocked with its name; with the attributes in the deployment it isn\'t', async () => {
+  const { sbx, prd } = env;
+  const people = item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', identityAttributeConfig: { enabled: true, attributeTransforms: ['costCentre', 'displayName'].map((n) => (
+    { identityAttributeName: n, transformDefinition: { type: 'accountAttribute', attributes: { attributeName: n, sourceName: 'HR' } } })) } }, 'S-P');
+  sbx.add(people);
+  prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'displayName' }, { name: 'uid' }] });
+  await plan('CHG90', ['IDENTITY_PROFILE::Acme People']);
+  assert.match(json('runs/CHG90/plan.json').blockers.join(), /IDENTITY_PROFILE::Acme People fills the identity attribute "costCentre", which acme doesn't have\. Add "Identity attributes"/);
+  sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'costCentre' }] }, 'S-I'));
+  await plan('CHG91', ['IDENTITY_PROFILE::Acme People', 'IDENTITY_OBJECT_CONFIG::Identity']);
+  assert.doesNotMatch(json('runs/CHG91/plan.json').blockers.join(), /costCentre/);
+});
