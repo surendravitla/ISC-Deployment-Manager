@@ -315,6 +315,9 @@ unless it says otherwise.
 | F30 | An owner written with other capitals | Fixed | A source passed the plan and would have been refused during the deployment |
 | F31 | One application whole: source, create policy, transforms, identity profile, lifecycle state, role, approvers, workflow, form | Fixed | Two files gave the source different ids, and SailPoint's check said it was missing. With one id deployed, verified, rolled back |
 | F32 | A new source without a create policy, a name that differs by capitals, addresses of the sandbox and of a test system | Pass | Each told before the approval |
+| F33 | Azure DevOps, GitLab and Jenkins at once, each to two tenants, approved in the app | Fixed | One met SailPoint's "Another import is in progress" and failed. They wait for each other now: six deployments at once, all verified |
+| F34 | A rollback in a pipeline after a newer change of the same object | Pass | Stopped, with the object and how to go on |
+| F35 | 3,000 objects of six types in one deployment | Pass | Planned in one minute, deployed and verified in 9 minutes. The same again: nothing to deploy |
 
 ### Capacity: objects from Git to one tenant
 

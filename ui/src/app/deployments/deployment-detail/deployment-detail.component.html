@@ -250,7 +250,7 @@
                 @if (configCheck(); as cc) {
                   @if (!cc.missing.length && !mismatched().length && !cc.notDeleted?.length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Deployed objects: passed.</strong> Every {{ cc.waiting?.length ? 'other ' : '' }}deployed object in {{ d.target }} is as planned.</div></li> }
                   @else { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>Deployed objects: failed.</strong> The app read the objects in {{ d.target }} again after the deployment. {{ objectsFailed() }}</div></li> }
-                  @for (k of missingList.shown(); track k) { <li class="under"><div><strong>{{ splitKey(k).type }} {{ splitKey(k).name }}</strong> is missing in {{ d.target }}.</div></li> }
+                  @for (k of missingList.shown(); track k) { <li class="under"><div><strong>{{ splitKey(k).type }} {{ splitKey(k).name }}</strong> is missing in {{ d.target }}.@if (cc.needed?.[k]; as by) { It was held back, and {{ splitKey(by[0]).name }}@if (by.length > 1) { and {{ by.length - 1 }} more} {{ by.length === 1 ? 'needs' : 'need' }} it. }</div></li> }
                   @for (k of cc.notDeleted ?? []; track k) { <li class="under"><div><strong>{{ splitKey(k).type }} {{ splitKey(k).name }}</strong> is still in {{ d.target }}.</div></li> }
                   @if (missingList.pages() > 1) { <li class="pages"><app-pager [list]="missingList" label="missing objects" /></li> }
                   @for (m of mismatchList.shown(); track m[0]) { <li class="under"><div><strong>{{ splitKey(m[0]).type }} {{ splitKey(m[0]).name }}</strong> has {{ m[1].length === 1 ? 'a field that is' : m[1].length + ' fields that are' }} not as planned:

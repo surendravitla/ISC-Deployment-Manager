@@ -488,6 +488,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         // As in the app: somebody's newer change of the same object is not undone without a word.
         const later = waited || a['undo-later'] ? [] : await changedSinceDeploy(rbRun, targetOf(a, policy, rbRun));
         if (later.length) {
+          rbRun.audit('rollback-asked', actor(a, 'actor'), { changedSince: later.map((x) => x.key) });
           err(`ERROR: The rollback has not started. ${later.length === 1 ? 'An object' : `${later.length} objects`} of this deployment ${later.length === 1 ? 'was' : 'were'} changed after it, and a rollback would undo that too:`);
           for (const x of later.slice(0, 50)) err(`  ${x.key}${x.gone ? ' (deleted)' : x.fields.length ? ` (${fieldList(x.fields)})` : ''}`);
           err('To roll back anyway: --undo-later, or UNDO_LATER=true in a pipeline.');

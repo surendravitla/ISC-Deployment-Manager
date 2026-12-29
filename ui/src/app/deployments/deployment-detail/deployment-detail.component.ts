@@ -593,7 +593,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         };
       });
   });
-  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
+  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { needed?: Record<string, string[]>; mismatched: Record<string, string[]>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly fieldWords = fieldWords;
   /** The button says what is deleted too, so nobody approves that unread. */
   readonly allDeletes = signal(false);

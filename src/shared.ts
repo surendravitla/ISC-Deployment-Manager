@@ -8,6 +8,7 @@
  * - A lease is a lock that is meant to be renewed: the scheduler holds one so drift checks, daily summaries and
  *   re-checks run on one computer at a time.
  */
+import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -15,6 +16,30 @@ import { join, resolve, sep } from 'node:path';
 /** This process, as other computers see it. */
 export const HOST = process.env.ISCDM_HOST_ID || hostname();
 export const OWNER = `${HOST}#${process.pid}`;
+
+/** The folder this program keeps everything in, known again by a mark in it. */
+let home: { dir: string; mark: string } | null = null;
+const markOf = (dir: string): string => { try { return readFileSync(join(dir, 'folder.id'), 'utf8').trim(); } catch { return ''; } };
+
+/** Called once at the start: marks the folder, or reads the mark somebody's computer made before. */
+export function rememberHome(dir: string): void {
+  if (!markOf(dir)) { try { writeFileSync(join(dir, 'folder.id'), `${randomUUID()}\n`, { flag: 'wx' }); } catch { /* another computer was first */ } }
+  const mark = markOf(dir);
+  home = mark ? { dir, mark } : null;
+}
+
+export class FolderAway extends Error {
+  readonly status = 503;
+  constructor(dir: string) {
+    super(`The folder with the deployments can't be reached: ${dir}. Connect this computer to the network it is on, or start the program that brings it. Nothing is lost, and this goes on when the folder is back.`);
+    this.name = 'FolderAway';
+  }
+}
+
+/** A team's folder on a network goes away with the network. An empty one made in its place would look as if everything were gone. */
+export function mustBeThere(dir: string): void {
+  if (home && home.dir === dir && markOf(dir) !== home.mark) throw new FolderAway(dir);
+}
 
 interface LockFile { owner: string; host: string; at: string; what?: string }
 
@@ -38,6 +63,7 @@ export class LockBusy extends Error {
 /** Takes a lock or throws LockBusy. Returns a function that renews it and one that releases it. */
 export function acquire(dataDir: string, name: string, what = 'This', staleMs = 3 * 60_000): { renew: () => void; release: () => void } {
   const p = lockPath(dataDir, name);
+  mustBeThere(dataDir);
   mkdirSync(join(dataDir, 'locks'), { recursive: true });
   const body = (): string => JSON.stringify({ owner: OWNER, host: HOST, at: new Date().toISOString(), what } satisfies LockFile);
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -92,6 +118,7 @@ export function lockHeld(dataDir: string, name: string, staleMs = 3 * 60_000): b
  * another process holds a live one.
  */
 export function holdLease(dataDir: string, name: string, ttlMs: number): boolean {
+  mustBeThere(dataDir);
   const p = lockPath(dataDir, name);
   const cur = readLock(p);
   if (cur && cur.owner === OWNER) {

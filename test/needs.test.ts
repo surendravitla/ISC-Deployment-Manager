@@ -171,3 +171,33 @@ test('files that give one object different ids: the name decides, wherever the i
   const [bare, uses] = sameIds([of({ type: 'SOURCE', name: 'CRM', object: { name: 'CRM' } }), of({ type: 'ACCESS_PROFILE', name: 'A', object: { source: { type: 'SOURCE', name: 'CRM', id: OLD } } })]) as any[];
   assert.equal(uses.object.source.id, bare.self.id);
 });
+
+test('names SailPoint refuses are told before, held back quickly, and what was written and needs them is no success', async () => {
+  const env = await setup();
+  try {
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, config_check_after_deploy: true } }));
+    process.env.ISCDM_POLICY = 'policy.json';
+    const names = ['Plain 1', 'Plain 2', 'Plain 3', 'Plain 4', "Bob's word", 'Zürich', 'x'.repeat(60)];
+    for (const n of names) env.sbx.add(fixed(n));
+    env.sbx.add(named('TRANSFORM', 'Uses Bob', { type: 'lower', attributes: { input: uses("Bob's word") } }));
+    env.prd.refusedOnImport = new Set(["TRANSFORM::Bob's word", 'TRANSFORM::Zürich', `TRANSFORM::${'x'.repeat(60)}`]);
+    writeFileSync('select.txt', [...names, 'Uses Bob'].map((n) => `TRANSFORM::${n}`).join('\n') + '\n');
+    assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N', '--ticket', 'N', '--author', 'a'), 0);
+    const p = JSON.parse(readFileSync('runs/N/plan.json', 'utf8'));
+    assert.deepEqual(p.cautions.filter((c: any) => c.id.startsWith('odd-name:')).map((c: any) => c.key).sort(), ["TRANSFORM::Bob's word", 'TRANSFORM::Zürich', `TRANSFORM::${'x'.repeat(60)}`].sort());
+    assert.equal(await cli('approve', '--run', 'runs/N', '--approver', 'b'), 0);
+    const before = env.prd.importCount;
+    assert.equal(await cli('apply', '--run', 'runs/N', '--actor', 'c'), 0);
+    assert.ok(env.prd.importCount - before <= 4, `imports: ${env.prd.importCount - before}`);
+    const d = JSON.parse(readFileSync('runs/N/deploy.json', 'utf8'));
+    assert.deepEqual(d.heldBack.map((h: any) => h.key).sort(), ["TRANSFORM::Bob's word", 'TRANSFORM::Zürich', `TRANSFORM::${'x'.repeat(60)}`].sort());
+    assert.match(d.heldBack.find((h: any) => /Bob/.test(h.key)).reason, /doesn't take transforms with these characters in the name: '$/);
+    assert.match(d.heldBack.find((h: any) => /xxx/.test(h.key)).reason, /50 characters at most; this one has 60/);
+    assert.equal(await cli('verify', '--run', 'runs/N', '--actor', 'c'), 3);
+    const v = JSON.parse(readFileSync('runs/N/verify.json', 'utf8'));
+    assert.deepEqual(v.configCheck.needed, { "TRANSFORM::Bob's word": ['TRANSFORM::Uses Bob'] });
+    const { verifyFailure } = await import('../src/words');
+    assert.match(verifyFailure(v), /missing in the tenant: Transform Bob's word \(held back, and Transform Uses Bob needs it\)/);
+  } finally { delete process.env.ISCDM_POLICY; await env.stop(); }
+});

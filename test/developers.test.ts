@@ -42,6 +42,7 @@ test('two people change the same role: the second is stopped, sees only their ow
     // A can't roll back over B's newer change without being told.
     assert.notEqual(await cli('rollback', '--run', 'runs/A', '--actor', 'deployer', '--reason', 'x'), 0);
     assert.equal((env.prd.objects[KEY].object as any).enabled, true, 'nothing was undone');
+    assert.match(readFileSync('runs/A/audit.jsonl', 'utf8'), /"rollback-asked".*changedSince/, 'the attempt stands in the record');
     assert.equal(await cli('rollback', '--run', 'runs/A', '--actor', 'deployer', '--reason', 'x', '--undo-later'), 0);
   } finally { delete process.env.ISCDM_POLICY; await env.stop(); }
 });

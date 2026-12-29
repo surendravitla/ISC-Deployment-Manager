@@ -2,6 +2,7 @@
  * The app's requests as one table. The web server (server/) passes each screen request (method, path, body) here
  * unchanged. Every engine function checks who may do what; this only maps requests to calls.
  */
+import { mustBeThere } from './shared';
 import * as E from './engine';
 import type { EngineOptions } from './engine';
 import type { Viewer } from './roles';
@@ -122,6 +123,7 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
     const params: Record<string, string> = {};
     r.names.forEach((n, i) => { params[n] = decodeURIComponent(hit[i + 1]); });
     try {
+      mustBeThere(o.dataDir ?? '');
       await E.mustOpen(o, viewer);
       // With a settings lock in the target tenant, nothing but reading and an admin's save happens on other settings.
       if (m !== 'GET' && clean !== '/deployments/settings') await E.mustMatchLock(o);

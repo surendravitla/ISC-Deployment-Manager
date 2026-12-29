@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-240 cases. On a real tenant: 197 yes, 8 planned only, 24 not yet, 11 not needed there. A note says when only part of a case was tried.
+247 cases. On a real tenant: 200 yes, 8 planned only, 28 not yet, 11 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -296,7 +296,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 198 | 100 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. 150 roles, 217 objects |
 | 199 | 500 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes |
 | 200 | 1,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes. 1,270 |
-| 201 | 3,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
+| 201 | 3,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Yes |
 | 202 | 5,000 objects of mixed types in one deployment | Within SailPoint's limits, nothing written twice | ratelimit, platform | Not yet |
 | 203 | A history of 1,000 deployments | The list opens at once | tenantname | Not needed |
 | 204 | A list of thousands to choose from | 25 on a page, search, one type at a time | buttons | Yes. 1,439 objects |
@@ -360,4 +360,17 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 237 | The owner of a source is written with other capitals, is missing, or shares a name with others | Found whatever the capitals; the other two are blocked when planning | needs | Yes |
 | 238 | A rule, call or mail with other addresses inside than the target has, or with one of a test system | Told, with both addresses | ownvalues | Yes |
 | 239 | Files that give one object different ids, as when they were exported at different times | The name decides; nothing is reported missing that is in the plan | needs | Yes |
-| 240 | Several pipelines and the app deploy to one tenant at once | Each waits for the import of the other; what that one changed is seen first | oneimport | Not yet |
+| 240 | Several pipelines and the app deploy to one tenant at once | Each waits for the import of the other; what that one changed is seen first | oneimport | Yes |
+| 241 | Names and values with quotes, accents, slashes, emoji, line breaks and 4,000 characters | What SailPoint refuses is told and held back; the rest arrives letter by letter | needs | Yes |
+| 242 | Something written needs an object that was held back | The check after the deploy fails and names both | needs | Not yet |
+
+## A team with laptops
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 243 | Planned on one laptop, approved on another, deployed on the first | Each sees the other's step at once; the author can't approve | team | Not yet |
+| 244 | Two laptops deploy at one moment, or change the same object | One waits; the second is held until planned again | team | Not yet |
+| 245 | A laptop is closed in the middle of a deployment | The others are told in time; any deployer goes on, and nothing is written twice | team | Not yet |
+| 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Not yet |
+| 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Not yet |
+

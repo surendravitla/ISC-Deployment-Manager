@@ -164,6 +164,7 @@ const STATUS_TEXT: Record<string, string> = {
   Deploying: 'It is being written to the tenant right now.',
   'Rolling back': 'The changes of this deployment are being undone in the tenant right now.',
   'Deploy paused part-way': 'Some objects were written to the tenant, and the rest follows later. Open it to see why it paused and when it continues, to resume it now, or to roll it back.',
+  'Rollback stopped part-way': 'The rollback was cut off before its end, for example because the app was closed. Open it and roll back again to finish it.',
   'Deploy stopped part-way': 'Some objects were written to the tenant before a problem stopped the deployment. Open it to continue or to roll it back.',
   'Deployed, not verified': 'It was deployed, but the checks afterwards have not run yet. Open it and press "Run the checks again".',
   'Deployed and verified': 'It was deployed, and all checks afterwards passed.',

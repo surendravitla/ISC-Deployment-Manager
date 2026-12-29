@@ -11,7 +11,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
 import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, hearingWaits } from './slowdown';
-import { HOST, OWNER, acquire, lockHeld, processAlive, writeAtomic } from './shared';
+import { HOST, OWNER, acquire, lockHeld, mustBeThere, processAlive, writeAtomic } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
@@ -50,8 +50,14 @@ const lockName = (key: string) => `job-${key}`;
 const file = (dataDir: string, id: string) => join(dataDir, 'jobs', `${id}.json`);
 
 function persist(dataDir: string, job: JobRecord): void {
+  mustBeThere(dataDir);
   mkdirSync(join(dataDir, 'jobs'), { recursive: true });
   writeAtomic(file(dataDir, job.id), JSON.stringify(job, null, 2));
+}
+
+/** How a job ended is written when the folder is back, if it is away just then: other computers read it there. */
+function keepEnd(dataDir: string, job: JobRecord, tries = 720): void {
+  try { persist(dataDir, job); } catch { if (tries > 0) setTimeout(() => keepEnd(dataDir, job, tries - 1), 5000).unref?.(); }
 }
 
 export function getJob(dataDir: string, id: string): JobRecord | null {
@@ -174,7 +180,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
       job.finishedAt = new Date().toISOString();
       clearInterval(beat);
       busyRuns.delete(lockKey);
-      persist(dataDir, job);
+      keepEnd(dataDir, job);
       lock.release();
       tenantLock?.release();
       if (tenantKey) busyTenants.delete(tenantKey);

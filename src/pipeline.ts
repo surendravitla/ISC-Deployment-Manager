@@ -5,7 +5,7 @@ import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
 import { Change, compare, compareForDeploy } from './drift';
-import { Analysis, PickedIdentity, accessLabel, analyze, emptyAnalysis, nearlyThere, pickTestIdentities } from './analysis';
+import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
@@ -36,7 +36,7 @@ import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
-import { Caution, httpSteps, isTold, linesOnce, planChecks, saidOnce, sharedNames } from './planchecks';
+import { Caution, TRANSFORM_NAME, httpSteps, isTold, linesOnce, nameProblem, oddNames, planChecks, saidOnce, sharedNames } from './planchecks';
 import { classify as classifyAnswer } from './platform';
 import { DeprecationNotes, deprecationLines, deprecationNotes } from './deprecations';
 
@@ -572,7 +572,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport),
+    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
       ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
       ...addressesInside(bundle.objects.filter((x) => touched.has(keyOf(x))), targetExport, target.tenantName, stage, toldPlaces), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
@@ -871,14 +871,15 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
   const held: HeldBack[] = [];
   const backupJobIds: string[] = [];
   let jobs = 0;
-  const reasonOf = (res: ImportOutcome): string => {
-    const text = res.errors.map((m) => m.text).join(' ').slice(0, 400);
-    return `SailPoint's import refused it${text ? `: ${text}` : ` (the import ended with ${res.status}).`}`;
+  const reasonOf = (res: ImportOutcome, it: SpItem): string => {
+    const text = res.errors.map((m) => m.text).join(' ').replace(/ ?\(\{"exceptionMessage":null\}\)/g, '').slice(0, 400);
+    const name = nameProblem(it);
+    return `SailPoint's import refused it${text ? `: ${text}` : ` (the import ended with ${res.status}).`}${name ? ` ${name}` : ''}`;
   };
   const tryPart = async (part: SpItem[], why: ImportOutcome): Promise<void> => {
     if (!part.length) return;
     if (part.length === 1 && why !== first) {
-      held.push({ key: keyOf(part[0]), reason: reasonOf(why), via: 'import' });
+      held.push({ key: keyOf(part[0]), reason: reasonOf(why, part[0]), via: 'import' });
       return;
     }
     const halves = part.length === 1 ? [part] : [part.slice(0, Math.ceil(part.length / 2)), part.slice(Math.ceil(part.length / 2))];
@@ -898,11 +899,29 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
       }
       if (res.backupJobId) backupJobIds.push(res.backupJobId);
       if (res.status === 'COMPLETE' && !res.errors.length) imported.push(...half.map(keyOf));
-      else if (half.length === 1) held.push({ key: keyOf(half[0]), reason: reasonOf(res), via: 'import' });
+      else if (half.length === 1) held.push({ key: keyOf(half[0]), reason: reasonOf(res, half[0]), via: 'import' });
       else await tryPart(half, res);
     }
   };
-  await tryPart(left, first);
+  // Names that SailPoint is known to refuse are tried last and one by one, so the others are in with one import.
+  const odd = left.filter((it) => nameProblem(it)), fine = left.filter((it) => !nameProblem(it));
+  if (odd.length && fine.length) {
+    jobs += 1;
+    say(`Importing ${fine.length} object${fine.length === 1 ? '' : 's'} again, without the ${odd.length} whose name SailPoint may refuse`);
+    const res = await importConfig(target, { ...bundle, objects: fine }, { name: `${name}-part-${jobs}` });
+    if (res.backupJobId) backupJobIds.push(res.backupJobId);
+    if (res.status === 'COMPLETE' && !res.errors.length) imported.push(...fine.map(keyOf)); else await tryPart(fine, res);
+  } else await tryPart(fine, first);
+  for (const it of odd) {
+    // Longer than SailPoint documents: there is nothing to try.
+    if (keyOf(it).startsWith('TRANSFORM::') && String(it.self?.name).length > TRANSFORM_NAME) { held.push({ key: keyOf(it), reason: `Not imported. ${nameProblem(it)}`, via: 'import' }); continue; }
+    if (jobs >= MAX_PART_IMPORTS) { held.push({ key: keyOf(it), reason: `Not imported. ${nameProblem(it)}`, via: 'import' }); continue; }
+    jobs += 1;
+    say(`Importing ${keyOf(it)} again to find what SailPoint refuses (try ${jobs})`);
+    const res = await importConfig(target, { ...bundle, objects: [it] }, { name: `${name}-part-${jobs}` });
+    if (res.backupJobId) backupJobIds.push(res.backupJobId);
+    if (res.status === 'COMPLETE' && !res.errors.length) imported.push(keyOf(it)); else held.push({ key: keyOf(it), reason: reasonOf(res, it), via: 'import' });
+  }
   return { imported, held, jobs, backupJobIds };
 }
 
@@ -1647,6 +1666,8 @@ export interface ConfigCheck {
   values?: Record<string, { path: string; planned: unknown; now: unknown }[]>;
   /** Deployed objects missing from the target after deploy. */
   missing: string[];
+  /** Objects that were held back, aren't in the target, and are used by something this deployment wrote: by what. */
+  needed?: Record<string, string[]>;
   /** Objects that were to be deleted and are still there. */
   notDeleted?: string[];
   /** Objects the deployment didn't touch that changed in the target since planning (someone else's change). */
@@ -1889,11 +1910,24 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     || (profiles && k === 'IDENTITY_OBJECT_CONFIG::Identity' && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)))
     || (profiles && k.startsWith('SOURCE::') && !!others.changed[k]?.every((c) => PROFILE_FIELDS.some((f) => c.path.endsWith(f))));
   const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
+  // SailPoint takes an object that names one that isn't there. Written, it would fail only when somebody uses it.
+  const needed: Record<string, string[]> = {}, there = new Set(after.objects.map((x) => keyOf(x).toLowerCase()));
+  if (held.size) {
+    for (const it of bundle.objects.filter((x) => touched.has(keyOf(x)))) {
+      const refs: Ref[] = [];
+      collectRefs(keyOf(it), it.object ?? {}, '', refs);
+      for (const r of refs) {
+        const k = (EXPORT_REF_TYPES[r.type] ?? []).map((t) => `${t}::${r.name}`).find((x) => held.has(x) && !waiting.includes(x) && !there.has(x.toLowerCase()));
+        if (k && !needed[k]?.includes(keyOf(it))) (needed[k] ??= []).push(keyOf(it));
+      }
+    }
+  }
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
     ...(Object.keys(mine.changed).length ? { values: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])) } : {}),
     // Files and logos are in no export, so they can't be missing from one.
-    missing: mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])),
+    missing: [...mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])), ...Object.keys(needed)],
+    ...(Object.keys(needed).length ? { needed } : {}),
     ...(run.has('deploy.json') && [...deleted].some((k) => after.objects.some((x) => keyOf(x).toLowerCase() === k)) ? { notDeleted: after.objects.map(keyOf).filter((k) => deleted.has(k.toLowerCase())) } : {}),
     otherChanges: [...others.onlyLeft, ...others.onlyRight, ...Object.keys(others.changed)].filter((k) => !cameWith(k) && !byOthers.has(k.toLowerCase())).sort(),
     ...(waiting.length ? { waiting } : {}),
@@ -2068,7 +2102,25 @@ export interface RollbackOptions {
   method?: 'auto' | 'spconfig' | 'confighub';
 }
 
+/** A rollback under way, or one that was cut off: the app closed, the computer switched off, the network gone. */
+const ROLLING = 'rolling-back.json';
+export const rollbackCutOff = (run: Run): { at: string; actor: string } | null => (run.has('rollback.json') ? null : run.load<{ at: string; actor: string } | null>(ROLLING, null));
+
 export async function rollback(run: Run, target: IscClient, actor: string, reason = '', draftId?: string, o: RollbackOptions = {}): Promise<RollbackRecord> {
+  const before = rollbackCutOff(run), touch = { wrote: !!before };
+  try {
+    const rec = await rollbackNow(run, target, actor, reason, draftId, o, touch, () => { if (!run.load(ROLLING, null)) run.save(ROLLING, { at: now(), actor }); });
+    if (run.has(ROLLING)) run.save(ROLLING, null);
+    return rec;
+  } catch (e) {
+    // Refused before anything was written: it stands as it was deployed.
+    if (!touch.wrote && run.has(ROLLING)) run.save(ROLLING, null);
+    throw e;
+  }
+}
+
+async function rollbackNow(run: Run, target: IscClient, actor: string, reason: string, draftId: string | undefined, o: RollbackOptions,
+  touch: { wrote: boolean }, writing: () => void): Promise<RollbackRecord> {
   if (o.policy) configureExtras(o.policy);
   const p = run.load<Plan>('plan.json');
   const snapshot = run.load<ExportDoc>('target-before.json');
@@ -2121,7 +2173,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   const method = draftId ? 'confighub' : (o.method ?? run.load<DeployRecord | null>('deploy.json', null)?.method ?? (run.has('deploy-journal.json') ? 'auto' : 'confighub'));
   // With hundreds of objects, people want to see how far it is.
   let soFar = 0;
-  const putBackSoFar = () => { soFar++; if (soFar % 25 === 0) o.say?.(`Put back ${soFar.toLocaleString('en-US')} of ${all.objects.length.toLocaleString('en-US')} objects`); };
+  const putBackSoFar = () => { writing(); touch.wrote = true; soFar++; if (soFar % 25 === 0) o.say?.(`Put back ${soFar.toLocaleString('en-US')} of ${all.objects.length.toLocaleString('en-US')} objects`); };
   const restoreOwn = async (list: SpItem[]): Promise<void> => {
     if (!list.length) return;
     const policy = o.policy;
@@ -2147,7 +2199,9 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     const objs = restore.objects.filter((it) => OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]));
     if (imp.length) {
       const job = sailpointJob(run, 'rollback-import');
+      writing();
       const res = await following(job, run, actor, () => importConfig(target, { ...restore, objects: imp }, { name: `iscdm-rollback-${run.id}`, ...job }));
+      touch.wrote = true;
       run.audit('imported', actor, { rollback: true, importJob: res.jobId, status: res.status, errors: res.errors.length });
       if (res.status !== 'COMPLETE' || res.errors.length) {
         throw new IscError(`Rollback import ${res.jobId} ended with ${res.status}${res.errors.length ? `:\n  - ${res.errors.map((m) => `${m.type}: ${m.text}`).join('\n  - ')}` : ''}`);
@@ -2164,7 +2218,9 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     }
   } else if (restore.objects.length && method === 'spconfig') {
     const job = sailpointJob(run, 'rollback-import');
+    writing();
     const res = await following(job, run, actor, () => importConfig(target, restore, { name: `iscdm-rollback-${run.id}`, ...job }));
+    touch.wrote = true;
     run.audit('imported', actor, { rollback: true, importJob: res.jobId, status: res.status, errors: res.errors.length });
     if (res.status !== 'COMPLETE' || res.errors.length) {
       throw new IscError(`Rollback import ${res.jobId} ended with ${res.status}${res.errors.length ? `:\n  - ${res.errors.map((m) => `${m.type}: ${m.text}`).join('\n  - ')}` : ''}`);
@@ -2184,6 +2240,7 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
     result = await following(job, run, actor, () => hub.deploy(target, draftId!, 3600, 1, job));
   }
   await restoreOwn(ownItems.filter((it) => !keyOf(it).startsWith('SOURCE::')));
+  if (o.deleteAdded) { writing(); touch.wrote = true; }
   // Launchers the deploy created point at their workflows, so they go first.
   const madeLaunchers = run.load<{ id: string; name: string }[]>('launchers-created.json', []);
   const launchersDeleted: string[] = [];
@@ -2360,6 +2417,8 @@ export interface LaterChange { key: string; fields: string[]; gone?: boolean }
  * the checks after the deploy read; without them nothing can be said. What is there now is kept with the deployment.
  */
 export async function changedSinceDeploy(run: Run, target: IscClient): Promise<LaterChange[]> {
+  // A rollback that was cut off changed them itself.
+  if (rollbackCutOff(run)) return [];
   if (!run.has('target-after.json') || run.events().some((e) => (e.event === 'restored-objects' || e.event === 'imported') && (e as { rollback?: boolean }).rollback)) return [];
   const p = run.load<Plan>('plan.json');
   const held = new Set(stillHeld(run).map((h) => h.key));

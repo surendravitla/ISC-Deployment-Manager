@@ -16,6 +16,21 @@ import { isMasked, looksSecret } from './secrets';
 
 export interface Caution { id: string; key: string; text: string; /** All objects of a caution that is said once for several. */ keys?: string[] }
 
+/** The longest name SailPoint's API documents for a transform. */
+export const TRANSFORM_NAME = 50;
+/** Why SailPoint is likely to refuse a new object for its name. Its import gives no reason, so it is said here. */
+export function nameProblem(it: SpItem): string | null {
+  const name = String(it.self?.name ?? '');
+  if (it.self?.type !== 'TRANSFORM') return null;
+  if (name.length > TRANSFORM_NAME) return `The name of a transform may have ${TRANSFORM_NAME} characters at most; this one has ${name.length}.`;
+  const odd = [...new Set([...name].filter((c) => /["'&<>\\/]/.test(c) || c > '~'))];
+  return odd.length ? `SailPoint's import doesn't take transforms with these characters in the name: ${odd.slice(0, 8).join(' ')}` : null;
+}
+export const oddNames = (items: SpItem[]): Caution[] => items.flatMap((it) => {
+  const why = nameProblem(it), key = keyOf(it);
+  return why ? [{ id: `odd-name:${key}`, key, text: `${key} is likely to be refused: ${why.replace(/\.$/, '')}. It would be held back, with what needs it, and the rest deployed. Give it a plain name in both tenants and plan again.` }] : [];
+});
+
 const SAME = 4;
 /** The same words about four objects or more are said once, with their names: three hundred lines are read by nobody. */
 export function saidOnce(cautions: Caution[]): Caution[] {

@@ -13,6 +13,7 @@ process.env.ISCDM_WEB = '1';
 const { loadSecretBundles } = require('../secretvars.js') as { loadSecretBundles(): number };
 const engine = require('../index.js') as Engine & {
   startWatchScheduler(o: EngineOptions): () => void;
+  rememberHome(dir: string): void;
   readSignInClient(dataDir: string): { tenantUrl: string; clientId: string; clientSecret: string } | null;
   teamFolderProblem(folder: string): string | null;
   saveSignInClient(dataDir: string, v: { tenantUrl: string; clientId: string; clientSecret: string }): void;
@@ -27,6 +28,7 @@ async function main(): Promise<void> {
   const config = readConfig();
   process.env.WEBSITE_URL = config.websiteUrl;
   mkdirSync(config.runsDir, { recursive: true });
+  engine.rememberHome(config.dataDir);
   if (config.setUpHere) {
     const kept = engine.readSignInClient(config.dataDir);
     if (kept) config.signIn = signInClientOf(config.websiteUrl, kept);

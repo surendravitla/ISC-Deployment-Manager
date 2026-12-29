@@ -78,6 +78,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Several pipelines at once.** SailPoint takes one import at a time on a tenant. A deployment that met another one failed; it waits now,
   for an hour at most, and then looks at the tenant again before it writes. Where an attempt stops with nothing written, the app says why
   beside "Approved, not deployed", for a pipeline's deployment as well.
+- **Names SailPoint refuses.** SailPoint's import takes no transform whose name has quotes, an ampersand, a slash, accents or more than 50
+  characters, and gives no reason. The plan says so before, and the deployment finds and holds back those objects in a fraction of the
+  time. Something written that uses an object held back is a failed check now, with both names.
+- **A rollback that was cut off** is shown as such ("Rollback stopped part-way") and is finished by rolling back again, also from another
+  computer. Before, the deployment still read "Deployed and verified", and its own deletions were taken for somebody else's changes.
+- **A team's shared folder that can't be reached.** The app says which folder is away and goes on when it is back. Before, it showed an empty
+  list and began a new folder in its place. A refused rollback of a pipeline stands in the activity too.
 - **What is left of the sandbox is found.** The plan names every object that still has the address of the sandbox tenant in it, in a
   transform, a rule or a form as well, and a rule with a password in its code.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test

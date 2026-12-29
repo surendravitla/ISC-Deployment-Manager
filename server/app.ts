@@ -17,6 +17,8 @@ export interface Viewer { name: string; identityId: string | null; authorities?:
 export interface Engine {
   handleRequest(o: EngineOptions, viewer: Viewer | null, method: string, path: string, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
   /** Pipelines come with a key an admin made instead of a person's sign-in, and can hand in and read their own deployments only. */
+  /** Throws when the folder with the deployments is away. */
+  mustBeThere?(dir: string): void;
   pipelineKey?(o: EngineOptions, given: string): unknown | null;
   handlePipeline?(o: EngineOptions, key: unknown, method: string, path: string, query: Record<string, string>, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
 }
@@ -280,6 +282,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
 
   async function pipeline(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const given = /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
+    try { engine.mustBeThere?.(config.dataDir); } catch (e) { throw new HttpError(503, (e as Error).message); }
     const key = given && engine.pipelineKey ? engine.pipelineKey(options, given) : null;
     if (!key || !engine.handlePipeline) throw new HttpError(401, 'This key is not known here. An admin makes one under Settings, Pipelines.');
     const body = req.method === 'POST' ? await bodyOf(req, RECORDS_BODY) : undefined;

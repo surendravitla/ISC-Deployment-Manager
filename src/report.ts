@@ -39,6 +39,7 @@ const EVENTS: Record<string, string> = {
 
 export function status(run: Run): [string, Tone] {
   if (run.has('rollback.json')) return ['Rolled back', 'warn'];
+  if (run.load<{ at: string } | null>('rolling-back.json', null)) return ['Rollback stopped part-way', 'bad'];
   if (run.has('withdrawn.json') && !run.has('deploy.json')) return ['Withdrawn', 'off'];
   const w = run.load<WatchState | null>('watch.json', null);
   if (w && (w.status === 'failed' || w.status === 'error')) return ['Needs attention after deploy', 'bad'];

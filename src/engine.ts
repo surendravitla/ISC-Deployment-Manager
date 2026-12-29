@@ -364,6 +364,8 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   // While a step is still writing, its unfinished record reads like a stopped one, or like the state before it.
   const running = busy && dataDir ? stepsRunningHere().find((j) => j.runId === run.id) : undefined;
   if (running?.kind === 'rollback' || running?.kind === 'cleanup') [label, tone] = ['Rolling back', 'info'];
+  // On another computer that shares the folder.
+  else if (busy && label === 'Rollback stopped part-way') [label, tone] = ['Rolling back', 'info'];
   else if (running?.kind === 'deploy' || (busy && label === 'Deploy stopped part-way')) [label, tone] = ['Deploying', 'info'];
   // Said by the pipeline when it starts. One that never came back with the outcome doesn't look busy for ever.
   if (link?.doing && Date.now() - Date.parse(link.receivedAt) < PIPELINE_BUSY_MS) [label, tone] = [link.doing === 'deploying' ? 'Deploying' : 'Rolling back', 'info'];
@@ -396,6 +398,7 @@ function whyOf(run: Run, label: string, events: ReturnType<Run['events']>): stri
     const said = last?.event === 'deploy-failed' || last?.event === 'apply-blocked' ? last.error || last.errors?.[0] || last.problems?.[0] : undefined;
     return said ? `The last attempt to deploy stopped, and nothing was written: ${plainError(said).slice(0, 400)}` : null;
   }
+  if (label === 'Rollback stopped part-way') return 'The rollback was cut off before its end. Roll back again: it goes on with what is left.';
   if (label !== 'Deploy stopped part-way') return null;
   const e = [...events].reverse().find((x) => x.event === 'deploy-failed') as { error?: string; errors?: string[] } | undefined;
   const said = e?.error || e?.errors?.[0];
@@ -457,7 +460,7 @@ const MOVED_ON = new Set(['deployed', 'rolled-back', 'uploaded', 'imported', 'dr
   'deploy-resumed', 'restored-objects', 'cleanup-retried', 'resumed-automatically', 'planned', 'needs-fixing', 'plan-failed']);
 
 const OPEN_LABELS = new Set(['Waiting for approval', 'Approved, not deployed', 'No approval needed, not deployed']);
-const WRITING_LABELS = new Set(['Deploying', 'Rolling back', 'Deploy paused part-way', 'Deploy stopped part-way']);
+const WRITING_LABELS = new Set(['Deploying', 'Rolling back', 'Deploy paused part-way', 'Deploy stopped part-way', 'Rollback stopped part-way']);
 
 /** What a deployment writes and where it stands, for comparing it with the others (see overlaps.ts). */
 function openPlan(run: Run, s: DeploymentSummary): OpenPlan {
