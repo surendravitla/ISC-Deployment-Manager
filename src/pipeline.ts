@@ -5,7 +5,7 @@ import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
 import { Change, compare, compareForDeploy } from './drift';
-import { Analysis, PickedIdentity, accessLabel, analyze, emptyAnalysis, pickTestIdentities } from './analysis';
+import { Analysis, PickedIdentity, accessLabel, analyze, emptyAnalysis, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
@@ -25,6 +25,7 @@ import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
 import { withoutValue } from './valuetable';
+import { leftFromSandbox, ownLines, ownValues } from './ownvalues';
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, matchReferences } from './matchrefs';
@@ -106,6 +107,10 @@ export interface Plan {
   /** New objects need values and passwords of their own in this stage. */
   valuesNeeded?: boolean;
   valuesException?: { reason: string; by: string };
+  /** How many addresses and accounts the target keeps although the sandbox has others. */
+  keptOwn?: number;
+  /** The author asked for the sandbox's instead. */
+  replaceOwn?: boolean;
   /** Things SailPoint is retiring that this deployment or the app's own calls use. Information only. */
   deprecations?: DeprecationNotes;
   /** Routes, secrets, deploy order, connector files, tenant settings and deletes (see coverage.ts). */
@@ -177,6 +182,10 @@ export interface PlanOptions {
   writers?: string[];
   /** Why this deployment should go without values or passwords the stage asks for. Needs one more approver. */
   exception?: string;
+  /** Put the sandbox's addresses and accounts in place of the ones the target has. Without it the target keeps its own. */
+  replaceOwn?: boolean;
+  /** The other tenants the app knows: their address has no place in what is deployed here. */
+  otherTenants?: string[];
   /** A pipeline: values per tenant come from files beside the objects, not from the Settings page. */
   valuesInFiles?: boolean;
   /** Count of each type in the full export of the sandbox the bundle was chosen from (null: not read this time). */
@@ -351,6 +360,18 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run.save('matched-ids.json', matched.ids);
   }
 
+  // Production's own addresses and accounts stay: an object from the sandbox would bring the sandbox's. A file in Git is what somebody
+  // wrote for this tenant, so there it is only said.
+  const tenantValues = o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [];
+  const keepsOwn = !origin && !o.replaceOwn;
+  const mineThere = ownValues(bundle, targetExport, { keep: keepsOwn, values: tenantValues, tenants: tenantNames, applied: sub.applied });
+  if (keepsOwn && mineThere.own.length) {
+    bundle = mineThere.bundle;
+    say(`Kept ${mineThere.own.length} address${mineThere.own.length === 1 ? '' : 'es'} or account${mineThere.own.length === 1 ? '' : 's'} as ${target.tenantName} has them`);
+    run.save('bundle.json', bundle);
+  }
+  const ownSaid = ownLines(mineThere.own, target.tenantName, keepsOwn);
+
   const order = freePriorities(bundle, targetExport, target.tenantName);
   if (order.applied.length) {
     bundle = order.bundle;
@@ -502,6 +523,10 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   }
   const keys = [...touched];
   const risk = riskOf(keys, analysis);
+  if (!keepsOwn && mineThere.own.length) {
+    risk.level = 'high';
+    risk.reasons.push(`${mineThere.own.length} address${mineThere.own.length === 1 ? '' : 'es'} or account${mineThere.own.length === 1 ? '' : 's'} of ${target.tenantName} replaced`);
+  }
   if (cv?.highRisk.length) {
     risk.level = 'high';
     risk.reasons.push(...cv.highRisk.map((r) => r.replace(/\.$/, '')));
@@ -519,7 +544,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
     warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
-    kept: linesOnce([...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
+    kept: linesOnce([...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
       ...Object.entries(res.fixed).map(([k, f]) => `${k}: ${fieldList(f)} ${f.length === 1 ? 'is' : 'are'} different in ${target.tenantName}. SailPoint sets ${f.length === 1 ? 'it' : 'them'} when a source is made and doesn't let anybody change ${f.length === 1 ? 'it' : 'them'}, so ${target.tenantName} keeps its own.`),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
     blockers: sayOnce([
@@ -533,7 +558,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
+    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport),
+      ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
+      ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
     importCheck,
     ...(deprecations ? { deprecations } : {}),
     impact, sourcesBefore, sourceCheckScope: scope === 'related' ? related : scope, analysis,
@@ -547,7 +574,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
     ] : undefined,
-    coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
+    coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(keepsOwn && mineThere.own.length ? { keptOwn: mineThere.own.length } : {}), ...(o.replaceOwn ? { replaceOwn: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     tookSeconds: Math.max(1, Math.round((Date.now() - began) / 1000)),
   };
   run.save('plan.json', p);

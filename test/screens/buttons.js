@@ -503,6 +503,18 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await replan(seven, () => admin.click('button:has-text("Plan again without it")'));
     check('Plan again without it leaves it out', (await plan(seven)).plan.requested.join() === 'TRANSFORM::Cost Center 28', JSON.stringify((await plan(seven)).plan.requested));
   });
+  await step("the target's own addresses", async () => {
+    for (const [t, word] of [[sbx, 'dev'], [qa, 'qa']]) Object.assign(t.objects['WORKFLOW::Acme Notify'].object.definition.steps.Call.attributes, { body: word, url: `https://hooks-${word}.acme.example/x` });
+    const url = () => plan(idOf(admin)).then((d) => (d.plan.modifies['WORKFLOW::Acme Notify'] ?? []).some((c) => c.path.endsWith('.url')));
+    await newPlan('BTN-OWN', ['Acme Notify']);
+    const own = idOf(admin);
+    check('the target keeps its own address, and the page says so', !(await url()) && await admin.locator('text=keeps its own addresses and accounts').isVisible());
+    await look(admin, 'Plan, own addresses kept', 'own-addresses');
+    await replan(own, () => admin.click('button:has-text("Plan again with the sandbox\'s")'));
+    check('asked for, the sandbox address is planned', await url() && (await plan(own)).plan.risk.level === 'high' && await admin.locator("text=addresses and accounts replace the ones").isVisible());
+    await replan(own, () => admin.click('button:has-text("Plan again and keep them")'));
+    check('and back', !(await url()));
+  });
   await step('rule approval', async () => {
     const rule = (id, script) => item('CONNECTOR_RULE', 'Acme After Create', { name: 'Acme After Create', type: 'ConnectorAfterCreate', sourceCode: { version: '1.0', script } }, id);
     sbx.add(rule('SBX-RULE', 'return 2;')); qa.add(rule('QA-RULE', 'return 1;'));

@@ -14,10 +14,14 @@ import { FakeExtraState, handleExtras, importMerge, masked, newExtraState, strip
 const NOT_EXPORTABLE = new Set(['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION', 'DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
 
 let counter = 1000;
-export const newId = (): string => `id${counter++}`;
+/** As SailPoint writes them: 32 hex digits, for forms and workflows with dashes. */
+export const newId = (type = ''): string => {
+  const id = (counter++).toString(16).padStart(32, '0');
+  return /^(?:FORM_DEFINITION|WORKFLOW)$/.test(type) ? id.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-') : id;
+};
 
 export function item(type: string, name: string, obj: Record<string, unknown>, id?: string): SpItem {
-  const oid = id ?? newId();
+  const oid = id ?? newId(type);
   return { version: 1, self: { type, id: oid, name }, object: { id: oid, name, ...obj } };
 }
 
@@ -549,7 +553,7 @@ export class FakeTenant {
         if (type === 'SOD_POLICY' && b.type === 'GENERAL' && !b.policyQuery) return this.send(res, 400, { error: 'Required field "policy.policyQuery" was missing or empty.' });
         const key = `${type}::${b.name}`;
         if (this.objects[key]) return this.send(res, 400, { error: `${key} already exists` });
-        const nid = newId();
+        const nid = newId(key.split('::')[0]);
         const obj = { ...b, id: nid };
         if (lc) {
           const prof = Object.values(this.objects).find((o) => o.self!.type === 'IDENTITY_PROFILE' && o.self!.id === lc[1]);
@@ -710,7 +714,7 @@ export class FakeTenant {
           this.ext.ruleDrafts.set(this.objects[key]?.self?.id ?? String(it.self!.id), { status: 'PENDING_APPROVAL', body: it.object });
           continue;
         }
-        const keep = this.objects[key]?.self?.id ?? newId();
+        const keep = this.objects[key]?.self?.id ?? newId(key.split('::')[0]);
         const copy = structuredClone(it);
         copy.self!.id = keep;
         if (copy.object) copy.object.id = keep;
@@ -790,7 +794,7 @@ export class FakeTenant {
       if (!draft) return this.send(res, 404, {});
       for (const it of this.uploads[draft.sourceBackupId].objects as SpItem[]) {
         const key = `${it.self!.type}::${it.self!.name}`;
-        const keep = this.objects[key]?.self?.id ?? newId();
+        const keep = this.objects[key]?.self?.id ?? newId(key.split('::')[0]);
         const copy = structuredClone(it);
         copy.self!.id = keep;
         if (copy.object) copy.object.id = keep;

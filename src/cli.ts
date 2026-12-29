@@ -91,7 +91,7 @@ Operations:
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
 Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
 
-const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
+const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'replace-own', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { _: [] };
@@ -421,7 +421,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-          exception: str(a, 'exception'), valuesInFiles: !!originOf(bundle), policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
+          exception: str(a, 'exception'), replaceOwn: !!a['replace-own'], otherTenants: [String(process.env.ISC_SRC_TENANT ?? '')].filter(Boolean), valuesInFiles: !!originOf(bundle), policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
         }, policy);
         log(readText(`${run.dir}/plan.md`));
         const problems = checkPlan(policy, p);

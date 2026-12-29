@@ -450,7 +450,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** Plans the same objects again under the same ticket, without leaving this page. */
-  async planAgainNow(owners: OwnerChoice[] = [], rememberOwners = false, onlyKeys?: string[], leftForLater?: { key: string; why: string }[], exception?: string): Promise<void> {
+  async planAgainNow(owners: OwnerChoice[] = [], rememberOwners = false, onlyKeys?: string[], leftForLater?: { key: string; why: string }[], exception?: string, replaceOwn?: boolean): Promise<void> {
     const d = this.data();
     if (!d) return;
     const kept = this.ownerFeature() ? (d.plan.ownerChoices ?? []).filter((c) => !owners.some((n) => n.from === c.from)) : [];
@@ -466,6 +466,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         stage: d.plan.stage, replace: this.id, deletes,
         ...(kept.length || owners.length ? { owners: [...kept, ...owners], rememberOwners, rememberFor: owners.map((x) => x.from) } : {}),
         ...(leftForLater ? { leftForLater } : {}), ...(exception ? { exception } : {}),
+        ...(replaceOwn ?? d.plan.replaceOwn ? { replaceOwn: true } : {}),
       });
       const done = await this.api.waitForJob(job.id, (j) => this.jobStep.set(j.step));
       if (done.status === 'failed') { this.actionError.set(done.error || 'Planning failed.'); return; }

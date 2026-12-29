@@ -57,6 +57,19 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Several people, one object.** A plan says when it would take back what a colleague deployed, with the deployment, the person and the
   fields, for example when a branch lacks their change. A rollback from a pipeline or the command line now stops, as in the app,
   when somebody changed one of its objects since.
+- **More that a deployment needs is checked.** A transform that reads from a source the target doesn't have is refused, also inside a
+  source's create policy or an identity profile. A rule a transform runs is told when the target doesn't show it, and so is a new
+  source that can create accounts and has no create policy.
+- **Production keeps its own addresses and accounts.** When a source, workflow, trigger or service desk integration is in the target
+  already and the sandbox has another address, user name or host there, the target's own stays, and the plan lists both. Until now
+  the sandbox's was planned over it, as any other change. An author can ask for the sandbox's instead; the plan is then high risk
+  and names each one. A value per tenant still comes first, and files in Git are deployed as written, with a caution.
+- **Rules in a source's connection are checked.** A connector rule named there (buildMapRule, or the before and after rule of a web
+  service operation) has to be in the target or in the same deployment. Until now a missing one was noticed only by the aggregation.
+- **Names have to match.** An object that names another with different capitals or spaces is refused, with the right spelling. A new
+  object whose name differs only that way from one in the target is told, as it would stand beside it.
+- **What is left of the sandbox is found.** The plan names every object that still has the address of the sandbox tenant in it, in a
+  transform, a rule or a form as well, and a rule with a password in its code.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test
   tenant, red for production. Deployments shows what waits, what is deploying, the deployment path and what needs
   attention. A deployment shows where it stands (Plan, Approve, Deploy, Verify, Close) and has its plan, its changes, the

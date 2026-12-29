@@ -350,8 +350,10 @@ export function differsByTenant(leaf: string, value: unknown): boolean {
   return ENDS.has(words[words.length - 1]) || ENDS.has(words.slice(-2).join(' ')) || ENDS.has(words.join(''));
 }
 
-const PARTS: Record<string, string[]> = { SOURCE: ['connectorAttributes'], WORKFLOW: ['definition'], SERVICE_DESK_INTEGRATION: ['attributes'], TRIGGER_SUBSCRIPTION: ['httpConfig', 'eventBridgeConfig'] };
-const RUN_STATE = /^(resMappingObj|since|status|healthy|lastAggregation|slpt|spConnector|cloud|connectorFileUpload|.*DeltaToken|deltaAggregation|encrypted|connector_files|supportEmail|issueTrackerUrl|helpUrl|docUrl|templateApplication)/;
+/** Where the fields that differ between tenants stand, by type. */
+export const LIKELY_PARTS: Record<string, string[]> = { SOURCE: ['connectorAttributes'], WORKFLOW: ['definition'], SERVICE_DESK_INTEGRATION: ['attributes'], TRIGGER_SUBSCRIPTION: ['httpConfig', 'eventBridgeConfig'] };
+const PARTS = LIKELY_PARTS;
+export const RUN_STATE = /^(resMappingObj|since|status|healthy|lastAggregation|slpt|spConnector|cloud|connectorFileUpload|.*DeltaToken|deltaAggregation|encrypted|connector_files|supportEmail|issueTrackerUrl|helpUrl|docUrl|templateApplication)/;
 
 /** The fields of an object that usually differ between tenants, with what they hold. */
 export function likelyFields(it: SpItem): { path: Path; value: string }[] {
@@ -416,9 +418,12 @@ export function findRows(sandbox: SpItem[], stages: { name: string; items: SpIte
 /** The variable the app looks for by itself for a secret in one tenant. */
 export const automaticName = (key: string, field: string, tenant: string): string => secretVarName(key.split('::').slice(1).join('::'), field.replace(/^\$\./, ''), tenant);
 
+/** The fields of an object that have a value given for this tenant. */
+export const givenPaths = (key: string, values: TenantValue[], tenants: string[]): Set<string> =>
+  new Set(values.filter((v) => inTable(v) && v.types[0].toLowerCase() === key.toLowerCase() && valueFor(v, tenants) !== undefined).map((v) => v.path));
+
 /** Likely fields of an object that nobody gave a value for in this tenant. The sandbox's own value, given on purpose, counts as one. */
 export function withoutValue(it: SpItem, values: TenantValue[], tenants: string[], replaced: Set<string>): { path: Path; value: string }[] {
-  const key = keyOf(it).toLowerCase();
-  const given = new Set(values.filter((v) => inTable(v) && v.types[0].toLowerCase() === key && valueFor(v, tenants) !== undefined).map((v) => v.path));
+  const given = givenPaths(keyOf(it), values, tenants);
   return likelyFields(it).filter((f) => !replaced.has(pathText(f.path)) && !given.has(fieldPath(f.path)));
 }

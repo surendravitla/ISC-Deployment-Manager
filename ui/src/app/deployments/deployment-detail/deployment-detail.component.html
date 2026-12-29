@@ -317,6 +317,12 @@
                   <div class="actions"><button class="btn" type="button" [disabled]="running() || working() || exceptionReason().trim().length < 5" (click)="planAgainNow([], false, undefined, undefined, exceptionReason().trim())">Plan again with an exception</button></div>
                 </div></li>
               }
+              @if (canReplan() && !d.deploy && !d.plan.git && (d.plan.keptOwn || d.plan.replaceOwn)) {
+                <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
+                  @if (d.plan.replaceOwn) { <strong>The sandbox's addresses and accounts replace the ones {{ d.target }} has.</strong> Keep {{ d.target }}'s own instead: }
+                  @else { <strong>{{ d.target }} keeps its own addresses and accounts</strong> where the sandbox has others (below). Only if they are really meant to change: }
+                  <button class="linklike" type="button" [disabled]="running() || working()" (click)="planAgainNow([], false, undefined, undefined, undefined, !d.plan.replaceOwn)">{{ d.plan.replaceOwn ? 'Plan again and keep them' : 'Plan again with the sandbox\'s' }}</button></div></li>
+              }
               @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div>{{ w | plain }}</div></li> }
               @for (w of warningList.shown(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w | plain }}</div></li> }
                 @if (warningList.pages() > 1) { <li class="pages"><app-pager [list]="warningList" label="warnings" /></li> }

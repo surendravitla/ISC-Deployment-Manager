@@ -320,6 +320,11 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       attachments: att.filter((a) => a.source === name), uploadedBefore: uploadedFiles(i.dataDir, i.target.tenantName, name),
     });
     if (featureOn(x, 'source_route')) useFeature('source_route', sp.key);
+    // The create policy (Create Profile) says what a new account is made of. Without it SailPoint makes accounts from its own defaults.
+    const policies = (it.object as any)?.provisioningPolicies ?? [], can = (it.object as any)?.features ?? [];
+    if (!targetFull && Array.isArray(can) && can.includes('PROVISIONING') && !(Array.isArray(policies) && policies.some((y: any) => String(y?.usageType).toUpperCase() === 'CREATE'))) {
+      cautions.push({ id: `no-create-policy:${sp.key}`, key: sp.key, text: `${sp.key} is new, can create accounts and comes without a create policy (Create Profile in SailPoint). SailPoint then uses its own defaults for new accounts. ${originOf(i.bundle) ? 'If the source has one elsewhere, export it again with its policy' : 'The sandbox has none either. Add one there if accounts need values of your own'}.` });
+    }
     cov.sources.push(sp);
     cov.routes[sp.key] = viaHub ? 'object' : sp.route;
     blockers.push(...sp.problems);

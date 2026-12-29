@@ -39,7 +39,7 @@ const plan = async (ticket: string, keys: string[], more: object = {}) => {
   return job.deploymentId;
 };
 
-const FORM = '1a2b3c4d5e6f40008000000000000001';
+const FORM = '1a2b3c4d-5e6f-4000-8000-000000000001';
 const GROUP = '1a2b3c4d-5e6f-4000-8000-000000000002';
 
 beforeEach(async () => {

@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-224 cases. On a real tenant: 179 yes, 8 planned only, 26 not yet, 11 not needed there. A note says when only part of a case was tried.
+236 cases. On a real tenant: 179 yes, 8 planned only, 38 not yet, 11 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -335,3 +335,25 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 222 | The second plans from an older copy, without the first one's change | The plan says whose change it would take back, and which fields | developers | Not yet |
 | 223 | The first is rolled back after the second was deployed: in the app, from a pipeline | Stopped, with what would be undone; goes ahead when that is asked for | developers, app | Not yet |
 | 224 | Windows edition, first start: alone, or a team in one shared folder | Two questions, no file to edit; the second person only signs in | server | Not yet |
+
+## What an object needs
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 225 | An object needs a transform, rule, source, access profile, owner, form, cluster, connector file or approver that is neither in the target nor in the plan | Blocked, with the name and where it is used | needs, analysis | Not yet |
+| 226 | The same, with what it needs in the same plan, in any order of files | Not blocked; deployed in the right order, verified, rolled back | needs | Not yet |
+| 227 | A create policy uses a transform that uses another transform, or that reads the same source | As 226 | needs | Not yet |
+| 228 | A new source that can create accounts and has no create policy | Told, not blocked | needs | Not yet |
+| 229 | A name written with other capitals or spaces than in the target | Blocked, with the right spelling | needs | Not yet |
+| 230 | A new object whose name differs from one in the target by capitals or spaces only | Told: it would be created beside it | needs | Not yet |
+| 231 | A rule named in the connection of a source, or in a web service operation, is missing | Blocked | needs | Not yet |
+
+## Values of the sandbox in production
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 232 | A source or workflow in both tenants, with another address or user in each | The target keeps its own; the plan lists both | ownvalues | Not yet |
+| 233 | The author asks for the sandbox's address or user | High risk; each value is named | ownvalues | Not yet |
+| 234 | The sandbox tenant's address inside a transform, rule, form or workflow | Told, object by object | ownvalues | Not yet |
+| 235 | A password typed into the code of a rule | Told; the password itself is not shown | ownvalues | Not yet |
+| 236 | A new source with an address and user of the sandbox | Told; can be given as values per tenant | values | Not yet |

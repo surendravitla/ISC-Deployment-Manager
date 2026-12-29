@@ -43,6 +43,7 @@ import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { sameTenant, tenantWord } from './tenantname';
+import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
@@ -1255,7 +1256,9 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     // As a plan would write it: this tenant's own values and a free priority are no differences.
     const st0 = stages(o)[0];
     const own = git ? sandbox : applyTenantValues(substitute(sandbox, policy.environments?.[st0.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? []).bundle, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [st0.name, dst.tenantName]).bundle;
-    const mine = freePriorities(owners.length ? applyOwners(own, owners).bundle : own, target, dst.tenantName).bundle;
+    const chosen = owners.length ? applyOwners(own, owners).bundle : own;
+    const kept = git ? chosen : ownValues(chosen, target, { keep: true, values: featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], tenants: [st0.name, dst.tenantName], applied: [] }).bundle;
+    const mine = freePriorities(kept, target, dst.tenantName).bundle;
     const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
     const many = new Map<string, number>();
     for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
@@ -1322,6 +1325,8 @@ export interface NewDeployment {
   replaceSecrets?: boolean;
   /** Go without values or passwords the stage asks for, and why. Needs one more approver. */
   exception?: string;
+  /** The sandbox's addresses and accounts in place of the target's own. */
+  replaceOwn?: boolean;
 }
 
 export interface LeftForLater {
@@ -1577,7 +1582,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
       startedAt, includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
@@ -2827,6 +2832,12 @@ export async function changePlatform(o: EngineOptions, viewer: Viewer | null,
 }
 
 // -------------------------------------------------------------------- attachments, deploy inputs
+
+/** The other tenants the app is connected to: their addresses don't belong in what goes to this one. */
+function tenantsKnown(o: EngineOptions, target: string): string[] {
+  const all = ['ISC_SRC', ...stages(o).map((s) => s.target_prefix)].map((p) => String(process.env[`${p}_TENANT`] ?? '').trim());
+  return [...new Set(all.filter((t) => t && !sameTenant(t, target)))];
+}
 
 function cleanAttachments(v: unknown): Attachment[] {
   if (!Array.isArray(v)) return [];

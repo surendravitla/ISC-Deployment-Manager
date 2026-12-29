@@ -273,7 +273,16 @@ export interface Ref {
   type: string;
   name?: string;
   id?: string;
+  /** Named inside a transform, by name only: a source it reads from, or a rule it runs. */
+  inTransform?: boolean;
+  /** A setting that looks like the name of a rule, but isn't one of those known to be. */
+  perhaps?: boolean;
 }
+
+/** Settings of a connection that hold the name of a connector rule: buildMapRule, jdbcProvisionRule, the before and after rule of an operation. */
+const RULE_SETTING = /rule$/i;
+const KNOWN_RULE_SETTING = /(?:map|maps|provision|create|modify|delete|enable|disable|unlock|before|after|operation|iteration|iterate|object|customi[sz]ation|response|aggregation)rule$/i;
+const ruleName = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= 128 && !/[\r\n{};]/.test(v) && !/^(?:true|false|yes|no|none|null|\d+)$/i.test(v.trim());
 
 const BACK_REFS = new Set(['self', 'usedBy', 'usedByList']);
 
@@ -303,12 +312,17 @@ export function collectRefs(key: string, node: any, path: string, out: Ref[]): v
   // Transforms used by name: {"type": "reference", "attributes": {"id": "<transform name>"}}
   if (t === 'reference' && typeof node.attributes?.id === 'string') {
     out.push({ from: key, path, type: 'TRANSFORM', name: node.attributes.id });
+  } else if (t === 'accountAttribute' && typeof node.attributes?.sourceName === 'string' && node.attributes.sourceName) {
+    out.push({ from: key, path, type: 'SOURCE', name: node.attributes.sourceName, inTransform: true });
+  } else if (t === 'rule' && typeof node.attributes?.name === 'string' && node.attributes.name) {
+    out.push({ from: key, path, type: 'RULE', name: node.attributes.name, inTransform: true });
   } else if (path && t && t === t.toUpperCase() && (EXPORT_REF_TYPES[t] || LIVE_REF_TYPES.has(t)) && (node.id || node.name)) {
     out.push({ from: key, path, type: t, name: node.name ? String(node.name) : undefined, id: node.id ? String(node.id) : undefined });
   }
   for (const [k, v] of Object.entries(node)) {
     // "self" is the object itself; "usedBy" lists the objects that use this one (back-references, not needs).
     if (BACK_REFS.has(k)) continue;
+    if (key.startsWith('SOURCE::') && path.startsWith('connectorAttributes') && RULE_SETTING.test(k) && ruleName(v)) out.push({ from: key, path: `${path}.${k}`, type: 'RULE', name: v, ...(KNOWN_RULE_SETTING.test(k) ? {} : { perhaps: true }) });
     collectRefs(key, v, path ? `${path}.${k}` : k, out);
   }
 }
@@ -325,6 +339,22 @@ export function usedInTarget(target: ExportDoc, type: string, name: string): boo
   return cache.has(`${type}::${name}`);
 }
 const usedCache = new WeakMap<ExportDoc, Set<string>>();
+
+/** The same name but for capitals and spaces: nearly always meant to be the same thing. */
+export const loosely = (s: string): string => s.normalize('NFKC').replace(/\s+/g, ' ').replace(/::\s/g, '::').trim().toLowerCase();
+export const differs = (a: string, b: string): string => (a.toLowerCase() === b.toLowerCase() ? 'the capitals differ' : a.replace(/\s/g, '') === b.replace(/\s/g, '') ? 'the spaces differ' : 'capitals or spaces differ');
+
+/** Objects a deployment would create although the target has nearly the same name: one more beside it is hardly ever meant. */
+export function nearlyThere(adds: string[], target: ExportDoc): { id: string; key: string; text: string }[] {
+  const there = new Map(target.objects.map((x) => [loosely(keyOf(x)), keyOf(x)]));
+  return adds.flatMap((key) => {
+    const other = key.startsWith('DELETE::') ? undefined : there.get(loosely(key));
+    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is created as a new object, but the target has "${nameOf(other)}" already: ${differs(nameOf(key), nameOf(other))}. Objects that use the one there go on using that one. If they are meant to be the same, give both the same name and plan again.` }] : [];
+  });
+}
+
+/** Where in the object it is named, when that is not the object itself. */
+const at = (r: Ref): string => (r.path ? ` (${r.path})` : '');
 
 async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscClient, findings: Finding[]) {
   const touched = new Set([...inp.adds, ...Object.keys(inp.modifies)]);
@@ -356,14 +386,33 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
     }
     if (EXPORT_REF_TYPES[r.type]) {
       const ok = EXPORT_REF_TYPES[r.type].some((t) => bundleKeys.has(`${t}::${r.name}`) || targetKeys.has(`${t}::${r.name}`));
+      const spelled = ok ? undefined : [...targetKeys, ...bundleKeys].find((k) => EXPORT_REF_TYPES[r.type].some((t) => loosely(k) === loosely(`${t}::${r.name}`)));
+      if (spelled) {
+        stats.missing++;
+        findings.push({ level: 'blocker', key: r.from, message: `Names ${r.type} "${r.name}"${at(r)}, but it is called "${nameOf(spelled)}" ${targetKeys.has(spelled) ? 'in production' : 'in this deployment'}: ${differs(r.name, nameOf(spelled))}, and SailPoint may not find it. Write the name the same way in both and plan again.` });
+        continue;
+      }
+      if (!ok && r.inTransform && r.type === 'RULE') {
+        // SailPoint's own rule for generated values is in every tenant and in no export.
+        if (r.name !== 'Cloud Services Deployment Utility') findings.push({ level: 'high', key: r.from, message: `Runs the rule "${r.name}"${at(r)}, which isn't in the export of production. SailPoint leaves some rules out of exports, so check in SailPoint that it is there: without it the value stays empty.` });
+        continue;
+      }
+      if (!ok && r.inTransform && usedInTarget(inp.target, r.type, r.name)) {
+        findings.push({ level: 'high', key: r.from, message: `Reads from source "${r.name}"${at(r)}, which production doesn't have. Something there already refers to it as well. Its value stays empty until the source is there.` });
+        continue;
+      }
       if (!ok && usedInTarget(inp.target, r.type, r.name)) {
         // SailPoint leaves some rules out of exports. Objects already in the target use this one, so it is there.
         findings.push({ level: 'info', key: r.from, message: `${r.type} "${r.name}" isn't in either tenant's export, but objects already in the target use it, so it exists there (SailPoint leaves some rules out of exports).` });
         continue;
       }
+      if (!ok && r.perhaps) {
+        findings.push({ level: 'high', key: r.from, message: `"${r.name}"${at(r)} looks like the name of a rule, and production has none called that. If it is one, add it to the deployment.` });
+        continue;
+      }
       if (!ok) {
         stats.missing++;
-        findings.push({ level: 'blocker', key: r.from, message: `Needs ${r.type} "${r.name}" (${r.path}), which is neither in production nor in this deployment. Add it to the deployment or create it first.` });
+        findings.push({ level: 'blocker', key: r.from, message: `Needs ${r.type} "${r.name}"${at(r)}, which is neither in production nor in this deployment. Add it to the deployment or create it first.` });
       }
       continue;
     }
@@ -373,7 +422,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       if (n === undefined) { s.skipped.push(`identity "${r.name}"`); continue; }
       if (n === 0) {
         stats.missing++;
-        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}" (${r.path}), who doesn't exist in production. ${/^(.*\.)?owner$/i.test(r.path) ? 'Change the owner' : 'Take the person off the object'} or create the identity first.` });
+        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}"${at(r)}, who doesn't exist in production. ${/^(.*\.)?owner$/i.test(r.path) ? 'Change the owner' : 'Take the person off the object'} or create the identity first.` });
       }
     } else if (r.type === 'ENTITLEMENT') {
       const n = ents.get(r.name.toLowerCase());
@@ -383,14 +432,14 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
         stats.missing++;
         findings.push({ level: 'blocker', key: r.from, message: newSources.has(String(owner))
           ? `Needs entitlement "${r.name}" from source "${owner}", which this deployment creates. Entitlements only exist after the source's first aggregation: deploy the source first, aggregate, then deploy this.`
-          : `Needs entitlement "${r.name}" (${r.path}), which doesn't exist in production. Aggregate its source first.` });
+          : `Needs entitlement "${r.name}"${at(r)}, which doesn't exist in production. Aggregate its source first.` });
       } else if (owner && !newSources.has(String(owner))) {
         // The object's own source says which one is meant. Only what is left unclear there is worth a look.
         const per = s.onSource.get(r.name.toLowerCase());
         const mine = per ? per.get(String(owner).toLowerCase()) ?? 0 : s.left() >= 1 ? await s.count(`name.exact:${q(r.name)} AND source.name.exact:${q(String(owner))}`, 'entitlements') : 1;
         if (mine === 0) {
           stats.missing++;
-          findings.push({ level: 'blocker', key: r.from, message: `Needs entitlement "${r.name}" (${r.path}), which source "${owner}" in production doesn't have. Other sources have one of this name. Aggregate the source first, or correct the entitlement.` });
+          findings.push({ level: 'blocker', key: r.from, message: `Needs entitlement "${r.name}"${at(r)}, which source "${owner}" in production doesn't have. Other sources have one of this name. Aggregate the source first, or correct the entitlement.` });
         } else if (mine > 1) {
           stats.ambiguous++;
           findings.push({ level: 'high', key: r.from, message: `Source "${owner}" in production has ${mine} entitlements named "${r.name}", so the name doesn't say which one is meant. Check after the deployment that this object has the right one.` });

@@ -185,6 +185,9 @@ export interface Plan {
   blockers?: string[];
   /** Approvers acknowledge these by approving. */
   cautions?: { id: string; key: string; text: string; keys?: string[] }[];
+  /** Addresses and accounts the target keeps although the sandbox has others; replaceOwn: the author asked for the sandbox's. */
+  keptOwn?: number;
+  replaceOwn?: boolean;
   /** Whether the sign-ins could see all of each tenant. */
   visibility?: VisibilityCheck[];
   analysis?: Analysis;
