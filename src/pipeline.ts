@@ -1,18 +1,22 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
+import { requestBackup } from './confighub';
+import { SmokeResult, runSmoke } from './smoke';
+import { peopleWhoLeft } from './roles';
+import { ConnectorMove, useVersion } from './connectors';
 import { sameTenant } from './tenantname';
 import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
 import { Change, compare, compareForDeploy } from './drift';
-import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, nearlyThere, pickTestIdentities } from './analysis';
+import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
-import { Impact, preview } from './impact';
+import { Impact, movedPeople, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
-import { DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
+import { notThereYet, DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -45,6 +49,9 @@ export interface FieldChange {
   target: unknown;
   bundle: unknown;
 }
+
+/** follow: on or off as they are where they come from. off: all of them off, to be switched on later. */
+export type WorkflowState = 'follow' | 'off';
 
 export interface Plan {
   runId: string;
@@ -121,6 +128,8 @@ export interface Plan {
   git?: GitOrigin;
   /** The author asked to replace secrets the target already has. */
   replaceSecrets?: boolean;
+  /** What the author asked for about workflows being on or off; without it those in the target keep their own state. */
+  workflowState?: WorkflowState;
 }
 
 export function bundleWarnings(bundle: ExportDoc): string[] {
@@ -143,6 +152,8 @@ export function bundleWarnings(bundle: ExportDoc): string[] {
 }
 
 export interface PlanOptions {
+  /** Objects that were in the Git folder at the last deployment from it and are not any more. */
+  removedFromGit?: { commit: string; keys: string[] };
   ticket: string;
   author: string;
   title?: string;
@@ -421,6 +432,41 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so they aren't copied: add them in ${target.tenantName} after the deploy.` });
   }
 
+  // Whether a workflow is on is decided in the tenant it runs in: someone may have switched it off there for a reason, or it is
+  // off in the sandbox only for a test. It is changed when the author asks for it, and said each time.
+  const workflowState = (sourceBundle as { workflowState?: WorkflowState }).workflowState;
+  const stateKept: { key: string; on: boolean }[] = [];
+  if (workflowState === 'off') {
+    bundle.objects = bundle.objects.map((it) => (it.self?.type === 'WORKFLOW' && it.object?.enabled ? { ...it, object: { ...it.object, enabled: false } } : it));
+    const n = bundle.objects.filter((it) => it.self?.type === 'WORKFLOW').length;
+    if (n) pc.cautions.push({ id: 'workflow-state:none', key: '', text: `${n === 1 ? 'The workflow is' : `All ${n} workflows are`} left switched off in ${target.tenantName} after the deploy, as asked. Switch ${n === 1 ? 'it' : 'them'} on in SailPoint, or plan again with "On or off as here".` });
+  }
+  if (!workflowState) {
+    const there = new Map(targetExport.objects.filter((o) => o.self?.type === 'WORKFLOW').map((o) => [keyOf(o), !!o.object?.enabled]));
+    bundle.objects = bundle.objects.map((it) => {
+      const on = it.self?.type === 'WORKFLOW' ? there.get(keyOf(it)) : undefined;
+      if (on === undefined || on === !!it.object?.enabled) return it;
+      stateKept.push({ key: keyOf(it), on });
+      return { ...it, object: { ...it.object, enabled: on } };
+    });
+    for (const on of [true, false]) {
+      const them = stateKept.filter((x) => x.on === on).map((x) => x.key);
+      if (them.length) pc.cautions.push({ id: `workflow-state:${on ? 'on' : 'off'}`, key: them.length === 1 ? them[0] : '', text: `${them.slice(0, 10).join(', ')}${them.length > 10 ? ` and ${them.length - 10} more` : ''} ${them.length === 1 ? 'is' : 'are'} switched ${on ? 'on' : 'off'} in ${target.tenantName} and ${on ? 'off' : 'on'} where ${them.length === 1 ? 'it comes' : 'they come'} from. ${them.length === 1 ? 'It stays' : 'They stay'} ${on ? 'on' : 'off'}. To switch ${them.length === 1 ? 'it' : 'them'} ${on ? 'off' : 'on'} as well, plan again with "On or off as here".` });
+    }
+  }
+  // What is approved is what is written: the changed copy is the one that is kept.
+  if (workflowState === 'off' || stateKept.length) run.save('bundle.json', bundle);
+  if (o.removedFromGit?.keys.length) {
+    const goes = new Set(bundle.objects.filter((x) => x.self?.type === 'DELETE').map((x) => String(x.self?.name))), there = new Set(targetExport.objects.map(keyOf));
+    const left = o.removedFromGit.keys.filter((k) => there.has(k));
+    if (left.length) {
+      // Kept with the plan, so that they are said again next time, until they are gone.
+      run.save('git-removed.json', left);
+      const open = left.filter((k) => !goes.has(k));
+      if (open.length) pc.cautions.push({ id: 'removed-from-git', key: '', text: `${open.length === 1 ? 'An object is' : `${open.length.toLocaleString('en-US')} objects are`} no longer in Git and still in ${target.tenantName}: ${open.slice(0, 10).join(', ')}${open.length > 10 ? ` and ${open.length - 10} more` : ''}. Nothing is deleted by itself. To delete ${open.length === 1 ? 'it' : 'them'}, choose ${open.length === 1 ? 'it' : 'them'} on New deployment under "Only in ${target.tenantName}". That is a planned delete, which somebody has to approve.` });
+    }
+  }
+  pc.cautions.push(...notThereYet(bundle, targetExport, target.tenantName));
   // A service desk integration names its sources by id inside its settings: compared with the target's ids.
   const targetSourceIds = idByName(targetExport, 'SOURCE');
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
@@ -453,8 +499,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (canaryIds.length) say(`Reading ${canaryIds.length} test identities`);
   const canaries: Snapshot = canaryIds.length ? await snapshotIdentities(target, canaryIds) : {};
   run.save('canaries-before.json', canaries);
-  const impact = Object.keys(canaries).length
-    ? await preview(target, bundle, targetExport, touched, canaries)
+  const impact = Object.keys(canaries).length || (checks.access_impact && o.analyze !== false)
+    ? await preview(target, bundle, targetExport, touched, canaries, checks.access_impact, say)
     : { profiles: {}, expected: {} };
   const scope = checks.source_checks;
   const deep = checks.source_check_depth === 'deep';
@@ -535,9 +581,20 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
     bundle: { ...bundle, objects: asWritten(bundle.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run)) }, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
     secretsPassedOn: [...new Set((cv?.coverage.secrets ?? []).map((x) => x.key))].filter((k) => cv!.coverage.secrets.every((x) => x.key !== k || x.state !== 'enter')),
-    matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles),
+    matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles).filter((k) => impact.profiles[k].canariesInProfile || impact.profiles[k].sample?.looked),
     options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 60 },
   });
+  for (const [profile, x] of Object.entries(impact.profiles)) {
+    const s = x.sample, moved = movedPeople(s), n = (v: number): string => v.toLocaleString('en-US');
+    if (!s?.looked) continue;
+    if (moved) (analysis.stateMoves ??= []).push({ profile, people: moved });
+    const all = s.people <= s.looked;
+    if (s.stateChanges) {
+      const moves = Object.entries(s.moves).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}: ${n(v)}`).join(', ');
+      const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} another lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random`}: ${moves}). What a state does to accounts and access then happens to them. SailPoint applies it when it next processes these people, which can be right after the deploy, and its API has no way to put that off.`;
+      analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
+    }
+  }
   for (const [id, acc] of Object.entries(analysis.expectedAccess)) impact.expected[id] = { ...(impact.expected[id] ?? {}), [ACCESS_KEY]: acc };
 
   let deprecations: DeprecationNotes | undefined;
@@ -587,7 +644,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))),
+    cautions: saidOnce([...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
       ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
       ...addressesInside(bundle.objects.filter((x) => touched.has(keyOf(x))), targetExport, target.tenantName, stage, toldPlaces), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),
@@ -604,7 +661,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
     ] : undefined,
-    coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(keepsOwn && mineThere.own.length ? { keptOwn: mineThere.own.length } : {}), ...(o.replaceOwn ? { replaceOwn: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
+    coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(workflowState ? { workflowState } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(keepsOwn && mineThere.own.length ? { keptOwn: mineThere.own.length } : {}), ...(o.replaceOwn ? { replaceOwn: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     tookSeconds: Math.max(1, Math.round((Date.now() - began) / 1000)),
   };
   run.save('plan.json', p);
@@ -710,8 +767,9 @@ export function planMarkdown(p: Plan): string {
   }
   const profiles = Object.entries(p.impact.profiles);
   if (profiles.length) {
-    L.push('## Identity impact (preview on test identities)', '');
+    L.push('## Identity impact', '');
     for (const [name, e] of profiles) {
+      if (e.sample?.looked) L.push(`**${name}** - ${e.sample.people} people, ${e.sample.looked} looked at: ${movedPeople(e.sample) ? `about ${movedPeople(e.sample)} get` : 'nobody gets'} another lifecycle state`);
       L.push(`**${name}** - ${Object.keys(e.identities).length} of ${e.canariesInProfile} test identities change`);
       for (const [id, info] of Object.entries(e.identities)) {
         L.push(`- ${info.name ?? id}: ${Object.entries(info.changes).map(([a, v]) => `${a}: ${show(v.from)} → ${show(v.to)}`).join('; ')}`);
@@ -998,7 +1056,19 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
   const say = progress ?? (() => undefined);
   const p = run.load<Plan>('plan.json');
   const bundle = run.load<ExportDoc>('bundle.json');
-  const problems = checkApply(policy, p, run.load<Approval[]>('approvals.json', []), actor, canonicalHash(bundle));
+  const given = run.load<Approval[]>('approvals.json', []);
+  const problems = checkApply(policy, p, given, actor, canonicalHash(bundle));
+  if (!problems.length && given.length) {
+    // An approval counts as long as the person does: whoever has left meanwhile is taken out, and what is left has to be enough.
+    const left = await peopleWhoLeft(target, given.filter((x) => x.decision === 'approve').map((x) => x.approver));
+    const without = left.length ? checkApply(policy, p, given.filter((x) => !left.includes(x.approver)), actor, canonicalHash(bundle)) : [];
+    if (without.length) {
+      // Kept in the record, and no longer counted, so that somebody else can approve.
+      run.save('approvals.json', given.map((x) => (left.includes(x.approver) && x.decision === 'approve' ? { ...x, lapsed: `The account of ${x.approver} is disabled in ${target.tenantName}.` } : x)));
+      for (const name of left) run.audit('approval-lapsed', actor, { approver: name });
+    }
+    if (without.length) problems.push(`The approval of ${left.join(', ')} no longer counts: ${left.length === 1 ? 'the account is' : 'their accounts are'} disabled in ${target.tenantName}. Somebody else has to approve.`, ...without);
+  }
   if (problems.length) {
     run.audit('apply-blocked', actor, { problems });
     throw new IscError(`Apply blocked by policy:\n  - ${problems.join('\n  - ')}`);
@@ -1011,6 +1081,14 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
   if (done?.deploy.status === 'COMPLETE' && !run.has('rollback.json')) {
     say('This deployment is in the tenant already: nothing is written again');
     return done;
+  }
+  if (policy.backup_before_deploy && !run.has('deploy-journal.json') && !run.has('hub-backup-before.json')) {
+    say(`Taking a Configuration Hub backup of ${target.tenantName} first`);
+    const name = `Before deployment ${p.ticket || run.id}`.slice(0, 120);
+    const b = await requestBackup(target, name, Number(process.env.ISCDM_BACKUP_BEFORE_WAIT_SECONDS ?? '900'));
+    run.audit('confighub-backup-before', actor, b);
+    if (b.status !== 'COMPLETE') throw new IscError(`Nothing was written: the Configuration Hub backup that has to come first ${b.status === 'FAILED' ? 'failed' : 'was not finished in time'}${b.message ? ` (${b.message})` : ''}. Press Deploy again, or switch "Back up to Configuration Hub before each deploy" off under Settings, Deploying.`);
+    run.save('hub-backup-before.json', b);
   }
   const running = await runningTasks(target);
   if (running.length) {
@@ -1767,6 +1845,8 @@ export interface VerifyResult {
   expectedChanges: Record<string, string[]>;
   unexpectedChanges: Record<string, string[]>;
   configCheck?: ConfigCheck;
+  /** The checks of Settings, "Your own checks after a deploy". */
+  ownChecks?: SmokeResult[];
   /** What the checks said to do on failure, and what was done. */
   onFailure?: Checks['on_verify_failure'];
   rollback?: RollbackRecord;
@@ -2070,11 +2150,12 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
     cfg.mismatched[c.key] = [...new Set([...(cfg.mismatched[c.key] ?? []), ...c.notCleared])];
   }
   const cfgOk = !cfg || (cfg.missing.length === 0 && !cfg.notDeleted?.length && Object.keys(cfg.mismatched).length === 0);
-  const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk;
+  const own = await runSmoke(target, policy.smoke_checks, String(p.stage ?? ''));
+  const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk && own.every((x) => x.ok);
   const out: VerifyResult = {
     at: now(), passed, sourcesAfter, newlyFailingSources: newlyFailing,
     ...(waitingForSecrets.length ? { waitingForSecrets } : {}),
-    expectedChanges: cls.expected, unexpectedChanges: cls.unexpected, configCheck: cfg,
+    expectedChanges: cls.expected, unexpectedChanges: cls.unexpected, configCheck: cfg, ...(own.length ? { ownChecks: own } : {}),
     onFailure: passed ? undefined : checks.on_verify_failure,
   };
   if (passed && checks.watch_after_hours > 0) {
@@ -2084,6 +2165,7 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
   run.save('verify.json', out);
   run.audit('verified', actor, {
     passed, unexpected: Object.keys(cls.unexpected).length, newlyFailing: newlyFailing.length,
+    ...(own.length ? { ownChecksFailed: own.filter((x) => !x.ok).map((x) => x.name) } : {}),
     configMismatched: cfg ? Object.keys(cfg.mismatched).length + cfg.missing.length : null, otherChanges: cfg?.otherChanges.length ?? null,
     watchDue: out.watch?.dueAt ?? null,
   });
@@ -2374,6 +2456,17 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
       connectorsLeft.push(key);
     }
   }
+  // A version uploaded to a connector that was there: the one before it is the one in use again.
+  const moves = run.load<ConnectorMove[]>('connectors-updated.json', []);
+  for (const m of moves.filter((x) => x.from && x.from !== x.to)) {
+    try {
+      o.say?.(`Making version ${m.from} of ${m.alias} the one in use again`);
+      await useVersion(target, m.id, m.alias, m.from!);
+      m.back = true;
+      run.audit('connector-version', actor, { connector: m.alias, version: m.from, before: m.to });
+    } catch { m.back = false; }
+  }
+  if (moves.length) run.save('connectors-updated.json', moves);
   const sentFiles = connectorFilesSent(run);
   const filesOff = o.deleteAdded ? await takeFilesOff(run, target, sentFiles.filter((f) => !f.replaced)) : { deleted: [], failed: [] };
   cleanup.deleted.push(...filesOff.deleted);
@@ -2542,7 +2635,8 @@ export function cannotPutBack(run: Run, p: Plan): { key: string; reason: string 
   }
   const made = new Set(run.load<{ alias: string }[]>('connectors-created.json', []).map((c) => c.alias));
   for (const key of did('CUSTOM_CONNECTOR')) {
-    if (!made.has(key.slice('CUSTOM_CONNECTOR::'.length))) out.push({ key, reason: 'This deployment uploaded a new version. SailPoint has no call to take a version back: upload the earlier one again.' });
+    const m = run.load<ConnectorMove[]>('connectors-updated.json', []).find((x) => `CUSTOM_CONNECTOR::${x.alias}` === key);
+    if (!made.has(key.slice('CUSTOM_CONNECTOR::'.length)) && !m?.back) out.push({ key, reason: `This deployment uploaded a new version, and the one before it could not be made the one in use again${m?.from ? ` (version ${m.from})` : ''}. Upload the earlier .zip again, or point the connector's tag "latest" to it.` });
   }
   return out;
 }

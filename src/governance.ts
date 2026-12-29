@@ -30,7 +30,7 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
     score += add;
     if (w >= 3) reasons.push(`${n} ${t.toLowerCase().replace(/_/g, ' ')} change${n === 1 ? '' : 's'}`);
   }
-  const people = (analysis?.access ?? []).reduce((sum, r) => sum + (r.gained ?? 0) + (r.lost ?? 0), 0);
+  const people = peopleAffected(analysis);
   if (people) {
     const add = Math.min(5, Math.ceil(people / 100));
     score += add;
@@ -59,6 +59,17 @@ export interface RequirementState extends ApprovalRequirement {
   met: boolean;
 }
 
+/**
+ * People whose access changes: those who gain or lose a role, those who hold something whose contents change, those in a lifecycle
+ * state that does something else from now on, and those who get another state. Somebody can be counted under several objects.
+ */
+export function peopleAffected(analysis: Analysis | undefined): number {
+  if (!analysis) return 0;
+  const access = (analysis.access ?? []).reduce((sum, r) => sum + (r.gained ?? 0) + (r.lost ?? 0) + (r.accessAdded.length || r.accessRemoved.length ? r.holders ?? 0 : 0), 0);
+  const states = (analysis.lifecycle ?? []).reduce((sum, r) => sum + (r.change === 'changed' && r.changes.length ? r.peopleInState ?? 0 : 0), 0);
+  return access + states + (analysis.stateMoves ?? []).reduce((sum, r) => sum + r.people, 0);
+}
+
 const LEVELS = { low: 0, medium: 1, high: 2 };
 
 function ruleApplies(rule: ApprovalRule, keys: string[], risk: Risk, analysis: Analysis | undefined, stage: string): boolean {
@@ -68,7 +79,7 @@ function ruleApplies(rule: ApprovalRule, keys: string[], risk: Risk, analysis: A
   if (w.types?.length) checks.push(keys.some((k) => w.types!.includes(k.split('::')[0])));
   if (w.risk_at_least) checks.push(LEVELS[risk.level] >= LEVELS[w.risk_at_least]);
   if (w.people_over !== undefined) {
-    const people = (analysis?.access ?? []).reduce((sum, r) => sum + (r.gained ?? 0) + (r.lost ?? 0), 0);
+    const people = peopleAffected(analysis);
     checks.push(people > w.people_over);
   }
   if (w.high_findings) checks.push((analysis?.findings ?? []).some((f) => f.level === 'high'));

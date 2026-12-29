@@ -523,6 +523,10 @@
       "/sources/v1/{id}/upload-connector-file",
       "/v3/sources/{id}/upload-connector-file"
     ],
+    "connector_list": [
+      "/connectors/v1",
+      "/v3/connectors"
+    ],
     "custom_connectors": [
       "/platform-connectors/v1",
       "/beta/platform-connectors"
@@ -530,6 +534,14 @@
     "custom_connector": [
       "/platform-connectors/v1/{id}",
       "/beta/platform-connectors/{id}"
+    ],
+    "custom_connector_tags": [
+      "/platform-connectors/v1/{id}/tags",
+      "/beta/platform-connectors/{id}/tags"
+    ],
+    "custom_connector_tag": [
+      "/platform-connectors/v1/{id}/tags/{tag}",
+      "/beta/platform-connectors/{id}/tags/{tag}"
     ],
     "custom_connector_version": [
       "/platform-connectors/v1/{id}/versions",
@@ -747,6 +759,12 @@
       "X-SailPoint-Experimental": "true"
     },
     "custom_connector_version": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "custom_connector_tags": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "custom_connector_tag": {
       "X-SailPoint-Experimental": "true"
     },
     "password_instructions": {

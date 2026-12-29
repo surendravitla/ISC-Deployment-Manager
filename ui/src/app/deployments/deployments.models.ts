@@ -88,6 +88,7 @@ export interface AttributeChange {
 
 export interface ProfileImpact {
   canariesInProfile: number;
+  sample?: { people: number; looked: number; stateChanges: number; moves: Record<string, number>; attributes: Record<string, number> };
   identities: Record<string, { name?: string; changes: Record<string, AttributeChange> }>;
   notPreviewable: string[];
 }
@@ -163,6 +164,7 @@ export interface Plan {
   /** The commit the objects came from, when not from the sandbox. */
   git?: GitOrigin;
   replaceSecrets?: boolean;
+  workflowState?: '' | 'follow' | 'off';
   valuesNeeded?: boolean;
   valuesException?: { reason: string; by: string };
   runId: string;
@@ -620,10 +622,11 @@ export interface ApprovalRule {
 export interface ChangeWindow { days?: number[]; start: string; end: string; time_zone?: string; stages?: string[]; }
 export interface FreezePeriod { from: string; to: string; time_zone?: string; reason?: string; stages?: string[]; }
 export interface Substitution { find: string; replace: string; mode?: 'exact' | 'contains'; types?: string[]; path?: string; }
+export interface SmokeCheck { name: string; kind: 'url' | 'search'; url?: string; status?: number; contains?: string; index?: string; query?: string; compare?: string; count?: number; stages?: string[] }
 export interface Settings {
   checks: Checks;
   locked_checks: (keyof Checks)[];
-  deploy: { deploy_via: 'auto' | 'spconfig' | 'confighub'; respect_confighub_approvals: boolean; backup_after_deploy: boolean; record_in_confighub: boolean; confighub_records_keep: number;
+  deploy: { deploy_via: 'auto' | 'spconfig' | 'confighub'; respect_confighub_approvals: boolean; backup_after_deploy: boolean; backup_before_deploy: boolean; record_in_confighub: boolean; confighub_records_keep: number;
     confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
     admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
@@ -632,12 +635,14 @@ export interface Settings {
   approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
+  smoke_checks: SmokeCheck[];
+  deploy_rights: { types: string[]; groups: string[]; users: string[] }[];
   environments: Record<string, { substitutions: Substitution[] }>;
-  evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string } };
+  evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string }; keep_copies_days?: number; keep_deployments_days?: number };
   drift: { every_hours: number; keep_days: number };
   digest: { at?: string; time_zone?: string; days?: number[]; send_when_empty?: boolean };
   notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean } };
-  ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[] };
+  ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[]; attach_evidence?: boolean; close_as?: string };
   stages: { name: string; target_prefix: string; requires_previous?: boolean }[];
   limits: { blocked_types: string[]; max_objects: number; max_searches_per_plan?: number; keep_earlier_plans?: number; rate_limits: RateLimits; resume_after_wait?: boolean; network: NetworkSettings };
   app_url: string;

@@ -17,6 +17,12 @@ const listening = new AsyncLocalStorage<(w: SlowDown) => void>();
 /** Runs a step; `told` hears about each wait of a second or more inside it. */
 export const hearingWaits = <T>(told: (w: SlowDown) => void, work: () => T): T => listening.run(told, work);
 
+const guards = new AsyncLocalStorage<() => void>();
+/** Runs a step whose writes, to a tenant and to the records, are only made while `mine` doesn't throw. */
+export const guarded = <T>(mine: () => void, work: () => T): T => guards.run(mine, work);
+/** Throws when another computer has taken over the running step. */
+export const stillMine = (): void => { guards.getStore()?.(); };
+
 export function noteWait(w: SlowDown): void {
   if (w.seconds >= 1) listening.getStore()?.(w);
 }

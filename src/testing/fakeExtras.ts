@@ -32,6 +32,8 @@ export interface FakeExtraState {
   machineClassification: Record<string, any>;
   uploads: Record<string, { fileName: string; bytes: number; at: string }[]>;
   connectorVersions: { connector: string; bytes: number; contentType: string }[];
+  /** What the tenant offers to make a source with. */
+  connectorList: { name: string; scriptName: string; type?: string; connectorMetadata?: object }[];
   connectors: { id: string; alias: string }[];
   /** The Content-Type of the request being answered. */
   lastContentType: string;
@@ -66,7 +68,7 @@ export interface FakeExtraState {
 
 export function newExtraState(): FakeExtraState {
   return {
-    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectors: [], lastContentType: '', enclave: new Map(),
+    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectorList: [], connectors: [], lastContentType: '', enclave: new Map(),
     testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), holdRules: false, ruleDrafts: new Map(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
     singletons: {
       'network-config': { range: [], geolocation: [], whitelisted: false },
@@ -249,6 +251,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     send(200, { id: mm[1] });
     return true;
   }
+  if (path === '/connectors/v1' && m === 'GET') { send(200, x.connectorList); return true; }
   // Custom SaaS connectors: listed, created by alias, deleted; a version goes to an existing connector (id or alias).
   if (path === '/platform-connectors/v1' && m === 'GET') { send(200, x.connectors); return true; }
   if (path === '/platform-connectors/v1' && m === 'POST') {
@@ -267,8 +270,20 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if (m === 'POST' && (mm = path.match(/^\/platform-connectors\/v1\/([^/]+)\/versions$/))) {
     const c = x.connectors.find((y) => y.id === mm![1] || y.alias === mm![1]);
     if (!c) { send(404, { error: 'connector not found' }); return true; }
+    if (raw.includes('no specification')) { send(400, { error: 'connector specification validation failed' }); return true; }
     x.connectorVersions.push({ connector: c.id, bytes: raw.length, contentType: x.lastContentType });
-    send(200, { version: x.connectorVersions.filter((v) => v.connector === c.id).length });
+    const version = x.connectorVersions.filter((v) => v.connector === c.id).length;
+    // The first version gets the tag "latest". Later ones don't move it.
+    (c as any).latest ??= version;
+    send(200, { connectorID: c.id, version });
+    return true;
+  }
+  if ((mm = path.match(/^\/platform-connectors\/v1\/([^/]+)\/tags(?:\/([^/]+))?$/))) {
+    const c: any = x.connectors.find((y) => y.id === mm![1]);
+    if (!c) { send(404, {}); return true; }
+    if (m === 'PUT') c.latest = Number(body()?.activeVersion);
+    const tag = { id: 't1', tagName: 'latest', activeVersion: c.latest };
+    send(200, mm[2] ? tag : c.latest ? [tag] : []);
     return true;
   }
 

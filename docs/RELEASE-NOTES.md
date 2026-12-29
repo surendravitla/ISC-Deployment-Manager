@@ -469,6 +469,38 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   name one source by two ids. That list, which is kept by the id, now gets the right one too; SailPoint refused it before.
 - **What happened names who got a message.** Under "Notified" stands each way it was sent, the addresses of an email, and the reason when
   one could not be sent. Before, a message that failed looked like one that arrived.
+- **A refused change names the field.** SailPoint often answers "its content is semantically invalid" and no more. The app then sends the
+  fields one at a time and says which one was refused and with which value. A rollback puts back the others.
+- **Fixed: an empty custom SaaS connector left behind.** SailPoint checks the .zip of a new connector only after the connector was made.
+  When it refuses the file, the empty connector is deleted again.
+- **Sources on SaaS connectors.** A custom SaaS connector has another id in every tenant. A source that uses one is now made with the
+  connector of that name in the target, never with the sandbox's id. The plan says when the target lacks the connector, or when SailPoint
+  lists it as not licensed there. SailPoint's own cloud cluster is no longer asked for as if it were a virtual appliance cluster.
+- **Versions of a custom SaaS connector.** After an upload the app makes sure that the new version is the one in use, which an upload alone
+  doesn't always do. A rollback makes the version before it the one in use again.
+- **Workflows stay on or off as they are in the target.** A deployment that changes a workflow no longer switches it on or off on the way.
+  The plan says where the tenants differ, and New deployment has the choice: stay as there, on or off as here, or leave all of them off.
+- **A team on laptops: clocks and sleep.** Whether a step was left behind is judged by the clock of the shared folder, never by that of
+  another laptop. A laptop that slept while another one took over writes nothing more, to the tenant or to the records.
+- **Data of a newer version is refused.** An older version doesn't start on data a newer one has written, and says where the copy from
+  before that update is. The first start of a newer version makes that copy.
+- **Two laptops, one shared folder.** After an update, update every computer that uses the folder. Version 1.1 doesn't know this check.
+- **Who a change affects.** The plan counts the people a changed role, access profile or identity profile touches, and shows for up to 40 people
+  chosen at random which values and lifecycle state would change.
+- **Approvals of somebody who has left.** Approvers are looked up again when the deploy starts. The approval of a person who is
+  no longer active doesn't count any more, and the deploy waits for another.
+- **Renamed objects.** A new object that looks like an existing one with another name, other capitals or other accents gets a caution, so a rename
+  doesn't end in two objects.
+- **Fields this version doesn't know** are passed on to SailPoint. The deployment says which of them SailPoint didn't take.
+- **Secrets in plain text.** A plan warns when a value in Git looks like a password, key or token that somebody typed instead of a placeholder.
+- **Removed from Git.** A plan from Git lists objects that were in the repository and no longer are. They stay in the tenant until somebody plans a delete.
+- **Your own checks after a deploy.** Settings has a list of web addresses and SailPoint searches with the result they should have. Each is tried three
+  times. When one fails, the deployment fails, and is rolled back if automatic rollback is on.
+- **Deploy rights by kind of object.** Settings can limit who may deploy which kinds of objects, for example roles for one group and sources for another.
+- **Tickets.** The evidence can be attached to the ServiceNow or Jira ticket, and the ticket closed, when a deployment has been verified.
+- **Backup before every deploy** and **how long to keep** copies and finished deployments are settings now. What a rollback needs is never deleted.
+- **A full disk is said as such,** and leaves no half-written file.
+- **Evidence from a laptop** says that its records are not tamper-proof, because whoever owns the computer can change files there.
 - **Values per tenant do more.** A value can stand inside longer text, be a number, true or false or a whole list, be meant
   for one object only, or replace whatever the sandbox has at a place. A workflow secret already entered in the target can
   be given as a value too. The Settings page shows an example of each.

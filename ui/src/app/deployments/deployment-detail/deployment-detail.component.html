@@ -262,6 +262,7 @@
                     @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> waited for an admin's approval in SailPoint when this was checked, and is live now.</div></li> }
                   }
                 } @else { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div><strong>Deployed objects: not checked.</strong> The full configuration check is off for this deployment.</div></li> }
+                @for (c of v.ownChecks ?? []; track c.name) { <li><span class="mark" [class.ok]="c.ok" [class.bad]="!c.ok"><app-icon [name]="c.ok ? 'check' : 'x'" [size]="14" /></span><div><strong>{{ c.name }}: {{ c.ok ? 'passed' : 'failed' }}.</strong> {{ c.detail }}</div></li> }
                 @if (!v.sourcesAfter?.length) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div><strong>Source connections: not checked.</strong> This deployment touches no source, or the check is off.</div></li> }
                 @else if (!v.newlyFailingSources.length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Source connections: passed.</strong> No source stopped working.</div></li> }
                 @else { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>Source connections: failed.</strong> {{ v.newlyFailingSources.length === 1 ? 'A source that is new or worked before' : v.newlyFailingSources.length + ' sources that are new or worked before' }} can't connect now.</div></li> }
@@ -604,9 +605,15 @@
           <section class="panel" aria-labelledby="impact">
             <div class="panel-head"><h2 id="impact">Who is affected</h2></div>
             @if (profiles().length === 0) {
-              <p class="panel-note">No identity profile changes in this deployment (or no test identities were chosen), so there are no attribute changes to preview.</p>
+              <p class="panel-note">No identity profile changes in this deployment, so there are no attribute changes to preview.</p>
             } @else {
-              <p class="panel-note">Previewed with the data of {{ d.target }} for {{ canariesChecked() }} test identities. <strong>{{ changedPeople() }} change.</strong></p>
+              @if (samples().length) {
+                <div class="scroll" tabindex="0" role="region" aria-label="People of the identity profiles">
+                  <table class="table w760"><thead><tr><th scope="col">Identity profile</th><th scope="col">People</th><th scope="col">Get another lifecycle state</th><th scope="col">Get other values</th></tr></thead>
+                    <tbody>@for (x of samples(); track x.profile) { <tr><th scope="row">{{ x.profile }}</th><td>{{ x.people | number }}<span class="sub">{{ x.looked < x.people ? (x.looked | number) + ' looked at, picked at random' : 'all looked at' }}</span></td><td>{{ x.moved }}@for (m of x.moves; track m) { <span class="sub">{{ m }}</span> }</td><td>{{ x.attributes || 'none' }}</td></tr> }</tbody></table>
+                </div>
+              }
+              @if (canariesChecked()) { <p class="panel-note">Previewed with the data of {{ d.target }} for {{ canariesChecked() }} test identities. <strong>{{ changedPeople() }} change.</strong></p> }
               @if (impact().length > 0) {
                 <div class="scroll" tabindex="0" role="region" aria-label="Attribute changes">
                   <table class="table w760"><thead><tr><th scope="col">Identity</th><th scope="col">Attribute</th><th scope="col">Now</th><th scope="col">After the deploy</th></tr></thead>

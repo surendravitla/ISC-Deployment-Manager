@@ -1,11 +1,12 @@
 /** Self-contained HTML change report for the change board and auditors. */
+import { movedPeople } from './impact';
 import { fieldList, rollbackLines, verifyFailure } from './words';
 import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
 import { Plan, rollbackOf, addedKeys, deletedKeys, VerifyResult, DeployRecord, WatchState } from './pipeline';
 import { EvidenceRecord } from './evidence';
-import { Approval } from './policy';
+import { recordNote, Approval } from './policy';
 import { requirementStates } from './governance';
 import { Run } from './run';
 
@@ -72,7 +73,7 @@ export function status(run: Run): [string, Tone] {
   if (decisions.has('approve')) {
     // One of two approvals is not approved yet: it still waits, and the next approver has to find it.
     const p = run.load<Plan | null>('plan.json', null);
-    const yes = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && (!p?.bundleHash || a.bundleHash === p.bundleHash));
+    const yes = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.lapsed && (!p?.bundleHash || a.bundleHash === p.bundleHash));
     const open = requirementStates(p?.approvalRequirements ?? [], new Set(yes.map((a) => a.approver.toLowerCase())), yes).some((x) => !x.met);
     if (!open) return ['Approved, not deployed', 'info'];
   }
@@ -88,6 +89,7 @@ export function render(run: Run): string {
     `<div class="meta">Run <code>${e(run.id)}</code>${p.stage && p.stage !== 'target' ? ` · stage <b>${e(p.stage)}</b>` : ''}${p.previousRun ? ` · continues <code>${e(p.previousRun)}</code>` : ''} · target <b>${e(p.target)}</b> · ticket <b>${e(p.ticket || '-')}</b> · author <b>${e(p.author)}</b> · bundle <code>${e(p.bundleHash.slice(0, 16))}</code></div>`,
     `<p><span class="pill ${tone}">${e(label)}</span></p>`,
     ...(p.risk ? [`<p>Risk <span class="pill ${p.risk.level === 'high' ? 'bad' : p.risk.level === 'medium' ? 'warn' : 'ok'}">${e(p.risk.level)}</span> score ${p.risk.score}${p.risk.reasons.length ? ` - ${e(p.risk.reasons.join('; '))}` : ''}</p>`] : []),
+    ...(recordNote() ? [`<p class="meta">${e(recordNote())}</p>`] : []),
     '<h2>Scope</h2>',
     `<p>${addedKeys(p).length} added · ${Object.keys(p.modifies).length} modified · ${deletedKeys(p).length ? `${deletedKeys(p).length} deleted · ` : ''}${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
   ];
@@ -140,9 +142,12 @@ export function render(run: Run): string {
   }
   o.push('<h2>Predicted identity impact</h2>');
   const profiles = Object.entries(p.impact.profiles);
-  if (!profiles.length) o.push('<p>No identity profiles change in this bundle (or no test identities were chosen).</p>');
+  if (!profiles.length) o.push('<p>No identity profile changes in this deployment.</p>');
   for (const [name, entry] of profiles) {
-    o.push(`<p><b>${e(name)}</b>: ${Object.keys(entry.identities).length} of ${entry.canariesInProfile} test identities change.</p><ul>`);
+    const s = entry.sample;
+    if (s?.looked) o.push(`<p><b>${e(name)}</b>: ${s.people} people, ${s.people <= s.looked ? 'all looked at' : `${s.looked} looked at, picked at random`}. Another lifecycle state: ${s.people <= s.looked ? '' : 'about '}${movedPeople(s)}${Object.keys(s.moves).length ? ` (${e(Object.entries(s.moves).map(([k, v]) => `${k}: ${v}`).join(', '))})` : ''}.</p>`);
+    if (entry.canariesInProfile || !s?.looked) o.push(`<p><b>${e(name)}</b>: ${Object.keys(entry.identities).length} of ${entry.canariesInProfile} test identities change.</p>`);
+    o.push('<ul>');
     for (const [id, info] of Object.entries(entry.identities)) {
       for (const [a, v] of Object.entries(info.changes)) o.push(`<li>${e(info.name ?? id)} · <code>${e(a)}</code>: ${e(v.from)} → ${e(v.to)}</li>`);
     }
@@ -227,6 +232,7 @@ export function render(run: Run): string {
     o.push(`<h2>Post-deployment verification</h2><p><span class="pill ${v.passed ? 'ok' : 'bad'}">${v.passed ? 'Passed' : 'Failed'}</span></p>${v.passed ? '' : `<p><b>What failed:</b> ${e(verifyFailure(v))}</p>`}`);
     const before = (v.sourcesAfter ?? []).filter((s) => s.ok === false && ![...v.newlyFailingSources, ...(v.waitingForSecrets ?? [])].some((x) => x.name === s.name));
     if (before.length) o.push('<p>Failing before the deploy and still failing:</p><ul>', ...before.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
+    if (v.ownChecks?.length) o.push('<p>Your own checks:</p><ul>', ...v.ownChecks.map((x) => `<li>${e(x.name)}: ${x.ok ? 'passed' : 'failed'}. ${e(x.detail)}</li>`), '</ul>');
     if (v.newlyFailingSources.length) o.push('<p>Sources failing after the deploy:</p><ul>', ...v.newlyFailingSources.map((s) => `<li>${e(s.name)}: ${e(s.detail)}</li>`), '</ul>');
     if (v.waitingForSecrets?.length) o.push('<p>New sources waiting for their secrets (their connection test fails until the secrets are entered in SailPoint):</p><ul>', ...v.waitingForSecrets.map((s) => `<li>${e(s.name)}</li>`), '</ul>');
     if (v.configCheck) {

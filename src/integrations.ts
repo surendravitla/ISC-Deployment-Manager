@@ -17,6 +17,7 @@ import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { IscClient } from './client';
 import { NotifyEvent, Policy } from './policy';
+import { multipart } from './endpoints';
 import { approverEmails, emailOf } from './roles';
 
 export interface NoticeContext {
@@ -314,4 +315,58 @@ export async function postTicketUpdate(policy: Policy, ticket: string, text: str
   });
   if (!r.ok) throw new Error(`Jira answered HTTP ${r.status}`);
   return true;
+}
+
+async function changeOf(ticket: string, env: NodeJS.ProcessEnv): Promise<{ base: string; id: string }> {
+  const base = env.SN_INSTANCE!.replace(/\/+$/, '');
+  const q = new URLSearchParams({ sysparm_query: `number=${ticket}`, sysparm_fields: 'sys_id', sysparm_limit: '1' });
+  const rec = (await getJson(`${base}/api/now/table/change_request?${q}`, snAuth(env)))?.result?.[0];
+  if (!rec) throw new Error(`ServiceNow change ${ticket} not found`);
+  return { base, id: String(rec.sys_id) };
+}
+
+/** Puts a file on the change ticket. False when that is off or nothing is connected. */
+export async function attachToTicket(policy: Policy, ticket: string, name: string, data: Buffer, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const sys = policy.ticket.system;
+  if (sys === 'none' || !ticket || !policy.ticket.attach_evidence || !ticketSystemReady(policy, env)) return false;
+  if (sys === 'servicenow') {
+    const { base, id } = await changeOf(ticket, env);
+    const q = new URLSearchParams({ table_name: 'change_request', table_sys_id: id, file_name: name });
+    const r = await web(`${base}/api/now/attachment/file?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/zip', Accept: 'application/json', ...snAuth(env) }, body: data });
+    if (!r.ok) throw new Error(`ServiceNow answered HTTP ${r.status}`);
+    return true;
+  }
+  const base = env.JIRA_BASE_URL!.replace(/\/+$/, '');
+  const form = multipart('file', name, data, {}, 'application/zip');
+  const r = await web(`${base}/rest/api/2/issue/${encodeURIComponent(ticket)}/attachments`, { method: 'POST', headers: { ...form.headers, 'X-Atlassian-Token': 'no-check', Accept: 'application/json', ...jiraAuth(env) }, body: form.data });
+  if (!r.ok) throw new Error(`Jira answered HTTP ${r.status}`);
+  return true;
+}
+
+/** ServiceNow keeps its states as numbers. The words people use for the last ones. */
+const SN_STATES: Record<string, string> = { review: '0', closed: '3', canceled: '4', cancelled: '4' };
+
+/** Moves the ticket to the state Settings name. Returns that state, or null when it stays open. */
+export async function closeTicket(policy: Policy, ticket: string, note: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const sys = policy.ticket.system, to = (policy.ticket.close_as ?? '').trim();
+  if (sys === 'none' || !ticket || !to || !ticketSystemReady(policy, env)) return null;
+  const json = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (sys === 'servicenow') {
+    const { base, id } = await changeOf(ticket, env);
+    const state = SN_STATES[to.toLowerCase()] ?? to;
+    const r = await web(`${base}/api/now/table/change_request/${id}`, { method: 'PATCH', headers: { ...json, ...snAuth(env) }, body: JSON.stringify({ state, ...(state === '3' ? { close_code: 'successful', close_notes: note } : {}) }) });
+    if (!r.ok) throw new Error(`ServiceNow answered HTTP ${r.status}`);
+    // It can answer 200 and leave the state, when the change isn't as far as that yet.
+    const now = ((await r.json().catch(() => null)) as any)?.result?.state;
+    if (now !== undefined && String(now?.value ?? now) !== state) throw new Error(`ServiceNow left the change in state ${String(now?.display_value ?? now?.value ?? now)}: a change goes through its states in order`);
+    return to;
+  }
+  const base = env.JIRA_BASE_URL!.replace(/\/+$/, '');
+  const url = `${base}/rest/api/2/issue/${encodeURIComponent(ticket)}/transitions`;
+  const list = ((await getJson(url, jiraAuth(env)))?.transitions ?? []) as { id: string; name: string; to?: { name?: string } }[];
+  const t = list.find((x) => [x.name, x.to?.name].some((n) => String(n ?? '').toLowerCase() === to.toLowerCase()));
+  if (!t) throw new Error(`Jira has no step "${to}" from where ${ticket} is now${list.length ? ` (there are: ${list.map((x) => x.name).join(', ')})` : ''}`);
+  const r = await web(url, { method: 'POST', headers: { ...json, ...jiraAuth(env) }, body: JSON.stringify({ transition: { id: t.id } }) });
+  if (!r.ok) throw new Error(`Jira answered HTTP ${r.status}`);
+  return to;
 }

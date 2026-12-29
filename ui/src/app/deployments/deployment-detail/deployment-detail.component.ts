@@ -395,7 +395,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const keys = [...new Set([...d.plan.adds, ...Object.keys(d.plan.modifies)])];
     await this.router.navigate(['/deployment-new'], { state: { replan: {
       replace: this.id, keys, ticket: d.plan.ticket, title: d.plan.title ?? '', canaries: d.plan.requestedTestIdentities ?? [], checks: d.plan.checks,
-      git: d.plan.git ? d.plan.git.ref : undefined, replaceSecrets: d.plan.replaceSecrets,
+      git: d.plan.git ? d.plan.git.ref : undefined, replaceSecrets: d.plan.replaceSecrets, workflowState: d.plan.workflowState,
     } } });
   }
 
@@ -694,6 +694,15 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly addedList = new ListView(() => [...this.addedObjects()].sort((a, b) => Number(!!b.warning) - Number(!!a.warning)), this.named);
   readonly impact = computed(() => (this.data() ? impactRows(this.data()!.plan) : []));
   readonly profiles = computed(() => Object.entries(this.data()?.plan.impact?.profiles ?? {}));
+  /** Numbers for everybody in a profile, from the people looked at. */
+  readonly samples = computed(() => this.profiles().flatMap(([profile, p]) => {
+    const s = p.sample;
+    if (!s?.looked) return [];
+    const all = s.people <= s.looked, of = (n: number) => (all || !n ? n : Math.round((n / s.looked) * s.people)).toLocaleString();
+    const top = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    return [{ profile, people: s.people, looked: s.looked, moved: `${all || !s.stateChanges ? '' : 'about '}${of(s.stateChanges)}`, moves: top(s.moves).map(([k, n]) => `${k}: ${of(n)}`),
+      attributes: top(s.attributes).map(([k, n]) => `${k} (${all ? '' : 'about '}${of(n)})`).join(', ') }];
+  }));
   readonly changedPeople = computed(() =>
     this.profiles().reduce((n, [, p]) => n + Object.keys(p.identities).length, 0));
   readonly canariesChecked = computed(() =>
@@ -703,7 +712,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly shortHash = computed(() => (this.data()?.plan.bundleHash ?? '').slice(0, 12));
   readonly verify = computed(() => this.data()?.verify as {
     passed: boolean; newlyFailingSources: { name: string; detail: string }[]; sourcesAfter?: { name: string; ok: boolean | null }[]
-    waitingForSecrets?: { name: string; detail: string }[];
+    waitingForSecrets?: { name: string; detail: string }[]; ownChecks?: { name: string; ok: boolean; detail: string }[];
     expectedChanges: Record<string, string[]>; unexpectedChanges: Record<string, string[]>;
   } | null);
   readonly unexpected = computed(() => Object.entries(this.verify()?.unexpectedChanges ?? {}));

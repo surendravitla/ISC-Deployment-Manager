@@ -1,7 +1,7 @@
 /** Deploying from Git: files that hold everything a deploy needs, one commit read safely, secrets by variable name only. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, rmSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, getScan, gitPreview, gitSave, startDeploy, startNextStage, startPlan, startRollback, startScan } from '../src/engine';
@@ -117,11 +117,39 @@ test('export to the repository, deploy from the commit with no sandbox at all, t
   assert.equal(env.prd.objects['WORKFLOW::Acme Flow'].object!.definition.steps.Show.attributes.formDefinitionId, env.prd.objects['FORM_DEFINITION::Acme Form'].self!.id);
   const kept = readdirSync(join(o().runsDir, id), { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => readFileSync(join(x.parentPath, x.name), 'utf8')).join('\n');
   assert.ok(!kept.includes('target-password'), 'the value is in no file of the deployment');
+  // The repository was rewritten and the commit is gone: a rollback needs nothing but the app's own copy.
+  rmSync(bare, { recursive: true, force: true });
   await ok(startRollback(o(), id, deployer, 'test', true));
   d = await getDeployment(o(), id, deployer);
   assert.equal(d.status, 'Rolled back');
   assert.ok(!('SOURCE::Acme Ledger' in env.prd.objects) && !('WORKFLOW::Acme Flow' in env.prd.objects));
   await env.sbx.start();
+});
+
+test('an object removed from Git and still in the target is said in every plan until it is deleted, and nothing is deleted by itself', async () => {
+  policy({ min_approvals: 0 });
+  const work = join(env.dir, 'w8');
+  g(env.dir, 'clone', '--quiet', bare, work);
+  mkdirSync(join(work, 'config', 'transform'), { recursive: true });
+  const put = (name: string, value: string) => writeFileSync(join(work, 'config', 'transform', `${name}.json`), JSON.stringify({ type: 'TRANSFORM', name, object: { name, type: 'static', attributes: { value } } }));
+  const push = (m: string) => { g(work, 'add', '-A'); g(work, 'commit', '-m', m); g(work, 'push', 'origin', 'HEAD:main'); };
+  put('Acme One', '1'); put('Acme Two', '1'); push('two');
+  const said = async (ticket: string, value: string): Promise<string> => {
+    const id = await plan(ticket, ['TRANSFORM::Acme One']);
+    const text = JSON.stringify((await getDeployment(o(), id, author)).plan.cautions ?? []);
+    await ok(startDeploy(o(), id, deployer));
+    return `${value}${text}`;
+  };
+  const first = await plan('GIT8', ['TRANSFORM::Acme One', 'TRANSFORM::Acme Two']);
+  await ok(startDeploy(o(), first, deployer));
+  put('Acme One', '2'); rmSync(join(work, 'config', 'transform', 'Acme Two.json')); push('gone');
+  assert.match(await said('GIT9', ''), /An object is no longer in Git and still in .*TRANSFORM::Acme Two\. Nothing is deleted by itself/);
+  assert.ok('TRANSFORM::Acme Two' in env.prd.objects);
+  put('Acme One', '3'); push('three');
+  assert.match(await said('GIT10', ''), /TRANSFORM::Acme Two/, 'also the next time');
+  delete env.prd.objects['TRANSFORM::Acme Two'];
+  put('Acme One', '4'); push('four');
+  assert.doesNotMatch(await said('GIT11', ''), /no longer in Git/);
 });
 
 test('an approval covers one commit: planning again after the branch moved needs a new one', async () => {

@@ -9,7 +9,7 @@
  *   re-checks run on one computer at a time.
  */
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -19,6 +19,42 @@ export const OWNER = `${HOST}#${process.pid}`;
 
 /** The folder this program keeps everything in, known again by a mark in it. */
 let home: { dir: string; mark: string } | null = null;
+/** Raised when a version keeps something in a way that the versions before it would read wrongly. 1 was version 1.1. */
+export const DATA_FORMAT = 2;
+/** Not copied before an update: the deployments themselves are only ever added to, and the others are made again. */
+const NOT_BACKED_UP = /^(runs|jobs|locks|logs|cache|scans?|exports?|backup-.*|folder\.id)$/i;
+
+/**
+ * Called at the start, before anything is read. A folder that a newer version has written is refused, and says which one and where
+ * the copy from before that update is. The first start of a newer version makes that copy: settings, connections and keys.
+ */
+export function openData(dir: string, version: string): string | null {
+  const p = join(dir, 'data-format.json');
+  let kept: { format: number; version: string; backup?: string } | null = null;
+  try { kept = JSON.parse(readFileSync(p, 'utf8')); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') kept = null;
+  }
+  if (kept && Number(kept.format) > DATA_FORMAT) {
+    throw new Error(`the folder ${dir} was last used by version ${kept.version}, which keeps its data in a newer way than this version (${version}). Nothing was changed. Install version ${kept.version} or later`
+      + `${kept.backup ? `, or go back: put the files of ${join(dir, kept.backup)} back into ${dir}. That is the copy from before the update` : ', or go back to the backup of the folder from before the update'}.`);
+  }
+  if (kept && Number(kept.format) === DATA_FORMAT) return null;
+  let backup: string | undefined;
+  const names = existsSync(dir) ? readdirSync(dir).filter((n) => !NOT_BACKED_UP.test(n) && n !== 'data-format.json') : [];
+  if (names.length) {
+    backup = `backup-before-${version.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+    if (!existsSync(join(dir, backup))) {
+      const making = join(dir, `${backup}.tmp`);
+      rmSync(making, { recursive: true, force: true });
+      mkdirSync(making, { recursive: true });
+      for (const n of names.filter((x) => x !== `${backup}.tmp`)) cpSync(join(dir, n), join(making, n), { recursive: true });
+      renameSync(making, join(dir, backup));
+    }
+  }
+  writeAtomic(p, `${JSON.stringify({ format: DATA_FORMAT, version, at: new Date().toISOString(), ...(backup ? { backup } : {}) }, null, 2)}\n`);
+  return backup ?? null;
+}
+
 const markOf = (dir: string): string => { try { return readFileSync(join(dir, 'folder.id'), 'utf8').trim(); } catch { return ''; } };
 
 /** Called once at the start: marks the folder, or reads the mark somebody's computer made before. */
@@ -72,15 +108,49 @@ function readLock(p: string): LockFile | null {
   }
 }
 
+/**
+ * How long ago a file in the folder was written, by the clock of the folder itself: the clocks of two laptops can differ by
+ * minutes, and one that is ahead would take a lock that is in use for one left behind.
+ */
+export function ageOf(dataDir: string, p: string): number {
+  try { return Date.now() + clockOffset(dataDir) - statSync(p).mtimeMs; } catch { return Infinity; }
+}
+const offsets = new Map<string, { at: number; ms: number }>();
+/** What has to be added to this computer's clock to get the time of the folder's computer. */
+export function clockOffset(dataDir: string): number {
+  const known = offsets.get(dataDir);
+  if (known && Math.abs(Date.now() - known.at) < 60_000) return known.ms;
+  const p = join(dataDir, 'locks', `clock-${HOST.replace(/[^A-Za-z0-9._-]/g, '_')}-${process.pid}.tmp`);
+  let ms = known?.ms ?? 0;
+  try {
+    makeDir(join(dataDir, 'locks'));
+    const before = Date.now();
+    writeFileSync(p, String(before));
+    ms = Math.round(statSync(p).mtimeMs - (before + Date.now()) / 2);
+    // The times of files can be rounded to two seconds.
+    if (Math.abs(ms) < 3000) ms = 0;
+  } catch { /* what was known, else this computer's clock */ } finally { try { unlinkSync(p); } catch { /* nothing to remove */ } }
+  offsets.set(dataDir, { at: Date.now(), ms });
+  return ms;
+}
+
+/** Another computer took over what this one was doing, for example while this one was asleep. */
+export class LockLost extends Error {
+  constructor() {
+    super('Another computer took over this deployment while this one was asleep or could not reach the shared folder. This computer wrote nothing more. Open the deployment to see how far it is.');
+    this.name = 'LockLost';
+  }
+}
+
 export class LockBusy extends Error {
   readonly status = 409;
   constructor(readonly holder: LockFile, what: string) {
-    super(`${what} is in use on ${holder.host === HOST ? 'this computer' : holder.host} (since ${new Date(holder.at).toLocaleTimeString()}). Try again in a moment.`);
+    super(`${what} is in use on ${holder.host === HOST ? 'this computer' : holder.host} (since ${new Date(holder.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}). Try again in a moment.`);
   }
 }
 
 /** Takes a lock or throws LockBusy. Returns a function that renews it and one that releases it. */
-export function acquire(dataDir: string, name: string, what = 'This', staleMs = 3 * 60_000): { renew: () => void; release: () => void } {
+export function acquire(dataDir: string, name: string, what = 'This', staleMs = 3 * 60_000): { renew: () => void; release: () => void; mine: () => void } {
   const p = lockPath(dataDir, name);
   mustBeThere(dataDir);
   makeDir(join(dataDir, 'locks'));
@@ -89,10 +159,23 @@ export function acquire(dataDir: string, name: string, what = 'This', staleMs = 
     try {
       const fd = openSync(p, 'wx');
       try { writeSync(fd, body()); } finally { closeSync(fd); }
+      let renewed = Date.now();
+      const renew = (): void => {
+        const cur = readLock(p);
+        if (cur && cur.owner === OWNER) { writeAtomic(p, body()); renewed = Date.now(); }
+      };
       return {
-        renew: () => {
-          const cur = readLock(p);
-          if (cur && cur.owner === OWNER) writeAtomic(p, body());
+        renew,
+        // Asked before each write. After a sleep the lock is renewed first, so that nobody takes it between this look and the write.
+        mine: () => {
+          if (Date.now() - renewed > staleMs / 3) renew();
+          let cur = readLock(p);
+          if (!cur) {
+            mustBeThere(dataDir);
+            try { const fd = openSync(p, 'wx'); try { writeSync(fd, body()); } finally { closeSync(fd); } } catch { /* somebody else has it now */ }
+            cur = readLock(p);
+          }
+          if (cur?.owner !== OWNER) throw new LockLost();
         },
         release: () => {
           const cur = readLock(p);
@@ -102,7 +185,7 @@ export function acquire(dataDir: string, name: string, what = 'This', staleMs = 
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       const cur = readLock(p);
-      const age = cur ? Date.now() - Date.parse(cur.at) : Infinity;
+      const age = cur ? ageOf(dataDir, p) : Infinity;
       const deadHere = !!cur && cur.host === HOST && cur.owner !== OWNER && !processAlive(Number(cur.owner.split('#')[1]));
       if (cur && cur.owner !== OWNER && age < staleMs && !deadHere) throw new LockBusy(cur, what);
       // Stale (its holder stopped renewing it), left by a program on this computer that has stopped,
@@ -145,8 +228,8 @@ export async function withLock<T>(dataDir: string, name: string, what: string, f
 
 /** Whether someone (on any computer) currently holds a lock: not stale, and not left by a stopped program here. Reads only. */
 export function lockHeld(dataDir: string, name: string, staleMs = 3 * 60_000): boolean {
-  const cur = readLock(lockPath(dataDir, name));
-  if (!cur || Date.now() - Date.parse(cur.at) >= staleMs) return false;
+  const p = lockPath(dataDir, name), cur = readLock(p);
+  if (!cur || ageOf(dataDir, p) >= staleMs) return false;
   if (cur.host === HOST && cur.owner !== OWNER && !processAlive(Number(cur.owner.split('#')[1]))) return false;
   return true;
 }
@@ -186,7 +269,12 @@ export function processAlive(pid: number): boolean {
 /** Writes a whole file under a temporary name first, so readers never see half of it. */
 export function writeAtomic(path: string, content: string | Buffer): void {
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, content);
+  try { writeFileSync(tmp, content); } catch (e) {
+    try { unlinkSync(tmp); } catch { /* it was never made */ }
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOSPC' || code === 'EDQUOT') throw Object.assign(new Error('The disk the app keeps its records on is full, so it stopped before writing anything it could not record. Free some space, then open the deployment: it says what was written, and it can be rolled back.'), { code });
+    throw e;
+  }
   // On Windows a virus scanner or a reader can hold the file for a moment: try again, then write it directly.
   for (let attempt = 0; ; attempt++) {
     try { renameSync(tmp, path); return; } catch (e) {

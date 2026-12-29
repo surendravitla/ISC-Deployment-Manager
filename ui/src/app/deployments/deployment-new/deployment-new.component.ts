@@ -34,6 +34,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   readonly from = signal<'sandbox' | 'git'>('sandbox');
   readonly gitRef = signal('');
   readonly replaceSecrets = signal(false);
+  readonly workflowState = signal<'' | 'follow' | 'off'>('');
   /** The list below is of another branch or commit than the one typed: a plan would deploy what the list was read from. */
   readonly otherRef = computed(() => {
     const g = this.from() === 'git' ? this.scan()?.git : undefined, typed = this.gitRef().trim();
@@ -75,6 +76,8 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   readonly connectorName = signal('');
   readonly attachNote = signal('');
   readonly selectedSources = computed(() => [...this.selected()].filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice('SOURCE::'.length)));
+
+  readonly hasWorkflows = computed(() => [...this.selected()].some((k) => k.startsWith('WORKFLOW::')));
 
   toggleDelete(key: string, on: boolean): void {
     const s = new Set(this.deletes());
@@ -294,9 +297,10 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
       this.templates.set(await this.api.templates().catch(() => []));
       // "Plan again without it" on a deployment: the same objects, ticket and title, less what was left out.
       const replan = (typeof history !== 'undefined' ? history.state?.replan : null) as {
-        keys?: string[]; ticket?: string; title?: string; without?: string[]; replace?: string; canaries?: string[]; checks?: Partial<Checks>; git?: string; replaceSecrets?: boolean;
+        keys?: string[]; ticket?: string; title?: string; without?: string[]; replace?: string; canaries?: string[]; checks?: Partial<Checks>; git?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off';
       } | null;
       if (replan?.keys?.length) {
+        this.workflowState.set(replan.workflowState ?? '');
         let scan = this.scan();
         if (replan.git) {
           this.from.set('git');
@@ -339,7 +343,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     const typed = this.selected().size || this.deletes().size || this.ticket().trim() || this.title().trim();
     // Fixing an existing deployment starts from its own page again.
     this.draft.kept = this.planned || !typed || this.replacing() ? null : {
-      from: this.from(), gitRef: this.gitRef(), replaceSecrets: this.replaceSecrets(), selected: [...this.selected()], deletes: [...this.deletes()], attachments: this.attachments(),
+      from: this.from(), gitRef: this.gitRef(), replaceSecrets: this.replaceSecrets(), workflowState: this.workflowState(), selected: [...this.selected()], deletes: [...this.deletes()], attachments: this.attachments(),
       ticket: this.ticket(), title: this.title(), canaries: this.canaries(), checks: this.changed(), stage: this.stage(), includeDeps: this.includeDeps(),
     };
   }
@@ -355,6 +359,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     this.deletes.set(new Set(d.deletes.filter((k) => there.has(k))));
     this.attachments.set(d.attachments);
     this.replaceSecrets.set(d.replaceSecrets);
+    this.workflowState.set(d.workflowState ?? '');
     this.ticket.set(d.ticket);
     this.title.set(d.title);
     this.canaries.set(d.canaries);
@@ -368,7 +373,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   startOver(): void {
     this.restored.set(false);
     this.draft.clear();
-    this.selected.set(new Set()); this.deletes.set(new Set()); this.attachments.set([]); this.ticket.set(''); this.title.set(''); this.replaceSecrets.set(false); this.includeDeps.set(false);
+    this.selected.set(new Set()); this.deletes.set(new Set()); this.attachments.set([]); this.ticket.set(''); this.title.set(''); this.replaceSecrets.set(false); this.workflowState.set(''); this.includeDeps.set(false);
     this.canaries.set((this.caps()?.defaultCanaries ?? []).join('\n'));
     this.changed.set({});
     const defaults = this.caps()?.checks?.defaults;
@@ -443,6 +448,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
         // The commit that was compared, not the branch, which may have moved since.
         gitRef: this.from() === 'git' ? this.scan()?.git?.commit ?? this.gitRef().trim() : '',
         replaceSecrets: this.replaceSecrets() && !!this.features()['secret_replace'],
+        workflowState: this.hasWorkflows() ? this.workflowState() : '',
       }));
       await this.followPlan(job);
     } catch (e) {

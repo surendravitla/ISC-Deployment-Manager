@@ -54,11 +54,38 @@ test('a workflow that is on is switched off, updated with its own secret referen
   assert.ok(!p.cautions.some((c: any) => /First use|not checked/.test(c.text)));
 });
 
+test('a workflow in the target stays on or off as it is there, unless the author asks otherwise', async () => {
+  const { sbx, prd } = env;
+  const how = () => ({ extras: { features: { workflow_route: true } } });
+  for (const [ticket, here, there, state, after] of [['CHG20A', true, false, '', false], ['CHG20B', false, true, '', true], ['CHG20C', true, false, 'follow', true], ['CHG20D', true, true, 'off', false]] as [string, boolean, boolean, string, boolean][]) {
+    sbx.add(wf(here, null, `body ${ticket}`, 'SBX-WF'));
+    prd.add(wf(there, null, 'old body', 'PRD-WF'));
+    assert.equal(await plan(ticket, ['WORKFLOW::Acme Notify'], how(), (b) => (state ? { ...b, workflowState: state } : b)), 0);
+    const p = json(`runs/${ticket}/plan.json`);
+    if (!state) assert.ok(p.cautions.some((c: any) => c.id === `workflow-state:${there ? 'on' : 'off'}` && /It stays/.test(c.text)), JSON.stringify(p.cautions));
+    assert.equal(await approve(ticket), 0, ticket);
+    assert.equal(await apply(ticket), 0, readFileSync(`runs/${ticket}/audit.jsonl`, 'utf8').slice(-700));
+    const o = prd.objects['WORKFLOW::Acme Notify'].object!;
+    assert.deepEqual([o.enabled, o.definition.steps.Call.attributes.body], [after, `body ${ticket}`], ticket);
+  }
+  // The difference alone is nothing to deploy.
+  sbx.add(wf(true, null, 'same', 'SBX-WF'));
+  prd.add(wf(false, null, 'same', 'PRD-WF'));
+  await plan('CHG20E', ['WORKFLOW::Acme Notify'], how());
+  assert.deepEqual(json('runs/CHG20E/plan.json').modifies, {});
+  // A new one can be left off too.
+  delete prd.objects['WORKFLOW::Acme Notify'];
+  assert.equal(await plan('CHG20F', ['WORKFLOW::Acme Notify'], how(), (b) => ({ ...b, workflowState: 'off' })), 0);
+  assert.equal(await approve('CHG20F'), 0);
+  assert.equal(await apply('CHG20F'), 0);
+  assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.enabled, false);
+});
+
 test('a workflow that a deployment switches on is off again after the rollback', async () => {
   const { sbx, prd } = env;
   sbx.add(wf(true, null, 'new body', 'SBX-WF'));
   prd.add(wf(false, null, 'old body', 'PRD-WF'));
-  assert.equal(await plan('CHG20R', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }), 0);
+  assert.equal(await plan('CHG20R', ['WORKFLOW::Acme Notify'], { extras: { features: { workflow_route: true } } }, (b) => ({ ...b, workflowState: 'follow' })), 0);
   assert.equal(await approve('CHG20R'), 0);
   assert.equal(await apply('CHG20R'), 0);
   assert.equal(prd.objects['WORKFLOW::Acme Notify'].object!.enabled, true);
@@ -409,6 +436,20 @@ test('a field SailPoint keeps though it is emptied: emptied in another way, else
   await cli('verify', '--run', 'runs/CHG68', '--actor', 'test-deployer');
   const v = json('runs/CHG68/verify.json');
   assert.deepEqual([v.passed, v.configCheck.mismatched], [false, { 'ROLE::Acme Reader': ['description'] }]);
+});
+
+test('a change SailPoint refuses without a reason: the rest is written, and the refused field and its value are named', async () => {
+  const { sbx, prd } = env;
+  const role = (o: object, id: string) => item('ROLE', 'Acme Reader', { name: 'Acme Reader', accessProfiles: [], ...o }, id);
+  sbx.add(role({ description: 'new text', requestable: true }, 'S-R')); prd.add(role({ description: 'old text', requestable: false }, 'P-R'));
+  assert.equal(await plan('CHG69', ['ROLE::Acme Reader'], { checks: { verify_wait_seconds: 0 } }), 0);
+  assert.equal(await approve('CHG69'), 0);
+  prd.refusedFields.add('requestable');
+  assert.notEqual(await apply('CHG69'), 0);
+  assert.match(readFileSync('runs/CHG69/audit.jsonl', 'utf8'), /SailPoint refused this field of Acme Reader: requestable = true\. The others were written/);
+  assert.equal(prd.objects['ROLE::Acme Reader'].object!.description, 'new text');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG69', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.equal(prd.objects['ROLE::Acme Reader'].object!.description, 'old text');
 });
 
 test('a new workflow started from outside is created switched off, and says what a person does next', async () => {

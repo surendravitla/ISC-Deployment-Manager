@@ -1,0 +1,234 @@
+/** What can go wrong around a deployment: people moved by a profile, renames, secrets in plain text, fields nobody knows, history rewritten. */
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { looksRenamed, nearlyThere } from '../src/analysis';
+import { approvalRequirements, peopleAffected, riskOf } from '../src/governance';
+import { plainSecrets } from '../src/planchecks';
+import { loadPolicy } from '../src/policy';
+import { item } from '../src/testing/fakeTenant';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+beforeEach(async () => { env = await setup(); });
+afterEach(async () => { await env.stop(); });
+
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+async function plan(ticket: string, select: string[], policy: object = {}): Promise<number> {
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, ...policy }));
+  writeFileSync('select.txt', `${select.join('\n')}\n`);
+  if ((await cli('export', '--out', 'bundle.json', '--select', 'select.txt')) !== 0) throw new Error('export failed');
+  return cli('plan', '--bundle', 'bundle.json', '--run', `runs/${ticket}`, '--ticket', ticket, '--title', ticket, '--author', 'test-author', '--canaries', 'canaries.txt');
+}
+
+/** Everybody whose department is Sales is active; the deployment changes the word. */
+const profile = (value: string, id: string) => item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', identityAttributeConfig: { enabled: true, attributeTransforms: [
+  { identityAttributeName: 'cloudLifecycleState', transformDefinition: { type: 'accountAttribute', attributes: { attributeName: value } } },
+] } }, id);
+
+test('an identity profile that moves people to another lifecycle state: how many, from which to which, and one more approval', async () => {
+  const { sbx, prd } = env;
+  sbx.add(profile('stateB', 'S-P')); prd.add(profile('stateA', 'P-P'));
+  for (let i = 0; i < 100; i++) prd.addIdentity(`p-${String(i).padStart(3, '0')}`, `person${i}`, 'Acme People', { stateA: 'active', stateB: i % 4 ? 'active' : 'inactive' });
+  await plan('CHG80', ['IDENTITY_PROFILE::Acme People'], { min_approvals: 1, approval_rules: [{ name: 'Many people', when: { people_over: 20 }, require: { count: 2 } }] });
+  const p = json('runs/CHG80/plan.json'), s = p.impact.profiles['Acme People'].sample;
+  assert.deepEqual([s.people, s.looked, s.stateChanges, s.moves], [100, 40, 10, { 'active to inactive': 10 }]);
+  assert.match(JSON.stringify(p.analysis.findings), /About 25 of the 100 people in the identity profile \\"Acme People\\" get another lifecycle state/);
+  assert.equal(peopleAffected(p.analysis), 25);
+  assert.ok(p.approvalRequirements.some((r: any) => r.name === 'Many people' && r.count === 2), JSON.stringify(p.approvalRequirements));
+});
+
+test('a transform changes the people of every profile that uses it, also of one the deployment leaves alone', async () => {
+  const { sbx, prd } = env;
+  const t = (attr: string, id: string) => item('TRANSFORM', 'Acme State', { name: 'Acme State', type: 'accountAttribute', attributes: { attributeName: attr } }, id);
+  const using = item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', identityAttributeConfig: { enabled: true, attributeTransforms: [
+    { identityAttributeName: 'cloudLifecycleState', transformDefinition: { type: 'reference', attributes: { id: 'Acme State' } } } ] } }, 'P-P');
+  sbx.add(t('stateB', 'S-T')); prd.add(t('stateA', 'P-T')); prd.add(using);
+  for (let i = 0; i < 10; i++) prd.addIdentity(`q-${i}`, `one${i}`, 'Acme People', { stateA: 'active', stateB: i < 3 ? 'leaver' : 'active' });
+  await plan('CHG81', ['TRANSFORM::Acme State']);
+  const s = json('runs/CHG81/plan.json').impact.profiles['Acme People'].sample;
+  assert.equal(s.people, 10);
+  assert.ok(s.moves['active to leaver'] === 3 || s.stateChanges >= 3, JSON.stringify(s));
+});
+
+test('people who hold something whose contents change, or are in a state that does something else, count as affected', () => {
+  const analysis = { access: [{ gained: 3, lost: 2, holders: 50, accessAdded: ['ENTITLEMENT:x'], accessRemoved: [] }, { holders: 900, accessAdded: [], accessRemoved: [] }],
+    lifecycle: [{ change: 'changed', changes: ['Now: Disable accounts'], peopleInState: 40 }, { change: 'changed', changes: [], peopleInState: 1000 }], findings: [] } as any;
+  assert.equal(peopleAffected(analysis), 95);
+  const policy = { ...loadPolicy('none.json'), approval_rules: [{ name: 'Many', when: { people_over: 90 }, require: { count: 2 } }] } as any;
+  const keys = ['ACCESS_PROFILE::A'], risk = riskOf(keys, analysis as any);
+  assert.ok(approvalRequirements(policy, keys, risk as any, analysis, 'target').some((r) => r.name === 'Many'));
+});
+
+test('renamed objects and names that differ by accents are pointed out; unlike objects and empty ones are not', () => {
+  const role = (name: string, more: object = {}) => item('ROLE', name, { name, description: `The role ${name}`, requestable: true, accessProfiles: [{ type: 'ACCESS_PROFILE', id: `${name}-1`, name: 'Acme Desk' }], membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Sales' } }, ...more }, name);
+  const doc = (...objects: any[]) => ({ version: 1, tenant: 't', objects }) as any;
+  const is = looksRenamed(['ROLE::Sales Staff'], doc(role('Sales Staff')), doc(role('Sales People'), role('Other', { requestable: false })));
+  assert.match(is[0].text, /looks like "Sales People" of the target under another name/);
+  assert.deepEqual(looksRenamed(['ROLE::Sales Staff'], doc(role('Sales Staff')), doc(role('One'), role('Two'))), [], 'two alike say nothing');
+  assert.deepEqual(looksRenamed(['ROLE::A'], doc(item('ROLE', 'A', { name: 'A' }, 'a')), doc(item('ROLE', 'B', { name: 'B' }, 'b'))), []);
+  assert.match(nearlyThere(['ROLE::Vert\u00e9 Team'], doc(role('Verte Team')))[0].text, /the accents differ/);
+  assert.match(nearlyThere(['ROLE::verte team'], doc(role('Verte Team')))[0].text, /the capitals differ/);
+});
+
+test('a password in the code of a rule or a token in a transform is said in the plan; tokens, templates and ordinary words are not', () => {
+  assert.deepEqual(plainSecrets({ sourceCode: { script: 'import x;\nString password = "Sommer2026!";\nreturn password;' } }), ['sourceCode.script']);
+  assert.deepEqual(plainSecrets({ attributes: { apiToken: 'abcdef123456' } }), ['attributes.apiToken']);
+  assert.deepEqual(plainSecrets({ sourceCode: { script: 'String password = "${secret:HR}"; String token = config.get("token"); // the password policy is checked elsewhere' } }), []);
+  assert.deepEqual(plainSecrets({ password: '********', tokenUrl: 'https://x', apiToken: '%%TOKEN%%', connectorAttributes: { password: 'x' } }, new Set(['password'])), []);
+});
+
+test('fields the app has never heard of are passed on, compared and rolled back like any other', async () => {
+  const { sbx, prd } = env;
+  const t = (type: string, name: string, v: string, id: string) => item(type, name, { name, description: 'x', type: 'static', attributes: { value: 'x' }, brandNewThing: { mode: v, list: [{ deep: v }] } }, id);
+  for (const [type, name] of [['TRANSFORM', 'Acme T9'], ['ROLE', 'Acme R9'], ['GOVERNANCE_GROUP', 'Acme G9'], ['FORM_DEFINITION', 'Acme F9']]) { sbx.add(t(type, name, 'new', `S-${name.replace(' ', '-')}`)); prd.add(t(type, name, 'old', `P-${name.replace(' ', '-')}`)); }
+  assert.equal(await plan('CHG82', ['TRANSFORM::Acme T9', 'ROLE::Acme R9', 'FORM_DEFINITION::Acme F9'], { min_approvals: 0 }), 0);
+  const p = json('runs/CHG82/plan.json');
+  for (const k of ['TRANSFORM::Acme T9', 'ROLE::Acme R9', 'FORM_DEFINITION::Acme F9']) assert.ok(JSON.stringify(p.modifies[k] ?? '').includes('brandNewThing'), k);
+  assert.equal(await cli('apply', '--run', 'runs/CHG82', '--actor', 'test-deployer'), 0);
+  for (const k of ['TRANSFORM::Acme T9', 'ROLE::Acme R9', 'FORM_DEFINITION::Acme F9']) assert.deepEqual((prd.objects[k].object as any).brandNewThing, { mode: 'new', list: [{ deep: 'new' }] }, k);
+  assert.equal(await cli('rollback', '--run', 'runs/CHG82', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  for (const k of ['TRANSFORM::Acme T9', 'ROLE::Acme R9', 'FORM_DEFINITION::Acme F9']) assert.deepEqual((prd.objects[k].object as any).brandNewThing, { mode: 'old', list: [{ deep: 'old' }] }, k);
+});
+
+test('a field SailPoint has in the sandbox and not in the target yet: said in the plan, the rest is written, and the check names it', async () => {
+  const { sbx, prd } = env;
+  const role = (n: number, more: object, id: string) => item('ROLE', `Acme N${n}`, { name: `Acme N${n}`, description: 'old', accessProfiles: [], ...more }, id);
+  for (let n = 1; n < 7; n++) prd.add(role(n, {}, `P-${n}`));
+  sbx.add(role(1, { description: 'new', newFeature: { on: true } }, 'S-1')); sbx.add(role(9, { newFeature: { on: true } }, 'S-9'));
+  prd.refusedFields.add('newFeature');
+  await plan('CHG83', ['ROLE::Acme N1', 'ROLE::Acme N9'], { min_approvals: 0 });
+  assert.match(JSON.stringify(json('runs/CHG83/plan.json').cautions), /no role in .* has the field .*newFeature.*may not have brought that feature/);
+  assert.equal(await cli('apply', '--run', 'runs/CHG83', '--actor', 'test-deployer'), 0);
+  assert.equal(prd.objects['ROLE::Acme N1'].object!.description, 'new');
+  assert.ok(prd.objects['ROLE::Acme N9'], 'the new one is made without it');
+  await cli('verify', '--run', 'runs/CHG83', '--actor', 'test-deployer');
+  const v = json('runs/CHG83/verify.json');
+  assert.equal(v.passed, false);
+  assert.deepEqual(v.configCheck.mismatched['ROLE::Acme N1'], ['newFeature']);
+});
+
+test('kept as long as Settings say: first the full copies go, then the deployment, never one that is running or lacks its evidence', async () => {
+  const { applyRetention, copiesRemoved } = await import('../src/retention');
+  const { existsSync, mkdirSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const data = mkdtempSync(join(tmpdir(), 'iscdm-keep-')), runs = join(data, 'runs'), at = new Date('2026-12-29T12:00:00Z');
+  const make = (id: string, days: number, status = 'Deployed and verified', more: object = {}) => {
+    mkdirSync(join(runs, id), { recursive: true });
+    for (const f of ['plan.json', 'target-before.json', 'audit.jsonl']) writeFileSync(join(runs, id, f), '{}');
+    return { id, ticket: id, title: id, status, author: 'a', target: 'acme', updated: new Date(at.getTime() - days * 86_400_000).toISOString(), busy: false, evidenceCopied: true, ...more };
+  };
+  const list = [make('new', 5, 'Deployed and verified', { objects: ['ROLE::a'] }), make('old', 40, 'Deployed and verified', { objects: ['ROLE::a'] }), make('older', 400, 'Rolled back'), make('live', 400, 'Deployed and verified', { objects: ['ROLE::a', 'ROLE::b'] }), make('unknown', 400), make('waiting', 400, 'Waiting for approval'), make('busy', 400, 'Rolled back', { busy: true }), make('uncopied', 400, 'Rolled back', { evidenceCopied: false })];
+  assert.deepEqual(applyRetention(runs, data, { evidence: {} } as any, list, at), { copies: [], deployments: [], kept: [] }, 'nothing without being asked');
+  const r = applyRetention(runs, data, { evidence: { keep_copies_days: 30, keep_deployments_days: 365, folder: '/x' } } as any, list, at);
+  assert.deepEqual(r, { copies: ['old'], deployments: ['older'], kept: ['live', 'unknown', 'uncopied'] }, 'one that can still be rolled back stays, whatever its age');
+  assert.deepEqual(['new', 'old', 'live', 'waiting', 'busy', 'uncopied'].map((x) => existsSync(join(runs, x, 'target-before.json'))), [true, false, true, true, true, true]);
+  assert.ok(existsSync(join(runs, 'old', 'plan.json')) && !existsSync(join(runs, 'older')));
+  assert.match(copiesRemoved(join(runs, 'old'))!, /removed on 2026-12-29, 30 days after/);
+  assert.equal(JSON.parse(readFileSync(join(data, 'removed-deployments.jsonl'), 'utf8')).id, 'older');
+});
+
+const T = (v: string, id: string) => item('TRANSFORM', 'Acme V', { name: 'Acme V', type: 'static', attributes: { value: v } }, id);
+const change = () => { env.sbx.add(T('new', 'S-V')); env.prd.add(T('old', 'P-V')); };
+
+test('a Configuration Hub backup before each deploy: waited for, and without it nothing is written', async () => {
+  change();
+  const policy = { min_approvals: 0, backup_before_deploy: true };
+  assert.equal(await plan('CHG84', ['TRANSFORM::Acme V'], policy), 0);
+  process.env.ISCDM_BACKUP_BEFORE_WAIT_SECONDS = '1';
+  env.prd.noScheduledActions = true;
+  assert.notEqual(await cli('apply', '--run', 'runs/CHG84', '--actor', 'test-deployer'), 0);
+  assert.equal((env.prd.objects['TRANSFORM::Acme V'].object as any).attributes.value, 'old');
+  assert.match(readFileSync('runs/CHG84/audit.jsonl', 'utf8'), /Nothing was written: the Configuration Hub backup that has to come first failed/);
+  env.prd.noScheduledActions = false;
+  assert.equal(await cli('apply', '--run', 'runs/CHG84', '--actor', 'test-deployer'), 0);
+  assert.deepEqual(env.prd.backups.map((b: any) => b.name), ['Before deployment CHG84']);
+  assert.equal((env.prd.objects['TRANSFORM::Acme V'].object as any).attributes.value, 'new');
+  delete process.env.ISCDM_BACKUP_BEFORE_WAIT_SECONDS;
+});
+
+test('checks of your own: an address and a search, tried again, and a rollback when one fails', async () => {
+  const { FakeServices } = await import('./fakeServices');
+  const svc = new FakeServices();
+  await svc.start();
+  process.env.ISCDM_SMOKE_WAIT_MS = '5';
+  try {
+    change();
+    env.prd.addIdentity('i-1', 'one', 'P', {});
+    const policy = (path: string) => ({ min_approvals: 0, checks: { verify_wait_seconds: 0, on_verify_failure: 'rollback' }, smoke_checks: [
+      { name: 'App answers', kind: 'url', url: `${svc.baseUrl}${path}`, status: 200, contains: 'ok' }, { name: 'People there', kind: 'search', query: 'name.exact:"one"', compare: 'exactly', count: 1 }, { name: 'Elsewhere', kind: 'url', url: 'http://127.0.0.1:1/', stages: ['qa'] }] });
+    assert.equal(await plan('CHG85', ['TRANSFORM::Acme V'], policy('/hook')), 0);
+    assert.equal(await cli('apply', '--run', 'runs/CHG85', '--actor', 'test-deployer'), 0);
+    await cli('verify', '--run', 'runs/CHG85', '--actor', 'test-deployer');
+    assert.deepEqual(json('runs/CHG85/verify.json').ownChecks.map((x: any) => [x.name, x.ok]), [['App answers', true], ['People there', true]]);
+    change();
+    assert.equal(await plan('CHG86', ['TRANSFORM::Acme V'], policy('/broken')), 0);
+    assert.equal(await cli('apply', '--run', 'runs/CHG86', '--actor', 'test-deployer'), 0);
+    await cli('verify', '--run', 'runs/CHG86', '--actor', 'test-deployer');
+    const v = json('runs/CHG86/verify.json');
+    assert.equal(v.passed, false);
+    assert.match(v.ownChecks[0].detail, /answered HTTP 500, not 200/);
+    assert.equal(svc.at('/broken').length, 3);
+    assert.equal((env.prd.objects['TRANSFORM::Acme V'].object as any).attributes.value, 'old', 'rolled back by itself');
+  } finally { await svc.stop(); delete process.env.ISCDM_SMOKE_WAIT_MS; }
+});
+
+test('deploy rights for single object types: only the people named deploy and roll back those', async () => {
+  const { typeRightProblem } = await import('../src/roles');
+  const policy = { ...loadPolicy('none.json'), deploy_rights: [{ types: ['SOURCE', 'ROLE'], groups: [], users: ['kim'] }] } as any;
+  assert.match((await typeRightProblem(policy, ['ROLE::A', 'TRANSFORM::B'], { name: 'lee' }, null))!, /holds role objects, which only kim may deploy or roll back/);
+  assert.equal(await typeRightProblem(policy, ['ROLE::A'], { name: 'Kim' }, null), null);
+  assert.equal(await typeRightProblem(policy, ['TRANSFORM::B'], { name: 'lee' }, null), null);
+  assert.match((await typeRightProblem(policy, ['DELETE::SOURCE::A'], { name: 'lee' }, null))!, /source/);
+});
+
+test('the ticket gets the evidence and is closed when all passed; one that refuses is noted and changes nothing', async () => {
+  const { FakeServices } = await import('./fakeServices');
+  for (const system of ['servicenow', 'jira'] as const) {
+    const svc = new FakeServices();
+    await svc.start();
+    Object.assign(process.env, { SN_INSTANCE: svc.baseUrl, SN_USER: 'u', SN_PASSWORD: 'p', JIRA_BASE_URL: svc.baseUrl, JIRA_USER: 'u', JIRA_TOKEN: 't' });
+    try {
+      const run = async (dir: string) => {
+        change();
+        writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, ticket: { system, attach_evidence: true, post_updates: false, close_as: system === 'jira' ? 'Done' : 'Closed' } }));
+        writeFileSync('select.txt', 'TRANSFORM::Acme V\n');
+        await cli('export', '--out', 'bundle.json', '--select', 'select.txt');
+        await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${dir}`, '--ticket', 'CHG1', '--title', 'x', '--author', 'test-author', '--canaries', 'canaries.txt');
+        assert.equal(await cli('apply', '--run', `runs/${dir}`, '--actor', 'test-deployer'), 0);
+        await cli('verify', '--run', `runs/${dir}`, '--actor', 'test-deployer');
+        assert.equal(json(`runs/${dir}/verify.json`).passed, true);
+        return readFileSync(`runs/${dir}/audit.jsonl`, 'utf8');
+      };
+      const log = await run(`T-${system}`);
+      assert.match(log, /"ticket-evidence"/); assert.match(log, /"ticket-closed"/);
+      if (system === 'servicenow') {
+        assert.equal(svc.at('/api/now/attachment/file').length, 1);
+        assert.equal(svc.snState, '3');
+        svc.snStuck = true; svc.snState = '-1';
+        assert.match(await run('T-stuck'), /"ticket-update-failed".*a change goes through its states in order/);
+      } else {
+        assert.equal(svc.at('/rest/api/2/issue/CHG1/attachments')[0].headers['x-atlassian-token'], 'no-check');
+        assert.deepEqual(svc.at('/rest/api/2/issue/CHG1/transitions').filter((r) => r.method === 'POST')[0].body, { transition: { id: '31' } });
+      }
+    } finally { await svc.stop(); for (const k of ['SN_INSTANCE', 'SN_USER', 'SN_PASSWORD', 'JIRA_BASE_URL', 'JIRA_USER', 'JIRA_TOKEN']) delete process.env[k]; }
+  }
+});
+
+test('on laptops the report and the evidence say that they are not tamper-proof; on a server they do not', async () => {
+  change();
+  await plan('CHG87', ['TRANSFORM::Acme V'], { min_approvals: 0 });
+  const { render } = await import('../src/report');
+  const { buildManifest } = await import('../src/evidence');
+  const { Run } = await import('../src/run');
+  const run = new Run('runs/CHG87');
+  assert.doesNotMatch(render(run), /tamper-proof/);
+  process.env.ISCDM_FOLDER_FILE = '/x/team-folder.txt';
+  try {
+    assert.match(render(run), /Not tamper-proof: these records are kept in a folder the team shares/);
+    assert.match(buildManifest(run, 'x').note!, /approvals included/);
+    process.env.ISCDM_ALONE = '1';
+    assert.match(render(run), /kept on one person/);
+  } finally { delete process.env.ISCDM_FOLDER_FILE; delete process.env.ISCDM_ALONE; }
+});

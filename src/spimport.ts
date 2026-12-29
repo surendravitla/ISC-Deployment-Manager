@@ -102,7 +102,7 @@ async function importOnce(client: IscClient, doc: ExportDoc, o: ImportOptions = 
   const api = client.api(SPConfigApi);
   const preview = o.preview === true;
   // Never carry one tenant's aggregation bookmarks or counts into another (see isRunState).
-  const { git: _origin, replaceSecrets: _replace, ...sent } = doc as ExportDoc & { git?: unknown; replaceSecrets?: unknown };
+  const { git: _origin, replaceSecrets: _replace, workflowState: _state, ...sent } = doc as ExportDoc & { git?: unknown; replaceSecrets?: unknown; workflowState?: unknown };
   const body = JSON.stringify({ ...sent, objects: doc.objects.map((x) => { const it = plainItem(x); return it.object ? { ...it, object: withoutRunState(it.object) } : it; }) });
   const file = new NodeFile([body], `${o.name ?? 'iscdm-import'}.json`, { type: 'application/json' }) as unknown as File;
   // An earlier attempt started this import and stopped following it: follow the same job, don't import again.

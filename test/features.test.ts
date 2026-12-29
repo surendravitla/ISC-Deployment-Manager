@@ -307,3 +307,19 @@ test('evidence goes to a folder, Azure Blob and S3 with a SHA-256 manifest', asy
     store.close();
   }
 });
+
+test('change windows go by the clock on the wall of their time zone, also when that clock changes', () => {
+  const w = (o: object) => ({ change_windows: [{ days: [], time_zone: 'America/New_York', ...o }] }) as any;
+  const open = (p: any, at: string) => windowProblem(p, 'target', new Date(at)) === null;
+  // 20:00 to 22:00 in New York is 00:00 to 02:00 UTC in summer and 01:00 to 03:00 in winter.
+  const evening = w({ start: '20:00', end: '22:00' });
+  assert.deepEqual(['2026-10-31T23:59:00Z', '2026-11-01T00:00:00Z', '2026-11-01T01:59:00Z', '2026-11-01T02:00:00Z'].map((x) => open(evening, x)), [false, true, true, false]);
+  assert.deepEqual(['2026-11-02T00:59:00Z', '2026-11-02T01:00:00Z', '2026-11-02T02:59:00Z', '2026-11-02T03:00:00Z'].map((x) => open(evening, x)), [false, true, true, false]);
+  // The night the clock goes forward: 02:00 to 03:00 doesn't exist there. A window over midnight still ends where it says.
+  const night = w({ start: '22:00', end: '02:30' });
+  assert.deepEqual(['2026-03-08T06:59:00Z', '2026-03-08T07:00:00Z', '2026-03-08T07:29:00Z'].map((x) => open(night, x)), [true, false, false]);
+  // The night it goes back, 01:30 comes twice, and both are inside.
+  assert.deepEqual(['2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z', '2026-11-01T07:30:00Z'].map((x) => open(night, x)), [true, true, false]);
+  // The same moment is judged the same for an approver anywhere: Kolkata, Berlin and New York write it differently.
+  for (const at of ['2026-06-10T06:30:00+05:30', '2026-06-10T03:00:00+02:00', '2026-06-09T21:00:00-04:00']) assert.equal(open(evening, at), true);
+});

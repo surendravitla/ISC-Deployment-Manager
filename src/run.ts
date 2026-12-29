@@ -11,6 +11,7 @@
  *   audit.jsonl           append-only event log
  *   report.html           change-board report
  */
+import { stillMine } from './slowdown';
 import { readText } from './text';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -73,6 +74,7 @@ export class Run {
   }
 
   save(name: string, data: unknown): string {
+    stillMine();
     const p = join(this.dir, name);
     // Written under another name first: the app stopping part-way never leaves half a file behind.
     if (typeof data !== 'string' && isSealedName(name)) writeAtomic(p, seal(this.dataDir, data));
@@ -87,6 +89,7 @@ export class Run {
   }
 
   audit(event: string, actor = '', details: Record<string, unknown> = {}): void {
+    stillMine();
     // The time, the event and the person are the entry's own: a detail of the same name never replaces them.
     const entry = { at: now(), event, actor };
     // Each entry carries the SHA-256 of the line before it, so a line changed or taken out later shows.

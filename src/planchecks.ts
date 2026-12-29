@@ -12,7 +12,7 @@ import { IscClient } from './client';
 import { observationsOf } from './gate';
 import { featureOff, loadRules } from './platform';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
-import { isMasked, looksSecret } from './secrets';
+import { declaredSecretNames, isMasked, looksSecret } from './secrets';
 
 export interface Caution { id: string; key: string; text: string; /** All objects of a caution that is said once for several. */ keys?: string[] }
 
@@ -136,6 +136,24 @@ function ownersOf(bundle: ExportDoc, matched: Set<string>): Map<string, string[]
 
 const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
+/** A value given to something called a password or token in the code of a rule or a script. */
+const IN_CODE = /(?:password|passwd|pwd|secret|api_?key|(?:access_?)?token)["']?\s*(?:=|:|,|\()\s*["'](?!\$|\{\{|%%|\*{4})([^"'\s]{6,})["']/i;
+
+/** Fields that hold a secret anybody can read. Those SailPoint knows as secret are kept by it and come masked. */
+export function plainSecrets(object: unknown, known: Set<string> = new Set()): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown, path: string, name: string): void => {
+    if (typeof v === 'string') {
+      if (isMasked(v) || !v || known.has(name) || /^\$\{secret:/.test(v)) return;
+      const code = v.length > 40 && /[;{}\n]/.test(v);
+      if (code ? IN_CODE.test(v) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(v) : looksSecret(name, v)) out.push(path);
+    } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`, name));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k, k);
+  };
+  walk(object, '', '');
+  return out;
+}
+
 export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null; matched?: string[] } = {}): Promise<PlanCheckResult> {
   const out: PlanCheckResult = { cautions: [], blockers: [], notes: [] };
   const tenant = target.tenantName;
@@ -178,6 +196,17 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       if (bytes > sizeWarn) {
         out.cautions.push({ id: `size:${key}`, key, text: `${key} is ${(bytes / 1_000_000).toFixed(1)} MB. Workflows this large are slow to import and may be refused.` });
       }
+    }
+  }
+
+  // The same for everything else: a password in the code of a rule, a token in a transform or a form.
+  for (const it of bundle.objects) {
+    const key = keyOf(it), type = key.split('::')[0];
+    if (['WORKFLOW', 'DELETE', 'CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'BRANDING_LOGO'].includes(type)) continue;
+    const found = plainSecrets(it.object, declaredSecretNames(it.object));
+    if (found.length) {
+      out.cautions.push({ id: `plain-secret:${key}`, key, text: `${key} holds what looks like ${found.length === 1 ? 'a password or token' : `${found.length} passwords or tokens`} in plain text (${found.slice(0, 4).join(', ')}${found.length > 4 ? ', ...' : ''}). `
+        + `It would be copied to ${tenant} as it is, and anyone who can read an export of either tenant can see it.` });
     }
   }
 

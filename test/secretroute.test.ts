@@ -317,12 +317,60 @@ test('a custom connector the target lacks is created, its .zip uploaded as the C
   // A second deployment finds it and only adds a version, with a caution that a version can't be rolled back.
   const q = await go('CHG41');
   assert.equal(q.coverage.connectors[0].inTarget, true);
-  assert.ok(q.cautions.some((c: any) => /can't remove a version/.test(c.text ?? c)), JSON.stringify(q.cautions));
+  assert.ok(q.cautions.some((c: any) => /makes the version before it the one in use again/.test(c.text ?? c)), JSON.stringify(q.cautions));
+  assert.equal(await deploy('CHG41'), 0);
+  assert.equal((prd.ext.connectors[0] as any).latest, 2, 'the new version is the one in use');
+  assert.equal(await cli('rollback', '--run', 'runs/CHG41', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.equal((prd.ext.connectors[0] as any).latest, 1, 'the earlier version is in use again');
+  assert.deepEqual(json('runs/CHG41/rollback.json').notPutBack ?? [], []);
 
   assert.equal(await cli('rollback', '--run', 'runs/CHG40', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
   assert.equal(prd.ext.connectors.length, 0, 'the connector the deployment created is deleted');
   assert.ok(json('runs/CHG40/rollback.json').deleted.includes('CUSTOM_CONNECTOR::acme-test-connector'));
   delete process.env.ISCDM_DATA_DIR;
+});
+
+test('a custom connector whose file SailPoint refuses leaves no empty connector behind', async () => {
+  const { prd } = env;
+  const { saveAttachment, withPseudoItems } = await import('../src/coverage');
+  const dataDir = process.cwd();
+  process.env.ISCDM_DATA_DIR = dataDir;
+  const z = saveAttachment(dataDir, 'acme-bad-0.1.0.zip', Buffer.from('PK no specification'));
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { custom_connectors: true }, connector_file_approval: false } }));
+  writeFileSync('select.txt', 'TRANSFORM::*\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  writeFileSync('bundle.json', JSON.stringify(withPseudoItems(json('bundle.json'), [{ kind: 'custom-connector', connector: 'acme-bad', name: z.name, bytes: z.bytes, sha256: z.sha256 }], [])));
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/CHG42', '--ticket', 'CHG42', '--title', 'connector', '--author', 'test-author', '--canaries', 'canaries.txt');
+  assert.notEqual(await deploy('CHG42'), 0);
+  assert.equal(prd.ext.connectors.length, 0, 'the empty connector is gone again');
+  assert.deepEqual(json('runs/CHG42/connectors-created.json'), []);
+  delete process.env.ISCDM_DATA_DIR;
+});
+
+test('a source on a custom SaaS connector is made with the connector of that name in the target', async () => {
+  const { sbx, prd } = env;
+  const own = (desc: string, script: string, id: string) => item('SOURCE', 'Acme AD', { description: desc, connector: script, connectorName: 'acme-saas', type: `${script.slice(0, 35)}9`, cluster: { type: 'CLUSTER', id: 'c1', name: 'sp_connect_proxy_cluster' },
+    connectorAttributes: { address: 'https://saas.acme.example', spConnectorSpecId: `${script.slice(0, 35)}9`, spConnectorInstanceId: `instance-${script.slice(0, 4)}` } }, id);
+  sbx.add(own('one', 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1', 'SBX-AD'));
+  // It isn't there: said in the plan.
+  prd.ext.connectorList = [{ name: 'Delimited File', scriptName: 'delimited-file' }];
+  await plan('CHG43', { source_route: true });
+  assert.match(json('runs/CHG43/plan.json').blockers.join(' '), /runs on the SaaS connector "acme-saas", which .* doesn't have/);
+  // There and not licensed: a caution.
+  prd.ext.connectorList = [{ name: 'acme-saas', scriptName: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1', connectorMetadata: { licenseEnabled: 'false', platform: 'sp-connect' } }];
+  await plan('CHG44', { source_route: true });
+  assert.deepEqual(json('runs/CHG44/plan.json').blockers, []);
+  assert.match(JSON.stringify(json('runs/CHG44/plan.json').cautions), /not licensed/);
+  assert.equal(await deploy('CHG44'), 0, readFileSync('runs/CHG44/audit.jsonl', 'utf8').slice(-900));
+  const made = prd.writes.find((w) => w.key === 'SOURCE::Acme AD')!.body as any;
+  assert.equal(made.connector, 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1');
+  assert.ok(!JSON.stringify(made).includes('aaaaaaaa') && !JSON.stringify(made).includes('proxy') && !made.connectorAttributes.spConnectorInstanceId, JSON.stringify(made));
+  // Later the ids that differ are no change.
+  prd.add(own('one', 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1', 'PRD-AD'));
+  sbx.add(own('two', 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1', 'SBX-AD'));
+  assert.equal(await plan('CHG45', { source_route: true }), 0);
+  const seen = json('runs/CHG45/plan.json').coverage.sources[0].changes;
+  assert.ok(seen.length === 1 && JSON.stringify(seen).includes('description'), JSON.stringify(seen));
 });
 
 test('a source update and its rollback never send fields that only the export has', async () => {
@@ -402,9 +450,10 @@ test('a create policy SailPoint adds to a new source goes again; one an older so
   assert.deepEqual((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies, []);
   (prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies = [{ name: 'By hand', usageType: 'UPDATE', fields: [] }];
   (sbx.objects['SOURCE::Acme AD'].object as any).description = 'New words';
-  assert.equal(await plan('CHG44', { source_route: true }), 0);
+  await plan('CHG44', { source_route: true });
+  assert.deepEqual(json('runs/CHG44/plan.json').blockers, []);
   assert.deepEqual(JSON.parse(readFileSync('runs/CHG44/plan.json', 'utf8')).modifies['SOURCE::Acme AD'].map((c: any) => c.path), ['description']);
-  assert.equal(await deploy('CHG44'), 0);
+  assert.equal(await deploy('CHG44'), 0, readFileSync('runs/CHG44/audit.jsonl', 'utf8').slice(-900));
   assert.equal((prd.objects['SOURCE::Acme AD'].object as any).provisioningPolicies.length, 1);
 });
 

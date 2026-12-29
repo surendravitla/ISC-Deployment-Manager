@@ -4,6 +4,7 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
+import { CLOUD_CLUSTER, ConnectorMove, currentVersion, useVersion, connectorIn, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
 import { makeDir } from './shared';
 import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
@@ -283,7 +284,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         cautions.push({ id: `connector-version:${key}`, key, text: found === false
           ? `${key}: there is no custom connector named "${name}" in ${i.target.tenantName}, so it is created there and then this version is uploaded. A rollback that also deletes what was added removes it.`
           : found
-          ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. A rollback can't remove a version: to go back, upload the earlier .zip.`
+          ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. Its sources run on it from then on. A rollback makes the version before it the one in use again; the new one stays in the list of versions.`
           : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed, so it isn't known whether "${name}" is there; it is created if missing.` });
       }
       highRisk.push(`${key}: a custom connector version is uploaded (${it.object?.name}, checksum ${String(it.object?.sha256).slice(0, 12)}).`);
@@ -297,6 +298,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   // Sources: route, secrets, kept lists, connector files.
   const names = secretNames(i.dataDir);
   let clusters: any[] | null = null;
+  let connectors: ListedConnector[] | null | undefined;
   const filled = { applied: [] as AppliedSubstitution[], missing: [] as string[] };
   const here = envFor(i.names);
   // A source with attached files is planned even when nothing else in it changed, so its files are compared.
@@ -326,6 +328,15 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (!targetFull && Array.isArray(can) && can.includes('PROVISIONING') && !(Array.isArray(policies) && policies.some((y: any) => String(y?.usageType).toUpperCase() === 'CREATE'))) {
       cautions.push({ id: `no-create-policy:${sp.key}`, key: sp.key, text: `${sp.key} is new, can create accounts and comes without a create policy (Create Profile in SailPoint). SailPoint then uses its own defaults for new accounts. ${originOf(i.bundle) ? 'If the source has one elsewhere, export it again with its policy' : 'The sandbox has none either. Add one there if accounts need values of your own'}.` });
     }
+    if (sp.create) {
+      connectors ??= await connectorsThere(i.target);
+      const src = sandboxFull ?? it.object, there = connectors ? connectorIn(connectors, src) : undefined, called = connectorNameOf(src);
+      if (connectors && !there && isSaas(src) && !items.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
+        blockers.push(`${sp.key} runs on the SaaS connector "${called}", which ${i.target.tenantName} doesn't have. Upload the connector there first, or add it to this deployment.`);
+      } else if (there && !licensed(there) && !i.bundle.objects.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
+        cautions.push({ id: `license:${sp.key}`, key: sp.key, text: `${sp.key}: SailPoint lists the connector "${there.name}" as not licensed in ${i.target.tenantName}. It then refuses the new source with "Missing source license". Ask your SailPoint contact before the deploy.` });
+      }
+    }
     cov.sources.push(sp);
     cov.routes[sp.key] = viaHub ? 'object' : sp.route;
     blockers.push(...sp.problems);
@@ -336,7 +347,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (sp.create && !refs.some((y) => y.type === 'CLUSTER' && y.name) && sp.secrets.some((s) => s.state === 'supplied')) {
         cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key} names no virtual appliance cluster. SailPoint then refuses its password, and the source is taken away again, unless its connector runs in SailPoint's cloud. Name a cluster of ${i.target.tenantName} in the source.` });
       }
-      for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name)) {
+      for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name && y.name !== CLOUD_CLUSTER)) {
         clusters ??= await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null);
         const mine = clusters?.find((c) => String(c.name) === r.name);
         if (mine && sp.create && clusterTrouble(mine) && sp.secrets.some((s) => s.state === 'supplied')) {
@@ -794,6 +805,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
       dataDir: c.dataDir, typed: c.inputs.typed?.[key], env, resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
       deployed: c.rollback ? c.run.load<ExportDoc>('bundle.json', { objects: [] }).objects.find((o) => keyOf(o).toLowerCase() === key.toLowerCase())?.object : undefined, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
+      connectorJustMade: (s) => c.bundle.objects.some((y) => y.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(s, String(y.self?.name))),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
     });
@@ -898,7 +910,8 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const bytes = attachmentBytes(c.run, c.dataDir, a);
     // Found again by name at deploy time: created if it isn't there, then the .zip is sent as SailPoint's CLI sends it.
     let conn = findConnector((await customConnectors(c.target)) ?? [], name);
-    let created = false;
+    // Made by an earlier try of this deployment: still its own.
+    let created = !!conn && c.run.load<CustomConnector[]>('connectors-created.json', []).some((x) => x.id === String(conn!.id));
     if (!conn) {
       w.say?.(`Creating custom connector ${name}`);
       conn = (await callNamed<CustomConnector>(c.target, `Create connector ${name}`, 'POST', 'custom_connectors', {}, { data: { alias: name } })).data;
@@ -909,7 +922,32 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       c.audit('connector-created', { connector: name, id: conn.id });
     }
     w.say?.(`Uploading ${a.name} to connector ${name}`);
-    await callNamed(c.target, `Upload connector ${name}`, 'POST', 'custom_connector_version', { id: String(conn.id) }, { data: bytes, headers: { 'Content-Type': 'application/zip' } });
+    const id = String(conn.id);
+    const was = created ? null : await currentVersion(c.target, id);
+    const up = await callNamed<{ version?: number }>(c.target, `Upload connector ${name}`, 'POST', 'custom_connector_version', { id }, { data: bytes, headers: { 'Content-Type': 'application/zip' } }).catch(async (e) => {
+      if (!created) throw e;
+      // SailPoint checks the file only now. The connector made for it a moment ago holds nothing, so it goes again.
+      w.say?.(`SailPoint refused the file: deleting the empty connector ${name} again`);
+      const gone = await callNamed(c.target, `Delete connector ${name}`, 'DELETE', 'custom_connector', { id }).then(() => true, () => false);
+      if (gone) {
+        c.run.save('connectors-created.json', c.run.load<CustomConnector[]>('connectors-created.json', []).filter((x) => x.id !== id));
+        c.audit('connector-deleted', { connector: name, id });
+      } else (e as Error).message += ` An empty connector named ${name} was left in ${c.target.tenantName} and could not be deleted: delete it in SailPoint, under Admin, Connections, Connectors.`;
+      throw e;
+    });
+    // An upload adds a version. Which one the sources run on is said by the connector's tag "latest", which can stay where it was.
+    const version = Number(up?.data?.version) || null;
+    if (!created) {
+      const moves = c.run.load<ConnectorMove[]>('connectors-updated.json', []).filter((x) => x.id !== id);
+      const first = c.run.load<ConnectorMove[]>('connectors-updated.json', []).find((x) => x.id === id);
+      c.run.save('connectors-updated.json', [...moves, { id, alias: name, from: first?.from ?? was, to: version }]);
+    }
+    const inUse = await currentVersion(c.target, id);
+    if (version && inUse !== null && inUse !== version) {
+      w.say?.(`Making version ${version} of ${name} the one in use`);
+      await useVersion(c.target, id, name, version);
+    }
+    if (version) c.audit('connector-version', { connector: name, version, before: was });
     recordUploaded(c.dataDir, c.target.tenantName, `connector ${name}`, [{ name: 'connector', sha256: a.sha256 }]);
     c.audit('connector-uploaded', { connector: name, file: a.name, sha256: a.sha256 });
     return { action: created ? 'created' : 'updated', id: String(conn.id) };

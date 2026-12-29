@@ -119,11 +119,11 @@ export const EVENT_LABELS: Record<string, string> = {
   'app-closed-while-running': 'App closed while a step was running', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'held-back-refused': 'Held-back objects not deployed (changed since the plan)', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
   'paused-reminder': 'Reminder: deploy still paused', 'tasks-running': 'SailPoint tasks were running',
   watched: 'Re-checked after deploy', 'watch-failed': 'Re-check could not run', 'evidence-exported': 'Evidence exported',
-  notified: 'Notified', 'ticket-checked': 'Change ticket checked', 'ticket-update-failed': 'Change ticket not updated', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated',
+  notified: 'Notified', 'ticket-evidence': 'Evidence put on the change ticket', 'ticket-closed': 'Change ticket closed', 'ticket-checked': 'Change ticket checked', 'ticket-update-failed': 'Change ticket not updated', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated',
   'deploy-failed': 'Deploy failed', deleted: 'Deleted', 'restored-objects': 'Objects restored',
   'secrets-to-enter': 'Secrets to enter in SailPoint', 'secret-supplied': 'Secret supplied (not saved)', 'secrets-typed': 'Secrets typed on the deploy screen (not saved)',
-  'secret-lost': 'Secret lost in a write (stopped)', 'source-tested': 'Source connection tested', 'connector-uploaded': 'Connector file uploaded',
-  'workflow-left-off': 'Workflow left switched off', 'confighub-backup': 'Config Hub backup taken', 'confighub-record': 'Config Hub record kept',
+  'secret-lost': 'Secret lost in a write (stopped)', 'source-tested': 'Source connection tested', 'connector-uploaded': 'Connector uploaded', 'approval-lapsed': 'An approval no longer counts: the account is disabled', 'connector-created': 'Custom connector created', 'connector-version': 'Version of a custom connector put into use', 'connector-deleted': 'Empty custom connector deleted again',
+  'workflow-left-off': 'Workflow left switched off', 'confighub-backup': 'Config Hub backup taken', 'confighub-backup-before': 'Config Hub backup before the deploy', 'confighub-record': 'Config Hub record kept',
 };
 
 export const CHECK_LABELS: Record<string, string> = {

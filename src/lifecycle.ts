@@ -4,16 +4,16 @@
  */
 import { fieldList, plainError, rollbackLines, verifyFailure } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
-import { checkPlan, openApprovals, requirementsNow } from './policy';
+import { checkPlan, openApprovals, requirementsNow, stagesOf } from './policy';
 import { IscClient, IscError } from './client';
-import { NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
+import { attachToTicket, closeTicket, NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
 import { RECORD_PREFIX, pruneRecords, recordUpload, requestBackup } from './confighub';
 import { isRateLimitWait, moment } from './ratelimit';
 import * as pipeline from './pipeline';
 import { Plan } from './pipeline';
 import { Approval, NotifyEvent, Policy } from './policy';
 import { render } from './report';
-import { exportEvidence } from './evidence';
+import { evidenceZip, exportEvidence } from './evidence';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
 
@@ -229,7 +229,28 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
         ...(v.rollback ? { todo: 'No action is needed. The app rolled the deployment back automatically. A second message describes what was done.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);
   }
+  await finishTicket(run, policy, actor, v.passed);
   return v;
+}
+
+/**
+ * The last word on the change ticket: the evidence is put on it, and it is closed when everything passed in the last stage. A ticket
+ * system that is away or refuses it is noted, and never changes how the deployment ended.
+ */
+async function finishTicket(run: Run, policy: Policy, actor: string, passed: boolean): Promise<void> {
+  const p = run.load<Plan>('plan.json');
+  const step = async (event: string, work: () => Promise<Record<string, unknown> | null>): Promise<void> => {
+    try { const done = await work(); if (done) run.audit(event, actor, { system: policy.ticket.system, ...done }); } catch (e) { run.audit('ticket-update-failed', actor, { what: event, error: (e as Error).message }); }
+  };
+  if (!p.ticket) return;
+  if (policy.ticket.attach_evidence) {
+    await step('ticket-evidence', async () => {
+      const z = evidenceZip(run, passed ? 'attached to the ticket after the checks' : 'attached to the ticket');
+      return (await attachToTicket(policy, p.ticket, z.name, z.data)) ? { file: z.name } : null;
+    });
+  }
+  const path = stagesOf(policy), last = !path.length || path[path.length - 1].name === p.stage;
+  if (passed && last) await step('ticket-closed', async () => { const as = await closeTicket(policy, p.ticket, `Deployed and verified by ISC Deployment Manager (${run.id}).`); return as ? { as } : null; });
 }
 
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord): Promise<void> {
@@ -260,6 +281,7 @@ export async function rollbackRun(run: Run, target: IscClient, policy: Policy, a
   }
   await close(run, policy, actor, 'rolled back');
   await announceRollback(run, policy, target, actor, r);
+  await finishTicket(run, policy, actor, false);
   return r;
 }
 

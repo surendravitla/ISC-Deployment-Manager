@@ -4,7 +4,7 @@
  * without the header is tried a couple of times, then waits; and the app spaces its own calls per tenant.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -265,7 +265,7 @@ test('details are read for the sources asked about only, and for none when they 
 test('a record held by a computer whose network went away is waited for, not taken for an answer of SailPoint', async () => {
   configureRateLimits({ dir: env.dir });
   mkdirSync(join(env.dir, 'locks'), { recursive: true });
-  const at = (ago: number) => writeFileSync(join(env.dir, 'locks', 'rate-limits.lock'), JSON.stringify({ owner: 'LAPTOP-A#1', host: 'LAPTOP-A', at: new Date(Date.now() - ago).toISOString() }));
+  const at = (ago: number) => { const f = join(env.dir, 'locks', 'rate-limits.lock'), t = new Date(Date.now() - ago); writeFileSync(f, JSON.stringify({ owner: 'LAPTOP-A#1', host: 'LAPTOP-A', at: t.toISOString() })); utimesSync(f, t, t); };
   at(23_000);
   const began = Date.now();
   await reserve('prd', 'confighub_deploys');

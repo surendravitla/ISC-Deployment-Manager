@@ -1,18 +1,22 @@
 /** Several computers using the same data folder (the desktop app's shared-folder mode). */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { getJob, isBusy, startJob, waitForJob } from '../src/jobs';
-import { HOST, LockBusy, acquire, holdLease, syncedFolderProblem, withLock } from '../src/shared';
+import { HOST, LockBusy, acquire, holdLease, openData, syncedFolderProblem, withLock } from '../src/shared';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'iscdm-shared-'));
 const otherPc = (at = new Date()) => JSON.stringify({ owner: 'OTHER-PC#4242', host: 'OTHER-PC', at: at.toISOString(), what: 'x' });
 const putLock = (d: string, name: string, body: string) => {
   mkdirSync(join(d, 'locks'), { recursive: true });
-  writeFileSync(join(d, 'locks', `${name}.lock`), body);
+  const p = join(d, 'locks', `${name}.lock`);
+  writeFileSync(p, body);
+  // As old as it says it is, by the clock of the folder.
+  const at = new Date(JSON.parse(body).at);
+  utimesSync(p, at, at);
 };
 
 test('a lock held on another computer is refused with its name; a stale one is taken over', () => {
@@ -65,7 +69,9 @@ test('a step running on another computer stays running while it sends heartbeats
     startedAt: new Date(Date.now() - 20 * 60_000).toISOString(), host: 'OTHER-PC', owner: 'OTHER-PC#4242', heartbeatAt: beat.toISOString() });
   writeFileSync(join(d, 'jobs', `${id}.json`), rec(new Date()));
   assert.equal(getJob(d, id)!.status, 'running');
-  writeFileSync(join(d, 'jobs', `${id}.json`), rec(new Date(Date.now() - 10 * 60_000)));
+  const old = new Date(Date.now() - 10 * 60_000);
+  writeFileSync(join(d, 'jobs', `${id}.json`), rec(old));
+  utimesSync(join(d, 'jobs', `${id}.json`), old, old);
   const j = getJob(d, id)!;
   assert.equal(j.status, 'failed');
   assert.match(j.error!, /OTHER-PC stopped working on this step\. Check the deployment before trying again/);
@@ -81,6 +87,45 @@ test('a step from an earlier run of the app on this computer is called stopped, 
   const j = getJob(d, id)!;
   assert.equal(j.status, 'failed');
   assert.match(j.error!, /restarted while this step was running\. Check the deployment before trying again/);
+});
+
+test('the clocks of two laptops can differ: only the time of the folder says whether a lock was left behind', () => {
+  const d = dir();
+  // Renewed a moment ago by a laptop whose clock is ten minutes behind: still in use.
+  putLock(d, 'job-CHG20', otherPc());
+  writeFileSync(join(d, 'locks', 'job-CHG20.lock'), otherPc(new Date(Date.now() - 10 * 60_000)));
+  assert.equal(isBusy('CHG20', d), true);
+  assert.throws(() => acquire(d, 'job-CHG20', 'Deployment CHG20'), LockBusy);
+  // Left behind ten minutes ago by one whose clock is ten minutes ahead: free.
+  const old = new Date(Date.now() - 10 * 60_000), p = join(d, 'locks', 'job-CHG20.lock');
+  writeFileSync(p, otherPc());
+  utimesSync(p, old, old);
+  assert.equal(isBusy('CHG20', d), false);
+});
+
+test('a laptop that slept through a take-over writes nothing more, to the tenant or to the records', async () => {
+  const { Run } = await import('../src/run');
+  const { stillMine } = await import('../src/slowdown');
+  const d = dir(), run = new Run(join(d, 'runs', 'CHG21'));
+  let wake: () => void = () => undefined;
+  const wrote: string[] = [];
+  const j = startJob(d, 'deploy', 'CHG21', 'test-deployer', async () => {
+    run.audit('deploy-started', 'test-deployer');
+    stillMine(); wrote.push('one');
+    await new Promise<void>((r) => { wake = r; });
+    try { stillMine(); wrote.push('two'); } finally { run.audit('deploy-failed', 'test-deployer'); }
+  }, undefined, 'acme-prod');
+  await new Promise((r) => setTimeout(r, 20));
+  // The other laptop finds both locks left behind and takes them.
+  for (const name of ['job-CHG21', 'writes-acme-prod']) { unlinkSync(join(d, 'locks', `${name}.lock`)); putLock(d, name, otherPc()); }
+  wake();
+  const done = await waitForJob(d, j.id);
+  assert.equal(done.status, 'failed');
+  assert.match(done.error!, /Another computer took over this deployment/);
+  assert.deepEqual(wrote, ['one']);
+  assert.deepEqual(run.events().map((e) => e.event), ['deploy-started']);
+  // What the other one holds is left alone.
+  assert.match(readFileSync(join(d, 'locks', 'job-CHG21.lock'), 'utf8'), /OTHER-PC/);
 });
 
 test('scheduled checks run on one computer at a time', () => {
@@ -206,4 +251,23 @@ test('activity entries are chained: a changed, removed or added line is reported
   assert.match(run.activityProblem()!, /doesn't join up at entry 2/, 'the line before the first chained entry is covered too');
   writeFileSync(file, good);
   assert.equal(run.activityProblem(), null);
+});
+
+test('data of a newer version is refused, and the first start of a newer version keeps a copy to go back to', async () => {
+  const { existsSync, readdirSync } = await import('node:fs');
+  const d = dir();
+  assert.equal(openData(d, '1.2.0'), null, 'nothing to copy in a new folder');
+  // As version 1.1 left it.
+  const old = dir();
+  writeFileSync(join(old, 'policy.json'), '{"a":1}');
+  mkdirSync(join(old, 'runs', 'CHG1'), { recursive: true });
+  assert.equal(openData(old, '1.2.0'), 'backup-before-1.2.0');
+  assert.equal(readFileSync(join(old, 'backup-before-1.2.0', 'policy.json'), 'utf8'), '{"a":1}');
+  assert.ok(!existsSync(join(old, 'backup-before-1.2.0', 'runs')), 'the deployments stay where they are');
+  assert.equal(openData(old, '1.2.1'), null, 'once');
+  // Later a newer version was here.
+  writeFileSync(join(old, 'data-format.json'), JSON.stringify({ format: 99, version: '3.0.0', backup: 'backup-before-3.0.0' }));
+  const before = readdirSync(old).sort();
+  assert.throws(() => openData(old, '1.2.1'), /last used by version 3\.0\.0.*Nothing was changed.*backup-before-3\.0\.0/);
+  assert.deepEqual(readdirSync(old).sort(), before);
 });

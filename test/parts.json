@@ -109,7 +109,9 @@
   "The sandbox matches",
   "Planning",
   "Plan again",
-  "Make the plan"
+  "Make the plan",
+  "Workflows on or off",
+  "Leave all of them off, to be switched on later"
  ],
  "Deployment": [
   "Post-deployment verification",
@@ -261,7 +263,7 @@
   "added",
   "modified",
   "deleted",
-  "No identity profile changes in this deployment (or no test identities were chosen), so there are no attribute changes to",
+  "No identity profile changes in this deployment, so there are no attribute changes to preview.",
   "Previewed with the data of",
   "test identities",
   "This can't be previewed",
@@ -322,7 +324,8 @@
   "Resume deploy to",
   "REQUESTED",
   "Made by ~",
-  "Open the run in ~"
+  "Open the run in ~",
+  "Get another lifecycle state"
  ],
  "Settings": [
   "Settings",
@@ -461,7 +464,7 @@
   "Reason",
   "How strict should approvals be?",
   "This computer's address",
-  "Connector files need their own approval",
+  "Connector files and custom SaaS connectors need their own approval",
   "Sandbox source to check",
   "Folder",
   "Push to the repository",
@@ -508,7 +511,17 @@
   "Name or email in the pipeline",
   "User name in SailPoint",
   "Copy the key",
-  "I have saved it"
+  "I have saved it",
+  "Deploy rights",
+  "Only these governance groups",
+  "Your own checks after a deploy",
+  "An address has to answer",
+  "A search in SailPoint has to find a number",
+  "Back up to Configuration Hub before each deploy",
+  "Keep the full copies for",
+  "Keep finished deployments for",
+  "Put the evidence on the ticket",
+  "When everything passed, move the ticket to"
  ],
  "Export to Git": [
   "Export to Git",

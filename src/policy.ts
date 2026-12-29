@@ -83,6 +83,8 @@ export interface Policy {
   respect_confighub_approvals: boolean;
   /** After each deploy, ask Configuration Hub for a backup of the target named after the ticket. */
   backup_after_deploy: boolean;
+  /** Before each deploy, take such a backup and wait for it. Without it nothing is written. */
+  backup_before_deploy: boolean;
   /** After each deploy, upload exactly what was deployed to Configuration Hub's Uploads, named after the ticket. */
   record_in_confighub: boolean;
   /**
@@ -115,6 +117,10 @@ export interface Policy {
   /** When deploys may happen. Empty = any time. */
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
+  /** Checks of your own after each deploy. */
+  smoke_checks: SmokeCheck[];
+  /** Who may deploy which object types, for those that not every deployer may. */
+  deploy_rights: DeployRight[];
   /** Extra approvals for risky changes, on top of min_approvals. */
   approval_rules: ApprovalRule[];
   /** Copies of the evidence (plan, approvals, deploy, verification, report) kept outside the app. */
@@ -228,6 +234,25 @@ export interface FreezePeriod {
   stages?: string[];
 }
 
+/** A check of your own after each deploy. One that fails counts like any other failed check. */
+export interface SmokeCheck {
+  name: string;
+  kind: 'url' | 'search';
+  /** url: the address, the status it has to answer with (200), and a text that has to be in the answer. */
+  url?: string;
+  status?: number;
+  contains?: string;
+  /** search: SailPoint's own search language, and how many have to be found. */
+  index?: 'identities' | 'accessprofiles' | 'roles' | 'entitlements';
+  query?: string;
+  compare?: 'at_least' | 'at_most' | 'exactly';
+  count?: number;
+  stages?: string[];
+}
+
+/** Only these people deploy and roll back deployments with objects of these types. */
+export interface DeployRight { types: string[]; groups: string[]; users: string[] }
+
 export interface ApprovalRule {
   name: string;
   when: {
@@ -247,6 +272,10 @@ export interface EvidenceSettings {
   azure_blob?: boolean;
   /** Upload to S3 (bucket and prefix; credentials from the usual AWS environment variables). */
   s3?: { bucket: string; prefix?: string; region?: string };
+  /** Days after its last step that a finished deployment keeps its full copies of the tenant, which a rollback needs. 0 or absent: always. */
+  keep_copies_days?: number;
+  /** Days after its last step that a finished deployment is kept at all. 0 or absent: always. */
+  keep_deployments_days?: number;
 }
 
 /** admins change the settings; nobody can while it is empty. */
@@ -265,6 +294,10 @@ export interface TicketSettings {
   require_approved: boolean;
   post_updates: boolean;
   approved_values: string[];
+  /** After the checks and after a rollback, put the evidence (.zip) on the ticket. */
+  attach_evidence?: boolean;
+  /** Once everything passed in the last stage: the Jira transition, or the state ServiceNow gets. Empty: the ticket stays open. */
+  close_as?: string;
 }
 
 export const DEFAULT_POLICY: Policy = {
@@ -291,6 +324,7 @@ export const DEFAULT_POLICY: Policy = {
   deploy_via: 'auto',
   respect_confighub_approvals: false,
   backup_after_deploy: false,
+  backup_before_deploy: false,
   record_in_confighub: false,
   confighub_records_keep: 5,
   confighub_record_prefix: 'RECORD ONLY - do not deploy: ',
@@ -314,6 +348,8 @@ export const DEFAULT_POLICY: Policy = {
   environments: {},
   change_windows: [],
   freeze_periods: [],
+  smoke_checks: [],
+  deploy_rights: [],
   approval_rules: [],
   evidence: {},
   drift: { every_hours: 0, keep_days: 365 },
@@ -381,6 +417,13 @@ export function stagesOf(policy: Policy): Stage[] {
 }
 
 /** One person on their own computer ("Just me"): there is nobody else to approve. What is saved in Settings still counts. */
+/** What the records are worth as proof where the app runs on people's own computers; null on a server, where people have no access to the files. */
+export function recordNote(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!env.ISCDM_FOLDER_FILE) return null;
+  return env.ISCDM_ALONE === '1'
+    ? "Not tamper-proof: these records were made and kept on one person's own computer, and that person can change the files. The app runs there for that person alone and asks for no approval."
+    : 'Not tamper-proof: these records are kept in a folder the team shares, and everybody who can write to that folder can change its files, approvals included. The app shows a changed or missing line of the activity, but not one made up with care. For records nobody can change, use the company server, or copy the evidence to storage that keeps files unchangeable.';
+}
 export const worksAlone = (): boolean => process.env.ISCDM_ALONE === '1';
 
 export function loadPolicy(path?: string | null): Policy {
@@ -438,6 +481,8 @@ export interface Approval {
   acknowledged?: string[];
   /** Given in the app for a pipeline: the other names the pipeline may know this approver by. */
   alsoKnownAs?: string[];
+  /** Why it no longer counts, although it was given. */
+  lapsed?: string;
 }
 
 export interface PlanLike {
@@ -480,7 +525,7 @@ export const writersOf = (plan: Pick<PlanLike, 'author' | 'writers'>): Set<strin
 
 /** Approvers that count: approvals of this exact bundle, minus whoever wrote it when self-approval is forbidden. */
 export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): Set<string> {
-  const valid = new Set(approvals.filter((a) => a.decision === 'approve' && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
+  const valid = new Set(approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
   if (policy.forbid_self_approval) for (const w of writersOf(plan)) valid.delete(w);
   return valid;
 }

@@ -248,3 +248,21 @@ test('a team folder that went away is never made again, also when Windows still 
   makeDir(join(env.dir, 'x', 'y')); assert.ok(existsSync(join(env.dir, 'x', 'y')));
   rememberHome(join(env.dir, 'none'));
 });
+
+test('an approver whose account was disabled before the deploy no longer counts', async () => {
+  policy({ min_approvals: 1 });
+  group('Acme Approvers', ['ada', 'ben']);
+  const id = await create();
+  await decide(o(), id, who('ada'), 'approve', '');
+  env.prd.addIdentity('gone-1', 'ada', 'Acme Staff', {});
+  env.prd.inactiveIdentities.add('gone-1');
+  const j = await startDeploy(o(), id, who('dee'));
+  const done = await waitForJob(o().dataDir, j.id);
+  assert.equal(done.status, 'failed');
+  assert.match(done.error!, /The approval of ada no longer counts: the account is disabled/);
+  assert.equal(env.prd.writes.length, 0);
+  // Somebody else approves, and it goes ahead.
+  await decide(o(), id, who('ben'), 'approve', '');
+  const k = await startDeploy(o(), id, who('dee'));
+  assert.equal((await waitForJob(o().dataDir, k.id)).status, 'succeeded');
+});

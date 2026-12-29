@@ -9,6 +9,8 @@
  * actions' source ids, approval schemes' group ids, ids inside workflow steps) are then replaced wherever
  * they occur. A reference that can't be found in the target stops the deploy before the first write.
  */
+import { VOLATILE } from './secrets';
+import { CLOUD_CLUSTER } from './connectors';
 import {
   AccessProfilesApi, CustomFormsApi, GovernanceGroupsApi, LifecycleStatesApi, RolesApi, SODPoliciesApi, SearchApi, WorkflowsApi,
 } from 'sailpoint-api-client';
@@ -61,6 +63,12 @@ const FIELDS: Record<string, string[]> = {
   SOD_POLICY: ['name', 'description', 'ownerRef', 'externalPolicyReference', 'policyQuery', 'compensatingControls', 'correctionAdvice', 'state', 'tags', 'violationOwnerAssignmentConfig', 'secondaryOwnerRefs', 'allowedControls', 'level', 'scheduled', 'type', 'conflictingAccessCriteria'],
   LIFECYCLE_STATE: ['name', 'technicalName', 'description', 'enabled', 'accountActions', 'accessProfileIds', 'emailNotificationOption', 'identityState', 'accessActionConfiguration', 'priority'],
 };
+/** What an export says about an object and SailPoint works out itself: never sent. */
+const READ_ONLY = new Set(['id', 'created', 'modified', 'creator', 'createdBy', 'modifiedBy', 'usedBy', 'members', 'memberCount', 'connections', 'connectionCount', 'segmentRefs', 'accessProfileRefs',
+  'accountActionRefs', 'identityProfileRef', 'identityCount', 'dimensionRefs', 'dimensions', 'dimensional', 'legacyMembershipInfo', 'privilegeLevel', 'executionCount', 'failureCount', 'sources', 'references']);
+/** Fields SailPoint has added since this version was made: passed on as they are, never dropped without a word. */
+export const fieldsNotKnown = (type: string, o: any): string[] => (FIELDS[type] ? Object.keys(o ?? {}).filter((f) => !FIELDS[type].includes(f) && !(FIXED[type] ?? []).includes(f) && !READ_ONLY.has(f) && !VOLATILE.has(f) && !f.startsWith('__')
+  && o[f] !== undefined && o[f] !== null) : []);
 const MOST_DESCRIPTION = 2000;
 /** Fields an update can't change. */
 const FIXED: Record<string, string[]> = { ACCESS_PROFILE: ['source'], LIFECYCLE_STATE: ['technicalName'], SOD_POLICY: ['type', 'policyQuery'] };
@@ -72,7 +80,7 @@ export interface ObjectChange {
   id: string;
   /** Fields written on update. */
   fields?: string[];
-  /** Fields that should be empty and that SailPoint kept filled, though it accepted the update. */
+  /** Fields that are not as planned: SailPoint kept one filled that should be empty, or doesn't take one it has added elsewhere. */
   notCleared?: string[];
 }
 
@@ -212,6 +220,8 @@ export class Resolver {
   /** Target id for a reference, "pending" for an object of this deployment not created yet, or null. */
   async resolve(type: string, name: string, sourceName?: string, sandboxId?: string): Promise<string | null> {
     if (sandboxId && this.matched.has(sandboxId)) return sandboxId;
+    // SailPoint's own cluster in front of its cloud: a source gets it by itself.
+    if (type === 'CLUSTER' && name === CLOUD_CLUSTER) return 'pending';
     // A person is found by name alone, whatever source the object that names them belongs to.
     const sig = `${type}|${name}|${type === 'IDENTITY' ? '' : sourceName ?? ''}|`;
     if (this.cache.has(sig) && this.cache.get(sig) !== null) return this.cache.get(sig)!;
@@ -368,8 +378,17 @@ async function stateThere(client: IscClient, body: any): Promise<SpItem | undefi
   return hit ? { version: 1, self: { type: 'LIFECYCLE_STATE', id: String(hit.id), name: String(hit.name) }, object: hit } : undefined;
 }
 
-async function createOne(client: IscClient, type: string, body: any): Promise<string> {
-  const b = pick(body, FIELDS[type]);
+async function createOne(client: IscClient, type: string, body: any): Promise<{ id: string; notTaken: string[] }> {
+  const others = fieldsNotKnown(type, body);
+  if (!others.length) return { id: await createWith(client, type, body, pick(body, FIELDS[type])), notTaken: [] };
+  // One field it doesn't take must not stop the object: then without them, and the check after the deploy names them.
+  return createWith(client, type, body, pick(body, [...FIELDS[type], ...others])).then((id) => ({ id, notTaken: [] as string[] }), async (e) => {
+    if (!(e instanceof IscError) || e.status !== 400) throw e;
+    return { id: await createWith(client, type, body, pick(body, FIELDS[type])), notTaken: others };
+  });
+}
+
+async function createWith(client: IscClient, type: string, body: any, b: any): Promise<string> {
   const what = `Create ${type} ${body.name}`;
   let made: any;
   switch (type) {
@@ -391,25 +410,57 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
   const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
   if (fixed.length) throw new IscError(`${type} "${body.name}": SailPoint doesn't let ${fixed.map(fieldWord).join(' and ')} of an existing one be changed. Give the changed one a new name, or delete it in the target and deploy it again.`);
   const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !same(body[f], current?.[f]));
-  if (!fields.length) return { fields: [], notCleared: [] };
+  const others = fieldsNotKnown(type, body).filter((f) => !same(body[f], current?.[f]));
+  if (!fields.length && !others.length) return { fields: [], notCleared: [] };
   const what = `Update ${type} ${body.name}`;
+  let whole = FIELDS[type];
   const write = async (ops: { op: string; path: string; value?: unknown }[]): Promise<void> => {
   switch (type) {
     case 'GOVERNANCE_GROUP': await client.call(what, () => client.api(GovernanceGroupsApi).patchWorkgroupV1({ id, jsonPatchOperation: ops as any })); break;
     case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).patchAccessProfileV1({ id, jsonPatchOperation: ops as any })); break;
     case 'ROLE': await client.call(what, () => client.api(RolesApi).patchRoleV1({ id, jsonPatchOperation: ops as any })); break;
     case 'FORM_DEFINITION': await client.call(what, () => client.api(CustomFormsApi).patchFormDefinitionV1({ formDefinitionID: id, body: ops as any })); break;
-    case 'WORKFLOW': await withOwnerOf(pick({ ...current, ...body }, FIELDS.WORKFLOW), (x) => client.call(what, () => client.api(WorkflowsApi).putWorkflowV1({ id, workflowBody: x as any }))); break;
+    case 'WORKFLOW': await withOwnerOf(pick({ ...current, ...body }, whole), (x) => client.call(what, () => client.api(WorkflowsApi).putWorkflowV1({ id, workflowBody: x as any }))); break;
     // Two lists: only the changed fields. Sending the whole policy with another list and another owner ends in an error inside SailPoint,
     // with part of it written. One with a query takes nothing but the whole policy.
     case 'SOD_POLICY': if (String(current?.type ?? body.type ?? '').toUpperCase() !== 'GENERAL') {
       await client.call(what, () => client.api(SODPoliciesApi).patchSodPolicyV1({ id, jsonPatchOperation: ops as any }));
-    } else await client.call(what, () => client.api(SODPoliciesApi).putSodPolicyV1({ id, sodPolicy: pick({ ...current, ...body }, FIELDS.SOD_POLICY) as any })); break;
+    } else await client.call(what, () => client.api(SODPoliciesApi).putSodPolicyV1({ id, sodPolicy: pick({ ...current, ...body }, whole) as any })); break;
     case 'LIFECYCLE_STATE': await client.call(what, () => client.api(LifecycleStatesApi).updateLifecycleStatesV1({ identityProfileId: body.__profileId, lifecycleStateId: id, jsonPatchOperation: ops as any } as any)); break;
     default: throw new IscError(`No update API for ${type}`);
   }
   };
-  await write(fields.map((f) => ({ op: 'replace', path: `/${f}`, value: body[f] })));
+  const ops = fields.map((f) => ({ op: 'replace', path: `/${f}`, value: body[f] }));
+  // SailPoint often refuses a whole change without saying which part it doesn't take: then one field at a time, and the refused ones are named.
+  if (ops.length) await write(ops).catch(async (e) => {
+    const single = ['GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'LIFECYCLE_STATE'].includes(type);
+    if (!single || ops.length < 2 || !(e instanceof IscError) || e.status !== 400) throw e;
+    let open = ops;
+    let why: { field: string; e: unknown }[] = [];
+    // One can need another: as long as something is taken, the rest is asked again.
+    for (let before = -1; open.length && open.length !== before;) {
+      before = open.length;
+      why = [];
+      const refused: typeof ops = [];
+      for (const op of open) await write([op]).catch((e1) => {
+        if (!(e1 instanceof IscError) || e1.status !== 400) throw e1;
+        refused.push(op);
+        why.push({ field: op.path.slice(1), e: e1 });
+      });
+      open = refused;
+    }
+    if (open.length === ops.length) throw e;
+    if (open.length) throw Object.assign(new IscError(`SailPoint refused ${open.length === 1 ? 'this field' : 'these fields'} of ${body.name}: ${why.map((x) => `${x.field} = ${JSON.stringify(body[x.field]).slice(0, 200)}`).join('; ')}. The others were written. Its answer: ${(why[0].e as Error).message}`), { status: 400 });
+  });
+  const notTaken: string[] = [];
+  const oneByOne = !(type === 'WORKFLOW' || (type === 'SOD_POLICY' && String(current?.type ?? body.type ?? '').toUpperCase() === 'GENERAL'));
+  if (others.length && !oneByOne) whole = [...FIELDS[type], ...others];
+  for (const f of oneByOne ? others : others.slice(0, 1)) {
+    await write([{ op: f in (current ?? {}) ? 'replace' : 'add', path: `/${f}`, value: body[f] }]).then(() => { fields.push(...(oneByOne ? [f] : others)); }, (e) => {
+      if (!(e instanceof IscError) || e.status !== 400) throw e;
+      notTaken.push(...(oneByOne ? [f] : others));
+    });
+  }
   // SailPoint accepts an update that empties a field and can leave the field as it was: read back, and asked in another way.
   let left = fields.filter((f) => body[f] === null);
   const filled = async (): Promise<string[]> => {
@@ -425,7 +476,7 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
     }
     left = await filled();
   }
-  return { fields, notCleared: left };
+  return { fields, notCleared: [...left, ...notTaken] };
 }
 
 /** One object as the target has it now; null for a type with no call of its own here. */
@@ -617,8 +668,8 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
       } else {
         say(`Creating ${key}`);
         o.onWriting?.(key, 'created');
-        let id: string;
-        try { id = await createOne(client, type, body); } catch (e) {
+        let id: string, notTaken: string[] = [];
+        try { ({ id, notTaken } = await createOne(client, type, body)); } catch (e) {
           // It came between the look and the call.
           const now = type === 'LIFECYCLE_STATE' && e instanceof IscError && [400, 409].includes(e.status ?? 0) ? await stateThere(client, body) : undefined;
           if (!now) throw e;
@@ -626,7 +677,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
           await updateOne(client, type, id, body, now.object ?? {});
         }
         r.created(key, id, it.self?.id ? String(it.self.id) : undefined);
-        changes.push({ key, action: 'created', id });
+        changes.push({ key, action: 'created', id, ...(notTaken.length ? { notCleared: notTaken } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       }
     } catch (e) {
@@ -694,4 +745,32 @@ export function needing(items: SpItem[], keys: string[]): Map<string, string> {
 export function typesNeeded(items: SpItem[]): string[] {
   const named = items.flatMap((it) => [...refsTo(it).map((k) => k.split('::')[0]), ...((it as GitItem).references ?? []).map((r) => r.type)]);
   return [...new Set(named.flatMap((t) => EXPORT_REF_TYPES[t] ?? []))];
+}
+
+/**
+ * SailPoint brings new features to a sandbox before production. A field that no object of that type has in the target is one, most likely:
+ * said before the deploy, since SailPoint refuses it or takes no notice of it there.
+ */
+export function notThereYet(bundle: ExportDoc, target: ExportDoc, tenant: string): { id: string; key: string; text: string }[] {
+  const seen = new Map<string, { n: number; keys: Set<string> }>();
+  for (const it of target.objects) {
+    const t = String(it.self?.type), s = seen.get(t) ?? { n: 0, keys: new Set<string>() };
+    s.n++;
+    for (const k of Object.keys(it.object ?? {})) s.keys.add(k);
+    seen.set(t, s);
+  }
+  const found = new Map<string, string[]>();
+  for (const it of bundle.objects) {
+    const t = String(it.self?.type), s = seen.get(t);
+    // Too few to say what the tenant knows.
+    if (!s || s.n < 5) continue;
+    for (const [k, v] of Object.entries(it.object ?? {})) {
+      const empty = v === null || v === undefined || v === '' || v === false || (typeof v === 'object' && !Object.keys(v as object).length);
+      if (!empty && !s.keys.has(k) && !READ_ONLY.has(k) && !VOLATILE.has(k) && !k.startsWith('__')) found.set(`${t}|${k}`, [...(found.get(`${t}|${k}`) ?? []), keyOf(it)]);
+    }
+  }
+  return [...found].map(([tk, keys]) => {
+    const [t, k] = tk.split('|');
+    return { id: `not-there-yet:${tk}`, key: keys.length === 1 ? keys[0] : '', text: `${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}: no ${t.toLowerCase().replace(/_/g, ' ')} in ${tenant} has the field "${k}". SailPoint may not have brought that feature to ${tenant} yet. It is sent as it is; if ${tenant} doesn't take it, the rest is written and the check after the deploy names the field.` };
+  });
 }

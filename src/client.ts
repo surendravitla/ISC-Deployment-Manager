@@ -9,8 +9,8 @@
  * Prefixes: ISC_SRC (sandbox, export only) and ISC_DST (target).
  */
 import { apiAddress, tenantWord } from './tenantname';
-import { FolderAway, LockBusy } from './shared';
-import { noteWait } from './slowdown';
+import { FolderAway, LockBusy, LockLost } from './shared';
+import { noteWait, stillMine } from './slowdown';
 import axios, { AxiosError, AxiosResponse } from 'axios';
 import { Configuration } from 'sailpoint-api-client';
 
@@ -174,7 +174,9 @@ export class IscClient {
       (this.config as unknown as { experimental: boolean }).experimental = true;
       // The SDK replaces HTTP errors with its own ApiError, which keeps the status and body but drops the response
       // headers, Retry-After among them. Hand it an error that keeps all three instead (it passes non-Axios errors on).
-      const inst = (this.config as unknown as { axiosInstance?: { interceptors: { response: { use: (ok: unknown, bad: (e: any) => Promise<never>) => void } } } }).axiosInstance;
+      const inst = (this.config as unknown as { axiosInstance?: { interceptors: { request: { use: (ok: (c: any) => any) => void }; response: { use: (ok: unknown, bad: (e: any) => Promise<never>) => void } } } }).axiosInstance;
+      // Nothing is written once another computer has taken over the step this one was running. Added before the gate, so it is asked last, after any wait.
+      inst?.interceptors.request.use((c: any) => { if (String(c.method ?? 'get').toLowerCase() !== 'get') stillMine(); return c; });
       if (inst && gate) gate.install(inst, this);
       inst?.interceptors.response.use(undefined, (error: any) => {
         if (error?.isAxiosError && error.response) {
@@ -254,7 +256,7 @@ export class IscClient {
         // A wait decided before the call was sent (the tenant's allowance is used up): nothing to retry here.
         if ((e as Error)?.name === 'RateLimitWait') throw e;
         // Nor when the team's shared folder was away: that is said in its own words, and is no answer of SailPoint.
-        if (e instanceof FolderAway || e instanceof LockBusy) throw e;
+        if (e instanceof FolderAway || e instanceof LockBusy || e instanceof LockLost) throw e;
         // An AxiosError (calls made directly), or the error built above (calls through the SDK).
         const err = e as AxiosError & { status?: number; data?: unknown; headers?: Record<string, unknown> };
         const status = err.response?.status ?? err.status;

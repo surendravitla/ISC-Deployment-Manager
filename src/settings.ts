@@ -21,7 +21,7 @@ const RATE_LABELS: Record<LimitKind, string> = {
   connector_rule_deletes: 'Connector rule deletions per tenant',
 };
 import {
-  ApprovalRule, ChangeWindow, CHECK_KEYS, Checks, DEFAULT_POLICY, DigestSettings, EvidenceSettings, FreezePeriod,
+  ApprovalRule, ChangeWindow, CHECK_KEYS, Checks, DEFAULT_POLICY, DeployRight, DigestSettings, EvidenceSettings, FreezePeriod, SmokeCheck,
   NotificationSettings, NotifyEvent, Policy, RoleRule, Stage, Substitution, TicketSettings, loadPolicy, policyChecks,
 } from './policy';
 
@@ -32,6 +32,7 @@ export interface Settings {
     deploy_via: Policy['deploy_via'];
     respect_confighub_approvals: boolean;
     backup_after_deploy: boolean;
+    backup_before_deploy: boolean;
     record_in_confighub: boolean;
     confighub_records_keep: number;
     confighub_record_prefix: string;
@@ -60,6 +61,8 @@ export interface Settings {
   approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
+  smoke_checks: SmokeCheck[];
+  deploy_rights: DeployRight[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: EvidenceSettings;
   drift: { every_hours: number; keep_days: number };
@@ -175,6 +178,7 @@ export function readSettings(path: string | null): Settings {
       deploy_via: raw.deploy_via ?? DEFAULT_POLICY.deploy_via,
       respect_confighub_approvals: !!raw.respect_confighub_approvals,
       backup_after_deploy: !!raw.backup_after_deploy,
+      backup_before_deploy: !!raw.backup_before_deploy,
       record_in_confighub: !!raw.record_in_confighub,
       confighub_records_keep: p.confighub_records_keep,
       confighub_record_prefix: p.confighub_record_prefix,
@@ -195,6 +199,8 @@ export function readSettings(path: string | null): Settings {
     approval_rules: p.approval_rules,
     change_windows: p.change_windows,
     freeze_periods: p.freeze_periods,
+    smoke_checks: p.smoke_checks ?? [],
+    deploy_rights: p.deploy_rights ?? [],
     environments: p.environments,
     evidence: p.evidence,
     drift: { every_hours: p.drift.every_hours, keep_days: p.drift.keep_days ?? 365 },
@@ -283,6 +289,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     deploy_via: oneOf(d.deploy_via, ['auto', 'spconfig', 'confighub'] as const, 'Deploy method', 'auto'),
     respect_confighub_approvals: !!d.respect_confighub_approvals,
     backup_after_deploy: !!d.backup_after_deploy,
+    backup_before_deploy: !!d.backup_before_deploy,
     record_in_confighub: !!d.record_in_confighub,
     confighub_records_keep: num(d.confighub_records_keep ?? 5, 'Records to keep in Configuration Hub', 0, 50),
     confighub_record_prefix: String(d.confighub_record_prefix ?? DEFAULT_POLICY.confighub_record_prefix),
@@ -353,6 +360,38 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     return out;
   });
 
+  const smoke_checks: SmokeCheck[] = (Array.isArray(s.smoke_checks) ? s.smoke_checks : []).map((c: any, i: number) => {
+    const name = String(c?.name ?? '').trim(), label = `Your own check ${i + 1}${name ? ` ("${name}")` : ''}`;
+    if (!name) problems.push(`${label} needs a name.`);
+    const out: SmokeCheck = { name, kind: oneOf(c?.kind, ['url', 'search'] as const, `${label}: kind`, 'url') };
+    if (out.kind === 'url') {
+      out.url = String(c?.url ?? '').trim();
+      let u: URL | null = null;
+      try { u = new URL(out.url); } catch { /* said below */ }
+      if (!u || !/^https?:$/.test(u.protocol)) problems.push(`${label}: give the whole address, starting with https://.`);
+      else if (u.username || u.password || /[?&](token|key|secret|password|sig)=/i.test(u.search)) problems.push(`${label}: the address may not hold a password or token. It is shown to everybody who sees the results.`);
+      out.status = num(c?.status || 200, `${label}: expected answer`, 100, 599);
+      if (String(c?.contains ?? '').trim()) out.contains = String(c.contains).trim().slice(0, 500);
+    } else {
+      out.query = String(c?.query ?? '').trim();
+      if (!out.query) problems.push(`${label} needs a search, for example attributes.department:Finance.`);
+      out.index = oneOf(c?.index, ['identities', 'accessprofiles', 'roles', 'entitlements'] as const, `${label}: what to search`, 'identities');
+      out.compare = oneOf(c?.compare, ['at_least', 'at_most', 'exactly'] as const, `${label}: compare`, 'at_least');
+      out.count = num(c?.count ?? 1, `${label}: number`, 0, 10_000_000);
+    }
+    const st = stageList(c?.stages, label);
+    if (st) out.stages = st;
+    return out;
+  });
+  if (new Set(smoke_checks.map((c) => c.name.toLowerCase())).size < smoke_checks.length) problems.push('Two of your own checks have the same name.');
+
+  const deploy_rights: DeployRight[] = (Array.isArray(s.deploy_rights) ? s.deploy_rights : []).map((r: any, i: number) => {
+    const out = { types: strList(r?.types).map((t) => t.toUpperCase().replace(/ /g, '_')), groups: strList(r?.groups), users: strList(r?.users) };
+    if (!out.types.length) problems.push(`Deploy right ${i + 1} needs at least one object type.`);
+    if (!out.groups.length && !out.users.length) problems.push(`Deploy right ${i + 1} needs a group or a person. Without one, nobody could deploy those types.`);
+    return out;
+  });
+
   const environments: Settings['environments'] = {};
   for (const [env, v] of Object.entries((s.environments ?? {}) as Record<string, any>)) {
     const name = env.trim();
@@ -379,6 +418,11 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
   const wrongFolder = evidence.folder ? evidenceFolderProblem(evidence.folder) : null;
   if (wrongFolder) problems.push(wrongFolder);
   if (e.azure_blob) evidence.azure_blob = true;
+  const copies = num(e.keep_copies_days ?? 0, 'Keep the full copies for', 0, 3650), whole = num(e.keep_deployments_days ?? 0, 'Keep finished deployments for', 0, 3650);
+  if (copies && copies < 30) problems.push('Keep the full copies for: at least 30 days, or 0 to keep them always. A rollback needs them.');
+  if (whole && whole < 90) problems.push('Keep finished deployments for: at least 90 days, or 0 to keep them always.');
+  if (copies) evidence.keep_copies_days = copies;
+  if (whole) evidence.keep_deployments_days = whole;
   if (String(e.s3?.bucket ?? '').trim()) {
     evidence.s3 = { bucket: String(e.s3.bucket).trim() };
     if (String(e.s3.prefix ?? '').trim()) evidence.s3.prefix = String(e.s3.prefix).trim();
@@ -419,6 +463,8 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     require_approved: !!t.require_approved,
     post_updates: !!t.post_updates,
     approved_values: strList(t.approved_values),
+    ...(t.attach_evidence ? { attach_evidence: true } : {}),
+    ...(String(t.close_as ?? '').trim() ? { close_as: String(t.close_as).trim().slice(0, 80) } : {}),
   };
 
   const stageList2: Stage[] = (Array.isArray(s.stages) ? s.stages : []).map((x: any, i: number) => {
@@ -482,7 +528,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
 
   return {
     settings: {
-      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, environments, evidence, drift, digest,
+      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, smoke_checks, deploy_rights, environments, evidence, drift, digest,
       notifications, ticket, stages: stageList2, limits, app_url, links, default_canaries, extras: ex.extras,
     },
     problems,
@@ -501,6 +547,8 @@ const SECTION_KEYS: Record<string, (s: Settings) => Record<string, unknown>> = {
   approval_rules: (s) => ({ approval_rules: s.approval_rules }),
   change_windows: (s) => ({ change_windows: s.change_windows }),
   freeze_periods: (s) => ({ freeze_periods: s.freeze_periods }),
+  smoke_checks: (s) => ({ smoke_checks: s.smoke_checks }),
+  deploy_rights: (s) => ({ deploy_rights: s.deploy_rights }),
   environments: (s) => ({ environments: s.environments }),
   evidence: (s) => ({ evidence: s.evidence }),
   schedules: (s) => ({ drift: s.drift, digest: s.digest }),
@@ -523,6 +571,7 @@ export function writeSettings(path: string, next: Settings, by: string): string[
   for (const k of LEGACY) delete out[k]; // the checks below replace these older top-level settings
   Object.assign(out, SECTION_KEYS.checks(next), SECTION_KEYS.deploy(next), SECTION_KEYS.people(next),
     SECTION_KEYS.approval_rules(next), SECTION_KEYS.change_windows(next), SECTION_KEYS.freeze_periods(next),
+    SECTION_KEYS.smoke_checks(next), SECTION_KEYS.deploy_rights(next),
     SECTION_KEYS.environments(next), SECTION_KEYS.evidence(next), SECTION_KEYS.notifications(next), SECTION_KEYS.ticket(next),
     SECTION_KEYS.stages(next), SECTION_KEYS.limits(next), SECTION_KEYS.extras(next));
   out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days };

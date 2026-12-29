@@ -6,7 +6,7 @@
  *   export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
  *   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
  *   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
- *             [--replace-secrets]                                         a bundle from those files, for plan
+ *             [--replace-secrets] [--workflow-state follow|off]                 a bundle from those files, for plan
  *   build     --folder config --tenant "Production" --out built           the files as that tenant would get them, no tenant contacted
  *   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
             [--checks "sod=tenant,test_identities=auto"] [--stage prod --previous runs/CHG1-qa]
@@ -73,7 +73,7 @@ Deployment lifecycle (one folder per change under runs/):
   export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
-            [--replace-secrets]                                         a bundle from those files, for plan
+            [--replace-secrets] [--workflow-state follow|off]                 a bundle from those files, for plan
   build     --folder config --tenant "Production" --out built           the files as that tenant would get them, no tenant contacted
   plan      --bundle bundle.json --run runs/CHG1 --ticket CHG1 --author test-author [--title "..."] [--canaries ids.txt] [--skip-sources | --all-sources] [--skip-analysis] [--owners owners.json]
   approve   --run runs/CHG1 --approver test-approver [--reject] [--comment "..."] [--left FILE]
@@ -91,6 +91,12 @@ Operations:
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
 Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
 
+/** --workflow-state follow | off; without it a workflow in the target stays on or off as it is there. */
+function workflowStateOf(a: Args): 'follow' | 'off' | undefined {
+  const v = str(a, 'workflow-state');
+  if (v && v !== 'follow' && v !== 'off') throw new IscError('--workflow-state is follow or off.');
+  return (v || undefined) as 'follow' | 'off' | undefined;
+}
 const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'replace-own', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
 
 export function parseArgs(argv: string[]): Args {
@@ -354,7 +360,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const values = existsSync(table) ? readValues(table).filter((r) => chosen.objects.some((o) => keyOf(o).toLowerCase() === r.key.toLowerCase())) : [];
         if (values.length && !policy.extras.features.tenant_values) throw new IscError(featureOffText('tenant_values'));
         const properties = readProperties(folder);
-        write(need(a, 'out'), { ...chosen, ...(values.length ? { values } : {}), ...(Object.keys(properties).length ? { properties } : {}), git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}) });
+        write(need(a, 'out'), { ...chosen, ...(values.length ? { values } : {}), ...(Object.keys(properties).length ? { properties } : {}), git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}), ...(workflowStateOf(a) ? { workflowState: workflowStateOf(a) } : {}) });
         log(`${chosen.objects.length} object${chosen.objects.length === 1 ? '' : 's'} from ${git.commit.slice(0, 12)} -> ${need(a, 'out')}`);
         return 0;
       }
@@ -392,6 +398,7 @@ export async function main(argv: string[], log: (s: string) => void = console.lo
         const target = targetOf(a, policy);
         let previous: { runId: string; sourceBundleHash: string; problem: string | null } | undefined;
         let bundle = str(a, 'bundle') ? readJson(str(a, 'bundle')) : undefined;
+        if (bundle && workflowStateOf(a)) bundle = { ...bundle, workflowState: workflowStateOf(a) };
         if (str(a, 'previous')) {
           const prev = new Run(str(a, 'previous'));
           const pp = prev.load<Plan>('plan.json');

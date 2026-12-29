@@ -15,10 +15,12 @@
  * (7, deleting objects a deployment added during rollback, is in cleanup.ts.)
  * Everything here only reads from the tenants.
  */
+import { CLOUD_CLUSTER } from './connectors';
 import { ManagedClustersApi, SODViolationsApi, SearchApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
 import { FieldChange } from './pipeline';
 import { SourceCheck, Snapshot } from './sanity';
+import { VOLATILE } from './secrets';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
 
 // ---------------------------------------------------------------- types
@@ -128,6 +130,8 @@ export interface Analysis {
   /** Access changes on test identities that the plan predicts, so verification doesn't flag them. */
   expectedAccess: Record<string, string[]>;
   sodPredictions?: SodPrediction[];
+  /** People who get another lifecycle state because their identity profile, or a transform it uses, changes. */
+  stateMoves?: { profile: string; people: number }[];
 }
 
 export interface AnalysisInput {
@@ -341,8 +345,8 @@ export function usedInTarget(target: ExportDoc, type: string, name: string): boo
 const usedCache = new WeakMap<ExportDoc, Set<string>>();
 
 /** The same name but for capitals and spaces: nearly always meant to be the same thing. */
-export const loosely = (s: string): string => s.normalize('NFKC').replace(/\s+/g, ' ').replace(/::\s/g, '::').trim().toLowerCase();
-export const differs = (a: string, b: string): string => (a.toLowerCase() === b.toLowerCase() ? 'the capitals differ' : a.replace(/\s/g, '') === b.replace(/\s/g, '') ? 'the spaces differ' : 'capitals or spaces differ');
+export const loosely = (s: string): string => s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').replace(/::\s/g, '::').trim().toLowerCase();
+export const differs = (a: string, b: string): string => (a.toLowerCase() === b.toLowerCase() ? 'the capitals differ' : a.replace(/\s/g, '') === b.replace(/\s/g, '') ? 'the spaces differ' : loosely(a) === loosely(b) && a.normalize('NFKD').replace(/\p{M}/gu, '') === b.normalize('NFKD').replace(/\p{M}/gu, '') ? 'the accents differ' : 'capitals, accents or spaces differ');
 
 /** Objects a deployment would create although the target has nearly the same name: one more beside it is hardly ever meant. */
 export function nearlyThere(adds: string[], target: ExportDoc): { id: string; key: string; text: string }[] {
@@ -350,6 +354,38 @@ export function nearlyThere(adds: string[], target: ExportDoc): { id: string; ke
   return adds.flatMap((key) => {
     const other = key.startsWith('DELETE::') ? undefined : there.get(loosely(key));
     return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is created as a new object, but the target has "${nameOf(other)}" already: ${differs(nameOf(key), nameOf(other))}. Objects that use the one there go on using that one. If they are meant to be the same, give both the same name and plan again.` }] : [];
+  });
+}
+
+/** What an object is made of, without what names it: two with the same are one that was renamed, or a copy. */
+function madeOf(it: SpItem): string | null {
+  const name = String(it.self?.name ?? '');
+  const own = new Set(['id', 'name', 'displayName', 'description', 'created', 'modified', 'technicalName', 'creator', 'modifiedBy', 'createdBy', 'enabled', 'priority', 'connectorAttributes.cloudDisplayName']);
+  let parts = 0;
+  const clean = (v: any, path: string): any => {
+    if (Array.isArray(v)) return v.map((x) => clean(x, path));
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(Object.entries(v).filter(([k, x]) => !own.has(path ? `${path}.${k}` : k) && k !== 'id' && x !== null && x !== undefined && x !== '' && !VOLATILE.has(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, clean(x, path ? `${path}.${k}` : k)]));
+    }
+    parts++;
+    return typeof v === 'string' && name.length > 3 ? v.split(name).join('<name>') : v;
+  };
+  const text = JSON.stringify(clean(it.object ?? {}, ''));
+  // Two empty roles are alike, and mean nothing.
+  return parts >= 4 && text.length > 80 ? `${it.self?.type}|${text}` : null;
+}
+
+/** Objects a deployment would create that are the same, but for the name, as one the target has and this deployment doesn't: renamed, most likely. */
+export function looksRenamed(adds: string[], bundle: ExportDoc, target: ExportDoc): { id: string; key: string; text: string }[] {
+  const coming = new Set(bundle.objects.map(keyOf)), isNew = new Set(adds);
+  const there = new Map<string, string[]>();
+  for (const it of target.objects.filter((x) => !coming.has(keyOf(x)))) { const m = madeOf(it); if (m) there.set(m, [...(there.get(m) ?? []), keyOf(it)]); }
+  if (!there.size) return [];
+  return bundle.objects.filter((it) => isNew.has(keyOf(it))).flatMap((it) => {
+    const key = keyOf(it), m = madeOf(it), same = m ? there.get(m) ?? [] : [];
+    // Several alike say nothing about which one it was.
+    if (same.length !== 1 || loosely(same[0]) === loosely(key)) return [];
+    return [{ id: `renamed:${key}`, key, text: `${key} looks like "${nameOf(same[0])}" of the target under another name: everything else is the same. A deployment finds objects by name, so it creates a second one, and whatever uses "${nameOf(same[0])}" goes on using that. If it was renamed, rename it in the target too and plan again.` }];
   });
 }
 
@@ -448,6 +484,8 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
         stats.ambiguous++;
         findings.push({ level: 'high', key: r.from, message: `${n} entitlements in production are named "${r.name}", and this object doesn't say from which source. Check after the deployment that it has the right one.` });
       }
+    } else if (r.type === 'CLUSTER' && r.name === CLOUD_CLUSTER) {
+      // SailPoint's own, in front of the connectors in its cloud: a new source gets it by itself.
     } else if (r.type === 'CLUSTER') {
       if (!clusters) {
         const api = client.api(ManagedClustersApi);
@@ -913,8 +951,8 @@ function coverage(inp: AnalysisInput, a: Omit<Analysis, 'coverage' | 'expectedAc
     const checks = [inp.adds.includes(key) ? 'New object listed' : 'Field-by-field changes', 'Dependencies'];
     const gaps: string[] = [];
     if (t === 'IDENTITY_PROFILE') {
-      if (inp.previewedProfiles.includes(nameOf(key))) checks.push('Attribute preview on test identities');
-      else gaps.push('No test identities in this profile, so attributes were not previewed');
+      if (inp.previewedProfiles.includes(nameOf(key))) checks.push('Attribute preview on people of the profile');
+      else gaps.push('Nobody of this profile was looked at, so attributes were not previewed');
     }
     if (t === 'TRANSFORM') gaps.push('Previewed only through an identity profile in this deployment that uses it');
     if (t === 'ROLE' || t === 'ACCESS_PROFILE') {

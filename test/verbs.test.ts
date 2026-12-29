@@ -17,7 +17,7 @@ import { item } from '../src/testing/fakeTenant';
 const root = join(__dirname, '..', '..');
 const plain = (p: string) => p.replace(/\{[^}]+\}/g, '{}').split('?')[0];
 /** Calls SailPoint's command line and documentation use that its SDK doesn't have. */
-const NOT_IN_SDK = new Set(['GET custom_connectors', 'POST custom_connectors', 'DELETE custom_connector', 'POST custom_connector_version', 'GET connector_rule_draft']);
+const NOT_IN_SDK = new Set(['GET custom_connectors', 'POST custom_connectors', 'DELETE custom_connector', 'POST custom_connector_version', 'GET custom_connector_tags', 'PUT custom_connector_tag', 'GET connector_rule_draft']);
 
 test("methods and addresses match SailPoint's SDK", () => {
   const dist = join(root, 'node_modules', 'sailpoint-api-client', 'dist');

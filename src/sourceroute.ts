@@ -10,6 +10,7 @@
  * SailPoint's import is used for a source only when the Secret safety check passed for its connector type (run on the
  * sandbox); then every list holding a secret is taken out of the import file and patched by path afterwards.
  */
+import { asIn, connectorIn, connectorsThere, isSaas, withConnectorOf } from './connectors';
 import { createHash } from 'node:crypto';
 import { makeDir } from './shared';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -210,7 +211,7 @@ export function planSource(i: SourcePlanInput): SourcePlan {
   const key = `SOURCE::${i.item.self?.name}`;
   const name = String(i.item.self?.name);
   const names = new Set([...secretNames(i.dataDir), ...declaredSecretNames(i.sandboxFull), ...declaredSecretNames(i.targetFull)]);
-  const sbx = i.sandboxFull ?? i.item.object ?? {};
+  const sbx = asIn(i.sandboxFull ?? i.item.object ?? {}, i.targetFull);
   const sql = looksLikeSql(i.item.object ?? sbx);
   const connectorType = connectorTypeOf(sbx);
   const p: SourcePlan = {
@@ -313,6 +314,8 @@ export interface SourceWriteOptions {
   resolve: (ref: { type?: string; id?: string; name?: string }) => Promise<unknown | null>;
   /** Connector files by name, read when uploading. */
   fileBytes?: (name: string) => Buffer;
+  /** Whether this deployment uploads the source's own connector. */
+  connectorJustMade?: (source: any) => boolean;
   say?: (s: string) => void;
   /** Connector files an earlier attempt of this deploy already sent, and a note of each one sent now. */
   sent?: (name: string) => boolean;
@@ -431,10 +434,18 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
   const res: SourceWriteResult = { id: '', action: 'none', changed: [], enterAfter: [], uploaded: [] };
 
   if (!current) {
-    const body: any = withoutSecrets(sandboxFull, names);
+    let body: any = withoutSecrets(sandboxFull, names);
     for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig', 'authoritative', 'connectorId', 'connectorImplementationId', ...EXPORT_ONLY]) delete body[k];
     if (!body.connector && sandboxFull.connectorScriptName) body.connector = sandboxFull.connectorScriptName;
     for (const f of PROFILE_FIELDS) if (body.connectorAttributes) delete body.connectorAttributes[f];
+    let there = connectorIn((await connectorsThere(target)) ?? [], sandboxFull);
+    // One uploaded a moment ago by this deployment can take a while to be listed.
+    for (let n = 0; !there && n < 6 && isSaas(sandboxFull) && o.connectorJustMade?.(sandboxFull); n++) {
+      o.say?.(`Waiting until SailPoint offers the connector of ${plan.name}`);
+      await new Promise((r) => setTimeout(r, 10_000));
+      there = connectorIn((await connectorsThere(target)) ?? [], sandboxFull);
+    }
+    body = withConnectorOf(body, there);
     for (const [k, v] of Object.entries(body)) if (v === null) delete body[k];
     const problems = await translateRefs(body, o.resolve);
     if (problems.length) throw new IscError(`${plan.key}: ${problems.join(' ')}`);
@@ -451,7 +462,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
       if (!(e instanceof IscError) || e.status !== 400) throw e;
       return e;
     });
-    res.id = whole instanceof IscError ? await createInSteps(target, sandboxFull, body, sup.ops, plan, o, names, asCsv, whole).catch(async (e) => {
+    res.id = whole instanceof IscError ? await createInSteps(target, { ...sandboxFull, connector: body.connector, cluster: body.cluster }, body, sup.ops, plan, o, names, asCsv, whole).catch(async (e) => {
       const left = await tidy(e);
       if (e instanceof IscError) e.message += left;
       throw e;
@@ -463,7 +474,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
   } else {
     res.id = String(current.id);
     const before = secretPaths(current, names);
-    const fresh = diffPatch(sandboxFull, current, { names, identity: identityFields(o.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)) });
+    const fresh = diffPatch(asIn(sandboxFull, current), current, { names, identity: identityFields(o.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)) });
     if (fresh.problems.length) throw new IscError(`${plan.key}: ${fresh.problems.join(' ')}`);
     const ops = await resolveOps(fresh.ops, o.resolve);
     if (ops.length) {

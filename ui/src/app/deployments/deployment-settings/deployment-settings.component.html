@@ -263,6 +263,12 @@
               </div>
             }
             <div class="row">
+              <span class="row-label">Back up to Configuration Hub before each deploy
+                <span class="sub">Takes a backup of the target named "Before deployment" and the ticket, and waits for it. If it fails, nothing is written. A deploy then takes some minutes longer.</span>
+              </span>
+              <label class="check"><input type="checkbox" [(ngModel)]="d.deploy.backup_before_deploy" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="row">
               <span class="row-label">Back up to Configuration Hub after each deploy
                 <span class="sub">Asks Configuration Hub for a backup of the target named "After deployment" and the ticket, so Configuration Hub has a clear point after each change.</span>
               </span>
@@ -391,6 +397,62 @@
           }
         </section>
 
+        <section class="panel" id="s-rights" [hidden]="current() !== 'rights'" aria-labelledby="h-rights">
+          <div class="panel-head">
+            <h2 tabindex="-1" id="h-rights">Deploy rights</h2>
+            <button class="btn" type="button" (click)="addRight()"><app-icon name="plus" />Deploy right</button>
+          </div>
+          <p class="panel-note">Object types that not every deployer may deploy or roll back, for example sources and roles. A deployment that holds one of them can only be started by the people named here. Pipelines have their own permissions.</p>
+          @if (!d.deploy_rights.length) { <p class="panel-note">None. Every deployer may deploy every type.</p> }
+          @for (r of d.deploy_rights; track $index; let i = $index) {
+            <div class="card">
+              <div class="fields">
+                <label>Object types<span class="sub">e.g. ROLE, SOURCE</span>
+                  <input type="text" [ngModel]="listText(r.types)" (ngModelChange)="r.types = textList($event); touched()"></label>
+                <label>Only these governance groups
+                  <input type="text" [ngModel]="listText(r.groups)" (ngModelChange)="r.groups = textList($event); touched()"></label>
+                <label>Or these people
+                  <input type="text" [ngModel]="listText(r.users)" (ngModelChange)="r.users = textList($event); touched()"></label>
+              </div>
+              <button class="btn btn-icon" type="button" aria-label="Remove this deploy right" (click)="remove(d.deploy_rights, i)"><app-icon name="trash" [size]="18" /></button>
+            </div>
+          }
+        </section>
+
+        <section class="panel" id="s-own" [hidden]="current() !== 'own'" aria-labelledby="h-own">
+          <div class="panel-head">
+            <h2 tabindex="-1" id="h-own">Your own checks after a deploy</h2>
+            <button class="btn" type="button" (click)="addSmoke()"><app-icon name="plus" />Check</button>
+          </div>
+          <p class="panel-note">They run after each deploy together with the app's own checks. One that fails is tried twice more, and then the verification fails, with the rollback that Checks says for it.</p>
+          @if (!d.smoke_checks.length) { <p class="panel-note">None yet. For example: the address of an application has to answer, or at least 100 people have to be active.</p> }
+          @for (c of d.smoke_checks; track $index; let i = $index) {
+            <div class="card">
+              <div class="card-head">
+                <input type="text" class="name" placeholder="Name, e.g. HR answers" aria-label="Name of the check" [(ngModel)]="c.name" (ngModelChange)="touched()">
+                <button class="btn btn-icon" type="button" aria-label="Remove this check" (click)="remove(d.smoke_checks, i)"><app-icon name="trash" [size]="18" /></button>
+              </div>
+              <div class="fields">
+                <label>What it does
+                  <select [(ngModel)]="c.kind" (ngModelChange)="touched()"><option value="url">An address has to answer</option><option value="search">A search in SailPoint has to find a number</option></select></label>
+                @if (c.kind === 'url') {
+                  <label>Address<input type="url" placeholder="https://hr.acme.example/health" [(ngModel)]="c.url" (ngModelChange)="touched()"></label>
+                  <label>Answers with HTTP<input type="number" min="100" max="599" [ngModel]="c.status ?? 200" (ngModelChange)="c.status = +$event; touched()"></label>
+                  <label>And holds the text (optional)<input type="text" [(ngModel)]="c.contains" (ngModelChange)="touched()"></label>
+                } @else {
+                  <label>Search in
+                    <select [ngModel]="c.index ?? 'identities'" (ngModelChange)="c.index = $event; touched()"><option value="identities">Identities</option><option value="accessprofiles">Access profiles</option><option value="roles">Roles</option><option value="entitlements">Entitlements</option></select></label>
+                  <label>For<input type="text" class="mono" placeholder="attributes.cloudLifecycleState:active" [(ngModel)]="c.query" (ngModelChange)="touched()"></label>
+                  <label>Finds
+                    <select [ngModel]="c.compare ?? 'at_least'" (ngModelChange)="c.compare = $event; touched()"><option value="at_least">at least</option><option value="at_most">at most</option><option value="exactly">exactly</option></select></label>
+                  <label>Number<input type="number" min="0" [ngModel]="c.count ?? 1" (ngModelChange)="c.count = +$event; touched()"></label>
+                }
+                @if (d.stages.length > 1) { <label>For <select [ngModel]="stageOf(c)" (ngModelChange)="forStage(c, $event)"><option value="">Every stage</option>@if (stageOf(c) === '*') { <option value="*">{{ c.stages!.join(', ') }}</option> }@for (s of d.stages; track s.name) { <option [value]="s.name">{{ s.name }}</option> }</select></label> }
+              </div>
+            </div>
+          }
+        </section>
+
         <section class="panel" id="s-when" [hidden]="current() !== 'when'" aria-labelledby="h-when">
           <div class="panel-head">
             <h2 tabindex="-1" id="h-when">Deploy windows</h2>
@@ -469,7 +531,7 @@
           <div class="rows">
             <div class="row"><label for="net-addr">This computer's address<span class="sub">The public address SailPoint sees for this computer or server. A network allow list change that would shut it out is refused, and the deployer confirms it each time.</span></label>
               <input id="net-addr" type="text" placeholder="e.g. 203.0.113.10" [disabled]="!canEdit()" [ngModel]="d.extras.network_address" (ngModelChange)="d.extras.network_address = $event; touched()"></div>
-            <div class="row"><span class="row-label">Connector files need their own approval<span class="sub">Adds a "Connector files review" approval to plans that upload a file or a custom connector.</span></span>
+            <div class="row"><span class="row-label">Connector files and custom SaaS connectors need their own approval<span class="sub">Adds a "Connector files review" approval to plans that upload one. Off, only the usual number of approvals counts.</span></span>
               <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.connector_file_approval" (ngModelChange)="d.extras.connector_file_approval = $event; touched()"> On</label></div>
           </div>
         </section>
@@ -713,6 +775,14 @@
                 <span class="row-label">Post updates to the ticket<span class="sub">Planned, approved, deployed, verified, rolled back.</span></span>
                 <label class="check"><input type="checkbox" [(ngModel)]="d.ticket.post_updates" (ngModelChange)="touched()"> On</label>
               </div>
+              <div class="row">
+                <span class="row-label">Put the evidence on the ticket<span class="sub">The .zip with the plan, approvals, checks and report, after the checks and after a rollback.</span></span>
+                <label class="check"><input type="checkbox" [(ngModel)]="d.ticket.attach_evidence" (ngModelChange)="touched()"> On</label>
+              </div>
+              <div class="row">
+                <label for="t-close">When everything passed, move the ticket to<span class="sub">{{ d.ticket.system === 'jira' ? 'The name of the step in Jira, for example Done.' : 'Closed, Review, or the number of a state in ServiceNow.' }} After the last stage only. Empty: the ticket stays as it is.</span></label>
+                <input id="t-close" type="text" [(ngModel)]="d.ticket.close_as" (ngModelChange)="touched()">
+              </div>
             }
           </div>
         </section>
@@ -737,6 +807,14 @@
                 <input type="text" placeholder="Folder in the bucket" aria-label="S3 prefix" [(ngModel)]="s3().prefix" (ngModelChange)="touched()">
                 <input type="text" placeholder="Region" aria-label="S3 region" [(ngModel)]="s3().region" (ngModelChange)="touched()">
               </span>
+            </div>
+            <div class="row">
+              <label for="e-copies">Keep the full copies for<span class="sub">The copy of the tenant from before each deployment takes most of the space, and a rollback needs it. Counted from the last step of a finished deployment. One that can still be rolled back keeps its copy, until later deployments have changed all its objects. 0 = always.</span></label>
+              <span class="inline"><input id="e-copies" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_copies_days ?? 0" (ngModelChange)="d.evidence.keep_copies_days = +$event; touched()"> days</span>
+            </div>
+            <div class="row">
+              <label for="e-whole">Keep finished deployments for<span class="sub">After that the deployment is removed, and one line about it stays: who, what, when and how it ended. One that can still be rolled back is kept, and so is one without a copy of its evidence where evidence is copied somewhere. 0 = always.</span></label>
+              <span class="inline"><input id="e-whole" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_deployments_days ?? 0" (ngModelChange)="d.evidence.keep_deployments_days = +$event; touched()"> days</span>
             </div>
           </div>
         </section>

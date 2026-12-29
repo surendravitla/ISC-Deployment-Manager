@@ -43,7 +43,7 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/scan', gitRef === undefined ? {} : { from: 'git', ref: gitRef });
   }
 
-  create(req: { exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
+  create(req: { exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off'; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
     return this.post<JobRecord>('deployments', req);
   }
 

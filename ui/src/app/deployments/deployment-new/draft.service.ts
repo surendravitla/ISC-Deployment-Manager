@@ -3,7 +3,7 @@ import { Attachment, Checks } from '../deployments.models';
 
 /** What somebody chose and typed on New deployment. */
 export interface Draft {
-  from: 'sandbox' | 'git'; gitRef: string; replaceSecrets: boolean; selected: string[]; deletes: string[]; attachments: Attachment[];
+  from: 'sandbox' | 'git'; gitRef: string; replaceSecrets: boolean; workflowState?: '' | 'follow' | 'off'; selected: string[]; deletes: string[]; attachments: Attachment[];
   ticket: string; title: string; canaries: string; checks: Partial<Checks>; stage: string; includeDeps: 'required' | 'all' | false;
 }
 

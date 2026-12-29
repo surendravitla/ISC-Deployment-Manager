@@ -8,6 +8,7 @@
  *   azure_blob  container SAS URL in EVIDENCE_AZURE_SAS_URL (needs write + create permission)
  *   s3          bucket/prefix/region; credentials from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
  */
+import { recordNote } from './policy';
 import { zip } from './zip';
 import { web } from './web';
 import { createHash, createHmac } from 'node:crypto';
@@ -30,6 +31,8 @@ export interface Manifest {
   files: ManifestFile[];
   /** SHA-256 of the file list (name and hash of every file), to check the manifest itself. */
   manifestHash: string;
+  /** Where people can change the records themselves: said in the evidence. */
+  note?: string;
 }
 
 export interface DestinationResult {
@@ -71,7 +74,8 @@ export function buildManifest(run: Run, reason: string): Manifest {
       return { name, bytes: data.length, sha256: sha256(data) };
     });
   const manifestHash = sha256(files.map((f) => `${f.sha256}  ${f.name}`).join('\n'));
-  return { deployment: run.id, generatedAt: now(), reason, files, manifestHash };
+  const note = recordNote();
+  return { deployment: run.id, generatedAt: now(), reason, files, manifestHash, ...(note ? { note } : {}) };
 }
 
 /**

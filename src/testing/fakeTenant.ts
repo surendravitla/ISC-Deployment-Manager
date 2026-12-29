@@ -144,6 +144,8 @@ export class FakeTenant {
   segments: { id: string; name: string }[] = [];
   /** Attributes of the access model. */
   metadata: { key: string; name: string; values: { value: string; name?: string }[] }[] = [];
+  /** Fields refused in a PATCH, as SailPoint does it: the whole call, without saying which. */
+  refusedFields = new Set<string>();
   /** Names whose next PATCH is answered 200 and changes nothing. */
   ignorePatch = new Set<string>();
   /** Objects whose first delete is answered with "done" and does nothing, as SailPoint does now and then. */
@@ -451,6 +453,7 @@ export class FakeTenant {
         return void res.end();
       }
       const from = Number(url.searchParams.get('offset') ?? 0);
+      if (url.searchParams.get('count') === 'true') res.setHeader('X-Total-Count', String(hits.length));
       return this.send(res, 200, hits.slice(from, from + Math.min(250, Number(url.searchParams.get('limit') ?? 250))));
     }
     if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/(test-configuration|ping-cluster)$/))) {
@@ -592,6 +595,7 @@ export class FakeTenant {
         if (type === 'SOD_POLICY' && m === 'PUT' && (it.object as any)?.type === 'GENERAL' && b.policyQuery !== (it.object as any).policyQuery) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
         if (m === 'PATCH' && this.ignorePatch.delete(it.self!.name!)) return this.send(res, 200, it.object);
         if (m === 'PATCH') {
+          if ((b as any[]).some((op) => this.refusedFields.has(String(op.path).slice(1)))) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
           for (const op of b as any[]) {
             if (op.op !== 'replace' && op.op !== 'add') return this.send(res, 400, { error: `unsupported op ${op.op}` });
             const f = String(op.path).replace(/^\//, '');

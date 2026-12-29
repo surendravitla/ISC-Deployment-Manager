@@ -30,6 +30,7 @@ const ROUTES: Route[] = [
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
     replace: text(b.replace) || undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
+    workflowState: ['', 'follow', 'off'].includes(b.workflowState as string) ? b.workflowState as '' | 'follow' | 'off' : undefined,
     attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
     owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true, replaceOwn: b.replaceOwn === true, rememberFor: strings(b.rememberFor),
     leftForLater: Array.isArray(b.leftForLater) ? b.leftForLater : undefined,

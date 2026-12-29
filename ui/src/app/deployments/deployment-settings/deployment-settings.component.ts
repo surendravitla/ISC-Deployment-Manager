@@ -18,8 +18,8 @@ export const SETTINGS_GROUPS: { id: string; label: string; sections: { id: strin
     { id: 'storage', label: 'Where deployments are kept' }, { id: 'connections', label: 'Connections' },
     { id: 'stages', label: 'Deployment path' }, { id: 'features', label: 'Features' }] },
   { id: 'rules', label: 'Rules', sections: [
-    { id: 'checks', label: 'Checks' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
-    { id: 'rules', label: 'Risky-change approvals' }, { id: 'when', label: 'Deploy windows' }] },
+    { id: 'checks', label: 'Checks' }, { id: 'own', label: 'Your own checks after a deploy' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
+    { id: 'rules', label: 'Risky-change approvals' }, { id: 'rights', label: 'Deploy rights' }, { id: 'when', label: 'Deploy windows' }] },
   { id: 'tenant', label: 'Per tenant', sections: [
     { id: 'env', label: 'Values per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
   { id: 'tools', label: 'Connected tools', sections: [
@@ -34,7 +34,7 @@ const SECTION_OF: [string, string][] = [
   ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
   ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
   ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
-  ['change_windows', 'when'], ['freeze_periods', 'when'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
+  ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
   ['limits', 'limits'], ['app_url', 'limits'], ['links', 'limits'], ['default_canaries', 'limits'],
 ];
@@ -74,7 +74,7 @@ const CHANGE_LABELS: Record<string, string> = {
   'checks.verify_wait_seconds': 'Wait before verifying (seconds)', 'checks.on_verify_failure': 'If verification fails',
   'checks.access_impact': 'Who gains or loses access', 'checks.sod': 'Separation of duties',
   'extras.git.deploy_from': 'Deployments may come from', 'extras.git.read_branch': 'Branch to deploy from', 'extras.git.subfolder': 'Folder in the repository',
-  'extras.network_address': "This computer's address", 'extras.connector_file_approval': 'Connector files need their own approval',
+  'extras.network_address': "This computer's address", 'extras.connector_file_approval': 'Connector files and custom SaaS connectors need their own approval',
 };
 
 const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
@@ -103,7 +103,7 @@ export const EVENT_LABELS: { id: string; label: string }[] = [
 
 const SECTION_NAMES: Record<string, string> = {
   checks: 'checks', deploy: 'deploying', people: 'people and approvals', approval_rules: 'extra approvals',
-  change_windows: 'change windows', freeze_periods: 'freeze periods', environments: 'environment values',
+  change_windows: 'change windows', freeze_periods: 'freeze periods', smoke_checks: 'your own checks', deploy_rights: 'deploy rights', environments: 'environment values',
   evidence: 'evidence', schedules: 'drift check and daily summary', notifications: 'notifications',
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
   extras: 'features, values per tenant, secrets and Git',
@@ -576,6 +576,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.draft()!.change_windows.push({ days: [1, 2, 3, 4, 5], start: '18:00', end: '22:00', time_zone: HERE } as ChangeWindow);
     this.touched();
   }
+  addRight(): void { this.draft()!.deploy_rights.push({ types: [], groups: [], users: [] }); this.touched(); }
+  addSmoke(): void { this.draft()!.smoke_checks.push({ name: '', kind: 'url', url: '', status: 200 }); this.touched(); }
   addFreeze(): void {
     this.draft()!.freeze_periods.push({ from: '', to: '', reason: '', time_zone: HERE } as FreezePeriod);
     this.touched();

@@ -16,6 +16,7 @@ const { loadSecretBundles } = require('../secretvars.js') as { loadSecretBundles
 const engine = require('../index.js') as Engine & {
   startWatchScheduler(o: EngineOptions): () => void;
   rememberHome(dir: string): void;
+  openData(dir: string, version: string): string | null;
   readSignInClient(dataDir: string): { tenantUrl: string; clientId: string; clientSecret: string } | null;
   teamFolderProblem(folder: string): string | null;
   saveSignInClient(dataDir: string, v: { tenantUrl: string; clientId: string; clientSecret: string }): void;
@@ -32,6 +33,8 @@ async function main(): Promise<void> {
   // Only the copy that a person starts on their own computer can be for one person.
   if (!config.setUpHere) delete process.env.ISCDM_ALONE;
   mkdirSync(config.runsDir, { recursive: true });
+  const copy = engine.openData(config.dataDir, versionOf());
+  if (copy) console.log(`Settings and connections from before this update were copied to ${join(config.dataDir, copy)}`);
   engine.rememberHome(config.dataDir);
   if (config.setUpHere) {
     const kept = engine.readSignInClient(config.dataDir);

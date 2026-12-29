@@ -188,6 +188,15 @@
                 }
               </ul>
             }
+            @if (hasWorkflows()) {
+              <label class="field"><span>Workflows on or off</span>
+                <span class="sub">The plan says where the two tenants differ. New workflows are made as they are here, unless you leave them all off.</span>
+                <select [ngModel]="workflowState()" (ngModelChange)="workflowState.set($event)">
+                  <option value="">Those already in {{ targetName() }} stay as they are there</option>
+                  <option value="follow">On or off as here</option>
+                  <option value="off">Leave all of them off, to be switched on later</option>
+                </select></label>
+            }
             @if (features()['secret_replace'] && selectedSources().length) {
               <label class="tick"><input type="checkbox" [ngModel]="replaceSecrets()" (ngModelChange)="replaceSecrets.set($event)">
                 <span><strong>Replace secrets already set in {{ targetName() }}</strong>&ngsp;<span class="sub">Only those of the chosen sources that have a variable to read from. High risk: the old ones can't be read, so a rollback can't bring them back.</span></span></label>

@@ -28,14 +28,16 @@ afterEach(async () => { await env.stop(); });
 const FULL: Settings = {
   checks: { source_checks: 'all', source_check_depth: 'deep', sod: 'tenant', access_impact: false, test_identities: 'auto', auto_test_identities_per_group: 4, import_preview: false, config_check_after_deploy: false, verify_wait_seconds: 33, on_verify_failure: 'rollback', watch_after_hours: 5 },
   locked_checks: ['sod', 'import_preview'],
-  deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
+  deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, backup_before_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
     min_approvals: 3, forbid_self_approval: false, forbid_approver_as_deployer: false, open_listed_only: true, require_ticket: false },
   approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
   change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
+  smoke_checks: [{ name: 'App answers', kind: 'url', url: 'https://hr.acme.example/health', status: 204, contains: 'ok', stages: ['target'] }, { name: 'People', kind: 'search', query: 'attributes.department:HR', index: 'identities', compare: 'at_most', count: 7 }],
+  deploy_rights: [{ types: ['SOURCE'], groups: ['G9'], users: ['u9'] }],
   environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
-  evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' } },
+  evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' }, keep_copies_days: 45, keep_deployments_days: 400 },
   drift: { every_hours: 6, keep_days: 90 },
   digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
   notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false, requester: false } },
@@ -65,7 +67,7 @@ test('every settings field is saved, and read back as it was typed', async () =>
   assert.deepEqual(same.filter((k) => !/ca_file|admins.users/.test(k)), [], 'each differs from how it starts');
   for (const g of ['Acme Admins', 'G1', 'G2', 'G3', 'G4', 'Security', ...next.people.viewers.groups]) env.prd.groups[g] = { id: `g-${g}`, members: [] };
   const r = await saveSettings(o(), who('admin'), next, v.version);
-  assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'schedules', 'stages', 'ticket'].filter((k) => k !== 'digest'));
+  assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'deploy_rights', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'schedules', 'smoke_checks', 'stages', 'ticket'].filter((k) => k !== 'digest'));
   const got = await getSettings(o(), who('admin'));
   const { lock_in_tenant: _l, ...people } = got.settings.people as any;
   assert.deepEqual({ ...got.settings, people }, next);

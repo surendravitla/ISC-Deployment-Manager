@@ -10,8 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
-import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, hearingWaits } from './slowdown';
-import { HOST, OWNER, acquire, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
+import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, guarded, hearingWaits } from './slowdown';
+import { HOST, OWNER, acquire, ageOf, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
@@ -67,7 +67,7 @@ export function getJob(dataDir: string, id: string): JobRecord | null {
   if (!existsSync(file(dataDir, id))) return null;
   const saved = JSON.parse(readText(file(dataDir, id))) as JobRecord;
   if (saved.status === 'running') {
-    const quiet = Date.now() - Date.parse(saved.heartbeatAt ?? saved.startedAt) > STOPPED_AFTER_MS;
+    const quiet = ageOf(dataDir, file(dataDir, id)) > STOPPED_AFTER_MS;
     // Stopped when: an older record with no owner (it can only have been this app, before a restart); a process
     // on this computer that no longer exists; or another computer that stopped sending heartbeats. A job still
     // running elsewhere is left alone.
@@ -152,7 +152,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   beat.unref?.();
   void (async () => {
     try {
-      job.result = await hearingWaits(slowed, () => work(step));
+      job.result = await guarded(() => { lock.mine(); tenantLock?.mine(); }, () => hearingWaits(slowed, () => work(step)));
       job.status = 'succeeded';
       job.step = 'Done';
     } catch (e) {

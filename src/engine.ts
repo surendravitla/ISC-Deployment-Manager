@@ -7,6 +7,7 @@
  *   scan/             latest sandbox-vs-target comparison used by "New deployment"
  *   jobs/             background job records
  */
+import { applyRetention, copiesRemoved, retentionDue } from './retention';
 import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { web } from './web';
 import axios from 'axios';
@@ -52,7 +53,7 @@ import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evid
 import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
-import { Viewer, checkRole, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
+import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock, writeAtomic, makeDir } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
@@ -220,6 +221,9 @@ function mustBeOurs(run: Run): void {
   if (l) throw new EngineError(pipelineRuns(l), 409);
 }
 const pipelineRuns = (l: PipelineMeta): string => `${l.tool} runs this deployment. Deploy it or roll it back there.`;
+
+/** Everything a deployment writes or deletes. */
+const keysOfPlan = (run: Run): string[] => { const p = run.load<Plan>('plan.json'); return [...p.adds, ...Object.keys(p.modifies)]; };
 
 async function mustHaveRole(o: EngineOptions, role: 'authors' | 'approvers' | 'deployers' | 'admins', viewer: Viewer | null): Promise<Viewer> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
@@ -391,7 +395,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     const approvals = run.load<Approval[]>('approvals.json', []);
     const reqs = requirementStates(approvalsNeeded(policy, p, !!link), validApprovers(policy, p, approvals, p.bundleHash), approvals);
     if (reqs.some((r) => !r.met)) [label, tone] = ['Waiting for approval', 'warn'];
-    else if (!approvals.some((a) => a.decision === 'approve')) [label, tone] = ['No approval needed, not deployed', 'info'];
+    else if (!approvals.some((a) => a.decision === 'approve' && !a.lapsed)) [label, tone] = ['No approval needed, not deployed', 'info'];
   }
   const stopped = policy && (label === 'Waiting for approval' || label === 'No approval needed, not deployed') ? planProblems(policy, run, p) : [];
   if (stopped.length) [label, tone] = ['Needs fixing', 'bad'];
@@ -410,7 +414,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(run.id, events),
     planned: p.created, problems: Math.max((p.blockers ?? []).length, stopped.length),
-    approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve').map((a) => a.approver),
+    approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.lapsed).map((a) => a.approver),
     ...lastDone(events), held: null,
     rulesWaiting: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ruleStateText(r, tenantWord(p.target))) : [],
     pipeline: link ? { tool: link.tool, name: link.keyName, url: link.url, approveIn: link.approveIn, goesAround: !!link.goesAround } : null,
@@ -997,6 +1001,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     else {
       const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
       if (!r.allowed) deployReason = r.reason ?? 'You are not a deployer.';
+      else deployReason = await typeRightProblem(policy, keysOfPlan(run), viewer, client(o, 'target'));
     }
   }
   let rollbackReason: string | null = null;
@@ -1004,11 +1009,13 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
   // A deploy that failed part-way has a journal but no deploy record: what it wrote can still be rolled back.
   else if (!run.has('deploy.json') && !run.has('deploy-journal.json')) rollbackReason = 'Nothing deployed yet.';
   else if (run.has('rollback.json')) rollbackReason = 'Already rolled back.';
+  else if (copiesRemoved(run.dir)) rollbackReason = copiesRemoved(run.dir);
   else if (rollbackHeldReason(overlaps)) rollbackReason = rollbackHeldReason(overlaps);
   else if (!viewer) rollbackReason = 'Sign in first.';
   else {
     const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
     if (!r.allowed) rollbackReason = r.reason ?? 'You are not a deployer.';
+    else rollbackReason = await typeRightProblem(policy, keysOfPlan(run), viewer, client(o, 'target'));
   }
   // Planned deletes and attached files sit in adds too, but the deployment didn't add them: rollback can't remove them.
   // Nor is a connector rule there that SailPoint still holds, or refused, nor what a deploy that stopped never got to.
@@ -1399,6 +1406,8 @@ export interface NewDeployment {
   gitRef?: string;
   /** Replace secrets the target's sources already have with the ones the deploy is given. */
   replaceSecrets?: boolean;
+  /** Switch workflows the target has on or off, as they are where the objects come from. */
+  workflowState?: 'follow' | 'off' | '';
   /** Go without values or passwords the stage asks for, and why. Needs one more approver. */
   exception?: string;
   /** The sandbox's addresses and accounts in place of the target's own. */
@@ -1525,6 +1534,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     const before = fixing.load<Plan>('plan.json');
     req.gitRef = req.gitRef ?? before.git?.commit;
     req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
+    req.workflowState = req.workflowState ?? before.workflowState;
     // Planning a later stage again (another owner, say) goes on from the same verified deployment.
     if (before.previousRun && (req.stage ?? '') === (before.stage ?? '')) {
       if (req.keys?.length && (before.requested ?? []).some((k) => !req.keys.includes(k))) {
@@ -1604,6 +1614,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   const work = async (step: (s: string) => void) => {
     const startedAt = Date.now();
     let bundle: ExportDoc;
+    let removedFromGit: { commit: string; keys: string[] } | undefined;
     let included: Dependency[] = [];
     let sourceCounts: Record<string, number> | null = null;
     let sourceNames: Record<string, string[]> | null = null;
@@ -1616,6 +1627,10 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       step('Reading the chosen objects from Git');
       const files = await fromGit(o, gitRef);
       const wanted = keys;
+      // What was here at the last deployment from Git and is gone now is said in the plan.
+      const here = files.objects.map(keyOf), set = new Set(here), was = gitObjectsOf(o, dst.tenantName);
+      run.save('git-objects.json', { commit: originOf(files)?.commit ?? gitRef, keys: here });
+      if (was) removedFromGit = { commit: was.commit, keys: was.keys.filter((k) => !set.has(k)) };
       if (inc && keys.length) {
         const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`, undefined, undefined, keys);
         const r = withDependencies(files, target, wanted, inc);
@@ -1651,6 +1666,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       bundle = withPseudoItems(bundle, [...repo, ...attachments.filter((a) => !repo.some((x) => same(a, x)))], cleanDeletes(req.deletes));
     }
     if (!prevBundle && req.replaceSecrets) bundle = { ...bundle, replaceSecrets: true };
+    if (!prevBundle && req.workflowState) bundle = { ...bundle, workflowState: req.workflowState };
     keepAttachmentsWithRun(run, dataDirOf(o), bundle);
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
@@ -1659,7 +1675,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
-      startedAt, includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
+      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
   };
@@ -1706,6 +1722,20 @@ export async function startDeploy(o: EngineOptions, id: string, viewer: Viewer |
   return withLock(dataDirOf(o), `decide-${mustRun(o, id).id}`, `Deployment ${id}`, () => beginDeploy(o, id, viewer, given));
 }
 
+const gitObjectsFile = (o: EngineOptions, tenant: string): string => join(dataDirOf(o), 'git-objects', `${tenant.toLowerCase().replace(/[^a-z0-9.-]+/g, '_')}.json`);
+/** The objects the Git folder held at the last deployment from it to this tenant. */
+function gitObjectsOf(o: EngineOptions, tenant: string): { commit: string; keys: string[] } | null {
+  try { return JSON.parse(readFileSync(gitObjectsFile(o, tenant), 'utf8')); } catch { return null; }
+}
+function keepGitObjects(o: EngineOptions, run: Run, tenant: string): void {
+  const now = run.load<{ commit: string; keys: string[] } | null>('git-objects.json', null);
+  if (!now) return;
+  makeDir(join(dataDirOf(o), 'git-objects'));
+  // Those removed from Git and still in the tenant stay on the list, so that every plan says it until they are deleted.
+  const deleted = new Set(run.load<Plan>('plan.json').adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length)));
+  writeAtomic(gitObjectsFile(o, tenant), JSON.stringify({ commit: now.commit, keys: [...new Set([...now.keys, ...run.load<string[]>('git-removed.json', []).filter((k) => !deleted.has(k))])] }));
+}
+
 async function beginDeploy(o: EngineOptions, id: string, viewer: Viewer | null, given: DeployInputs): Promise<JobRecord> {
   const run = mustRun(o, id);
   mustBeOurs(run);
@@ -1726,6 +1756,7 @@ async function beginDeploy(o: EngineOptions, id: string, viewer: Viewer | null, 
     const out = await deployRun(run, dst, policy, who.name, { verify: false, checksFollow: true, progress: step, source: sourceOf(o, run) });
     const planned = run.load<Plan>('plan.json');
     markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
+    keepGitObjects(o, run, dst.tenantName);
     step('Verifying (sources, test identities and the chosen checks)');
     const v = await verifyAfterDeploy(run, dst, policy, who.name);
     return {
@@ -1954,6 +1985,18 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
   return out;
 }
 
+/** Once a day: removes what Settings say isn't kept any longer. */
+export async function runDueRetention(o: EngineOptions, at = new Date()): Promise<ReturnType<typeof applyRetention> | null> {
+  const policy = policyOf(o);
+  if (!policy.evidence.keep_copies_days && !policy.evidence.keep_deployments_days) return null;
+  if (!retentionDue(dataDirOf(o), at)) return null;
+  const list = listDeployments(o).map((d) => {
+    const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null);
+    return { ...d, evidenceCopied: !!run?.events().some((e) => e.event === 'evidence-exported'), objects: p ? [...p.adds, ...Object.keys(p.modifies)] : undefined };
+  });
+  return applyRetention(o.runsDir, dataDirOf(o), policy, list as any, at);
+}
+
 /** Checks for due re-checks, drift checks and the digest every few minutes while the app runs. Returns a function that stops it. */
 export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () => void {
   let running = false;
@@ -1966,7 +2009,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueDigest(o)]) {
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueDigest(o), () => runDueRetention(o)]) {
       try {
         await step();
       } catch {
@@ -2023,7 +2066,7 @@ export async function evidenceOfDeployments(o: EngineOptions, viewer: Viewer | n
   const runs: Run[] = [];
   for (const s of list) {
     const run = mustRun(o, s.id);
-    const yes = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve');
+    const yes = run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.lapsed);
     rows.push([s.id, s.ticket, s.title, s.pipeline ? `${s.pipeline.tool} (${s.pipeline.name})` : 'App', s.author, s.target, s.planned, yes.map((a) => a.approver).join('; '), yes.map((a) => a.at).join('; '),
       s.deployedBy ?? '', s.deployedAt ?? '', s.rolledBackBy ?? '', s.rolledBackAt ?? '', s.status, String(s.adds), String(s.modifies), String(s.deletes), s.risk ?? '']);
     run.save('report.html', render(run));
@@ -2173,7 +2216,7 @@ async function pipelineApprovals(o: EngineOptions, key: PipelineKey, ticket: str
   const approvals = run.load<Approval[]>('approvals.json', []);
   const rejected = approvals.find((a) => a.decision === 'reject' && a.bundleHash === p.bundleHash);
   if (rejected) return no('refused', `${rejected.sendBack ? 'Sent back for changes' : 'Rejected'} in the app by ${rejected.approver}: ${rejected.comment}`);
-  const yes = approvals.filter((a) => a.decision === 'approve' && a.bundleHash === p.bundleHash);
+  const yes = approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash);
   const open = requirementStates(approvalsNeeded(policy, p, true), new Set(yes.map((a) => a.approver.toLowerCase())), yes).filter((r) => !r.met);
   if (open.length) return no('waiting', `Not approved in the app yet: ${open.map((r) => `${r.name} ${r.have.length} of ${r.count}`).join(', ')}.`);
   const held = listDeployments(o).find((s) => s.id === id)?.held;

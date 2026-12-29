@@ -172,6 +172,37 @@ export async function emailOf(name: string, client: IscClient | null): Promise<s
   } catch { return []; }
 }
 
+/** Why this person may not deploy these objects although a deployer, or null: some types can be kept to a few people (Settings, Deploy rights). */
+export async function typeRightProblem(policy: Policy, keys: string[], viewer: Viewer, client: IscClient | null): Promise<string | null> {
+  if (!policy.deploy_rights?.length) return null;
+  const types = new Set(keys.map((k) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0])));
+  for (const r of policy.deploy_rights) {
+    const mine = r.types.filter((t) => types.has(t));
+    if (!mine.length || r.users.some((u) => same(u, viewer.name) || same(u, viewer.email))) continue;
+    if ((await viewerGroups(r.groups, viewer, client)).length) continue;
+    const who = [...r.groups.map((g) => `the "${g}" governance group`), ...(r.users.length ? [r.users.join(', ')] : [])].join(' or ');
+    return `This deployment holds ${mine.map((t) => t.toLowerCase().replace(/_/g, ' ')).join(' and ')} objects, which only ${who} may deploy or roll back (Settings, Deploy rights).`;
+  }
+  return null;
+}
+
+/**
+ * Those of these people whose account in the tenant is disabled by now: somebody who left can't answer for a change any more. People the
+ * tenant doesn't know, and a search that fails, say nothing.
+ */
+export async function peopleWhoLeft(client: IscClient, names: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const name of new Set(names)) {
+    try {
+      const q = `name.exact:${JSON.stringify(name)}`;
+      const r = await client.request<any[]>('Look up whether an approver is still active', 'POST', '/search/v1', { params: { limit: 10 }, data: { indices: ['identities'], query: { query: q } } });
+      const hits = (r.data ?? []).filter((h) => String(h?.name ?? '').toLowerCase() === name.toLowerCase());
+      if (hits.length && hits.every((h) => h.inactive === true || h.disabled === true || /^(DISABLED|DEACTIVATED|TERMINATED)$/i.test(String(h.status ?? '')))) out.push(name);
+    } catch { /* decided without it */ }
+  }
+  return out;
+}
+
 /** Which of these governance groups the viewer belongs to (groups that can't be read are skipped). */
 export async function viewerGroups(groups: string[], viewer: Viewer, client: IscClient | null): Promise<string[]> {
   const out: string[] = [];
