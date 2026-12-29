@@ -4,6 +4,9 @@
  * target tenant, in one transform that nothing uses, and the app compares its own settings file with it before it
  * plans, approves or deploys. Whether a lock applies is read from the tenant, never from the file it protects.
  *
+ * It is kept in every tenant of the deployment path. Another copy of the app, such as one a person started on their own
+ * computer to deploy alone, finds it there, is refused, and says where to ask instead. That copy can't take the lock over.
+ *
  * Only a SailPoint tenant admin can set, change or remove the lock (the engine checks the person's own rights).
  */
 import { IscClient } from './client';
@@ -17,6 +20,9 @@ export interface LockRecord {
   hash: string;
   at: string;
   by: string;
+  /** Which copy of the app set it (its data folder), and where people open that one. */
+  home?: string;
+  address?: string;
 }
 
 interface Found { id: string; record: LockRecord | null }
@@ -27,7 +33,7 @@ async function find(client: IscClient): Promise<Found | null> {
   if (!t) return null;
   try {
     const r = JSON.parse(String(t.attributes?.value ?? ''));
-    return { id: String(t.id), record: typeof r?.hash === 'string' ? { hash: r.hash, at: String(r.at ?? ''), by: String(r.by ?? '') } : null };
+    return { id: String(t.id), record: typeof r?.hash === 'string' ? { hash: r.hash, at: String(r.at ?? ''), by: String(r.by ?? ''), ...(r.home ? { home: String(r.home) } : {}), ...(/^https?:\/\//.test(String(r.address ?? '')) ? { address: String(r.address) } : {}) } : null };
   } catch {
     return { id: String(t.id), record: null };
   }

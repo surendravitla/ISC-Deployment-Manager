@@ -158,6 +158,7 @@ jobs:
           d=out/ISC-Deployment-Manager
           cp work/node.exe work/NODE-LICENSE.txt "$d/"
           cp app/windows/start.cjs app/windows/ISC-Deployment-Manager.cmd app/windows/settings.example.env "$d/"
+          cp -r app/windows/server "$d/server"
           cp LICENSE README.md THIRD-PARTY-NOTICES.md "$d/"
           sed -e "s/@VERSION@/${TAG#v}/" -e "s/@NODE_VERSION@/$NODE_WIN_VERSION/" -e "s/@NODE_SHA@/$NODE_WIN_SHA/" app/windows/START-HERE.txt | sed 's/$/\r/' > "$d/START-HERE.txt"
           sed -i 's/$/\r/' "$d/settings.example.env"
@@ -181,6 +182,8 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v4
+        with: { path: source }
       - name: Unzip it, check the signature and start it
         shell: powershell
         env:
@@ -210,6 +213,9 @@ jobs:
           $listen = Get-NetTCPConnection -LocalPort 3000 -State Listen
           if ($listen.LocalAddress -ne '127.0.0.1') { throw "It listens on $($listen.LocalAddress), not only on this computer." }
           Get-Process node | Stop-Process -Force
+      - name: Install it as a server, update it, remove it
+        shell: powershell
+        run: .\source\test\windows-server.ps1 (Resolve-Path .\ISC-Deployment-Manager).Path $env:TAG.Substring(1)
 
   # One list of hashes for every file of the release, made after they are all there.
   checksums:

@@ -573,3 +573,26 @@ test('alone or with a team: the folder is chosen on the first page, checked, and
   assert.equal((await post('')).status, 200);
   assert.deepEqual(asked.slice(-2), [join(s.dir, 'team'), '']);
 });
+
+test('with a certificate the server answers HTTPS itself, sends http on, and says plainly what is wrong with a certificate', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { certificateOf, readConfig } = await import('../server/config');
+  const dir = mkdtempSync(join(tmpdir(), 'tls-')), at = (n: string) => join(dir, n);
+  const site = { WEBSITE_URL: 'https://deployments.acme.example' };
+  assert.throws(() => readConfig({ ...site, HTTPS_CERT: 'a' }), /both HTTPS_CERT and HTTPS_KEY/);
+  assert.throws(() => readConfig({ HTTPS_PFX: 'a' }), /WEBSITE_URL must start with https/);
+  assert.deepEqual(readConfig({ ...site, HTTPS_PFX: 'a.pfx', HTTPS_PASSWORD: 'x', HTTPS_REDIRECT_PORT: '80' }).redirectPort, 80);
+  assert.equal(readConfig(site).certificate, undefined);
+  assert.throws(() => certificateOf({ pfx: at('gone.pfx') }), /can't be read \(ENOENT\)/);
+  writeFileSync(at('no.pfx'), 'nothing');
+  assert.throws(() => certificateOf({ pfx: at('no.pfx') }), /can't be used/);
+  try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { return; }
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at('k.pem'), '-out', at('c.pem'), '-days', '2', '-subj', '/CN=deployments.acme.example'], { stdio: 'ignore' });
+  execFileSync('openssl', ['pkcs12', '-export', '-inkey', at('k.pem'), '-in', at('c.pem'), '-out', at('c.pfx'), '-passout', 'pass:made-up'], { stdio: 'ignore' });
+  assert.throws(() => certificateOf({ pfx: at('c.pfx'), passphrase: 'wrong' }), /password of the certificate file .* is wrong/);
+  assert.equal(certificateOf({ pfx: at('c.pfx'), passphrase: 'made-up' }).minVersion, 'TLSv1.2');
+  assert.ok(certificateOf({ cert: at('c.pem'), key: at('k.pem') }));
+});

@@ -2,7 +2,9 @@
  * What the server is started with. Only what is needed before anyone can sign in comes from the environment;
  * everything else is set on the app's Settings page.
  */
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { createSecureContext, type SecureContextOptions } from 'node:tls';
 
 export interface SignInClient {
   /** The tenant people sign in to, for example https://acme.identitynow.com */
@@ -32,6 +34,26 @@ export interface ServerConfig {
   dataDir: string;
   policyPath: string;
   publicDir: string;
+  /** The certificate, when this server answers HTTPS itself and no other web server stands in front of it. */
+  certificate?: CertificateFiles;
+  /** With a certificate: the plain port that only sends people on to the HTTPS address. */
+  redirectPort?: number;
+}
+
+export interface CertificateFiles { pfx?: string; passphrase?: string; cert?: string; key?: string }
+
+/** Reads the certificate and makes sure it can be used, in words an administrator understands. */
+export function certificateOf(c: CertificateFiles): SecureContextOptions {
+  const read = (p: string): Buffer => {
+    try { return readFileSync(p); } catch (e) { throw new Error(`The certificate file ${p} can't be read (${(e as NodeJS.ErrnoException).code}).`); }
+  };
+  const out: SecureContextOptions = { minVersion: 'TLSv1.2', ...(c.pfx ? { pfx: read(c.pfx), passphrase: c.passphrase } : { cert: read(c.cert!), key: read(c.key!), passphrase: c.passphrase }) };
+  try { createSecureContext(out); } catch (e) {
+    const m = (e as Error).message;
+    throw new Error(/mac verify|invalid password|bad decrypt/i.test(m) ? `The password of the certificate file ${c.pfx ?? c.key} is wrong.`
+      : /unsupported/i.test(m) ? `The certificate file ${c.pfx ?? c.key} is protected in an old way that can't be read. Export it again with AES256.` : `The certificate file ${c.pfx ?? c.cert} can't be used: ${m}`);
+  }
+  return out;
 }
 
 export const loopback = (host: string): boolean => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
@@ -89,7 +111,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       authorizeUrl: env.AUTHORIZE_URL?.trim() || undefined,
     };
   }
+  const text = (n: string): string | undefined => env[n]?.trim() || undefined;
+  const files: CertificateFiles = { pfx: text('HTTPS_PFX'), passphrase: env.HTTPS_PASSWORD || undefined, cert: text('HTTPS_CERT'), key: text('HTTPS_KEY') };
+  if (!files.pfx && !!files.cert !== !!files.key) throw new Error('HTTPS needs both HTTPS_CERT and HTTPS_KEY, or HTTPS_PFX.');
+  const certificate = files.pfx || files.cert ? files : undefined;
+  if (certificate && !websiteUrl.startsWith('https://')) throw new Error('With a certificate, WEBSITE_URL must start with https://');
+  const redirectPort = Number(env.HTTPS_REDIRECT_PORT || 0);
   return {
+    ...(certificate ? { certificate, ...(redirectPort > 0 ? { redirectPort } : {}) } : {}),
     ...(!signIn && loopback(env.HOST?.trim() ?? '') ? { setUpHere: true, ...(env.ISCDM_FOLDER_FILE ? { folderFile: env.ISCDM_FOLDER_FILE } : {}) } : {}),
     host: env.HOST?.trim() || undefined, port, websiteUrl, signIn, runsDir,
     dataDir: env.ISCDM_DATA || dirname(runsDir),

@@ -512,3 +512,38 @@ test('the evidence folder is a full path on this computer, never a web link', ()
   assert.match(evidenceFolderProblem('evidence')!, /full path/);
   assert.equal(evidenceFolderProblem('/mnt/evidence'), null);
 });
+
+test('only this copy may deploy: another copy of the app finds the marker in every tenant, is refused, says where to ask, and cannot take it over', async () => {
+  const { handleRequest } = await import('../src/requests');
+  const { LOCK_NAME } = await import('../src/settingslock');
+  const admin = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
+  const get = async (at: any) => (await handleRequest(at, admin, 'GET', '/deployments/settings', {})).body as any;
+  const put = async (at: any, change: (s: any) => void) => { const v = await get(at); change(v.settings); return handleRequest(at, admin, 'PUT', '/deployments/settings', { settings: v.settings, version: v.version }); };
+  const marker = () => JSON.parse(String((Object.values(env.prd.objects).find((x) => x.self!.name === LOCK_NAME)?.object as any)?.attributes?.value ?? 'null'));
+  const site = process.env.WEBSITE_URL;
+  process.env.WEBSITE_URL = 'https://deployments.acme.example';
+  try {
+    assert.equal((await put(o(), (s) => { s.people.lock_in_tenant = true; })).status, 200);
+    const first = marker();
+    assert.equal(first.address, 'https://deployments.acme.example');
+    // The company's own copy works on.
+    assert.notEqual((await handleRequest(o(), admin, 'POST', '/deployments/estimate', { objects: 1 })).status, 409);
+    // Somebody's own copy, with a folder and settings of its own.
+    const own = join(env.dir, 'own'); mkdirSync(join(own, 'runs'), { recursive: true });
+    const alone = { runsDir: join(own, 'runs'), dataDir: own, policyPath: join(own, 'policy.json') };
+    process.env.WEBSITE_URL = 'http://localhost:3000'; process.env.ISCDM_ALONE = '1';
+    const no = await handleRequest(alone, admin, 'POST', '/deployments', { ticket: 'ACME-OWN', title: 'Past the approvers', keys: ['TRANSFORM::New Transform'] });
+    assert.equal(no.status, 409);
+    assert.match((no.body as any).error, /accepts deployments only from your company's app at https:\/\/deployments\.acme\.example\. Avery Acme set this\. Plan your change there/);
+    // Not by saving, and not by switching it off, although this person is a tenant admin.
+    assert.equal((await put(alone, (s) => { s.checks.source_check_depth = 'deep'; })).status, 200);
+    assert.equal((await put(alone, (s) => { s.people.lock_in_tenant = false; })).status, 200);
+    assert.deepEqual(marker(), first);
+    // Nor with the very same settings file.
+    writeFileSync(alone.policyPath, readFileSync(o().policyPath, 'utf8'));
+    assert.equal((await handleRequest(alone, admin, 'POST', '/deployments/estimate', { objects: 1 })).status, 409);
+  } finally {
+    delete process.env.ISCDM_ALONE;
+    if (site === undefined) delete process.env.WEBSITE_URL; else process.env.WEBSITE_URL = site;
+  }
+});

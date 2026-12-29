@@ -371,6 +371,8 @@ export interface SettingsLock {
   by: string;
   at: string;
   tenant: string | null;
+  tenants?: string[];
+  elsewhere?: string;
 }
 
 export interface AuditEvent {
@@ -660,6 +662,7 @@ export interface SettingsView {
   /** Where the server keeps its records (admins only). */
   storage?: { folder: string; settingsFile: string | null; deployments: number; freeBytes: number | null; keyFrom: 'environment' | 'file'; usedBytes?: number; largest?: { id: string; bytes: number }[] };
   groupsFrom?: string | null;
+  alone?: boolean;
   you?: { name: string; isTenantAdmin: boolean; source: 'sign-in' | 'SailPoint' | 'unknown' };
 }
 

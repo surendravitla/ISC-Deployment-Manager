@@ -105,6 +105,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   deployer to press Deploy. The next approver no longer waits until the messages about the one before have been sent.
 - **"Just me" on a Windows computer.** It asked for the approval of a second person who isn't there, so one person could never deploy. No approval is asked for
   now until Settings say otherwise. The first page compares the three ways to run the app: alone, a team with a shared folder, a server.
+- **Only this copy of the app may deploy.** The settings lock is now kept in every tenant of the deployment path. A copy that somebody starts on their own
+  computer is refused there and says where to plan the change instead; it can't take the lock over.
+- **Settings when working alone.** Roles and approval rules are not shown to one person on their own computer.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

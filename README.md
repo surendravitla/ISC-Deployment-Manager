@@ -144,7 +144,7 @@ What differs between the three ways to run the app (the first page of the Window
 | Can pipelines ask for approval in the app? | No | No | Yes |
 | Links in emails and chat messages | Not included | Not included | Open the deployment directly |
 | Updating to a new version | On your computer | On every computer | Once, on the server |
-| What you need | A Windows computer | Windows computers and a network folder | A server with Docker, a web address and an HTTPS certificate |
+| What you need | A Windows computer | Windows computers and a network folder | A Linux server or virtual machine with Docker, a web address and an HTTPS certificate |
 
 Planning, checks, verification and rollback work the same way in all three.
 
@@ -238,6 +238,9 @@ A server also needs a name and an HTTPS certificate; neither has to be bought. I
 a cloud provider gives a name with the server, or a subdomain of your own is pointed at it, and Caddy gets a free certificate and
 renews it (ports 80 and 443). The app only has to reach SailPoint, so a server inside the company network or VPN is enough and is
 the better choice. The Windows edition needs neither.
+
+**Only Windows servers?** Run a small Linux virtual machine on one (Hyper-V, VMware) with Docker Engine in it, which needs no licence. Docker Desktop for
+Windows also works for trying it, but larger companies need a paid subscription for it: see Docker's licence terms.
 
 What does take time: setting the server up once, installing new versions, and keeping a backup of the data folder.
 
@@ -1168,15 +1171,16 @@ file can change those rules. So:
 - The app notices a settings file edited outside the app, shows a warning to everyone on the Deployments
   page until an admin checks Settings and saves, and records both in the settings history. This shows an
   edit; it can't prevent one.
-- **Lock the settings in the target tenant** (Settings, People and approvals). A SailPoint tenant admin
-  switches it on; the app then keeps the fingerprint of the saved settings in the target tenant, in one
-  transform of its own named "ISC Deployment Manager settings lock" that no identity profile uses and that the
-  app never compares or deploys. Every copy of the app asks the tenant whether a lock exists, so the file
-  can't switch it off. With a lock, a settings file that isn't the locked one stops planning, approving and
-  deploying on that computer (reading still works) until the file is put back or a tenant admin saves
-  Settings, and only a tenant admin can change settings or remove the lock. SailPoint's own audit records
-  changes to that transform. Each computer with its own settings file must have the same file; teams
-  normally share one data folder.
+- **Only this copy of the app may deploy** (Settings, People and approvals). Anybody can start the app on their own computer and
+  choose to work alone, where no approval is asked for. To stop that, a SailPoint tenant admin switches this on in the company's
+  copy. The app then keeps a marker in every tenant of the deployment path: one transform of its own named "ISC Deployment Manager
+  settings lock" that no identity profile uses and that the app never compares or deploys. Every other copy of the app finds it,
+  refuses to plan, approve or deploy, and says where to ask instead. Another copy can't change the marker, not even for a tenant
+  admin. It also holds the fingerprint of the saved settings, so a settings file changed outside the app stops this copy too, until
+  the file is put back or a tenant admin saves Settings. If the company's copy is gone for good, a tenant admin deletes that
+  transform in SailPoint. SailPoint's own audit records every change to it.
+- The marker stops the app, not SailPoint: somebody with write rights in the tenant can still change it directly. Give those rights to
+  the connection of the company's copy only, and let "Changes outside the app" (Settings, Drift and daily summary) report the rest.
 - For rules nobody can edit, keep the data folder where users can't write the settings file: the team server.
 - Switch on "Respect Configuration Hub approvals" to add an approval kept by SailPoint itself.
 - Send evidence to storage the team can't change (Settings, Evidence), so the record of each deployment

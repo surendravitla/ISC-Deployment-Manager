@@ -1,8 +1,10 @@
 /** Starts the web server with the deployment engine inside it. */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createApp, Engine, EngineOptions } from './app';
-import { readConfig, signInClientOf } from './config';
+import { createServer } from 'node:http';
+import type { Server as SecureServer } from 'node:https';
+import { certificateOf, readConfig, signInClientOf } from './config';
 
 /** The start script (app/windows/start.cjs) starts the app again when it ends with this. */
 const START_AGAIN = 75;
@@ -53,6 +55,23 @@ async function main(): Promise<void> {
   });
   const ready = () => console.log(`ISC Deployment Manager ${versionOf()} is ready at ${config.websiteUrl}`
     + (config.signIn ? ` (sign-in: ${new URL(config.signIn.tenantUrl).host})` : config.setUpHere ? '. The page that opens connects your tenant' : '. Signing in is not set up yet: set TENANT_URL, CLIENT_ID and CLIENT_SECRET'));
+  if (config.certificate) {
+    // A renewed certificate is taken over within a few minutes, without a restart.
+    const files = [config.certificate.pfx, config.certificate.cert, config.certificate.key].filter((x): x is string => !!x);
+    const stamp = () => files.map((f) => { try { return statSync(f).mtimeMs; } catch { return 0; } }).join('|');
+    let seen = stamp();
+    setInterval(() => {
+      const now = stamp();
+      if (now === seen) return;
+      seen = now;
+      try { (server as unknown as SecureServer).setSecureContext(certificateOf(config.certificate!)); console.log('The new certificate is in use.'); } catch (e) { console.error(`The old certificate stays in use. ${(e as Error).message}`); }
+    }, 5 * 60_000).unref();
+    if (config.redirectPort) {
+      createServer((req, res) => { res.writeHead(301, { Location: `${config.websiteUrl}${/^\/[^/\\]/.test(req.url ?? '') ? req.url : '/'}`, 'Content-Length': 0 }); res.end(); })
+        .on('error', (e) => console.error(`Port ${config.redirectPort} only sends people on to ${config.websiteUrl}, and could not be opened: ${e.message}`))
+        .listen(config.redirectPort, config.host);
+    }
+  }
   // HOST limits who can reach the server: 127.0.0.1 for a copy that runs on one person's computer.
   if (config.host) server.listen(config.port, config.host, ready);
   else server.listen(config.port, ready);

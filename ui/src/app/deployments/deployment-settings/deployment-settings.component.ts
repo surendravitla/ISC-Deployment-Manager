@@ -147,7 +147,15 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly frame = inject(FrameService);
   readonly sections = SETTINGS_SECTIONS;
-  readonly groups = SETTINGS_GROUPS;
+  /** Alone on this computer, rules about other people are not shown, unless some were saved. */
+  readonly showPeople = computed(() => {
+    const v = this.view();
+    if (!v?.alone) return true;
+    const p = v.settings.people, roles = [p.admins, p.authors, p.approvers, p.deployers, p.viewers];
+    return p.min_approvals > 0 || !!p.lock_in_tenant || v.settings.approval_rules.length > 0 || roles.some((r) => r.groups.length + r.users.length > 0);
+  });
+  get groups() { return this.showPeople() ? SETTINGS_GROUPS : SETTINGS_GROUPS.map((g) => ({ ...g, sections: g.sections.filter((s) => s.id !== 'rules') })); }
+  lockTenants(): string { const t = this.view()?.lock?.tenants ?? []; return t.length > 1 ? `${t.slice(0, -1).join(', ')} and ${t[t.length - 1]}` : t[0] ?? 'the target tenant'; }
   readonly eventLabels = EVENT_LABELS;
 
   /** Connections: what's typed in each field (secrets only while being entered), and per-group state. */

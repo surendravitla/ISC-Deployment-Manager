@@ -29,3 +29,30 @@ jobs:
       # The screens in a real browser (Chrome is on GitHub's machines); once is enough.
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: npm run test:screens
+
+  # The server setup for Windows without Docker, on real Windows Server machines.
+  windows-server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build && npm run build:ui && npm prune --omit=dev
+      - name: Install it, use it, update it, remove it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = Join-Path $env:RUNNER_TEMP 'ISC-Deployment-Manager'
+          New-Item -ItemType Directory "$d\app" | Out-Null
+          foreach ($x in 'dist', 'node_modules', 'rules') { Copy-Item $x "$d\app\$x" -Recurse }
+          Copy-Item ui\dist "$d\app\public" -Recurse
+          Copy-Item package.json "$d\app"
+          Copy-Item (Get-Command node).Source "$d\node.exe"
+          Copy-Item app\windows\server "$d\server" -Recurse
+          .\test\windows-server.ps1 $d (Get-Content package.json -Raw | ConvertFrom-Json).version

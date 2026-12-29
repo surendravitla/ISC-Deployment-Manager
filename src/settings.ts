@@ -101,6 +101,8 @@ export interface SettingsView {
   /** The signed-in person, and whether SailPoint says they're a tenant admin (and where that came from). */
   /** The tenant governance groups for roles are read from: the one people sign in with. */
   groupsFrom?: string | null;
+  /** One person on their own computer: nothing about other people applies. */
+  alone?: boolean;
   you?: { name: string; isTenantAdmin: boolean; source: 'sign-in' | 'SailPoint' | 'unknown' };
   lastChange?: { at: string; by: string; sections: string[] };
 }

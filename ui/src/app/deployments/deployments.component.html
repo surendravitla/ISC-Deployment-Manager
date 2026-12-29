@@ -66,7 +66,11 @@
   } @else {
     @if (caps()?.settingsLock?.on && !caps()?.settingsLock?.matches) {
       <div class="callout bad" role="alert"><app-icon name="lock" [size]="20" /><div>
+        @if (caps()?.settingsLock?.elsewhere !== undefined) {
+          <p><strong>{{ caps()?.settingsLock?.tenant }} accepts deployments only from your company's app.</strong> {{ caps()?.settingsLock?.by }} set this, so that every change is approved. Nothing can be planned or deployed to it from this copy.@if (caps()?.settingsLock?.elsewhere; as site) { Plan your change there: <a [href]="site" target="_blank" rel="noopener">{{ site }}</a>}</p>
+        } @else {
         <p>The settings here are not the ones locked in {{ caps()?.settingsLock?.tenant }} by {{ caps()?.settingsLock?.by }}. Nothing can be planned, approved or deployed until the settings file is put back, or a SailPoint tenant admin checks Settings and saves.</p>
+        }
       </div></div>
     } @else if (caps()?.settingsChangedOutside) {
       <div class="callout bad" role="alert"><app-icon name="alert" [size]="20" /><div>

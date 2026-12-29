@@ -15,6 +15,7 @@ import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { secretNames, uploadedFiles, withClusters } from './sourceroute';
+import { randomUUID } from 'node:crypto';
 import { readText } from './text';
 import { packExisting, readSealed, sealExisting, writeSealed } from './sealed';
 import { appendFileSync, renameSync, statfsSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, unlinkSync } from 'node:fs';
@@ -51,7 +52,7 @@ import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
-import { HOST, holdLease, withLock } from './shared';
+import { HOST, holdLease, withLock, writeAtomic } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
 import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
@@ -256,35 +257,63 @@ export interface LockState {
   by: string;
   at: string;
   tenant: string | null;
+  /** Every tenant it is, or would be, kept in. */
+  tenants?: string[];
+  /** Set by another copy of the app: its address, or empty when it didn't say. */
+  elsewhere?: string;
 }
 
 const lockSeen = new Map<string, { until: number; state: LockState }>();
 
-/** The settings lock as the target tenant has it, compared with the settings file here (read again every 30 seconds). */
-export async function lockState(o: EngineOptions, fresh = false): Promise<LockState> {
-  const target = client(o, 'target');
-  const none: LockState = { on: false, matches: true, by: '', at: '', tenant: target?.tenantName ?? null };
-  if (!target || !o.policyPath) return none;
-  const hash = versionOf(o.policyPath);
-  const key = `${target.tenantName}|${hash}`;
-  const known = lockSeen.get(key);
-  if (!fresh && known && known.until > Date.now()) return known.state;
-  let state = none;
-  try {
-    const rec = await readLock(target);
-    if (rec) state = { on: true, matches: rec.hash === hash, by: rec.by, at: rec.at, tenant: target.tenantName };
-  } catch {
-    // The tenant can't be asked (no connection, or this sign-in may not read transforms): nothing to compare with.
-    state = none;
-  }
-  lockSeen.set(key, { until: Date.now() + 30_000, state });
-  return state;
+/** The tenants a lock is kept in: every one of the deployment path, and the one people sign in with. */
+function lockTenants(o: EngineOptions): IscClient[] {
+  const out: IscClient[] = [];
+  for (const c of [...stages(o).map(stageClient), client(o, 'target')]) if (c && !out.some((x) => sameTenant(x.tenantName, c.tenantName))) out.push(c);
+  return out;
 }
+
+/** This copy of the app: the same for everybody who shares its data folder. */
+function homeOf(o: EngineOptions): string {
+  const p = join(dataDirOf(o), 'home-id');
+  if (!existsSync(p)) writeAtomic(p, randomUUID());
+  return readText(p).trim();
+}
+
+/** The settings lock as the target tenants have it, compared with the settings file here (read again every 30 seconds). */
+export async function lockState(o: EngineOptions, fresh = false): Promise<LockState> {
+  const all = o.policyPath ? lockTenants(o) : [];
+  const none: LockState = { on: false, matches: true, by: '', at: '', tenant: all[0]?.tenantName ?? null, tenants: all.map((c) => c.tenantName) };
+  if (!all.length) return none;
+  const hash = versionOf(o.policyPath!), home = homeOf(o);
+  const states = await Promise.all(all.map(async (c): Promise<LockState> => {
+    const key = `${c.tenantName}|${hash}|${home}`;
+    const known = lockSeen.get(key);
+    if (!fresh && known && known.until > Date.now()) return known.state;
+    let state = none;
+    try {
+      const rec = await readLock(c);
+      if (rec) {
+        const other = !!rec.home && rec.home !== home;
+        state = { ...none, on: true, matches: !other && rec.hash === hash, by: rec.by, at: rec.at, tenant: c.tenantName, ...(other ? { elsewhere: rec.address ?? '' } : {}) };
+      }
+    } catch {
+      // The tenant can't be asked (no connection, or this sign-in may not read transforms): nothing to compare with.
+      state = none;
+    }
+    lockSeen.set(key, { until: Date.now() + 30_000, state });
+    return state;
+  }));
+  return states.find((x) => x.elsewhere !== undefined) ?? states.find((x) => x.on && !x.matches) ?? states.find((x) => x.on) ?? none;
+}
+
+/** What somebody reads whose copy of the app may not deploy to a tenant. */
+const notFromHere = (l: LockState): string => `${l.tenant} accepts deployments only from ${l.elsewhere ? `your company's app at ${l.elsewhere}` : "another copy of this app, your company's"}${l.by ? `. ${l.by} set this` : ''}. Plan your change there, so that it is approved. Nothing can be planned or deployed from this copy.`;
 
 /** Refuses to plan, approve or deploy with settings that aren't the ones locked in the target tenant. */
 export async function mustMatchLock(o: EngineOptions): Promise<void> {
   const l = await lockState(o);
   if (!l.on || l.matches) return;
+  if (l.elsewhere !== undefined) throw new EngineError(notFromHere(l), 409);
   throw new EngineError(`The settings on this computer are not the ones locked in ${l.tenant}${l.by ? ` by ${l.by}` : ''}: the settings file was changed outside the app. Nothing can be planned, approved or deployed from here until the file is put back, or a SailPoint tenant admin checks Settings and saves, which locks them as they are.`, 409);
 }
 
@@ -2635,7 +2664,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     lastChange: lastSettingsChange(o.policyPath ?? null),
     connections: connectionsView(o, policy),
     setup: setupState(o, policy),
-    groupsFrom: target?.tenantName ?? null,
+    groupsFrom: target?.tenantName ?? null, alone: worksAlone(),
     you: viewer ? { name: viewer.name, ...(await tenantAdminStatus(viewer, client(o, 'target'))) } : undefined,
     lock,
     ...(r.allowed ? { storage: storageOf(o) } : {}),
@@ -2776,7 +2805,9 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   const lock = await lockState(o, true);
   const wantLock = (input as { people?: { lock_in_tenant?: unknown } } | null)?.people?.lock_in_tenant === true;
   const target = client(o, 'target');
-  if (lock.on || wantLock) {
+  // A lock of another copy of the app is not this one's to change, whoever asks: that would take the company's rules away.
+  const ours = lock.elsewhere === undefined;
+  if (ours && (lock.on || wantLock)) {
     if (!target) throw new EngineError('Not saved: the settings lock needs the target tenant connection.', 400);
     if (!(await tenantAdminStatus(viewer, target)).isTenantAdmin) {
       throw new EngineError(`Not saved: the settings are locked in ${target.tenantName}. Only a SailPoint tenant admin can change them or the lock.`, 403);
@@ -2811,13 +2842,16 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     return sections;
   });
   if (was && !wanted) await mark(false);
-  if (target && (lock.on || wantLock)) {
-    try {
-      if (wantLock) await writeLock(target, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name });
-      else await removeLock(target);
-    } catch (e) {
-      lockSeen.clear();
-      throw new EngineError(`The settings were saved here, but the lock in ${target.tenantName} could not be ${wantLock ? 'updated' : 'removed'}: ${(e as Error).message}`, 502);
+  if (ours && (lock.on || wantLock)) {
+    const site = process.env.WEBSITE_URL ?? '';
+    for (const c of lockTenants(o)) {
+      try {
+        if (wantLock) await writeLock(c, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name, home: homeOf(o), ...(site && !/\/\/(localhost|127\.)/.test(site) ? { address: site } : {}) });
+        else await removeLock(c);
+      } catch (e) {
+        lockSeen.clear();
+        throw new EngineError(`The settings were saved here, but the lock in ${c.tenantName} could not be ${wantLock ? 'updated' : 'removed'}: ${(e as Error).message}`, 502);
+      }
     }
     lockSeen.clear();
     if (wantLock !== lock.on) noteSettings(policyPath, viewer.name, wantLock ? 'settings-lock-on' : 'settings-lock-off');

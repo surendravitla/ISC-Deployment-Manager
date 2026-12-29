@@ -2,3 +2,4 @@
 # line endings.
 *.sh text eol=lf
 app/windows/ISC-Deployment-Manager.cmd -text
+app/windows/server/*.cmd -text

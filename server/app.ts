@@ -3,11 +3,12 @@
  * Node.js without a web framework. What a signed-in person may do is decided by the engine, not here.
  */
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { signInClientOf, type ServerConfig } from './config';
+import { certificateOf, signInClientOf, type ServerConfig } from './config';
 import { claimsOf, Refused, TenantSignIn } from './signin';
 import { fingerprint, RateLimit, sameText, secret, Session, Sessions, STATE_MS } from './sessions';
 
@@ -66,6 +67,8 @@ function cookiesOf(req: IncomingMessage): Record<string, string> {
 
 /** The caller's address, for rate limits only. Behind a reverse proxy on a private address, the one the proxy saw. */
 function callerOf(req: IncomingMessage): string {
+  // Answering HTTPS itself, there is no proxy whose word counts.
+  if ((req.socket as { encrypted?: boolean }).encrypted) return (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
   const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
   if (/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd])/i.test(peer)) {
     const passed = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()?.trim();
@@ -340,7 +343,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     return screen(req, res, path);
   }
 
-  const server = createServer((req, res) => {
+  const listener = (req: IncomingMessage, res: ServerResponse): void => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -355,7 +358,8 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
       if (res.headersSent) { res.destroy(); return; }
       json(res, known ? e.status : 500, { error: known ? e.message : 'The server hit an error. Check its log.' }, known ? e.headers : {});
     });
-  });
+  };
+  const server: Server = config.certificate ? (createSecureServer(certificateOf(config.certificate), listener) as unknown as Server) : createServer(listener);
   // A large connector file over a slow line takes a while.
   server.requestTimeout = 20 * 60_000;
   const sweep = setInterval(() => sessions.sweep(), 60_000);

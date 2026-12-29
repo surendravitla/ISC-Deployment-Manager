@@ -289,6 +289,13 @@
 
         <section class="panel" id="s-people" [hidden]="current() !== 'people'" aria-labelledby="h-people">
           <div class="panel-head"><h2 tabindex="-1" id="h-people">People and approvals</h2></div>
+          @if (view()?.alone && !showPeople()) {
+            <p class="panel-note"><strong>You work alone on this computer, so no approval is needed.</strong> Everything you deploy is still checked, recorded under your name, and can be rolled back.</p>
+            <p class="panel-note">Should somebody else approve? Sign out and choose "Work with a team" on the sign-in page, or use a server for your company.</p>
+            <div class="rows"><div class="row">
+              <span class="row-label">A change ticket is required<span class="sub">Off: a deployment can be planned without a ticket number.</span></span>
+              <label class="check"><input type="checkbox" [(ngModel)]="d.people.require_ticket" (ngModelChange)="touched()"> On</label></div></div>
+          } @else {
           <fieldset class="choices">
             <legend>How strict should approvals be?</legend>
             @for (x of strictness; track x.id) {
@@ -335,7 +342,7 @@
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.open_listed_only" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
-              <span class="row-label">Lock these settings in the target tenant<span class="sub">Keeps the fingerprint of the saved settings in {{ view()?.lock?.tenant || 'the target tenant' }} (one transform of the app's own). A settings file changed outside the app then stops planning, approving and deploying until a SailPoint tenant admin saves here again. Only a tenant admin can set, change or remove the lock.@if (view()?.lock?.on) { Locked by {{ view()?.lock?.by }}@if (!view()?.lock?.matches) { ; the settings here are NOT the locked ones }.}</span></span>
+              <span class="row-label">Only this copy of the app may deploy<span class="sub">Keeps a marker in {{ lockTenants() }} (one transform of the app's own). Any other copy of the app, for example one that somebody starts on their own laptop, can then not plan or deploy to these tenants and is told to ask here. It also stops everything when the settings file is changed outside the app, until a SailPoint tenant admin saves here again. Only a SailPoint tenant admin can switch this on or off.</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.lock_in_tenant" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
@@ -343,6 +350,7 @@
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.require_ticket" (ngModelChange)="touched()"> On</label>
             </div>
           </div>
+          }
         </section>
 
         <section class="panel" id="s-rules" [hidden]="current() !== 'rules'" aria-labelledby="h-rules">
