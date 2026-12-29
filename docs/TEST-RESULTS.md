@@ -313,6 +313,8 @@ unless it says otherwise.
 | F28 | A source and a workflow in both tenants, each with its own address and user name | Pass | The target kept its own; only the other fields were written. Asked for, the plan replaces them with high risk |
 | F29 | Two people change the same workflow | Pass | The second was held, warned when planning from the old copy, and deployed only their own change. The first can't be rolled back before the second |
 | F30 | An owner written with other capitals | Fixed | A source passed the plan and would have been refused during the deployment |
+| F31 | One application whole: source, create policy, transforms, identity profile, lifecycle state, role, approvers, workflow, form | Fixed | Two files gave the source different ids, and SailPoint's check said it was missing. With one id deployed, verified, rolled back |
+| F32 | A new source without a create policy, a name that differs by capitals, addresses of the sandbox and of a test system | Pass | Each told before the approval |
 
 ### Capacity: objects from Git to one tenant
 

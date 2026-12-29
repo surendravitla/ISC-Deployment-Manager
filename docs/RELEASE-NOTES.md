@@ -73,6 +73,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Addresses inside code and texts.** The plan says when the code of a rule, the body of a call or the text of a mail brings other
   addresses than the target has there, or what looks like the address of a test system. Values per tenant also find the client of an
   SAP system, files on a share, buckets, queues and channels.
+- **Files with different ids for one object.** Files exported at different times, or written by hand, can give the same source two ids.
+  SailPoint's import check then said that it was missing, though it was in the same deployment. The name decides now.
 - **What is left of the sandbox is found.** The plan names every object that still has the address of the sandbox tenant in it, in a
   transform, a rule or a form as well, and a rule with a password in its code.
 - **New screens.** A strip at the top of every page names the tenant it is about: green for the sandbox, amber for a test

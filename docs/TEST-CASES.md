@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-238 cases. On a real tenant: 190 yes, 8 planned only, 29 not yet, 11 not needed there. A note says when only part of a case was tried.
+239 cases. On a real tenant: 196 yes, 8 planned only, 24 not yet, 11 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -283,7 +283,7 @@ How most customers work: two tenants, developed in one and deployed to the other
 | 192 | Event trigger subscription | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 193 | Service desk integration | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 194 | Organization settings, access request settings, branding | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Branding yes; the others not between the two |
-| 195 | One application whole: source, rules, transforms, profiles, roles, workflow, form | One deployment, in the right order | e2e | Not yet |
+| 195 | One application whole: source, rules, transforms, profiles, roles, workflow, form | One deployment, in the right order | e2e | Yes |
 | 196 | The same again with nothing changed | Nothing to deploy | e2e | Yes |
 | 197 | Three tenants: development, test, production | The same change in each, in order | features, screens | Yes. Few objects |
 
@@ -343,9 +343,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 225 | An object needs a transform, rule, source, access profile, owner, form, cluster, connector file or approver that is neither in the target nor in the plan | Blocked, with the name and where it is used | needs, analysis | Yes |
 | 226 | The same, with what it needs in the same plan, in any order of files | Not blocked; deployed in the right order, verified, rolled back | needs | Yes |
 | 227 | A create policy uses a transform that uses another transform, or that reads the same source | As 226 | needs | Yes |
-| 228 | A new source that can create accounts and has no create policy | Told, not blocked | needs | Not yet |
+| 228 | A new source that can create accounts and has no create policy | Told, not blocked | needs | Yes |
 | 229 | A name written with other capitals or spaces than in the target | Blocked, with the right spelling | needs | Yes |
-| 230 | A new object whose name differs from one in the target by capitals or spaces only | Told: it would be created beside it | needs | Not yet |
+| 230 | A new object whose name differs from one in the target by capitals or spaces only | Told: it would be created beside it | needs | Yes |
 | 231 | A rule named in the connection of a source, or in a web service operation, is missing | Blocked | needs | Yes |
 
 ## Values of the sandbox in production
@@ -354,8 +354,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 |---|---|---|---|---|
 | 232 | A source or workflow in both tenants, with another address or user in each | The target keeps its own; the plan lists both | ownvalues | Yes |
 | 233 | The author asks for the sandbox's address or user | High risk; each value is named | ownvalues | Yes |
-| 234 | The sandbox tenant's address inside a transform, rule, form or workflow | Told, object by object | ownvalues | Not yet |
+| 234 | The sandbox tenant's address inside a transform, rule, form or workflow | Told, object by object | ownvalues | Yes |
 | 235 | A password typed into the code of a rule | Told; the password itself is not shown | ownvalues | Not yet |
 | 236 | A new source with an address and user of the sandbox | Told; can be given as values per tenant | values | Yes |
-| 237 | The owner of a source is written with other capitals, is missing, or shares a name with others | Found whatever the capitals; the other two are blocked when planning | needs | Not yet |
-| 238 | A rule, call or mail with other addresses inside than the target has, or with one of a test system | Told, with both addresses | ownvalues | Not yet |
+| 237 | The owner of a source is written with other capitals, is missing, or shares a name with others | Found whatever the capitals; the other two are blocked when planning | needs | Yes |
+| 238 | A rule, call or mail with other addresses inside than the target has, or with one of a test system | Told, with both addresses | ownvalues | Yes |
+| 239 | Files that give one object different ids, as when they were exported at different times | The name decides; nothing is reported missing that is in the plan | needs | Not yet |

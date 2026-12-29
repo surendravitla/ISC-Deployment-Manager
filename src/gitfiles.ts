@@ -248,6 +248,41 @@ export function repoFiles(folder: string): RepoFile[] {
 const MAX_FILES = 20_000;
 const MAX_BYTES = 20 * 1024 * 1024;
 
+/**
+ * Files written at different times, or by hand, can give one object several ids: its own file has one, the file of an object that uses it
+ * another. SailPoint's import looks for ids, so every mention of an object that has a file here gets the id of that file. The name decides.
+ */
+export function sameIds(objects: GitItem[]): GitItem[] {
+  const own = new Map(objects.map((o) => [keyOf(o), String(o.self?.id ?? '')]));
+  const taken = new Set([...own.values()].map(plainId));
+  return objects.map((it) => {
+    const swap = new Map<string, string>();
+    const meant = (type: string, name: string, id: unknown): string | undefined => {
+      const now = own.get(`${type}::${name}`);
+      if (!now || typeof id !== 'string' || !id || plainId(id) === plainId(now)) return undefined;
+      // An id that another object here has is changed only where the name stands beside it.
+      if (!taken.has(plainId(id))) swap.set(plainId(id), now);
+      return now;
+    };
+    const walk = (n: any, top = false): any => {
+      if (Array.isArray(n)) return n.map((x) => walk(x));
+      if (!n || typeof n !== 'object') return n;
+      const out: Record<string, any> = Object.fromEntries(Object.entries(n).map(([k, x]) => [k, walk(x)]));
+      if (!top && isRefType(n.type) && typeof n.name === 'string') out.id = meant(n.type, n.name, n.id) ?? n.id;
+      if (typeof n.sourceName === 'string' && n.sourceId) out.sourceId = meant('SOURCE', n.sourceName, n.sourceId) ?? n.sourceId;
+      if (out.id === undefined) delete out.id;
+      return out;
+    };
+    const references = it.references?.map((r) => ({ ...r, id: meant(r.type, r.name, r.id) ?? r.id }));
+    const object = walk(it.object, true), api = it.api ? walk(it.api, true) : undefined;
+    if (!swap.size && !references && JSON.stringify(object) === JSON.stringify(it.object)) return it;
+    // Ids that stand alone in a text: the form of a workflow's step, the group of an approval.
+    const text = (v: any): any => (typeof v === 'string' ? (v.length < 32 ? v : v.replace(/\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi, (id) => swap.get(plainId(id)) ?? id))
+      : Array.isArray(v) ? v.map(text) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, text(x)])) : v);
+    return { ...it, object: text(object), ...(api ? { api: text(api) } : {}), ...(references ? { references } : {}) } as GitItem;
+  });
+}
+
 /** Every object file under a folder (one folder per type), as one bundle. */
 export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc {
   if (!existsSync(folder) || !lstatSync(folder).isDirectory()) throw new IscError('There is no such folder in the repository at that commit.');
@@ -270,7 +305,7 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
     }
   }
   if (!objects.length) throw new IscError('There are no object files in that folder. Each is <type>/<name>.json, as Export to Git writes them.');
-  return { version: 1, objects } as unknown as ExportDoc;
+  return { version: 1, objects: sameIds(objects) } as unknown as ExportDoc;
 }
 
 export const originOf = (b: ExportDoc | null | undefined): GitOrigin | null => ((b as any)?.git as GitOrigin | undefined) ?? null;

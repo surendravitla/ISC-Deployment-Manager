@@ -149,3 +149,25 @@ test("what SailPoint's import check can't resolve is said in plain words, and on
   assert.match(p.blockers, /Needs identity "No Body"/);
   assert.match(p.said, /The owner "No Body"/, 'the button to choose another owner stands beside this');
 });
+
+test('files that give one object different ids: the name decides, wherever the id stands', async () => {
+  const { fromFile, sameIds } = await import('../src/gitfiles');
+  const of = (f: object) => fromFile(JSON.stringify(f), 'x.json');
+  const OLD = 'b03846cad41b45a1a2c57ed2b8736dd1', NOW = '1a72d61e83e546e48faf89f453dfa424', OTHER = 'c0'.repeat(16);
+  const [src, profile, flow, form] = sameIds([
+    of({ type: 'SOURCE', name: 'CRM', id: NOW, object: { name: 'CRM', connectorAttributes: {} } }),
+    of({ type: 'IDENTITY_PROFILE', name: 'P', references: [{ id: OLD, type: 'SOURCE', name: 'CRM' }], object: { authoritativeSource: { type: 'SOURCE', name: 'CRM' },
+      identityAttributeConfig: { attributeTransforms: [{ transformDefinition: { type: 'accountAttribute', attributes: { sourceName: 'CRM', sourceId: OLD } } }] } } }),
+    of({ type: 'WORKFLOW', name: 'W', references: [{ id: FORM, type: 'FORM_DEFINITION', name: 'Ask' }], object: { definition: { steps: { S: { attributes: { formDefinitionId: FORM, other: `see ${OTHER}` } } } } } }),
+    of({ type: 'FORM_DEFINITION', name: 'Ask', id: GROUP, object: { name: 'Ask' } }),
+  ]) as any[];
+  assert.equal(src.self.id, NOW);
+  assert.equal(profile.object.authoritativeSource.id, NOW);
+  assert.equal(profile.object.identityAttributeConfig.attributeTransforms[0].transformDefinition.attributes.sourceId, NOW);
+  assert.equal(profile.references[0].id, NOW);
+  assert.equal(form.self.id, GROUP);
+  assert.deepEqual(flow.object.definition.steps.S.attributes, { formDefinitionId: GROUP, other: `see ${OTHER}` });
+  // No id at all in the file of the source, as when it is written by hand.
+  const [bare, uses] = sameIds([of({ type: 'SOURCE', name: 'CRM', object: { name: 'CRM' } }), of({ type: 'ACCESS_PROFILE', name: 'A', object: { source: { type: 'SOURCE', name: 'CRM', id: OLD } } })]) as any[];
+  assert.equal(uses.object.source.id, bare.self.id);
+});
