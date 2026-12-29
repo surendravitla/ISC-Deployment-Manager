@@ -486,6 +486,7 @@ export interface ScanResult {
   source: string;
   target: string;
   objects: ScanObject[];
+  notMoved?: { type: string; label: string; many: string; names: string[] }[];
   onlyInTarget: number;
   targetOnly?: { key: string; type: string; name: string; deletable: boolean; needs?: 'deletes' | 'retire'; reason: string }[];
 }

@@ -404,6 +404,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       const named = (o: any) => (Array.isArray(o?.passwordPolicies) ? o.passwordPolicies : []).map((x: any) => String(x?.name ?? '')).sort();
       if (cur && named(it.object).join('|') !== named(cur.object).join('|')) pc.cautions.push({ id: `password-policies:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has ${named(it.object).length ? `the password ${named(it.object).length === 1 ? 'policy' : 'policies'} ${named(it.object).join(', ')}` : 'no password policy'}, and another choice in ${target.tenantName}. SailPoint doesn't let a deployment change that on an existing source, so it stays: choose it there by hand.` });
     }
+    if (it.self?.type === 'ROLE') {
+      const people = (x: any): string[] => (x?.membership?.type === 'IDENTITY_LIST' ? (x.membership.identities ?? []).map((p: any) => String(p?.name ?? '').toLowerCase()) : []);
+      const had = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase()), now = new Set(people(it.object)), was = new Set(people(had?.object));
+      const moved = had ? [...now].filter((p) => !was.has(p)).length + [...was].filter((p) => !now.has(p)).length : 0;
+      if (moved > 500) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} adds or removes ${moved.toLocaleString('en-US')} people named one by one, and SailPoint documents a limit of 500 at a time. It may refuse this role. Deploy it in smaller steps, or give the role a rule for who gets it.` });
+    }
     if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so they aren't copied: add them in ${target.tenantName} after the deploy.` });
   }
 
@@ -473,7 +479,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
-    for (const k of other) routeBlockers.push(`${k}: neither SailPoint's import API nor a per-object route covers ${k.split('::')[0].toLowerCase().replace(/_/g, ' ')} objects yet. Deploy it with "deploy_via": "confighub".`);
+    for (const k of other) routeBlockers.push(`${k}: this app doesn't deploy objects of the type ${k.split('::')[0].toLowerCase().replace(/_/g, ' ')}. Take it out of this deployment and create it in SailPoint by hand.`);
     // The built-in object route checks its own types; the types this app writes with its own rules are checked by the coverage plan.
     const objs = bundle.objects.filter((it) => OBJECT_ROUTE_ORDER.includes(keyOf(it).split('::')[0]));
     if (objs.length) {

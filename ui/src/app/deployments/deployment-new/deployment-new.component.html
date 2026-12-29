@@ -44,6 +44,11 @@
           @if (!scanning() && scan(); as s) {
             <p class="panel-note">Compared {{ when(s.at) }} by {{ s.by }}. {{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }} has <strong>{{ counts().new | number }} {{ counts().new === 1 ? 'object that is' : 'objects that are' }} new</strong> for {{ s.target }} and <strong>{{ counts().changed | number }} that {{ counts().changed === 1 ? 'differs' : 'differ' }}</strong> there.
               {{ s.onlyInTarget | number }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>
+            @if (s.notMoved?.length) {
+              <div class="callout info" role="status"><app-icon name="info" [size]="20" /><div>
+                <p><strong>{{ s.source }} also has objects that this app does not move.</strong> {{ s.target }} does not have them. If you need them there, create them in SailPoint by hand:</p>
+                <ul>@for (n of s.notMoved; track n.type) { <li>{{ n.names.length | number }} {{ n.names.length === 1 ? n.label : n.many }}: {{ n.names.slice(0, 10).join(', ') }}@if (n.names.length > 10) { and {{ n.names.length - 10 | number }} more }</li> }</ul></div></div>
+            }
             <div class="filters">
               <label class="field"><span>Search by name or type</span><input type="search" [ngModel]="list.query()" (ngModelChange)="list.search($event)"></label>
               <label class="field"><span>Show</span>

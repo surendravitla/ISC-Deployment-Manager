@@ -112,6 +112,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Settings when working alone.** Roles and approval rules are not shown to one person on their own computer.
 - **Rolling back new objects.** When a deployment only created objects, there is no box to tick: the page says that rolling back deletes them, and the button
   says how many.
+- **Signing out.** The page now says that you are still signed in to SailPoint in this browser, with a button to end that too.
+- **What the app does not move** (segments, campaign filters, password sync groups, access request applications) is named when you compare, so that somebody
+  creates it in SailPoint. A description longer than SailPoint takes is said in the plan.
 - **Company proxy.** Only calls to SailPoint went through the proxy from Settings. Slack, Teams, a webhook, ServiceNow, Jira, the evidence
   stores and a pipeline's messages to the app do now too, Git trusts the extra certificate, and a proxy that is cleared in Settings is no longer used until
   the next start. An address that doesn't lead to SailPoint is not saved, because nobody could sign in to correct it.

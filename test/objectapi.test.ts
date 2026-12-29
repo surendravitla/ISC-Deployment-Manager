@@ -158,6 +158,10 @@ test('auto route: governance groups, forms, workflows, SoD policies and lifecycl
     await planAndApprove('O4H', ['SOD_POLICY::ZZ SoD'], ['--skip-analysis']);
     assert.deepEqual(JSON.parse(readFileSync('runs/O4H/plan.json', 'utf8')).modifies, {});
     assert.match(JSON.stringify(JSON.parse(readFileSync('runs/O4Q/plan.json', 'utf8')).blockers), /doesn't let the query of an existing one be changed/);
+    // Longer than SailPoint takes: said in the plan. An old, longer one that nobody changes is left alone.
+    sbx.add(item('ACCESS_PROFILE', 'ZZ Long', { owner, description: 'x'.repeat(2001), entitlements: [] }));
+    await planAndApprove('O4L', ['ACCESS_PROFILE::ZZ Long'], ['--skip-analysis']);
+    assert.match(JSON.stringify(JSON.parse(readFileSync('runs/O4L/plan.json', 'utf8')).blockers), /its description has 2,001 characters, and SailPoint accepts 2,000/);
     prd.ignorePatch.add('ZZ Form');
     assert.equal(prd.objects['FORM_DEFINITION::ZZ Form'].object!.description, 'new form');
     assert.equal(prd.objects['LIFECYCLE_STATE::ZZ Leave'].object!.identityProfileRef.id, prof(prd).self!.id);

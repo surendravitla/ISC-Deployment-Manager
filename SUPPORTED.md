@@ -40,6 +40,8 @@ Configuration Hub approvals when they are switched on.
 | Workflow parameters on deploy | Untested | A missing parameter is found when planning (tested) |
 | Machine identity classification | Tested | Created, changed, rolled back with its source |
 | Sign-in provider and network settings | Untested | Guarded by their own checks |
+| Segments, campaign filters, password sync groups, access request applications | Not built | The comparison names those the sandbox has and the target lacks, so that somebody creates them in SailPoint |
+| Dimensions of a role, tags, custom access model metadata, machine identities | Not built | A role with dimensions says so in the plan. The others are not compared |
 
 ## Features
 

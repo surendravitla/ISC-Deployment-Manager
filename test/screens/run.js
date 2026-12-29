@@ -163,6 +163,10 @@ async function main() {
     await guest.waitForSelector('h2:has-text("Sign in")');
     const buttons = await guest.locator('.ways a').allInnerTexts();
     check('sign-in page has the two buttons', buttons.join('|') === 'Sign in to SailPoint with SSO|Sign in to SailPoint with user name and password', buttons.join('|'));
+    await guest.goto(`${w.url}/#/sign-in?out=1`); await settle(guest);
+    check('after signing out the page says that SailPoint is still signed in, and offers to end that too', /still signed in to SailPoint in this browser/.test(await guest.locator('main').innerText()) && await guest.locator('a:has-text("Sign out of SailPoint too")').isVisible());
+    await look(guest, 'Signed out', 'signed-out');
+    await guest.goto(`${w.url}/#/sign-in`); await settle(guest);
     check('sign-in page asks for no password', await guest.locator('input').count() === 0);
     await look(guest, 'Sign in', 'sign-in');
     await guest.click('text=Sign in to SailPoint with user name and password');

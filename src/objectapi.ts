@@ -61,6 +61,7 @@ const FIELDS: Record<string, string[]> = {
   SOD_POLICY: ['name', 'description', 'ownerRef', 'externalPolicyReference', 'policyQuery', 'compensatingControls', 'correctionAdvice', 'state', 'tags', 'violationOwnerAssignmentConfig', 'secondaryOwnerRefs', 'allowedControls', 'level', 'scheduled', 'type', 'conflictingAccessCriteria'],
   LIFECYCLE_STATE: ['name', 'technicalName', 'description', 'enabled', 'accountActions', 'accessProfileIds', 'emailNotificationOption', 'identityState', 'accessActionConfiguration', 'priority'],
 };
+const MOST_DESCRIPTION = 2000;
 /** Fields an update can't change. */
 const FIXED: Record<string, string[]> = { ACCESS_PROFILE: ['source'], LIFECYCLE_STATE: ['technicalName'], SOD_POLICY: ['type', 'policyQuery'] };
 const fieldWord = (f: string): string => ({ technicalName: 'the technical name', policyQuery: 'the query', source: 'the source', type: 'the type' })[f] ?? f;
@@ -504,6 +505,11 @@ export async function preflightObjects(client: IscClient, items: SpItem[], targe
     problems.push(...p);
     const cur = target.objects.find((o) => keyOf(o).toLowerCase() === keyOf(it).toLowerCase())?.object;
     const type = keyOf(it).split('::')[0];
+    // SailPoint takes no longer description for a new one or a changed one, and keeps an older, longer one as it is.
+    const words = String(body?.description ?? '');
+    if ((type === 'ROLE' || type === 'ACCESS_PROFILE') && words.length > MOST_DESCRIPTION && !same(words, String(cur?.description ?? ''))) {
+      problems.push(`${keyOf(it)}: its description has ${words.length.toLocaleString('en-US')} characters, and SailPoint accepts ${MOST_DESCRIPTION.toLocaleString('en-US')}. Shorten it in the sandbox and plan again.`);
+    }
     if (cur) {
       for (const f of FIXED[type] ?? []) {
         const a = f === 'source' ? body?.source?.name : body?.[f];

@@ -22,6 +22,7 @@ h2 { margin: 8px 0 0; font-size: 28px; line-height: 34px; font-weight: 800; lett
 .tenant-line { margin: 16px 32px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--shade); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .tenant-line .mono { overflow-wrap: anywhere; }
 .problem { margin: 16px 32px 0; padding: 12px 14px; border-radius: 4px; background: var(--bad-soft); color: var(--bad-text); display: flex; gap: 10px; }
+.still { margin: 16px 32px 0; padding: 14px 16px; border: 1px solid var(--line); border-left: 4px solid var(--blue); border-radius: 4px; display: grid; gap: 10px; } .still p { margin: 0; } .still .btn { justify-self: start; }
 .ways { padding: 20px 32px 28px; display: grid; gap: 12px; }
 .ways .btn { white-space: normal; text-align: center; padding-block: 8px; }
 .note { padding: 16px 32px; background: var(--shade); border-top: 1px solid var(--line); font-size: 13px; color: var(--quiet); display: flex; gap: 10px; }
@@ -41,5 +42,5 @@ ol code { overflow-wrap: anywhere; }
 .under { margin: 16px 0 0; font-size: 13px; color: var(--quiet); text-align: center; }
 @media (max-width: 640px) {
   .path { gap: 4px; } .stop { padding: 10px 8px; font-size: 12px; } .about { padding: 28px 16px; gap: 24px; flex: 1 1 100%; min-width: 0; } .about ul, .foot { display: none; }
-  .side { flex: 1 1 100%; padding: 24px 16px 40px; } .head { padding: 24px 20px 8px; } .tenant-line, .problem { margin-inline: 20px; } .ways { padding: 20px; } .note { padding: 16px 20px; } .setup { padding-inline: 20px; } .another { margin-inline: 20px; }
+  .side { flex: 1 1 100%; padding: 24px 16px 40px; } .head { padding: 24px 20px 8px; } .tenant-line, .problem, .still { margin-inline: 20px; } .ways { padding: 20px; } .note { padding: 16px 20px; } .setup { padding-inline: 20px; } .another { margin-inline: 20px; }
 }

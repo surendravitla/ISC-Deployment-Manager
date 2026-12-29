@@ -64,6 +64,8 @@ export class FakeTenant {
   /** What a failing source answers its connection test with; its own name when not set. */
   brokenDetail = '';
   identities: Record<string, Identity> = {};
+  /** Lists of what the app doesn't move, by path. */
+  byHand: Record<string, { name: string }[]> = {};
   uploads: Record<string, any> = {};
   drafts: Record<string, any> = {};
   deploys: Record<string, any> = {};
@@ -492,6 +494,7 @@ export class FakeTenant {
       return e ? this.send(res, 200, { ...e, source: { name: e.source } }) : this.send(res, 404, {});
     }
     if (m === 'GET' && path === '/segments/v1') return this.send(res, 200, this.segments);
+    if (m === 'GET' && this.byHand[path]) return this.send(res, 200, path === '/campaign-filters/v1' ? { items: this.byHand[path], count: this.byHand[path].length } : this.byHand[path]);
     if (m === 'GET' && path === '/access-model-metadata/v1/attributes') return this.send(res, 200, this.metadata);
     if (m === 'GET' && path === '/managed-clusters/v1') return this.send(res, 200, this.clusters.map((name, i) => ({ id: `c${i}`, name })));
     if (m === 'POST' && path === '/identities/v1/process') {

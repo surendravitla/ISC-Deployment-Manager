@@ -65,13 +65,18 @@
           <div class="tenant-line"><span class="mono">{{ me().tenant }}</span>
             @if (reachable() === true) { <span class="badge ok">Reachable</span> } @else if (reachable() === false) { <span class="badge bad">Not answering</span> }</div>
           @if (problem(); as p) { <p class="problem" role="alert"><app-icon name="error" [size]="18" /><span>{{ p }}</span></p> }
+          @if (signedOut() && me().tenantSignOut) {
+            <div class="still" role="status"><p><strong>You are signed out of this app, but still signed in to SailPoint in this browser.</strong></p>
+              <p>Both buttons below use that SailPoint sign-in, without asking for a password. To end it as well, or to use another account, sign out of SailPoint first.</p>
+              <a class="btn" [href]="me().tenantSignOut" target="_blank" rel="noopener noreferrer">Sign out of SailPoint too</a></div>
+          }
           <div class="ways">
             <a class="btn btn-primary" [href]="usual()">Sign in to SailPoint with SSO</a>
             <a class="btn" [href]="password()">Sign in to SailPoint with user name and password</a>
           </div>
           <div class="note"><app-icon name="lock" /><span>Both open SailPoint's own sign-in page. Use the second if your company's single sign-on does not know your account. The app never sees or stores your password.</span></div>
-          @if (me().tenantSignOut; as out) {
-            <details class="other" [open]="signedOut()">
+          @if (!signedOut() && me().tenantSignOut; as out) {
+            <details class="other">
               <summary>Use another account</summary>
               <p>Signing out here leaves you signed in to SailPoint in this browser, so the next sign-in uses the same account. Sign out of SailPoint first, then come back to this page. If your company's single sign-on still signs you in automatically, close every private window and open a new one.</p>
               <a class="btn" [href]="out" target="_blank" rel="noopener noreferrer">Sign out of SailPoint</a>

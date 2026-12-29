@@ -14,6 +14,7 @@ import { GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { markAppOnly } from './oneway';
 import { branchCommit, checkFolder, checkRef, checkUrl, readRepository, repoAccess } from './gitsource';
 import { EXTRA_TYPES, asWritten } from './extratypes';
+import { type NotMoved, notMoved } from './notmoved';
 import { secretNames, uploadedFiles, withClusters } from './sourceroute';
 import { randomUUID } from 'node:crypto';
 import { readText } from './text';
@@ -1268,6 +1269,8 @@ export interface ScanResult {
   git?: GitOrigin;
   target: string;
   objects: ScanObject[];
+  /** What the sandbox has, the target lacks and this app doesn't move. */
+  notMoved?: NotMoved[];
   onlyInTarget: number;
   /** Objects only in the target: whether this app can delete one as a planned change, and why not. */
   targetOnly?: { key: string; type: string; name: string; deletable: boolean; needs?: 'deletes' | 'retire'; reason: string }[];
@@ -1348,7 +1351,8 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
       const [type, ...rest] = key.split('::');
       return { key, type, name: rest.join('::'), deletable: !!deleteFeature(type), ...(deleteFeature(type) ? { needs: deleteFeature(type)! } : {}), reason: deleteFeature(type) ? '' : notDeletedReason(type) };
     });
-    const result: ScanResult = { at: now(), by: who.name, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
+    const byHand = src ? await notMoved(src, dst) : [];
+    const result: ScanResult = { ...(byHand.length ? { notMoved: byHand } : {}), at: now(), by: who.name, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
     const dir = scanDir(o, !!git);
     mkdirSync(dir, { recursive: true });
     // Kept so dependency suggestions on the New deployment page need no further tenant reads.
