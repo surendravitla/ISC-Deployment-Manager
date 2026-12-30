@@ -135,15 +135,14 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
     job.step = s;
     delete job.slow;
     job.heartbeatAt = new Date().toISOString();
-    persist(dataDir, job);
-    lock.renew();
-    tenantLock?.renew();
+    // What is being done is said, no more: a folder that is away for a moment doesn't stop the work here. The call that follows waits for it.
+    try { persist(dataDir, job); lock.renew(); tenantLock?.renew(); } catch { /* said again at the next step */ }
   };
   const slowed = (w: SlowDown) => {
     job.slow = { until: new Date(Date.now() + w.seconds * 1000).toISOString(), tenant: w.tenant, what: w.what };
     note(w.what === OTHER_IMPORT ? `Another import is running on ${w.tenant}, and SailPoint takes one at a time: trying again in ${Math.ceil(w.seconds)} seconds` : w.what === BUSY_IDENTITIES ? `${w.tenant} is still working through its identities and takes no identity profile until that is done: trying again in ${Math.ceil(w.seconds)} seconds`
       : `${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} second${Math.ceil(w.seconds) === 1 ? '' : 's'}, then carrying on from the same object`);
-    persist(dataDir, job);
+    try { persist(dataDir, job); } catch { /* the wait goes on */ }
   };
   // The folder went away with the network: the step waits for it, and says so to whoever still sees this page.
   let before = '';

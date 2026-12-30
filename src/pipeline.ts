@@ -1651,7 +1651,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     run.save('deploy.json', record);
     noteNeverReached();
     run.audit('deploy-paused', actor, { reason, message: message.slice(0, 500), until: until ?? null, written: writtenBefore(j), resumeBy: resumeByOf(j).toISOString() });
-    const why = reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
+    const why = (e as Error).name === 'FolderAway' ? "the folder with the deployments couldn't be reached" : reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
       : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer, or had an error of its own";
     throw new DeployPaused(`Deploy paused after ${writtenBefore(j).length} of ${objs.length + importable.length} objects because ${why}. `
       + `${until ? `It can resume from ${rl.moment(until)}. ` : ''}Resume it by ${rl.moment(resumeByOf(j))}, or roll back what was written.

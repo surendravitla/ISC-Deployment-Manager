@@ -69,6 +69,7 @@ test('a step that runs while the folder goes away waits for it and goes on by it
     await recordsThere(); asked.push('one'); run.save('one.json', {});
     renameSync(d, `${d}-away`); gone = true;
     setTimeout(() => { asked.push('back'); renameSync(`${d}-away`, d); }, 1_500);
+    step('Updating the next one');
     await new Promise((r) => { setTimeout(r, 1_100); });
     await recordsThere(); asked.push('two'); run.save('two.json', {});
   });
