@@ -675,6 +675,24 @@
   },
   {
    "method": "GET",
+   "path": "/source-subtypes/v1",
+   "about": "Retrieve all subtypes",
+   "experimental": true
+  },
+  {
+   "method": "POST",
+   "path": "/source-subtypes/v1",
+   "about": "Create subtype",
+   "experimental": true
+  },
+  {
+   "method": "PATCH",
+   "path": "/source-subtypes/v1/{id}",
+   "about": "Patch subtype by ID",
+   "experimental": true
+  },
+  {
+   "method": "GET",
    "path": "/sources/v1",
    "older": [
     "/v3/sources"
@@ -745,6 +763,25 @@
     "/beta/sources/{id}/correlation-config"
    ],
    "about": "Update source correlation configuration"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/machine-account-mappings",
+   "older": [
+    "/beta/sources/{id}/machine-account-mappings"
+   ],
+   "about": "Machine account mapping for source",
+   "experimental": true
+  },
+  {
+   "method": "PUT",
+   "path": "/sources/v1/{id}/machine-account-mappings",
+   "older": [
+    "/beta/sources/{id}/machine-account-mappings"
+   ],
+   "about": "source machine mappings",
+   "experimental": true,
+   "unpublished": true
   },
   {
    "method": "GET",

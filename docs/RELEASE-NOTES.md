@@ -22,6 +22,12 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **SaaS connectors from their source.** Attach the source folder of a connector as a .zip, or keep it in Git, and the app builds it and uploads it as a new version. Its packages are checked
+  against the checksums in `package-lock.json`, and nothing of the connector is run. A finished .zip works as before.
+- **A new source on a connector in the cloud works at once.** SailPoint links a source to such a connector only when it is created in two steps; the app does that, waits for the link,
+  and says when a source isn't linked.
+- **Machine accounts.** Account subtypes and mappings of a source are deployed beside its classification.
+- **One command.** `iscdm deploy` plans, asks, deploys and checks from a terminal or a script, without a server. The README says what it doesn't have.
 - **Only some objects can be rolled back.** The others stay deployed, and can be rolled back later. A new object that another one still uses is named before
   anything happens. The page, the report, the ticket and every message name the objects that went back, and those that stay.
 - **The key of the data folder can be changed.** One start with the new key and the old one, and the saved credentials and copies of tenants are encrypted with the new one.
