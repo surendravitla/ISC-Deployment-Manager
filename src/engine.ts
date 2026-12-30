@@ -424,7 +424,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     status: label, tone, updated: events.length ? events[events.length - 1].at : p.created, busy,
     stage: p.stage ?? 'target', risk: p.risk?.level ?? null, waiting: waitingOf(run.id, events),
     planned: p.created, problems: Math.max((p.blockers ?? []).length, stopped.length),
-    approvedBy: run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.lapsed).map((a) => a.approver),
+    approvedBy: [...new Set(run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.lapsed).map((a) => a.approver))],
     ...lastDone(events), held: null,
     rulesWaiting: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ruleStateText(r, tenantWord(p.target))) : [],
     pipeline: link ? { tool: link.tool, name: link.keyName, url: link.url, approveIn: link.approveIn, goesAround: !!link.goesAround } : null,
