@@ -210,3 +210,56 @@ test('a rollback whose identity profile SailPoint holds goes on by itself, and t
     assert.match(row.why, /^1 object this deployment added is still there: .*Acme Busy People.*The app tries again by itself\./);
   } finally { useSourceRetrySeconds(10); env.prd.profileBusy = 0; }
 });
+
+/** Every call to the target that fits is done and its answer lost, or refused with a server error, up to `times`. */
+function meddle(fits: RegExp, how: 'lost' | 500, times = 1): () => void {
+  const srv = (env.prd as any).server, old = srv.listeners('request');
+  srv.removeAllListeners('request');
+  srv.on('request', (q: any, r: any) => {
+    if (times > 0 && fits.test(`${q.method} ${q.url}`)) {
+      times--;
+      if (how === 500) { r.writeHead(500, { 'content-type': 'application/json' }); return r.end('{"detailCode":"500.0"}'); }
+      r.write = () => true; r.end = () => { q.socket.destroy(); return r; };
+    }
+    for (const l of old) l.call(srv, q, r);
+  });
+  return () => { srv.removeAllListeners('request'); for (const l of old) srv.on('request', l); };
+}
+const askFlow = () => item('WORKFLOW', 'Acme Ask', { name: 'Acme Ask', enabled: true, owner: { type: 'IDENTITY', name: 'Acme User 1', id: 'SBX-U1' },
+  trigger: { type: 'EVENT', attributes: { id: 'idn:interactive-process-launched', 'filter.$': "$[?(@.workflowId == '11111111-1111-4111-8111-000000000009')]" } }, definition: { start: 'End', steps: { End: { type: 'success' } } } }, '11111111-1111-4111-8111-000000000009');
+
+test('the answer to creating a workflow is lost: resumed, it is switched on and has its launcher, and a rollback takes both away', async () => {
+  policy({ deploy_via: 'auto', extras: { features: { workflow_route: true, workflow_launchers: true } } });
+  env.sbx.add(askFlow());
+  const job = await startPlan(o(), author, { ticket: 'CHG42', title: 'Flow', keys: ['WORKFLOW::Acme Ask'], canaries: [] });
+  assert.equal((await waitForJob(o().dataDir, job.id)).status, 'succeeded');
+  const id = job.deploymentId, made = () => env.prd.objects['WORKFLOW::Acme Ask'], launchers = () => (env.prd as any).ext.launchers as any[];
+  await decide(o(), id, approver, 'approve');
+  const undo = meddle(/^POST \/workflows\/v1/, 'lost');
+  await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+  undo();
+  assert.ok(made()); assert.equal(launchers().length, 0);
+  assert.equal((await getDeployment(o(), id, deployer)).status, 'Deploy paused part-way');
+  const dep = await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+  assert.equal(dep.status, 'succeeded', dep.error);
+  assert.equal(made().object!.enabled, true);
+  assert.deepEqual(launchers().map((l) => l.reference.id), [made().self!.id]);
+  // The launchers can't be read for a moment: the workflow is not deleted without them.
+  (new Run(join(o().runsDir, id))).save('launchers-created.json', []);
+  const again = meddle(/^GET \/launchers\/v1/, 500, 40);
+  await waitForJob(o().dataDir, (await startRollback(o(), id, deployer, 'test', true)).id);
+  again();
+  assert.ok(made(), 'it waits for its launchers');
+  assert.deepEqual((await getDeployment(o(), id, deployer)).actions.leftToDelete.length, 1);
+});
+
+test('a connection test that never reached SailPoint is sent again before the source counts as failing', async () => {
+  const { checkSources } = await import('../src/sanity'), { IscClient } = await import('../src/client');
+  env.prd.add(item('SOURCE', 'Acme Feed', { description: 'x' }, 'P-F'));
+  const target = new IscClient({ name: 'acme', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+  let undo = meddle(/check-connection/, 'lost', 2);
+  assert.deepEqual((await checkSources(target, ['Acme Feed'])).map((x) => x.ok), [true]);
+  undo(); undo = meddle(/check-connection/, 500, 20);
+  assert.deepEqual((await checkSources(target, ['Acme Feed'])).map((x) => x.ok), [false]);
+  undo();
+});

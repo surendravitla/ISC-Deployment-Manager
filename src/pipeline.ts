@@ -1679,7 +1679,9 @@ ${message}`, reason, until);
       // The tenant can't be asked either: it stays open whether the object is there, and the deploy pauses.
     } catch { return null; }
     if (!there || Date.parse(String(there.object?.created ?? '')) < Date.parse(w.at) - 120_000) return false;
-    j.written.push({ key: w.key, action: 'created', id: String(there.self?.id ?? there.object?.id ?? '') });
+    // What follows a creation (a workflow switched on, a source's schemas) wasn't done: it is written once more, as a change, when the deploy goes on.
+    if (type === 'CONNECTOR_RULE') j.written.push({ key: w.key, action: 'created', id: String(there.self?.id ?? there.object?.id ?? '') });
+    else j.begun = [...new Set([...(j.begun ?? []), w.key])];
     delete j.writing;
     run.save('deploy-journal.json', j);
     run.audit('found-after-error', actor, { key: w.key, error: String((e as Error)?.message ?? '').slice(0, 300) });
@@ -1822,7 +1824,7 @@ ${message}`, reason, until);
       const claimed = await claimLost(out.cause);
       if (claimed !== null) forgetAnswered(out.cause);
       if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
-      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed === null || claimed && j.written[j.written.length - 1]?.key.startsWith('SOURCE::') === false ? 'unavailable' : null);
+      const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed !== false ? 'unavailable' : null);
       if (why) pause(out.cause, why, out.error.split(':')[0], claimed === null);
       // One object can be written in part: some of its fields were taken, one was refused.
       const partly = (out.cause as { partly?: boolean } | undefined)?.partly ? j.writing?.key ?? out.error.split(': ')[0] : '';

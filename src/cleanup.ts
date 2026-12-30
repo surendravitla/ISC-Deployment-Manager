@@ -123,7 +123,8 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
     case 'ACCESS_PROFILE': await client.call(what, () => client.api(AccessProfilesApi).deleteAccessProfileV1({ id })); return;
     case 'WORKFLOW': {
       // This deployment added the workflow, so launchers that start it are newer than it: they go first.
-      launchers ??= await listNamed<any>(client, 'List launchers', 'launchers').catch(() => [] as any[]);
+      // Not to be read by this connection is no reason to stop; an error on the way is, or a launcher that starts nothing stays behind.
+      launchers ??= await listNamed<any>(client, 'List launchers', 'launchers').catch((e) => { if ([400, 403, 404].includes((e as IscError).status ?? 0)) return [] as any[]; throw e; });
       for (const l of launchers) {
         if (String(l?.reference?.id ?? '') !== id) continue;
         try { await callNamed(client, `Delete launcher ${l.name}`, 'DELETE', 'launcher', { id: String(l.id) }); } catch (e) { if ((e as IscError).status !== 404) throw e; }

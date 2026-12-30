@@ -193,16 +193,14 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
       if (sandboxId && JSON.stringify(pointed) !== JSON.stringify(attrs)) {
         await callNamed(client, `Point ${plan.name}'s trigger at itself`, 'PATCH', 'workflow', { id }, { data: [{ op: 'replace', path: '/trigger/attributes', value: pointed }], headers: JSON_PATCH });
       }
-      if (o.launchers && plan.interactive) {
-        const l = (await callNamed<any>(client, `Create launcher for ${plan.name}`, 'POST', 'launchers', {}, {
-          data: { name: plan.name, description: String(body.description ?? ''), type: 'INTERACTIVE_PROCESS', disabled: true, reference: { type: 'WORKFLOW', id }, config: '{}' },
-        })).data;
-        launcher = String(l?.id ?? '');
-        if (launcher) o.onLauncher?.(launcher, plan.name);
-      }
+      if (o.launchers && plan.interactive) launcher = await makeLauncher(client, id, plan.name, body.description, o.onLauncher);
       if (wantOn) leftOff = !(await turnOn(client, id, plan.name));
     } catch (e) {
       const left: string[] = [];
+      // SailPoint can make the launcher and its answer get lost.
+      if (!launcher && o.launchers && plan.interactive) {
+        try { launcher = (await listNamed<any>(client, 'List launchers', 'launchers')).find((l) => String(l?.reference?.id ?? '') === id)?.id; } catch { left.push('its launcher, if there is one'); }
+      }
       if (launcher) {
         try { await callNamed(client, `Delete launcher for ${plan.name}`, 'DELETE', 'launcher', { id: launcher }); } catch { left.push(`its launcher (${launcher})`); }
       }
@@ -243,8 +241,21 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
   if (lost.length) {
     throw new IscError(`${plan.key}: the secret reference at ${lost.join(', ')} is gone after the update. The deploy stopped; enter the secret again in SailPoint, then roll back or continue. It was left switched off.`);
   }
+  // Created by this deployment before it was interrupted: its launcher may be missing still.
+  if (plan.create && o.launchers && plan.interactive && !(await listNamed<any>(client, 'List launchers', 'launchers')).some((l) => String(l?.reference?.id ?? '') === targetId)) {
+    await makeLauncher(client, targetId, plan.name, body.description, o.onLauncher);
+  }
   const leftOff = wantOn && !(await turnOn(client, targetId, plan.name));
   return { id: targetId, action: 'update', staysOff: leftOff || (!wantOn && plan.enabledInSandbox), offFor: leftOff ? 'credentials' : 'secret' };
+}
+
+async function makeLauncher(client: IscClient, id: string, name: string, description: unknown, tell?: (id: string, name: string) => void): Promise<string> {
+  const l = (await callNamed<any>(client, `Create launcher for ${name}`, 'POST', 'launchers', {}, {
+    data: { name, description: String(description ?? ''), type: 'INTERACTIVE_PROCESS', disabled: true, reference: { type: 'WORKFLOW', id }, config: '{}' },
+  })).data;
+  const launcher = String(l?.id ?? '');
+  if (launcher) tell?.(launcher, name);
+  return launcher;
 }
 
 /** Switches a workflow on. False: SailPoint wants credentials for its external trigger first, which only a person makes there. */

@@ -48,6 +48,19 @@ export async function listSources(client: IscClient): Promise<any[]> {
   return listAll<any>('List sources', (limit, offset) => client.callResponse('List sources', () => api.listSourcesV1({ limit, offset, count: true })) as any);
 }
 
+let againAfterMs = 2000;
+export const useCheckAgainAfter = (ms: number): void => { againAfterMs = ms; };
+/** A test that never reached SailPoint, or that it answered with an error of its own, says nothing about the source: it is sent again. */
+async function again<T>(test: () => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    try { return await test(); } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (n > (status === undefined ? 2 : 1) || !(status === undefined || status >= 500)) throw e;
+      await new Promise((r) => setTimeout(r, againAfterMs * n));
+    }
+  }
+}
+
 /**
  * Tests source connections, a few at a time. With names, only those sources; without, all of them.
  * Each test makes the source's connector contact its system, so plans test only related sources.
@@ -64,7 +77,7 @@ export async function checkSources(client: IscClient, names?: string[], concurre
       const src = sources[i];
       const row: SourceCheck = { name: src.name, id: src.id, connector: src.connectorName ?? src.type ?? '', ok: false, detail: '' };
       try {
-        const body: any = (await client.call(`Check connection ${src.name}`, () => api.testSourceConnectionV1({ sourceId: src.id }))) ?? {};
+        const body: any = (await again(() => client.call(`Check connection ${src.name}`, () => api.testSourceConnectionV1({ sourceId: src.id })))) ?? {};
         row.ok = ['SUCCESS', 'OK'].includes(String(body.status ?? '').toUpperCase()) || body.success === true;
         row.detail = row.ok ? '' : describe(body);
       } catch (e) {
