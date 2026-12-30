@@ -380,6 +380,9 @@ corrected, covered by an automated test, and run again on the tenants.
 | S33 | A pipeline script of one's own, written after the guide step by step | Pass, after a fix of the guide | Planned, the author's own approval refused, approved by another, deployed, verified, rolled back. The guide did not say that values per tenant are switched on in `policy.json`; it does now, and so does the message |
 | S34 | 30 new sources in one deployment | Fixed | It took 20 seconds more for each than before, for a list that is read once now |
 | S35 | The whole set once more, on both servers at the same time: 75 objects new, all changed, both rolled back; sources of four kinds; role, access profile, form and workflows; a connector version; a source on the company's own connector; 23 objects at once | Pass | After each deployment "the same again" had nothing to deploy, and after each rollback the earlier version had nothing to deploy either |
+| S36 | 75 objects from one server while the other deploys as well: SailPoint asks for a pause of 3 seconds | Fixed | The deployment was paused for ten minutes, and went on by itself. The 3 seconds are enough now |
+| S37 | A deployment of an identity profile while SailPoint works through its identities | Pass | It waited 21 minutes, went on by itself and was verified |
+| S38 | Azure DevOps and Jenkins, each to two tenants, on the last version | Pass | Deployed and verified in both. Jenkins refuses a rollback by somebody who is not one of its deployers |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
 ## Still to run

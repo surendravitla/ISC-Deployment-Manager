@@ -562,3 +562,16 @@ test('the words SailPoint uses for paused HTTP actions are recognised', () => {
     assert.equal(c.category, 'feature_disabled', message);
   }
 });
+
+test('a wait of a few seconds is the limit of the whole client: nothing is learned about the call that met it', async () => {
+  let refused = 0;
+  const srv = (tenant as any).server, old = srv.listeners('request');
+  srv.removeAllListeners('request');
+  srv.on('request', (q: any, r: any) => {
+    if (q.method === 'POST' && /^\/roles\/v1/.test(q.url) && refused < 2) { refused++; r.writeHead(429, { 'retry-after': '1', 'content-type': 'application/json' }); return r.end('{}'); }
+    for (const l of old) l.call(srv, q, r);
+  });
+  for (let i = 0; i < 5; i++) await client.call(`Create ${i}`, () => client.request(`Create ${i}`, 'POST', '/roles/v1', { data: { name: `R${i}`, owner: { type: 'IDENTITY', id: 'x' } } }) as any);
+  assert.equal(refused, 2);
+  assert.deepEqual(observationsOf('acme').limits, {});
+});

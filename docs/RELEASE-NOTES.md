@@ -69,6 +69,10 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Two apps, or a person and the app, make the same object at the same moment.** The second one no longer takes it for its own, so a rollback leaves it alone.
 - **An update of the Windows server that goes wrong** starts the app that was there again. Before, it could stay stopped until somebody installed again.
 - **Many new sources** are made faster: the tenant's list of connectors, which takes some 20 seconds, is read once and not for each source.
+- **"Slow down" for a few seconds.** SailPoint counts all calls of a client over ten seconds. The app took such an answer for a limit of the one call that
+  met it, and paused a deployment for ten minutes. It waits those seconds now and goes on.
+- **A tenant that works through its identities** takes no identity profile for a while. A deployment waits for it up to about two and a half hours.
+- **A pipeline is told where in `policy.json`** a feature is switched on, and a server that may not write to its data folder says so.
 - **Damaged files.** Settings, keys or a deployment whose file is damaged are named, and the other deployments still open. A file in Git with a text where
   SailPoint has a list, or with an empty workflow step, is named with the field.
 - **A source changed by hand in Git** could lose settings the plan never showed, such as its manager correlation: the file holds two copies of a

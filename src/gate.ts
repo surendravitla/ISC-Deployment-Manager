@@ -176,9 +176,14 @@ async function record(tenant: string, c: Classified, evidence: Evidence): Promis
   }
 }
 
+/** SailPoint counts all calls of a client over ten seconds. */
+const CLIENT_WINDOW_SECONDS = 10;
+
 /** A 429 on a call the deploy code doesn't count itself: learn the allowance, and make everyone wait. */
 async function learnRefusal(tenant: string, ep: string, retryAfter: number | undefined, evidence: Evidence): Promise<void> {
   const key: rl.Key = `call:${ep}`;
+  // A wait of some seconds is SailPoint's limit for a client as a whole (100 calls in 10 seconds, whoever shares it). It says nothing about this call.
+  if (retryAfter !== undefined && retryAfter <= CLIENT_WINDOW_SECONDS) { await rl.noteRefused(tenant, key, new Date(Date.now() + retryAfter * 1000), false); return; }
   const known = allowanceOf(tenant, key, null);
   const minutes = Math.min(60, Math.max(10, Math.ceil((retryAfter ?? 0) / 60)));
   // The refused call was counted when it was sent; the ones before it went through.
