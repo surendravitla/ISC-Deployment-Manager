@@ -89,17 +89,17 @@
             <div class="card conn">
               <div class="conn-head"><h3>When the tokens end</h3>
                 <span class="sub">Read from SailPoint once a day. You are told in the app and by message 30, 14, 7 and 1 days before a token ends. Its owner or a tenant admin can set a later date in SailPoint, for up to 3 months after it ended.</span></div>
-              <div class="table-scroll"><table class="table w860">
-                <thead><tr><th>Tenant</th><th>Token or client</th><th>Owner</th><th>Ends</th><th>Last used</th><th>Checked</th></tr></thead>
+              <div class="scroll whole" tabindex="0" role="region" aria-label="When the tokens end"><table class="table w860 stacks">
+                <thead><tr><th scope="col">Tenant</th><th scope="col">Token or client</th><th scope="col">Owner</th><th scope="col">Ends</th><th scope="col">Last used</th><th scope="col">Checked</th></tr></thead>
                 <tbody>
                   @for (c of credentials(); track c.prefix) {
                     <tr>
-                      <td>{{ c.tenant }}</td>
-                      <td>{{ c.name || (c.kind === 'client' ? 'API client' : 'Not known') }}@if (c.name) {<span class="sub">{{ c.kind === 'client' ? 'API client' : 'Personal access token' }}</span>}@if (!c.works) {<span class="sub bad-text">{{ c.problem }}</span>}</td>
-                      <td>{{ c.owner || 'Not known' }}@if (c.ownerActive === false) {<span class="sub bad-text">No longer active</span>}</td>
-                      <td>@if (endOf(c); as e) {<span [class.bad-text]="e.tone === 'bad'" [class.warn-text]="e.tone === 'warn'">{{ e.text }}</span>@if (e.there) {<span class="sub">{{ e.there }}</span>}}</td>
-                      <td>{{ c.lastUsed ? when(c.lastUsed) : 'Not known' }}</td>
-                      <td>{{ when(c.checkedAt) }}</td>
+                      <td data-label="Tenant">{{ c.tenant }}</td>
+                      <td data-label="Token or client">{{ c.name || (c.kind === 'client' ? 'API client' : 'Not known') }}@if (c.name) {<span class="sub">{{ c.kind === 'client' ? 'API client' : 'Personal access token' }}</span>}@if (!c.works) {<span class="sub bad-text">{{ c.problem }}</span>}</td>
+                      <td data-label="Owner">{{ c.owner || 'Not known' }}@if (c.ownerActive === false) {<span class="sub bad-text">No longer active</span>}</td>
+                      <td data-label="Ends">@if (endOf(c); as e) {<span [class.bad-text]="e.tone === 'bad'" [class.warn-text]="e.tone === 'warn'">{{ e.text }}</span>@if (e.there) {<span class="sub">{{ e.there }}</span>}}</td>
+                      <td data-label="Last used">{{ c.lastUsed ? when(c.lastUsed) : 'Not known' }}</td>
+                      <td data-label="Checked">{{ when(c.checkedAt) }}</td>
                     </tr>
                   }
                 </tbody>
@@ -1005,10 +1005,10 @@
           @for (p of platform()?.published ?? []; track p.tenant) {
             <h3>SailPoint's limits on {{ p.tenant }}</h3>
             <p class="quiet">The app counts its own calls and waits before a limit is reached; the work then continues automatically. Every other call: 100 in 10 seconds for each client.</p>
-            <div class="table-wrap"><table class="table w600">
+            <div class="scroll whole" tabindex="0" role="region" aria-label="Limits of SailPoint"><table class="table w600 stacks">
               <thead><tr><th scope="col">Call</th><th scope="col">Limit</th><th scope="col">Used now</th></tr></thead>
               <tbody>@for (c of p.calls; track c.call) {
-                <tr><td>{{ limitName(c.call) }}<span class="sub mono">{{ c.call }}</span></td><td>{{ c.per }} in {{ c.minutes }} minutes@if (c.keptTo !== c.per) { <span class="sub">Kept to {{ c.keptTo }}</span> }</td><td>{{ c.used }}</td></tr>
+                <tr><td data-label="Call">{{ limitName(c.call) }}<span class="sub mono">{{ c.call }}</span></td><td data-label="Limit">{{ c.per }} in {{ c.minutes }} minutes@if (c.keptTo !== c.per) { <span class="sub">Kept to {{ c.keptTo }}</span> }</td><td data-label="Used now">{{ c.used }}</td></tr>
               }</tbody>
             </table></div>
           }

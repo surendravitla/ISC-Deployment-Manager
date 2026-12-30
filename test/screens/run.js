@@ -53,6 +53,12 @@ function layoutProblems() {
   for (const e of document.querySelectorAll('.btn, .badge, h1, h2, dd, dt, label, .tile-count, .counter')) {
     if (shown(e) && !e.closest('.scroll') && !e.classList.contains('sr') && e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).display !== 'inline') out.push(`"${e.textContent.trim().slice(0, 40)}" does not fit its box`);
   }
+  // Something to the right of the screen that nobody can scroll to: its box cuts it off.
+  for (const e of document.querySelectorAll('td, th, li, dd, p, pre, .badge')) {
+    if (!shown(e) || e.closest('.sr') || e.getBoundingClientRect().right <= document.documentElement.clientWidth + 1) continue;
+    let up = e.parentElement; while (up && !/auto|scroll/.test(getComputedStyle(up).overflowX)) up = up.parentElement;
+    if (!up || up === document.documentElement || up === document.body) { out.push(`"${e.textContent.trim().slice(0, 40)}" is out of reach to the right`); break; }
+  }
   return [...new Set(out)];
 }
 

@@ -138,6 +138,14 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
 .table thead th { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--quiet); border-bottom-color: var(--line); white-space: nowrap; background: var(--surface); }
 .table tbody th { font-weight: 600; } .table tbody tr:last-child > * { border-bottom: 0; }
 .table .num { text-align: right; } .table.top th, .table.top td { vertical-align: top; }
+// On a phone each line of such a table is a small list, with nothing to the right of the screen.
+@media (max-width: 700px) {
+  .table.stacks { min-width: 0; display: block; }
+  .table.stacks thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table.stacks tbody, .table.stacks tr { display: block; } .table.stacks tr { padding: 12px 0; border-bottom: 1px solid var(--line); } .table.stacks tr:last-child { border-bottom: 0; }
+  .table.stacks tbody td, .table.stacks tbody td:first-child, .table.stacks tbody td:last-child { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 0 12px; padding: 4px var(--list-edge, 20px); border: 0; overflow-wrap: anywhere; }
+  .table.stacks td::before { content: attr(data-label); grid-row: 1 / span 4; color: var(--quiet); font-size: 13px; line-height: 24px; } .table.stacks td > * { grid-column: 2; }
+}
 .w600 { min-width: 600px; } .w760 { min-width: 760px; } .w860 { min-width: 800px; }
 .table .has-note > * { border-bottom: 0; padding-bottom: 4px; } .table .note-row td { padding-top: 0; font-size: 13px; color: var(--quiet); }
 .was, .will { display: inline-block; padding: 2px 8px; border-radius: 4px; font: 13px/20px var(--mono); overflow-wrap: anywhere; } .was { background: var(--bad-soft); color: var(--bad-text); } .will { background: var(--ok-soft); color: var(--ok-text); }
