@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, test } from 'node:test';
-import { SourceFiles, buildConnector, builtConnector, digestOf, lockedPackages, sourceFolder, sourceInZip, unzip, untar, usePackagesFrom } from '../src/connectorbuild';
+import { SourceFiles, buildConnector, builtConnector, connectorInZip, digestOf, lockedPackages, sourceFolder, sourceInZip, unzip, untar, usePackagesFrom } from '../src/connectorbuild';
 import { zip } from '../src/zip';
 import { Env, cli, setup } from './helpers';
 
@@ -105,6 +105,7 @@ test('what its own build does besides is said, and what would silently be missin
   const template = { clean: 'shx rm -rf ./dist', prebuild: 'npm run clean', build: 'npx ncc build ./src/index.ts -o ./dist -m -C', 'prepack-zip': 'npm ci && npm run build', 'pack-zip': 'spcx package', postinstall: 'npm run build' };
   assert.deepEqual((await buildConnector('x', source(pack(template)))).notes, []);
   assert.match((await buildConnector('x', source(pack({ ...template, prebuild: 'npm run clean && node scripts/defaults.cjs' })))).notes.join(), /doesn't run: prebuild: node scripts\/defaults.cjs/);
+  assert.match((await buildConnector('x', source({ 'src/index.ts': 'export const other = 1;' }))).notes.join(), /does not seem to export "connector"/);
   await assert.rejects(buildConnector('x', source({ 'patches/acme-words+1.0.0.patch': 'diff' })), /patch-package/);
   await assert.rejects(buildConnector('x', source({ 'tsconfig.json': '{"compilerOptions":{"emitDecoratorMetadata": true}}', 'src/people.ts': "import 'reflect-metadata'; export const people = [];" })), /emitDecoratorMetadata/);
 });
@@ -127,6 +128,10 @@ test('an attached .zip: the source is recognized, a finished connector is left a
   assert.equal(sourceInZip(zip([{ name: 'index.js', data: Buffer.from('x') }, { name: 'connector-spec.json', data: Buffer.from('{}') }])), null);
   assert.throws(() => sourceInZip(zip([{ name: '../out.json', data: Buffer.from('x') }])), /outside its own folder/);
   assert.throws(() => sourceInZip(Buffer.from('not a zip')), /not a .zip/);
+  // Neither one nor the other: said now, not by SailPoint after the approval.
+  assert.equal(connectorInZip(zip([{ name: 'index.js', data: Buffer.from('x') }, { name: 'connector-spec.json', data: Buffer.from('{}') }])), null);
+  assert.throws(() => connectorInZip(zip([{ name: 'dist/index.js', data: Buffer.from('x') }, { name: 'dist/connector-spec.json', data: Buffer.from('{}') }])), /in the folder "dist"/);
+  assert.throws(() => connectorInZip(zip(entries(source({ 'connector-spec.json': null })))), /no connector-spec.json and no index.js at the top/);
   assert.equal(untar(PACKAGES['acme-tool']).get('index.js')!.toString().includes('tool'), true);
 });
 
@@ -158,4 +163,29 @@ test('from Git: a connector kept as its source is built once, planned, deployed,
     assert.match(readFileSync('runs/C2/plan.md', 'utf8'), /acme-broken: It has no package-lock.json/);
     assert.equal(asked.length, 2);
   } finally { delete process.env.ISCDM_POLICY; }
+});
+
+test('in the app: a connector alone is a deployment, attached as its source or finished', async () => {
+  registry();
+  const E = await import('../src/engine'), { waitForJob } = await import('../src/jobs');
+  const o = { runsDir: 'runs', dataDir: '.', policyPath: 'policy.json' } as any, admin = { name: 'Ada Admin', identityId: null, authorities: ['ORG_ADMIN'] } as any;
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { custom_connectors: true }, connector_file_approval: false } }));
+  const raw = zip([...source()].map(([n, data]) => ({ name: `acme-hr/${n}`, data }))), finished = (await buildConnector('acme-hr', source())).zip;
+  const go = async (ticket: string, file: Buffer) => {
+    const a = await E.attachFile(o, admin, { name: 'acme-hr.zip', content: file.toString('base64'), kind: 'custom-connector' });
+    const j = await E.startPlan(o, admin, { ticket, title: ticket, keys: [], canaries: [], attachments: [{ kind: 'custom-connector', connector: 'acme-hr', ...a }] } as any);
+    const done = await waitForJob('.', j.id);
+    assert.ok(done.status === 'succeeded' || ticket === 'OWN2', done.error ?? '');
+    return { a, runId: j.deploymentId };
+  };
+  const one = await go('OWN1', raw);
+  assert.equal(one.a.built, true);
+  const d: any = await E.startDeploy(o, one.runId, admin);
+  assert.equal((await waitForJob('.', d.id)).status, 'succeeded');
+  assert.equal(env.prd.ext.connectorVersions.length, 1);
+  assert.equal((await E.getDeployment(o, one.runId, admin)).status, 'Deployed and verified');
+  // The same connector, built by somebody else: the same file, so nothing is sent.
+  const two = await go('OWN2', finished);
+  assert.deepEqual([two.a.built, two.a.sha256], [undefined, one.a.sha256]);
+  await assert.rejects(E.startPlan(o, admin, { ticket: 'OWN3', title: 'x', keys: [], canaries: [], attachments: [] } as any), /Choose at least one/);
 });

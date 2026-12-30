@@ -19,7 +19,11 @@ import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { main } from '../src/cli';
+import { zip } from '../src/zip';
 import { Env, cli, setup } from './helpers';
+
+/** A finished connector as small as it can be, with this in it. */
+const packed = (code: string): Buffer => zip([{ name: 'index.js', data: Buffer.from(code) }, { name: 'connector-spec.json', data: Buffer.from('{}') }], new Date(2020, 0, 1));
 
 let env: Env;
 let bare: string;
@@ -476,7 +480,7 @@ test('a pipeline without the app: the second tenant gets the files too, each its
   try {
     writeFileSync('policy.json', JSON.stringify({ stages: [{ name: 'first', target_prefix: 'ISC_DST' }, { name: 'production', target_prefix: 'ISC_PRD' }], checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, custom_connectors: true, branding: true }, connector_file_approval: false } }));
     put('config/branding-config/Acme.json', JSON.stringify({ type: 'BRANDING_CONFIG', name: 'Acme', object: { name: 'Acme', productName: 'Acme Access' } }));
-    put('config/custom-connectors/acme-hr/acme-hr.zip', 'zip bytes');
+    put('config/custom-connectors/acme-hr/acme-hr.zip', packed('zip bytes'));
     put('config/branding-logos/Acme/default.png', png('default'));
     put('config/branding-logos/Acme/acme-prod.png', png('own'));
     assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'runs/bundle.json'), 0);
@@ -530,7 +534,7 @@ test('files kept in Git go with their objects: connector files, finished connect
     assert.equal(readFileSync('config/connector-rule/Acme Rule.bsh', 'utf8'), 'import java.util.*;\nreturn "a";\n');
     assert.ok(!readFileSync('config/connector-rule/Acme Rule.json', 'utf8').includes('java.util'));
     put('config/connector-files/Acme Ledger/driver.jar', 'jar bytes');
-    put('config/custom-connectors/acme-hr/acme-hr.zip', 'zip bytes');
+    put('config/custom-connectors/acme-hr/acme-hr.zip', packed('zip bytes'));
     put('config/branding-logos/Acme/default.png', png('default'));
     put('config/branding-logos/Acme/acme.png', png('own'));
     writeFileSync('changed.txt', ['connector-files/Acme Ledger/driver.jar', 'custom-connectors/acme-hr/acme-hr.zip', 'branding-logos/Acme/acme.png', 'connector-rule/Acme Rule.bsh'].map((x) => `config/${x}`).join('\n'));
@@ -618,7 +622,7 @@ test('files in Git reach a deployment planned in the app, and a finished connect
   const work = join(env.dir, 'more');
   g(env.dir, 'clone', '--quiet', bare, work);
   put(join(work, 'config/connector-files/Acme Ledger/driver.jar'), 'jar bytes');
-  put(join(work, 'config/custom-connectors/acme-hr/acme-hr.zip'), 'zip bytes');
+  put(join(work, 'config/custom-connectors/acme-hr/acme-hr.zip'), packed('zip bytes'));
   g(work, 'add', '.'); g(work, 'commit', '-m', 'files'); g(work, 'push', 'origin', 'HEAD:main');
   await ok(startScan(o(), author, { git: true }));
   const s = getScan(o(), true)!;
@@ -680,7 +684,7 @@ test('a custom connector: the same package is not sent twice, a rollback puts th
   await exported();
   const work = join(env.dir, 'conn');
   g(env.dir, 'clone', '--quiet', bare, work);
-  const KEY = 'CUSTOM_CONNECTOR::acme-hr', version = (bytes: string) => { put(join(work, 'config/custom-connectors/acme-hr/acme-hr.zip'), bytes); g(work, 'add', '.'); g(work, 'commit', '-m', bytes); g(work, 'push', 'origin', 'HEAD:main'); };
+  const KEY = 'CUSTOM_CONNECTOR::acme-hr', version = (bytes: string) => { put(join(work, 'config/custom-connectors/acme-hr/acme-hr.zip'), packed(bytes)); g(work, 'add', '.'); g(work, 'commit', '-m', bytes); g(work, 'push', 'origin', 'HEAD:main'); };
   const go = async (id: string) => { await decide(o(), id, approver, 'approve'); await ok(startDeploy(o(), id, deployer)); };
   const inUse = () => (prd.ext.connectors.find((c: any) => c.alias === 'acme-hr') as any).latest, sent = () => prd.ext.connectorVersions.length;
   version('package one'); await go(await plan('CON1', [KEY]));

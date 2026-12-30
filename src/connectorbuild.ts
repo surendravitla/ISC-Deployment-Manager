@@ -83,6 +83,16 @@ export function sourceInZip(b: Buffer): SourceFiles | null {
   return new Map([...files].filter(([n]) => n.startsWith(root) && !n.slice(root.length).startsWith('dist/')).map(([n, d]) => [n.slice(root.length), d]));
 }
 
+/** What an attached .zip holds: the source to build, or a finished connector. Anything else would only fail in SailPoint, after the approval. */
+export function connectorInZip(b: Buffer): SourceFiles | null {
+  const source = sourceInZip(b);
+  if (source) return source;
+  const names = [...unzip(b, 200 * 1024 * 1024).keys()], lacks = [SPEC, 'index.js'].filter((n) => !names.includes(n));
+  if (!lacks.length) return null;
+  const at = names.find((n) => n.endsWith(`/${SPEC}`))?.slice(0, -SPEC.length - 1);
+  throw new IscError(`This .zip is neither a finished connector nor the source of one. ${at ? `Its ${SPEC} is in the folder "${at}": a finished connector has it and index.js at the top of the .zip, not inside a folder` : `It has no ${lacks.join(' and no ')} at the top`}. For a finished connector take the .zip that "npm run pack-zip" makes. For the source, zip the folder that holds ${SPEC}, package.json, package-lock.json and src.`);
+}
+
 export const digestOf = (files: SourceFiles): string => {
   const h = createHash('sha256').update('1\n');
   for (const [n, d] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) h.update(`${n}\n${d.length}\n`).update(d);
@@ -252,7 +262,7 @@ async function build(name: string, files: SourceFiles, say?: (s: string) => void
     }
     if (!Buffer.isBuffer(code)) throw new IscError(`Connector ${name} can't be built. Its code uses ${code.join(', ')}, which package-lock.json doesn't bring. Run "npm install" for ${code.length === 1 ? 'it' : 'them'} in the connector's folder and keep the new package-lock.json.`);
     // The same source always gives the same file, so an unchanged connector is recognized as unchanged.
-    return { name, packages: fetched, notes: [...ownSteps(files), ...leftOut(without)], zip: zip([{ name: 'index.js', data: code }, { name: SPEC, data: Buffer.from(JSON.stringify(spec, null, 2)) }], new Date(2020, 0, 1)) };
+    return { name, packages: fetched, notes: [...ownSteps(files), ...leftOut(without), ...(/\bconnector:\(\)=>|\.connector=/.test(code.toString('utf8')) ? [] : ['It does not seem to export "connector", which SailPoint starts. Compare its src/index.ts with SailPoint\'s template.'])], zip: zip([{ name: 'index.js', data: code }, { name: SPEC, data: Buffer.from(JSON.stringify(spec, null, 2)) }], new Date(2020, 0, 1)) };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 

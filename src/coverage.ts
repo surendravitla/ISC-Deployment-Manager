@@ -6,7 +6,7 @@
  */
 import { rememberKept } from './schemakept';
 import { CLOUD_CLUSTER, ownTags, ConnectorMove, currentVersion, useVersion, connectorIn, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
-import { builtConnector, sourceFolder } from './connectorbuild';
+import { builtConnector, connectorInZip, sourceFolder } from './connectorbuild';
 import { makeDir } from './shared';
 import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
@@ -117,10 +117,13 @@ export async function withRepoFiles(folder: string, dataDir: string, doc: Export
   // Building one takes seconds, so a connector that nobody asked for isn't built.
   for (const f of repoFiles(folder).filter((r) => !r.source || !x.connectors || x.connectors(r.owner))) att.push(await (async (): Promise<Attachment> => {
     let made: { zip: Buffer; notes: string[] } | null = null;
-    if (f.source) {
+    if (f.kind === 'custom-connector') {
       // One that can't be built stops only the deployment it is in, not every other one from this repository.
-      try { made = await builtConnector(x.cacheDir ?? dataDir, f.owner, sourceFolder(f.path), x.say); }
-      catch (e) { if (!(e instanceof IscError)) throw e; return { kind: 'custom-connector', connector: f.owner, repo: true, built: true, failed: e.message, name: f.name, bytes: 0, sha256: sha256(Buffer.from(e.message)) }; }
+      try {
+        const files = f.source ? sourceFolder(f.path) : connectorInZip(readFileSync(f.path));
+        if (files) made = await builtConnector(x.cacheDir ?? dataDir, f.owner, files, x.say);
+      }
+      catch (e) { if (!(e instanceof IscError)) throw e; return { kind: 'custom-connector', connector: f.owner, repo: true, failed: e.message, name: f.name, bytes: 0, sha256: sha256(Buffer.from(e.message)) }; }
     }
     const kept = saveAttachment(dataDir, made ? f.name.replace(/[^A-Za-z0-9 ._()-]/g, '_').slice(-120) : f.name, made ? made.zip : readFileSync(f.path));
     if (f.kind === 'custom-connector') return { kind: f.kind, connector: f.owner, repo: true, ...(made ? { built: true, ...(made.notes.length ? { notes: made.notes } : {}) } : {}), ...kept };

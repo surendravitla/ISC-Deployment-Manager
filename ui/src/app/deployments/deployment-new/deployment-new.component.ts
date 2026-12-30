@@ -432,7 +432,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
 
   async plan(): Promise<void> {
     this.formError.set(null);
-    if (!this.selected().size && !this.deletes().size) return this.formError.set('Choose at least one object to deploy or delete.');
+    if (!this.selected().size && !this.deletes().size && !this.attachments().length) return this.formError.set('Choose at least one object to deploy or delete.');
     if (this.otherRef()) return this.formError.set(`The list is of ${this.otherRef()}, not ${this.gitRef().trim()}. Press "Read Git again" first.`);
     if (this.caps()?.requireTicket && !this.ticket().trim()) return this.formError.set('Enter the change ticket.');
     const canaries = this.canaryList();

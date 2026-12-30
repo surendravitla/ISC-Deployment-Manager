@@ -60,7 +60,7 @@ import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
-import { builtConnector, sourceInZip } from './connectorbuild';
+import { builtConnector, connectorInZip } from './connectorbuild';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
@@ -1610,7 +1610,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     throw new EngineError(`${stage.name} only accepts deployments verified in ${list[idx - 1].name}. Open that deployment and choose "Deploy to ${stage.name}".`, 400);
   }
   const keys = prevBundle ? prevBundle.objects.map(keyOf) : [...new Set((req.keys || []).filter((k) => typeof k === 'string' && k.includes('::')))];
-  if (!keys.length && !cleanDeletes(req.deletes).length) throw new EngineError('Choose at least one object to deploy or delete.', 400);
+  if (!keys.length && !cleanDeletes(req.deletes).length && !cleanAttachments(req.attachments).length) throw new EngineError('Choose at least one object to deploy or delete.', 400);
   const chosenCount = keys.length + cleanDeletes(req.deletes).length;
   if (chosenCount > policy.max_objects) throw new EngineError(`Choose at most ${policy.max_objects.toLocaleString('en-US')} objects. ${chosenCount.toLocaleString('en-US')} are chosen.`, 400);
   // Never cut short in silence: what was asked for is planned, or refused with the reason.
@@ -1702,7 +1702,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
       bundle = select(sandbox, r.keys);
     } else if (!keys.length) {
-      // Only deletes: nothing to read from the sandbox.
+      // Only deletes or attached files: nothing to read from the sandbox.
       bundle = { version: 1, timestamp: new Date().toISOString(), tenant: src!.tenantName, description: `iscdm bundle ${id}`, options: {}, objects: [] } as unknown as ExportDoc;
     } else {
       step(`Reading the chosen objects from ${src!.tenantName}`);
@@ -3378,7 +3378,7 @@ export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: 
   const bytes = Buffer.from(content, 'base64');
   if (bytes.length > 200 * 1024 * 1024) throw new EngineError('Files over 200 MB are refused.', 400);
   // A connector's source instead of a finished connector: it is built here, and the finished one is what is kept.
-  const source = body?.kind === 'custom-connector' ? sourceInZip(bytes) : null;
+  const source = body?.kind === 'custom-connector' ? connectorInZip(bytes) : null;
   if (source) {
     const made = await builtConnector(dataDirOf(o), String(body?.name ?? '').replace(/\.zip$/i, ''), source);
     return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), made.zip), built: true, ...(made.notes.length ? { notes: made.notes } : {}) };

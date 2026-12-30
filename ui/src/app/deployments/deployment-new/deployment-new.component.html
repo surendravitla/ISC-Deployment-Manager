@@ -264,7 +264,7 @@
       <aside>
         <section class="box" aria-labelledby="yours">
           <h2 id="yours" class="eyebrow">Your deployment</h2>
-          <div class="big"><strong>{{ selected().size | number }}</strong><span class="quiet">{{ plural('object', selected().size) }} to {{ targetName() }}</span></div>
+          <div class="big"><strong>{{ selected().size | number }}</strong><span class="quiet">{{ plural('object', selected().size) }}{{ attachments().length ? ' and ' + attachments().length + ' ' + plural('attached file', attachments().length) : '' }} to {{ targetName() }}</span></div>
           @if (chosen().length || deletes().size || depsMissing().length) {
             <dl class="facts">
               @for (t of chosen(); track t.type) { <div><dt class="first-up">{{ t.label }}</dt><dd>{{ t.count }}</dd></div> }
