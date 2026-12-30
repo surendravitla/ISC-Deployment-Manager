@@ -689,7 +689,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   endOf(c: Credential): { text: string; there: string; tone: 'bad' | 'warn' | '' } {
     if (!c.expires) return { text: c.never ? "Never. SailPoint doesn't recommend that" : c.kind === 'client' ? 'API clients have no end date' : c.note ?? 'Not known', there: '', tone: c.never ? 'warn' : '' };
     const at = new Date(c.expires), left = Math.floor((at.getTime() - Date.now()) / 86_400_000);
-    const form = (timeZone?: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(timeZone ? { timeZone } : {}) }).format(at);
+    const form = (timeZone?: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, ...(timeZone ? { timeZone } : {}) }).format(at);
     const here = form(), there = c.timeZone ? form(c.timeZone) : here;
     return { text: `${here} (${at.getTime() <= Date.now() ? 'ended' : left < 1 ? 'in less than a day' : `in ${left} day${left === 1 ? '' : 's'}`})`,
       there: there !== here ? `${there} in ${c.timeZone}, the tenant's time zone` : '', tone: at.getTime() <= Date.now() || left < 7 ? 'bad' : left <= 30 ? 'warn' : '' };

@@ -9,11 +9,12 @@ import { inZone, isZone, rememberZone, zoneOf } from '../src/zone';
 import { asText, messageOf } from '../src/message';
 
 test('times with UTC in a text, in another time zone; everything else stays as it is', () => {
-  assert.equal(inZone('It can resume from 30 Dec 2026, 14:34 UTC, or by 31 Dec 2026, 02:20 UTC.', 'America/New_York'), 'It can resume from 30 Dec 2026, 09:34 EST, or by 30 Dec 2026, 21:20 EST.');
-  assert.equal(inZone('2 Jul 2026, 23:30 UTC', 'Europe/Berlin'), '3 Jul 2026, 01:30 GMT+2');
-  assert.equal(inZone('The next one can start at 14:34 UTC.', 'America/New_York', new Date('2026-12-30T12:00:00Z')), 'The next one can start at 09:34 EST.');
+  assert.equal(inZone('It can resume from 30 Dec 2026, 14:34 UTC, or by 31 Dec 2026, 02:20 UTC.', 'America/New_York'), 'It can resume from 30 Dec 2026, 9:34 AM EST, or by 30 Dec 2026, 9:20 PM EST.');
+  assert.equal(inZone('2 Jul 2026, 23:30 UTC', 'Europe/Berlin'), '3 Jul 2026, 1:30 AM CEST');
+  assert.equal(inZone('The next one can start at 14:34 UTC.', 'America/New_York', new Date('2026-12-30T12:00:00Z')), 'The next one can start at 9:34 AM EST.');
+  assert.equal(inZone('rate limited until 2026-12-30T17:59:59.864Z', 'Asia/Kolkata'), 'rate limited until 30 Dec 2026, 11:29 PM IST', 'as SailPoint writes it');
   for (const t of ['UTC', '99:99 UTC', 'at 14:34', 'Kept since 2026-12-30']) assert.equal(inZone(t, 'America/New_York'), t);
-  for (const z of [null, undefined, '', 'UTC', 'Nowhere/Town', '../x']) assert.equal(inZone(moment('2026-12-30T14:34:00Z'), z), '30 Dec 2026, 14:34 UTC');
+  for (const z of [null, undefined, '', 'UTC', 'Nowhere/Town', '../x']) assert.equal(inZone(moment('2026-12-30T14:34:00Z'), z), '30 Dec 2026, 2:34 PM UTC');
   assert.equal(clock(new Date('2026-12-30T14:34:59Z')), '14:34 UTC');
   assert.deepEqual([isZone('Asia/Kolkata'), isZone('x y'), isZone(7)], [true, false, false]);
 });
@@ -38,6 +39,6 @@ test('a message about a limit names what is limited in plain words, and its time
   assert.match(why, /The next upload of a custom connector can start at 14:34 UTC\.$/);
   assert.doesNotMatch(why, /POST|\{id\}/);
   const m = asText(messageOf({ event: 'failed', runId: 'CC7', ticket: 'CC7', title: '', target: 'acme', actor: 'ada', summary: 's', todo: 'It continues at 30 Dec 2026, 14:34 UTC.', facts: [['Reason', why]] } as any, (t) => inZone(t, 'America/New_York')), []);
-  assert.match(m, /It continues at 30 Dec 2026, 09:34 EST\./);
+  assert.match(m, /It continues at 30 Dec 2026, 9:34 AM EST\./);
   assert.doesNotMatch(m, /UTC/);
 });

@@ -5,7 +5,7 @@ import { groupsAtDeploy, noLongerApprovers, peopleWhoLeft } from './roles';
 import { ConnectorMove, useVersion } from './connectors';
 import { sameTenant } from './tenantname';
 import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
-import { IscClient, IscError, isStillRunning, sleep } from './client';
+import { IscClient, IscError, RateLimited, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
 import { PROFILE_PATHS, Change, compare, compareForDeploy } from './drift';
@@ -1668,8 +1668,11 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
 
   const pause = (e: unknown, reason: PauseReason, key?: string, open = false): never => {
     if (!open) forgetAnswered(e);
-    const message = (e as Error).message;
-    const until = rl.isRateLimitWait(e) ? e.until.toISOString() : undefined;
+    // Refused by SailPoint although the app's own count had room: it says itself when the next one is taken, and the deploy goes on then.
+    const told = e instanceof RateLimited ? e.retryAt : undefined;
+    const when = told && new Date(Math.ceil(told.getTime() / 60_000) * 60_000);
+    const message = when ? `${e instanceof RateLimited && e.endpoint ? rl.waitMessage(`call:${e.endpoint}`, target.tenantName, when, { refused: true }) : `SailPoint refused this because the tenant's allowance is used up. It takes the next one at ${rl.clock(when)}.`} Everybody and every tool that writes to ${target.tenantName} shares this allowance.${key ? ` It stopped at ${key}.` : ''}` : (e as Error).message;
+    const until = rl.isRateLimitWait(e) ? e.until.toISOString() : when?.toISOString();
     const at = now();
     j.pause = { at, reason, message: message.slice(0, 1000), until, key };
     j.firstPausedAt ??= at;

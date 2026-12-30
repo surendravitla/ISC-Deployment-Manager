@@ -11,7 +11,7 @@ import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DependencyResult, Estimate, JobRecord, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { DraftService } from './draft.service';
-import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, typeCounts, typeWords, when } from '../deployments.utils';
+import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, timeWords, typeCounts, typeWords, when } from '../deployments.utils';
 
 type Filter = 'changes' | 'new' | 'changed' | 'all' | 'chosen';
 
@@ -466,7 +466,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
       if (done.status === 'failed') throw new Error(done.error || 'Planning failed.');
       if (done.status === 'waiting') {
         // Stopped by a SailPoint rate limit before anything was planned: there is no plan to open yet.
-        const at = done.wait?.until ? new Date(done.wait.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const at = done.wait?.until ? timeWords(new Date(done.wait.until)) : '';
         this.planWaiting.set(`Plan waiting${at ? ` until ${at}` : ''}. ${done.wait?.message ?? ''} `
           + (this.caps()?.resumeAfterWait !== false
             ? 'It starts again automatically then, while the app is open; the deployment appears in the list once it is planned.'

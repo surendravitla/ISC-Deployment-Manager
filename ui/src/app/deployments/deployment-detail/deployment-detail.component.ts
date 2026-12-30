@@ -13,7 +13,7 @@ import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person, RollbackObject } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 /** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
@@ -97,7 +97,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.ticker = setInterval(() => void look(), 1500);
   });
   readonly deploying = computed(() => this.running() && this.progress()?.job?.kind === 'deploy' && this.progress()?.job?.status === 'running');
-  clock(iso: string): string { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }
+  clock(iso: string): string { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }); }
 
   /** Plan, Approve, Deploy, Verify, Close: where this deployment is, from its own records. */
   readonly steps = computed(() => {
@@ -357,13 +357,13 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** The engine writes times in its own computer's clock; show them in this person's. */
   localTimes(message: string, until?: string): string {
     if (!until || Number.isNaN(Date.parse(until))) return message;
-    const t = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    const t = timeWords(new Date(until));
     return message.replace(/\b\d\d:\d\d( (UTC|GMT[-+\d:]*|[A-Z]{2,5}))?\b/, t);
   }
-  /** A date and time in this person's own clock, e.g. "16 Dec, 09:30". */
+  /** A date and time in this person's own clock, e.g. "16 Dec, 9:30 AM EST". */
   localDateTime(iso: string): string {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+    return Number.isNaN(d.getTime()) ? iso : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${timeWords(d)}`;
   }
 
   agreeingTypes(v: { counts: { type: string; agrees: boolean | null }[] }): string {

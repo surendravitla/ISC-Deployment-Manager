@@ -19,16 +19,25 @@ export function plainKeys(text: string | null | undefined): string {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** Times the app writes with UTC, in the time zone of this browser: "30 Dec 2026, 09:34 EST". */
+/** "EST", "IST": the short name people use. English has one for a zone in the countries it is used in only, hence the list. */
+export function zoneName(d: Date): string {
+  let first = '';
+  for (const l of ['en-US', 'en-GB', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA']) {
+    const n = new Intl.DateTimeFormat(l, { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? '';
+    if (/^[A-Z]{2,5}$/.test(n)) return n;
+    first ||= n;
+  }
+  return first;
+}
+/** "1:00 PM EST", in the time zone of this browser. */
+export const timeWords = (d: Date): string => `${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s+/g, ' ')} ${zoneName(d)}`;
+/** Times the app writes with UTC, in the time zone of this browser: "30 Dec 2026, 1:00 PM EST". */
 export function localTimes(text: string): string {
-  if (!text.includes('UTC')) return text;
-  const say = (d: Date, day: boolean) => {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(d).map((x) => [x.type, x.value]));
-    return `${day ? `${p['day']} ${MONTHS[+p['month'] - 1]} ${p['year']}, ` : ''}${p['hour']}:${p['minute']} ${p['timeZoneName']}`;
-  };
+  const say = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${timeWords(d)}`;
   return text
-    .replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec) (\d{4}), (\d\d):(\d\d) UTC\b/g, (_, d, m, y, h, min) => say(new Date(Date.UTC(+y, MONTHS.indexOf(m.slice(0, 3)), +d, +h, +min)), true))
-    .replace(/\b([01]\d|2[0-3]):([0-5]\d) UTC\b/g, (_, h, min) => { const d = new Date(); d.setUTCHours(+h, +min, 0, 0); return say(d, false); });
+    .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z\b/g, (all) => (Number.isNaN(Date.parse(all)) ? all : say(new Date(all))))
+    .replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec) (\d{4}), (\d\d):(\d\d) UTC\b/g, (_, d, m, y, h, min) => say(new Date(Date.UTC(+y, MONTHS.indexOf(m.slice(0, 3)), +d, +h, +min))))
+    .replace(/\b([01]\d|2[0-3]):([0-5]\d) UTC\b/g, (_, h, min) => { const d = new Date(); d.setUTCHours(+h, +min, 0, 0); return timeWords(d); });
 }
 
 export function typeLabel(type: string): string {

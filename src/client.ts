@@ -37,7 +37,8 @@ export function useGate(g: Gate | null): void {
 
 /** SailPoint answered 429 and the wait is longer than this call waits by itself. retryAt is unknown without a Retry-After. */
 export class RateLimited extends IscError {
-  constructor(what: string, readonly retryAt?: Date) {
+  /** `endpoint`: the call as SailPoint names it, such as "POST /transforms/v1". */
+  constructor(readonly what: string, readonly retryAt?: Date, readonly endpoint?: string) {
     super(`${what} -> HTTP 429: rate limited${retryAt ? ` until ${retryAt.toISOString()}` : ''}`, 429);
     this.name = 'RateLimited';
   }
@@ -304,14 +305,14 @@ export class IscClient {
         const headers = (err.response?.headers ?? err.headers ?? {}) as Record<string, unknown>;
         const data = err.response ? err.response.data : err.data;
         if (status === 429) {
-          const after = retryAfterSeconds(headers['retry-after']);
+          const after = retryAfterSeconds(headers['retry-after']), ep = (err as { classified?: { endpoint?: string } }).classified?.endpoint;
           if (after !== undefined) {
-            if (after > maxWait || attempt >= retries) throw new RateLimited(what, new Date(Date.now() + after * 1000));
+            if (after > maxWait || attempt >= retries) throw new RateLimited(what, new Date(Date.now() + after * 1000), ep);
             noteWait({ seconds: after, tenant: this.tenantName, what });
             await sleep(after);
             continue;
           }
-          if (attempt >= retries) throw new RateLimited(what);
+          if (attempt >= retries) throw new RateLimited(what, undefined, ep);
           noteWait({ seconds: base * 2 ** attempt, tenant: this.tenantName, what });
           await sleep(base * 2 ** attempt);
           continue;

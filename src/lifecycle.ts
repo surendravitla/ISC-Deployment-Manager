@@ -2,7 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
-import { fieldList, namesByType, plainError, rollbackLines, verifyFailure } from './words';
+import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plainKeys } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan, openApprovals, requirementsNow, stagesOf } from './policy';
 import { IscClient, IscError } from './client';
@@ -92,6 +92,12 @@ export interface DeployOutcome {
   verify?: pipeline.VerifyResult;
 }
 
+/** "2 of 7 objects are written. They stay as they are until it goes on.", from the first line of a pause. */
+function soFar(message: string): string {
+  const [, n, all] = /paused after ([\d,]+) of ([\d,]+) objects/.exec(message) ?? [];
+  return !all ? 'See the deployment' : n === '0' ? `None of the ${all} objects is written yet.` : `${n} of ${all} objects ${n === '1' ? 'is' : 'are'} written. They stay as they are until it goes on.`;
+}
+
 /** Ticket gate, deploy, then (by default) verify, with notifications and ticket updates. */
 export async function deployRun(run: Run, target: IscClient, policy: Policy, actor: string,
   o: { draftId?: string; verify?: boolean; checksFollow?: boolean; waitSeconds?: number; progress?: (step: string) => void; source?: IscClient | null } = {}): Promise<DeployOutcome> {
@@ -127,7 +133,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
       if (!itself || run.events().filter((x) => x.event === 'deploy-paused').length < 2) await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues automatically.' : ''}`, [], {
         heading: itself ? 'Deploy waits for SailPoint' : 'Deploy paused', tone: itself ? 'plain' : 'todo', lead: itself ? `The deployment of ${p.ticket || run.id} to ${p.target} waits for SailPoint's limit and goes on by itself.` : `The deployment of ${p.ticket || run.id} to ${p.target} is paused.`,
         todo: itself ? `You don't need to do anything while the app is running. It continues at ${moment(e.until!)}, and waits again when the limit asks for it. The next message is the result.` : 'Open the deployment and press Resume, or roll back what was already written.',
-        facts: [['Reason', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
+        facts: [['Why', plainKeys((e as Error).message.split('\n').slice(1).join(' ')).slice(0, 600)], ['So far', soFar((e as Error).message)], ['Deployed by', actor]] });
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', plainError((e as Error).message).slice(0, 400)], ['Started by', actor]] });
     }

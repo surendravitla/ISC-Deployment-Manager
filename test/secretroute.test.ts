@@ -677,3 +677,26 @@ test('a schema SailPoint refuses, because its own create policy uses more attrib
   assert.ok(!JSON.stringify(again.modifies).includes('schemas'), 'and the next plan does not offer the same removal again');
   assert.match(again.kept.join('\n'), /pager stays in schema account, because SailPoint refused/);
 });
+
+// The last one: after such a refusal the app keeps to a lower number for a day.
+test('SailPoint refuses a connector file before the published number is reached: the deploy knows until when, and says so in words', async () => {
+  const { sbx, prd } = env;
+  forgetLimits();
+  for (const t of [sbx, prd]) t.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', connectorAttributes: { url: 'x' } }, t === sbx ? '2c9180867a7c4f3b017a7c4f3b0166aa' : '2c9180867a7c4f3b017a7c4f3b0177aa'));
+  mkdirSync('config/connector-files/Acme Ledger', { recursive: true }); mkdirSync('config/source', { recursive: true });
+  writeFileSync('config/source/ledger.json', JSON.stringify({ type: 'SOURCE', name: 'Acme Ledger', object: { name: 'Acme Ledger', connectorName: 'JDBC', connectorAttributes: { url: 'x' } } }));
+  writeFileSync('config/connector-files/Acme Ledger/f.jar', 'PK');
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, source_route: true, connector_files: true } } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0);
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F9', '--ticket', 'F9', '--author', 'test-author', '--canaries', 'canaries.txt'), 0);
+  prd.rateLimit.set('POST /sources/v1/2c9180867a7c4f3b017a7c4f3b0177aa/upload-connector-file', { retryAfter: '600', times: 1 });
+  const at = Date.now();
+  assert.notEqual(await deploy('F9'), 0);
+  const { pause } = json('runs/F9/deploy-journal.json');
+  assert.equal(pause.reason, 'rate');
+  assert.ok(Math.abs(Date.parse(pause.until) - at - 600_000) < 90_000, `goes on by itself at the time SailPoint gave: ${pause.until}`);
+  assert.match(pause.message, /^SailPoint refused this connector file because the tenant's allowance is used up\. SailPoint allows 20 connector files per 10 minutes on acme\. The next one can start at|next connector file can start at \d\d:\d\d UTC\..*shares this allowance/);
+  forgetLimits();
+  assert.equal(await cli('apply', '--run', 'runs/F9', '--actor', 'test-deployer'), 0);
+});
