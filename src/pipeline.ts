@@ -39,7 +39,7 @@ import { withKeptAttributes } from './schemakept';
 import { INSIDE_TYPES, nameInside } from './plainids';
 import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
-import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
+import { PROFILE_FIELDS, SecretLost, connectorInUse, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, shownValue, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
@@ -2531,6 +2531,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
       o.say?.(`Making version ${m.from} of ${m.alias} the one in use again`);
       await useVersion(target, m.id, m.alias, m.from!);
       m.back = true;
+      connectorInUse(dataDirOfRun(run), target.tenantName, m.alias, m.from!);
       run.audit('connector-version', actor, { connector: m.alias, version: m.from, before: m.to });
     } catch { m.back = false; }
   }
@@ -2558,7 +2559,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,
-    restored: all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k) && !notPutBack.some((n) => n.key === k && n.fields)).sort(),
+    restored: [...all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k) && !notPutBack.some((n) => n.key === k && n.fields)), ...moves.filter((m) => m.back).map((m) => `CUSTOM_CONNECTOR::${m.alias}`)].sort(),
     deploy: result,
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,

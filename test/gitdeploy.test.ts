@@ -614,3 +614,27 @@ test('a source changed in Git: only the fields the plan lists are written, thoug
   const now = prd.objects['SOURCE::Acme CSV'].object as any;
   assert.deepEqual([now.description, now.managerCorrelationMapping, now.connectorAttributes], ['two', body('x').managerCorrelationMapping, body('x').connectorAttributes]);
 });
+
+test('a custom connector: the same package is not sent twice, a rollback puts the version before in use, and a package sent before is only put in use', async () => {
+  const { prd } = env;
+  policy({ extras: { features: { ...features, custom_connectors: true }, connector_file_approval: false, git: { push: true, branch: 'export/one', pull_request: false } } });
+  await exported();
+  const work = join(env.dir, 'conn');
+  g(env.dir, 'clone', '--quiet', bare, work);
+  const KEY = 'CUSTOM_CONNECTOR::acme-hr', version = (bytes: string) => { put(join(work, 'config/custom-connectors/acme-hr/acme-hr.zip'), bytes); g(work, 'add', '.'); g(work, 'commit', '-m', bytes); g(work, 'push', 'origin', 'HEAD:main'); };
+  const go = async (id: string) => { await decide(o(), id, approver, 'approve'); await ok(startDeploy(o(), id, deployer)); };
+  const inUse = () => (prd.ext.connectors.find((c: any) => c.alias === 'acme-hr') as any).latest, sent = () => prd.ext.connectorVersions.length;
+  version('package one'); await go(await plan('CON1', [KEY]));
+  version('package two'); const two = await plan('CON2', [KEY]); await go(two);
+  assert.deepEqual([inUse(), sent()], [2, 2]);
+  const same = await getDeployment(o(), await plan('CON3', [KEY]), approver);
+  assert.match(same.plan.warnings.concat(same.plan.kept ?? []).join('\n'), /Not sent again, because .* already has it: acme-hr/);
+  assert.ok(!same.plan.coverage!.order.some((x) => x.keys.includes(KEY)));
+  await ok(startRollback(o(), two, deployer, 'test'));
+  const rolled = await getDeployment(o(), two, deployer);
+  assert.deepEqual([inUse(), (rolled.rollback as any).restored], [1, [KEY]]);
+  const again = await plan('CON4', [KEY]);
+  assert.ok((await getDeployment(o(), again, approver)).plan.coverage!.order.some((x) => x.keys.includes(KEY)), 'version one is in use, so two is a change again');
+  await go(again);
+  assert.deepEqual([inUse(), sent()], [2, 2], 'put in use without sending it once more');
+});

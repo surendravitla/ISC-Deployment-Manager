@@ -31,7 +31,7 @@ import { AppliedSubstitution } from './governance';
 import { Run } from './run';
 import {
   ConnectorFilePlan, SafetyStatus, SourcePlan, connectorTypeOf, planSource, readSource, recordUploaded, safetyStatus, secretNames, sha256,
-  uploadedFiles, writeSource,
+  connectorInUse, uploadedFiles, versionOfPackage, writeSource,
   uploadConnectorFile,
 } from './sourceroute';
 import { writeRule } from './ruleapproval';
@@ -250,6 +250,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   };
   const items = i.bundle.objects;
   let targetConnectors: CustomConnector[] | null | undefined;
+  const samePackage = new Set<string>();
   const att = items.filter((o) => o.self?.type === 'CONNECTOR_FILE').map((o) => o.object as unknown as Attachment);
 
   // Workflow secrets an admin entered in the target beforehand: their references, given under Values per tenant.
@@ -281,6 +282,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (useFeature('custom_connectors', key)) {
         targetConnectors ??= await customConnectors(i.target);
         const found = targetConnectors ? !!findConnector(targetConnectors, name) : null;
+        const sent = found ? versionOfPackage(i.dataDir, i.target.tenantName, name, String(it.object?.sha256)) : null;
+        if (sent && await currentVersion(i.target, String(findConnector(targetConnectors!, name)!.id)) === sent) { samePackage.add(key); continue; }
         cov.connectors.push({ name, bytes: Number(it.object?.bytes), sha256: String(it.object?.sha256), inTarget: found });
         const mine = targetConnectors ? findConnector(targetConnectors, name) : null;
         const users = mine ? i.targetExport.objects.filter((o) => o.self?.type === 'SOURCE' && ([o.object?.connector, o.object?.connectorScriptName, (o.object?.connectorAttributes as any)?.spConnectorSpecId].includes(String((mine as any).id)) || namesMatch(o.object, name))).map((o) => String(o.self?.name)) : [];
@@ -569,6 +572,9 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const it of items.filter((o) => o.self?.type === 'BRANDING_LOGO')) {
     const b = String((it.object as any).source);
     if (uploadedFiles(i.dataDir, i.target.tenantName, `branding ${b}`)[LOGO] === String(it.object?.sha256) && await brandHasLogo(i.target, b)) { same.add(keyOf(it)); known.push(keyOf(it)); }
+  }
+  for (const it of items.filter((o) => o.self?.type === 'CUSTOM_CONNECTOR')) {
+    if (samePackage.has(keyOf(it))) { same.add(keyOf(it)); known.push(keyOf(it)); }
   }
   if (known.length) notes.push(`Not sent again, because ${i.target.tenantName} already has ${known.length === 1 ? 'it' : 'them'}: ${known.map((k) => k.slice(k.indexOf('::') + 2)).slice(0, 8).join(', ')}${known.length > 8 ? ` and ${known.length - 8} more` : ''}.`);
 
@@ -930,9 +936,18 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       c.run.save('connectors-created.json', [...made, { id: String(conn.id), alias: name }]);
       c.audit('connector-created', { connector: name, id: conn.id });
     }
-    w.say?.(`Uploading ${a.name} to connector ${name}`);
     const id = String(conn.id);
     const was = created ? null : await currentVersion(c.target, id);
+    // This very package went up before and an older or newer one is in use now: its version is put into use, and nothing is sent.
+    const before = created ? null : versionOfPackage(c.dataDir, c.target.tenantName, name, a.sha256);
+    if (before && before !== was && await useVersion(c.target, id, name, before).then(() => true, () => false)) {
+      const moves = c.run.load<ConnectorMove[]>('connectors-updated.json', []), first = moves.find((x) => x.id === id);
+      c.run.save('connectors-updated.json', [...moves.filter((x) => x.id !== id), { id, alias: name, from: first?.from ?? was, to: before }]);
+      c.audit('connector-version', { connector: name, version: before, before: was });
+      connectorInUse(c.dataDir, c.target.tenantName, name, before);
+      return { action: 'updated', id };
+    }
+    w.say?.(`Uploading ${a.name} to connector ${name}`);
     const up = await callNamed<{ version?: number }>(c.target, `Upload connector ${name}`, 'POST', 'custom_connector_version', { id }, { data: bytes, headers: { 'Content-Type': 'application/zip' } }).catch(async (e) => {
       if (!created) throw e;
       // SailPoint checks the file only now. The connector made for it a moment ago holds nothing, so it goes again.
@@ -957,7 +972,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       await useVersion(c.target, id, name, version);
     }
     if (version) c.audit('connector-version', { connector: name, version, before: was });
-    recordUploaded(c.dataDir, c.target.tenantName, `connector ${name}`, [{ name: 'connector', sha256: a.sha256 }]);
+    recordUploaded(c.dataDir, c.target.tenantName, `connector ${name}`, [{ name: 'connector', sha256: a.sha256 }, ...(version ? [{ name: `version ${version}`, sha256: a.sha256 }] : [])]);
     c.audit('connector-uploaded', { connector: name, file: a.name, sha256: a.sha256 });
     return { action: created ? 'created' : 'updated', id: String(conn.id) };
   };

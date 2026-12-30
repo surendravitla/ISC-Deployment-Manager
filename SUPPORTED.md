@@ -14,7 +14,7 @@ Configuration Hub approvals when they are switched on.
 
 | Object type | Status | Notes |
 |---|---|---|
-| Sources | Tested | Including sources with secrets: partial updates, secrets never sent, read back after each write |
+| Sources | Tested | Delimited file, JDBC, web services, Active Directory and custom SaaS connectors, new and changed. Including sources with secrets: partial updates, secrets never sent, read back after each write |
 | Source schedules, attribute sync, native change detection | Tested | Deployed with their source |
 | Transforms | Tested | The type of an existing one can't change: the plan says so |
 | Connector rules | Tested | Rules the target refuses are held back and reported |
@@ -29,11 +29,11 @@ Configuration Hub approvals when they are switched on.
 | Password policies | Tested | Created, changed, rolled back. The policies of an existing source stay the target's: SailPoint doesn't let them change |
 | Tenant settings (session, lockout, password settings, public identities) | Tested | Session settings; the others use the same route |
 | Custom connector packages and connector files | Tested | A finished .zip or file is attached by hand; the app never builds connectors |
-| Identity profiles | Tested | Created with its source and removed again by rollback |
+| Identity profiles | Tested | New ones with their lifecycle states, transforms and mappings; the source is there or comes along; removed again by rollback |
 | Identity attributes | Planned only | One shared object per tenant: a plan between two unlike tenants was blocked, as it should be |
 | Roles | Tested | |
 | Governance groups | Tested | |
-| Lifecycle states | Tested | |
+| Lifecycle states | Tested | With their access profiles and account actions |
 | SoD policies | Tested | Created, changed, rolled back. SailPoint doesn't let the query of an existing policy change on any API: the plan says so |
 | Cloud rules | Planned only | A missing cloud rule is found and reported; SailPoint installs cloud rules itself after review |
 | Password instructions | Untested | Needs custom instructions switched on in both tenants |
@@ -76,13 +76,20 @@ Configuration Hub approvals when they are switched on.
 | Approval by a second person, owners chosen in the target | Tested | |
 | Presets, evidence as a zip, problem report | Tested | |
 | Settings lock in the tenant, Getting started panel on a new install | Tested | |
+| Parts of a source a tenant keeps as its own (create profile, correlation, schema and others) | Tested | Planned on real tenants; written by the same route as every source |
+| A tenant changed only through deployments: violations, accept with a reason, bring back as it was | Tested | |
+| Expiry dates of tokens and clients, with warnings | Tested | Read from both tenants; the warnings with simulated dates |
+| Two tenants compared, an earlier version of an object planned again, the change request as a PDF, good practice | Tested | |
+| Security log: syslog | Tested | |
+| Security log: Splunk, Microsoft Sentinel | Untested | |
+| Copies of whole tenants in Git at set times | Untested | |
+| Team on Windows computers with one shared folder | Tested | Two computers, two people: the same moment, a computer that stops in the middle, clocks ten minutes apart, the folder away |
 | Newer-release notice | Untested | Needs a full release newer than the one installed |
 | Team server (web version, Docker) | Tested | Installed from the published image on a new Linux server, behind HTTPS |
-| Several computers sharing one data folder | Untested | |
 | Pipeline templates (GitHub, GitLab, Azure DevOps, Jenkins) | Tested | Two tenants, approvals in the app or in the pipeline, rollback of one tenant only |
 | Clean install and upgrade, team server | Tested | Upgrade kept settings, deployments and connections; everyone signs in again |
-| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Tested in part | Each release starts it on a Windows machine, checks the signature and opens the app; not yet used with a tenant from a person's own Windows computer |
-| Team server on Windows Server 2022 and 2025, without Docker | Tested in part | Every release is installed, stopped by force, updated, given a new certificate and removed on both. Not yet used with a real tenant from a Windows Server |
+| Signed edition for Windows (the team server on one computer, started by a signed node.exe) | Tested | Each release starts it on a Windows machine, checks the signature and opens the app. Used by two people on two Windows computers |
+| Team server on Windows Server 2022 and 2025, without Docker | Tested | Every release is installed, stopped by force, updated, given a new certificate and removed on both. Deployments to a real tenant from Windows Server, also with a restart of the server in the middle of one |
 | Version 1.2's own web server and screens | Tested | On a Linux server behind HTTPS, from a computer and a phone |
 | Tenants with thousands of objects | Tested | 3,000 objects in one deployment into a tenant with about 1,800; 5,000 planned |
 | Deploy from a Git branch, tag or commit | Tested | The commit is fixed when planning |

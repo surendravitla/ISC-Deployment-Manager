@@ -12,7 +12,7 @@
  */
 import { asIn, connectorIn, connectorsThere, isSaas, withConnectorOf } from './connectors';
 import { createHash } from 'node:crypto';
-import { makeDir } from './shared';
+import { makeDir, writeAtomic } from './shared';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IscClient, IscError } from './client';
@@ -764,5 +764,15 @@ export function recordUploaded(dataDir: string, tenant: string, source: string, 
   try { all = JSON.parse(readFileSync(f, 'utf8')); } catch { /* new */ }
   for (const x of files) ((all[tenant] ??= {})[source] ??= {})[x.name] = x.sha256;
   makeDir(dataDir);
-  writeFileSync(f, JSON.stringify(all, null, 2));
+  writeAtomic(f, JSON.stringify(all, null, 2));
+}
+
+/** Another version of a custom connector is in use: the package the app sent for it, when it knows that one. */
+export function connectorInUse(dataDir: string, tenant: string, name: string, version: number | null): void {
+  recordUploaded(dataDir, tenant, `connector ${name}`, [{ name: 'connector', sha256: uploadedFiles(dataDir, tenant, `connector ${name}`)[`version ${version}`] ?? '' }, { name: 'in use', sha256: String(version ?? '') }]);
+}
+/** The version of a custom connector that is this very package, sent by the app before; null when there is none. */
+export function versionOfPackage(dataDir: string, tenant: string, name: string, sha256: string): number | null {
+  const k = Object.entries(uploadedFiles(dataDir, tenant, `connector ${name}`)).find(([n, v]) => n.startsWith('version ') && v === sha256);
+  return k ? Number(k[0].slice('version '.length)) : null;
 }
