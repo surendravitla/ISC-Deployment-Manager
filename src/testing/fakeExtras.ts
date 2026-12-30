@@ -35,7 +35,7 @@ export interface FakeExtraState {
   ncd: Record<string, any>;
   machineClassification: Record<string, any>;
   /** Machine account mappings by source id, and the subtypes; null: a tenant without the machine identity license. */
-  machineMappings: Record<string, any[]>; machineSubtypes: any[] | null;
+  machineMappings: Record<string, any[]>; mappingsPut?: boolean; machineSubtypes: any[] | null;
   uploads: Record<string, { fileName: string; bytes: number; at: string }[]>;
   connectorVersions: { connector: string; bytes: number; contentType: string }[];
   /** What the tenant offers to make a source with. */
@@ -253,7 +253,10 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }
     if (m === 'GET') { send(200, x.machineMappings[mm[1]] ?? []); return true; }
     if (m === 'DELETE') { delete x.machineMappings[mm[1]]; send(204, null); return true; }
-    if (m === 'PUT' && !mm[2]) { x.machineMappings[mm[1]] = body(); f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
+    // As on a real tenant: the address in SailPoint's client isn't there.
+    if (!mm[2]) { send(404, {}); return true; }
+    if (m === 'POST' && x.mappingsPut === false) { (x.machineMappings[mm[1]] ??= []).push(body()); send(200, body()); return true; }
+    if (m === 'PUT' && x.mappingsPut !== false) { x.machineMappings[mm[1]] = body(); f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
   }
   if ((mm = path.match(/^\/source-subtypes\/v1(?:\/([^/]+))?$/))) {
     if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }

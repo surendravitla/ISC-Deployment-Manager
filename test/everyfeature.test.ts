@@ -86,6 +86,10 @@ const CASES: Case[] = [
     prepare: () => { x(env.sbx).machineMappings['SBX-HR'] = [mapping('SBX-HR', 'owner')]; }, read: () => mappings() },
   { feature: 'machine_classification', name: 'machine account mappings, changed', key: 'MACHINE_MAPPING::HR',
     prepare: () => { x(env.sbx).machineMappings['SBX-HR'] = [mapping('SBX-HR', 'owner')]; x(env.prd).machineMappings['PRD-HR'] = [mapping('PRD-HR', 'manager')]; }, read: () => mappings() },
+  { feature: 'machine_classification', name: 'machine account mappings without the published address, new', key: 'MACHINE_MAPPING::HR',
+    prepare: () => { x(env.prd).mappingsPut = false; x(env.sbx).machineMappings['SBX-HR'] = [mapping('SBX-HR', 'owner')]; }, read: () => mappings() },
+  { feature: 'machine_classification', name: 'machine account mappings without the published address, changed', key: 'MACHINE_MAPPING::HR',
+    prepare: () => { x(env.prd).mappingsPut = false; x(env.sbx).machineMappings['SBX-HR'] = [mapping('SBX-HR', 'owner')]; x(env.prd).machineMappings['PRD-HR'] = [mapping('PRD-HR', 'manager')]; }, read: () => mappings() },
 ];
 
 const policyOf = (c: Case, on: boolean) => ({ checks: { verify_wait_seconds: 0 }, extras: { features: { [c.feature]: on }, ...(c.more ?? {}) } });

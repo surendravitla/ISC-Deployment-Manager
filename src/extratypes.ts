@@ -414,7 +414,13 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
         }
         return out;
       };
-      await callNamed(c.client, `Set machine account mappings of ${srcName}`, 'PUT', 'source_machine_mappings_set', { id: sid }, { data: await withIds(byName(c.body.mappings ?? [])) });
+      const list = await withIds(byName(c.body.mappings ?? []));
+      await callNamed(c.client, `Set machine account mappings of ${srcName}`, 'PUT', 'source_machine_mappings_set', { id: sid }, { data: list }).catch(async (e) => {
+        // The address SailPoint publishes for this isn't there on every tenant: then the old ones go and each is made anew.
+        if (![404, 405].includes(e?.status)) throw e;
+        if (c.current) await callNamed(c.client, `Delete machine account mappings of ${srcName}`, 'DELETE', 'source_machine_mappings', { id: sid });
+        for (const m of Array.isArray(list) ? list : [list]) await callNamed(c.client, `Create machine account mapping of ${srcName}`, 'POST', 'source_machine_mappings', { id: sid }, { data: m });
+      });
       return { action: c.current ? 'updated' : 'created', id };
     },
   };

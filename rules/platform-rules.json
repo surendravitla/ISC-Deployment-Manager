@@ -532,8 +532,8 @@
       "/beta/sources/{id}/machine-account-mappings"
     ],
     "source_machine_mappings_set": [
-      "/sources/v1/{id}/machine-mappings",
-      "/beta/sources/{id}/machine-mappings"
+      "/sources/v1/{id}/machine-account-mappings",
+      "/sources/v1/{id}/machine-mappings"
     ],
     "machine_subtypes": [
       "/source-subtypes/v1"
