@@ -13,6 +13,8 @@
  */
 import { Tone, asHtml, asText, messageOf } from './message';
 import { web } from './web';
+import { sharedDir } from './ratelimit';
+import { inZone, zoneOf } from './zone';
 import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { IscClient } from './client';
@@ -173,7 +175,8 @@ const slack = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt
 export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
   // A token that ends is always told: nothing works afterwards.
   if (ctx.event !== 'credential_ends' && !ctx.alarm && !policy.notifications.events.includes(ctx.event)) return [];
-  const m = messageOf(ctx);
+  const zone = policy.notifications.time_zone || zoneOf(sharedDir() ?? '', [ctx.actor, ctx.requester]);
+  const m = messageOf(ctx, (t) => inZone(t, zone));
   const title = m.subject;
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
   const tasks: [string, () => Promise<void | string[]>][] = [];

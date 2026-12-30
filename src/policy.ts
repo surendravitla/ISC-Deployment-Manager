@@ -294,6 +294,8 @@ export type NotifyEvent = 'planned' | 'approved' | 'rejected' | 'deployed' | 've
 export interface NotificationSettings {
   events: NotifyEvent[];
   email: { to: string[]; approver_group: boolean; /** Whoever asked for a deployment hears what becomes of it. */ requester: boolean };
+  /** The time zone of the times in messages. Empty: that of the person a message is about. */
+  time_zone?: string;
 }
 export interface TicketSettings {
   system: 'none' | 'servicenow' | 'jira';

@@ -41,6 +41,7 @@ import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { Credential, day, dueWarning, ended, knownFor, lookAgain, warningOf } from './expiry';
+import { ApiView, apiView, checkApis } from './apis';
 import { SIEM_NAMES, SiemKind, forwardAudit, sendTo, siemState, siemsSet, testRecord } from './siem';
 import { SOURCE_PARTS } from './sourcekeeps';
 import { Point, Weight, points, said } from './priority';
@@ -2128,7 +2129,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCredentials(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCredentials(o), () => runDueApis(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
       try {
         await step();
       } catch {
@@ -2979,11 +2980,23 @@ export async function runDueCredentials(o: EngineOptions, at = new Date()): Prom
     await notify(policy, {
       event: 'credential_ends', runId: '', ticket: '', title: '', target: now.tenant, actor: '', summary: text, lead: text.split('. ')[0] + '.',
       todo: now.works && !ended(now, at) ? 'Set a later date for it in SailPoint, or enter a new client under Settings, Connections. Until then everything goes on as before.' : 'Set a later date for it in SailPoint, or enter a new client under Settings, Connections. Until then nothing can be planned, deployed or rolled back there.',
-      facts: [['Name', now.name ?? ''], ['Owner', now.owner ?? ''], ['Ends', now.expires ? `${day(now.expires, now.timeZone)} ${now.timeZone || 'UTC'}` : ''], ['Last used', now.lastUsed ? moment(now.lastUsed) : '']],
+      facts: [['Name', now.name ?? ''], ['Owner', now.owner ?? ''], ['Ends', now.expires ? day(now.expires) : ''], ['Last used', now.lastUsed ? moment(now.lastUsed) : '']],
       details: [text], home: true,
     }, client(o, 'target')).catch(() => []);
   }
   return said;
+}
+
+/** Once a day: asks whether the SailPoint APIs the app uses still answer, and tells the admins what changed before a deployment needs it. */
+export async function runDueApis(o: EngineOptions, at = new Date()): Promise<string[]> {
+  const news = await checkApis(dataDirOf(o), [...new Map(sailpointConnections(o).map(({ client: c }) => [c.tenantName.toLowerCase(), c])).values()], at);
+  for (const n of news) await notify(policyOf(o), {
+    event: 'credential_ends', alarm: true, runId: '', ticket: '', title: '', target: n.tenant, actor: '', summary: n.lines.join(' '), heading: 'SailPoint changed an API',
+    lead: `SailPoint changed ${n.lines.length === 1 ? 'an API' : `${n.lines.length} APIs`} that this app uses on ${n.tenant}.`,
+    todo: 'Look at the list under Settings, SailPoint platform, and check whether a newer version of the app is there. Deployments that don\'t use this API go on as before.',
+    facts: [], details: n.lines, detailsTitle: 'What changed', home: true,
+  }, client(o, 'target')).catch(() => []);
+  return news.flatMap((n) => n.lines);
 }
 
 /**
@@ -3035,7 +3048,7 @@ export async function testConnection(o: EngineOptions, viewer: Viewer | null, pr
   try {
     await c.call('Connection test', () => c.api(SourcesApi).listSourcesV1({ limit: 1 } as any));
     const known = await lookAgain(dataDirOf(o), prefix, c);
-    const ends = warningOf(known) ?? (known.expires ? `Its token ends on ${day(known.expires, known.timeZone)} ${known.timeZone || 'UTC'}.` : '');
+    const ends = warningOf(known) ?? (known.expires ? `Its token ends on ${day(known.expires)}.` : '');
     return { ok: true, message: `Connected to ${c.tenantName}.${ends ? ` ${ends}` : ''}` };
   } catch (e) {
     return { ok: false, message: `Couldn't connect to ${c.tenantName}: ${(e as Error).message.slice(0, 200)}` };
@@ -3167,6 +3180,8 @@ export interface PlatformView {
   published: { tenant: string; calls: { call: string; per: number; minutes: number; keptTo: number; used: number }[] }[];
   rulesVersion: string;
   canChange: boolean;
+  /** The SailPoint APIs the app uses, and what the daily look at them found. */
+  apis: ApiView;
 }
 
 /** What the app has learned about each tenant from SailPoint's answers (Settings › Platform). Everyone signed in may read. */
@@ -3200,7 +3215,7 @@ export async function getPlatform(o: EngineOptions, viewer: Viewer | null): Prom
   const r = await checkRole(policy, 'admins', viewer, client(o, 'target'));
   const targets = [...new Set(stages(o).map((s) => stageClient(s)?.tenantName).filter((t): t is string => !!t))];
   const published = await Promise.all(targets.map(async (tenant) => ({ tenant, calls: await publishedUse(tenant) })));
-  return { tenants, published, rulesVersion: loadRules(dataDirOf(o)).version, canChange: r.allowed };
+  return { tenants, published, rulesVersion: loadRules(dataDirOf(o)).version, canChange: r.allowed, apis: apiView(dataDirOf(o)) };
 }
 
 const GATE_KINDS: Record<string, 'confighub_deploys' | 'confighub_uploads' | 'connector_rule_deletes'> = {

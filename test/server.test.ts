@@ -78,7 +78,7 @@ class Setup {
       signIn: signIn ? { tenantUrl, apiUrl: tenantUrl, clientId: 'app-client', clientSecret: 'app-client-secret', redirectUri: `${this.base}/api/oauth/callback`, scopes: 'sp:scopes:all' } : null,
       ...over,
     };
-    this.app = createApp({ config: this.config, engine: { handleRequest: handleRequest as any }, version: '1.2.0', clock: () => this.now, log: (l) => this.logs.push(l), onSignInClient: (v) => saveSignInClient(this.dir, v), onFolder });
+    this.app = createApp({ config: this.config, engine: { rememberZone: () => undefined, handleRequest: handleRequest as any }, version: '1.2.0', clock: () => this.now, log: (l) => this.logs.push(l), onSignInClient: (v) => saveSignInClient(this.dir, v), onFolder });
     await new Promise<void>((r) => this.app.listen(port, '127.0.0.1', r));
   }
 
@@ -433,7 +433,7 @@ test('an engine fault is a plain message to the browser and a full one in the lo
   await s.signIn();
   s.app.close();
   s.app.closeAllConnections();
-  s.app = createApp({ config: s.config, engine: { handleRequest: async () => { throw new Error('inner detail'); } }, version: '1', log: (l) => s.logs.push(l) });
+  s.app = createApp({ config: s.config, engine: { rememberZone: () => undefined, handleRequest: async () => { throw new Error('inner detail'); } }, version: '1', log: (l) => s.logs.push(l) });
   await new Promise<void>((r) => s.app.listen(s.config.port, '127.0.0.1', r));
   await s.signIn();
   const r = await s.call('GET', '/api/deployments');

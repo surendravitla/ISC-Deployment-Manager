@@ -648,7 +648,7 @@ export interface Settings {
   evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string }; keep_copies_days?: number; keep_deployments_days?: number };
   drift: { every_hours: number; keep_days: number; only_deployments: string[] };
   digest: { at?: string; time_zone?: string; days?: number[]; send_when_empty?: boolean };
-  notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean } };
+  notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean }; time_zone?: string };
   ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[]; attach_evidence?: boolean; close_as?: string };
   stages: { name: string; target_prefix: string; requires_previous?: boolean }[];
   limits: { blocked_types: string[]; max_objects: number; max_searches_per_plan?: number; keep_earlier_plans?: number; rate_limits: RateLimits; resume_after_wait?: boolean; network: NetworkSettings };
@@ -724,6 +724,7 @@ export interface PlatformView {
   published?: { tenant: string; calls: { call: string; per: number; minutes: number; keptTo: number; used: number }[] }[];
   rulesVersion: string;
   canChange: boolean;
+  apis?: { calls: { method: string; path: string; about: string; older?: string[]; experimental?: boolean; deprecated?: boolean; troubles: { tenant: string; state: 'older' | 'gone' }[] }[]; checked: { tenant: string; at: string }[] };
 }
 
 /** A person in the target chosen as owner in place of a sandbox owner the target doesn't have. */

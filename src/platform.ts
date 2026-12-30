@@ -45,6 +45,8 @@ let rulesCache: { at: string; mtime: number; file: RulesFile } | null = null;
 /** Shipped inside dist/ by the build, and next to the code: <package>/rules, or two levels up from a test build. */
 const BUNDLED = [join(__dirname, 'rules', 'platform-rules.json'), join(__dirname, '..', 'rules', 'platform-rules.json'), join(__dirname, '..', '..', 'rules', 'platform-rules.json')]
   .find((p) => existsSync(p)) ?? join(__dirname, '..', 'rules', 'platform-rules.json');
+/** The rules file that came with the app; what else is in its folder came with it too. */
+export const bundledRules = BUNDLED;
 
 let defaultDir: string | null = null;
 

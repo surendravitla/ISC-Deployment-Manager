@@ -1,3 +1,4 @@
+import { localTimes } from './deployments.utils';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -5,6 +6,9 @@ import { SessionService } from '../session.service';
 import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
+/** The browser's time zone: the times in messages about this person's deployments are written in it. */
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 @Injectable({ providedIn: 'root' })
 export class DeploymentsApiService {
   private readonly http = inject(HttpClient);
@@ -321,14 +325,14 @@ export class DeploymentsApiService {
    * something also carries the page's own token, which another site can't know.
    */
   private async send<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, responseType: 'json' | 'text' = 'json', again = true, quiet = false): Promise<T> {
-    const headers: Record<string, string> = quiet ? { 'x-page-refresh': '1' } : method === 'GET' ? {} : { 'x-csrf-token': this.session.csrfToken() };
+    const headers: Record<string, string> = { ...(HERE ? { 'x-time-zone': HERE } : {}), ...(quiet ? { 'x-page-refresh': '1' } : method === 'GET' ? {} : { 'x-csrf-token': this.session.csrfToken() }) };
     try {
       return (await firstValueFrom(this.http.request(method, `/api/${path}`, { body, headers, responseType }))) as T;
     } catch (e) {
       const err = e as HttpErrorResponse;
       let answer: { error?: unknown } | null = null;
       try { answer = typeof err.error === 'string' ? JSON.parse(err.error) : err.error; } catch { /* not the app's own answer */ }
-      const said = typeof answer?.error === 'string' ? answer.error : '';
+      const said = typeof answer?.error === 'string' ? localTimes(answer.error) : '';
       if (err.status === 401) this.session.ended.set(true);
       // Signed in again in another tab: take the new token and send it once more, as long as it is the same person.
       if (err.status === 403 && again && /\(csrf\)/.test(said) && (await this.session.sameStill())) return this.send<T>(method, path, body, responseType, false);

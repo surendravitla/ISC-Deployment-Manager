@@ -16,6 +16,7 @@ export interface EngineOptions { runsDir: string; dataDir: string; policyPath: s
 export interface Viewer { name: string; identityId: string | null; authorities?: string[] }
 /** What the server needs of the engine (src/): one function that answers every screen request. */
 export interface Engine {
+  rememberZone(dataDir: string, name: string, zone: unknown): void;
   handleRequest(o: EngineOptions, viewer: Viewer | null, method: string, path: string, body: unknown, log: (e: unknown) => void): Promise<{ status: number; body: unknown }>;
   /** Pipelines come with a key an admin made instead of a person's sign-in, and can hand in and read their own deployments only. */
   /** Throws when the folder with the deployments is away. */
@@ -289,6 +290,8 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     }
     const who = claimsOf(s.tokens.access);
     const viewer: Viewer = { name: s.name, identityId: who.identityId, authorities: who.authorities };
+    // Kept for the messages about this person's deployments, which are written while no browser is there.
+    if (viewer?.name && req.headers['x-time-zone']) engine.rememberZone(config.dataDir, viewer.name, req.headers['x-time-zone']);
     const r = await engine.handleRequest(options, viewer, method, path, body, (e) => log(`Deployment engine error: ${(e as Error)?.stack ?? e}`));
     if (/\/report$/.test(path) && r.status === 200 && typeof r.body === 'string') {
       return send(res, 200, TYPES['.html'], r.body, { 'Content-Security-Policy': REPORT_POLICY });

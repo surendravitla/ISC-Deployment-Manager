@@ -581,7 +581,7 @@ How the app keeps to them:
   deploy also keeps room for its own automatic rollback, and checks there is room for the deploy before uploading.
 - **When ISC refuses a call** (HTTP 429), it honours the `Retry-After` time. A short one (up to 90 seconds) is
   waited out. A longer one stops the step before anything changes and says so in plain words, for example
-  *"ISC allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32."* Without a `Retry-After`,
+  *"SailPoint allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32."* Without a `Retry-After`,
   it tries twice more after 1 and 2 seconds, then gives the latest time the window can last.
 - **Plans count their searches.** SailPoint limits searches per tenant (a plan of 217 access objects was refused
   on a real tenant after 81). Owners and entitlements are looked up 40 to a search, and impact counts stop at
@@ -600,7 +600,7 @@ How the app keeps to them:
   holds, and one SP-Config import job on the default route. Objects are never sent one call each through a
   limited endpoint unless they need their own API (secrets, files, deletes); those calls are spaced too.
 - **The wait message says whose number it is.** When Settings keep the app to a lower allowance than
-  SailPoint's, it says so, for example *"Settings keep this app to 2 deploys per 10 minutes on acme (ISC allows 5
+  SailPoint's, it says so, for example *"Settings keep this app to 2 deploys per 10 minutes on acme (SailPoint allows 5
   per 10)."*
 - **If SailPoint changes the limits**, an admin updates them in Settings › Limits and links (or in the rules file for
   the other calls); no new release is needed.
@@ -806,6 +806,9 @@ there from every section. The screen covers:
   certificate for networks that inspect HTTPS traffic
 - **SailPoint platform**: what the app has learned from SailPoint's answers on each tenant, with Mark fixed,
   Restore allowance and Dismiss for admins
+  It also lists every SailPoint API the app uses, and which of them SailPoint calls experimental or ending. Once a day the app asks each tenant
+  whether the lists it reads still answer. When one stops, or gets an end date, the admins get an email before a deployment needs it. The addresses
+  are in `rules/platform-rules.json`: a copy of it in the data folder is used instead, so a moved API needs no new version.
 
 **Connections and secrets** are on the same screen: the SailPoint API clients (sandbox, target and each stage), email, Microsoft Teams, Slack, your own webhook, ServiceNow, Jira, and the evidence stores (Azure and S3). Passwords, client secrets, tokens and webhook addresses are hidden while typed, stored encrypted (AES-256-GCM) in `connections.enc.json` in the data folder, and never returned by any API. The screen shows only whether each one is set, by whom and when. An admin can replace a secret or remove it, but can't read it. SailPoint connections have a **Test connection** button. A value entered on the screen takes effect at once, without a restart, and wins over the same setting in the server's `.env` file. Removing it goes back to the `.env` value, if there is one.
 

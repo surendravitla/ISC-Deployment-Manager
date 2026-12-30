@@ -819,6 +819,10 @@
               <input id="n-to" type="text" [ngModel]="listText(d.notifications.email.to)" (ngModelChange)="d.notifications.email.to = textList($event); touched()">
             </div>
             <div class="row">
+              <label for="n-zone">Time zone of the times in messages<span class="sub">Empty: that of the person who deploys, as their browser says. In the app, everybody sees their own.</span></label>
+              <input id="n-zone" type="text" placeholder="America/New_York" [(ngModel)]="d.notifications.time_zone" (ngModelChange)="touched()">
+            </div>
+            <div class="row">
               <span class="row-label">Also email everyone who can approve</span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.notifications.email.approver_group" (ngModelChange)="touched()"> On</label>
             </div>
@@ -1011,6 +1015,22 @@
                 <tr><td data-label="Call">{{ limitName(c.call) }}<span class="sub mono">{{ c.call }}</span></td><td data-label="Limit">{{ c.per }} in {{ c.minutes }} minutes@if (c.keptTo !== c.per) { <span class="sub">Kept to {{ c.keptTo }}</span> }</td><td data-label="Used now">{{ c.used }}</td></tr>
               }</tbody>
             </table></div>
+          }
+          @if (platform()?.apis; as a) {
+            <h3>SailPoint APIs this app uses</h3>
+            <p class="quiet">{{ a.calls.length }} calls{{ apiCounts() }}. Once a day the app asks each tenant whether the lists it reads still answer, and emails the admins when one changed.
+              @for (c of a.checked; track c.tenant) { {{ c.tenant }}: last asked {{ c.at | date: 'd MMM, HH:mm' }}. }</p>
+            @for (c of apiTroubles(); track c.method + c.path) {
+              <div class="noted"><app-icon name="alert" /><span><strong>{{ c.about || c.path }}</strong> @if (c.deprecated) { SailPoint marks it as ending. {{ c.older?.length ? 'The app tries the next address when it is gone.' : '' }} } @for (t of c.troubles; track t.tenant) { {{ t.tenant }}: {{ t.state === 'gone' ? 'this tenant does not have it, so what uses it is not available there.' : 'only the older address answers there.' }} } <span class="sub mono">{{ c.method }} {{ c.path }}</span></span></div>
+            }
+            <details><summary>Show all of them</summary>
+              <div class="scroll whole" tabindex="0" role="region" aria-label="SailPoint APIs this app uses"><table class="table w600 stacks">
+                <thead><tr><th scope="col">What for</th><th scope="col">Call</th><th scope="col">State</th></tr></thead>
+                <tbody>@for (c of a.calls; track c.method + c.path) {
+                  <tr><td data-label="What for">{{ c.about }}</td><td data-label="Call" class="mono">{{ c.method }} {{ c.path }}</td><td data-label="State">{{ c.deprecated ? 'Ending' : c.experimental ? 'Experimental: SailPoint may change it' : 'Current' }}</td></tr>
+                }</tbody>
+              </table></div>
+            </details>
           }
           @if (platform(); as pv) {
             @if (!pv.tenants.length) {

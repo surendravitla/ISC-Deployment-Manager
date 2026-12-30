@@ -60,7 +60,7 @@ export async function callNamed<T = any>(client: IscClient, what: string, method
       return r;
     } catch (e) {
       last = e;
-      if ((e as IscError).status !== 404 || order.indexOf(p) === order.length - 1) throw e;
+      if (![404, 410].includes((e as IscError).status ?? 0) || order.indexOf(p) === order.length - 1) throw e;
     }
   }
   throw last;

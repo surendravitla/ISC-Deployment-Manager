@@ -625,7 +625,8 @@
     ],
     "access_request_config": [
       "/access-request-config/v1",
-      "/v3/access-request-config"
+      "/v3/access-request-config",
+      "/access-request-config/v2"
     ],
     "brandings": [
       "/brandings/v1",

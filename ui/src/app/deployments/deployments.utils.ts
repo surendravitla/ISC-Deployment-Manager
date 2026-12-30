@@ -18,6 +18,19 @@ export function plainKeys(text: string | null | undefined): string {
   return (text ?? '').replace(/\b(DELETE::)?([A-Z][A-Z_]{2,})::/g, (all, del, type) => (TYPE_LABELS[type] ? `${del ? 'Delete of ' : ''}${TYPE_LABELS[type]} ` : all));
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Times the app writes with UTC, in the time zone of this browser: "30 Dec 2026, 09:34 EST". */
+export function localTimes(text: string): string {
+  if (!text.includes('UTC')) return text;
+  const say = (d: Date, day: boolean) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(d).map((x) => [x.type, x.value]));
+    return `${day ? `${p['day']} ${MONTHS[+p['month'] - 1]} ${p['year']}, ` : ''}${p['hour']}:${p['minute']} ${p['timeZoneName']}`;
+  };
+  return text
+    .replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec) (\d{4}), (\d\d):(\d\d) UTC\b/g, (_, d, m, y, h, min) => say(new Date(Date.UTC(+y, MONTHS.indexOf(m.slice(0, 3)), +d, +h, +min)), true))
+    .replace(/\b([01]\d|2[0-3]):([0-5]\d) UTC\b/g, (_, h, min) => { const d = new Date(); d.setUTCHours(+h, +min, 0, 0); return say(d, false); });
+}
+
 export function typeLabel(type: string): string {
   return TYPE_LABELS[type] ?? type;
 }

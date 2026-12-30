@@ -280,7 +280,7 @@ export function render(run: Run): string {
   const waits = run.events().filter((x) => /-waiting$/.test(x.event)) as unknown as { at: string; event: string; actor: string; message: string; until: string }[];
   if (waits.length) {
     // Rate-limit waits are part of the record, and are not errors: nothing was sent for the step that waited.
-    o.push('<h2>Waits for ISC rate limits</h2><table><tr><th>When</th><th>Step</th><th>Who</th><th>What ISC allows, and when it could start</th></tr>',
+    o.push('<h2>Waits for the rate limits of SailPoint</h2><table><tr><th>When</th><th>Step</th><th>Who</th><th>What SailPoint allows, and when it could start</th></tr>',
       ...waits.map((w) => `<tr><td>${e(w.at)}</td><td>${e(w.event === 'deploy-waiting' ? 'Deploy' : 'Rollback')}</td><td>${e(w.actor)}</td><td>${e(w.message)} (${e(w.until)})</td></tr>`), '</table>');
   }
   o.push('<h2>Audit trail</h2><table><tr><th>When</th><th>Event</th><th>Who</th></tr>');

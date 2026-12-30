@@ -59,7 +59,7 @@ test('a deploy held by the allowance starts again by itself and finishes', async
   await reserve('acme', 'confighub_deploys'); // someone else just used the allowance
   const first = await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
   assert.equal(first.status, 'waiting');
-  assert.match(first.wait!.message, /^Settings keep this app to 1 deploy per 0\.05 minutes on acme \(ISC allows 5 per 10\)\./);
+  assert.match(first.wait!.message, /^Settings keep this app to 1 deploy per 0\.05 minutes on acme \(SailPoint allows 5 per 10\)\./);
   const d = await getDeployment(o(), id, deployer);
   assert.equal(d.waiting?.resumes, true);
   assert.ok((await names(id)).includes('resume-scheduled'));

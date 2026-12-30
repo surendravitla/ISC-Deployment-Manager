@@ -1,0 +1,1047 @@
+{
+ "about": "The SailPoint APIs the app calls, made by scripts/sailpoint-apis.mjs from its code. older: tried when a tenant does not have the first one yet. experimental: SailPoint may change it at any time. unpublished: not in the client SailPoint publishes.",
+ "calls": [
+  {
+   "method": "GET",
+   "path": "/access-model-metadata/v1/attributes",
+   "older": [
+    "/v2025/access-model-metadata/attributes"
+   ],
+   "about": "List access model metadata attributes"
+  },
+  {
+   "method": "POST",
+   "path": "/access-profiles/v1",
+   "about": "Create access profile"
+  },
+  {
+   "method": "DELETE",
+   "path": "/access-profiles/v1/{id}",
+   "about": "Delete the specified access profile"
+  },
+  {
+   "method": "GET",
+   "path": "/access-profiles/v1/{id}",
+   "about": "Get an access profile"
+  },
+  {
+   "method": "PATCH",
+   "path": "/access-profiles/v1/{id}",
+   "about": "Patch a specified access profile"
+  },
+  {
+   "method": "POST",
+   "path": "/access-profiles/v1/bulk-delete",
+   "about": "Delete access profile(s)"
+  },
+  {
+   "method": "GET",
+   "path": "/access-request-config/v1",
+   "older": [
+    "/v3/access-request-config",
+    "/access-request-config/v2"
+   ],
+   "about": "Get access request configuration",
+   "deprecated": true
+  },
+  {
+   "method": "PUT",
+   "path": "/access-request-config/v1",
+   "older": [
+    "/v3/access-request-config",
+    "/access-request-config/v2"
+   ],
+   "about": "Update access request configuration",
+   "deprecated": true
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/v1",
+   "about": "Accounts list"
+  },
+  {
+   "method": "GET",
+   "path": "/auth-org/v1/lockout-config",
+   "older": [
+    "/beta/auth-org/lockout-config"
+   ],
+   "about": "Get auth org lockout configuration."
+  },
+  {
+   "method": "GET",
+   "path": "/auth-org/v1/network-config",
+   "older": [
+    "/beta/auth-org/network-config"
+   ],
+   "about": "Get security network configuration."
+  },
+  {
+   "method": "GET",
+   "path": "/auth-org/v1/service-provider-config",
+   "older": [
+    "/beta/auth-org/service-provider-config"
+   ],
+   "about": "Get service provider configuration."
+  },
+  {
+   "method": "GET",
+   "path": "/auth-org/v1/session-config",
+   "older": [
+    "/beta/auth-org/session-config"
+   ],
+   "about": "Get auth org session configuration."
+  },
+  {
+   "method": "GET",
+   "path": "/auth-users/v1/{id}",
+   "about": "Auth user details"
+  },
+  {
+   "method": "GET",
+   "path": "/brandings/v1",
+   "older": [
+    "/v3/brandings"
+   ],
+   "about": "List of branding items"
+  },
+  {
+   "method": "POST",
+   "path": "/brandings/v1",
+   "older": [
+    "/v3/brandings"
+   ],
+   "about": "Create a branding item"
+  },
+  {
+   "method": "GET",
+   "path": "/brandings/v1/{name}",
+   "older": [
+    "/v3/brandings/{name}"
+   ],
+   "about": "Get a branding item"
+  },
+  {
+   "method": "PUT",
+   "path": "/brandings/v1/{name}",
+   "older": [
+    "/v3/brandings/{name}"
+   ],
+   "about": "Update a branding item"
+  },
+  {
+   "method": "GET",
+   "path": "/configuration-hub/v1/backups",
+   "about": "List backups"
+  },
+  {
+   "method": "GET",
+   "path": "/configuration-hub/v1/backups/uploads",
+   "about": "List uploaded configurations"
+  },
+  {
+   "method": "POST",
+   "path": "/configuration-hub/v1/backups/uploads",
+   "about": "Upload a configuration"
+  },
+  {
+   "method": "DELETE",
+   "path": "/configuration-hub/v1/backups/uploads/{id}",
+   "about": "Delete an uploaded configuration"
+  },
+  {
+   "method": "GET",
+   "path": "/configuration-hub/v1/backups/uploads/{id}",
+   "about": "Get an uploaded configuration"
+  },
+  {
+   "method": "POST",
+   "path": "/configuration-hub/v1/deploys",
+   "about": "Create a deploy"
+  },
+  {
+   "method": "GET",
+   "path": "/configuration-hub/v1/deploys/{id}",
+   "about": "Get a deploy"
+  },
+  {
+   "method": "GET",
+   "path": "/configuration-hub/v1/drafts",
+   "about": "List drafts"
+  },
+  {
+   "method": "POST",
+   "path": "/configuration-hub/v1/scheduled-actions",
+   "about": "Create scheduled action"
+  },
+  {
+   "method": "GET",
+   "path": "/connector-rules/v1",
+   "older": [
+    "/beta/connector-rules"
+   ],
+   "about": "List connector rules"
+  },
+  {
+   "method": "POST",
+   "path": "/connector-rules/v1",
+   "older": [
+    "/beta/connector-rules"
+   ],
+   "about": "Create connector rule"
+  },
+  {
+   "method": "DELETE",
+   "path": "/connector-rules/v1/{id}",
+   "older": [
+    "/beta/connector-rules/{id}"
+   ],
+   "about": "Delete connector rule"
+  },
+  {
+   "method": "PUT",
+   "path": "/connector-rules/v1/{id}",
+   "older": [
+    "/beta/connector-rules/{id}"
+   ],
+   "about": "Update connector rule"
+  },
+  {
+   "method": "GET",
+   "path": "/connector-rules/v1/{id}/draft",
+   "about": "connector rule draft",
+   "unpublished": true
+  },
+  {
+   "method": "GET",
+   "path": "/connectors/v1",
+   "older": [
+    "/v3/connectors"
+   ],
+   "about": "Get connector list"
+  },
+  {
+   "method": "POST",
+   "path": "/custom-password-instructions/v1",
+   "older": [
+    "/beta/custom-password-instructions"
+   ],
+   "about": "Create custom password instructions",
+   "experimental": true
+  },
+  {
+   "method": "DELETE",
+   "path": "/custom-password-instructions/v1/{id}",
+   "older": [
+    "/beta/custom-password-instructions/{id}"
+   ],
+   "about": "Delete custom password instructions by page id",
+   "experimental": true
+  },
+  {
+   "method": "GET",
+   "path": "/custom-password-instructions/v1/{id}",
+   "older": [
+    "/beta/custom-password-instructions/{id}"
+   ],
+   "about": "Get custom password instructions by page id",
+   "experimental": true
+  },
+  {
+   "method": "GET",
+   "path": "/entitlements/v1",
+   "older": [
+    "/beta/entitlements"
+   ],
+   "about": "Gets a list of entitlements."
+  },
+  {
+   "method": "GET",
+   "path": "/entitlements/v1/{id}",
+   "older": [
+    "/beta/entitlements/{id}"
+   ],
+   "about": "Get an entitlement"
+  },
+  {
+   "method": "POST",
+   "path": "/form-definitions/v1",
+   "about": "Creates a form definition."
+  },
+  {
+   "method": "GET",
+   "path": "/form-definitions/v1/{formDefinitionID}",
+   "about": "Return a form definition."
+  },
+  {
+   "method": "PATCH",
+   "path": "/form-definitions/v1/{formDefinitionID}",
+   "about": "Patch a form definition."
+  },
+  {
+   "method": "DELETE",
+   "path": "/form-definitions/v1/{id}",
+   "older": [
+    "/beta/form-definitions/{id}"
+   ],
+   "about": "Deletes a form definition."
+  },
+  {
+   "method": "GET",
+   "path": "/identities/v1",
+   "older": [
+    "/v2025/identities"
+   ],
+   "about": "List identities"
+  },
+  {
+   "method": "GET",
+   "path": "/identities/v1/{id}",
+   "older": [
+    "/v2025/identities/{id}"
+   ],
+   "about": "Identity details"
+  },
+  {
+   "method": "POST",
+   "path": "/identities/v1/process",
+   "about": "Process a list of identityids",
+   "experimental": true
+  },
+  {
+   "method": "GET",
+   "path": "/identity-attributes/v1",
+   "older": [
+    "/beta/identity-attributes"
+   ],
+   "about": "List identity attributes"
+  },
+  {
+   "method": "POST",
+   "path": "/identity-attributes/v1",
+   "older": [
+    "/beta/identity-attributes"
+   ],
+   "about": "Create identity attribute"
+  },
+  {
+   "method": "DELETE",
+   "path": "/identity-attributes/v1/{name}",
+   "older": [
+    "/beta/identity-attributes/{name}"
+   ],
+   "about": "Delete identity attribute"
+  },
+  {
+   "method": "PUT",
+   "path": "/identity-attributes/v1/{name}",
+   "older": [
+    "/beta/identity-attributes/{name}"
+   ],
+   "about": "Update identity attribute"
+  },
+  {
+   "method": "DELETE",
+   "path": "/identity-profiles/v1/{identity-profile-id}",
+   "about": "Delete identity profile"
+  },
+  {
+   "method": "GET",
+   "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states",
+   "about": "Lists lifecyclestates"
+  },
+  {
+   "method": "POST",
+   "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states",
+   "about": "Create lifecycle state"
+  },
+  {
+   "method": "DELETE",
+   "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states/{lifecycle-state-id}",
+   "about": "Delete lifecycle state"
+  },
+  {
+   "method": "GET",
+   "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states/{lifecycle-state-id}",
+   "about": "Get lifecycle state"
+  },
+  {
+   "method": "PATCH",
+   "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states/{lifecycle-state-id}",
+   "about": "Update lifecycle state"
+  },
+  {
+   "method": "POST",
+   "path": "/identity-profiles/v1/identity-preview",
+   "about": "Generate identity profile preview"
+  },
+  {
+   "method": "GET",
+   "path": "/launchers/v1",
+   "older": [
+    "/beta/launchers"
+   ],
+   "about": "List all launchers for tenant"
+  },
+  {
+   "method": "POST",
+   "path": "/launchers/v1",
+   "older": [
+    "/beta/launchers"
+   ],
+   "about": "Create launcher"
+  },
+  {
+   "method": "DELETE",
+   "path": "/launchers/v1/{id}",
+   "older": [
+    "/beta/launchers/{id}"
+   ],
+   "about": "Delete launcher"
+  },
+  {
+   "method": "GET",
+   "path": "/managed-clusters/v1",
+   "older": [
+    "/beta/managed-clusters"
+   ],
+   "about": "Get managed clusters"
+  },
+  {
+   "method": "GET",
+   "path": "/notification-templates/v1",
+   "older": [
+    "/beta/notification-templates"
+   ],
+   "about": "List notification templates"
+  },
+  {
+   "method": "POST",
+   "path": "/notification-templates/v1",
+   "older": [
+    "/beta/notification-templates"
+   ],
+   "about": "Create notification template"
+  },
+  {
+   "method": "POST",
+   "path": "/notification-templates/v1/bulk-delete",
+   "older": [
+    "/beta/notification-templates/bulk-delete"
+   ],
+   "about": "Bulk delete notification templates"
+  },
+  {
+   "method": "GET",
+   "path": "/parameter-storage/v1/attestation",
+   "older": [
+    "/v2025/parameter-storage/attestation"
+   ],
+   "about": "Get an attestation document."
+  },
+  {
+   "method": "GET",
+   "path": "/parameter-storage/v1/parameters",
+   "older": [
+    "/v2025/parameter-storage/parameters"
+   ],
+   "about": "Query stored parameters."
+  },
+  {
+   "method": "POST",
+   "path": "/parameter-storage/v1/parameters",
+   "older": [
+    "/v2025/parameter-storage/parameters"
+   ],
+   "about": "Add a new parameter."
+  },
+  {
+   "method": "PATCH",
+   "path": "/parameter-storage/v1/parameters/{id}",
+   "older": [
+    "/v2025/parameter-storage/parameters/{id}"
+   ],
+   "about": "Update a parameter."
+  },
+  {
+   "method": "GET",
+   "path": "/password-org-config/v1",
+   "older": [
+    "/beta/password-org-config"
+   ],
+   "about": "Get password org config"
+  },
+  {
+   "method": "GET",
+   "path": "/password-policies/v1",
+   "older": [
+    "/beta/password-policies"
+   ],
+   "about": "List password policies",
+   "experimental": true
+  },
+  {
+   "method": "POST",
+   "path": "/password-policies/v1",
+   "older": [
+    "/beta/password-policies"
+   ],
+   "about": "Create password policy",
+   "experimental": true
+  },
+  {
+   "method": "DELETE",
+   "path": "/password-policies/v1/{id}",
+   "about": "Delete password policy by id",
+   "experimental": true
+  },
+  {
+   "method": "PUT",
+   "path": "/password-policies/v1/{id}",
+   "older": [
+    "/beta/password-policies/{id}"
+   ],
+   "about": "Update password policy by id",
+   "experimental": true
+  },
+  {
+   "method": "GET",
+   "path": "/personal-access-tokens/v1",
+   "about": "List personal access tokens"
+  },
+  {
+   "method": "GET",
+   "path": "/platform-connectors/v1",
+   "older": [
+    "/beta/platform-connectors"
+   ],
+   "about": "custom connectors",
+   "experimental": true,
+   "unpublished": true
+  },
+  {
+   "method": "POST",
+   "path": "/platform-connectors/v1",
+   "older": [
+    "/beta/platform-connectors"
+   ],
+   "about": "custom connectors",
+   "experimental": true,
+   "unpublished": true
+  },
+  {
+   "method": "DELETE",
+   "path": "/platform-connectors/v1/{id}",
+   "older": [
+    "/beta/platform-connectors/{id}"
+   ],
+   "about": "custom connector",
+   "experimental": true,
+   "unpublished": true
+  },
+  {
+   "method": "GET",
+   "path": "/platform-connectors/v1/{id}/tags",
+   "older": [
+    "/beta/platform-connectors/{id}/tags"
+   ],
+   "about": "custom connector tags",
+   "experimental": true,
+   "unpublished": true
+  },
+  {
+   "method": "PUT",
+   "path": "/platform-connectors/v1/{id}/tags/{tag}",
+   "older": [
+    "/beta/platform-connectors/{id}/tags/{tag}"
+   ],
+   "about": "custom connector tag",
+   "experimental": true,
+   "unpublished": true
+  },
+  {
+   "method": "POST",
+   "path": "/platform-connectors/v1/{id}/versions",
+   "older": [
+    "/beta/platform-connectors/{id}/versions"
+   ],
+   "about": "custom connector version",
+   "experimental": true,
+   "unpublished": true
+  },
+  {
+   "method": "GET",
+   "path": "/public-identities-config/v1",
+   "older": [
+    "/v3/public-identities-config"
+   ],
+   "about": "Get the public identities configuration"
+  },
+  {
+   "method": "POST",
+   "path": "/roles/v1",
+   "about": "Create a role"
+  },
+  {
+   "method": "DELETE",
+   "path": "/roles/v1/{id}",
+   "about": "Delete a role"
+  },
+  {
+   "method": "GET",
+   "path": "/roles/v1/{id}",
+   "about": "Get a role"
+  },
+  {
+   "method": "PATCH",
+   "path": "/roles/v1/{id}",
+   "about": "Patch a specified role"
+  },
+  {
+   "method": "POST",
+   "path": "/roles/v1/bulk-delete",
+   "about": "Delete role(s)"
+  },
+  {
+   "method": "POST",
+   "path": "/search/v1",
+   "about": "Perform search"
+  },
+  {
+   "method": "POST",
+   "path": "/search/v1/count",
+   "about": "Count documents satisfying a query"
+  },
+  {
+   "method": "GET",
+   "path": "/segments/v1",
+   "older": [
+    "/v3/segments"
+   ],
+   "about": "List segments"
+  },
+  {
+   "method": "GET",
+   "path": "/service-desk-integrations/v1",
+   "older": [
+    "/v3/service-desk-integrations"
+   ],
+   "about": "List existing service desk integrations"
+  },
+  {
+   "method": "GET",
+   "path": "/service-desk-integrations/v1/{id}",
+   "older": [
+    "/v3/service-desk-integrations/{id}"
+   ],
+   "about": "Get a service desk integration"
+  },
+  {
+   "method": "GET",
+   "path": "/service-desk-integrations/v1/types",
+   "older": [
+    "/v3/service-desk-integrations/types"
+   ],
+   "about": "List service desk integration types"
+  },
+  {
+   "method": "POST",
+   "path": "/sod-policies/v1",
+   "about": "Create sod policy"
+  },
+  {
+   "method": "DELETE",
+   "path": "/sod-policies/v1/{id}",
+   "about": "Delete sod policy by id"
+  },
+  {
+   "method": "PATCH",
+   "path": "/sod-policies/v1/{id}",
+   "about": "Patch sod policy by id"
+  },
+  {
+   "method": "PUT",
+   "path": "/sod-policies/v1/{id}",
+   "about": "Update sod policy by id"
+  },
+  {
+   "method": "POST",
+   "path": "/sod-violations/v1/predict",
+   "about": "Predict sod violations for identity."
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1",
+   "older": [
+    "/v3/sources"
+   ],
+   "about": "Lists all sources in identitynow."
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1",
+   "older": [
+    "/v3/sources"
+   ],
+   "about": "Creates a source in identitynow."
+  },
+  {
+   "method": "DELETE",
+   "path": "/sources/v1/{id}",
+   "older": [
+    "/v3/sources/{id}"
+   ],
+   "about": "Delete source by id"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}",
+   "older": [
+    "/v3/sources/{id}"
+   ],
+   "about": "Get source by id"
+  },
+  {
+   "method": "PATCH",
+   "path": "/sources/v1/{id}",
+   "older": [
+    "/v3/sources/{id}"
+   ],
+   "about": "Update source (partial)"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/attribute-sync-config",
+   "older": [
+    "/beta/sources/{id}/attribute-sync-config"
+   ],
+   "about": "Attribute sync config",
+   "experimental": true
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{id}/connector/test-configuration",
+   "older": [
+    "/v3/sources/{id}/connector/test-configuration"
+   ],
+   "about": "Test configuration for source connector"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/correlation-config",
+   "older": [
+    "/beta/sources/{id}/correlation-config"
+   ],
+   "about": "Get source correlation configuration"
+  },
+  {
+   "method": "PUT",
+   "path": "/sources/v1/{id}/correlation-config",
+   "older": [
+    "/beta/sources/{id}/correlation-config"
+   ],
+   "about": "Update source correlation configuration"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/machine-classification-config",
+   "older": [
+    "/beta/sources/{id}/machine-classification-config"
+   ],
+   "about": "Machine classification config for source",
+   "experimental": true
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/native-change-detection-config",
+   "older": [
+    "/beta/sources/{id}/native-change-detection-config"
+   ],
+   "about": "Native change detection configuration"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/provisioning-policies",
+   "older": [
+    "/v3/sources/{id}/provisioning-policies"
+   ],
+   "about": "Lists provisioningpolicies"
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{id}/provisioning-policies",
+   "older": [
+    "/v3/sources/{id}/provisioning-policies"
+   ],
+   "about": "Create provisioning policy"
+  },
+  {
+   "method": "DELETE",
+   "path": "/sources/v1/{id}/provisioning-policies/{usageType}",
+   "older": [
+    "/v3/sources/{id}/provisioning-policies/{usageType}"
+   ],
+   "about": "Delete provisioning policy by usagetype"
+  },
+  {
+   "method": "PUT",
+   "path": "/sources/v1/{id}/provisioning-policies/{usageType}",
+   "older": [
+    "/v3/sources/{id}/provisioning-policies/{usageType}"
+   ],
+   "about": "Update provisioning policy by usagetype"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/schedules",
+   "older": [
+    "/beta/sources/{id}/schedules"
+   ],
+   "about": "List schedules on source"
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{id}/schedules",
+   "older": [
+    "/beta/sources/{id}/schedules"
+   ],
+   "about": "Create schedule on source"
+  },
+  {
+   "method": "PATCH",
+   "path": "/sources/v1/{id}/schedules/{type}",
+   "older": [
+    "/beta/sources/{id}/schedules/{type}"
+   ],
+   "about": "Update source schedule (partial)"
+  },
+  {
+   "method": "GET",
+   "path": "/sources/v1/{id}/schemas",
+   "older": [
+    "/v3/sources/{id}/schemas"
+   ],
+   "about": "List schemas on source"
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{id}/schemas",
+   "older": [
+    "/v3/sources/{id}/schemas"
+   ],
+   "about": "Create schema on source"
+  },
+  {
+   "method": "DELETE",
+   "path": "/sources/v1/{id}/schemas/{schemaId}",
+   "older": [
+    "/v3/sources/{id}/schemas/{schemaId}"
+   ],
+   "about": "Delete source schema by id"
+  },
+  {
+   "method": "PUT",
+   "path": "/sources/v1/{id}/schemas/{schemaId}",
+   "older": [
+    "/v3/sources/{id}/schemas/{schemaId}"
+   ],
+   "about": "Update source schema (full)"
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{id}/upload-connector-file",
+   "older": [
+    "/v3/sources/{id}/upload-connector-file"
+   ],
+   "about": "Upload connector file to source"
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{sourceId}/connector/check-connection",
+   "about": "Check connection for source connector."
+  },
+  {
+   "method": "POST",
+   "path": "/sources/v1/{sourceId}/connector/ping-cluster",
+   "about": "Ping cluster for source connector"
+  },
+  {
+   "method": "POST",
+   "path": "/sp-config/v1/export",
+   "about": "Initiates configuration objects export job"
+  },
+  {
+   "method": "GET",
+   "path": "/sp-config/v1/export/{id}",
+   "about": "Get export job status"
+  },
+  {
+   "method": "GET",
+   "path": "/sp-config/v1/export/{id}/download",
+   "about": "Download export job result."
+  },
+  {
+   "method": "POST",
+   "path": "/sp-config/v1/import",
+   "about": "Initiates configuration objects import job"
+  },
+  {
+   "method": "GET",
+   "path": "/sp-config/v1/import/{id}",
+   "about": "Get import job status"
+  },
+  {
+   "method": "GET",
+   "path": "/sp-config/v1/import/{id}/download",
+   "about": "Download import job result"
+  },
+  {
+   "method": "GET",
+   "path": "/task-status/v1",
+   "about": "Retrieve task status list"
+  },
+  {
+   "method": "GET",
+   "path": "/task-status/v1/{id}",
+   "about": "Get task status by id"
+  },
+  {
+   "method": "GET",
+   "path": "/transforms/v1",
+   "older": [
+    "/v3/transforms"
+   ],
+   "about": "List transforms"
+  },
+  {
+   "method": "POST",
+   "path": "/transforms/v1",
+   "older": [
+    "/v3/transforms"
+   ],
+   "about": "Create transform"
+  },
+  {
+   "method": "DELETE",
+   "path": "/transforms/v1/{id}",
+   "older": [
+    "/v3/transforms/{id}"
+   ],
+   "about": "Delete a transform"
+  },
+  {
+   "method": "PUT",
+   "path": "/transforms/v1/{id}",
+   "older": [
+    "/v3/transforms/{id}"
+   ],
+   "about": "Update a transform"
+  },
+  {
+   "method": "GET",
+   "path": "/trigger-subscriptions/v1",
+   "older": [
+    "/beta/trigger-subscriptions"
+   ],
+   "about": "List subscriptions"
+  },
+  {
+   "method": "DELETE",
+   "path": "/trigger-subscriptions/v1/{id}",
+   "about": "Delete a subscription"
+  },
+  {
+   "method": "GET",
+   "path": "/workflow-library/v1/actions",
+   "older": [
+    "/v3/workflow-library/actions"
+   ],
+   "about": "List workflow library actions"
+  },
+  {
+   "method": "GET",
+   "path": "/workflow-library/v1/triggers",
+   "older": [
+    "/v3/workflow-library/triggers"
+   ],
+   "about": "List workflow library triggers"
+  },
+  {
+   "method": "GET",
+   "path": "/workflows/v1",
+   "older": [
+    "/v3/workflows"
+   ],
+   "about": "List workflows"
+  },
+  {
+   "method": "POST",
+   "path": "/workflows/v1",
+   "older": [
+    "/v3/workflows"
+   ],
+   "about": "Create workflow"
+  },
+  {
+   "method": "DELETE",
+   "path": "/workflows/v1/{id}",
+   "older": [
+    "/v3/workflows/{id}"
+   ],
+   "about": "Delete workflow by id"
+  },
+  {
+   "method": "GET",
+   "path": "/workflows/v1/{id}",
+   "older": [
+    "/v3/workflows/{id}"
+   ],
+   "about": "Get workflow by id"
+  },
+  {
+   "method": "PATCH",
+   "path": "/workflows/v1/{id}",
+   "older": [
+    "/v3/workflows/{id}"
+   ],
+   "about": "Patch workflow"
+  },
+  {
+   "method": "PUT",
+   "path": "/workflows/v1/{id}",
+   "older": [
+    "/v3/workflows/{id}"
+   ],
+   "about": "Update workflow"
+  },
+  {
+   "method": "GET",
+   "path": "/workgroups/v1",
+   "about": "List governance groups"
+  },
+  {
+   "method": "POST",
+   "path": "/workgroups/v1",
+   "about": "Create a new governance group."
+  },
+  {
+   "method": "DELETE",
+   "path": "/workgroups/v1/{id}",
+   "about": "Delete a governance group"
+  },
+  {
+   "method": "GET",
+   "path": "/workgroups/v1/{id}",
+   "about": "Get governance group by id"
+  },
+  {
+   "method": "PATCH",
+   "path": "/workgroups/v1/{id}",
+   "about": "Patch a governance group"
+  },
+  {
+   "method": "GET",
+   "path": "/workgroups/v1/{workgroupId}/members",
+   "about": "List governance group members"
+  }
+ ]
+}

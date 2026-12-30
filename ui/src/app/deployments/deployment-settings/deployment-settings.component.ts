@@ -125,6 +125,14 @@ const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 })
 export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   /** SailPoint's limited calls in plain words. */
+  /** ", 34 of them experimental and 2 ending" */
+  apiCounts(): string {
+    const c = this.platform()?.apis?.calls ?? [], n = (f: (x: (typeof c)[number]) => boolean) => c.filter(f).length;
+    const said = [[n((x) => !!x.experimental && !x.deprecated), 'experimental'], [n((x) => !!x.deprecated), 'ending']].filter(([k]) => k).map(([k, w]) => `${k} ${w}`);
+    return said.length ? `, ${said.join(' and ')}` : '';
+  }
+  apiTroubles() { return (this.platform()?.apis?.calls ?? []).filter((c) => c.deprecated || c.troubles.length); }
+
   limitName(call: string): string {
     const words: [RegExp, string][] = [
       [/^POST \/transforms/, 'Create a transform'], [/^PUT \/transforms/, 'Change a transform'],

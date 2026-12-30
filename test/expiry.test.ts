@@ -50,7 +50,7 @@ test('told once at 30, 14, 7 and 1 days and when it ended, and again after a new
   const c = (): Credential => knownFor('data', 'P') ?? { prefix: 'P', tenant: 'acme', client: 'x', works: true, kind: 'token', name: 'N', owner: 'O', expires: new Date(end).toISOString(), timeZone: 'America/Chicago', checkedAt: '' };
   const told = [40, 30, 29, 15, 14, 10, 7, 3, 1, 0.5, -1, -2].map((d) => !!dueWarning('data', c(), at(d)));
   assert.deepEqual(told, [false, true, false, false, true, false, true, false, true, false, true, false]);
-  assert.match(warningOf(c(), at(29))!, /The personal access token "N" of the connection to acme \(owner O\) ends on 3 Mar 2027, 00:00 America\/Chicago, in 29 days\. Its owner can set a later date/);
+  assert.match(warningOf(c(), at(29))!, /The personal access token "N" of the connection to acme \(owner O\) ends on 3 Mar 2027, 06:00 UTC, in 29 days\. Its owner can set a later date/);
   assert.match(warningOf(c(), at(-1))!, /ended on 3 Mar 2027/);
 });
 

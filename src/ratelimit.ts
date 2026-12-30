@@ -82,12 +82,17 @@ export function sailpointLimitOf(tenant: string, key: Key): Limit | null {
   return allowance ? (allowance(tenant, key, published).sailpoint ?? null) : null;
 }
 const wordsOf = (key: Key): { one: string; many: string } =>
-  isKind(key) ? WORDS[key] : { one: `call to ${key.slice(5)}`, many: `calls to ${key.slice(5)}` };
+  isKind(key) ? WORDS[key] : OTHERS.find(([re]) => re.test(key))?.[1] ?? { one: `call to ${key.slice(5)}`, many: `calls to ${key.slice(5)}` };
+/** The other calls SailPoint publishes a limit for. */
+const OTHERS: [RegExp, { one: string; many: string }][] = ([
+  [/^call:POST .*\/platform-connectors\/\S*versions$/, 'upload of a custom connector', 'uploads of custom connectors'], [/^call:POST .*\/connector-customizers\/\S*versions$/, 'upload of a connector customizer', 'uploads of connector customizers'],
+  [/^call:POST .*\/ui-plugins\/\S*asset-bundles$/, 'upload of a plugin', 'uploads of plugins'], [/^call:POST .*\/upload-connector-file$/, 'connector file', 'connector files'], [/^call:POST .*\/connector-rules\/\S*import$/, 'import of connector rules', 'imports of connector rules'],
+  [/^call:POST .*\/connector-rules\b/, 'new connector rule', 'new connector rules'], [/^call:(PUT|PATCH) .*\/connector-rules\b/, 'change of a connector rule', 'changes of connector rules'],
+  [/^call:POST .*\/transforms\b/, 'new transform', 'new transforms'], [/^call:(PUT|PATCH) .*\/transforms\b/, 'change of a transform', 'changes of transforms'],
+] as [RegExp, string, string][]).map(([re, one, many]) => [re, { one, many }]);
 
-/** 14:32 in the computer's own time zone, which is named: on a server it is seldom the reader's. */
-export function clock(d: Date): string {
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false, timeZoneName: 'short' });
-}
+/** "14:32 UTC". The pages and the messages turn it into the reader's own time zone (zone.ts). */
+export const clock = (d: Date): string => `${d.toISOString().slice(11, 16)} UTC`;
 
 /** A day and time that reads the same wherever it is read: "28 Dec 2026, 02:40 UTC". */
 export function moment(when: string | Date): string {
@@ -95,20 +100,20 @@ export function moment(when: string | Date): string {
   return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}, ${d.toISOString().slice(11, 16)} UTC`;
 }
 
-/** "ISC allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32." */
+/** "SailPoint allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32 UTC." */
 export function waitMessage(kind: Key, tenant: string, until: Date, o: { refused?: boolean; guessed?: boolean } = {}): string {
   const l = publishedLimitOf(tenant, kind) ?? limitOf(tenant, kind);
   const use = limitOf(tenant, kind);
   const w = wordsOf(kind);
-  const head = o.refused ? `ISC refused this ${w.one} because the tenant's allowance is used up. ` : '';
+  const head = o.refused ? `SailPoint refused this ${w.one} because the tenant's allowance is used up. ` : '';
   const when = o.guessed
-    ? `ISC didn't say when to try again; the next ${w.one} can start by ${clock(until)} at the latest.`
+    ? `SailPoint didn't say when to try again; the next ${w.one} can start by ${clock(until)} at the latest.`
     : `The next ${w.one} can start at ${clock(until)}.`;
   const sp = sailpointLimitOf(tenant, kind);
   const own = !!(l && sp && (l.per !== sp.per || l.minutes !== sp.minutes));
   const rule = !l ? ''
-    : own ? `Settings keep this app to ${l.per} ${l.per === 1 ? w.one : w.many} per ${l.minutes} minutes on ${tenant} (ISC allows ${sp!.per} per ${sp!.minutes}). `
-      : `ISC allows ${l.per} ${l.per === 1 ? w.one : w.many} per ${l.minutes} minutes on ${tenant}. `;
+    : own ? `Settings keep this app to ${l.per} ${l.per === 1 ? w.one : w.many} per ${l.minutes} minutes on ${tenant} (SailPoint allows ${sp!.per} per ${sp!.minutes}). `
+      : `SailPoint allows ${l.per} ${l.per === 1 ? w.one : w.many} per ${l.minutes} minutes on ${tenant}. `;
   const slowed = l && use && use.per < l.per ? `After refusals the app keeps to ${use.per} per ${use.minutes} minutes there for now. ` : '';
   return `${head}${rule}${when}${slowed ? ` ${slowed.trim()}` : ''}`;
 }

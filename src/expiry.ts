@@ -8,6 +8,7 @@ import type { IscClient } from './client';
 import { IscError } from './client';
 import { inWindow } from './governance';
 import type { Policy } from './policy';
+import { moment } from './ratelimit';
 import { makeDir, writeAtomic } from './shared';
 import { readText } from './text';
 
@@ -42,10 +43,8 @@ const DAY = 86_400_000;
 export const daysLeft = (c: Credential, at = new Date()): number | null => (c.expires ? Math.floor((Date.parse(c.expires) - at.getTime()) / DAY) : null);
 export const ended = (c: Credential, at = new Date()): boolean => !!c.expires && Date.parse(c.expires) <= at.getTime();
 
-export const day = (iso: string, timeZone?: string): string => {
-  const o: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-  try { return new Intl.DateTimeFormat('en-GB', { ...o, timeZone: timeZone || 'UTC' }).format(new Date(iso)); } catch { return new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(new Date(iso)); }
-};
+/** Written with UTC; the pages and the messages show the reader's own time zone. */
+export const day = moment;
 
 const HOW = 'Its owner can set a later date in SailPoint under Preferences, Personal Access Tokens, and a tenant admin under Admin, Global, Security Settings, Personal Access Tokens. That also works for up to 3 months after it ended.';
 
@@ -53,21 +52,20 @@ const HOW = 'Its owner can set a later date in SailPoint under Preferences, Pers
 export function warningOf(c: Credential, at = new Date()): string | null {
   const what = c.kind === 'client' ? 'API client' : c.kind === 'token' ? 'personal access token' : 'sign-in';
   const named = `the ${what}${c.name ? ` "${c.name}"` : ''} of the connection to ${c.tenant}${c.owner ? ` (owner ${c.owner})` : ''}`;
-  const zone = c.timeZone && c.timeZone !== 'UTC' ? ` ${c.timeZone}` : ' UTC';
-  if (ended(c, at)) return `T${named.slice(1)} ended on ${day(c.expires!, c.timeZone)}${zone}. ${HOW}`;
+  if (ended(c, at)) return `T${named.slice(1)} ended on ${day(c.expires!)}. ${HOW}`;
   if (!c.works) return `The connection to ${c.tenant} doesn't work: ${c.problem ?? 'SailPoint refused it.'}`;
   if (c.ownerActive === false) return `T${named.slice(1)} belongs to somebody who is no longer active. SailPoint may stop accepting it at any time. Use one of an active person or a service account.`;
   const left = daysLeft(c, at);
   if (left === null || left > WARN_DAYS[0]) return null;
-  return `T${named.slice(1)} ends on ${day(c.expires!, c.timeZone)}${zone}, ${left < 1 ? 'in less than a day' : `in ${left} day${left === 1 ? '' : 's'}`}. ${HOW}`;
+  return `T${named.slice(1)} ends on ${day(c.expires!)}, ${left < 1 ? 'in less than a day' : `in ${left} day${left === 1 ? '' : 's'}`}. ${HOW}`;
 }
 
 /** Why a deploy until `until` can't be done with this credential, or null. */
 export function endsBefore(c: Credential | null | undefined, until: Date): string | null {
   if (!c?.expires || Date.parse(c.expires) > until.getTime()) return null;
   return ended(c)
-    ? `The personal access token for ${c.tenant} has ended, on ${day(c.expires, c.timeZone)} ${c.timeZone || 'UTC'}.`
-    : `The personal access token for ${c.tenant} ends on ${day(c.expires, c.timeZone)} ${c.timeZone || 'UTC'}, before the change window does.`;
+    ? `The personal access token for ${c.tenant} has ended, on ${day(c.expires)}.`
+    : `The personal access token for ${c.tenant} ends on ${day(c.expires)}, before the change window does.`;
 }
 
 /** When the change window ends that is open at `at` or opens next, within two weeks. Null without windows. */

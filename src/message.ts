@@ -43,12 +43,12 @@ const WORDS: Partial<Record<NotifyEvent, (c: NoticeContext, x: string, at: strin
   watch_failed: (_c, x, at) => [`A later check of ${x} in ${at} found a problem.`, 'Open the deployment to see the details.'],
 };
 
-export function messageOf(c: NoticeContext): Message {
+export function messageOf(c: NoticeContext, times: (t: string) => string = (t) => t): Message {
   const x = c.ticket || c.runId;
   const at = c.target ? `${c.target}${c.stage && c.stage !== 'target' && c.stage.toLowerCase() !== c.target.toLowerCase() ? ` (${c.stage})` : ''}` : 'the tenant';
   const [label, tone] = LABELS[c.event];
   const words = c.lead ? null : WORDS[c.event]?.(c, x, at);
-  const say = (t: string) => plainKeys(t);
+  const say = (t: string) => times(plainKeys(t));
   const facts: [string, string][] = ([
     ['Deployment', x && c.title && c.title !== x ? `${x}: ${c.title}` : c.title || x], ['Tenant', c.target ? at : ''],
     ...(c.facts ?? []),

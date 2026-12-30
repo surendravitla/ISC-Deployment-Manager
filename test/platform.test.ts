@@ -96,7 +96,7 @@ test('a call with a published allowance is counted: the sixth transform in 5 min
   for (let i = 0; i < 5; i++) await client.call('create transform', () => api.createTransformV1({ transform: { name: `T${i}`, type: 'lower', attributes: {} } as any })).catch(() => undefined);
   const before = tenant.calls.length;
   await assert.rejects(client.call('create transform', () => api.createTransformV1({ transform: { name: 'T5', type: 'lower', attributes: {} } as any })),
-    (e: unknown) => e instanceof RateLimitWait && /ISC allows 5 calls to POST \/transforms\/v1 per 5 minutes on acme/.test(e.message));
+    (e: unknown) => e instanceof RateLimitWait && /SailPoint allows 5 new transforms per 5 minutes on acme/.test(e.message));
   assert.equal(tenant.calls.length, before, 'not sent');
 });
 
@@ -107,7 +107,7 @@ test('a refusal on a call with no published allowance teaches one, and everyone 
   await call().catch(() => undefined);
   await call().catch(() => undefined);
   tenant.rateLimit.set(path(), { retryAfter: '600' });
-  await assert.rejects(call(), /HTTP 429|ISC refused/);
+  await assert.rejects(call(), /HTTP 429|SailPoint refused/);
   const learned = Object.values(observationsOf('acme').limits)[0];
   assert.equal(learned.source, 'learned');
   assert.equal(learned.per, 2, 'the two calls that went through');
@@ -543,7 +543,7 @@ for (const [call, per, minutes] of ANNOUNCED.filter(([c]) => !/configuration-hub
     const send = (u = url) => client.request('Try', method, u, { data: {} }).catch((e) => { if (e instanceof RateLimitWait) throw e; });
     for (let i = 0; i < per; i++) await send();
     const before = tenant.calls.length;
-    await assert.rejects(send(), (e: unknown) => e instanceof RateLimitWait && e.message.includes(`${per} calls to ${call} per ${minutes} minutes`));
+    await assert.rejects(send(), (e: unknown) => e instanceof RateLimitWait && new RegExp(`allows ${per} [a-z ]+ per ${minutes} minutes`).test(e.message) && !e.message.includes('/v1'));
     // The older address of the same call is the same allowance.
     await assert.rejects(send(url.replace(/^\/([a-z-]+)\/v1/, '/beta/$1')), (e: unknown) => e instanceof RateLimitWait);
     assert.equal(tenant.calls.length, before, 'nothing sent');

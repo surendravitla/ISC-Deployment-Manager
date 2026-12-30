@@ -1,0 +1,29 @@
+# Once a week: compares the SailPoint APIs this app calls (rules/sailpoint-apis.json) with those in the newest client SailPoint publishes.
+# One that is gone, deprecated or experimental now becomes an issue here. No tenant is asked, and no secret is needed.
+name: sailpoint-apis
+on:
+  schedule: [{ cron: "23 7 * * 1" }]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  issues: write
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Get the newest client, without running anything of it
+        run: mkdir -p /tmp/newest && cd /tmp/newest && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund sailpoint-api-client@latest
+      - name: Compare
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          code=0
+          node scripts/sailpoint-apis.mjs --against /tmp/newest/node_modules/sailpoint-api-client > changes.md || code=$?
+          cat changes.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 0 ]; then exit 0; fi
+          [ -s changes.md ] || { echo "The comparison itself failed." >&2; exit 1; }
+          title="SailPoint changed APIs this app uses"
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then gh issue edit "$open" --body-file changes.md; else gh issue create --title "$title" --body-file changes.md; fi

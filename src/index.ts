@@ -26,3 +26,4 @@ export * from './analysis';
 export * from './dependencies';
 export * from './tenantdrift';
 export { changeKey } from './newkey';
+export { rememberZone } from './zone';

@@ -27,7 +27,7 @@
     <div class="callout bad" role="alert"><app-icon name="server" [size]="20" /><div><p><strong>Only {{ left }} of disk space is left on the app's server.</strong> Below 200 MB nothing new can be planned or deployed. Ask whoever runs the server to make the disk larger or free some space.</p></div></div>
   }
   @for (c of caps()?.credentials ?? []; track c) {
-    <div class="callout warn" role="alert"><app-icon name="lock" [size]="20" /><div><p>{{ c }}</p>
+    <div class="callout warn" role="alert"><app-icon name="lock" [size]="20" /><div><p>{{ c | plain }}</p>
       @if (caps()?.canAdmin) { <div class="actions"><a class="btn" routerLink="/deployment-settings" fragment="connections">Connections</a></div> }</div></div>
   }
   @if (caps()?.update; as up) {

@@ -121,9 +121,11 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     } else if ((e as Error).name === 'StillRunning') {
       // Not a failure: SailPoint is still working on it, and deploying again follows the same job.
     } else if (pipeline.isDeployPaused(e)) {
-      await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues automatically.' : ''}`, [], {
-        heading: 'Deploy paused', tone: 'todo', lead: `The deployment of ${p.ticket || run.id} to ${p.target} is paused.`,
-        todo: e.until && policy.resume_after_wait !== false ? `You don't need to do anything while the app is running. It continues by itself at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
+      // One that goes on by itself is said once. The next pauses are on its page, and the result follows.
+      const itself = !!e.until && policy.resume_after_wait !== false;
+      if (!itself || run.events().filter((x) => x.event === 'deploy-paused').length < 2) await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues automatically.' : ''}`, [], {
+        heading: itself ? 'Deploy waits for SailPoint' : 'Deploy paused', tone: itself ? 'plain' : 'todo', lead: itself ? `The deployment of ${p.ticket || run.id} to ${p.target} waits for SailPoint's limit and goes on by itself.` : `The deployment of ${p.ticket || run.id} to ${p.target} is paused.`,
+        todo: itself ? `You don't need to do anything while the app is running. It continues at ${moment(e.until!)}, and waits again when the limit asks for it. The next message is the result.` : 'Open the deployment and press Resume, or roll back what was already written.',
         facts: [['Reason', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', plainError((e as Error).message).slice(0, 400)], ['Started by', actor]] });
