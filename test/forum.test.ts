@@ -328,3 +328,12 @@ test('a source put back: a setting that was a text and became a list, was empty 
   const d = compareForDeploy(normalize(doc(['a', 'b'])), normalize(doc(['b', 'a'])));
   assert.deepEqual(Object.values(d.changed).flat().map((x: any) => x.path), ['connectorAttributes.servers[0]', 'connectorAttributes.servers[1]']);
 });
+
+test('an object renamed after the deployment is not taken for one the export left out', async () => {
+  const { leftOut } = await import('../src/leftout'), { IscClient } = await import('../src/client');
+  const target = new IscClient({ name: 'acme', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+  const one = item('GOVERNANCE_GROUP', 'Acme G', { id: 'G1', name: 'Acme G', description: 'x' }, 'G1'); env.prd.add(structuredClone(one));
+  assert.equal((await leftOut(target, [one], [])).length, 1);
+  const there = env.prd.objects['GOVERNANCE_GROUP::Acme G']; there.object!.name = 'Acme G2'; there.self!.name = 'Acme G2';
+  assert.equal((await leftOut(target, [one], [])).length, 0);
+});

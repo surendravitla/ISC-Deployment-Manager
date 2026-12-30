@@ -804,7 +804,7 @@
               @if (laterChanges().length) {
                 <div class="callout warn" role="alert"><app-icon name="alert" [size]="20" /><div>
                   <p><strong>The rollback has not started yet.</strong> {{ laterChanges().length }} {{ plural('object', laterChanges().length) }} of this deployment {{ laterChanges().length === 1 ? 'was' : 'were' }} changed in {{ d.target }} after the deployment. Rolling back also undoes these later changes:</p>
-                  <ul>@for (c of laterChanges().slice(0, 20); track c.key) { <li>{{ splitKey(c.key).type }} <strong>{{ splitKey(c.key).name }}</strong>: {{ c.gone ? 'no longer there' : c.fields.slice(0, 5).join(', ') }}</li> }
+                  <ul>@for (c of laterChanges().slice(0, 20); track c.key) { <li>{{ splitKey(c.key).type }} <strong>{{ splitKey(c.key).name }}</strong>: {{ c.gone ? 'no longer there under this name (deleted or renamed)' : c.fields.slice(0, 5).join(', ') }}</li> }
                     @if (laterChanges().length > 20) { <li>and {{ laterChanges().length - 20 }} more</li> }</ul></div></div>
               }
               <label class="field"><span>Why roll back?</span><textarea rows="2" [ngModel]="rollbackReason()" (ngModelChange)="rollbackReason.set($event)"></textarea></label>

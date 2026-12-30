@@ -35,7 +35,9 @@ export async function leftOut(client: IscClient, before: SpItem[], now: SpItem[]
       const profile = (x.object as any)?.identityProfileRef?.id;
       if (x.self!.type === 'LIFECYCLE_STATE' && !profile) return null;
       const there = await getNamed<any>(client, `Look for ${keyOf(x)}`, ONE[x.self!.type!], { id: String(x.self!.id), ...(profile ? { profile: String(profile) } : {}) }).catch(() => null);
-      return String(there?.id ?? '') === String(x.self!.id) ? x : null;
+      // Another name by now: whatever is called that way is gone.
+      const name = (x.object as any)?.name ?? x.self!.name;
+      return String(there?.id ?? '') === String(x.self!.id) && (!there.name || !name || there.name === name) ? x : null;
     }))).filter((x): x is SpItem => !!x));
   }
   return out;
