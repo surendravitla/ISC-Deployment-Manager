@@ -47,6 +47,12 @@ test('a tenant changed only through deployments: a change by hand is a violation
 
   // With deletes switched on, what was added goes too.
   policy({ min_approvals: 0, extras: { features: { deletes: true } } });
+  // Gone again since the check: nothing to delete, and no reason to stop.
+  const extra = prd.objects['TRANSFORM::Acme Extra']; delete prd.objects['TRANSFORM::Acme Extra'];
+  const early = await bringBack(o(), who('author'), { ticket: 'CHG-9B' });
+  await ok(early);
+  assert.deepEqual([(await getDeployment(o(), early.deploymentId, who('author'))).plan].map((p) => [p.adds, p.blockers]), [[[], []]]);
+  prd.objects['TRANSFORM::Acme Extra'] = extra;
   const second = await bringBack(o(), who('author'), { ticket: 'CHG-10' });
   assert.deepEqual(second.left, []);
   await ok(second); await decide(o(), second.deploymentId, who('approver'), 'approve'); await ok(await startDeploy(o(), second.deploymentId, who('deployer'), {}));

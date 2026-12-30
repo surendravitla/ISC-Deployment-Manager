@@ -1691,7 +1691,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     keepAttachmentsWithRun(run, dataDirOf(o), bundle);
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
-      dataDir: dataDirOf(o),
+      dataDir: dataDirOf(o), bringsBack: req.restore?.run === BASELINE,
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,

@@ -316,7 +316,11 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
   // The first name found for an id counts, so two readings of one tenant that know the same objects name it alike. What starts a
   // workflow has the workflow's own id and is no object by itself.
   const first = (id: unknown, name: string) => { if (id && !names.has(plainId(id))) names.set(plainId(id), name); };
-  const all = [...known, ...(doc.objects ?? [])].filter((x) => !ofAWorkflow(x));
+  // Settings of a source (its classification, schedules, attribute sync) have the id of the source itself. The object by itself gives the name,
+  // in whatever order SailPoint lists them.
+  const part = (x: SpItem) => /^(?:SOURCE_|MACHINE_|BRANDING_LOGO)/.test(String(x.self?.type));
+  const inOrder = (list: SpItem[]) => { const l = list.filter((x) => !ofAWorkflow(x)); return [...l.filter((x) => !part(x)), ...l.filter(part)]; };
+  const all = [...inOrder([...known, ...(doc.objects ?? [])])];
   for (const x of all) for (const id of [x.self?.id, x.object?.id]) first(id, keyOf(x));
   for (const x of all) for (const r of (x as { references?: { id: string; type: string; name: string }[] }).references ?? []) first(r.id, `${r.type}::${r.name}`);
   const named = (v: any): any => {

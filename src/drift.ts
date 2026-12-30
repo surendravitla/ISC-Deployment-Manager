@@ -113,6 +113,7 @@ const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdent
 const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG', 'GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
 /** Who is in a governance group belongs to each tenant: read, compared within one tenant, never written to another. */
 export const isMember = (key: string, path: string): boolean => key.startsWith('GOVERNANCE_GROUP::') && /^members\b/.test(path);
+const CONNECTOR_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MADE_WITH = new Set(['authoritative', 'provisionAsCsv', 'connectorScriptName']);
 const plainWord = (v: unknown) => String(v ?? '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
@@ -153,7 +154,8 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
     if (set.length) fixed[key] = set.map((c) => c.path);
     const left = changes.filter((c) => !onlyThere.includes(c) && !PROFILE_PATHS.has(c.path) && !MADE_WITH.has(c.path)
       // Another spelling of the type, or another word for it while the connector is the same.
-      && !(c.path === 'type' && (plainWord(c.left) === plainWord(c.right) || (!!mine.connectorClass && mine.connectorClass === (target[key] as any)?.connectorClass))));
+      // A source on a connector of the company's own has the connector's id there, another one in each tenant.
+      && !(c.path === 'type' && (plainWord(c.left) === plainWord(c.right) || CONNECTOR_ID.test(String(c.left)) || CONNECTOR_ID.test(String(c.right)) || (!!mine.connectorClass && mine.connectorClass === (target[key] as any)?.connectorClass))));
     if (onlyThere.length) stays[key] = onlyThere.map((c) => c.path);
     if (left.length) res.changed[key] = left; else delete res.changed[key];
   }

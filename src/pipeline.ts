@@ -189,6 +189,8 @@ export interface PlanOptions {
   owners?: OwnerChoice[];
   /** The app's data folder (attachments, Secret safety check results). */
   dataDir?: string;
+  /** The tenant is put back as it was: what was added by hand and is gone again needs no delete. */
+  bringsBack?: boolean;
   stage?: string;
   /** Environment-specific values to replace for this stage. */
   substitutions?: Substitution[];
@@ -396,6 +398,13 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // A logo that didn't change in Git stays as the target has it, once its branding is there.
   const brands = new Set(targetExport.objects.map(keyOf).filter((k) => k.startsWith('BRANDING_CONFIG::')).map((k) => k.toLowerCase()));
   bundle = { ...bundle, objects: bundle.objects.filter((x) => !(x.object?.unchanged && brands.has(`branding_config::${String((x.object as any).source).toLowerCase()}`))) };
+  if (o.bringsBack) {
+    const there = new Set(targetExport.objects.map((x) => `delete::${keyOf(x)}`.toLowerCase())), gone = bundle.objects.map(keyOf).filter((k) => k.startsWith('DELETE::') && !there.has(k.toLowerCase()));
+    if (gone.length) {
+      say(`${gone.length} object${gone.length === 1 ? '' : 's'} added by hand ${gone.length === 1 ? 'is' : 'are'} gone again: nothing to delete`);
+      bundle = { ...bundle, objects: bundle.objects.filter((x) => !gone.includes(keyOf(x))) };
+    }
+  }
   run.save('bundle.json', bundle);
   run.save('target-before.json', targetExport);
   const matchOn = { alias: !!o.policy && featureOn(o.policy.extras, 'owner_alias'), value: !!o.policy && featureOn(o.policy.extras, 'entitlement_values') };
@@ -2137,7 +2146,9 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     // A profile's mappings are listed as sources of the identity attributes too, and its source names it: SailPoint writes both itself.
     || (profiles && k === 'IDENTITY_OBJECT_CONFIG::Identity' && !!others.changed[k]?.every((c) => /attributeSources/.test(c.path)))
     || (profiles && k.startsWith('SOURCE::') && !!others.changed[k]?.every((c) => PROFILE_FIELDS.some((f) => c.path.endsWith(f))));
-  const others = compare(normalize(notHeld(pick(after, false)), after.objects), normalize(notHeld(pick(before, false)), before.objects));
+  // Both states know the same names: the two readings hold other types of objects, and an id named in one of them only would look like a change.
+  const both = [...after.objects, ...before.objects];
+  const others = compare(normalize(notHeld(pick(after, false)), both), normalize(notHeld(pick(before, false)), both));
   // SailPoint takes an object that names one that isn't there. Written, it would fail only when somebody uses it.
   const needed: Record<string, string[]> = {}, there = new Set(after.objects.map((x) => keyOf(x).toLowerCase()));
   if (held.size) {
@@ -2670,7 +2681,7 @@ export async function changedSinceDeploy(run: Run, target: IscClient): Promise<L
   const all = await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', ...[...mine].map((k) => k.split('::')[0])])].sort(), `iscdm changed since ${run.id}`, undefined, undefined, mine);
   const now = await whole(target, after.objects, pick({ ...all, objects: await withClusters(target, after.objects, all.objects) }));
   run.save('before-rollback.json', now);
-  const was = normalize(after), c = compare(was, withoutAddedLater(was, normalize(now)));
+  const both = [...after.objects, ...now.objects], was = normalize(after, both), c = compare(was, withoutAddedLater(was, normalize(now, both)));
   return [...Object.entries(c.changed).map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
     .sort((a, b) => a.key.localeCompare(b.key));
 }

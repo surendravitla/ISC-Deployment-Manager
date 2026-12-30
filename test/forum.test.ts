@@ -240,3 +240,22 @@ test('an id becomes the target id exactly as SailPoint writes it there, whicheve
   r.map('3c9180867f1a4b0d8c6e5f4a3b2c1d0e', plain);
   assert.equal(r.ids.get('3c918086-7f1a-4b0d-8c6e-5f4a3b2c1d0e'), 'ad2ff5b5-70b4-4035-8a75-9c078b0a27fb', 'an id written the other way inside a text stays written that way');
 });
+
+test('a workflow that names a source by its id reads the same, in whatever order SailPoint lists the source and its settings', async () => {
+  const { normalize } = await import('../src/spconfig'), { compare } = await import('../src/drift');
+  const id = '2c9180867f1a4b0d8c6e5f4a3b2c1d77';
+  const source = item('SOURCE', 'Acme HR', { description: 's' }, id), kind = item('MACHINE_CLASSIFICATION', 'Acme HR', { sourceId: id }, id), plan1 = item('SOURCE_SCHEDULE', 'Acme HR / ACCOUNT_AGGREGATION', { cronExpression: 'x' }, id);
+  const flow = item('WORKFLOW', 'Acme Flow', { definition: { start: 'A', steps: { A: { attributes: { q: `source.id:${id}` } } } } });
+  const doc = (...objects: any[]) => ({ version: 1, objects }) as any;
+  const one = normalize(doc(source, kind, plan1, flow)), two = normalize(doc(kind, plan1, flow, source));
+  assert.deepEqual(compare(one, two).changed, {});
+  assert.match(JSON.stringify(one['WORKFLOW::Acme Flow']), /source\.id:SOURCE::Acme HR/);
+});
+
+test('a source on a connector of the company\'s own has the connector\'s id as its type, another one in each tenant: no difference', async () => {
+  const { compareForDeploy } = await import('../src/drift');
+  const of = (type: string, more: object = {}) => ({ 'SOURCE::Acme Own': { name: 'Acme Own', type, ...more } }) as any;
+  assert.deepEqual(compareForDeploy(of('acme-saas'), of('335d9a4e-6de9-4b99-810e-d4ffa73eb5d0')).changed, {});
+  assert.deepEqual(compareForDeploy(of('61150497-4128-4f7b-9fcf-30644f4905ea'), of('335d9a4e-6de9-4b99-810e-d4ffa73eb5d0')).changed, {});
+  assert.ok(compareForDeploy(of('DelimitedFile'), of('JDBC')).changed['SOURCE::Acme Own'], 'another type of connector is one');
+});

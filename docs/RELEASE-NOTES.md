@@ -43,6 +43,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **New Active Directory sources** with a smaller account schema than SailPoint gives them were refused half-way ("Unable to delete attributes").
   They are written completely now. A few attributes SailPoint never lets go (displayName, manager, sn and others) stay, the deployment says so,
   and the next plan doesn't offer to remove them again.
+- **Bring back** after changes by hand was blocked when one of the added objects had gone again meanwhile. It is left out now.
+- **After a deployment**, workflows nobody touched could be listed as changed by somebody else, and a source on a connector of the company's own as
+  not as planned (Type). Both were false.
 - **Access profiles of a lifecycle state** were refused (HTTP 400) when the sandbox wrote the id of an access profile in another way than the
   target. Every id is sent now as the target writes it.
 - **The shared folder of a team goes away** during a deployment, a check or a rollback: the step waits for it, up to 30 minutes, and goes on by
