@@ -303,7 +303,12 @@ test('a rule asks for a group of its own: its approval counts while the person i
   assert.equal(done.status, 'failed');
   assert.match(done.error!, /cleo is no longer in the group Acme Owners\. Somebody who is in it has to approve/);
   assert.equal(env.prd.writes.length, 0);
-  await yes(id, 'ada');
+  // Still out of it, approving again adds nothing. Back in, it does.
+  clearGroupCache();
+  await assert.rejects(yes(id, 'cleo'), /already approved/);
+  (env.prd.groups['Acme Owners'] as any).members = [{ id: 'id-cleo', name: 'Acme cleo' }]; clearGroupCache();
+  await yes(id, 'cleo');
+  assert.deepEqual((await getDeployment(o(), id, who('dee'))).approval.requirements!.map((r) => r.met), [true, true]);
   assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id)).status, 'succeeded');
 });
 

@@ -920,6 +920,14 @@ async function pipelineApprover(o: EngineOptions, policy: Policy, link: Pipeline
   return w.unknown.length ? `Nobody in SailPoint was found for ${w.unknown.join(', ')}, who wrote part of this change, so the app can't tell whether that is you. An admin adds the person under Settings, Pipelines.` : null;
 }
 
+/** Whether somebody who approved already gives something new by approving again: a group that is asked for, and that they came into since. */
+async function addsAGroup(o: EngineOptions, policy: Policy, p: Plan, link: boolean, viewer: Viewer, valid: Set<string>, approvals: Approval[]): Promise<boolean> {
+  const name = viewer.name.toLowerCase(), open = requirementStates(approvalsNeeded(policy, p, link), valid, approvals).filter((r) => !r.met && r.groups.length && !r.have.includes(name));
+  if (!open.length) return false;
+  const mine = await viewerGroups([...new Set(open.flatMap((r) => r.groups))], viewer, client(o, 'target'));
+  return open.some((r) => r.groups.some((g) => mine.includes(g)));
+}
+
 async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null): Promise<ApprovalState> {
   const policy = policyOf(o);
   const p = run.load<Plan>('plan.json');
@@ -941,7 +949,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   }
   else if (!viewer) reason = 'Sign in to approve.';
   else if (policy.forbid_self_approval && writers.has(viewer.name.toLowerCase())) reason = "You wrote this change, so you can't approve it.";
-  else if (valid.has(viewer.name.toLowerCase())) reason = "You've already approved this change.";
+  else if (valid.has(viewer.name.toLowerCase()) && !(await addsAGroup(o, policy, p, !!link, viewer, valid, approvals))) reason = "You've already approved this change.";
   else if (link && link.approveIn !== 'app') reason = `Approved in ${link.tool}, not here.`;
   else if (link && (reason = await pipelineApprover(o, policy, link, viewer))) { /* said */ }
   else {
