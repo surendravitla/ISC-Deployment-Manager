@@ -34,6 +34,8 @@ export interface FakeExtraState {
   attrSync: Record<string, any>;
   ncd: Record<string, any>;
   machineClassification: Record<string, any>;
+  /** Machine account mappings by source id, and the subtypes; null: a tenant without the machine identity license. */
+  machineMappings: Record<string, any[]>; machineSubtypes: any[] | null;
   uploads: Record<string, { fileName: string; bytes: number; at: string }[]>;
   connectorVersions: { connector: string; bytes: number; contentType: string }[];
   /** What the tenant offers to make a source with. */
@@ -74,7 +76,7 @@ export interface FakeExtraState {
 
 export function newExtraState(): FakeExtraState {
   return {
-    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectorList: [], connectors: [], lastContentType: '', enclave: new Map(),
+    secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, machineMappings: {}, machineSubtypes: [], uploads: {}, connectorVersions: [], connectorList: [], connectors: [], lastContentType: '', enclave: new Map(),
     testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), waitsForLink: new Set(), links: true, holdRules: false, ruleDrafts: new Map(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
     singletons: {
       'network-config': { range: [], geolocation: [], whitelisted: false },
@@ -246,6 +248,21 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
       return true;
     }
     if (m === 'DELETE') { x.schedules[sid] = list.filter((s) => s.type !== mm![2]); send(204, {}); return true; }
+  }
+  if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/machine-account-mappings$/))) {
+    if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }
+    if (m === 'GET') { send(200, x.machineMappings[mm[1]] ?? []); return true; }
+    if (m === 'DELETE') { delete x.machineMappings[mm[1]]; send(204, null); return true; }
+    if (m === 'PUT') { x.machineMappings[mm[1]] = body(); f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
+  }
+  if ((mm = path.match(/^\/source-subtypes\/v1(?:\/([^/]+))?$/))) {
+    if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }
+    const one = x.machineSubtypes.find((s) => s.id === mm![1]);
+    if (m === 'GET' && !mm[1]) { send(200, x.machineSubtypes); return true; }
+    if (m === 'POST') { const s = { id: id(), systemManaged: false, ...body() }; x.machineSubtypes.push(s); f.writes.push({ op: 'create', key: `machine-subtype::${s.technicalName}`, body: body() }); send(200, s); return true; }
+    if (!one) { send(404, {}); return true; }
+    if (m === 'PATCH') { applyPatch(one, body()); f.writes.push({ op: 'patch', key: `machine-subtype::${one.technicalName}`, body: body() }); send(200, one); return true; }
+    if (m === 'DELETE') { x.machineSubtypes = x.machineSubtypes.filter((s) => s !== one); send(204, null); return true; }
   }
   for (const [seg, storeOf] of [['attribute-sync-config', x.attrSync], ['native-change-detection-config', x.ncd], ['machine-classification-config', x.machineClassification]] as [string, Record<string, any>][]) {
     if ((mm = path.match(new RegExp(`^/sources/v1/([^/]+)/${seg}$`)))) {

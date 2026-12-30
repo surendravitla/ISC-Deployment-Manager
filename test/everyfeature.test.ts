@@ -47,6 +47,10 @@ const detail = (where: 'attrSync' | 'ncd' | 'machineClassification', sbx: object
   read: () => { const c: any = { ...x(env.prd)[where]['PRD-HR'] }; delete c.source; return c; },
 });
 
+const subtype = (sourceId: string, displayName: string) => ({ id: `${sourceId}-bot`, sourceId, technicalName: 'bot', displayName, description: 'Acme bots', type: 'MACHINE', systemManaged: false });
+const subtypes = () => (x(env.prd).machineSubtypes ?? []).map((s: any) => ({ sourceId: s.sourceId, technicalName: s.technicalName, displayName: s.displayName, description: s.description }));
+const mapping = (sourceId: string, attributeName: string) => ({ target: { type: 'IDENTITY', attributeName: 'owner', sourceId: null }, transformDefinition: { type: 'accountAttribute', attributes: { sourceName: 'HR', sourceId, attributeName } } });
+const mappings = () => { const l = x(env.prd).machineMappings['PRD-HR'] ?? []; assert.ok(!JSON.stringify(l).includes('SBX-HR'), 'the source is the target\'s own'); return structuredClone(l); };
 const template = (subject: string) => ({ key: 'access_request', medium: 'EMAIL', locale: 'en', name: 'Access request', subject, body: 'Hello' });
 const CASES: Case[] = [
   { feature: 'org_settings', name: 'session settings', key: 'ORG_CONFIG::Session', ...single('session-config', { maxIdleTime: 30 }) },
@@ -74,6 +78,14 @@ const CASES: Case[] = [
   { feature: 'source_details', name: 'native change detection, new', key: 'SOURCE_NCD::HR',
     prepare: () => { x(env.sbx).ncd['SBX-HR'] = { enabled: true, operations: ['ACCOUNT_CREATED'] }; }, read: () => x(env.prd).ncd['PRD-HR'] ?? null },
   { feature: 'machine_classification', name: 'machine classification', key: 'MACHINE_CLASSIFICATION::HR', ...detail('machineClassification', { enabled: true, classificationMethod: 'SOURCE' }, { enabled: false, classificationMethod: 'SOURCE' }) },
+  { feature: 'machine_classification', name: 'machine account subtype, new', key: 'MACHINE_SUBTYPE::HR / bot',
+    prepare: () => { x(env.sbx).machineSubtypes = [subtype('SBX-HR', 'Bot'), { ...subtype('SBX-HR', 'Service'), technicalName: 'service', systemManaged: true }]; }, read: () => subtypes() },
+  { feature: 'machine_classification', name: 'machine account subtype, changed', key: 'MACHINE_SUBTYPE::HR / bot',
+    prepare: () => { x(env.sbx).machineSubtypes = [subtype('SBX-HR', 'Bot')]; x(env.prd).machineSubtypes = [subtype('PRD-HR', 'Robot')]; }, read: () => subtypes() },
+  { feature: 'machine_classification', name: 'machine account mappings, new', key: 'MACHINE_MAPPING::HR',
+    prepare: () => { x(env.sbx).machineMappings['SBX-HR'] = [mapping('SBX-HR', 'owner')]; }, read: () => mappings() },
+  { feature: 'machine_classification', name: 'machine account mappings, changed', key: 'MACHINE_MAPPING::HR',
+    prepare: () => { x(env.sbx).machineMappings['SBX-HR'] = [mapping('SBX-HR', 'owner')]; x(env.prd).machineMappings['PRD-HR'] = [mapping('PRD-HR', 'manager')]; }, read: () => mappings() },
 ];
 
 const policyOf = (c: Case, on: boolean) => ({ checks: { verify_wait_seconds: 0 }, extras: { features: { [c.feature]: on }, ...(c.more ?? {}) } });
@@ -310,5 +322,17 @@ test('a notification template of another language is refused: SailPoint would sa
     assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/FR', '--ticket', 'FR', '--author', 'test-author', '--canaries', 'canaries.txt'), 1);
     assert.match(json('runs/FR/plan.json').blockers.join(), /keeps notification templates in English only.*language "fr".*Take it out/);
     assert.equal((env.prd.objects['NOTIFICATION_TEMPLATE::access_request (EMAIL, en)'].object as any).subject, 'Ours');
+  } finally { delete process.env.ISCDM_POLICY; }
+});
+
+test('machine accounts in a tenant without the license: the plan says so', async () => {
+  try {
+    x(env.sbx).machineSubtypes = [subtype('SBX-HR', 'Bot')]; x(env.prd).machineSubtypes = null;
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { machine_classification: true } } }));
+    process.env.ISCDM_POLICY = 'policy.json';
+    writeFileSync('select.txt', 'MACHINE_SUBTYPE::HR / bot\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/NOLIC', '--ticket', 'NOLIC', '--author', 'test-author', '--canaries', 'canaries.txt'), 1);
+    assert.match(json('runs/NOLIC/plan.json').blockers.join(' '), /doesn't offer machine accounts/);
   } finally { delete process.env.ISCDM_POLICY; }
 });

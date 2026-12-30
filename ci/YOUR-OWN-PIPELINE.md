@@ -203,6 +203,15 @@ To take back only some objects, name them: `ROLL_BACK_ONLY="ROLE::Acme Finance, 
 
 To see the deployments in the app and still approve in your tool, set only the first two and keep step 5 as it is.
 
+## A custom SaaS connector in the same repository
+
+Keep its source in `config/custom-connectors/<connector>/`, with `connector-spec.json`, `package.json`, `package-lock.json` and `src/`. `steps.sh plan`
+builds it when one of its files changed, and `deploy` uploads it. Remove your own build and upload steps for it. The runner must reach
+`registry.npmjs.org`, or the registry in `ISCDM_NPM_REGISTRY` (with `ISCDM_NPM_TOKEN` as a secret variable, if it needs one).
+
+If your connector has a repository and a build of its own, keep them, and let that build put the finished .zip into
+`config/custom-connectors/<connector>/` as its last step.
+
 ## Test, then production
 
 Name both under `stages` in `policy.json`, as [README.md](README.md) shows, and give the job `ISC_PRD_TENANT`, `ISC_PRD_CLIENT_ID` and

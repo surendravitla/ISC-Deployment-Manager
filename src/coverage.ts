@@ -6,6 +6,7 @@
  */
 import { rememberKept } from './schemakept';
 import { CLOUD_CLUSTER, ownTags, ConnectorMove, currentVersion, useVersion, connectorIn, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
+import { builtConnector, sourceFolder } from './connectorbuild';
 import { makeDir } from './shared';
 import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
@@ -61,7 +62,7 @@ export function configureExtras(p: Policy): void {
 
 async function readWithSources(client: IscClient, types: string[], found: Map<string, string> | null, wanted?: Set<string>): Promise<SpItem[]> {
   const sources = found ?? new Map<string, string>();
-  const detail = types.some((t) => ['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION'].includes(t));
+  const detail = types.some((t) => ['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING'].includes(t));
   if (detail && !found) for (const s of await listNamed<any>(client, 'List sources', 'sources')) if (!wanted || wanted.has(String(s.name).toLowerCase())) sources.set(String(s.name), String(s.id));
   return readExtras(client, types, sources);
 }
@@ -69,7 +70,7 @@ async function readWithSources(client: IscClient, types: string[], found: Map<st
 // ------------------------------------------------------------------------------------- attachments
 
 /** For a logo, `source` is the branding and `tenant` is who it is for ("default": every tenant without its own). `repo`: it came from Git. */
-export interface Attachment { kind: 'connector-file' | 'custom-connector' | 'logo'; source?: string; tenant?: string; repo?: boolean; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean }
+export interface Attachment { kind: 'connector-file' | 'custom-connector' | 'logo'; source?: string; tenant?: string; repo?: boolean; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean; built?: boolean; notes?: string[]; failed?: string }
 
 /** Said in the plan: where a connector file ends up, and who gets it off again. */
 export const FILES_GO = 'Each file is uploaded to its source and kept there by SailPoint, as if somebody had added it on the source\'s connection settings. The connector runs it, so approve only files you know. Rolling back with the choice to delete what was added takes new files off the source again; a replaced file can\'t be put back.';
@@ -106,15 +107,26 @@ export function checkFilesKept(run: Run, dataDir: string, bundle: ExportDoc): vo
 
 const sameName = (folder: string, name: string) => folder === name || folder === name.replace(/[\\/:*?"<>|]+/g, '_').trim();
 
-/** The connector files, finished connectors and logos kept in the same Git folder, added to its objects. */
-export function withRepoFiles(folder: string, dataDir: string, doc: ExportDoc): ExportDoc {
+/**
+ * The connector files, connectors and logos kept in the same Git folder, added to its objects. A connector kept as its source is
+ * built first; the result is kept in cacheDir, so the same source is built once.
+ */
+export async function withRepoFiles(folder: string, dataDir: string, doc: ExportDoc, x: { say?: (s: string) => void; cacheDir?: string; connectors?: (folder: string) => boolean } = {}): Promise<ExportDoc> {
   const nameOf = (type: string, owner: string) => String(doc.objects.find((o) => o.self?.type === type && sameName(owner, String(o.self.name)))?.self?.name ?? owner);
-  const att = repoFiles(folder).map((f): Attachment => {
-    const kept = saveAttachment(dataDir, f.name, readFileSync(f.path));
-    if (f.kind === 'custom-connector') return { kind: f.kind, connector: f.owner, repo: true, ...kept };
+  const att: Attachment[] = [];
+  // Building one takes seconds, so a connector that nobody asked for isn't built.
+  for (const f of repoFiles(folder).filter((r) => !r.source || !x.connectors || x.connectors(r.owner))) att.push(await (async (): Promise<Attachment> => {
+    let made: { zip: Buffer; notes: string[] } | null = null;
+    if (f.source) {
+      // One that can't be built stops only the deployment it is in, not every other one from this repository.
+      try { made = await builtConnector(x.cacheDir ?? dataDir, f.owner, sourceFolder(f.path), x.say); }
+      catch (e) { if (!(e instanceof IscError)) throw e; return { kind: 'custom-connector', connector: f.owner, repo: true, built: true, failed: e.message, name: f.name, bytes: 0, sha256: sha256(Buffer.from(e.message)) }; }
+    }
+    const kept = saveAttachment(dataDir, made ? f.name.replace(/[^A-Za-z0-9 ._()-]/g, '_').slice(-120) : f.name, made ? made.zip : readFileSync(f.path));
+    if (f.kind === 'custom-connector') return { kind: f.kind, connector: f.owner, repo: true, ...(made ? { built: true, ...(made.notes.length ? { notes: made.notes } : {}) } : {}), ...kept };
     if (f.kind === 'logo') return { kind: f.kind, source: nameOf('BRANDING_CONFIG', f.owner), tenant: f.name.replace(/\.png$/i, ''), repo: true, ...kept };
     return { kind: f.kind, source: nameOf('SOURCE', f.owner), repo: true, ...kept };
-  });
+  })());
   return att.length ? withPseudoItems(doc, att, []) : doc;
 }
 
@@ -170,7 +182,7 @@ export interface Coverage {
   signIn?: boolean;
   files: { source: string; files: ConnectorFilePlan[] }[];
   /** Custom SaaS connector versions. inTarget: the connector is there (a new version), false: it is created, null: unknown. */
-  connectors: { name: string; bytes: number; sha256: string; inTarget?: boolean | null }[];
+  connectors: { name: string; bytes: number; sha256: string; inTarget?: boolean | null; built?: boolean }[];
   settings: { key: string; field: string; before: unknown; after: unknown; neverCopied: boolean }[];
   neverDeployed: string[];
   /** Workflows the deployer may leave out at deploy time (a new secret while on in the target). */
@@ -260,6 +272,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   };
   const items = i.bundle.objects;
   let targetConnectors: CustomConnector[] | null | undefined;
+  let machineIdentity: string | undefined;
   const samePackage = new Set<string>();
   const att = items.filter((o) => o.self?.type === 'CONNECTOR_FILE').map((o) => o.object as unknown as Attachment);
 
@@ -276,6 +289,10 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       && ![it.object, current.get(key.toLowerCase())?.object].some((o) => /BASIC_AUTH|BEARER_TOKEN/.test(String((o as any)?.httpConfig?.httpAuthenticationType ?? '')));
     if (plainTrigger) cov.routes[key] = 'import';
     else if (feat && EXTRA_TYPES[type] || type === 'ORG_CONFIG') { if (useFeature(feat!, key)) cov.routes[key] = 'object'; }
+    if ((type === 'MACHINE_SUBTYPE' || type === 'MACHINE_MAPPING') && cov.routes[key]) {
+      machineIdentity ??= await listNamed<any>(i.target, 'List machine account subtypes', 'machine_subtypes').then(() => 'yes', (e) => ((e as IscError).status ?? 0) >= 400 && ((e as IscError).status ?? 0) < 500 ? 'no' : 'unknown');
+      if (machineIdentity === 'no') blockers.push(`${key}: ${i.target.tenantName} doesn't offer machine accounts. SailPoint has them only in tenants with its machine identity license. Take this object out of the deployment for this tenant.`);
+    }
     // SailPoint's import takes a rule only with the signature its own export gave it. One written or edited in Git has none.
     if (type === 'CONNECTOR_RULE' && originOf(i.bundle)) cov.routes[key] = 'object';
     // It refuses the list of identity attributes as soon as one of them is new: each has a call of its own.
@@ -291,12 +308,13 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     }
     if (type === 'CUSTOM_CONNECTOR') {
       const name = String(it.self?.name);
+      if ((it.object as any)?.failed) { blockers.push(`${key}: ${(it.object as any).failed}`); continue; }
       if (useFeature('custom_connectors', key)) {
         targetConnectors ??= await customConnectors(i.target);
         const found = targetConnectors ? !!findConnector(targetConnectors, name) : null;
         const sent = found ? versionOfPackage(i.dataDir, i.target.tenantName, name, String(findConnector(targetConnectors!, name)!.id), String(it.object?.sha256)) : null;
         if (sent && await currentVersion(i.target, String(findConnector(targetConnectors!, name)!.id)) === sent) { samePackage.add(key); continue; }
-        cov.connectors.push({ name, bytes: Number(it.object?.bytes), sha256: String(it.object?.sha256), inTarget: found });
+        cov.connectors.push({ name, bytes: Number(it.object?.bytes), sha256: String(it.object?.sha256), inTarget: found, ...((it.object as any)?.built ? { built: true } : {}) });
         const mine = targetConnectors ? findConnector(targetConnectors, name) : null;
         const users = mine ? i.targetExport.objects.filter((o) => o.self?.type === 'SOURCE' && ([o.object?.connector, o.object?.connectorScriptName, (o.object?.connectorAttributes as any)?.spConnectorSpecId].includes(String((mine as any).id)) || namesMatch(o.object, name))).map((o) => String(o.self?.name)) : [];
         const tags = mine ? (await ownTags(i.target, String((mine as any).id))) : [];
@@ -307,6 +325,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
           : found
           ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. Its sources run on it from then on. A rollback makes the version before it the one in use again; the new one stays in the list of versions.${using}`
           : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed, so it isn't known whether "${name}" is there; it is created if missing.` });
+        const own: string[] = (it.object as any)?.notes ?? [];
+        if (own.length) cautions.push({ id: `connector-build:${key}`, key, text: `${key}: built by the app from its source. ${own.join(' ')}` });
       }
       highRisk.push(`${key}: a custom connector version is uploaded (${it.object?.name}, checksum ${String(it.object?.sha256).slice(0, 12)}).`);
     }
@@ -1137,7 +1157,7 @@ export function coverageSections(cov: Coverage | null | undefined): { title: str
     }) });
   }
   if (cov.files.length) out.push({ title: 'Connector files', lines: [FILES_GO, ...cov.files.flatMap((f) => f.files.map((y) => `${f.source} / ${y.name}: ${y.bytes} bytes, sha256 ${y.sha256}. ${y.note}`))] });
-  if (cov.connectors.length) out.push({ title: 'Custom connectors', lines: cov.connectors.map((c) => `${c.name}: ${c.bytes} bytes, sha256 ${c.sha256}`) });
+  if (cov.connectors.length) out.push({ title: 'Custom connectors', lines: cov.connectors.map((c) => `${c.name}: ${c.bytes} bytes, sha256 ${c.sha256}${c.built ? '. Built by the app from its source' : ''}`) });
   if (cov.neverDeployed.length) out.push({ title: 'Never deployed to this tenant', lines: cov.neverDeployed });
   if (cov.features.length) {
     out.push({ title: 'Features used', lines: cov.features.map((f) => `${f.label}: ${f.on ? 'on' : 'off'} (${f.keys.length} object${f.keys.length === 1 ? '' : 's'})`) });

@@ -162,7 +162,7 @@ function takeSources(was: SpItem, now: SpItem | undefined, sources: Set<string>)
 }
 
 /** Settings SailPoint keeps apart from the source they belong to. */
-const SOURCE_PARTS = new Set(['SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'SOURCE_ATTR_SYNC', 'SOURCE_SCHEDULE']);
+const SOURCE_PARTS = new Set(['SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING', 'SOURCE_ATTR_SYNC', 'SOURCE_SCHEDULE']);
 
 /** Called after a deploy or rollback: these objects changed through the app. */
 export function markDeployed(dataDir: string, stage: string, keys: string[]): void {

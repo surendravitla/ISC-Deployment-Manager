@@ -11,7 +11,7 @@ import { compile } from './searchQuery';
 import { FakeExtraState, handleExtras, importMerge, masked, newExtraState, stripped } from './fakeExtras';
 
 /** This app's own entries and per-source details, which SP-Config refuses in an export. */
-const NOT_EXPORTABLE = new Set(['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION', 'DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
+const NOT_EXPORTABLE = new Set(['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION', 'DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING']);
 
 let counter = 1000;
 /** As SailPoint writes them: 32 hex digits, for forms and workflows with dashes. */

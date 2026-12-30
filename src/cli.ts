@@ -34,7 +34,9 @@ import { SlowDown, hearingWaits, waitText } from './slowdown';
 import { configureExtras, keepAttachmentsWithRun, neverDeployFilter, withFilesOf, withRepoFiles } from './coverage';
 import { readText } from './text';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { createInterface } from 'node:readline';
+import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { featureOffText, rulesAreAFile } from './extras';
 import { pipelineMayDeploy } from './oneway';
@@ -49,7 +51,7 @@ import { IscClient, IscError } from './client';
 import { compare, hasDrift, toMarkdown } from './drift';
 import { configuredChannels, notify, ticketStatus } from './integrations';
 import { deployRun, planRun, recordDecision, rollbackRun, verifyRun, watchRun } from './lifecycle';
-import { Approval, CHECK_KEYS, Checks, checkPlan, loadPolicy, openApprovals, resolveChecks, stagesOf } from './policy';
+import { Approval, CHECK_KEYS, Checks, Policy, checkPlan, loadPolicy, openApprovals, resolveChecks, stagesOf } from './policy';
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
@@ -76,6 +78,8 @@ export interface Args {
 const HELP = String.raw`iscdm - ISC Deployment Manager.
 
 Deployment lifecycle (one folder per change under runs/):
+  deploy    --ticket CHG1 --folder config | --select objects.txt [--title "..."] [--yes] [--stage prod]    all of it in one go: plan, show, ask, deploy, check
+            It stops where the policy asks for an approval; after it: deploy --run CHG1. Its records are kept in ~/.iscdm/runs (or ISCDM_RUNS)
   export    --prefix ISC_SRC --out bundle.json [--select objects.txt] [--types A,B] [--normalized] [--with-dependencies required|all]
   files     --out config [--select objects.txt] [--types A,B]          write the sandbox's objects as files for Git
   bundle    --folder config --commit SHA --out bundle.json [--select objects.txt | --changed paths.txt] [--repository URL] [--ref main]
@@ -95,7 +99,7 @@ Operations:
   notify-test                                          send a test message to every configured channel
   ticket-check --ticket CHG1                           show the change ticket's status in ServiceNow or Jira
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
-Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.`;
+Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed · 75 waiting, run it again · 76 not approved yet.`;
 
 /** --workflow-state follow | off; without it a workflow in the target stays on or off as it is there. */
 function workflowStateOf(a: Args): 'follow' | 'off' | undefined {
@@ -103,7 +107,7 @@ function workflowStateOf(a: Args): 'follow' | 'off' | undefined {
   if (v && v !== 'follow' && v !== 'off') throw new IscError('--workflow-state is follow or off.');
   return (v || undefined) as 'follow' | 'off' | undefined;
 }
-const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'replace-own', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'help']);
+const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'replace-own', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'yes', 'help']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { _: [] };
@@ -151,6 +155,62 @@ function actor(a: Args, k: string): string {
 }
 
 const fileFolder = (name: string): string => name.replace(/[\\/:*?"<>|]+/g, '_').trim();
+
+/** Where "deploy" keeps its records: one place on this computer, whatever folder it is started in, so a rollback finds them. */
+const runsFolder = (): string => process.env.ISCDM_RUNS || join(process.env.ISCDM_DATA_DIR || join(homedir(), '.iscdm'), 'runs');
+/** A name alone, such as CHG1, is a deployment kept there; anything else is a folder. */
+const runFolder = (v: string): string => (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v) && !existsSync(v) && existsSync(join(runsFolder(), v)) ? join(runsFolder(), v) : v);
+
+async function askYes(question: string): Promise<boolean> {
+  const io = createInterface({ input: process.stdin, output: process.stdout });
+  try { return /^y(es)?$/i.test((await new Promise<string>((r) => { io.question(question, r); io.once('close', () => r('')); })).trim()); } finally { io.close(); }
+}
+
+/** Plan, show, ask, deploy and check in one go, each through the command that a pipeline would call. */
+async function deployInOneGo(a: Args, policy: Policy, log: (s: string) => void, err: (s: string) => void, ask = askYes): Promise<number> {
+  const shared = str(a, 'policy') ? ['--policy', str(a, 'policy')] : [];
+  const step = (...argv: string[]): Promise<number> => command([...argv, ...shared], log, err);
+  const who = str(a, 'actor') || process.env.ISCDM_ACTOR || process.env.GITHUB_ACTOR || userInfo().username;
+  let dir = str(a, 'run') ? runFolder(str(a, 'run')) : '';
+  if (!dir) {
+    const ticket = need(a, 'ticket');
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(ticket)) throw new IscError('--ticket may hold letters, digits, dots, dashes and underscores only.');
+    dir = join(runsFolder(), ticket);
+    if (existsSync(join(dir, 'deploy.json')) || existsSync(join(dir, 'deploy-journal.json'))) throw new IscError(`${ticket} was deployed already, or began to be. To go on with it or check it: iscdm deploy --run ${ticket}. To take it back: iscdm rollback --run ${ticket} --actor ${who}. A new change needs a ticket of its own.`);
+    mkdirSync(runsFolder(), { recursive: true });
+    const work = mkdtempSync(join(tmpdir(), 'iscdm-deploy-')), bundle = join(work, 'bundle.json');
+    try {
+      const folder = str(a, 'folder');
+      const read = folder ? await step('bundle', '--folder', folder, '--commit', str(a, 'commit') || commitOf(folder), '--out', bundle, ...(str(a, 'select') ? ['--select', str(a, 'select')] : [])) : await step('export', '--select', need(a, 'select'), '--out', bundle);
+      if (read) return read;
+      const planned = await step('plan', '--bundle', bundle, '--run', dir, '--ticket', ticket, '--title', str(a, 'title') || ticket, '--author', who, ...['stage', 'canaries', 'owners', 'checks'].flatMap((k) => (str(a, k) ? [`--${k}`, str(a, k)] : [])));
+      if (planned) {
+        const p = existsSync(join(dir, 'plan.json')) ? readJson(join(dir, 'plan.json')) as Plan : null;
+        return p && !p.adds.length && !Object.keys(p.modifies).length && !p.blockers?.length ? 0 : planned;
+      }
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  }
+  const run = new Run(dir), p = run.load<Plan>('plan.json'), id = run.id;
+  const changes = p.adds.length + Object.keys(p.modifies).length;
+  if (!run.has('deploy.json')) {
+    const open = openApprovals(policy, p, run.load<Approval[]>('approvals.json', []), p.bundleHash);
+    if (open.length) {
+      open.forEach((x) => log(`Still needed: ${x.text}`));
+      log(`Nothing has been deployed. After the approval (iscdm approve --run ${id} --approver NAME), go on with: iscdm deploy --run ${id}`);
+      return 76;
+    }
+    const question = `Deploy ${changes} object${changes === 1 ? '' : 's'} to ${p.target}? (yes or no) `;
+    if (!a.yes && !(process.stdin.isTTY || ask !== askYes)) throw new IscError(`Nobody can answer "${question.trim()}" here. Read the plan above, then run it again with --run ${id} --yes.`);
+    if (!a.yes && !await ask(question)) { log(`Nothing has been deployed. The plan is kept: iscdm deploy --run ${id}`); return 0; }
+    const done = await step('apply', '--run', dir, '--actor', who);
+    if (done) { log(`To go on: iscdm deploy --run ${id}. To take back what was written: iscdm rollback --run ${id} --actor ${who}`); return done; }
+  }
+  const good = await step('verify', '--run', dir, '--actor', who);
+  log(`${good ? 'Deployed, but the check found something: see above' : 'Deployed and checked'}. To take it back: iscdm rollback --run ${id} --actor ${who}`);
+  return good;
+}
+
+const commitOf = (folder: string): string => { try { return execFileSync('git', ['-C', folder, 'rev-parse', 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'local-files'; } catch { return 'local-files'; } };
 
 const readJson = (p: string): any => parseBig(readText(p));
 
@@ -283,6 +343,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
     log(HELP);
     return a.help ? 0 : 1;
   }
+  if (cmd !== 'plan' && cmd !== 'deploy' && str(a, 'run')) a.run = runFolder(str(a, 'run'));
   let policy = loadPolicy(str(a, 'policy', process.env.ISCDM_POLICY || 'policy.json'));
   // ISCDM_DATA_DIR shares the per-tenant rate-limit record with the app (and other runs) on this machine or share.
   configureRateLimits({ dir: process.env.ISCDM_DATA_DIR || null, limits: policy.rate_limits });
@@ -300,6 +361,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
       if (ends) return 1;
     }
     switch (cmd) {
+      case 'deploy': return await deployInOneGo(a, policy, log, err);
       case 'export': {
         let doc = await exportConfig(IscClient.fromEnv(str(a, 'prefix', 'ISC_SRC')), str(a, 'types') ? str(a, 'types').split(',') : undefined);
         if (str(a, 'select') && a['with-dependencies']) {
@@ -336,7 +398,9 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         // The other way: a bundle from the files of one commit, for plan.
         const folder = need(a, 'folder');
         // Connector files and logos travel beside the bundle until plan keeps them with the deployment.
-        const doc = withRepoFiles(folder, dirname(need(a, 'out')), readFolder(folder, secretNames(process.env.ISCDM_DATA_DIR || null)));
+        const picked = str(a, 'changed') ? lines(str(a, 'changed')).map((f) => f.replace(/\\/g, '/').split(`/${FILE_FOLDERS.connector}/`)[1]?.split('/')[0]) : str(a, 'select') ? lines(str(a, 'select')).map((k) => k.replace(/^CUSTOM_CONNECTOR::/i, '')) : null;
+        const doc = await withRepoFiles(folder, dirname(need(a, 'out')), readFolder(folder, secretNames(process.env.ISCDM_DATA_DIR || null)),
+          { say: log, ...(process.env.ISCDM_DATA_DIR ? { cacheDir: process.env.ISCDM_DATA_DIR } : {}), ...(picked ? { connectors: (n: string) => picked.some((p) => p?.toLowerCase() === n.toLowerCase()) } : {}) });
         let keys = str(a, 'select') ? lines(str(a, 'select')) : [];
         if (str(a, 'changed')) {
           // Paths of changed files, one per line, as "git diff --name-only" prints them.
@@ -366,7 +430,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
               const type = dir === FILE_FOLDERS.connector ? 'CUSTOM_CONNECTOR' : dir === FILE_FOLDERS.logo ? 'BRANDING_LOGO' : 'CONNECTOR_FILE';
               const mine = doc.objects.filter((o) => o.self?.type === type && [f.split('/').pop(), undefined].includes(type === 'CUSTOM_CONNECTOR' ? undefined : String((o.object as any).name))
                 && fileFolder(String((o.object as any).connector ?? (o.object as any).source)) === owner);
-              if (!existsSync(f)) log(`NOTE: ${f} was deleted. A file already uploaded to the target stays there.`);
+              if (!existsSync(f) && !(type === 'CUSTOM_CONNECTOR' && mine.length)) log(`NOTE: ${f} was deleted. A file already uploaded to the target stays there.`);
               for (const o of mine) {
                 keys.push(keyOf(o));
                 const of = `${type === 'BRANDING_LOGO' ? 'BRANDING_CONFIG' : 'SOURCE'}::${(o.object as any).source}`;

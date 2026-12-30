@@ -1530,7 +1530,7 @@ export function freePriorities(bundle: ExportDoc, there: ExportDoc, tenant: stri
 export function cameWithNew(key: string, created: string[]): boolean {
   const type = key.split('::')[0];
   const name = key.slice(type.length + 2).toLowerCase();
-  const owner = type === 'LIFECYCLE_STATE' ? 'IDENTITY_PROFILE' : /^(SOURCE_|MACHINE_CLASSIFICATION$)/.test(type) ? 'SOURCE' : '';
+  const owner = type === 'LIFECYCLE_STATE' ? 'IDENTITY_PROFILE' : /^(SOURCE_|MACHINE_)/.test(type) ? 'SOURCE' : '';
   const owners = owner ? created.filter((x) => x.toUpperCase().startsWith(`${owner}::`)).map((x) => x.slice(owner.length + 2).toLowerCase()) : [];
   return owners.some((n) => name === n || name.startsWith(`${n} / `));
 }
@@ -2448,7 +2448,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   const goneSources = new Set(of('source')), goneProfiles = of('identity_profile');
   for (const x of snapshot.objects) {
     const [type, ...n] = keyOf(x).toLowerCase().split('::'), name = n.join('::');
-    const withSource = ['source_schedule', 'source_attr_sync', 'source_ncd', 'machine_classification'].includes(type) && [...goneSources].some((g) => name === g || name.startsWith(`${g} / `));
+    const withSource = ['source_schedule', 'source_attr_sync', 'source_ncd', 'machine_classification', 'machine_subtype', 'machine_mapping'].includes(type) && [...goneSources].some((g) => name === g || name.startsWith(`${g} / `));
     if ((withSource || (type === 'lifecycle_state' && goneProfiles.some((g) => name.startsWith(`${g} / `)))) && !all.objects.includes(x)) all.objects.push(x);
   }
   const nobodyHad = new Set((run.load<Coverage | null>('coverage.json', null)?.deletes ?? []).filter((d) => d.effect?.startsWith('Nobody has it')).map((d) => d.key.toLowerCase()));

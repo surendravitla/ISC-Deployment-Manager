@@ -425,6 +425,24 @@
           "idn:sources:manage"
         ]
       },
+      "MACHINE_SUBTYPE": {
+        "read": [
+          "idn:sources:read",
+          "idn:sources:manage"
+        ],
+        "write": [
+          "idn:sources:manage"
+        ]
+      },
+      "MACHINE_MAPPING": {
+        "read": [
+          "idn:sources:read",
+          "idn:sources:manage"
+        ],
+        "write": [
+          "idn:sources:manage"
+        ]
+      },
       "SOURCE_ATTR_SYNC": {
         "read": [
           "idn:attr-sync-source-config:read",
@@ -508,6 +526,16 @@
     "source_machine_classification": [
       "/sources/v1/{id}/machine-classification-config",
       "/beta/sources/{id}/machine-classification-config"
+    ],
+    "source_machine_mappings": [
+      "/sources/v1/{id}/machine-account-mappings",
+      "/beta/sources/{id}/machine-account-mappings"
+    ],
+    "machine_subtypes": [
+      "/source-subtypes/v1"
+    ],
+    "machine_subtype": [
+      "/source-subtypes/v1/{id}"
     ],
     "source_schemas": [
       "/sources/v1/{id}/schemas",
@@ -770,6 +798,15 @@
       "X-SailPoint-Experimental": "true"
     },
     "source_machine_classification": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "source_machine_mappings": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "machine_subtypes": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "machine_subtype": {
       "X-SailPoint-Experimental": "true"
     },
     "custom_connectors": {

@@ -60,6 +60,7 @@ import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
+import { builtConnector, sourceInZip } from './connectorbuild';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
@@ -3331,7 +3332,7 @@ function cleanAttachments(v: unknown): Attachment[] {
   return v.slice(0, 50).map((a: any) => ({
     kind: a?.kind === 'custom-connector' ? 'custom-connector' : 'connector-file',
     source: a?.source ? String(a.source) : undefined, connector: a?.connector ? String(a.connector) : undefined,
-    name: String(a?.name ?? ''), bytes: Number(a?.bytes ?? 0), sha256: String(a?.sha256 ?? ''), reupload: a?.reupload === true,
+    name: String(a?.name ?? ''), bytes: Number(a?.bytes ?? 0), sha256: String(a?.sha256 ?? ''), reupload: a?.reupload === true, ...(a?.built === true ? { built: true } : {}), ...(Array.isArray(a?.notes) && a.notes.length ? { notes: a.notes.slice(0, 5).map((x: unknown) => String(x).slice(0, 1000)) } : {}),
   } as Attachment)).filter((a) => a.name && /^[0-9a-f]{64}$/.test(a.sha256) && (a.kind === 'custom-connector' ? !!a.connector : !!a.source));
 }
 
@@ -3357,12 +3358,18 @@ function cleanInputs(v: DeployInputs | undefined): DeployInputs {
 }
 
 /** Keeps an attached file (base64) for a plan to refer to. Authors only. */
-export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: { name?: string; content?: string }): Promise<{ name: string; bytes: number; sha256: string }> {
+export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: { name?: string; content?: string; kind?: string }): Promise<{ name: string; bytes: number; sha256: string; built?: boolean; notes?: string[] }> {
   await mustHaveRole(o, 'authors', viewer);
   const content = String(body?.content ?? '');
   if (!content) throw new EngineError('No file content.', 400);
   const bytes = Buffer.from(content, 'base64');
   if (bytes.length > 200 * 1024 * 1024) throw new EngineError('Files over 200 MB are refused.', 400);
+  // A connector's source instead of a finished connector: it is built here, and the finished one is what is kept.
+  const source = body?.kind === 'custom-connector' ? sourceInZip(bytes) : null;
+  if (source) {
+    const made = await builtConnector(dataDirOf(o), String(body?.name ?? '').replace(/\.zip$/i, ''), source);
+    return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), made.zip), built: true, ...(made.notes.length ? { notes: made.notes } : {}) };
+  }
   return saveAttachment(dataDirOf(o), String(body?.name ?? ''), bytes);
 }
 

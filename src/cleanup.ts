@@ -262,7 +262,9 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
       if (call) {
         // Left behind, a schedule would go on running and a classification go on being applied.
         try {
-          await callNamed(client, `Delete ${key}`, 'DELETE', call, { id: sourceIds.get(src) ?? '', ...(call === 'source_schedule' ? { type: key.split(' / ').pop()! } : {}) });
+          const id = call === 'machine_subtype' ? (await listNamed<any>(client, 'List machine account subtypes', 'machine_subtypes')).find((s) => String(s.sourceId ?? s.source?.id) === sourceIds.get(src) && s.technicalName === key.split(' / ').pop())?.id : sourceIds.get(src);
+          if (!id) { out.deleted.push(key); continue; }
+          await callNamed(client, `Delete ${key}`, 'DELETE', call, { id, ...(call === 'source_schedule' ? { type: key.split(' / ').pop()! } : {}) });
           out.deleted.push(key);
         } catch (e) {
           if ((e as IscError).status === 404) out.deleted.push(key); else out.failed.push({ key, reason: (e as Error).message.slice(0, 300) });
@@ -275,9 +277,9 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
 }
 
 /** The settings of a source that can be deleted by themselves, and the call that does it. */
-const DETAIL_DELETES: Record<string, string> = { SOURCE_SCHEDULE: 'source_schedule', SOURCE_NCD: 'source_ncd', MACHINE_CLASSIFICATION: 'source_machine_classification' };
+const DETAIL_DELETES: Record<string, string> = { SOURCE_SCHEDULE: 'source_schedule', SOURCE_NCD: 'source_ncd', MACHINE_CLASSIFICATION: 'source_machine_classification', MACHINE_SUBTYPE: 'machine_subtype', MACHINE_MAPPING: 'source_machine_mappings' };
 
-const SOURCE_SETTINGS = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION']);
+const SOURCE_SETTINGS = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING']);
 
 /**
  * Retires one object: deletes it and waits until it is gone. SailPoint goes on counting what used it for a moment after that was

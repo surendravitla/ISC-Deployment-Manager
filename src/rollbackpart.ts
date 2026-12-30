@@ -31,7 +31,7 @@ export const keysOf = (p: Plan): string[] => [...p.adds, ...Object.keys(p.modifi
 /** The object another one is a part of: the schedule of a source, a state of an identity profile, the logo of a branding. */
 export function partOf(key: string): string | null {
   const [type, ...rest] = key.split('::'), name = rest.join('::'), first = name.split(' / ')[0];
-  if (['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'CONNECTOR_FILE'].includes(type)) return `SOURCE::${first}`;
+  if (['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING', 'CONNECTOR_FILE'].includes(type)) return `SOURCE::${first}`;
   if (type === 'LIFECYCLE_STATE') return `IDENTITY_PROFILE::${first}`;
   return type === 'BRANDING_LOGO' ? `BRANDING_CONFIG::${first}` : null;
 }

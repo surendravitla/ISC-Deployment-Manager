@@ -172,7 +172,7 @@ const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO',
   'ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION']);
 
 /** Per-source details: read with the sources, never asked of SP-Config. */
-const SOURCE_DETAIL_TYPES = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'CUSTOM_CONNECTOR']);
+const SOURCE_DETAIL_TYPES = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING', 'CUSTOM_CONNECTOR']);
 
 /**
  * The sources, in lower case, that these objects are or belong to. A source's schedules, attribute sync, change
@@ -184,7 +184,7 @@ export function sourcesWithDetails(keys: Iterable<string>): Set<string> {
   for (const k of keys) {
     const [type, ...rest] = k.replace(/^DELETE::/, '').split('::');
     const name = rest.join('::').toLowerCase();
-    if (type === 'SOURCE' || SOURCE_DETAIL_TYPES.has(type)) { out.add(name); if (type === 'SOURCE_SCHEDULE') out.add(name.replace(/ \/ [^/]*$/, '')); }
+    if (type === 'SOURCE' || SOURCE_DETAIL_TYPES.has(type)) { out.add(name); if (type === 'SOURCE_SCHEDULE' || type === 'MACHINE_SUBTYPE') out.add(name.replace(/ \/ [^/]*$/, '')); }
   }
   return out;
 }
@@ -366,7 +366,7 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     const o = { ...(withoutHistory(sameLineEnds(item)).object ?? {}) } as Record<string, unknown>;
     // Settings of a source are kept under its name; an id or a name of their own says nothing more.
     if (item.self?.type === 'MACHINE_CLASSIFICATION') delete o.sourceId;
-    if (item.self?.type === 'SOURCE_SCHEDULE') delete o.name;
+    if (['SOURCE_SCHEDULE', 'MACHINE_SUBTYPE'].includes(String(item.self?.type))) delete o.name;
     // What a trigger is called follows from its id, and an empty filter is none.
     if (item.self?.type === 'TRIGGER_SUBSCRIPTION') { delete o.triggerName; if (o.filter === '') o.filter = null; }
     // SailPoint drops the settings of a service desk integration that hold nothing.

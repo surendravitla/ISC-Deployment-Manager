@@ -175,7 +175,7 @@
             }
             @if (features()['custom_connectors']) {
               <div class="group"><strong>Custom SaaS connector</strong>
-                <span class="quiet small">A finished connector .zip, built and tested by your connector developer. It is uploaded as a new version of the connector named here; if the target has no connector with this name, the deploy creates it first. This app never builds connectors.</span>
+                <span class="quiet small">A .zip with the connector's source folder, which the app builds, or a finished connector. It is uploaded as a new version of the connector named here; if the target has no connector with this name, the deploy creates it first. The source needs its connector-spec.json, package.json and package-lock.json. Nothing of it is run here.</span>
                 <label class="field"><span>Connector name in SailPoint</span><input type="text" [ngModel]="connectorName()" (ngModelChange)="connectorName.set($event)"></label>
                 <label class="btn file" [class.off]="!connectorName().trim()">Attach the .zip<input type="file" accept=".zip" class="sr" [disabled]="!connectorName().trim()" (change)="attach($any($event.target), 'custom-connector', connectorName().trim())"></label>
               </div>
@@ -183,7 +183,7 @@
             @if (attachments().length) {
               <ul class="plain">
                 @for (a of attachments(); track a.sha256 + a.name; let i = $index) {
-                  <li><strong>{{ a.name }}</strong> for {{ a.source || a.connector }}: {{ a.bytes | number }} bytes <span class="sub"><code>sha256 {{ a.sha256 }}</code></span>
+                  <li><strong>{{ a.name }}</strong> for {{ a.source || a.connector }}: {{ a.bytes | number }} bytes{{ a.built ? ', built from its source' : '' }} <span class="sub"><code>sha256 {{ a.sha256 }}</code></span>
                     <button type="button" class="linklike" (click)="removeAttachment(i)" [attr.aria-label]="'Remove ' + a.name">Remove</button></li>
                 }
               </ul>

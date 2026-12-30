@@ -195,11 +195,11 @@ export class DeploymentsApiService {
   }
 
   /** Sends a connector file or custom connector package; returns its name, size and checksum. */
-  async attach(file: File): Promise<{ name: string; bytes: number; sha256: string }> {
+  async attach(file: File, kind = ''): Promise<{ name: string; bytes: number; sha256: string; built?: boolean; notes?: string[] }> {
     const buf = new Uint8Array(await file.arrayBuffer());
     let bin = '';
     for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-    return this.post('deployments/attachments', { name: file.name, content: btoa(bin) });
+    return this.post('deployments/attachments', { name: file.name, content: btoa(bin), kind });
   }
 
   pipelineKeys(): Promise<PipelineKey[]> { return this.get('deployments/pipeline-keys'); }

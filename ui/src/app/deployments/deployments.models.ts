@@ -244,7 +244,7 @@ export interface PlanCoverage {
   network?: { address: string; ranges: string[]; allowed: boolean };
   signIn?: boolean;
   files: { source: string; files: SourceRoute['files'] }[];
-  connectors: { name: string; bytes: number; sha256: string }[];
+  connectors: { name: string; bytes: number; sha256: string; built?: boolean }[];
   settings: { key: string; field: string; before: unknown; after: unknown; neverCopied: boolean }[];
   neverDeployed: string[];
   mayLeaveOut: string[];
@@ -268,6 +268,8 @@ export interface Attachment {
   bytes: number;
   sha256: string;
   reupload?: boolean;
+  built?: boolean;
+  notes?: string[];
 }
 
 export interface FeatureInfo { id: string; label: string; detail: string }

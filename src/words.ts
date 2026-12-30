@@ -9,7 +9,7 @@ export const TYPE_LABELS: Record<string, string> = {
   ACCESS_REQUEST_CONFIG: 'Access request settings', PASSWORD_INSTRUCTION: 'Password instructions',
   SERVICE_DESK_INTEGRATION: 'Service desk integration', CONNECTOR_FILE: 'Connector file', CUSTOM_CONNECTOR: 'Custom connector', BRANDING_LOGO: 'Branding logo',
   SOURCE_SCHEDULE: 'Source schedule', SOURCE_ATTR_SYNC: 'Attribute sync', SOURCE_NCD: 'Native change detection',
-  MACHINE_CLASSIFICATION: 'Machine classification', LAUNCHER: 'Launcher',
+  MACHINE_CLASSIFICATION: 'Machine classification', MACHINE_SUBTYPE: 'Machine account subtype', MACHINE_MAPPING: 'Machine account mappings', LAUNCHER: 'Launcher',
 };
 
 /** "Transform Email Lower is used" for "TRANSFORM::Email Lower is used". Words that aren't an object type stay as they are. */

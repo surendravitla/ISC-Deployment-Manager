@@ -23,6 +23,7 @@ import { TenantValue } from './extras';
 import { Path, VOLATILE, declaredSecretNames, deleteAt, getAt, looksSecret, pathText, secretPaths, setAt } from './secrets';
 import { SECRET_PREFIX, secretPart } from './secretvars';
 import { ExportDoc, SpItem, isRunState, keyOf, placeStates, withoutHistory } from './spconfig';
+import { isConnectorSource } from './connectorbuild';
 import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
 import { formRefs } from './workflowroute';
 
@@ -269,9 +270,10 @@ export function readCode(folder: string, name: string, where: string): string {
 /** Folders that hold a source's connector files and finished custom connectors, not objects. */
 export const FILE_FOLDERS = { source: 'connector-files', connector: 'custom-connectors', logo: 'branding-logos' } as const;
 
-export interface RepoFile { kind: 'connector-file' | 'custom-connector' | 'logo'; owner: string; name: string; path: string }
+/** source: a custom connector kept as its source folder, to be built, instead of a finished .zip. */
+export interface RepoFile { kind: 'connector-file' | 'custom-connector' | 'logo'; owner: string; name: string; path: string; source?: boolean }
 
-/** The connector files in the folder: connector-files/<source>/<file> and custom-connectors/<connector>/<file>.zip, branding-logos/<branding>/<tenant or default>.png. */
+/** The connector files in the folder: connector-files/<source>/<file> and custom-connectors/<connector>/<file>.zip or its source, branding-logos/<branding>/<tenant or default>.png. */
 export function repoFiles(folder: string): RepoFile[] {
   const out: RepoFile[] = [];
   for (const [kind, dir] of [['connector-file', FILE_FOLDERS.source], ['custom-connector', FILE_FOLDERS.connector], ['logo', FILE_FOLDERS.logo]] as const) {
@@ -279,8 +281,9 @@ export function repoFiles(folder: string): RepoFile[] {
     if (!existsSync(root) || !lstatSync(root).isDirectory()) continue;
     for (const owner of readdirSync(root).sort()) {
       if (owner.startsWith('.') || !lstatSync(join(root, owner)).isDirectory()) continue;
+      if (kind === 'custom-connector' && isConnectorSource(join(root, owner))) { out.push({ kind, owner, name: `${owner}.zip`, path: join(root, owner), source: true }); continue; }
       const names = readdirSync(join(root, owner)).filter((n) => !n.startsWith('.')).sort();
-      if (kind === 'custom-connector' && names.length > 1) throw new IscError(`${dir}/${owner} holds more than one file. Keep the finished .zip only.`);
+      if (kind === 'custom-connector' && names.length > 1) throw new IscError(`${dir}/${owner} holds more than one file. Keep the finished .zip only, or the source folder of the connector with its connector-spec.json, package.json and package-lock.json.`);
       if (kind === 'logo' && names.some((n) => !/\.png$/i.test(n))) throw new IscError(`${dir}/${owner} may hold .png files only, named after the tenant they are for, or default.png.`);
       for (const name of names) {
         const st = lstatSync(join(root, owner, name));

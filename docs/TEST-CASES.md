@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-307 cases. On a real tenant: 260 yes, 10 planned only, 23 not yet, 14 not needed there. A note says when only part of a case was tried.
+315 cases. On a real tenant: 279 yes, 1 planned only, 12 not yet, 15 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -467,3 +467,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 309 | A new object chosen that one which stays still uses; one that a newer deployment changed | Refused before anything is written, with both names | rollbackpart, buttons | Yes |
 | 310 | The rest rolled back later; all of it in parts; the next tenant of the path | Nothing is taken back twice; "Rolled back" at the end; the next tenant asks for a new deployment | rollbackpart | Yes. Both tenants |
 | 311 | SailPoint moves a call to a newer version | The app goes there by itself when the old one is gone; the weekly look prepares the change | apis | Not needed. No such change yet; the weekly look ran on GitHub |
+| 312 | Machine account subtypes, classification and mappings of a source | Deployed, compared, rolled back and deleted like other settings of a source; blocked where the tenant has no license | everyfeature | Not yet |
+| 313 | A SaaS connector as its source, attached or in Git | Built without running anything of it; the same source gives the same file; what can't be built says why and stops only its own deployment | connectorbuild | Not yet. 36 of 46 public connectors build; the other 10 lack a usable lock file or name a package they don't bring |
+| 314 | A new source on a connector in the cloud | Created in two steps and linked to the connector, so its test and aggregation work | secretroute | Not yet |
+| 315 | One command: plan, ask, deploy, check | Stops where an approval is needed, also with --yes; found by its ticket from any folder | onecommand | Not yet |

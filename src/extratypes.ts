@@ -2,7 +2,7 @@
  * Object types read and written through their own APIs, outside SailPoint's SP-Config export and import: tenant
  * settings, branding, access request settings, password instructions, notification templates, password policies,
  * service desk integrations, event trigger subscriptions, and a source's schedules, attribute sync, native change
- * detection and machine classification.
+ * detection, machine classification, machine account subtypes and mappings.
  *
  * Each type can be read from a tenant (as export items, so the plan compares them like any other object) and
  * written with a handler. Settings are changed field by field; types that can hold a secret are changed with
@@ -33,6 +33,8 @@ export const EXTRA_TYPES: Record<string, { feature: string; secret: boolean; lab
   SOURCE_ATTR_SYNC: { feature: 'source_details', secret: false, label: 'Source attribute sync' },
   SOURCE_NCD: { feature: 'source_details', secret: false, label: 'Native change detection' },
   MACHINE_CLASSIFICATION: { feature: 'machine_classification', secret: false, label: 'Machine classification' },
+  MACHINE_SUBTYPE: { feature: 'machine_classification', secret: false, label: 'Machine account subtype' },
+  MACHINE_MAPPING: { feature: 'machine_classification', secret: false, label: 'Machine account mappings' },
 };
 
 /** The six tenant-wide settings read as ORG_CONFIG objects, by name. */
@@ -182,6 +184,10 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
         out.push(item('SOURCE_SCHEDULE', `${name} / ${s.type}`, { ...s, name: `${name} / ${s.type}`, source: { type: 'SOURCE', name } }, `${id}-${s.type}`));
       }
     }
+    if (want.has('MACHINE_MAPPING')) {
+      const list = await safeDetail(() => getNamed<any[]>(client, `Read machine account mappings of ${name}`, 'source_machine_mappings', { id }), []);
+      if (Array.isArray(list) && list.length) out.push(item('MACHINE_MAPPING', name, { mappings: list.map(byName), source: { type: 'SOURCE', name } }, `${id}-MACHINE_MAPPING`));
+    }
     for (const [type, endpoint] of [['SOURCE_ATTR_SYNC', 'source_attr_sync'], ['SOURCE_NCD', 'source_ncd'], ['MACHINE_CLASSIFICATION', 'source_machine_classification']] as const) {
       if (!want.has(type)) continue;
       // A detail SailPoint won't give for one source (not offered for its connector, or not on this tenant) is left out;
@@ -193,9 +199,20 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, todo.length) }, reader));
+  if (want.has('MACHINE_SUBTYPE') && todo.length) {
+    const names = new Map(todo.map(([name, id]) => [id, name]));
+    for (const s of await safeDetail(() => listNamed<any>(client, 'List machine account subtypes', 'machine_subtypes'), [])) {
+      const name = names.get(String(s?.sourceId ?? s?.source?.id ?? ''));
+      // SailPoint makes some by itself, in every tenant.
+      if (name && s.technicalName && !s.systemManaged) out.push(item('MACHINE_SUBTYPE', `${name} / ${s.technicalName}`, { technicalName: s.technicalName, displayName: s.displayName, description: s.description ?? '', ...(s.type ? { type: s.type } : {}), source: { type: 'SOURCE', name } }, String(s.id)));
+    }
+  }
   for (const f of found) out.push(...f);
   return out;
 }
+
+/** A mapping reads from sources by id: the name says which one it is in every tenant. */
+const byName = (v: any): any => (Array.isArray(v) ? v.map(byName) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !(k === 'sourceId' && v.sourceName)).map(([k, x]) => [k, byName(x)])) : v);
 
 const stripSourceRef = (v: any) => { const c = { ...v }; delete c.source; delete c.sourceId; return c; };
 
@@ -363,6 +380,43 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
     SOURCE_ATTR_SYNC: (c) => sourceDetail(c, 'source_attr_sync', o),
     SOURCE_NCD: (c) => sourceDetail(c, 'source_ncd', o),
     MACHINE_CLASSIFICATION: (c) => sourceDetail(c, 'source_machine_classification', o),
+
+    MACHINE_SUBTYPE: async (c) => {
+      const srcName = String(c.body.source?.name ?? String(c.item.self?.name).split(' / ')[0]);
+      const sid = await o.sourceId(srcName);
+      if (!sid) throw new IscError(`Source ${srcName} isn't in the target.`);
+      const b = { technicalName: c.body.technicalName, displayName: c.body.displayName, description: c.body.description || String(c.body.displayName ?? '') };
+      if (c.current) {
+        const id = String(c.current.self?.id), was = c.current.object as any;
+        const fields = (['displayName', 'description'] as const).filter((f) => (was?.[f] ?? '') !== (b[f] ?? ''));
+        if (!fields.length) return { ...none, id };
+        await callNamed(c.client, `Update machine account subtype ${b.technicalName} of ${srcName}`, 'PATCH', 'machine_subtype', { id }, { data: fields.map((f) => ({ op: 'replace', path: `/${f}`, value: b[f] })), headers: JSON_PATCH });
+        return { action: 'updated', id, fields };
+      }
+      const made = (await callNamed<any>(c.client, `Create machine account subtype ${b.technicalName} of ${srcName}`, 'POST', 'machine_subtypes', {}, { data: { sourceId: sid, ...b, type: c.body.type ?? 'MACHINE' } })).data;
+      return { action: 'created', id: String(made?.id ?? '') };
+    },
+
+    MACHINE_MAPPING: async (c) => {
+      const srcName = String(c.item.self?.name);
+      const sid = await o.sourceId(srcName);
+      if (!sid) throw new IscError(`Source ${srcName} isn't in the target.`);
+      const id = `${sid}-machine-mapping`;
+      if (c.current && JSON.stringify(canon((c.current.object as any)?.mappings)) === JSON.stringify(canon(byName(c.body.mappings)))) return { ...none, id };
+      const withIds = async (v: any): Promise<any> => {
+        if (Array.isArray(v)) return Promise.all(v.map(withIds));
+        if (!v || typeof v !== 'object') return v;
+        const out = Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await withIds(x)])));
+        if (typeof v.sourceName === 'string' && v.sourceName) {
+          const from = await o.sourceId(v.sourceName);
+          if (!from) throw new IscError(`The machine account mappings of ${srcName} read from the source ${v.sourceName}, which isn't in the target.`);
+          out.sourceId = from;
+        }
+        return out;
+      };
+      await callNamed(c.client, `Set machine account mappings of ${srcName}`, 'PUT', 'source_machine_mappings', { id: sid }, { data: await withIds(byName(c.body.mappings ?? [])) });
+      return { action: c.current ? 'updated' : 'created', id };
+    },
   };
 }
 

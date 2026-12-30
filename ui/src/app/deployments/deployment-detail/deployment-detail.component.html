@@ -587,7 +587,7 @@
                 @if (cv.files.length) { <p class="quiet">Each file is uploaded to its source and kept there by SailPoint, as if somebody had added it on the source's connection settings. The connector runs it, so approve only files you know. Rolling back with the choice to delete what was added takes new files off the source again; a replaced file can't be put back.</p> }
                 <ul class="lines">
                   @for (f of cv.files; track f.source) { @for (y of f.files; track y.name) { <li><span class="mark"><app-icon name="file" [size]="14" /></span><div><strong>{{ y.name }}</strong> for {{ f.source }}: {{ y.bytes | number }} bytes. {{ y.note }}<span class="sub"><code>sha256 {{ y.sha256 }}</code></span></div></li> } }
-                  @for (c of cv.connectors; track c.name) { <li><span class="mark"><app-icon name="upload" [size]="14" /></span><div><strong>{{ c.name }}</strong>: new connector version, {{ c.bytes | number }} bytes.<span class="sub"><code>sha256 {{ c.sha256 }}</code></span></div></li> }
+                  @for (c of cv.connectors; track c.name) { <li><span class="mark"><app-icon name="upload" [size]="14" /></span><div><strong>{{ c.name }}</strong>: new connector version, {{ c.bytes | number }} bytes{{ c.built ? ', built by the app from its source' : '' }}.<span class="sub"><code>sha256 {{ c.sha256 }}</code></span></div></li> }
                 </ul>
               </section>
             }

@@ -142,6 +142,9 @@ later; the files in Git stay as they are.
 | **On one Windows computer, signed edition** | One person, or trying the product | The same server, started on that computer by a signed `node.exe` and used in the browser. Only that computer can reach it. Roles and approvals there guide an honest user: someone who can edit the app's files on their own computer can go around them |
 | **Read-only mode** (either setup) | A first look, and security reviews | Nothing can be changed. With Settings › Deploying › Read-only mode on, the app plans, shows impact and checks drift, and deploy and roll back are off for everyone, so connections with read rights are enough. Plans leave out source connection tests and SailPoint's import preview, which need rights to change the target |
 
+**No server?** Use the signed edition on a Windows computer: it has the same pages, plans, checks and rollback, for one person or for a team
+with a shared folder. The [one command](#one-command-without-the-app) is for scripts, and for one person who prefers a terminal.
+
 What differs between the three ways to run the app (the first page of the Windows edition shows the same):
 
 | | Just me | My team | Company server |
@@ -502,7 +505,7 @@ Each plan shows the steps it will run, in this order:
 1. Tenant settings, branding, password instructions, governance groups, password policies, custom connectors.
 2. SailPoint's import: rules, connector rules, transforms, and sources that passed the Secret safety check.
 3. Sources through their own API, their connector files, schedules, attribute sync, native change detection and
-   machine classification; service desk integrations.
+   machine accounts (subtypes, classification, mappings); service desk integrations.
 4. SailPoint's import: identity attribute configuration, identity profiles and anything else it covers.
 5. Access request settings, notification templates, forms, workflows, access profiles, roles, SoD policies,
    lifecycle states, event trigger subscriptions, and planned deletes.
@@ -520,10 +523,10 @@ Each plan shows the steps it will run, in this order:
 - **Sign-in provider**: only whether single sign-on is on, and whether people may go around it, is deployed. The
   identity provider's addresses, certificate, names and mapping always stay the target's own: with another tenant's,
   nobody could sign in. Always high risk, and the deployer types the target's name to confirm.
-- **Connector files** (for example JDBC drivers) and **custom SaaS connector** packages are attached by hand on the
-  New deployment page. The plan shows each file's name, size and SHA-256; a connector file is uploaded only when it
-  is new or changed in the target. A custom connector is uploaded as a new version and never built on the
-  deployer's computer. By default, these need their own "Connector files review" approval. SailPoint keeps
+- **Connector files** (for example JDBC drivers) and **custom SaaS connectors** are attached by hand on the
+  New deployment page or kept in Git. The plan shows each file's name, size and SHA-256; a connector file is uploaded only when it
+  is new or changed in the target. A custom connector is uploaded as a new version, from a finished .zip or from its source
+  (see "A custom SaaS connector from its source" below). By default, these need their own "Connector files review" approval. SailPoint keeps
   each file with its source, as if it had been added on the source's connection settings. A rollback that deletes what
   was added takes new files off again. A replaced file can't be put back: the plan names it as a caution first.
 - **Deletes** are off until an admin switches them on, and for transforms, connector rules, workflows, forms,
@@ -543,6 +546,26 @@ Types neither route covers are named in the plan as blockers. Those can still be
 `"deploy_via": "confighub"`. `"deploy_via": "spconfig"` uses the import API alone. Configuration Hub's API
 can only make drafts through a scheduled action, and on some tenants that produces no draft. In that case
 the app tells the deployer to prepare the draft in Configuration Hub, then continues automatically.
+
+### A custom SaaS connector from its source
+
+Attach a .zip of the connector's source folder on the New deployment page (the .zip GitHub makes of a repository works), or keep the
+folder in Git under `custom-connectors/<connector>/`. The app recognizes it by `connector-spec.json` beside `package.json`, builds it and
+uploads the result as a new version. No pipeline and no Node.js on anybody's computer are needed.
+
+- **What it does:** fetches the packages that `package-lock.json` names, checks each against the checksum in that file, and puts the
+  code and packages into one `index.js`, as SailPoint's template does. The same source always gives the same file, so an unchanged connector is
+  recognized and not uploaded again. The approval covers the checksum of the finished file.
+- **Nothing of the connector is run** while it is built: no install script and no build script. A connector whose `package.json` has build
+  steps of its own gets a caution in the plan that names them.
+- **It needs** `src/index.ts` (or `.js`, or the file that `"source"` in `package.json` names), and a `package-lock.json` with checksums, from any npm version.
+  A lock file that names another registry works too: the public address is tried, and the checksum decides.
+- **The server must reach** `registry.npmjs.org`. A company registry goes in `ISCDM_NPM_REGISTRY` in the server's settings, and its
+  access token, if it needs one, in `ISCDM_NPM_TOKEN`. The token is sent to that address only.
+- **Refused, with the reason in the plan:** no `package-lock.json` (yarn and pnpm files aren't read), packages taken from Git, packages changed
+  after installing (`patch-package`), and parts that are programs for one kind of computer. Build these on a computer as before and
+  attach the finished .zip.
+- Types aren't checked, as a TypeScript compiler would. Test the connector in the sandbox first.
 
 ## Rate limits (shared per target tenant)
 
@@ -1079,6 +1102,7 @@ and evidence.
   |---|---|
   | `connector-files/<source>/<file>` | Files a source needs, such as a JDBC driver |
   | `custom-connectors/<connector>/<file>.zip` | A finished custom connector, one .zip. Chosen automatically on New deployment |
+  | `custom-connectors/<connector>/` with its `connector-spec.json`, `package.json` and `package-lock.json` | The source of a custom connector. The app or the pipeline builds it |
   | `branding-logos/<branding>/<tenant or stage>.png` | The logo for one tenant; `default.png` is for the others |
 
 - **A file that was deleted deletes nothing.** Choose a delete under "Only in" the target, as before.
@@ -1401,9 +1425,30 @@ Connect the system under **Settings › Connections** and choose it under **Sett
 ## Command line
 
 Everything the app does is also a command, for pipelines and scripts (`npx iscdm --help`):
-`export`, `plan`, `approve`, `apply`, `verify`, `rollback`, `report`, `watch`, `evidence`, `drift`, `sources`,
+`deploy`, `export`, `plan`, `approve`, `apply`, `verify`, `rollback`, `report`, `watch`, `evidence`, `drift`, `sources`,
 `notify-test`, `ticket-check`. `plan --stage prod --previous runs/CHG1-qa` continues a deployment in the
 next stage. Inside the container: `docker compose -f app/docker-compose.yml run --rm app <command>`.
+
+### One command, without the app
+
+`deploy` plans, shows the plan, asks, deploys and checks, in one go. It needs Node.js 22 or later and the source of a release
+(`npm ci`, then `npm run build`), and the target's connection in `ISC_DST_TENANT`, `ISC_DST_CLIENT_ID` and `ISC_DST_CLIENT_SECRET`:
+
+```sh
+npx iscdm deploy --ticket CHG1 --folder config            # the files of a folder; --select objects.txt for some of them
+npx iscdm deploy --ticket CHG2 --select objects.txt       # straight from the sandbox (ISC_SRC_TENANT and so on)
+npx iscdm rollback --run CHG1 --actor "$USER"             # from any folder
+```
+
+`--yes` answers the question, for a script. The plan has the same blockers, checks and rollback point as in the app. Where the policy asks for an
+approval, it stops before anything is written, also with `--yes`; after `approve` it goes on with `deploy --run CHG1`. A deploy that paused goes on the
+same way. Exit codes: 0 done, 1 blocked or failed, 3 the check afterwards found something, 75 waiting or paused, 76 not approved yet.
+
+The records are kept in `.iscdm/runs` in your home folder (`ISCDM_RUNS` names another one), readable by whoever can read that folder. Keep it: a rollback needs it.
+
+What it doesn't have, compared with a server or the signed edition: pages, sign-in with SailPoint (the names of author, approver and deployer
+are what the command was given, so an approval there is a note and not a control), scheduled drift checks, the daily summary, protection
+from a second computer deploying the same object at the same time, and going on by itself after the computer was switched off.
 
 ## Least privilege
 
@@ -1456,7 +1501,7 @@ other than the one who sent it. Limit who can reach the app's server and its dat
 
   | Feature | Scopes |
   |---|---|
-  | Sources, schedules, native change detection, machine classification | `idn:sources:read`, `idn:sources:manage` |
+  | Sources, schedules, native change detection, machine accounts | `idn:sources:read`, `idn:sources:manage` |
   | Attribute sync | `idn:attr-sync-source-config:read`, `idn:attr-sync-source-config:manage` |
   | Connector files | `idn:sources-admin:manage` |
   | Connector rules (and their deletes) | `idn:rule-management-connector:read`, `idn:rule-management-connector:manage` |
@@ -1514,6 +1559,9 @@ other than the one who sent it. Limit who can reach the app's server and its dat
   Connector Rules). By default the person whose access the app uses can't approve it. The deployment shows that it waits.
 - Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and
   per-source settings their source. Where two objects still share a type and name, the plan is blocked and says so.
+- Machine accounts need SailPoint's machine identity license in both tenants; the plan is blocked for a tenant without it. The approval
+  settings of a machine account subtype aren't copied.
+- Connector customizers aren't deployed.
 - Segments and the attributes of the access model aren't deployed. A role or an access profile that uses one gets the target's
   own of the same name, and the plan is blocked while the target has none. The dimensions of a role aren't copied either;
   the plan says so. Certification campaigns, tags, and password sync groups are not covered.
