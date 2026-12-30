@@ -375,12 +375,12 @@ test('a feature that is off: a pipeline is told where in policy.json, the app wh
 test('the list of identity attributes itself: one is new, one is changed, what only the target has stays; the rollback puts all of it back', async () => {
   const { sbx, prd } = env, attr = (name: string, x: object = {}) => ({ name, displayName: name, attributeSources: [{ type: 'rule', properties: name }], ...x });
   sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge number' }), attr('costCentre')] }, 'S-I'));
-  prd.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge', attributeSources: null }), attr('onlyProd')] }, 'P-I'));
+  prd.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge', attributeSources: null }), attr('inactive'), attr('onlyProd')] }, 'P-I'));
   const list = () => (prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails.map((d: any) => [d.name, d.displayName]);
   const was = list(), p = await plan('IA', ['IDENTITY_OBJECT_CONFIG::Identity']);
   assert.deepEqual(p.modifies['IDENTITY_OBJECT_CONFIG::Identity'].map((c: any) => c.path).sort(), ['objectAttributeDetails[badge].displayName', 'objectAttributeDetails[costCentre]'], 'nothing is shown as taken away');
   await deploy('IA');
-  assert.deepEqual(list(), [['badge', 'Badge number'], ['onlyProd', 'onlyProd'], ['costCentre', 'costCentre']]);
+  assert.deepEqual(list(), [['badge', 'Badge number'], ['inactive', 'inactive'], ['onlyProd', 'onlyProd'], ['costCentre', 'costCentre']]);
   const again = await plan('IA2', ['IDENTITY_OBJECT_CONFIG::Identity']);
   assert.deepEqual([again.adds, again.modifies], [[], {}]);
   await back('IA');

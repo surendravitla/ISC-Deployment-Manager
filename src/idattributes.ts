@@ -71,6 +71,8 @@ export async function writeAttributes(client: IscClient, body: any, before: SpIt
   for (const d of (body?.objectAttributeDetails ?? []) as any[]) {
     const want = shown(d), now = live.get(low(want.name)), old = was.get(low(want.name));
     if (!now) {
+      // Some of SailPoint's own (inactive) are in the export and not in its list of attributes: the tenant has them.
+      if (old) continue;
       // One that was deleted since the plan isn't brought back by a rollback of something else.
       if (o.rollback) continue;
       o.say?.(`Creating the identity attribute ${want.name}`);
