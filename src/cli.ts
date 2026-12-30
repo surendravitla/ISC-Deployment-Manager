@@ -53,8 +53,8 @@ import { Approval, CHECK_KEYS, Checks, checkPlan, loadPolicy, openApprovals, res
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
-import { Plan, VerifyResult, changedSinceDeploy, retryCleanup } from './pipeline';
-import { keysOf, namesGiven, partsInWords, planLeft, rollbackParts } from './rollbackpart';
+import { Plan, VerifyResult, changedSinceDeploy, foundBack, retryCleanup } from './pipeline';
+import { keysOf, namesGiven, partsInWords, planLeft, rollbackParts, withParts } from './rollbackpart';
 import { fieldList } from './words';
 import { canonicalHash } from './run';
 import { render } from './report';
@@ -529,11 +529,15 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         const rbRun = new Run(need(a, 'run'));
         const del = a['delete-added'] === true || a['delete-added'] === 'true';
         // One name on each line, or commas between them; a name with a comma in it is one of the deployment's and is found whole.
-        const only = str(a, 'only') ? namesGiven(str(a, 'only'), keysOf(planLeft(rbRun))) : undefined;
         // Rolled back before, and some deletes had to wait for SailPoint's allowance: only those are left to do.
         const waited = del && !!rbRun.load<{ deleteWaitsUntil?: string } | null>('rollback.json', null)?.deleteWaitsUntil;
         // As in the app: somebody's newer change of the same object is not undone without a word.
-        const later = waited || a['undo-later'] ? [] : await changedSinceDeploy(rbRun, targetOf(a, policy, rbRun), only);
+        const seen = waited || rbRun.has('rollback.json') ? [] : await changedSinceDeploy(rbRun, targetOf(a, policy, rbRun)).catch((e) => { if (a['undo-later']) return []; throw e; });
+        const back = new Set(foundBack(rbRun, actor(a, 'actor'), seen));
+        if (back.size) log(`Rolled back already, by an earlier run: ${[...back].join(', ')}`);
+        const only = str(a, 'only') ? namesGiven(str(a, 'only'), keysOf(planLeft(rbRun))) : undefined;
+        const chosen = only && new Set(withParts(planLeft(rbRun), only));
+        const later = a['undo-later'] ? [] : seen.filter((x) => !back.has(x.key) && (!chosen || chosen.has(x.key)));
         if (later.length) {
           rbRun.audit('rollback-asked', actor(a, 'actor'), { changedSince: later.map((x) => x.key) });
           err(`ERROR: The rollback has not started. ${later.length === 1 ? 'An object' : `${later.length} objects`} of this deployment ${later.length === 1 ? 'was' : 'were'} changed after it, and a rollback would undo that too:`);

@@ -2763,6 +2763,22 @@ export async function changedSinceDeploy(run: Run, target: IscClient, only?: str
     .sort((a, b) => a.key.localeCompare(b.key));
 }
 
+/**
+ * A pipeline keeps the deployment as its own run left it, so a later run doesn't know what another one rolled back. Seen in the
+ * tenant instead: new objects that are gone, and changed ones that are as they were before. Right after changedSinceDeploy.
+ */
+export function foundBack(run: Run, actor: string, later: LaterChange[]): string[] {
+  if (!run.has('before-rollback.json') || !run.has('target-before.json')) return [];
+  const p = planLeft(run), gone = new Set(later.filter((x) => x.gone).map((x) => x.key)), changed = new Set(later.filter((x) => !x.gone).map((x) => x.key));
+  const mine = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((x) => changed.has(keyOf(x)) && keyOf(x) in p.modifies) });
+  const was = mine(run.load<ExportDoc>('target-before.json')), now = mine(run.load<ExportDoc>('before-rollback.json')), both = [...was.objects, ...now.objects];
+  const differs = new Set(Object.keys(compare(normalize(was, both), normalize(now, both)).changed));
+  const deleted = p.adds.filter((k) => gone.has(k)), restored = now.objects.map(keyOf).filter((k) => !differs.has(k) && was.objects.some((x) => keyOf(x) === k));
+  const keys = withParts(p, [...deleted, ...restored]);
+  if (keys.length) savePart(run, { at: new Date().toISOString(), actor, reason: 'Found rolled back already, by another run', restored, deleted, deploy: null, deleteFailed: [], manualCleanup: [], keys });
+  return keys;
+}
+
 /** What this deployment replaced and SailPoint gives nobody back: secrets, logos, and versions of a custom connector that was there. */
 export function cannotPutBack(run: Run, p: Plan): { key: string; reason: string }[] {
   const written = run.load<DeployJournal | null>('deploy-journal.json', null)?.written ?? run.load<DeployRecord | null>('deploy.json', null)?.objects ?? [];

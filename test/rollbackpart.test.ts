@@ -1,6 +1,6 @@
 /** Rolling back only some objects of a deployment: the rest stays deployed, everything is named, and nothing is taken back twice. */
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, listDeployments, reportHtml, rollbackObjects, startDeploy, startPlan, startRollback } from '../src/engine';
@@ -10,6 +10,7 @@ import { namesGiven } from '../src/rollbackpart';
 import { clearGroupCache } from '../src/roles';
 import { Run } from '../src/run';
 import { item } from '../src/testing/fakeTenant';
+import { main } from '../src/cli';
 import { Env, cli, setup } from './helpers';
 
 let env: Env;
@@ -145,4 +146,14 @@ test('the command line: --only with names, a name with a comma in it, and what s
   assert.deepEqual(['One', 'Two', 'Four'].map(value), ['new', 'old', 'old']);
   assert.equal(await cli('verify', '--run', 'runs/C1', '--actor', 'dee'), 0);
   assert.equal(await roll(), 0); assert.equal(value('One'), 'old');
+  // The next run of a pipeline starts from the files of the deployment again, which know nothing of the rollback before.
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/C2', '--ticket', 'C2', '--title', 'C2', '--author', 'ann', '--canaries', 'canaries.txt');
+  assert.equal(await cli('apply', '--run', 'runs/C2', '--actor', 'dee'), 0); assert.equal(await cli('verify', '--run', 'runs/C2', '--actor', 'dee'), 0);
+  cpSync('runs/C2', 'kept', { recursive: true });
+  const said: string[] = [], next = (...m: string[]) => { rmSync('runs/C2', { recursive: true }); cpSync('kept', 'runs/C2', { recursive: true }); said.length = 0; return main(['rollback', '--run', 'runs/C2', '--actor', 'dee', '--reason', 'test', ...m], (x) => said.push(String(x)), (x) => said.push(String(x))); };
+  assert.equal(await next('--only', 'TRANSFORM::Two'), 0, said.join('|'));
+  assert.equal(await next('--only', 'TRANSFORM::Four'), 0, said.join('|'));
+  assert.ok(said.includes('Rolled back already, by an earlier run: TRANSFORM::Two') && said.includes('Still deployed: 1 object.') && !said.includes('  TRANSFORM::Two'), said.join('|'));
+  assert.equal(await next(), 0, said.join('|'));
+  assert.deepEqual(['One', 'Two', 'Four'].map(value), ['old', 'old', 'old']);
 });
