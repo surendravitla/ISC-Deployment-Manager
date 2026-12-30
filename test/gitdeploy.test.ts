@@ -638,3 +638,12 @@ test('a custom connector: the same package is not sent twice, a rollback puts th
   await go(again);
   assert.deepEqual([inUse(), sent()], [2, 2], 'put in use without sending it once more');
 });
+
+test('a token that may read a repository and not write to it is told apart from a wrong address', async () => {
+  const { gitWith } = await import('../src/gitsource');
+  await exported();
+  writeFileSync(join(bare, 'hooks', 'pre-receive'), '#!/bin/sh\necho "Write access to repository not granted." >&2\nexit 1\n', { mode: 0o755 });
+  const work = join(env.dir, 'nowrite'); g(env.dir, 'clone', '--quiet', bare, work);
+  writeFileSync(join(work, 'x'), 'x'); g(work, 'add', '.'); g(work, 'commit', '-m', 'x');
+  await assert.rejects(gitWith({ url: bare, token: 't' } as any, work, ['push', '--quiet', 'origin', 'HEAD:refs/heads/x']), /can be read, but the access token may not write/);
+});

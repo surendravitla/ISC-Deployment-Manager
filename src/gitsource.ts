@@ -68,6 +68,10 @@ export async function gitWith(a: RepoAccess, cwd: string, args: string[]): Promi
     if (err.code === 'ENOENT') throw new IscError('Git is not installed on the computer that runs the app.');
     let said = (err.stderr || err.message).trim().split('\n').slice(-3).join(' ');
     if (a.token) said = said.split(a.token).join('(token)').split(Buffer.from(`x-access-token:${a.token}`).toString('base64')).join('(token)');
+    // Reading works, writing doesn't: another cure than a wrong address.
+    if (/Write access to repository not granted|not allowed to push|protected branch|pre-receive hook declined/i.test(said)) {
+      throw new IscError(`The repository can be read, but the access token may not write to it. Give the token the right to write the contents of this repository (on GitHub "Contents: Read and write"). Git said: ${said.slice(0, 200)}`);
+    }
     if (/could not read Username|Authentication failed|403|401|Repository not found|not found/i.test(said)) {
       throw new IscError(`The repository couldn't be read: the address is wrong, or the access token is missing, out of date or not allowed to read it. Git said: ${said.slice(0, 200)}`);
     }
