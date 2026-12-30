@@ -20,16 +20,22 @@ const scriptOf = (s: any): string => String(s?.connector ?? s?.connectorScriptNa
 const namesOf = (s: any): string[] => [s?.connectorName, s?.connectorAttributes?.connectorName, s?.connectorAttributes?.templateApplication, s?.type]
   .filter((x): x is string => typeof x === 'string' && !!x && !UUID.test(x));
 
+/** SailPoint lists a custom connector once for each of its tags: "Acme CRM (tag: latest)". */
+const withoutTag = (n: string): string => n.replace(/ \(tag: [^)]*\)$/, '');
+const tagged = (n: string): boolean => n !== withoutTag(n);
+
 /** Whether the source is made with the connector of this name. */
-export const namesMatch = (s: any, name: string): boolean => namesOf(s).includes(name);
+export const namesMatch = (s: any, name: string): boolean => namesOf(s).some((n) => withoutTag(n) === withoutTag(name));
 
 /** The name a person knows the connector by. */
-export const connectorNameOf = (s: any): string => namesOf(s)[0] ?? scriptOf(s);
+export const connectorNameOf = (s: any): string => withoutTag(namesOf(s)[0] ?? scriptOf(s));
 
 /** The same connector in the target: by its id where that is the same in every tenant, else by its name. */
 export function connectorIn(list: ListedConnector[], source: any): ListedConnector | undefined {
   const names = namesOf(source);
-  return list.find((c) => c.scriptName === scriptOf(source)) ?? names.map((n) => list.find((c) => c.name === n)).find(Boolean);
+  return list.find((c) => c.scriptName === scriptOf(source)) ?? names.map((n) => list.find((c) => c.name === n)
+    // Without a tag, or with one the target doesn't have: the version in use there.
+    ?? list.find((c) => tagged(c.name) && c.name === `${withoutTag(n)} (tag: latest)`) ?? list.find((c) => !tagged(c.name) && c.name === withoutTag(n))).find(Boolean);
 }
 
 /** True for a connector that runs in SailPoint's cloud, also one of your own. */

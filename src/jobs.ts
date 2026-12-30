@@ -109,7 +109,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   try {
     lock = acquire(dataDir, lockName(lockKey), runId ? `Deployment ${runId}` : 'This step', STOPPED_AFTER_MS);
   } catch (e) {
-    throw Object.assign(new Error(`Another step is already running for this deployment${(e as Error).message.includes(' on ') ? (e as Error).message.replace(/^.* is in use( on [^(]+).*$/, '$1') : ''}. Wait for it to finish.`), { status: 409, busy: true });
+    throw Object.assign(new Error(`Another step is already running for this deployment${(e as Error).message.includes(' on ') ? (e as Error).message.replace(/^.* is in use( on [^(]*[^( ]).*$/, '$1') : ''}. Wait for it to finish.`), { status: 409, busy: true });
   }
   // Two deployments are never written to the same tenant at once: each checked the tenant as it was before the other.
   let tenantLock: ReturnType<typeof acquire> | null = null;

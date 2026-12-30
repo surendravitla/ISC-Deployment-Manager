@@ -270,3 +270,12 @@ test('a secret inside the body of a request: named in the plan, shown nowhere, t
   await plan('CHG96', ['WORKFLOW::Acme Call'], { min_approvals: 0 });
   assert.match(json('runs/CHG96/plan.json').blockers.join(), /took a secret out of its steps/);
 });
+
+test('a custom SaaS connector is listed once for each tag: found by its name, and "latest" where the target lacks the tag', async () => {
+  const { connectorIn, connectorNameOf, namesMatch } = await import('../src/connectors');
+  const list = [{ name: 'Acme CRM (tag: latest)', scriptName: 'u-latest' }, { name: 'Acme CRM (tag: blue)', scriptName: 'u-blue' }, { name: 'Acme HR', scriptName: 'hr' }];
+  const at = (connectorName: string, connector = 'other') => connectorIn(list, { connector, connectorName })?.scriptName;
+  assert.deepEqual([at('Acme CRM (tag: blue)'), at('Acme CRM (tag: green)'), at('Acme CRM'), at('Acme HR'), at('Acme X'), at('Acme X', 'u-blue')], ['u-blue', 'u-latest', 'u-latest', 'hr', undefined, 'u-blue']);
+  assert.equal(connectorNameOf({ connectorName: 'Acme CRM (tag: latest)' }), 'Acme CRM');
+  assert.ok(namesMatch({ connectorName: 'Acme CRM (tag: latest)' }, 'Acme CRM'));
+});
