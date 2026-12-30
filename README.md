@@ -2,24 +2,29 @@
 
 | | |
 |---|---|
-| **Description** | Deploy configuration between SailPoint Identity Security Cloud (ISC) tenants, with a field-level plan, impact checks, approvals, rollback and evidence. |
+| **Description** | A deployment tool for SailPoint Identity Security Cloud (ISC), not only a backup of it. It plans a change field by field, shows in numbers who is affected, has it approved with separation of duties, fills in each tenant's own values, deploys it, checks it, rolls it back, keeps the evidence, and finds what was changed by hand. With screens and in pipelines; as a server or on a laptop; on Windows, Linux and Docker. |
 | **Author** | Surendra Vitla |
 | **Legal Agreement** | By using this item, you agree to SailPoint's Terms of Service for the Developer Community. |
 | **Supported by** | Community developed. Not part of any SailPoint support plan or SLA. |
 | **License** | MIT. See [LICENSE](LICENSE). |
 
-Deploy configuration between SailPoint Identity Security Cloud (ISC) tenants the way an auditor and a production owner would want it:
+ISC Deployment Manager moves configuration between SailPoint Identity Security Cloud (ISC) tenants the way an auditor and a production owner would want it. It is a
+deployment tool: saving the configuration in Git is one of its features, not its purpose.
 
 - **Approvals with separation of duties.** The author can't approve, and the approver can't deploy. Risky changes ask for more people: by type, by risk, by how many
   people are affected. Approvals count for exactly the plan that was read, and are checked again when the deploy starts.
 - **What it does to people, in numbers, before it is approved.** Who gains or loses access, who would break a separation of duties policy, who gets another
   lifecycle state. The plan opens with what could break something in production, the worst first.
-- **Rollback.** One click puts back every object as it was, field by field, and removes what was added. A deployment that was cut off is finished or undone, never left half done.
+- **Rollback.** One click puts back every object as it was, field by field, and removes what was added. What SailPoint never hands out, such as a password, is not touched. A deployment that was cut off is finished or undone, never left half done.
 - **Evidence.** Who planned, approved and deployed what, with chained records, a report, a PDF for the change board, and a copy in your own storage or security log.
-- **Production keeps its own.** Addresses, accounts and passwords, the create profile, correlation and schedules of a source, the secrets and on/off state of
-  a workflow stay as production has them. Nothing from the sandbox is written over them by accident.
+- **Values per tenant.** One copy of each object works everywhere: addresses, accounts and lists are filled in for the tenant it goes to.
+- **Nothing changes behind your back.** It finds what was changed by hand, says who did it, and brings it back or records it in Git. A tenant can be marked as
+  changed only through deployments.
+- **Production keeps its own.** Addresses, accounts and passwords, and the secrets and on/off state of a workflow stay as production has them. So do the create profile,
+  correlation, schema and schedules of a source, each by its own switch. The plan says what was kept.
 
-It runs on a server for a team, on one Windows computer, or as a step in GitHub, GitLab, Azure DevOps and Jenkins.
+It has screens for people and a command line for pipelines (GitHub, GitLab, Azure DevOps, Jenkins). It runs as a server for a team or on one person's Windows computer, on
+Windows, Linux and Docker.
 
 ![The plan of a deployment](docs/screen-plan.png)
 
@@ -1004,8 +1009,14 @@ needs no folder and no push. With a folder set, each file is marked new, changed
 
 The files hold all a deploy needs later: names for the ids inside an object, and for a source also the copy SailPoint's
 API returns, which has fields an export leaves out. Change `object` in a file; leave `api`, `id` and `references` alone.
-A connector rule's code is in a `.bsh` file beside its `.json`, so a review shows its changes line by line. Objects listed
+A rule's code is in a `.bsh` file beside its `.json`, so a review shows its changes line by line. Objects listed
 under Settings, Git, "Never export" are left out.
+A file is written only when it says something new. SailPoint gives fields and many lists in another order each time it is asked; that is not a change, and the file that is there stays as it
+is. There is no limit on the size of an object or the number of files.
+
+**A copy at set times.** Settings, Git, can keep a copy of whole tenants in Git every so many hours: each tenant has a branch of its own (`configuration/<tenant>`), with one commit whenever
+something changed and none when nothing did. Files of deleted objects are taken out.
+
 With no folder set, the export goes to the repository under Settings, Connections, with its access token: a new branch
 is pushed, never the default one, and the page links to where you open the pull request.
 
@@ -1143,6 +1154,13 @@ back are taken into the starting point without an alert. The Deployments page sh
 ```json
 "drift": { "every_hours": 6, "stages": ["qa", "prod"], "types": ["SOURCE", "TRANSFORM", "ROLE", "ACCESS_PROFILE", "IDENTITY_PROFILE"] }
 ```
+
+**Changed only through deployments.** Under Settings, Drift and daily summary, a tenant can be marked this way. Then every change made by hand is a violation: the tenant is checked
+at least every 6 hours, the admins are told whatever is chosen under Notifications, and accepting the change needs a reason that is kept in the history.
+
+Under each list of changes there are two ways on. **Bring back as it was** makes a plan that sets the objects back to the starting point, with the usual checks and approvals: changed
+and deleted objects come back, and added ones are deleted when "Delete in the target" is switched on. **Record it in Git** prepares the files of exactly those objects, and takes out the
+files of deleted ones.
 
 The first check saves the starting point. A change made directly to an object between that object's deploy
 and the next check is taken in without an alert; checking often keeps that window short.

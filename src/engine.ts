@@ -27,7 +27,7 @@ import { type DeployFrom, type SecretEnv, type TenantValue, validateExtras, feat
 import { deleteFeature, notDeletedReason } from './deletes';
 import { readSafety, runSafetyCheck } from './sourceroute';
 import { importConfig } from './spimport';
-import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
+import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, keepCopy, exportExtras, exportable } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
 import { shownValue } from './secrets';
@@ -51,7 +51,7 @@ import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deploy
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, writersOf, worksAlone } from './policy';
 import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, substitute, windowProblem } from './governance';
-import { DriftReport, acceptDrift, checkDrift, driftCount, driftDue, latestDrift, markDeployed, outsideChanges, shownDrift, OutsideChange } from './tenantdrift';
+import { DriftReport, acceptDrift, baselineObjects, checkDrift, driftCount, driftDue, latestDrift, markDeployed, outsideChanges, shownDrift, OutsideChange } from './tenantdrift';
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { sameTenant, tenantWord } from './tenantname';
@@ -1403,7 +1403,7 @@ export interface NewDeployment {
   attachments?: Attachment[];
   /** Objects to delete in the target (TYPE::name), as planned changes. */
   deletes?: string[];
-  /** One earlier version of an object of this tenant, planned again. */
+  /** One earlier version of an object of this tenant, planned again; `run` "baseline": objects changed by hand, as they were before. */
   restore?: { run: string; side: 'before' | 'after' };
   /** People in the target chosen as owners in place of sandbox owners it doesn't have. */
   owners?: OwnerChoice[];
@@ -1586,7 +1586,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   if ((req.attachments ?? []).length > 50) throw new EngineError(`Attach at most 50 files to a deployment. ${req.attachments!.length} are attached.`, 400);
   const chosen = resolveChecks(policy, cleanChecks(req.checks));
   const inc = req.includeDependencies === 'all' ? 'all' : req.includeDependencies === 'required' ? 'required' : false;
-  const again = req.restore && !prevBundle ? earlierVersion(o, req.restore, req.keys?.[0] ?? '', needStageClient(stage).tenantName) : null;
+  const again = !req.restore || prevBundle ? null : req.restore.run === BASELINE ? asBefore(o, stage.name, keys) : [earlierVersion(o, req.restore, req.keys?.[0] ?? '', needStageClient(stage).tenantName)];
   const gitRef = prevBundle || again ? '' : String(req.gitRef ?? '').trim();
   if (gitRef) {
     checkRef(gitRef);
@@ -1626,7 +1626,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (waiting.length) run.audit('left-for-later', who.name, { objects: waiting.length });
   }
   if (given.length) run.audit('owners-chosen', who.name, { owners: given.map((c) => ({ from: c.from, to: c.to, standIn: !!c.standIn })), remembered: !!req.rememberOwners });
-  if (again) { run.save('restore.json', req.restore); run.audit('earlier-version', who.name, { from: req.restore!.run, side: req.restore!.side, object: keys[0] }); }
+  if (again) { run.save('restore.json', req.restore); run.audit('earlier-version', who.name, { from: req.restore!.run, side: req.restore!.side, object: keys[0] ?? '', objects: keys.length }); }
   run.audit('requested', who.name, { objects: keys.length, stage: stage.name, previousRun: previous?.runId ?? null, checksChanged: Object.keys(cleanChecks(req.checks)) });
   const work = async (step: (s: string) => void) => {
     const startedAt = Date.now();
@@ -1641,8 +1641,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       step(`Reusing the bundle verified in ${previous!.stage} (${previous!.runId})`);
       bundle = prevBundle;
     } else if (again) {
-      step(`Taking ${keys[0]} as it was in ${req.restore!.run}`);
-      bundle = { version: 1, timestamp: new Date().toISOString(), tenant: dst.tenantName, description: `iscdm bundle ${id}`, options: {}, objects: [again] } as unknown as ExportDoc;
+      step(req.restore!.run === BASELINE ? `Taking ${keys.length} object${keys.length === 1 ? '' : 's'} as ${dst.tenantName} had them before they were changed by hand` : `Taking ${keys[0]} as it was in ${req.restore!.run}`);
+      bundle = { version: 1, timestamp: new Date().toISOString(), tenant: dst.tenantName, description: `iscdm bundle ${id}`, options: {}, objects: again } as unknown as ExportDoc;
     } else if (gitRef) {
       step('Reading the chosen objects from Git');
       const files = await fromGit(o, gitRef);
@@ -1714,6 +1714,14 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   });
   const job = go();
   return { ...job, deploymentId: id };
+}
+
+const BASELINE = 'baseline';
+/** Objects somebody changed by hand, as they were before; never cut short in silence. */
+function asBefore(o: EngineOptions, stage: string, keys: string[]): SpItem[] {
+  const found = baselineObjects(dataDirOf(o), stage, keys), have = new Set(found.map(keyOf)), gone = keys.filter((k) => !have.has(k));
+  if (gone.length) throw new EngineError(`The app has no earlier copy of ${gone.slice(0, 5).join(', ')}. Check for changes again.`, 409);
+  return found;
 }
 
 function earlierVersion(o: EngineOptions, r: { run: string; side: 'before' | 'after' }, key: string, tenant: string): SpItem {
@@ -2103,7 +2111,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCredentials(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCredentials(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
       try {
         await step();
       } catch {
@@ -2530,18 +2538,24 @@ export interface DriftStage {
   latest: DriftReport | null;
   count: number;
   everyHours: number;
+  /** Changed only through deployments (Settings): a change by hand is a violation. */
+  onlyDeployments: boolean;
   running: boolean;
   lastJob: JobRecord | null;
 }
+
+const onlyByDeployment = (policy: Policy, stage: string): boolean => !!policy.drift.only_deployments?.includes(stage);
+/** A tenant that is changed only through deployments is always watched. */
+const hoursBetween = (policy: Policy, stage: string): number => policy.drift.every_hours || (onlyByDeployment(policy, stage) ? 6 : 0);
 
 /** The last check per watched stage (lists capped for the screen). */
 export async function driftStatus(o: EngineOptions, viewer: Viewer | null): Promise<DriftStage[]> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
-  return stages(o).filter((st) => !policy.drift.stages?.length || policy.drift.stages.includes(st.name)).map((st) => {
+  return stages(o).filter((st) => !policy.drift.stages?.length || policy.drift.stages.includes(st.name) || onlyByDeployment(policy, st.name)).map((st) => {
     const latest = shownDrift(dataDirOf(o), st.name);
     const trimmed = latest ? { ...latest, added: latest.added.slice(0, 50), removed: latest.removed.slice(0, 50), changed: Object.fromEntries(Object.entries(latest.changed).slice(0, 50)) } : null;
-    return { stage: st.name, tenant: stageClient(st)?.tenantName ?? null, latest: trimmed, count: driftCount(latest), everyHours: policy.drift.every_hours, running: isBusy(`drift:${st.name}`, dataDirOf(o)), lastJob: lastJobFor(o, `drift:${st.name}`) };
+    return { stage: st.name, tenant: stageClient(st)?.tenantName ?? null, latest: trimmed, count: driftCount(latest), everyHours: hoursBetween(policy, st.name), onlyDeployments: onlyByDeployment(policy, st.name), running: isBusy(`drift:${st.name}`, dataDirOf(o)), lastJob: lastJobFor(o, `drift:${st.name}`) };
   });
 }
 
@@ -2571,11 +2585,12 @@ async function runDrift(o: EngineOptions, st: Stage, actor: string, step: (s: st
   const sig = (x: DriftReport | null) => (x ? JSON.stringify([x.added, x.removed, Object.keys(x.changed)]) : '');
   if (n && (sig(r) !== sig(before) || before?.accepted)) {
     const items = [...r.added.map((k) => `Created: ${k}`), ...r.removed.map((k) => `Deleted: ${k}`), ...Object.entries(r.changed).map(([k, f]) => `Changed: ${k} (${f.slice(0, 3).join(', ')}${f.length > 3 ? ', ...' : ''})`)];
+    const rule = onlyByDeployment(policy, st.name);
     await notify(policy, {
-      event: 'drift_found', runId: '', ticket: '', title: '', target: r.tenant, actor: '',
+      event: 'drift_found', runId: '', ticket: '', title: '', target: r.tenant, actor: '', ...(rule ? { alarm: true, heading: 'Changed by hand, against the rule' } : {}),
       summary: `${n} object${n === 1 ? '' : 's'} in ${r.tenant} (${st.name}) changed since ${r.baselineAt.slice(0, 10)} without a deployment. Somebody changed them directly in SailPoint, or SailPoint did.`,
-      stage: st.name, detailsTitle: 'What changed', todo: 'Open the app and review the changes. Accept them, or plan a deployment that sets them back.',
-      lead: `${n} object${n === 1 ? ' was' : 's were'} changed in ${r.tenant} since ${r.baselineAt.slice(0, 10)} without a deployment.`, facts: [['Tenant', `${r.tenant} (${st.name})`], ['Changed by', 'Somebody working directly in SailPoint, or SailPoint itself']],
+      stage: st.name, detailsTitle: 'What changed', todo: rule ? 'Open the app: bring the objects back as they were, or record the change in Git and deploy it like any other.' : 'Open the app and review the changes. Accept them, or plan a deployment that sets them back.',
+      lead: `${n} object${n === 1 ? ' was' : 's were'} changed in ${r.tenant} since ${r.baselineAt.slice(0, 10)} without a deployment.${rule ? ' This tenant is changed only through deployments.' : ''}`, facts: [['Tenant', `${r.tenant} (${st.name})`], ['Changed by', 'Somebody working directly in SailPoint, or SailPoint itself']],
       // An object SailPoint holds without a name is known by its id only.
       details: [...items.map((x) => x.replace(/::[0-9a-f]{32}(?= |$)/, (id) => `${id} (it has no name)`)).slice(0, 15), ...(items.length > 15 ? [`and ${items.length - 15} more`] : [])],
       home: true,
@@ -2596,22 +2611,81 @@ export async function startDriftCheck(o: EngineOptions, viewer: Viewer | null, s
 }
 
 /** Makes the tenant as last checked the new baseline. */
-export async function acceptDriftNow(o: EngineOptions, viewer: Viewer | null, stageName?: string): Promise<DriftReport> {
+export async function acceptDriftNow(o: EngineOptions, viewer: Viewer | null, stageName?: string, reason = ''): Promise<DriftReport> {
   const who = await mustApproveOrDeploy(o, viewer);
   const st = stageNamed(o, stageName);
+  if (onlyByDeployment(policyOf(o), st.name) && reason.trim().length < 5) throw new EngineError('This tenant is changed only through deployments. Say why the change is accepted; it is kept with the history.', 400);
   try {
-    return acceptDrift(dataDirOf(o), st.name, who.name);
+    return acceptDrift(dataDirOf(o), st.name, who.name, reason.trim().slice(0, 500));
   } catch (e) {
     throw new EngineError((e as Error).message, 409);
   }
 }
 
+/** What was changed by hand in this tenant, as last checked. */
+function byHand(o: EngineOptions, stage: string): { latest: DriftReport; changed: string[] } {
+  const latest = latestDrift(dataDirOf(o), stage);
+  if (!latest || latest.accepted || !driftCount(latest)) throw new EngineError('Nothing was changed by hand since the last check.', 409);
+  return { latest, changed: Object.keys(latest.changed) };
+}
+
+/** Plans everything that was changed by hand back to how it was: an ordinary deployment, with its checks and approvals. */
+export async function bringBack(o: EngineOptions, viewer: Viewer | null, body: { stage?: string; ticket?: string }): Promise<JobRecord & { deploymentId: string; left: string[] }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const policy = policyOf(o), st = stageNamed(o, body.stage), { latest, changed } = byHand(o, st.name), left: string[] = [];
+  const typeOf = (k: string) => k.split('::')[0];
+  // A source that is there keeps its passwords, as only its other fields are written. One that is gone can't come back from a copy without them.
+  const keys = [...changed, ...latest.removed].filter((k) => { const why = typeOf(k) === 'SOURCE' && k in latest.changed ? null : NOT_RESTORED[typeOf(k)]; if (why) left.push(`${k}: ${why}`); return !why; });
+  const may = cleanDeletes(latest.added), deletes = featureOn(policy.extras, 'deletes') ? may : [];
+  for (const k of latest.added.filter((x) => !deletes.includes(x))) left.push(`${k}: it was added by hand. ${may.includes(k) ? 'An admin can switch on "Delete in the target" under Settings, Features; then it is deleted with the rest.' : 'Delete it in SailPoint.'}`);
+  if (!keys.length && !deletes.length) throw new EngineError(`None of it can be brought back by the app. ${left.slice(0, 5).join(' ')}`, 409);
+  const job = await startPlan(o, viewer, { ticket: String(body.ticket ?? ''), title: `Bring ${latest.tenant} back to how it was before changes by hand`, keys, deletes, canaries: [], stage: st.name, restore: { run: BASELINE, side: 'before' } });
+  return { ...job, left };
+}
+
+/** Prepares the files of what was changed by hand, to record it in Git. Confirmed and pushed on the Export to Git page. */
+export async function recordInGit(o: EngineOptions, viewer: Viewer | null, body: { stage?: string }): Promise<JobRecord> {
+  const who = await mustHaveRole(o, 'authors', viewer);
+  if (!policyOf(o).extras.features.git_export) throw new EngineError(featureOffText('git_export'), 409);
+  const st = stageNamed(o, body.stage), { latest, changed } = byHand(o, st.name);
+  return startJob(dataDirOf(o), 'export', `git-export-${Date.now().toString(36)}`, who.name, async (step) => ({ id: (await gitPreview(o, viewer, { keys: [...latest.added, ...changed], side: st.name, gone: latest.removed }, step)).id }));
+}
+
+/** Keeps a copy of whole tenants in Git at set times, each on a branch of its own: configuration/<tenant>. */
+export async function runDueCopies(o: EngineOptions, at = new Date()): Promise<{ tenant: string; changed: number; error?: string }[]> {
+  const policy = policyOf(o), g = policy.extras.git, access = repoAccess();
+  if (!g.copy_every_hours || !g.push || !featureOn(policy.extras, 'git_export')) return [];
+  const file = join(dataDirOf(o), 'cache', 'git-copies.json');
+  const known: Record<string, CopyState> = existsSync(file) ? JSON.parse(readText(file)) : {};
+  const out: { tenant: string; changed: number; error?: string }[] = [];
+  for (const name of g.copy_of) {
+    if (known[name] && at.getTime() - Date.parse(known[name].at) < g.copy_every_hours * 3600_000) continue;
+    const c = name === 'sandbox' ? client(o, 'source') : stageClient(stages(o).find((x) => x.name === name) ?? ({} as Stage));
+    if (!c) continue;
+    const state: CopyState = { at: at.toISOString(), tenant: c.tenantName, branch: `configuration/${branchName(c.tenantName)}`, changed: 0, commit: known[name]?.commit ?? null };
+    try {
+      if (!access) throw new EngineError('No repository is connected (Settings, Connections).', 409);
+      const doc = await exportConfig(c, undefined, 'iscdm copy for Git'), items = exportable(doc.objects, g.never_export);
+      const pv = stageExport(items, [], join(dataDirOf(o), 'git-exports'), '', await exportExtras(c, doc.objects, items, dataDirOf(o)));
+      const r = await keepCopy(pv, { access: { ...access, url: checkUrl(access.url) }, workDir: join(dataDirOf(o), 'git-work', 'copy'), subfolder: checkFolder(g.subfolder), branch: state.branch, message: `Configuration of ${c.tenantName}, ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC` });
+      state.changed = r.changed; if (r.commit) state.commit = r.commit;
+    } catch (e) { state.error = (e as Error).message.slice(0, 400); }
+    known[name] = state;
+    makeDir(join(dataDirOf(o), 'cache'));
+    writeFileSync(file, JSON.stringify(known));
+    out.push({ tenant: c.tenantName, changed: state.changed, ...(state.error ? { error: state.error } : {}) });
+  }
+  return out;
+}
+interface CopyState { at: string; tenant: string; branch: string; changed: number; commit: string | null; error?: string }
+export function gitCopies(o: EngineOptions): Record<string, CopyState> { const f = join(dataDirOf(o), 'cache', 'git-copies.json'); return existsSync(f) ? JSON.parse(readText(f)) : {}; }
+
 export async function runDueDrift(o: EngineOptions, at = new Date()): Promise<{ stage: string; changes: number }[]> {
   const policy = policyOf(o);
   const out: { stage: string; changes: number }[] = [];
   for (const st of stages(o)) {
-    if (policy.drift.stages?.length && !policy.drift.stages.includes(st.name)) continue;
-    if (!driftDue(dataDirOf(o), st.name, policy.drift.every_hours, at) || !stageClient(st)) continue;
+    if (policy.drift.stages?.length && !policy.drift.stages.includes(st.name) && !onlyByDeployment(policy, st.name)) continue;
+    if (!driftDue(dataDirOf(o), st.name, hoursBetween(policy, st.name), at) || !stageClient(st)) continue;
     const r = await runDrift(o, st, 'drift check');
     out.push({ stage: st.name, changes: driftCount(r) });
   }
@@ -2672,7 +2746,7 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
     const n = r && !r.accepted ? driftCount(r) : 0;
     if (n) {
       drift += n;
-      lines.push(`Changed outside the app: ${n} object${n === 1 ? '' : 's'} in ${r!.tenant} (${st.name}), checked ${r!.at.slice(0, 16).replace('T', ' ')} UTC`);
+      lines.push(`${onlyByDeployment(policy, st.name) ? 'Changed by hand, against the rule' : 'Changed outside the app'}: ${n} object${n === 1 ? '' : 's'} in ${r!.tenant} (${st.name}), checked ${r!.at.slice(0, 16).replace('T', ' ')} UTC`);
     }
   }
   lines.push(...credentialsKnown(o).flatMap((c) => warningOf(c, at) ?? []));
@@ -2812,6 +2886,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     editReason: r.allowed ? undefined : r.reason,
     stages: stagesOf(policy).map((s) => s.name),
     fileOnly: FILE_ONLY,
+    gitCopies: gitCopies(o),
     sourceParts: SOURCE_PARTS.map(({ id, label, detail }) => ({ id, label, detail })),
     practices: PRACTICES.map(({ id, label, detail }) => ({ id, label, detail })),
     lastChange: lastSettingsChange(o.policyPath ?? null),
@@ -3326,7 +3401,7 @@ export async function preparedExport(o: EngineOptions, viewer: Viewer | null, ex
   return stagedExport(o, exportId) as GitPreviewView;
 }
 
-export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: { keys?: string[]; side?: string }, step: (s: string) => void = () => undefined): Promise<GitPreviewView> {
+export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: { keys?: string[]; side?: string; gone?: string[] }, step: (s: string) => void = () => undefined): Promise<GitPreviewView> {
   await mustHaveRole(o, 'authors', viewer);
   const policy = policyOf(o);
   if (!policy.extras.features.git_export) throw new EngineError(featureOffText('git_export'), 409);
@@ -3338,14 +3413,14 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   step(`Reading ${c.tenantName}`);
   const doc = await exportConfig(c, undefined, 'iscdm git export');
   step('Writing the files');
-  const items = exportable(keys.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects, g.never_export);
+  const items = exportable(keys.length || body.gone?.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects, g.never_export);
   const extras = await exportExtras(c, doc.objects, items, dataDirOf(o));
   // The placeholders stand for what this tenant has: of a stage, its own values rather than the sandbox's.
   const values = !policy.extras.features.tenant_values ? [] : !from.stage ? policy.extras.tenant_values : policy.extras.tenant_values.flatMap((v) => {
     const own = valueFor(v, [from.stage!, c.tenantName]);
     return own === undefined ? [] : [{ ...v, values: { ...v.values, Sandbox: own } }];
   });
-  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder, extras);
+  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder, { ...extras, gone: body.gone });
   const access = g.folder ? null : repoAccess();
   const info = g.folder ? await repoInfo(g.folder) : access ? { isRepo: true, remote: checkUrl(access.url), defaultBranch: g.read_branch } : { isRepo: false, remote: '', defaultBranch: '' };
   const all = { ...pv, tenant: c.tenantName, remote: info.remote, defaultBranch: info.defaultBranch, isRepo: info.isRepo, branch: branchName(g.branch), push: g.push };

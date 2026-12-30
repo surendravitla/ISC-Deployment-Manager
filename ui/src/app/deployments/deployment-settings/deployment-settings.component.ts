@@ -582,6 +582,9 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     p.on = on ? [...p.on.filter((x) => x !== id), id] : p.on.filter((x) => x !== id);
     this.touched();
   }
+  /** A stage by the tenant it is. */
+  stageTenant(s: string): string { return this.frame.caps()?.stages?.find((x) => x.name === s)?.tenant ?? s; }
+  withOrWithout(list: string[], id: string, on: boolean): string[] { return on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id); }
   togglePart(id: string, on: boolean): void {
     const k = this.draft()!.extras.source_keeps;
     k.parts = on ? [...k.parts.filter((x) => x !== id), id] : k.parts.filter((x) => x !== id);

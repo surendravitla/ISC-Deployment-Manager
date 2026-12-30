@@ -31,7 +31,7 @@ export interface DriftReport {
   adopted: string[];
   /** Kinds of objects watched for the first time by this check: nothing is reported for them yet. */
   started?: string[];
-  accepted?: { by: string; at: string };
+  accepted?: { by: string; at: string; reason?: string };
   /** What SailPoint's own audit says of an object found by this check. No entry: it names nobody for it. */
   who?: Record<string, AuditLine[]>;
   /** SailPoint's audit could not be read. */
@@ -261,18 +261,24 @@ export async function checkDrift(client: IscClient, dataDir: string, stage: stri
 }
 
 /** Makes the tenant as last read the new baseline. */
-export function acceptDrift(dataDir: string, stage: string, actor: string): DriftReport {
+export function acceptDrift(dataDir: string, stage: string, actor: string, reason = ''): DriftReport {
   const dir = dirOf(dataDir, stage);
   const latest = latestDrift(dataDir, stage);
   if (!latest || !existsSync(join(dir, 'current.json'))) throw new Error('Check for changes first.');
   const reading = readJson<{ reading?: Record<string, string> }>(join(dir, 'baseline.json'), {}).reading;
   writeJson(join(dir, 'baseline.json'), { at: now(), doc: readJson(join(dir, 'current.json'), null), ...(reading ? { reading } : {}) });
   writeJson(join(dir, 'adopt.json'), []);
-  latest.accepted = { by: actor, at: now() };
+  latest.accepted = { by: actor, at: now(), ...(reason ? { reason } : {}) };
   writeJson(join(dir, 'latest.json'), latest);
   const history = driftHistory(dataDir, stage);
   if (history.length) { history[history.length - 1].accepted = latest.accepted; writeJson(join(dir, 'history.json'), history); }
   return latest;
+}
+
+/** Objects of the starting point, as the tenant had them before somebody changed them by hand. */
+export function baselineObjects(dataDir: string, stage: string, keys: string[]): SpItem[] {
+  const base = readJson<{ doc: ExportDoc } | null>(join(dirOf(dataDir, stage), 'baseline.json'), null), want = new Set(keys);
+  return (base?.doc.objects ?? []).filter((x) => want.has(keyOf(x)));
 }
 
 /** Whether a scheduled check is due. */

@@ -18,7 +18,7 @@ import nodemailer from 'nodemailer';
 import { IscClient } from './client';
 import { NotifyEvent, Policy } from './policy';
 import { multipart } from './endpoints';
-import { approverEmails, emailOf } from './roles';
+import { adminEmails, approverEmails, emailOf } from './roles';
 
 export interface NoticeContext {
   event: NotifyEvent;
@@ -31,6 +31,8 @@ export interface NoticeContext {
   details?: string[];
   /** Instead of the usual words for the event, e.g. a deploy that paused and didn't fail. */
   heading?: string;
+  /** Sent whatever is chosen under Notifications, and to the admins as well. */
+  alarm?: boolean;
   /** Who asked for the deployment, by user name: told what becomes of it. */
   requester?: string;
   /** The stage's name, said beside the tenant ("production"). */
@@ -170,7 +172,7 @@ const slack = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt
 
 export async function notify(policy: Policy, ctx: NoticeContext, client: IscClient | null, env: NodeJS.ProcessEnv = process.env): Promise<NotifyResult[]> {
   // A token that ends is always told: nothing works afterwards.
-  if (ctx.event !== 'credential_ends' && !policy.notifications.events.includes(ctx.event)) return [];
+  if (ctx.event !== 'credential_ends' && !ctx.alarm && !policy.notifications.events.includes(ctx.event)) return [];
   const m = messageOf(ctx);
   const title = m.subject;
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
@@ -181,6 +183,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
     tasks.push(['Email', async () => {
       const to = new Set(policy.notifications.email.to);
       if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(policy, client)).forEach((e) => to.add(e));
+      if (ctx.alarm) (await adminEmails(policy, client).catch(() => [])).forEach((e) => to.add(e));
       if (ctx.requester && ctx.event !== 'planned' && policy.notifications.email.requester !== false) for (const e of await emailOf(ctx.requester, client)) to.add(e);
       await sendEmail([...to], title, asText(m, links), asHtml(m, links), env);
       return [...to];

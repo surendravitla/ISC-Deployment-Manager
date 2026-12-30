@@ -75,8 +75,18 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/drift/check', { stage });
   }
 
-  acceptDrift(stage: string): Promise<unknown> {
-    return this.post<unknown>('deployments/drift/accept', { stage });
+  acceptDrift(stage: string, reason = ''): Promise<unknown> {
+    return this.post<unknown>('deployments/drift/accept', { stage, reason });
+  }
+
+  /** Plans what was changed by hand back to how it was. */
+  bringBack(stage: string, ticket: string): Promise<{ deploymentId: string; left: string[] }> {
+    return this.post('deployments/drift/bring-back', { stage, ticket });
+  }
+
+  /** Prepares the files of what was changed by hand. */
+  recordInGit(stage: string): Promise<JobRecord> {
+    return this.post<JobRecord>('deployments/drift/record', { stage });
   }
 
   /** The table of values: with other rows, or read from a file. Nothing is saved. */

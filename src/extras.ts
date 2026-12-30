@@ -81,6 +81,10 @@ export interface GitSettings {
   deploy_from: DeployFrom;
   /** Objects (TYPE::name) an export to Git always leaves out. */
   never_export: string[];
+  /** Hours between copies of the whole configuration into Git, each tenant on a branch of its own (0: none). */
+  copy_every_hours: number;
+  /** Which tenants: "sandbox", and stages by their name. */
+  copy_of: string[];
 }
 
 export interface Extras {
@@ -113,7 +117,7 @@ export const DEFAULT_EXTRAS: Extras = {
   secret_env: [],
   missing_values: {},
   tenant_names: {},
-  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either', never_export: [] },
+  git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either', never_export: [], copy_every_hours: 0, copy_of: ['sandbox'] },
   network_address: '',
   owner_match: 'name',
   connector_file_approval: true,
@@ -176,8 +180,12 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     subfolder: String(g.subfolder ?? 'config').trim().replace(/^\/+|\/+$/g, ''),
     deploy_from: DEPLOY_FROM.includes(g.deploy_from) ? g.deploy_from : 'either',
     never_export: strList(g.never_export),
+    copy_every_hours: Math.min(168, Math.max(0, Math.floor(Number(g.copy_every_hours) || 0))),
+    copy_of: g.copy_of === undefined ? ['sandbox'] : strList(g.copy_of),
   };
   for (const k of git.never_export) if (!/^[A-Z_]+::.+/.test(k)) problems.push(`Never export: "${k}" should be TYPE::name, for example WORKFLOW::Sandbox Data Reset.`);
+  if (git.copy_every_hours && (!features.git_export || !git.push)) problems.push('Git: a copy at set times needs "Export to Git" under Features and "Push after exporting".');
+  if (git.copy_every_hours && !git.copy_of.length) problems.push('Git: choose which tenants to keep a copy of.');
   if (git.deploy_from === 'git' && features.git_deploy !== true) problems.push('Git: to deploy only from Git, switch on "Deploy from Git" under Features first.');
   try { checkRef(git.read_branch); checkFolder(git.subfolder); } catch (e) { problems.push(`Git: ${(e as Error).message}`); }
   if (/^(main|master|trunk|develop)$/i.test(git.branch)) problems.push('Git: the export branch must be a new branch, not the default one.');

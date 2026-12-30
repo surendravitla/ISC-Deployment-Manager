@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterModule } from '@angular/router';
+import { Router, RouterModule } from '@angular/router';
 import { FrameService, stageKind } from '../frame.service';
 import { PlainPipe } from './plain.pipe';
 import { IconComponent } from '../ui/icon.component';
@@ -25,6 +25,7 @@ import { plural, saveBase64, shownStatus, splitKey, statusText, when } from './d
 export class DeploymentsComponent implements OnInit {
   private readonly api = inject(DeploymentsApiService);
   readonly frame = inject(FrameService);
+  private readonly router = inject(Router);
 
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -78,11 +79,36 @@ export class DeploymentsComponent implements OnInit {
     }
   }
 
+  /** The change ticket for bringing back, or the reason for accepting, typed under the list of changes. */
+  readonly driftText = signal('');
+  readonly broughtLess = signal<{ id: string; left: string[] } | null>(null);
+  async bringBack(d: DriftStage): Promise<void> {
+    this.driftError.set(null); this.driftBusy.set(d.stage);
+    try {
+      const r = await this.api.bringBack(d.stage, this.driftText().trim());
+      this.driftText.set('');
+      if (r.left.length) this.broughtLess.set({ id: r.deploymentId, left: r.left });
+      else await this.router.navigate(['/deployment'], { queryParams: { id: r.deploymentId } });
+    } catch (e) {
+      this.driftError.set(e instanceof Error ? e.message : 'It could not be planned.');
+    } finally { this.driftBusy.set(null); }
+  }
+  async recordInGit(stage: string): Promise<void> {
+    this.driftError.set(null); this.driftBusy.set(stage);
+    try {
+      this.api.keep('export', await this.api.recordInGit(stage));
+      await this.router.navigate(['/deployment-export']);
+    } catch (e) {
+      this.driftError.set(e instanceof Error ? e.message : 'The files could not be prepared.');
+    } finally { this.driftBusy.set(null); }
+  }
+
   async acceptDrift(stage: string): Promise<void> {
     this.driftError.set(null);
     this.driftBusy.set(stage);
     try {
-      await this.api.acceptDrift(stage);
+      await this.api.acceptDrift(stage, this.driftText().trim());
+      this.driftText.set('');
       this.drift.set(await this.api.drift());
     } catch (e) {
       this.driftError.set(e instanceof Error ? e.message : 'Could not accept the changes.');
@@ -220,7 +246,7 @@ export class DeploymentsComponent implements OnInit {
       out.push({ icon: 'alert', tone: 'bad', title: `${r.title || r.ticket || r.id}`, text: r.problems && !r.deployedAt ? `${r.status}. ${this.about(r)}.` : `${r.status}.`, link: 'Open it', id: r.id });
     }
     for (const d of this.drift().filter((x) => x.count && !x.latest?.accepted)) {
-      out.push({ icon: 'clock', tone: 'info', title: `${d.tenant || d.stage} changed outside the app`,
+      out.push({ icon: d.onlyDeployments ? 'alert' : 'clock', tone: d.onlyDeployments ? 'bad' : 'info', title: d.onlyDeployments ? `${d.tenant || d.stage} was changed by hand, against the rule` : `${d.tenant || d.stage} changed outside the app`,
         text: `${d.count} ${plural('object', d.count)} changed since ${when(d.latest?.baselineAt)}.`, link: 'See what changed', go: d.stage });
     }
     return out;

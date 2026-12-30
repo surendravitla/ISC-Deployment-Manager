@@ -42,7 +42,7 @@
   "The settings file was edited outside the app, so the roles and rules in use may not be what an admin set. An admin can check them under Settings and save to",
   "Waiting on your team",
   "Compares each tenant with how the app last knew it. Deployments of this app",
-  "Bring these into the sandbox, deploy over them, or choose \"Accept as is\" once they're",
+  "Or bring them into the sandbox, or choose \"Accept as is\" once they are intended",
   "Search",
   "Open New deployment",
   "Nothing waiting",

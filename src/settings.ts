@@ -68,7 +68,7 @@ export interface Settings {
   deploy_rights: DeployRight[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: EvidenceSettings;
-  drift: { every_hours: number; keep_days: number };
+  drift: { every_hours: number; keep_days: number; only_deployments: string[] };
   digest: DigestSettings;
   notifications: NotificationSettings;
   ticket: TicketSettings;
@@ -95,6 +95,8 @@ export interface SettingsView {
   /** The good practice checks there are. */
   practices: { id: string; label: string; detail: string }[];
   sourceParts: { id: string; label: string; detail: string }[];
+  /** The copies kept in Git at set times, by tenant. */
+  gitCopies: Record<string, { at: string; tenant: string; branch: string; changed: number; commit: string | null; error?: string }>;
   /** Stage names, for the "stages" choices of windows, freezes, rules and environment values. */
   stages: string[];
   /** Settings kept in policy.json that this screen doesn't change (none now; kept for older screens). */
@@ -211,7 +213,7 @@ export function readSettings(path: string | null): Settings {
     deploy_rights: p.deploy_rights ?? [],
     environments: p.environments,
     evidence: p.evidence,
-    drift: { every_hours: p.drift.every_hours, keep_days: p.drift.keep_days ?? 365 },
+    drift: { every_hours: p.drift.every_hours, keep_days: p.drift.keep_days ?? 365, only_deployments: [...(p.drift.only_deployments ?? [])] },
     digest: p.digest,
     notifications: { events: [...p.notifications.events], email: { to: [...p.notifications.email.to], approver_group: p.notifications.email.approver_group, requester: p.notifications.email.requester !== false } },
     ticket: { ...p.ticket, approved_values: [...p.ticket.approved_values] },
@@ -443,7 +445,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     if (String(e.s3.region ?? '').trim()) evidence.s3.region = String(e.s3.region).trim();
   }
 
-  const drift = { every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168), keep_days: num(s.drift?.keep_days ?? 365, 'Keep changes made outside the app for', 7, 2555) };
+  const drift = { only_deployments: strList(s.drift?.only_deployments), every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168), keep_days: num(s.drift?.keep_days ?? 365, 'Keep changes made outside the app for', 7, 2555) };
   const g = s.digest ?? {};
   const digest: DigestSettings = {};
   if (String(g.at ?? '').trim()) {
@@ -589,7 +591,7 @@ export function writeSettings(path: string, next: Settings, by: string): string[
     SECTION_KEYS.smoke_checks(next), SECTION_KEYS.practices(next), SECTION_KEYS.deploy_rights(next),
     SECTION_KEYS.environments(next), SECTION_KEYS.evidence(next), SECTION_KEYS.notifications(next), SECTION_KEYS.ticket(next),
     SECTION_KEYS.stages(next), SECTION_KEYS.limits(next), SECTION_KEYS.extras(next));
-  out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days };
+  out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days, ...(next.drift.only_deployments.length || raw.drift?.only_deployments ? { only_deployments: next.drift.only_deployments } : {}) };
   if (Object.keys(next.digest).length) out.digest = next.digest;
   else delete out.digest;
   out.roles = { ...(raw.roles ?? {}), admins: next.people.admins, authors: next.people.authors, approvers: next.people.approvers, deployers: next.people.deployers, viewers: next.people.viewers };

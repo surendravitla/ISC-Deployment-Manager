@@ -153,7 +153,7 @@
                 <tbody>
                   @for (d of drift(); track d.stage) {
                     <tr>
-                      <th scope="row"><span class="mono">{{ d.tenant || d.stage }}</span>@if (d.stage !== 'target') { <span class="sub">{{ d.stage }}</span> }</th>
+                      <th scope="row"><span class="mono">{{ d.tenant || d.stage }}</span>@if (d.stage !== 'target') { <span class="sub">{{ d.stage }}</span> }@if (d.onlyDeployments) { <span class="sub">Changed only through deployments</span> }</th>
                       <td>{{ d.latest ? when(d.latest.at) : 'Never' }}@if (d.latest && oldCheck(d.latest.at)) { <span class="sub">The tenant may look different now. Press Check now.</span> }</td>
                       <td>
                         @if (!d.latest) { <span class="quiet">Not checked yet</span> }
@@ -162,13 +162,13 @@
                         @else if (!d.count) { <span class="badge ok">None</span> }
                         @else {
                           <button type="button" class="linklike" (click)="driftOpen.set(driftOpen() === d.stage ? null : d.stage)" [attr.aria-expanded]="driftOpen() === d.stage">
-                            <span class="badge bad">{{ d.count }} object{{ d.count === 1 ? '' : 's' }}</span> since {{ when(d.latest.baselineAt) }}</button>
+                            <span class="badge bad">{{ d.count }} {{ d.onlyDeployments ? (d.count === 1 ? 'violation' : 'violations') : d.count === 1 ? 'object' : 'objects' }}</span> since {{ when(d.latest.baselineAt) }}</button>
                         }
                         @if (d.latest?.started?.length) { <span class="sub">Watched from now on: {{ kinds(d.latest!.started!) }}</span> }
                       </td>
                       <td><div class="actions right">
                         <button class="btn" type="button" (click)="checkDrift(d.stage)" [disabled]="driftBusy() !== null || d.running">{{ driftBusy() === d.stage ? 'Checking...' : 'Check now' }}</button>
-                        @if (d.count && !d.latest?.accepted) { <button class="btn" type="button" (click)="acceptDrift(d.stage)" [disabled]="driftBusy() !== null" title="Make the tenant as it is now the starting point">Accept as is</button> }
+                        @if (d.count && !d.latest?.accepted && !d.onlyDeployments) { <button class="btn" type="button" (click)="acceptDrift(d.stage)" [disabled]="driftBusy() !== null" title="Make the tenant as it is now the starting point">Accept as is</button> }
                       </div></td>
                     </tr>
                     @if (driftOpen() === d.stage && d.latest) {
@@ -179,7 +179,16 @@
                           @for (c of changedList(d); track c[0]) { <li><strong>Changed</strong> {{ splitKey(c[0]).name }} <span class="sub">{{ splitKey(c[0]).type }}: {{ c[1].slice(0, 4).join(', ') }}{{ c[1].length > 4 ? '...' : '' }}</span></li> }
                           @if (driftHidden(d); as n) { <li class="quiet">and {{ n }} more</li> }
                         </ul>
-                        <p class="quiet small">Bring these into the sandbox, deploy over them, or choose "Accept as is" once they're intended.</p>
+                        @if (d.count && !d.latest.accepted) {
+                          <div class="actions">
+                            <label class="field"><span>{{ d.onlyDeployments ? 'Change ticket, or the reason for accepting' : 'Change ticket' }}{{ caps()?.requireTicket ? '' : ' (optional to bring back)' }}</span><input type="text" maxlength="300" [ngModel]="driftText()" (ngModelChange)="driftText.set($event)"></label>
+                            @if (caps()?.canAuthor) { <button class="btn btn-primary" type="button" (click)="bringBack(d)" [disabled]="driftBusy() !== null">Bring back as it was</button>
+                              @if (caps()?.features?.['git_export']) { <button class="btn" type="button" (click)="recordInGit(d.stage)" [disabled]="driftBusy() !== null">Record it in Git</button> } }
+                            @if (d.onlyDeployments) { <button class="btn" type="button" (click)="acceptDrift(d.stage)" [disabled]="driftBusy() !== null || driftText().trim().length < 5">Accept with this reason</button> }
+                          </div>
+                          <p class="quiet small">"Bring back" makes a plan that sets the objects back to how they were, with the usual checks and approvals.{{ d.onlyDeployments ? '' : ' Or bring them into the sandbox, or choose "Accept as is" once they are intended.' }}</p>
+                        }
+                        @if (broughtLess(); as b) { <div class="callout warn" role="status"><app-icon name="alert" [size]="20" /><div><p><a routerLink="/deployment" [queryParams]="{ id: b.id }">The plan is being made.</a> Not in it:</p><ul>@for (x of b.left; track x) { <li>{{ x | plain }}</li> }</ul></div></div> }
                       </td></tr>
                     }
                   }

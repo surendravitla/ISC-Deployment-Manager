@@ -320,7 +320,8 @@ export class IscClient {
           await sleep(base * 2 ** attempt * (0.75 + Math.random() / 2));
           continue;
         }
-        if (err.isAxiosError || status) {
+        // A line that broke has a code and no answer; it is said like any other failed call.
+        if (err.isAxiosError || status || /^(E[A-Z_]+|ERR_[A-Z_]+)$/.test(String(err.code ?? '')) || /socket hang up/.test(err.message ?? '')) {
           const body = typeof data === 'string' ? data : JSON.stringify(data ?? '');
           if (isEdgeRefusal(status, headers, body)) {
             const out = new IscError(`${what}: a firewall in front of SailPoint refused this request (HTTP 403 with a web page, not a SailPoint answer). `
@@ -328,7 +329,7 @@ export class IscClient {
             out.edgeRefusal = true;
             throw out;
           }
-          const out = new IscError(`${what} -> HTTP ${status ?? err.code ?? 'error'}: ${body.slice(0, 500)}`, status);
+          const out = new IscError(`${what} -> HTTP ${status ?? err.code ?? 'ECONNRESET'}: ${body.slice(0, 500)}`, status);
           const c = (err as unknown as { classified?: { plain: string; next: string; category: string; rule?: { id: string } | null } }).classified;
           if (c?.rule) out.plain = { text: c.plain, next: c.next, category: c.category, ruleId: c.rule.id };
           throw out;

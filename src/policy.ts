@@ -155,6 +155,8 @@ export interface DriftSettings {
   every_hours: number;
   /** Days the changes made outside the app are kept, for whoever has to account for them. */
   keep_days: number;
+  /** Stages that are changed only through deployments: a change made by hand is a violation, told to the admins. */
+  only_deployments?: string[];
   /** Stages to watch; empty = all. */
   stages?: string[];
   /** Object types to compare; empty = the app's usual types. */

@@ -284,7 +284,7 @@ export interface SafetyView { results: Record<string, Record<string, SafetyResul
 
 export interface GitPreview {
   id: string; tenant?: string; folder: string; remote: string; defaultBranch: string; branch: string; isRepo: boolean; push: boolean;
-  files: { path: string; key: string; since: 'new' | 'changed' | 'same' | null; replaced: { name: string; value: string; path: string }[] }[];
+  files: { path: string; key: string; since: 'new' | 'changed' | 'same' | 'gone' | null; replaced: { name: string; value: string; path: string }[] }[];
   findings: { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string }[];
 }
 export interface GitResult { saved: number; branch?: string; commit?: string; pushed: boolean; pullRequest?: { how: 'compare page' | 'gitlab' | 'gh'; url?: string } }
@@ -297,7 +297,7 @@ export interface Extras {
   secret_env: SecretEnv[];
   missing_values?: Record<string, 'block' | 'warn'>;
   tenant_names?: Record<string, string>;
-  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline'; never_export: string[] };
+  git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline'; never_export: string[]; copy_every_hours: number; copy_of: string[] };
   network_address: string;
   owner_match: 'name' | 'alias';
   connector_file_approval: boolean;
@@ -579,10 +579,12 @@ export interface DriftReport {
   changed: Record<string, string[]>;
   adopted: string[];
   started?: string[];
-  accepted?: { by: string; at: string };
+  accepted?: { by: string; at: string; reason?: string };
 }
 
 export interface DriftStage {
+  /** Changed only through deployments: a change by hand is a violation. */
+  onlyDeployments?: boolean;
   stage: string;
   tenant: string | null;
   latest: DriftReport | null;
@@ -644,7 +646,7 @@ export interface Settings {
   deploy_rights: { types: string[]; groups: string[]; users: string[] }[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string }; keep_copies_days?: number; keep_deployments_days?: number };
-  drift: { every_hours: number; keep_days: number };
+  drift: { every_hours: number; keep_days: number; only_deployments: string[] };
   digest: { at?: string; time_zone?: string; days?: number[]; send_when_empty?: boolean };
   notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean } };
   ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[]; attach_evidence?: boolean; close_as?: string };
@@ -681,6 +683,7 @@ export interface SettingsView {
   lastChange?: { at: string; by: string; sections: string[] };
   changed?: string[];
   practices?: { id: string; label: string; detail: string }[];
+  gitCopies?: Record<string, { at: string; tenant: string; branch: string; changed: number; commit: string | null; error?: string }>;
   sourceParts?: { id: string; label: string; detail: string }[];
   connections?: { groups: ConnectionGroup[]; states: Record<string, ConnectionState>; credentials?: Credential[] };
   setup?: SetupState;

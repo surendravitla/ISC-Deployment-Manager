@@ -9,9 +9,10 @@
  */
 import { TenantValue, matcher } from './extras';
 import { execFile } from 'node:child_process';
-import { plainBig } from './bignumbers';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { compare } from './drift';
+import { parseBig, plainBig } from './bignumbers';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { IscClient, IscError } from './client';
 import { getNamed } from './endpoints';
@@ -19,7 +20,7 @@ import { Reference, SECRET_PREFIX, idIndex, isSecretToken, mustBlank, references
 import { RepoAccess, gitWith, workingCopy } from './gitsource';
 import { canon, pathText, SECRET_REMOVED, hideInText, secretInText } from './secrets';
 import { secretNames } from './sourceroute';
-import { SpItem, keyOf } from './spconfig';
+import { SpItem, keyOf, normalize } from './spconfig';
 import { parameters } from './workflowroute';
 import { leftoverValues, toPlaceholders } from './tenantvalues';
 import { zip } from './zip';
@@ -29,7 +30,7 @@ const run = promisify(execFile);
 export interface ExportFile {
   path: string; key: string;
   /** Against the file of the same name in the Git folder; null when there is no folder to compare with. */
-  since: 'new' | 'changed' | 'same' | null;
+  since: 'new' | 'changed' | 'same' | 'gone' | null;
   replaced: { name: string; value: string; path: string }[];
 }
 export interface Finding { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string }
@@ -66,18 +67,34 @@ function blankSecrets(v: unknown, key = ''): unknown {
   return v;
 }
 
-/** Whether the Git folder has this file already, and with the same text (a checkout may have changed its line ends). */
+/** In any order: SailPoint gives the entries of many lists in another order each time it is asked. */
+const loose = (v: any): any => (Array.isArray(v) ? v.map(loose).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, loose(v[k])])) : v);
+
+/** Whether two files say the same about an object: then the one that is there stays, and a review shows real changes only. */
+export function sameFile(there: string, now: string): boolean {
+  const a = there.replace(/\r\n/g, '\n');
+  if (a === now) return true;
+  try {
+    const [x, y] = [a, now].map((t) => parseBig(t) as any);
+    if (!x?.type || !x.object || x.type !== y?.type || x.name !== y.name || x.code !== y.code) return false;
+    const as = (f: any) => Object.values(compare(normalize({ objects: [{ self: { type: f.type, name: f.name, id: '' }, object: f.object }] } as any), normalize({ objects: [{ self: { type: y.type, name: y.name, id: '' }, object: y.object }] } as any)).changed).length;
+    const refs = (f: any) => JSON.stringify(loose((f.references ?? []).map((r: any) => [r.type, r.name])));
+    return as(x) === 0 && refs(x) === refs(y) && JSON.stringify(loose(x.api ?? null)) === JSON.stringify(loose(y.api ?? null));
+  } catch { return false; }
+}
+
+/** Whether the Git folder has this file already, and with the same content (a checkout may have changed its line ends). */
 function sinceLast(folder: string, rel: string, text: string): ExportFile['since'] {
   if (!folder || !existsSync(folder)) return null;
   const at = join(folder, rel);
   if (!existsSync(at)) return 'new';
-  return readFileSync(at, 'utf8').replace(/\r\n/g, '\n') === text ? 'same' : 'changed';
+  return sameFile(readFileSync(at, 'utf8'), text) ? 'same' : 'changed';
 }
 
 /** The staged files as one .zip, under the same rule as saving: nothing leaves while a sandbox value is still in it. */
 export function zipExport(preview: ExportPreview): Buffer {
   mustBeClean(preview);
-  return zip(preview.files.map((f) => ({ name: f.path, data: readFileSync(join(preview.staged, f.path)) })));
+  return zip(preview.files.filter((f) => f.since !== 'gone').map((f) => ({ name: f.path, data: readFileSync(join(preview.staged, f.path)) })));
 }
 
 function mustBeClean(preview: ExportPreview): void {
@@ -95,6 +112,8 @@ export interface ExportExtras {
   sources?: Map<string, any>;
   /** Field names that hold secrets (rules file). */
   secretNames?: Set<string>;
+  /** Objects the tenant no longer has: their files are taken out. */
+  gone?: string[];
 }
 
 /** Reads what the files hold beyond the export: each source as the API returns it, and names for parameter ids. */
@@ -138,8 +157,8 @@ export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot:
     findings.push(...scan(object, rel, values, key), ...(api ? scan(api, rel, values, key) : []));
     const clean = blankSecrets(object) as any;
     mkdirSync(join(staged, rel, '..'), { recursive: true });
-    // A connector rule's code goes in a file of its own, so a change to it can be read line by line in a review.
-    const script = type === 'CONNECTOR_RULE' ? clean?.sourceCode?.script : undefined;
+    // A rule's code goes in a file of its own, so a change to it can be read line by line in a review.
+    const script = type === 'CONNECTOR_RULE' || type === 'RULE' ? clean?.sourceCode?.script : undefined;
     const codeFile = typeof script === 'string' && script ? rel.replace(/\.json$/, '.bsh') : null;
     if (codeFile) {
       delete clean.sourceCode.script;
@@ -152,6 +171,10 @@ export function stageExport(items: SpItem[], values: TenantValue[], stagingRoot:
     }), null, 2)) + '\n';
     writeFileSync(join(staged, rel), text);
     files.push({ path: rel, key, replaced, since: sinceLast(repoFolder, rel, text) });
+  }
+  for (const key of x.gone ?? []) {
+    const rel = `${key.split('::')[0].toLowerCase().replace(/_/g, '-')}/${safeName(key.split('::').slice(1).join('::'))}.json`;
+    if (!used.has(rel.toLowerCase())) files.push({ path: rel, key, replaced: [], since: 'gone' });
   }
   return { id, files, findings, folder: repoFolder, staged };
 }
@@ -202,6 +225,59 @@ function keepLineEnds(folder: string): boolean {
   return true;
 }
 
+/** Puts the staged files into a folder: only those that say something new, so Git shows no change that isn't one. */
+function putInto(folder: string, preview: ExportPreview): string[] {
+  const written: string[] = [];
+  for (const f of preview.files) {
+    const to = join(folder, f.path);
+    if (f.since === 'gone') {
+      for (const p of [to, to.replace(/\.json$/, '.bsh')]) if (existsSync(p)) { rmSync(p); written.push(f.path); }
+      continue;
+    }
+    const text = readFileSync(join(preview.staged, f.path), 'utf8');
+    if (existsSync(to) && sameFile(readFileSync(to, 'utf8'), text)) continue;
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, text);
+    written.push(f.path);
+  }
+  return written;
+}
+
+/**
+ * The whole configuration of a tenant kept on a branch of its own, for a scheduled copy: files of objects that are gone are taken out, and
+ * nothing is committed when nothing changed. Never the default branch.
+ */
+export async function keepCopy(preview: ExportPreview, r: { access: RepoAccess; workDir: string; subfolder: string; branch: string; message: string }): Promise<{ commit: string | null; changed: number }> {
+  const say = (args: string[]) => gitWith(r.access, r.workDir, args);
+  try {
+    await workingCopy(r.access, r.workDir);
+    const base = (await say(['symbolic-ref', '--short', 'HEAD']).catch(() => 'main')) || 'main';
+    if (r.branch === base || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(r.branch)) throw new IscError(`A copy can't be kept on the branch ${r.branch}.`);
+    if (await say(['ls-remote', '--heads', 'origin', `refs/heads/${r.branch}`])) {
+      await say(['fetch', '--quiet', '--depth=1', 'origin', `refs/heads/${r.branch}`]);
+      await say(['switch', '--quiet', '-c', r.branch, 'FETCH_HEAD']);
+    } else {
+      await say(['switch', '--quiet', '--orphan', r.branch]);
+      await say(['rm', '-r', '--quiet', '--force', '--ignore-unmatch', '.']).catch(() => '');
+    }
+    const to = join(r.workDir, r.subfolder), wanted = new Set(preview.files.map((f) => f.path.toLowerCase()));
+    mkdirSync(to, { recursive: true });
+    const gone = readdirSync(to, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).flatMap((d) => readdirSync(join(to, d.name)).filter((n) => /\.(json|bsh)$/.test(n) && !wanted.has(`${d.name}/${n}`.toLowerCase())).map((n) => `${d.name}/${n}`));
+    for (const p of gone) rmSync(join(to, p));
+    const written = putInto(to, preview);
+    keepLineEnds(to);
+    await say(['add', '--all']);
+    if (!await say(['status', '--porcelain'])) return { commit: null, changed: 0 };
+    await say(['-c', 'user.name=ISC Deployment Manager', '-c', 'user.email=isc-deployment-manager@localhost', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', r.message]);
+    const commit = await say(['rev-parse', 'HEAD']);
+    await say(['push', '--quiet', 'origin', `HEAD:refs/heads/${r.branch}`]);
+    return { commit, changed: written.length + gone.length };
+  } finally {
+    rmSync(r.workDir, { recursive: true, force: true });
+    rmSync(preview.staged, { recursive: true, force: true });
+  }
+}
+
 export interface PushResult { saved: number; branch?: string; commit?: string; pushed: boolean; pullRequest?: { how: 'compare page' | 'gitlab' | 'gh'; url?: string } }
 
 /**
@@ -226,11 +302,13 @@ export async function saveExport(preview: ExportPreview, o: {
     await git(folder, ['fetch', 'origin', info.defaultBranch]).catch(() => '');
     await git(folder, ['switch', '-c', o.branch, `origin/${info.defaultBranch}`]).catch(async () => git(folder, ['switch', '-c', o.branch]));
   }
-  for (const entry of readdirSync(preview.staged)) cpSync(join(preview.staged, entry), join(folder, entry), { recursive: true });
+  const written = putInto(folder, preview);
   const rules = keepLineEnds(folder);
-  const r: PushResult = { saved: preview.files.length, pushed: false };
+  const r: PushResult = { saved: written.length, pushed: false };
   if (!o.push) return r;
-  await git(folder, ['add', '--', ...new Set([...preview.files.map((f) => f.path.split('/')[0]), ...(rules ? ['.gitattributes'] : [])])]);
+  const dirs = [...new Set([...written.map((p) => p.split('/')[0]), ...(rules ? ['.gitattributes'] : [])])];
+  if (dirs.length) await git(folder, ['add', '--all', '--', ...dirs]);
+  if (!await git(folder, ['diff', '--cached', '--name-only'])) throw new IscError(`Nothing to save: every file is the same as in ${info.defaultBranch}.`);
   await git(folder, ['commit', '-m', o.message]);
   r.commit = await git(folder, ['rev-parse', 'HEAD']);
   r.branch = o.branch;
@@ -261,7 +339,7 @@ async function pushToRepository(preview: ExportPreview, o: { branch: string; con
     await say(['switch', '--quiet', '-c', o.branch]);
     const to = join(r.workDir, r.subfolder);
     mkdirSync(to, { recursive: true });
-    for (const entry of readdirSync(preview.staged)) cpSync(join(preview.staged, entry), join(to, entry), { recursive: true });
+    const written = putInto(to, preview);
     keepLineEnds(to);
     await say(['add', '--all']);
     if (!await say(['status', '--porcelain'])) throw new IscError(`Nothing to save: every file is the same as in ${base}.`);
@@ -271,7 +349,7 @@ async function pushToRepository(preview: ExportPreview, o: { branch: string; con
     await say(['push', '--quiet', 'origin', `HEAD:refs/heads/${o.branch}`]);
     const url = o.pullRequest ? compareUrl(r.access.url, base, o.branch) ?? undefined : undefined;
     rmSync(preview.staged, { recursive: true, force: true });
-    return { saved: preview.files.length, branch: o.branch, commit, pushed: true, ...(url ? { pullRequest: { how: 'compare page' as const, url } } : {}) };
+    return { saved: written.length, branch: o.branch, commit, pushed: true, ...(url ? { pullRequest: { how: 'compare page' as const, url } } : {}) };
   } finally {
     rmSync(r.workDir, { recursive: true, force: true });
   }

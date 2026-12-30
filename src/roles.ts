@@ -147,6 +147,12 @@ export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer |
   return { allowed: false, open: false, reason: `Only members of ${where} can ${label}.` };
 }
 
+/** The addresses of the admins, from their groups and the people listed by name. */
+export async function adminEmails(policy: Policy, client: IscClient | null): Promise<string[]> {
+  const { groups = [], users = [] } = policy.roles?.admins ?? ({} as any);
+  return approverEmails({ ...policy, roles: { ...policy.roles, approvers: { groups, users } } } as Policy, client);
+}
+
 /** Email addresses of everyone who may approve, for notifications. */
 export async function approverEmails(policy: Policy, client: IscClient | null): Promise<string[]> {
   const out = new Set<string>(policy.roles.approvers.users.filter((u) => u.includes('@')));

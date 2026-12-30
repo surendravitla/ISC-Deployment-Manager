@@ -556,6 +556,7 @@ const schemaCore = (s: any) => ({
   attributes: (s?.attributes ?? []).map((a: any) => ({ ...picked(a, ATTRIBUTE_FIELDS), ...(a.schema?.name ? { schema: a.schema.name } : {}) })),
 });
 const policyCore = (p: any) => ({ ...picked(p, ['name', 'description']), fields: p?.fields ?? [] });
+const inUse = (e: unknown): boolean => e instanceof IscError && e.status === 400 && /Unable to delete attributes?/i.test(e.message);
 const alike = (a: unknown, b: unknown) => stable(a) === stable(b);
 
 /**
@@ -564,7 +565,7 @@ const alike = (a: unknown, b: unknown) => stable(a) === stable(b);
  * only the target has stays, except when a rollback puts the source back as it was before.
  */
 export async function writeSourceParts(target: IscClient, id: string, name: string, planned: any, say?: (s: string) => void, restoring = false, made = false): Promise<string[]> {
-  const done: string[] = [];
+  const done: string[] = [], later: (() => Promise<void>)[] = [];
   const schemas: any[] = Array.isArray(planned.schemas) ? planned.schemas.filter((s: any) => s?.name && Array.isArray(s.attributes)) : [];
   if (schemas.length) {
     const there = await getNamed<any[]>(target, `Read schemas of ${name}`, 'source_schemas', { id });
@@ -580,7 +581,23 @@ export async function writeSourceParts(target: IscClient, id: string, name: stri
       });
       const body: any = { ...picked(s, SCHEMA_FIELDS), name: s.name, attributes };
       say?.(`${now ? 'Updating' : 'Adding'} schema ${s.name} of source ${name}`);
-      if (now) await callNamed(target, `Update schema ${s.name} of ${name}`, 'PUT', 'source_schema', { id, schemaId: String(now.id) }, { data: { ...picked(now, ['id', 'created', 'modified']), ...body } });
+      if (now) {
+        const put = (b: any) => callNamed(target, `Update schema ${s.name} of ${name}`, 'PUT', 'source_schema', { id, schemaId: String(now.id) }, { data: { ...picked(now, ['id', 'created', 'modified']), ...b } });
+        // SailPoint gives a new source a create policy of its own, and keeps the attributes that one uses: it is replaced first, and then the schema.
+        await put(body).catch((e) => {
+          if (!inUse(e)) throw e;
+          later.push(async () => {
+            await put(body).catch(async (e2) => {
+              if (!inUse(e2)) throw e2;
+              const names = new Set([...String(e2.message).matchAll(/attributes? \\?"([^"\\]+)/gi)].flatMap((m) => m[1].split(',').map((x) => x.trim().toLowerCase())));
+              const stay = (now.attributes ?? []).filter((a: any) => names.has(String(a?.name).toLowerCase()) && !attributes.some((x: any) => String(x?.name).toLowerCase() === String(a?.name).toLowerCase()));
+              if (!stay.length) throw e2;
+              say?.(`${name}: SailPoint keeps ${stay.map((a: any) => a.name).join(', ')} in schema ${s.name}, because something else uses ${stay.length === 1 ? 'it' : 'them'}`);
+              await put({ ...body, attributes: [...attributes, ...stay] });
+            });
+          });
+        });
+      }
       else ids.set(String(s.name), String((await callNamed<any>(target, `Add schema ${s.name} to ${name}`, 'POST', 'source_schemas', { id }, { data: body })).data?.id));
       done.push(`schemas.${s.name}`);
     }
@@ -607,6 +624,7 @@ export async function writeSourceParts(target: IscClient, id: string, name: stri
       done.push(`provisioningPolicies.${p.usageType}`);
     }
   }
+  for (const again of later) await again();
   const rows = planned.correlationConfigDetails?.attributeAssignments ?? (restoring && planned.correlationConfigDetails ? [] : null);
   if (Array.isArray(rows)) {
     const now = await getNamed<any>(target, `Read correlation of ${name}`, 'source_correlation', { id });

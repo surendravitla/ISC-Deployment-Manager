@@ -778,6 +778,14 @@
               <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.push" (ngModelChange)="d.extras.git.push = $event; touched()"> Push after exporting</label></div>
             <div class="row"><label for="git-never">Never export<span class="sub">Objects an export always leaves out, as TYPE::name, separated by commas. A * stands for any text: TRANSFORM::Test*.</span></label>
               <input id="git-never" type="text" placeholder="e.g. WORKFLOW::Sandbox Data Reset" [disabled]="!canEdit()" [ngModel]="listText(d.extras.git.never_export)" (ngModelChange)="d.extras.git.never_export = textList($event); touched()"></div>
+            <div class="row"><label for="git-copy">Keep a copy of whole tenants in Git every<span class="sub">0 = off. Each tenant gets a branch of its own, configuration/ and its name, with one commit whenever something changed. Needs "Push after exporting".</span></label>
+              <span class="inline"><input id="git-copy" type="number" min="0" max="168" [disabled]="!canEdit()" [ngModel]="d.extras.git.copy_every_hours" (ngModelChange)="d.extras.git.copy_every_hours = $event; touched()"> hours</span></div>
+            @if (d.extras.git.copy_every_hours) {
+              <div class="row"><span class="row-label">Tenants to copy</span>
+                <span class="stack"><label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.copy_of.includes('sandbox')" (ngModelChange)="d.extras.git.copy_of = withOrWithout(d.extras.git.copy_of, 'sandbox', $event); touched()"> The sandbox</label>
+                  @for (s of view()?.stages ?? []; track s) { <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.git.copy_of.includes(s)" (ngModelChange)="d.extras.git.copy_of = withOrWithout(d.extras.git.copy_of, s, $event); touched()"> {{ stageTenant(s) }}</label> }</span></div>
+              @for (c of view()?.gitCopies ?? {} | keyvalue; track c.key) { <div class="row"><span class="row-label">{{ c.value.tenant }}<span class="sub">{{ c.value.branch }}</span></span><span [class.bad-text]="c.value.error">{{ c.value.error || (when(c.value.at) + (c.value.changed ? ', ' + c.value.changed + ' files changed' : ', no change')) }}</span></div> }
+            }
             @if (d.extras.git.push) {
               <div class="row"><label for="git-branch">New branch<span class="sub">{{ '{' }}date{{ '}' }} and {{ '{' }}ticket{{ '}' }} are filled in.</span></label>
                 <input id="git-branch" type="text" [disabled]="!canEdit()" [ngModel]="d.extras.git.branch" (ngModelChange)="d.extras.git.branch = $event; touched()"></div>
@@ -894,6 +902,10 @@
             <div class="row">
               <label for="s-drift">Check for changes made outside the app every<span class="sub">0 = only when someone presses "Check now".</span></label>
               <span class="inline"><input id="s-drift" type="number" min="0" max="168" [(ngModel)]="d.drift.every_hours" (ngModelChange)="touched()"> hours</span>
+            </div>
+            <div class="row">
+              <span class="row-label">Changed only through deployments<span class="sub">A change made by hand in one of these tenants is a violation: the admins are told each time, and it can be brought back or recorded in Git. They are checked every 6 hours, or as often as set above.</span></span>
+              <span class="stack">@for (s of view()?.stages ?? []; track s) { <label class="check"><input type="checkbox" [ngModel]="d.drift.only_deployments.includes(s)" (ngModelChange)="d.drift.only_deployments = withOrWithout(d.drift.only_deployments, s, $event); touched()"> {{ stageTenant(s) }}</label> }</span>
             </div>
             <div class="row">
               <label for="s-driftkeep">Keep the changes found for<span class="sub">For governance and audits: what was changed outside the app, when it was found, and how it ended.</span></label>

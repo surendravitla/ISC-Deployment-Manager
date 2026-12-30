@@ -39,7 +39,7 @@ const FULL: Settings = {
   deploy_rights: [{ types: ['SOURCE'], groups: ['G9'], users: ['u9'] }],
   environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
   evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' }, keep_copies_days: 45, keep_deployments_days: 400 },
-  drift: { every_hours: 6, keep_days: 90 },
+  drift: { every_hours: 6, keep_days: 90, only_deployments: ['prod'] },
   digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
   notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false, requester: false } },
   ticket: { system: 'jira', require_approved: true, post_updates: false, approved_values: ['Approved', 'Ready'] },
@@ -51,7 +51,7 @@ const FULL: Settings = {
 const EXTRAS = {
   tenant_values: [{ name: 'HOST', types: ['SOURCE::HR'], path: '$..host', values: { Sandbox: 'hr-sb.acme.example', target: 'hr.acme.example' }, inside: true }, { name: 'CRON', types: [], path: '$..cron', values: { target: '1' }, any: true }],
   never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }], missing_values: { target: 'block' }, tenant_names: { uat: 'target' },
-  git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'] },
+  git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'], copy_every_hours: 12, copy_of: ['sandbox', 'target'] },
   network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, source_keeps: { parts: ['correlation', 'schedules'], sources: ['Acme HR'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
 };
 
@@ -76,11 +76,11 @@ test('every settings field is saved, and read back as it was typed', async () =>
 
 test('every settings field refuses what makes no sense, in plain words', () => {
   const bad = (change: (s: any) => void, text: RegExp) => {
-    const s: any = structuredClone({ ...FULL, extras: { ...EXTRAS, features: { git_deploy: true } } });
+    const s: any = structuredClone({ ...FULL, extras: { ...EXTRAS, features: { git_deploy: true, git_export: true } } });
     change(s);
     assert.match(validateSettings(s, ['target', 'prod']).problems.join('\n'), text);
   };
-  assert.deepEqual(validateSettings(structuredClone({ ...FULL, extras: { ...EXTRAS, features: { git_deploy: true } } }), ['target', 'prod']).problems, []);
+  assert.deepEqual(validateSettings(structuredClone({ ...FULL, extras: { ...EXTRAS, features: { git_deploy: true, git_export: true } } }), ['target', 'prod']).problems, []);
   bad((s) => { s.checks.source_checks = 'x'; }, /Source checks must be one of/);
   bad((s) => { s.checks.source_check_depth = 'x'; }, /Source check depth must be one of/);
   bad((s) => { s.checks.sod = 'x'; }, /SoD check must be one of/);
@@ -133,6 +133,9 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.extras.tenant_values[1].name = 'HOST'; }, /listed twice/);
   bad((s) => { s.extras.never_deploy[0].key = 'x'; }, /should be TYPE::name/);
   bad((s) => { s.extras.git.never_export = ['x']; }, /should be TYPE::name/);
+  bad((s) => { s.extras.git.push = false; }, /copy at set times needs/);
+  bad((s) => { s.extras.git.copy_of = []; }, /choose which tenants/);
+  bad((s) => { s.extras.source_keeps.parts = ['x']; }, /"x" isn't one of them/);
   bad((s) => { s.extras.git.branch = 'main'; }, /not the default one/);
   bad((s) => { s.extras.git.subfolder = '../up'; }, /Git:/);
   bad((s) => { s.extras.git.read_branch = 'a..b'; }, /isn't a branch/);
@@ -145,7 +148,7 @@ const ALL = [A, U, P, D, V];
 const ALLOWED: Record<string, string[]> = {
   'GET /deployments': ALL, 'POST /deployments/find': ALL, 'GET /deployments/git/:x': [U], 'POST /deployments': [U], 'POST /deployments/owners/find': [U], 'GET /deployments/tenants': ALL, 'GET /deployments/compare': ALL, 'POST /deployments/compare': [A, U, P, D], 'POST /deployments/versions': ALL, 'GET /deployments/owners/remembered': [A, U], 'POST /deployments/owners/forget': [A],
   'GET /deployments/capabilities': ALL, 'GET /deployments/scan': ALL, 'GET /deployments/scan/git': ALL, 'POST /deployments/scan': [U], 'POST /deployments/estimate': ALL, 'POST /deployments/overlaps': ALL,
-  'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'GET /deployments/drift/history': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
+  'POST /deployments/dependencies': [U], 'GET /deployments/drift': ALL, 'GET /deployments/drift/history': ALL, 'POST /deployments/drift/check': [P, D], 'POST /deployments/drift/accept': [P, D], 'POST /deployments/drift/bring-back': [U], 'POST /deployments/drift/record': [U], 'GET /deployments/approvals': ALL, 'GET /deployments/digest': ALL,
   'GET /deployments/settings': [A, U, P, D], 'PUT /deployments/settings': [A], 'PUT /deployments/settings/connections': [A], 'POST /deployments/settings/connections/test': [A], 'POST /deployments/settings/connections/look': [A], 'GET /deployments/platform': ALL,
   'POST /deployments/attachments': [U], 'GET /deployments/safety': [U], 'POST /deployments/safety-check': [A], 'POST /deployments/values/table': [A, U], 'POST /deployments/values/find': [A, U], 'POST /deployments/git/preview': [U], 'GET /deployments/git/:x/zip': [U], 'POST /deployments/git/save': [U],
   'GET /deployments/credentials': ALL, 'GET /deployments/credentials/:x': ALL, 'POST /deployments/credentials': [U], 'POST /deployments/credentials/find': [U], 'POST /deployments/credentials/:x/decision': [P], 'POST /deployments/credentials/:x/withdraw': [U],

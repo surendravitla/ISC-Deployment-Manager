@@ -39,7 +39,7 @@
                   <tr [class.on]="shown() === f.i">
                     <th scope="row"><button type="button" class="linklike mono" [attr.aria-pressed]="shown() === f.i" (click)="shown.set(f.i)"><app-icon name="file" />{{ f.path }}</button></th>
                     <td class="quiet">{{ splitKey(f.key).type }}</td>
-                    @if (since()) { <td><span class="badge" [class.ok]="f.since === 'new'" [class.warn]="f.since === 'changed'">{{ f.since === 'new' ? 'New' : f.since === 'changed' ? 'Changed' : 'Same' }}</span></td> }
+                    @if (since()) { <td><span class="badge" [class.ok]="f.since === 'new'" [class.warn]="f.since === 'changed'">{{ f.since === 'gone' ? 'Taken out' : f.since === 'new' ? 'New' : f.since === 'changed' ? 'Changed' : 'Same' }}</span></td> }
                   </tr>
                 }
               </tbody>

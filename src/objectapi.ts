@@ -819,6 +819,8 @@ export function notThereYet(bundle: ExportDoc, target: ExportDoc, tenant: string
     // Too few to say what the tenant knows.
     if (!s || s.n < 5) continue;
     for (const [k, v] of Object.entries(it.object ?? {})) {
+      // SailPoint's export of a source leaves its cluster out; a file in Git has it.
+      if (t === 'SOURCE' && k === 'cluster') continue;
       const empty = v === null || v === undefined || v === '' || v === false || (typeof v === 'object' && !Object.keys(v as object).length);
       if (!empty && !s.keys.has(k) && !READ_ONLY.has(k) && !VOLATILE.has(k) && !k.startsWith('__')) found.set(`${t}|${k}`, [...(found.get(`${t}|${k}`) ?? []), keyOf(it)]);
     }

@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-260 cases. On a real tenant: 217 yes, 9 planned only, 22 not yet, 12 not needed there. A note says when only part of a case was tried.
+307 cases. On a real tenant: 218 yes, 2 planned only, 73 not yet, 14 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -386,3 +386,80 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 258 | People sign in with the sandbox tenant, the approver group is in the target | The member is recognised, a non-member is not | people | Yes |
 | 259 | A governance group that doesn't exist is entered for a role | Not saved, with the group and the tenant named | people | Yes |
 | 260 | More approvals are needed than people may give; an approver is added afterwards | The deployment says so; the approver added later counts | people | Yes |
+
+## What a plan shows first
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 261 | A plan with blockers, points that could break something and smaller ones | Blockers, then the worst first, then the smaller ones folded with their number; nothing left out | priority, screens | Not yet |
+| 262 | The same on Approvals, in the change report, the PDF for the board and a pipeline's log | The same order | priority, versions, screens | Not yet |
+| 263 | More than five points of a kind | Five are shown, and a button shows the rest | screens | Not yet |
+
+## Tokens and clients that end
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 264 | End date, owner and last use of the token in use, for every connection | Shown in the person's time zone and the tenant's; no secret read | expiry | Not yet |
+| 265 | A token without an end date; an API client; one that may not be read | Told apart, each in its own words | expiry | Not yet |
+| 266 | 30, 14, 7 and 1 days before, and when it ended | One warning each: in the app, by message, in a pipeline's log | expiry | Not yet |
+| 267 | The token ends before the deploy window does | The plan is blocked; within a week it is a caution | expiry | Not yet |
+| 268 | The token is refused while deploying or rolling back | Paused with the connection and what to do; goes on afterwards | expiry | Not yet |
+| 269 | A wrong secret in Settings, for either tenant | Says which connection and what is wrong | expiry, server | Yes. On the server and on a laptop |
+| 270 | The secret or the redirect address of the sign-in client is wrong | The sign-in page says which of the two | server | Not yet |
+
+## Moving sources, access and workflows between tenants
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 271 | Create profile, other policies, correlation, schema, delete threshold, schedules, attribute sync, native change detection: each switched to stay | The target keeps its own, the plan says which; a new source gets all; only for named sources if asked | forum | Not yet |
+| 272 | A source refused with SOURCE_IMPORT_FAILED and no reason | Owner, cluster and correlation are looked up and the cause is named; the bare code is never shown | forum | Not yet |
+| 273 | Correlation by an attribute the target lacks | Said in the plan | forum | Not yet |
+| 274 | Two entitlements of one name on one source | The one with the same attribute and value; without one the plan stops; the wrong one of the two is a change | forum, everyfeature | Not yet |
+| 275 | A rollback of an access profile whose entitlement, or an object whose owner, has a namesake | Put back by its id | forum | Not yet |
+| 276 | JDBC with merging, delimited file, Active Directory, web services: one field changed, deployed, planned again, rolled back | Only that field moves; planning again finds nothing; the source is exactly as before | forum | Not yet |
+| 277 | A new identity profile with its source and lifecycle state | Created, verified, rolled back | needs, coverage | Yes |
+| 278 | A profile that fills an identity attribute the target lacks | Blocked by name; with the switch on, the attribute is added to the target's own and goes in before the profile | forum, secondlist | Planned only. The attributes are one object the whole tenant shares |
+| 279 | The order of kinds: settings, rules, transforms, sources, identity attributes, profiles, access profiles, roles, workflows, lifecycle states | As listed, each in a step of its own | forum | Yes |
+| 280 | An id inside the filter or a step of a workflow | The target's own id; an id of another product stays; one that is missing blocks | forum | Not yet |
+| 281 | A workflow, a form and an event trigger that call a workflow by its id, all new, also calling each other | Each calls the target's | forum | Not yet |
+| 282 | A new workflow started from outside; a secret in an HTTP step | Created switched off with what to do next; the target's own secret stays | coverage, objectapi | Yes |
+| 283 | Values per tenant in a list: one entry, part of an entry, several in the place of one, the whole list | As written for the tenant, also from files | forum, gitdeploy | Not yet |
+| 284 | Export to Git of a rule | Its code is a file of its own (.bsh) beside its settings, and goes back in from there | gitdeploy, objectapi | Yes |
+| 285 | A role, an access profile, a form and two workflows in one plan | All in one go, verified, rolled back | objectapi, forum | Not yet |
+
+## Faults that came up while testing on real tenants
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 286 | SailPoint creates an object and the answer is lost | Not created twice; found when the deploy goes on | retried | Not needed |
+| 287 | A number with 19 digits | Unchanged through export, files, plan and deploy | bignumbers | Not yet |
+| 288 | Line ends of Windows in a script | No change; files in Git keep theirs | bignumbers | Not needed |
+| 289 | A field that was never filled | Added instead of replaced, which SailPoint refuses | coverage | Not yet |
+| 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Not yet |
+| 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes. The plan; the export not yet |
+| 292 | Two servers on one data folder | The second one stops with the reason | shared | Not yet |
+| 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Not yet |
+| 294 | An approver leaves the group, or is no longer active, before the deploy | The deploy stops and says so | people | Not yet |
+| 295 | Retention, with a rollback that is still possible | What the rollback needs is kept | server | Not yet |
+
+## Compare, go back, report
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 296 | Any two connected tenants compared | What only one has, what differs, a file for Excel; nothing written | versions, screens | Not yet |
+| 297 | The earlier versions of an object, one planned again | Deployed like any change, and rolled back | versions, screens | Not yet |
+| 298 | The change request as a PDF | Opens; says who, what, risk, checks and the way back | versions, screens | Not yet |
+| 299 | Good practice: nine checks and rules for names | A caution each; nothing while off | siem, everysetting | Not yet |
+| 300 | The security log: Splunk, Microsoft Sentinel, syslog | Each line once and in order; sent later when it was away | siem | Not yet |
+
+## Changes by hand, copies in Git, and SailPoint's preview
+
+| No. | What is tried | What should happen | Automated | On a real tenant |
+|---|---|---|---|---|
+| 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Not yet |
+| 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Not yet |
+| 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Not yet |
+| 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Not yet |
+| 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Not yet |
+| 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Not yet |
+| 307 | SailPoint's preview finds nothing, though something is missing, or the tenant changed since the plan | Blocked by the app's own checks; the deploy stops before it writes | handmade | Yes. Both |
