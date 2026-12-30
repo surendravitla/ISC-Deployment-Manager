@@ -435,7 +435,10 @@ On both servers, on a laptop and in Jenkins, against the two partner tenants. Th
 | D28 | LM-1, LM-2: 30 connector files in four minutes, where SailPoint publishes 20 in ten | Pass | SailPoint took all of them: this limit is not enforced on this tenant |
 | D29 | RW-1: 28 real workflows, 7 forms and 4 transforms from SailPoint's CoLab, as they come | Fixed | The plan names every source, form and value they lack. A form is found by its id now, one line stands for each placeholder, and a reference to the workflow's own data is no longer called a typed credential |
 | D30 | RW-DB, FW-1 to FW-3: a source with real JDBC drivers of 1.4 and 4.8 MB | Fixed | The firewall in front of SailPoint refuses such a file at the newer address. The older one is tried now, then the file is held back by name. A new source whose file is refused counts as written, so the rollback takes it out |
-| D31 | HR-2, HR-3, HR-4: a SaaS connector made with SailPoint's kit, its source, identity profile and hourly aggregation, in both tenants | Pass | Created, uploaded, tested, verified |
+| D31 | HR-2, HR-3, HR-4: a SaaS connector made with SailPoint's kit, its source, identity profile and hourly aggregation, in both tenants | Fixed | Created, uploaded, verified. The aggregation failed: see D32 |
+| D32 | HR-2, HR-9: the hourly aggregation of that new source ended in an error, and the app had said the source can't be tested | Fixed | SailPoint links a source to a connector in its cloud only when the source is first made with nothing but its name, owner and connector. The app sent the settings in the same call. It makes the source in two steps now, waits for the link, and a source without it counts as failing |
+| D33 | The same connector, with a source made on SailPoint's own page, to compare | Pass | Connection test passed. 6 groups and 12 people aggregated, one of them disabled, as the connector gives them |
+| D34 | IDM-2: a Jira issue through a whole deployment, in the last tenant | Pass | Comments for planned, deployed and verified, the evidence file attached, and the issue closed as Done by itself |
 
 ## Still to run
 
