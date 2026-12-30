@@ -57,10 +57,13 @@ export function pathMatches(pattern: Tok[], p: Path): boolean {
 /** The value names a tenant or stage uses: its stage name first, then its tenant name. */
 export const valueFor = (v: TenantValue, names: string[]): string | undefined => names.map((n) => v.values[n]).find((x) => x !== undefined && x !== '');
 
+/** The same object: a table read from a file has no blanks at the end of a name, and SailPoint has names that end with one. */
+export const sameKey = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /** Whether a value applies to an object: any, its type, or the object itself (SOURCE::HR). */
 export const applies = (v: TenantValue, key: string): boolean => {
   const type = key.split('::')[0];
-  return !v.types.length || v.types.some((t) => (t.includes('::') ? t.toLowerCase() === key.toLowerCase() : t === type));
+  return !v.types.length || v.types.some((t) => (t.includes('::') ? sameKey(t, key) : t === type));
 };
 
 /** The values for an object: first those for one place of just this object, which win over shared ones. */

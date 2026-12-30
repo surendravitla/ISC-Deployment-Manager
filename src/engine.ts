@@ -3338,7 +3338,7 @@ async function mayEditValues(o: EngineOptions, viewer: Viewer | null): Promise<V
 export async function valueTable(o: EngineOptions, viewer: Viewer | null, b: { tenant_values?: unknown; secret_env?: unknown; rows?: unknown; csv?: string; properties?: string; tenant?: string; xlsx?: string; make?: string; tenant_names?: unknown }): Promise<{ ask?: string[]; tenant?: string; file?: { name: string; base64: string };  names: Record<string, Record<string, string>>; properties: Record<string, string>; rows: ValueRow[]; problems: string[]; tenant_values: TenantValue[]; secret_env: SecretEnv[]; csv: string }> {
   await mayEditValues(o, viewer);
   const columns = stages(o).map((s) => s.name);
-  const id = (r: ValueRow) => `${r.key}|${r.field}`.toLowerCase();
+  const id = (r: ValueRow) => `${r.key.trim()}|${r.field}`.toLowerCase();
   let { extras } = validateExtras({ tenant_values: b.tenant_values, secret_env: b.secret_env, tenant_names: b.tenant_names });
   const known = stages(o).map((st) => ({ name: st.name, tenant: stageClient(st)?.tenantName }));
   const find = (word: string) => columnFor(word, known, extras.tenant_names);

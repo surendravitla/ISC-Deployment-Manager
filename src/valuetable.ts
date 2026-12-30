@@ -8,7 +8,7 @@ import { SECRET_PREFIX, secretVarName, tenantSlug } from './secretvars';
 import { Extras, SecretEnv, TenantValue } from './extras';
 import { Path, declaredSecretNames, looksSecret, secretInText, pathText, secretPaths } from './secrets';
 import { SpItem, keyOf } from './spconfig';
-import { fieldPath, valueFor } from './tenantvalues';
+import { fieldPath, sameKey, valueFor } from './tenantvalues';
 import { readXlsx, writeXlsx } from './xlsx';
 
 export interface ValueRow {
@@ -52,7 +52,7 @@ export function placeholderName(key: string, field: string, taken: Set<string>):
 /** The settings with the table's rows in place of the ones they had. A field keeps its placeholder's name, since files in Git use it. */
 export function withRows<T extends Pick<Extras, 'tenant_values' | 'secret_env'>>(x: T, rows: ValueRow[]): T {
   const others = x.tenant_values.filter((v) => !inTable(v));
-  const names = new Map(x.tenant_values.filter(inTable).map((v) => [`${v.types[0]}|${v.path}`.toLowerCase(), v.name]));
+  const names = new Map(x.tenant_values.filter(inTable).map((v) => [`${v.types[0].trim()}|${v.path}`.toLowerCase(), v.name]));
   const taken = new Set(x.tenant_values.map((v) => v.name));
   const tenant_values: TenantValue[] = [];
   const secret_env: SecretEnv[] = [];
@@ -60,7 +60,7 @@ export function withRows<T extends Pick<Extras, 'tenant_values' | 'secret_env'>>
     const filled = Object.fromEntries(Object.entries(r.values).filter(([, v]) => v !== ''));
     if (r.secret) { for (const [tenant, env] of Object.entries(filled)) if (tenant !== 'Sandbox') secret_env.push({ key: r.key, field: r.field.replace(/^\$\./, ''), tenant, env }); continue; }
     if (!Object.keys(filled).some((t) => t !== 'Sandbox')) continue;
-    tenant_values.push({ name: names.get(`${r.key}|${r.field}`.toLowerCase()) ?? placeholderName(r.key, r.field, taken), types: [r.key], path: r.field, any: true, values: filled });
+    tenant_values.push({ name: names.get(`${r.key.trim()}|${r.field}`.toLowerCase()) ?? placeholderName(r.key, r.field, taken), types: [r.key], path: r.field, any: true, values: filled });
   }
   return { ...x, tenant_values: [...others, ...tenant_values], secret_env };
 }
@@ -417,7 +417,7 @@ export function findRows(sandbox: SpItem[], stages: { name: string; items: SpIte
       out.push({ key, field, secret: true, now, newIn, values: { ...(mine?.values ?? {}) } });
     }
   }
-  for (const r of saved) if (!out.some((x) => x.key.toLowerCase() === r.key.toLowerCase() && x.field.toLowerCase() === r.field.toLowerCase())) out.push({ ...r, now: {}, newIn: [] });
+  for (const r of saved) if (!out.some((x) => sameKey(x.key, r.key) && x.field.toLowerCase() === r.field.toLowerCase())) out.push({ ...r, now: {}, newIn: [] });
   return out.sort((a, b) => a.key.localeCompare(b.key) || Number(a.secret) - Number(b.secret) || a.field.localeCompare(b.field));
 }
 

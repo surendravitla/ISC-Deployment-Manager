@@ -39,7 +39,7 @@ import { pipelineMayDeploy } from './oneway';
 import { OwnerChoice, peopleNamed } from './owners';
 import { exportExtras, exportable, saveExport, stageExport } from './gitexport';
 import { FILE_FOLDERS, GitItem, fillPlaceholders, fromFile, originOf, readFolder } from './gitfiles';
-import { applyTenantValues } from './tenantvalues';
+import { applyTenantValues, sameKey } from './tenantvalues';
 import { ValueRow, columnFor, fromCsv, fromProperties, rowsOf, withProperties, withRows, wordOf } from './valuetable';
 import { loadSecretBundles } from './secretvars';
 import { secretNames } from './sourceroute';
@@ -392,7 +392,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         if (str(a, 'changed')) chosen.objects = chosen.objects.map((o) => (o.self?.type === 'CONNECTOR_FILE' && keys.includes(keyOf(o)) ? { ...o, object: { ...o.object, reupload: true } } : o));
         if (a['replace-secrets'] && !policy.extras.features.secret_replace) throw new IscError(featureOffText('secret_replace'));
         const table = join(folder, VALUES_FILE);
-        const values = existsSync(table) ? readValues(table).filter((r) => chosen.objects.some((o) => keyOf(o).toLowerCase() === r.key.toLowerCase())) : [];
+        const values = existsSync(table) ? readValues(table).filter((r) => chosen.objects.some((o) => sameKey(keyOf(o), r.key))) : [];
         if (values.length && !policy.extras.features.tenant_values) throw new IscError(featureOffText('tenant_values'));
         const properties = readProperties(folder);
         write(need(a, 'out'), { ...chosen, ...(values.length ? { values } : {}), ...(Object.keys(properties).length ? { properties } : {}), git, ...(a['replace-secrets'] ? { replaceSecrets: true } : {}), ...(workflowStateOf(a) ? { workflowState: workflowStateOf(a) } : {}) });

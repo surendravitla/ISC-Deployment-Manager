@@ -72,6 +72,14 @@ test('a place with a name that has spaces is replaced', () => {
   assert.equal((r.bundle.objects[0].object as any).definition.steps['HTTP Request'].attributes.url, 'https://b');
 });
 
+test('an object whose name ends with a blank gets its value from a table, which has no blank there', () => {
+  const back = fromXlsx(toXlsx([{ key: 'SOURCE::Acme HR ', field: '$.description', secret: false, values: { prod: 'yes' } }], ['prod']), ['prod']);
+  assert.deepEqual(back.problems, []);
+  const x = withRows({ tenant_values: [], secret_env: [] }, back.rows);
+  const r = applyTenantValues({ objects: [{ self: { type: 'SOURCE', id: '1', name: 'Acme HR ' }, object: { name: 'Acme HR ', description: 'no' } }] } as any, x.tenant_values, ['prod']);
+  assert.equal((r.bundle.objects[0].object as any).description, 'yes');
+});
+
 test("a tenant's own variable comes first, and one variable can carry them all", () => {
   assert.equal(secretVarName('Acme HR', 'connectorAttributes.password', 'Prod-EU'), 'ISCDM_SECRET_PROD_EU_ACME_HR_PASSWORD');
   assert.deepEqual(namesFor('ISCDM_SECRET_HR', ['prod', 'acme']), ['ISCDM_SECRET_PROD_HR', 'ISCDM_SECRET_ACME_HR', 'ISCDM_SECRET_HR']);

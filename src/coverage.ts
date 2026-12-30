@@ -23,7 +23,7 @@ import { DEPLOY_ORDER, importPhaseOf, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, Ob
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
 import { sameTenant, tenantWord } from './tenantname';
-import { applyTenantValues, valueFor } from './tenantvalues';
+import { applyTenantValues, sameKey, valueFor } from './tenantvalues';
 import { observationsOf } from './gate';
 import { limitOf } from './ratelimit';
 import { featureOff } from './platform';
@@ -321,7 +321,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const mine = { applied: [] as AppliedSubstitution[], missing: [] as string[] };
     const laid = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names, mine) : null;
     const sandboxFull = laid && (it as GitItem).api ? withEdits(laid, it.object, targetFull ? (i.modified?.[keyOf(it)] ?? []) : null) : laid;
-    const envNames: Record<string, string> = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => e.key === keyOf(it) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
+    const envNames: Record<string, string> = { ...secretEnvOf(it), ...Object.fromEntries(x.secret_env.filter((e) => sameKey(e.key, keyOf(it)) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())).map((e) => [e.field, e.env])) };
     // A variable with the name the app gives it needs no entry in Settings.
     for (const p of secretPaths(sandboxFull ?? it.object ?? {}, new Set([...names, ...declaredSecretNames(sandboxFull)]))) {
       const auto = secretVarName(name, pathText(p));
@@ -451,7 +451,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     if (!cur && /SDIM$/i.test(String((it.object as any)?.type ?? '')) && !(it.object as any)?.clusterRef) blockers.push(`${key}: SailPoint creates this kind of service desk integration only with a virtual appliance cluster, and it names none. Add its clusterRef and plan again.`);
     if (cur) for (const p of secretPaths(cur, names)) cov.secrets.push({ key, field: pathText(p), state: 'kept' });
     else {
-      const env = [...x.secret_env.filter((e) => e.key === key && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())),
+      const env = [...x.secret_env.filter((e) => sameKey(e.key, key) && i.names.some((n) => n.toLowerCase() === e.tenant.toLowerCase())),
         ...Object.entries(secretEnvOf(it)).map(([field, name]) => ({ field, env: name }))];
       for (const p of secretPaths(it.object ?? {}, names)) {
         const f = pathText(p);
