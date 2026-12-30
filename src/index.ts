@@ -25,3 +25,4 @@ export * from './evidence';
 export * from './analysis';
 export * from './dependencies';
 export * from './tenantdrift';
+export { changeKey } from './newkey';

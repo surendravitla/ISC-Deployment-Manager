@@ -809,7 +809,27 @@ there from every section. The screen covers:
 
 **Connections and secrets** are on the same screen: the SailPoint API clients (sandbox, target and each stage), email, Microsoft Teams, Slack, your own webhook, ServiceNow, Jira, and the evidence stores (Azure and S3). Passwords, client secrets, tokens and webhook addresses are hidden while typed, stored encrypted (AES-256-GCM) in `connections.enc.json` in the data folder, and never returned by any API. The screen shows only whether each one is set, by whom and when. An admin can replace a secret or remove it, but can't read it. SailPoint connections have a **Test connection** button. A value entered on the screen takes effect at once, without a restart, and wins over the same setting in the server's `.env` file. Removing it goes back to the `.env` value, if there is one.
 
-The encryption key comes from `ISCDM_SECRETS_KEY` (32 random bytes, base64; generate one with `openssl rand -base64 32`). In production, set it from your secret manager so the key isn't stored beside the data. Without it, the app makes `connections.key` in the data folder on first use, readable by the server's account only (on Windows, protect the folder). Back up the key with the data: without it, stored secrets can't be read and have to be entered again.
+#### The key for the app's own credentials
+
+| | |
+|---|---|
+| What it protects | The saved connections (`connections.enc.json`), the sign-in client of a laptop (`sign-in.enc.json`) and the copies of tenants in the deployments, all with AES-256-GCM |
+| Where it is | In `ISCDM_SECRETS_KEY`, if you set it. Otherwise in the file `connections.key` in the data folder, made on first use |
+| Who can read it | With `ISCDM_SECRETS_KEY`: whoever can read that variable, so take it from your secret manager. With the file: the account the app runs under and the administrators of that computer. With a shared folder: everybody who may open the folder |
+| Who can't | Nobody sees it in the app, and no API returns it. The people who use the app can replace a saved secret, not read it |
+
+Whoever has both the key and the data folder can read the saved credentials. In production, set `ISCDM_SECRETS_KEY`, so that the two are not in one place. Back the key up
+as well, somewhere else than the data: without it, the connections have to be entered again and earlier deployments can't be rolled back.
+
+**To change the key,** or to move from the file to `ISCDM_SECRETS_KEY`:
+
+1. Make a new one: `openssl rand -base64 32`. Take a backup of the data folder, and wait until no deployment is running.
+2. Stop the app, on every computer that uses the folder.
+3. Put the new key in `ISCDM_SECRETS_KEY` and the one used until now in `ISCDM_SECRETS_KEY_OLD`. If the old one is the file `connections.key`, leave the file where it is and set only the new one.
+4. Start the app. Before anything else it writes everything again with the new key, and its log says how many files that were. Interrupted, it goes on at the next start.
+5. Take `ISCDM_SECRETS_KEY_OLD` away. Delete `connections.key.replaced`, or keep it with the backups made before today: they still need it.
+
+A key that somebody may have seen is not enough to change: change the credentials themselves too, in SailPoint and the other systems.
 
 Only what the app needs before anyone can sign in stays in `app/.env`: the sign-in client and the data and policy paths.
 

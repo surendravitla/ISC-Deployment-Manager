@@ -22,6 +22,7 @@ services:
       # Encryption key for secrets entered on the Settings page (32 bytes, base64). Recommended: from your
       # secret manager. When empty, a key file is made in the data volume; back it up with the data.
       ISCDM_SECRETS_KEY: ${ISCDM_SECRETS_KEY:-}
+      ISCDM_SECRETS_KEY_OLD: ${ISCDM_SECRETS_KEY_OLD:-}
       # Optional here (normally entered on the Settings page): engine API clients (sandbox read-only; target)
       ISC_SRC_TENANT: ${ISC_SRC_TENANT:-}
       ISC_SRC_CLIENT_ID: ${ISC_SRC_CLIENT_ID:-}

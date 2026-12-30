@@ -17,6 +17,7 @@ const engine = require('../index.js') as Engine & {
   startWatchScheduler(o: EngineOptions): () => void;
   rememberHome(dir: string): void;
   openData(dir: string, version: string): string | null;
+  changeKey(dataDir: string): { files: number; left: string[] } | null;
   onlyServer(dataDir: string, lost: (why: string) => void, o?: { say?: (s: string) => void }): Promise<() => void>;
   readSignInClient(dataDir: string): { tenantUrl: string; clientId: string; clientSecret: string } | null;
   teamFolderProblem(folder: string): string | null;
@@ -42,6 +43,11 @@ async function main(): Promise<void> {
   const copy = engine.openData(config.dataDir, versionOf());
   if (copy) console.log(`Settings and connections from before this update were copied to ${join(config.dataDir, copy)}`);
   engine.rememberHome(config.dataDir);
+  const newKey = engine.changeKey(config.dataDir);
+  if (newKey) {
+    console.log(`The key was changed: ${newKey.files} file${newKey.files === 1 ? ' is' : 's are'} encrypted with the new one. ISCDM_SECRETS_KEY_OLD and the file connections.key.replaced are no longer needed, except to read a backup made before today.`);
+    if (newKey.left.length) console.warn(`Neither key opens ${newKey.left.length === 1 ? 'this file' : `these ${newKey.left.length} files`}, so nothing was changed there: ${newKey.left.slice(0, 5).join(', ')}${newKey.left.length > 5 ? ' and more' : ''}`);
+  }
   if (config.setUpHere) {
     const kept = engine.readSignInClient(config.dataDir);
     if (kept) config.signIn = signInClientOf(config.websiteUrl, kept);

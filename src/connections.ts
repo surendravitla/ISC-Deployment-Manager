@@ -182,10 +182,10 @@ function writeStore(dataDir: string, s: Store): void {
   renameSync(`${p}.saving`, p);
 }
 
-export function encrypt(k: Buffer, value: string): Pick<Stored, 'iv' | 'tag' | 'data'> {
+export function encrypt(k: Buffer, value: string, bytes: Buffer = Buffer.from(value, 'utf8')): Pick<Stored, 'iv' | 'tag' | 'data'> {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', k, iv);
-  const data = Buffer.concat([c.update(value, 'utf8'), c.final()]);
+  const data = Buffer.concat([c.update(bytes), c.final()]);
   return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') };
 }
 
