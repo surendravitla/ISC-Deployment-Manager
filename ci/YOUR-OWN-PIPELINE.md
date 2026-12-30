@@ -109,6 +109,7 @@ If your script replaces words in the files today, keep the words and move the va
 %%HR_USER%%=svc_iga
 ```
 
+Switch the values on in `policy.json`: `"extras": { "features": { "tenant_values": true } }`, beside the features that are there.
 In the object's file, `%%HR_URL%%` stands where the value goes. Other marks, such as `#HR_URL#` or `{{HR_URL}}`, have to
 be changed to `%%HR_URL%%` once. Then remove the replacing part of your script, or it changes the files before the app reads them.
 

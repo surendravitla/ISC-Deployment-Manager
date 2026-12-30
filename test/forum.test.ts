@@ -358,3 +358,10 @@ test('the list of connectors is read once for many new sources, and again for on
   assert.equal((await connectorFor(target, { connector: 'crm' }))?.name, 'Acme CRM');
   assert.equal(reads(), 2);
 });
+
+test('a feature that is off: a pipeline is told where in policy.json, the app where in Settings', async () => {
+  const { featureOffText, rulesAreAFile } = await import('../src/extras');
+  assert.match(featureOffText('tenant_values'), /Settings, Features\.$/);
+  rulesAreAFile(true);
+  try { assert.match(featureOffText('tenant_values'), /in policy\.json, under "extras", "features": "tenant_values": true\.$/); } finally { rulesAreAFile(false); }
+});

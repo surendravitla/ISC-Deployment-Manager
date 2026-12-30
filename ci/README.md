@@ -84,7 +84,7 @@ us: any Git server your pipeline tool can read will do.
 Then set `NEXT_STAGE` to `production` (GitLab, GitHub), `NEXT_STAGES` (Jenkins, several separated by commas) or the second line of
 `path` (Azure DevOps), and add `ISC_PRD_TENANT`, `ISC_PRD_CLIENT_ID` and `ISC_PRD_CLIENT_SECRET`. The same change is planned for
 production only after it was deployed and verified in the first tenant. It gets production's own values
-(`production.target.properties`), a plan and an approval of its own, and can be rolled back on its own.
+(`production.target.properties`, with `"tenant_values": true` among the features in `policy.json`), a plan and an approval of its own, and can be rolled back on its own.
 Where several properties files could be meant, `ISCDM_PROPERTIES` names the first tenant's file and
 `ISCDM_PROPERTIES_PRODUCTION` that of the stage "production".
 

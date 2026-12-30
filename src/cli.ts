@@ -33,7 +33,7 @@ import { readText } from './text';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { featureOffText } from './extras';
+import { featureOffText, rulesAreAFile } from './extras';
 import { pipelineMayDeploy } from './oneway';
 import { OwnerChoice, peopleNamed } from './owners';
 import { exportExtras, exportable, saveExport, stageExport } from './gitexport';
@@ -256,6 +256,11 @@ function tokenOf(a: Args, policy: ReturnType<typeof loadPolicy>): IscClient | nu
 }
 
 export async function main(argv: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
+  rulesAreAFile(true);
+  try { return await command(argv, log, err); } finally { rulesAreAFile(false); }
+}
+
+async function command(argv: string[], log: (s: string) => void, err: (s: string) => void): Promise<number> {
   let a: Args;
   try {
     a = parseArgs(argv);

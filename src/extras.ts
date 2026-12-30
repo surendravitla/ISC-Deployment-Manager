@@ -219,10 +219,14 @@ export function featureInfo(id: string): FeatureInfo | undefined {
   return FEATURES.find((f) => f.id === id);
 }
 
+/** True in a pipeline or on the command line, where nobody has a Settings page: the rules are in policy.json. */
+let byFile = false;
+export const rulesAreAFile = (yes: boolean): void => { byFile = yes; };
+
 /** The sentence shown when a plan needs a feature that is switched off. */
 export function featureOffText(id: string): string {
   const f = featureList().find((x) => x.id === id);
-  return `${f?.label ?? id} is switched off. An admin can switch it on under Settings, Features.`;
+  return `${f?.label ?? id} is switched off. ${byFile ? `Switch it on in policy.json, under "extras", "features": "${id}": true.` : 'An admin can switch it on under Settings, Features.'}`;
 }
 
 function strList(v: unknown): string[] {
