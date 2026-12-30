@@ -48,7 +48,7 @@ spec:
 variables:
   # A private copy: "https://oauth2:$APP_REPOSITORY_KEY@github.com/acme/deployment-manager.git", with that key as a masked variable.
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
-  APP_VERSION: "v1.2.0-rc.113"        # pin a version
+  APP_VERSION: "v1.2.0-rc.114"        # pin a version
   APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
   NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
