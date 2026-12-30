@@ -36,7 +36,7 @@
               <li>
                 <div class="line"><span class="what"><strong>{{ x.name }}</strong><span class="sub">{{ typeLabel(x.type) }}</span></span>
                   @if (x.how === 'changed') {
-                    <button class="btn" type="button" (click)="openRow.set(openRow() === x.key ? '' : x.key)" [attr.aria-expanded]="openRow() === x.key" [attr.aria-label]="'Differences of ' + x.name">{{ r.changed[x.key].length === 1 ? '1 field' : r.changed[x.key].length + ' fields' }}<app-icon [name]="openRow() === x.key ? 'up' : 'down'" /></button>
+                    <button class="btn" type="button" (click)="openRow.set(openRow() === x.key ? '' : x.key)" [attr.aria-expanded]="openRow() === x.key">{{ r.changed[x.key].length === 1 ? '1 field' : r.changed[x.key].length + ' fields' }}<app-icon [name]="openRow() === x.key ? 'up' : 'down'" /></button>
                   } @else { <span class="badge">Only in {{ x.how === 'left' ? r.left : r.right }}</span> }</div>
                 @if (openRow() === x.key) {
                   <div class="scroll whole" tabindex="0" role="region" [attr.aria-label]="'Differences of ' + x.name"><table class="table w600">
@@ -75,7 +75,7 @@
                   <span class="sub">{{ x.side === 'after' ? 'Written by' : 'As it was before' }} <a [routerLink]="['/deployment']" [queryParams]="{ id: x.run }">{{ x.ticket || x.run }}</a>{{ x.by ? ', ' + x.by : '' }}</span>
                   @if (x.absent) { <span class="sub">It didn't exist yet, or had been deleted.</span> }
                   @if (x.fields?.length) { <span class="sub">Changed: {{ x.fields!.join(', ') }}</span> }</span>
-                @if (!x.absent && !v.cannot && frame.caps()?.canAuthor) { <button class="btn" type="button" (click)="planning.set(x); ticket.set('')" [attr.aria-label]="'Plan the version of ' + when(x.at)">Plan this version</button> }
+                @if (!x.absent && !v.cannot && frame.caps()?.canAuthor) { <button class="btn" type="button" (click)="planning.set(x); ticket.set('')">Plan this version</button> }
               </div>
               @if (planning() === x) {
                 <div class="find two"><label class="field"><span>Change ticket{{ frame.caps()?.requireTicket ? '' : ' (optional)' }}</span><input type="text" maxlength="60" [ngModel]="ticket()" (ngModelChange)="ticket.set($event)"></label>

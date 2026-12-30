@@ -1782,13 +1782,15 @@ ${message}`, reason, until);
       if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
       const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed === null || claimed && j.written[j.written.length - 1]?.key.startsWith('SOURCE::') === false ? 'unavailable' : null);
       if (why) pause(out.cause, why, out.error.split(':')[0], claimed === null);
-      const any = j.written.length || !!j.importDone;
+      // One object can be written in part: some of its fields were taken, one was refused.
+      const partly = (out.cause as { partly?: boolean } | undefined)?.partly ? j.writing?.key ?? out.error.split(': ')[0] : '';
+      const any = j.written.length || !!j.importDone || !!partly;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
       const imported = [...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? [])];
       noteNeverReached();
       run.audit('deploy-failed', actor, { method: 'auto', written: [...new Set(imported)].map((k) => `imported ${k}`).concat(j.written.map((c) => `${c.action} ${c.key}`)), error: out.error.slice(0, 1000) });
-      throw new IscError(`${out.error}${any ? `\nAlready written: ${[...new Set([...imported, ...j.written.map((c) => c.key)])].join(', ')}. Roll back to undo ${imported.length + j.written.length === 1 ? 'it' : 'them'}.` : ''}`);
+      throw new IscError(`${out.error}${any ? `\nAlready written: ${[...new Set([...imported, ...j.written.map((c) => c.key), ...(partly ? [`${partly} (in part)`] : [])])].join(', ')}. Roll back to undo ${imported.length + j.written.length + (partly ? 1 : 0) === 1 ? 'it' : 'them'}.` : ''}`);
     }
   }
   clearDeployInputs(run.id);

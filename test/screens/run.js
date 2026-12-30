@@ -563,12 +563,13 @@ async function main() {
     check('two tenants compared list what differs', await admin.locator('.rows-list li').count() > 0);
     if (await admin.locator('.rows-list button[aria-expanded="false"]').count()) {
       await admin.locator('.rows-list button[aria-expanded="false"]').first().click();
+      await admin.waitForSelector('.rows-list table tbody tr', { timeout: 5000 }).catch(() => undefined);
       check('one that differs opens with its fields side by side', await admin.locator('.rows-list table tbody tr').count() > 0);
     }
     const sheet = admin.waitForEvent('download'); await admin.click('button:has-text("Download for Excel")');
     check('the comparison downloads as a file for Excel', /^compare-.*\.csv$/.test((await sheet).suggestedFilename()));
     await look(admin, 'Compare tenants', 'compare');
-    const wrote = await admin.evaluate(async () => { const l = await (await fetch('/api/deployments')).json(); const d = l.find((x) => /^Deployed/.test(x.status)); if (!d) return null; const r = await (await fetch(`/api/deployments/${encodeURIComponent(d.id)}`)).json(); return [...Object.keys(r.plan.modifies), ...r.plan.adds].find((k) => /^(ROLE|TRANSFORM|ACCESS_PROFILE|WORKFLOW)::/.test(k)) ?? null; });
+    const wrote = await admin.evaluate(async () => { const l = await (await fetch('/api/deployments')).json(); for (const d of l.filter((x) => x.modifies)) { const r = await (await fetch(`/api/deployments/${encodeURIComponent(d.id)}`)).json(); const k = Object.keys(r.plan?.modifies ?? {}).find((x) => /^(ROLE|TRANSFORM|ACCESS_PROFILE|WORKFLOW|IDENTITY_PROFILE)::/.test(x)); if (k) return k; } return null; });
     if (wrote) {
       await admin.goto(`${w.url}/#/compare?object=${encodeURIComponent(wrote)}`); await admin.reload(); await settle(admin);
       check('the versions of a deployed object are listed', await admin.locator('section[aria-labelledby="back"] .rows-list li').count() > 0, wrote);

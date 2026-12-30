@@ -406,6 +406,8 @@ async function createWith(client: IscClient, type: string, body: any, b: any): P
   return id;
 }
 
+const nothingIn = (v: unknown): boolean => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+
 async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<{ fields: string[]; notCleared: string[] }> {
   const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
   if (fixed.length) throw new IscError(`${type} "${body.name}": SailPoint doesn't let ${fixed.map(fieldWord).join(' and ')} of an existing one be changed. Give the changed one a new name, or delete it in the target and deploy it again.`);
@@ -442,15 +444,20 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
       before = open.length;
       why = [];
       const refused: typeof ops = [];
-      for (const op of open) await write([op]).catch((e1) => {
+      for (const op of open) await write([op]).catch(async (e1) => {
         if (!(e1 instanceof IscError) || e1.status !== 400) throw e1;
+        // A field that was never filled is shown as empty, and can only be added, not replaced.
+        if (nothingIn(current?.[op.path.slice(1)]) && op.value !== null) {
+          const added = await write([{ ...op, op: 'add' }]).then(() => true, (e2) => { if (!(e2 instanceof IscError) || e2.status !== 400) throw e2; return false; });
+          if (added) return;
+        }
         refused.push(op);
         why.push({ field: op.path.slice(1), e: e1 });
       });
       open = refused;
     }
     if (open.length === ops.length) throw e;
-    if (open.length) throw Object.assign(new IscError(`SailPoint refused ${open.length === 1 ? 'this field' : 'these fields'} of ${body.name}: ${why.map((x) => `${x.field} = ${JSON.stringify(body[x.field]).slice(0, 200)}`).join('; ')}. The others were written. Its answer: ${(why[0].e as Error).message}`), { status: 400 });
+    if (open.length) throw Object.assign(new IscError(`SailPoint refused ${open.length === 1 ? 'this field' : 'these fields'} of ${body.name}: ${why.map((x) => `${x.field} = ${JSON.stringify(body[x.field]).slice(0, 200)}`).join('; ')}. The others were written. Its answer: ${(why[0].e as Error).message}`), { status: 400, partly: true });
   });
   const notTaken: string[] = [];
   const oneByOne = !(type === 'WORKFLOW' || (type === 'SOD_POLICY' && String(current?.type ?? body.type ?? '').toUpperCase() === 'GENERAL'));

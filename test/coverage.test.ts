@@ -446,6 +446,7 @@ test('a change SailPoint refuses without a reason: the rest is written, and the 
   assert.equal(await approve('CHG69'), 0);
   prd.refusedFields.add('requestable');
   assert.notEqual(await apply('CHG69'), 0);
+  assert.equal(json('runs/CHG69/deploy.json').deploy.status, 'PARTIAL', 'one object written in part is a deploy that stopped part-way');
   assert.match(readFileSync('runs/CHG69/audit.jsonl', 'utf8'), /SailPoint refused this field of Acme Reader: requestable = true\. The others were written/);
   assert.equal(prd.objects['ROLE::Acme Reader'].object!.description, 'new text');
   assert.equal(await cli('rollback', '--run', 'runs/CHG69', '--actor', 'test-deployer', '--reason', 'test'), 0);
