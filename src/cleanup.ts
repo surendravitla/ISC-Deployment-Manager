@@ -37,6 +37,9 @@ export function deleteWarning(key: string): string | null {
 /** Types that can be added by a deployment but are read through their own APIs, not the export. */
 const OWN_READER = new Set(['PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SERVICE_DESK_INTEGRATION']);
 
+/** When a delete that SailPoint refuses for the moment is tried again. */
+const LATER_MS = 10 * 60_000;
+
 export interface CleanupResult {
   deleted: string[];
   failed: { key: string; reason: string }[];
@@ -237,6 +240,12 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
       if (isRateLimitWait(e)) {
         waits.set(kind, { reason, until: e.until.toISOString() });
         out.waitUntil = [...waits.values()].map((w) => w.until).sort()[0];
+      }
+      // SailPoint works through its people, which can take longer than anybody waits here: the profile, and the source it uses, are tried later.
+      const later = !isRateLimitWait(e) && ((kind === 'IDENTITY_PROFILE' && /tasks? (is|are) in progress/i.test(reason)) || (kind === 'SOURCE' && /in use by/i.test(reason) && out.failed.some((f) => f.key.startsWith('IDENTITY_PROFILE::'))));
+      if (later) {
+        const until = new Date(Date.now() + LATER_MS).toISOString();
+        if (!out.waitUntil || until < out.waitUntil) out.waitUntil = until;
       }
       out.failed.push({ key, reason });
     }

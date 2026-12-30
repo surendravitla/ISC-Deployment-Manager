@@ -445,6 +445,11 @@ function whyOf(run: Run, label: string, events: ReturnType<Run['events']>): stri
     const said = last?.event === 'deploy-failed' || last?.event === 'apply-blocked' ? last.error || last.errors?.[0] || last.problems?.[0] : undefined;
     return said ? `The last attempt to deploy stopped, and nothing was written: ${plainError(said).slice(0, 400)}` : null;
   }
+  if (label === 'Rolled back') {
+    const r = rollbackOf(run), left = (r?.deleteFailed ?? []).map((f) => f.key);
+    if (!left.length) return null;
+    return `${left.length === 1 ? '1 object' : `${left.length} objects`} this deployment added ${left.length === 1 ? 'is' : 'are'} still there: ${left.slice(0, 3).map(plainKeys).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}.${r!.deleteWaitsUntil && resumeTimers.has(`${run.id}:cleanup`) ? ' The app tries again by itself.' : ''}`;
+  }
   if (label === 'Rollback stopped part-way') return 'The rollback was cut off before its end. Roll back again: it goes on with what is left.';
   if (label !== 'Deploy stopped part-way') return null;
   const e = [...events].reverse().find((x) => x.event === 'deploy-failed') as { error?: string; errors?: string[] } | undefined;
@@ -1894,6 +1899,8 @@ const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Automatic starts in a row of one step that keeps waiting. */
 const resumeTries = new Map<string, number>();
 const MAX_AUTOMATIC_STARTS = 3;
+/** Deletes SailPoint refuses while it works through its people: tried for about three hours. */
+const MAX_CLEANUP_STARTS = 18;
 /** Objects written when a deploy last waited: one that gets further each time isn't going round in circles. */
 const resumeAt = new Map<string, number>();
 /** Something else is being written to the tenant just then: tried again this often, for up to an hour. */
@@ -1920,9 +1927,10 @@ function resumeLater(o: EngineOptions, run: Run, actor: string, step: 'plan' | '
   const reached = step === 'deploy' ? run.load<{ written?: unknown[] } | null>('deploy-journal.json', null)?.written?.length ?? 0 : step === 'cleanup' ? rollbackOf(run)?.deleted.length ?? 0 : 0;
   if (reached > (resumeAt.get(key) ?? 0)) { resumeAt.set(key, reached); resumeTries.delete(key); }
   const tries = (resumeTries.get(key) ?? 0) + 1;
-  if (tries > MAX_AUTOMATIC_STARTS) {
+  const most = step === 'cleanup' ? MAX_CLEANUP_STARTS : MAX_AUTOMATIC_STARTS;
+  if (tries > most) {
     resumeTries.delete(key);
-    run.audit('resume-skipped', actor, { step, reason: `Started again automatically ${MAX_AUTOMATIC_STARTS} times and still waiting; start it again yourself after ${until}.` });
+    run.audit('resume-skipped', actor, { step, reason: `Started again automatically ${most} times and still waiting; start it again yourself after ${until}.` });
     return;
   }
   resumeTries.set(key, tries);

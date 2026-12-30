@@ -258,7 +258,7 @@ async function finishTicket(run: Run, policy: Policy, actor: string, passed: boo
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord): Promise<void> {
   const done = rollbackLines(r, run.load<Plan>('plan.json').adds);
   const left = [
-    ...(r.manualCleanup.length ? [`These objects were created by the deployment and are still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` SailPoint accepts no more deletes of this kind before ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
+    ...(r.manualCleanup.length ? [`These objects were created by the deployment and are still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` ${(r.deleteFailed ?? []).some((f) => /tasks? (is|are) in progress/i.test(f.reason)) ? 'SailPoint is still working through its identities and refuses the delete until it is done. The next try is after' : 'SailPoint accepts no more deletes of this kind before'} ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
     ...(r.notPutBack?.length ? [`These objects could not be fully restored: ${some(r.notPutBack.map((x) => x.key))}. The deployment page says why.`] : []),
     ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there under Approvals, Connector Rules. If somebody approves them, they go live.`] : []),
     ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until it is approved, the deployed version stays live.`] : [])];

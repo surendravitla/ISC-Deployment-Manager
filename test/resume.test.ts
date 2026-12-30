@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { decide, getDeployment, startDeploy, startPlan, startRollback } from '../src/engine';
+import { decide, getDeployment, listDeployments, startDeploy, startPlan, startRollback } from '../src/engine';
 import { startJob, waitForJob } from '../src/jobs';
 import { configureRateLimits, noteRefused, reserve } from '../src/ratelimit';
 import { noteSurprise } from '../src/gate';
@@ -184,4 +184,29 @@ test('a rollback that may not delete more for now continues by itself and delete
   assert.equal(after.actions.goesOnDeleting, false);
   assert.equal((after.rollback as any).deleteWaitsUntil, undefined);
   for (const k of keys) assert.ok(!(k in env.prd.objects), k);
+});
+
+test('a rollback whose identity profile SailPoint holds goes on by itself, and the list says what is left', async () => {
+  policy({ deploy_via: 'auto' });
+  const { useSourceRetrySeconds } = await import('../src/cleanup');
+  env.sbx.add(item('IDENTITY_PROFILE', 'Acme Busy People', { authoritativeSource: { type: 'SOURCE', name: 'Acme Feed', id: 'SBX-FEED' } }));
+  env.sbx.add(item('SOURCE', 'Acme Feed', { description: 'x' }, 'SBX-FEED')); env.prd.add(item('SOURCE', 'Acme Feed', { description: 'x' }, 'PRD-FEED'));
+  const key = 'IDENTITY_PROFILE::Acme Busy People';
+  const job = await startPlan(o(), author, { ticket: 'CHG41', title: 'Profile', keys: [key], canaries: [] });
+  const planned = await waitForJob(o().dataDir, job.id);
+  assert.equal(planned.status, 'succeeded', planned.error);
+  const id = job.deploymentId;
+  await decide(o(), id, approver, 'approve');
+  const dep = await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+  assert.equal(dep.status, 'succeeded', dep.error);
+  useSourceRetrySeconds(0); env.prd.profileBusy = 50;
+  try {
+    const back = await waitForJob(o().dataDir, (await startRollback(o(), id, deployer, 'test', true)).id);
+    assert.equal(back.status, 'succeeded', back.error);
+    const d = await getDeployment(o(), id, deployer);
+    assert.equal(d.actions.goesOnDeleting, true);
+    assert.ok(Date.parse((d.rollback as any).deleteWaitsUntil) > Date.now() + 60_000);
+    const row = listDeployments(o()).find((x: any) => x.id === id) as any;
+    assert.match(row.why, /^1 object this deployment added is still there: .*Acme Busy People.*The app tries again by itself\./);
+  } finally { useSourceRetrySeconds(10); env.prd.profileBusy = 0; }
 });

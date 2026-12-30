@@ -272,3 +272,19 @@ test('a rollback does not ask about what SailPoint writes into a source when an 
   o.description = 'three';
   assert.deepEqual(await changedSinceDeploy(new Run('runs/F22'), target), [{ key: 'SOURCE::Acme Feed', fields: ['description'] }]);
 });
+
+test('an identity profile SailPoint does not let go for a long time, and the source it uses, are tried again by themselves later', async () => {
+  const { prd } = env, { deleteAdded, useSourceRetrySeconds } = await import('../src/cleanup'), { IscClient } = await import('../src/client');
+  prd.add(item('SOURCE', 'Acme Feed', { description: 'x' }, 'P-F')); prd.add(item('IDENTITY_PROFILE', 'Acme People', { authoritativeSource: { type: 'SOURCE', id: 'P-F', name: 'Acme Feed' } }, 'P-P'));
+  const target = new IscClient({ name: 'acme', baseUrl: prd.baseUrl, clientId: 'x', clientSecret: 'y' }), keys = ['SOURCE::Acme Feed', 'IDENTITY_PROFILE::Acme People'];
+  useSourceRetrySeconds(0); prd.profileBusy = 50; prd.sourceBusy = 1;
+  try {
+    const first = await deleteAdded(target, keys);
+    assert.deepEqual([first.deleted, first.failed.map((f) => f.key)], [[], ['IDENTITY_PROFILE::Acme People', 'SOURCE::Acme Feed']]);
+    assert.ok(first.waitUntil && Date.parse(first.waitUntil) > Date.now());
+    assert.match(first.failed[0].reason, /in progress/);
+    prd.profileBusy = 0;
+    const second = await deleteAdded(target, keys);
+    assert.deepEqual([second.deleted.sort(), second.waitUntil], [['IDENTITY_PROFILE::Acme People', 'SOURCE::Acme Feed'], undefined]);
+  } finally { useSourceRetrySeconds(10); prd.profileBusy = 0; prd.sourceBusy = 0; }
+});
