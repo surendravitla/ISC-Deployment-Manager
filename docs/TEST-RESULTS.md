@@ -339,6 +339,34 @@ The app used 90 to 145 MB of memory. What these runs found, all fixed since:
 - A rollback of 3,000 objects took 7 minutes and left 500 roles: SailPoint refused after about 100 role deletes in ten minutes.
   Roles and access profiles are now deleted 50 at a time, and a rollback that has to wait goes on by itself.
 
+### The night of December 29: special cases and faults (1.2.0-rc.93 to rc.98)
+
+Two real tenants, a Linux server, a Windows server and two Windows computers with one shared folder. "Fixed" means that the fault was found here,
+corrected, covered by an automated test, and run again on the tenants.
+
+| # | What | Result | Notes |
+|---|---|---|---|
+| S1 | One field of a delimited file, a JDBC and a web services source changed, deployed, planned again, rolled back | Fixed | An older second copy in the Git file had taken the manager correlation away. Only what the plan lists is written now. After the rollback a new plan found no difference |
+| S2 | A new Active Directory source with a small schema | Fixed | SailPoint refused half-way ("Unable to delete attributes"). It keeps seven standard attributes whatever uses them. They stay, that is said, and the next plan doesn't offer it again |
+| S3 | A role, an access profile, a form and two workflows that call each other, all new, in one plan | Fixed | A workflow kept the sandbox's id of the other one. Verified after the correction |
+| S4 | Whole set of 23 changed objects of 14 types; the same again; rolled back | Fixed | A lifecycle state's access profile was refused (HTTP 400): its id was sent with dashes SailPoint doesn't write there. The same again: nothing to deploy |
+| S5 | A new identity profile with two lifecycle states, mappings and a transform | Pass | A free priority was chosen. Windows restarted the server in the middle; it was resumed and verified |
+| S6 | A source on a custom SaaS connector of the company's own | Fixed | It was said to have no connector, because SailPoint adds the tag to the name; and its type was called a difference |
+| S7 | Version 2 of a custom connector, and its rollback | Fixed | The version before is in use again. The same package was planned once more; it no longer is |
+| S8 | Two computers approve, deploy, roll back and save settings at the same second | Pass | One goes through, the other is told why |
+| S9 | A computer stopped in the middle of an import of 71 objects | Pass | Shown as stopped part-way; the other person resumed it, and everything was verified |
+| S10 | Clocks ten minutes apart | Pass | Locks and approvals hold |
+| S11 | The shared folder goes away during a deployment | Fixed | It is named on the page. The check after the deployment stopped with a message about a missing plan; it waits for the folder now |
+| S12 | A tenant changed only through deployments; a change by hand | Pass, after a fix | A violation. Accepting needs a reason. "Bring back" was blocked when an added object had gone again: it is left out now |
+| S13 | Parts of a source production keeps: create profile, correlation, schema | Pass | Planned |
+| S14 | Two tenants compared; an earlier version planned, deployed and rolled back; PDF for the change board; good practice | Pass | |
+| S15 | End dates of the tokens, their owners and time zones, on both tenants | Pass | |
+| S16 | Two servers on one data folder; the backup on a new server | Pass | The second one stops with the reason. The backup came up with all its deployments |
+| S17 | Security log over syslog | Fixed | What happened in the first five minutes was missing |
+| S18 | A source matched to people by an attribute the target doesn't have | Pass | The first point of the plan |
+| S19 | Identity attributes, planned only | Pass | 14 sources they name are missing in the target: blocked, each by name |
+| S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
+
 ## Still to run
 
 | What | Why not yet |

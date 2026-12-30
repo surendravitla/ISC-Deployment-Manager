@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-307 cases. On a real tenant: 236 yes, 16 planned only, 41 not yet, 14 not needed there. A note says when only part of a case was tried.
+307 cases. On a real tenant: 250 yes, 10 planned only, 33 not yet, 14 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -413,15 +413,15 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 |---|---|---|---|---|
 | 271 | Create profile, other policies, correlation, schema, delete threshold, schedules, attribute sync, native change detection: each switched to stay | The target keeps its own, the plan says which; a new source gets all; only for named sources if asked | forum | Yes, planned: create profile, correlation and schema |
 | 272 | A source refused with SOURCE_IMPORT_FAILED and no reason | Owner, cluster and correlation are looked up and the cause is named; the bare code is never shown | forum | Not yet |
-| 273 | Correlation by an attribute the target lacks | Said in the plan | forum | Not yet |
+| 273 | Correlation by an attribute the target lacks | Said in the plan | forum | Yes, in the plan |
 | 274 | Two entitlements of one name on one source | The one with the same attribute and value; without one the plan stops; the wrong one of the two is a change | forum, everyfeature | Yes, by value. On version 1.1 |
 | 275 | A rollback of an access profile whose entitlement, or an object whose owner, has a namesake | Put back by its id | forum | Not yet |
 | 276 | JDBC with merging, delimited file, Active Directory, web services: one field changed, deployed, planned again, rolled back | Only that field moves; planning again finds nothing; the source is exactly as before | forum | Yes: delimited file, JDBC and web services. Active Directory keeps a few attributes SailPoint never lets go |
 | 277 | A new identity profile with its source and lifecycle state | Created, verified, rolled back | needs, coverage | Yes |
 | 278 | A profile that fills an identity attribute the target lacks | Blocked by name; with the switch on, the attribute is added to the target's own and goes in before the profile | forum, secondlist | Planned only. The attributes are one object the whole tenant shares |
 | 279 | The order of kinds: settings, rules, transforms, sources, identity attributes, profiles, access profiles, roles, workflows, lifecycle states | As listed, each in a step of its own | forum | Yes |
-| 280 | An id inside the filter or a step of a workflow | The target's own id; an id of another product stays; one that is missing blocks | forum | Not yet |
-| 281 | A workflow, a form and an event trigger that call a workflow by its id, all new, also calling each other | Each calls the target's | forum | Not yet |
+| 280 | An id inside the filter or a step of a workflow | The target's own id; an id of another product stays; one that is missing blocks | forum | Yes |
+| 281 | A workflow, a form and an event trigger that call a workflow by its id, all new, also calling each other | Each calls the target's | forum | Yes, workflows and a form |
 | 282 | A new workflow started from outside; a secret in an HTTP step | Created switched off with what to do next; the target's own secret stays | coverage, objectapi | Yes |
 | 283 | Values per tenant in a list: one entry, part of an entry, several in the place of one, the whole list | As written for the tenant, also from files | forum, gitdeploy | Not yet |
 | 284 | Export to Git of a rule | Its code is a file of its own (.bsh) beside its settings, and goes back in from there | gitdeploy, objectapi | Yes |
@@ -435,7 +435,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 287 | A number with 19 digits | Unchanged through export, files, plan and deploy | bignumbers | Not yet |
 | 288 | Line ends of Windows in a script | No change; files in Git keep theirs | bignumbers | Not needed |
 | 289 | A field that was never filled | Added instead of replaced, which SailPoint refuses | coverage | Yes |
-| 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Not yet |
+| 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Yes |
 | 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes. The plan; the export not yet |
 | 292 | Two servers on one data folder | The second one stops with the reason | shared | Yes |
 | 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Not yet |
@@ -447,17 +447,17 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 296 | Any two connected tenants compared | What only one has, what differs, a file for Excel; nothing written | versions, screens | Yes |
-| 297 | The earlier versions of an object, one planned again | Deployed like any change, and rolled back | versions, screens | Not yet |
+| 297 | The earlier versions of an object, one planned again | Deployed like any change, and rolled back | versions, screens | Yes |
 | 298 | The change request as a PDF | Opens; says who, what, risk, checks and the way back | versions, screens | Yes |
-| 299 | Good practice: nine checks and rules for names | A caution each; nothing while off | siem, everysetting | Not yet |
-| 300 | The security log: Splunk, Microsoft Sentinel, syslog | Each line once and in order; sent later when it was away | siem | Not yet |
+| 299 | Good practice: nine checks and rules for names | A caution each; nothing while off | siem, everysetting | Yes |
+| 300 | The security log: Splunk, Microsoft Sentinel, syslog | Each line once and in order; sent later when it was away | siem | Yes, syslog. Not yet Splunk and Sentinel |
 
 ## Changes by hand, copies in Git, and SailPoint's preview
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Yes, changed by hand |
-| 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Not yet |
+| 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Yes, planned |
 | 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Not yet |
 | 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Not yet |
 | 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Not yet |
