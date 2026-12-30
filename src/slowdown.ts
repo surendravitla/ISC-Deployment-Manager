@@ -17,11 +17,16 @@ const listening = new AsyncLocalStorage<(w: SlowDown) => void>();
 /** Runs a step; `told` hears about each wait of a second or more inside it. */
 export const hearingWaits = <T>(told: (w: SlowDown) => void, work: () => T): T => listening.run(told, work);
 
-const guards = new AsyncLocalStorage<() => void>();
-/** Runs a step whose writes, to a tenant and to the records, are only made while `mine` doesn't throw. */
-export const guarded = <T>(mine: () => void, work: () => T): T => guards.run(mine, work);
+const guards = new AsyncLocalStorage<{ mine: () => void; back?: () => Promise<void> }>();
+/**
+ * Runs a step whose writes, to a tenant and to the records, are only made while `mine` doesn't throw. `back` waits for the folder the
+ * records are in, when it is one on a network that has gone away.
+ */
+export const guarded = <T>(mine: () => void, work: () => T, back?: () => Promise<void>): T => guards.run({ mine, back }, work);
 /** Throws when another computer has taken over the running step. */
-export const stillMine = (): void => { guards.getStore()?.(); };
+export const stillMine = (): void => { guards.getStore()?.mine(); };
+/** Asked before each call to a tenant: nothing is read or written that couldn't be put on record. */
+export const recordsThere = async (): Promise<void> => { await guards.getStore()?.back?.(); };
 
 export function noteWait(w: SlowDown): void {
   if (w.seconds >= 1) listening.getStore()?.(w);

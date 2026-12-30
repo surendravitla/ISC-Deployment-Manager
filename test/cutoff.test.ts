@@ -57,3 +57,30 @@ test('a rollback refused before it wrote anything leaves the deployment as deplo
     assert.equal(status(run)[0], 'Rolled back');
   } finally { delete process.env.ISCDM_POLICY; await env.stop(); }
 });
+
+test('a step that runs while the folder goes away waits for it and goes on by itself; nothing is asked of a tenant meanwhile', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'iscdm-home-'));
+  rememberHome(d);
+  const { startJob, waitForJob } = await import('../src/jobs'), { recordsThere } = await import('../src/slowdown');
+  const run = new Run(join(d, 'runs', 'W1')), asked: string[] = [];
+  let gone = false;
+  const job = startJob(d, 'deploy', 'W1', 'test-deployer', async (step) => {
+    step('Writing');
+    await recordsThere(); asked.push('one'); run.save('one.json', {});
+    renameSync(d, `${d}-away`); gone = true;
+    setTimeout(() => { asked.push('back'); renameSync(`${d}-away`, d); }, 1_500);
+    await new Promise((r) => { setTimeout(r, 1_100); });
+    await recordsThere(); asked.push('two'); run.save('two.json', {});
+  });
+  await new Promise((r) => { setTimeout(r, 1_400); });
+  assert.ok(gone);
+  assert.match(job.step, /^Waiting for the folder with the deployments/);
+  const end = await waitForJob(d, job.id);
+  assert.deepEqual([end.status, asked, run.has('two.json')], ['succeeded', ['one', 'back', 'two'], true]);
+  assert.match(end.log!.map((l) => l.text).join('|'), /Waiting for the folder[^|]*\|The folder is back/);
+  // A deployment looked for meanwhile isn't said to be missing.
+  renameSync(d, `${d}-away`);
+  assert.throws(() => run.load('plan.json'), FolderAway);
+  renameSync(`${d}-away`, d);
+  rmSync(d, { recursive: true, force: true });
+});

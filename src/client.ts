@@ -11,7 +11,7 @@
 import { apiAddress, tenantWord } from './tenantname';
 import { parseBig, plainBig } from './bignumbers';
 import { FolderAway, LockBusy, LockLost, NewerData } from './shared';
-import { noteWait, stillMine } from './slowdown';
+import { noteWait, recordsThere, stillMine } from './slowdown';
 import axios, { AxiosError, AxiosResponse } from 'axios';
 import { Configuration } from 'sailpoint-api-client';
 
@@ -188,7 +188,7 @@ export class IscClient {
       // headers, Retry-After among them. Hand it an error that keeps all three instead (it passes non-Axios errors on).
       const inst = (this.config as unknown as { axiosInstance?: { interceptors: { request: { use: (ok: (c: any) => any) => void }; response: { use: (ok: unknown, bad: (e: any) => Promise<never>) => void } } } }).axiosInstance;
       // Nothing is written once another computer has taken over the step this one was running. Added before the gate, so it is asked last, after any wait.
-      inst?.interceptors.request.use((c: any) => { if (String(c.method ?? 'get').toLowerCase() !== 'get') stillMine(); return c; });
+      inst?.interceptors.request.use(async (c: any) => { await recordsThere(); if (String(c.method ?? 'get').toLowerCase() !== 'get') stillMine(); return c; });
       // A write whose answer never came may have been done. It is only sent again when it can't have left this computer;
       // otherwise the step stops, and looks in the tenant before it goes on.
       inst?.interceptors.request.use((c: any) => {

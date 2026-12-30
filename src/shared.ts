@@ -81,6 +81,20 @@ export function mustBeThere(dir: string): void {
   mustNotBeNewer(dir);
 }
 
+/** Longest a running step waits for a folder that has gone away: then it stops, and says why. */
+const AWAY_MS = Number(process.env.ISCDM_FOLDER_WAIT_MS) || 30 * 60_000;
+let seenAt = 0;
+/** Waits until the folder is back. `told` hears that it is away, and that it is there again. */
+export async function folderBack(dir: string, told: (away: boolean) => void, pauseMs = 2_000): Promise<void> {
+  if (!home || home.dir !== dir || Date.now() - seenAt < 1_000) return;
+  for (let until = Date.now() + AWAY_MS, waited = false; ; waited = true) {
+    if (markOf(dir) === home.mark) { seenAt = Date.now(); if (waited) told(false); return; }
+    if (Date.now() >= until) throw new FolderAway(dir);
+    told(true);
+    await new Promise((r) => { setTimeout(r, pauseMs); });
+  }
+}
+
 export class NewerData extends Error {
   readonly status = 409;
   constructor(dir: string, version: string) {

@@ -40,7 +40,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Bring back, or record in Git.** What was changed by hand is planned back to how it was, with the usual approvals, or its files are prepared for Git.
 - **Export to Git shows real changes only.** Another order of fields or lists is no change, unchanged files are not written, and the code of cloud rules is a readable file as well.
 - **A copy of whole tenants in Git at set times,** each on a branch of its own, with a commit only when something changed.
-- **New Active Directory sources** with a smaller account schema than SailPoint gives them were refused half-way ("Unable to delete attributes"). Their policies are written first now.
+- **New Active Directory sources** with a smaller account schema than SailPoint gives them were refused half-way ("Unable to delete attributes").
+  They are written completely now. A few attributes SailPoint never lets go (displayName, manager, sn and others) stay, the deployment says so,
+  and the next plan doesn't offer to remove them again.
+- **Access profiles of a lifecycle state** were refused (HTTP 400) when the sandbox wrote the id of an access profile in another way than the
+  target. Every id is sent now as the target writes it.
+- **The shared folder of a team goes away** during a deployment, a check or a rollback: the step waits for it, up to 30 minutes, and goes on by
+  itself. Before, a check could stop with a message about a missing plan.
 - **A source changed by hand in Git** could lose settings the plan never showed, such as its manager correlation: the file holds two copies of a
   source, and an older second copy was written along. Only what the plan lists is written now.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the

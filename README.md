@@ -319,7 +319,8 @@ It is the same app as on a server, with the same checks and the same rules. What
 Update all computers that share a folder on the same day: version 1.1 doesn't know the newer data and could write over it. From 1.2 on, an older version refuses a folder a newer one has written to.
 
 The first page asks **Just me** or **My team**. For a team, everybody enters the same shared folder: the first person connects the
-tenant, the others only sign in. Use a network share, not a OneDrive or Dropbox folder. Give only the team
+tenant, the others only sign in. Use a network share, not a OneDrive or Dropbox folder. If the share can't be reached for a while,
+the app says so, and a deployment that is running waits up to 30 minutes for it and then goes on. Give only the team
 access to it: it holds the saved connections and, unless `ISCDM_SECRETS_KEY` is set, the key they are encrypted with. When to use the server instead: "Which setup to use" above.
 
 `START-HERE.txt` in the zip gives the Node.js version and the SHA-256 of `node.exe`; right-click `node.exe` ›

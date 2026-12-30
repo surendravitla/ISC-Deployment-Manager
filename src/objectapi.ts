@@ -156,9 +156,11 @@ export class Resolver {
 
   map(sandboxId: string, targetId: string): void {
     if (!sandboxId || !targetId || sandboxId === targetId) return;
-    this.ids.set(sandboxId, targetId);
     this.ids.set(dashed(sandboxId), targetId.includes('-') || !hex32.test(targetId) ? targetId : dashed(targetId));
     this.ids.set(plain(sandboxId), plain(targetId));
+    // Last, so that it wins: the id as this object holds it becomes the target's id as SailPoint writes it there. A lifecycle
+    // state refuses an access profile whose id has dashes that SailPoint's own hasn't.
+    this.ids.set(sandboxId, targetId);
   }
 
   private async search(index: string, query: string): Promise<any[]> {
@@ -310,7 +312,7 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
       if (node.sourceName && node.sourceId) {
         const sid = await r.resolve('SOURCE', String(node.sourceName));
         if (sid && sid !== 'pending') {
-          r.map(String(node.sourceId), sid);
+          r.map(plain(String(node.sourceId)), sid);
           node.sourceId = String(node.sourceId).includes('-') ? dashed(sid) : sid;
         }
       }

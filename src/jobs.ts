@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
 import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, guarded, hearingWaits } from './slowdown';
-import { HOST, OWNER, acquire, ageOf, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
+import { HOST, OWNER, acquire, ageOf, folderBack, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
@@ -145,6 +145,15 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
       : `${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} second${Math.ceil(w.seconds) === 1 ? '' : 's'}, then carrying on from the same object`);
     persist(dataDir, job);
   };
+  // The folder went away with the network: the step waits for it, and says so to whoever still sees this page.
+  let before = '';
+  const away = (gone: boolean) => {
+    if (!gone) { note('The folder is back'); job.step = before; before = ''; return; }
+    if (before) return;
+    before = job.step;
+    job.step = 'Waiting for the folder with the deployments, which can\'t be reached';
+    note(job.step);
+  };
   const beat = setInterval(() => {
     job.heartbeatAt = new Date().toISOString();
     try { persist(dataDir, job); lock.renew(); tenantLock?.renew(); } catch { /* the folder may be briefly unreachable */ }
@@ -152,7 +161,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   beat.unref?.();
   void (async () => {
     try {
-      job.result = await guarded(() => { lock.mine(); tenantLock?.mine(); }, () => hearingWaits(slowed, () => work(step)));
+      job.result = await guarded(() => { lock.mine(); tenantLock?.mine(); }, () => hearingWaits(slowed, () => work(step)), () => folderBack(dataDir, away));
       job.status = 'succeeded';
       job.step = 'Done';
     } catch (e) {

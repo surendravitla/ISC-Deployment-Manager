@@ -123,7 +123,7 @@ export const EVENT_LABELS: Record<string, string> = {
   'deploy-failed': 'Deploy failed', deleted: 'Deleted', 'restored-objects': 'Objects restored',
   'secrets-to-enter': 'Secrets to enter in SailPoint', 'secret-supplied': 'Secret supplied (not saved)', 'secrets-typed': 'Secrets typed on the deploy screen (not saved)',
   'secret-lost': 'Secret lost in a write (stopped)', 'source-tested': 'Source connection tested', 'connector-uploaded': 'Connector uploaded', 'approval-lapsed': 'An approval no longer counts: the account is disabled', 'connector-created': 'Custom connector created', 'connector-version': 'Version of a custom connector put into use', 'connector-deleted': 'Empty custom connector deleted again',
-  'workflow-left-off': 'Workflow left switched off', 'confighub-backup': 'Config Hub backup taken', 'confighub-backup-before': 'Config Hub backup before the deploy', 'confighub-record': 'Config Hub record kept',
+  'workflow-left-off': 'Workflow left switched off', 'schema-attributes-kept': 'Attributes SailPoint keeps in the schema', 'confighub-backup': 'Config Hub backup taken', 'confighub-backup-before': 'Config Hub backup before the deploy', 'confighub-record': 'Config Hub record kept',
 };
 
 export const CHECK_LABELS: Record<string, string> = {

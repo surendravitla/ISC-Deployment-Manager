@@ -644,4 +644,13 @@ test('a schema SailPoint refuses, because its own create policy uses more attrib
   assert.equal(await deploy('CHG42S'), 0);
   const account = (prd.objects['SOURCE::Acme AD'].object as any).schemas.find((s: any) => s.name === 'account');
   assert.deepEqual(account.attributes.map((a: any) => a.name).sort(), ['costCenter', 'dn', 'memberOf', 'pager']);
+  await cli('verify', '--run', 'runs/CHG42S', '--actor', 'test-deployer', '--wait', '0');
+  assert.ok(!JSON.stringify(JSON.parse(readFileSync('runs/CHG42S/verify.json', 'utf8')).configCheck?.mismatched ?? {}).includes('schemas'), 'what SailPoint keeps is no failure of the deployment');
+  assert.match(readFileSync('runs/CHG42S/audit.jsonl', 'utf8'), /schema-attributes-kept[^\n]*pager/);
+  sbx.objects['SOURCE::Acme AD'].object!.description = 'Changed since';
+  await plan('CHG42T', { source_route: true });
+  const again = JSON.parse(readFileSync('runs/CHG42T/plan.json', 'utf8'));
+  assert.deepEqual(again.blockers, []);
+  assert.ok(!JSON.stringify(again.modifies).includes('schemas'), 'and the next plan does not offer the same removal again');
+  assert.match(again.kept.join('\n'), /pager stays in schema account, because SailPoint refused/);
 });

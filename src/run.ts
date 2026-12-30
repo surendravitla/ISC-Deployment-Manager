@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isSealedName, open, seal } from './sealed';
-import { HOST, writeAtomic, makeDir } from './shared';
+import { HOST, writeAtomic, makeDir, mustBeThere } from './shared';
 import { userInfo } from 'node:os';
 import { stable } from './spconfig';
 
@@ -61,6 +61,7 @@ export class Run {
   load<T = any>(name: string, fallback?: T): T {
     const p = join(this.dir, name);
     if (!existsSync(p)) {
+      if (!existsSync(this.dir)) mustBeThere(this.dataDir);
       if (fallback !== undefined) return fallback;
       throw new Error(`${p} not found - run the earlier step first.`);
     }

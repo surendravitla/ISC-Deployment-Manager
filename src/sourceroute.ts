@@ -308,6 +308,8 @@ export interface SourceWriteOptions {
   planned?: any;
   /** The fields the plan lists as changed. A field that is in `planned` and not listed is as planned already, and is not written. */
   changedFields?: string[];
+  /** Attributes SailPoint refused to take out of a schema: they stay. */
+  onAttributesKept?: (schema: string, names: string[]) => void;
   /** A rollback: `planned` is the source as it was, so parts added since are taken out. */
   restoring?: boolean;
   /** A rollback: the source as this deployment wrote it. Settings it added are taken off again. */
@@ -539,7 +541,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
   }
 
   if (o.planned) {
-    const parts = await writeSourceParts(target, res.id, plan.name, o.planned, o.say, o.restoring, res.action === 'create');
+    const parts = await writeSourceParts(target, res.id, plan.name, o.planned, o.say, o.restoring, res.action === 'create', o.onAttributesKept);
     if (parts.length) {
       res.changed = [...res.changed, ...parts];
       if (res.action === 'none') res.action = 'update';
@@ -575,7 +577,7 @@ const alike = (a: unknown, b: unknown) => stable(a) === stable(b);
  * of its own, so a partial update of the source doesn't carry them. Only what differs is written; a schema or policy
  * only the target has stays, except when a rollback puts the source back as it was before.
  */
-export async function writeSourceParts(target: IscClient, id: string, name: string, planned: any, say?: (s: string) => void, restoring = false, made = false): Promise<string[]> {
+export async function writeSourceParts(target: IscClient, id: string, name: string, planned: any, say?: (s: string) => void, restoring = false, made = false, onKept?: (schema: string, names: string[]) => void): Promise<string[]> {
   const done: string[] = [], later: (() => Promise<void>)[] = [];
   const schemas: any[] = Array.isArray(planned.schemas) ? planned.schemas.filter((s: any) => s?.name && Array.isArray(s.attributes)) : [];
   if (schemas.length) {
@@ -605,6 +607,7 @@ export async function writeSourceParts(target: IscClient, id: string, name: stri
               if (!stay.length) throw e2;
               say?.(`${name}: SailPoint keeps ${stay.map((a: any) => a.name).join(', ')} in schema ${s.name}, because something else uses ${stay.length === 1 ? 'it' : 'them'}`);
               await put({ ...body, attributes: [...attributes, ...stay] });
+              onKept?.(String(s.name), stay.map((a: any) => String(a.name)));
             });
           });
         });

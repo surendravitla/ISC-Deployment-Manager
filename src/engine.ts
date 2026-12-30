@@ -62,7 +62,7 @@ import { zip } from './zip';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
-import { HOST, holdLease, withLock, writeAtomic, makeDir } from './shared';
+import { HOST, holdLease, withLock, writeAtomic, makeDir, mustBeThere } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
 import { ValueRow, automaticName, columnFor, findRows, fromCsv, fromProperties, fromXlsx, placeholderName, rowsOf, templates, toCsv, toXlsx, toProperties, withProperties, withRows, wordOf } from './valuetable';
@@ -213,6 +213,7 @@ function openRun(o: EngineOptions, id: string): Run | null {
 
 function mustRun(o: EngineOptions, id: string): Run {
   const r = openRun(o, id);
+  if (!r) mustBeThere(dataDirOf(o));
   if (!r) throw new EngineError('This deployment is not in this app\'s list. It may have been made on another computer or on the team server: open it there, or use the link from that app.', 404);
   return r;
 }

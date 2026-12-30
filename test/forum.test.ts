@@ -228,3 +228,15 @@ test('values per tenant in lists: one entry, a part of an entry, several in the 
   assert.deepEqual(fillPlaceholders(one({ servers: ['dc0', '%%DCS:json%%', 'dc9'] }), values, ['Production']).bundle.objects[0].object, { servers: ['dc0', 'dc1', 'dc2', 'dc9'] });
   assert.deepEqual(fillPlaceholders(one({ ports: ['%%P:json%%'] }), [val('P', '[1]', '[636]')], ['Production']).bundle.objects[0].object, { ports: [636] });
 });
+
+test('an id becomes the target id exactly as SailPoint writes it there, whichever way the sandbox writes its own', async () => {
+  const { Resolver } = await import('../src/objectapi');
+  const plain = 'ad2ff5b570b440358a759c078b0a27fb', uuid = '0f0e0d0c-0b0a-4908-8706-050403020100';
+  const with32 = '2c9180867f1a4b0d8c6e5f4a3b2c1d0e', with36 = '1a2b3c4d-5e6f-4000-8000-000000000009';
+  const r = new Resolver(env.sbx as any, { version: 1, objects: [] } as any);
+  r.map(with36, plain); r.map(with32, uuid);
+  assert.equal(r.ids.get(with36), plain, 'no dashes that the target has not');
+  assert.equal(r.ids.get(with32), uuid, 'nor without those it has');
+  r.map('3c9180867f1a4b0d8c6e5f4a3b2c1d0e', plain);
+  assert.equal(r.ids.get('3c918086-7f1a-4b0d-8c6e-5f4a3b2c1d0e'), 'ad2ff5b5-70b4-4035-8a75-9c078b0a27fb', 'an id written the other way inside a text stays written that way');
+});

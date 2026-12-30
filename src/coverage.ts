@@ -4,6 +4,7 @@
  * and the handlers that write each type. Features not yet tried on a real tenant are switched off until an admin
  * switches them on, and a plan that needs one says so.
  */
+import { rememberKept } from './schemakept';
 import { CLOUD_CLUSTER, ownTags, ConnectorMove, currentVersion, useVersion, connectorIn, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
 import { makeDir } from './shared';
 import { fieldList } from './words';
@@ -812,6 +813,10 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       connectorJustMade: (s) => c.bundle.objects.some((y) => y.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(s, String(y.self?.name))),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
+      onAttributesKept: (schema, names) => {
+        rememberKept(c.dataDir, c.target.tenantName, plan!.name, schema, names);
+        c.audit('schema-attributes-kept', { key, fields: names.map((n) => `schemas[${schema}].attributes[${n}]`), reason: 'SailPoint refused to take them out' });
+      },
     });
     sourceIds.set(plan.name, out.id);
     if (out.test && out.test.status !== 'SUCCESS') testedFailed.add(plan.name);

@@ -35,6 +35,7 @@ import { pathText } from './secrets';
 import { Matched, apart, matchReferences, namesOf, twins } from './matchrefs';
 import { missingAttributes } from './idattributes';
 import { keepSourceParts } from './sourcekeeps';
+import { withKeptAttributes } from './schemakept';
 import { INSIDE_TYPES, nameInside } from './plainids';
 import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
@@ -429,6 +430,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (partsKept.lines.length) {
     bundle = partsKept.bundle;
     run.save('bundle.json', bundle);
+  }
+  const attributesKept = withKeptAttributes(bundle, targetExport, o.dataDir ?? dataDirOfRun(run), target.tenantName);
+  if (attributesKept.lines.length) {
+    bundle = attributesKept.bundle;
+    run.save('bundle.json', bundle);
+    partsKept.lines.push(...attributesKept.lines);
   }
 
   const order = freePriorities(bundle, targetExport, target.tenantName);
@@ -2106,6 +2113,11 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
     const own = ch.filter((c) => !(c.path === 'accessProfileIds' && JSON.stringify(list(c.left).filter((x) => !off.has(x)).sort()) === JSON.stringify(list(c.right).sort())));
     if (own.length) mine.changed[k] = own; else delete mine.changed[k];
+  }
+  // Attributes SailPoint refused to take out of a schema are said in the deployment's activity, and are no fault of it.
+  for (const e of run.events().filter((x) => x.event === 'schema-attributes-kept') as any[]) {
+    const left = mine.changed[e.key]?.filter((c) => !(e.fields ?? []).some((f: string) => c.path === f || c.path.startsWith(`${f}.`)));
+    if (left?.length) mine.changed[e.key] = left; else delete mine.changed[e.key];
   }
   // A workflow the deploy left off on purpose is on in the plan only.
   for (const e of run.events().filter((x) => x.event === 'workflow-left-off') as any[]) {
