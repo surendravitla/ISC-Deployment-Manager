@@ -95,6 +95,12 @@ function attachmentBytes(run: Run, dataDir: string, a: { name: string; sha256: s
   return bytes;
 }
 
+/** Before anything is written: every file this deployment sends is kept, and is the one that was approved. */
+export function checkFilesKept(run: Run, dataDir: string, bundle: ExportDoc): void {
+  const adds = new Set(run.load<{ adds: string[] }>('plan.json').adds);
+  for (const o of bundle.objects) if (o.self?.type !== 'DELETE' && PSEUDO_TYPES.has(String(o.self?.type)) && adds.has(keyOf(o))) attachmentBytes(run, dataDir, o.object as unknown as Attachment);
+}
+
 const sameName = (folder: string, name: string) => folder === name || folder === name.replace(/[\\/:*?"<>|]+/g, '_').trim();
 
 /** The connector files, finished connectors and logos kept in the same Git folder, added to its objects. */
@@ -1042,12 +1048,15 @@ export function preHoldOf(i: DeployInputs): (key: string) => string | null {
   return (key) => (out.has(key.toLowerCase()) ? 'Left out by the deployer: it needs a new secret while it is on in the target.' : null);
 }
 
-/** Copies the attached files a plan uses into the deployment's folder (evidence of what was approved). */
-export function keepAttachmentsWithRun(run: Run, dataDir: string, bundle: ExportDoc): void {
+/**
+ * Copies the attached files a plan uses into the deployment's folder (evidence of what was approved). `before`: the
+ * deployment of the tenant before this one, which has them all: a pipeline keeps no other copy.
+ */
+export function keepAttachmentsWithRun(run: Run, dataDir: string, bundle: ExportDoc, before?: Run | null): void {
   for (const o of bundle.objects.filter((y) => PSEUDO_TYPES.has(String(y.self?.type)) && y.self?.type !== 'DELETE')) {
     const a = o.object as unknown as Attachment;
-    const f = join(attachDir(dataDir), a.sha256, a.name);
-    if (!existsSync(f)) continue;
+    const f = [attachDir(dataDir), ...(before ? [join(before.dir, 'files')] : [])].map((d) => join(d, a.sha256, a.name)).find((x) => existsSync(x));
+    if (!f) continue;
     const dir = join(run.dir, 'files', a.sha256);
     makeDir(dir);
     copyFileSync(f, join(dir, a.name));

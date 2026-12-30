@@ -521,6 +521,6 @@ function noPlainSecrets(v: any): any {
 function formFields(raw: Buffer): Record<string, string> {
   const out: Record<string, string> = {};
   const text = raw.toString('utf8');
-  for (const m of text.matchAll(/name="([^"]+)"\r\n(?:Content-Type:[^\r\n]*\r\n)?\r\n([\s\S]*?)\r\n--/g)) out[m[1]] = m[2];
+  for (const m of text.matchAll(/ name="([^"]+)"(?:; filename="[^"]*")?\r\n(?:Content-Type:[^\r\n]*\r\n)?\r\n([\s\S]*?)\r\n--/g)) out[m[1] === 'fileStandard' ? 'standardLogoURL' : m[1]] = m[2];
   return out;
 }

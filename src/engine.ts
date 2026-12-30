@@ -1719,7 +1719,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     }
     if (!prevBundle && req.replaceSecrets) bundle = { ...bundle, replaceSecrets: true };
     if (!prevBundle && req.workflowState) bundle = { ...bundle, workflowState: req.workflowState };
-    keepAttachmentsWithRun(run, dataDirOf(o), bundle);
+    keepAttachmentsWithRun(run, dataDirOf(o), bundle, req.previousRun ? openRun(o, String(req.previousRun)) : null);
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
       dataDir: dataDirOf(o), bringsBack: req.restore?.run === BASELINE,

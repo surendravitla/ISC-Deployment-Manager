@@ -460,7 +460,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
           }
         }
         await pipelineMayDeploy(target);
-        if (str(a, 'bundle')) keepAttachmentsWithRun(run, dirname(str(a, 'bundle')), bundle);
+        keepAttachmentsWithRun(run, str(a, 'bundle') ? dirname(str(a, 'bundle')) : dirname(str(a, 'previous')), bundle, str(a, 'previous') ? new Run(str(a, 'previous')) : null);
         const p = await planRun(run, bundle, target, {
           owners,
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),

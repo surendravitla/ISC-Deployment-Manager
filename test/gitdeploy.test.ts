@@ -16,7 +16,8 @@ import { pipelineMayDeploy } from '../src/oneway';
 import { APP_ONLY_NAME, exportConfig } from '../src/spconfig';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
-import { item } from '../src/testing/fakeTenant';
+import { FakeTenant, item } from '../src/testing/fakeTenant';
+import { main } from '../src/cli';
 import { Env, cli, setup } from './helpers';
 
 let env: Env;
@@ -456,6 +457,47 @@ test('workflow secrets entered beforehand can be given per tenant', () => {
 
 const png = (s: string) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(s)]);
 const put = (path: string, data: string | Buffer) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, data); };
+
+test('a pipeline without the app: the second tenant gets the files too, each its own logo', async () => {
+  process.env.ISCDM_POLICY = 'policy.json';
+  process.env.ISCDM_SECRETS_KEY = Buffer.alloc(32, 7).toString('base64');
+  const last = new FakeTenant('acme-prod');
+  await last.start();
+  Object.assign(process.env, { ISC_PRD_TENANT: 'acme-prod', ISC_PRD_BASE_URL: last.baseUrl, ISC_PRD_CLIENT_ID: 'x', ISC_PRD_CLIENT_SECRET: 'y' });
+  const step = async (id: string, ...from: string[]) => {
+    assert.equal(await cli('plan', ...from, '--run', `runs/${id}`, '--ticket', id, '--author', 'test-author'), 0);
+    assert.equal(await cli('approve', '--run', `runs/${id}`, '--approver', 'test-approver'), 0);
+    // The next job has the deployments' folders only.
+    rmSync('attachments', { recursive: true, force: true }); rmSync('runs/attachments', { recursive: true, force: true });
+    const said: string[] = []; const rc = await main(['apply', '--run', `runs/${id}`, '--actor', 'test-deployer'], (x) => said.push(String(x)), (x) => said.push(String(x))); assert.equal(rc, 0, said.join(' / ').slice(0, 1500));
+    assert.equal(await main(['verify', '--run', `runs/${id}`, '--actor', 'test-deployer'], (x) => said.push(String(x)), (x) => said.push(String(x))), 0, said.join(' / ').slice(-300));
+  };
+  try {
+    writeFileSync('policy.json', JSON.stringify({ stages: [{ name: 'first', target_prefix: 'ISC_DST' }, { name: 'production', target_prefix: 'ISC_PRD' }], checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, custom_connectors: true, branding: true }, connector_file_approval: false } }));
+    put('config/branding-config/Acme.json', JSON.stringify({ type: 'BRANDING_CONFIG', name: 'Acme', object: { name: 'Acme', productName: 'Acme Access' } }));
+    put('config/custom-connectors/acme-hr/acme-hr.zip', 'zip bytes');
+    put('config/branding-logos/Acme/default.png', png('default'));
+    put('config/branding-logos/Acme/acme-prod.png', png('own'));
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'runs/bundle.json'), 0);
+    await step('L1', '--bundle', 'runs/bundle.json', '--stage', 'first');
+    await step('L1-production', '--previous', 'runs/L1', '--stage', 'production');
+    const logo = (t: FakeTenant) => JSON.stringify((t.writes.filter((w: any) => w.key === 'BRANDING_CONFIG::Acme').pop() as any).body);
+    assert.ok(logo(env.prd).includes('default') && logo(last).includes('own'));
+    // A file that is lost is said before the first object is written.
+    writeFileSync('config/branding-config/Acme2.json', JSON.stringify({ type: 'BRANDING_CONFIG', name: 'Acme2', object: { name: 'Acme2', productName: 'Acme Two' } }));
+    put('config/branding-logos/Acme2/default.png', png('two'));
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1235', '--out', 'runs/bundle.json'), 0);
+    assert.equal(await cli('plan', '--bundle', 'runs/bundle.json', '--stage', 'first', '--run', 'runs/L2', '--ticket', 'L2', '--author', 'test-author'), 0);
+    assert.equal(await cli('approve', '--run', 'runs/L2', '--approver', 'test-approver'), 0);
+    rmSync('attachments', { recursive: true, force: true }); rmSync('runs/attachments', { recursive: true, force: true }); rmSync('runs/L2/files', { recursive: true });
+    const before = env.prd.writes.length;
+    assert.notEqual(await cli('apply', '--run', 'runs/L2', '--actor', 'test-deployer'), 0);
+    assert.equal(env.prd.writes.length, before, 'nothing was written');
+  } finally {
+    await last.stop();
+    for (const k of ['ISC_PRD_TENANT', 'ISC_PRD_BASE_URL', 'ISC_PRD_CLIENT_ID', 'ISC_PRD_CLIENT_SECRET', 'ISCDM_POLICY', 'ISCDM_SECRETS_KEY']) delete process.env[k];
+  }
+});
 
 test('files kept in Git go with their objects: connector files, finished connectors, a logo per tenant, rule code', async () => {
   const saved = process.cwd();

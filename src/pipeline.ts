@@ -25,7 +25,7 @@ import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, b
 import { Run, canonicalHash, now } from './run';
 import { folderTrouble } from './shared';
 import { TYPE_LABELS, fieldList } from './words';
-import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
+import { Coverage, PSEUDO_TYPES, checkFilesKept, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues } from './tenantvalues';
@@ -1179,6 +1179,7 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
   }
   // Objects that can hold a secret (and attachments, deletes) go through their own API after SailPoint's import or draft.
   const cov = run.load<Coverage | null>('coverage.json', null);
+  checkFilesKept(run, dataDirOfRun(run), bundle);
   const confirm = deployChecks(cov, target.tenantName, deployInputsOf(run.id), String(run.load<Plan>('plan.json').stage ?? ''), secretsNeeded(run.load<Plan>('plan.json')));
   if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
   const routed = bundle.objects.filter((it) => PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object');
@@ -1547,6 +1548,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const p = run.load<Plan>('plan.json');
   const cov = run.load<Coverage | null>('coverage.json', null);
   const inputs = deployInputsOf(run.id);
+  checkFilesKept(run, dataDirOfRun(run), bundle);
   const confirm = deployChecks(cov, target.tenantName, inputs, String(run.load<Plan>('plan.json').stage ?? ''), secretsNeeded(run.load<Plan>('plan.json')));
   if (confirm.length) throw new IscError(`Deploy needs your confirmation first:\n  - ${confirm.join('\n  - ')}`);
   const routeOf = (it: SpItem) => {
