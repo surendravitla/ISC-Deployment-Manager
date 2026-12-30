@@ -1338,6 +1338,11 @@ export async function runningTasks(target: IscClient): Promise<string[]> {
   }
 }
 
+/** Whether SailPoint made something before a moment of ours: by SailPoint's own clock, or with two minutes to spare when that isn't known. */
+export function madeBefore(created: unknown, at: string, tenantAt?: string): boolean {
+  return Date.parse(String(created ?? '')) < (tenantAt ? Date.parse(tenantAt) - 3000 : Date.parse(at) - 120_000);
+}
+
 /**
  * What a deploy through the automatic route has written so far, saved after every object. A deploy that has to
  * stop part-way for a reason that passes (the tenant's allowance, an expired sign-in, SailPoint unavailable) is
@@ -1354,10 +1359,12 @@ export interface DeployJournal {
   /** The last import (identity profiles), after the sources written one by one. */
   import2Done?: { jobId: string; status: string; backupJobId?: string; imported: string[]; warnings: string[] };
   written: ObjectChange[];
+  /** When this deploy began, by SailPoint's clock. */
+  startedTenantAt?: string;
   /** Objects whose change was begun when the app stopped: what they hold now may be this deploy's own work, half done. */
   begun?: string[];
   /** The object being written when the journal was last saved: if the app stopped then, it may or may not be in the target. */
-  writing?: { key: string; action: 'created' | 'updated'; at: string };
+  writing?: { key: string; action: 'created' | 'updated'; at: string; /** The same moment by SailPoint's clock. */ tenantAt?: string };
   /**
    * An import was sent and its outcome isn't recorded yet: if the app stopped then, some or all of these objects may be
    * in the target. stillRunning: SailPoint is still working on it and the next attempt follows the same job.
@@ -1537,7 +1544,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   // References in fields that stay the target's own aren't looked up: those fields are never written.
   const objs = asWritten(bundle.objects, run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects, policy.extras.never_copy, dataDirOfRun(run)).filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import' && isListed(it));
   const paused = pausedJournal(run);
-  const j: DeployJournal = paused ?? { startedAt: now(), actor, bundleHash: canonicalHash(bundle), written: [], resumes: [], alerts: [] };
+  const j: DeployJournal = paused ?? { startedAt: now(), startedTenantAt: target.tenantNow(), actor, bundleHash: canonicalHash(bundle), written: [], resumes: [], alerts: [] };
   const record: DeployRecord = (paused ? run.load<DeployRecord | null>('deploy.json', null) : null)
     ?? { at: now(), actor, method: 'auto', deploy: { jobId: '', status: 'COMPLETE' }, imported: [], objects: [], warnings: [] };
 
@@ -1577,8 +1584,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   if (inFlight) {
     const found = now0?.objects.find((o) => keyOf(o).toLowerCase() === inFlight.key.toLowerCase());
     // Made well before this deploy's call: someone else's, not this deploy's (the check before writing then reports it).
-    const made = Date.parse(String(found?.object?.created ?? ''));
-    const there = found && !(made < Date.parse(inFlight.at) - 120_000) ? found : undefined;
+    const there = found && !madeBefore(found.object?.created, inFlight.at, inFlight.tenantAt) ? found : undefined;
     // It may be there without all that follows its creation: a source's schemas, a workflow switched on. It is written once more, as a change.
     if (inFlight.action === 'created' && there) {
       j.begun = [...new Set([...(j.begun ?? []), inFlight.key])];
@@ -1601,7 +1607,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     const same = compareForDeploy(normalize({ ...mine, objects: apart(mine.objects, sameNames(run)) }, bundle.objects), normalize({ ...there, objects: apart(there.objects, sameNames(run)) }, now0.objects));
     for (const x of there.objects) {
       const key = keyOf(x), isNew = planned.adds.includes(key);
-      if (same.changed[key] || (isNew && Date.parse(String(x.object?.created ?? '')) < Date.parse(j.startedAt) - 120_000)) continue;
+      if (same.changed[key] || (isNew && madeBefore(x.object?.created, j.startedAt, j.startedTenantAt))) continue;
       j.written.push({ key, action: isNew ? 'created' : 'updated', id: String(x.self?.id ?? x.object?.id ?? '') });
       writtenKeys.add(key.toLowerCase());
       run.audit('found-after-error', actor, { key, error: 'It was as planned already when the deployment went on.' });
@@ -1678,7 +1684,7 @@ ${message}`, reason, until);
       there = (await exportConfig(target, [...new Set(['SOURCE', 'IDENTITY_PROFILE', type])], `iscdm deploy ${run.id}`, undefined, undefined, [w.key])).objects.find((x) => keyOf(x).toLowerCase() === w.key.toLowerCase());
       // The tenant can't be asked either: it stays open whether the object is there, and the deploy pauses.
     } catch { return null; }
-    if (!there || Date.parse(String(there.object?.created ?? '')) < Date.parse(w.at) - 120_000) return false;
+    if (!there || madeBefore(there.object?.created, w.at, w.tenantAt)) return false;
     // What follows a creation (a workflow switched on, a source's schemas) wasn't done: it is written once more, as a change, when the deploy goes on.
     if (type === 'CONNECTOR_RULE') j.written.push({ key: w.key, action: 'created', id: String(there.self?.id ?? there.object?.id ?? '') });
     else j.begun = [...new Set([...(j.begun ?? []), w.key])];
@@ -1805,7 +1811,7 @@ ${message}`, reason, until);
     const policy0 = policy;
     const out = await applyObjects(target, part, current, source, say, {
       skip: new Set([...j.written.map((c) => c.key.toLowerCase()), ...(j.heldBack ?? []).map((h) => h.key.toLowerCase())]),
-      onWriting: (key, action) => { j.writing = { key, action, at: now() }; run.save('deploy-journal.json', j); },
+      onWriting: (key, action) => { j.writing = { key, action, at: now(), tenantAt: target.tenantNow() }; run.save('deploy-journal.json', j); },
       // Made by this deploy before it stopped, and finished now: created, for the record and for a rollback.
       onWritten: (c) => { if (c.action !== 'created' && j.begun?.includes(c.key) && planned.adds.includes(c.key)) c.action = 'created'; j.written.push(c); delete j.writing; run.save('deploy-journal.json', j); },
       holdBack: holdBackReason,

@@ -263,3 +263,29 @@ test('a connection test that never reached SailPoint is sent again before the so
   assert.deepEqual((await checkSources(target, ['Acme Feed'])).map((x) => x.ok), [false]);
   undo();
 });
+
+test('two apps make the same object at the same moment: the second one does not take it for its own', async () => {
+  policy({ deploy_via: 'auto', extras: { features: { workflow_route: true } } });
+  env.sbx.add(item('WORKFLOW', 'Acme Two', { name: 'Acme Two', enabled: false, owner: { type: 'IDENTITY', name: 'Acme User 1', id: 'SBX-U1' }, trigger: { type: 'EVENT', attributes: {} }, definition: { start: 'End', steps: { End: { type: 'success' } } } }));
+  const job = await startPlan(o(), author, { ticket: 'CHG43', title: 'Two', keys: ['WORKFLOW::Acme Two'], canaries: [] });
+  assert.equal((await waitForJob(o().dataDir, job.id)).status, 'succeeded');
+  const id = job.deploymentId;
+  await decide(o(), id, approver, 'approve');
+  // The other app's workflow comes ten seconds before this one's call, after the tenant was looked at.
+  const srv = (env.prd as any).server, old = srv.listeners('request');
+  srv.removeAllListeners('request');
+  srv.on('request', (q: any, r: any) => {
+    if (q.method === 'POST' && /^\/workflows\/v1/.test(q.url)) {
+      env.prd.add(item('WORKFLOW', 'Acme Two', { name: 'Acme Two', enabled: false, created: new Date(Date.now() - 10_000).toISOString(), trigger: { type: 'EVENT', attributes: {} }, definition: { start: 'End', steps: { End: { type: 'success' } } } }, '22222222-1111-4111-8111-000000000001'));
+      r.writeHead(400, { 'content-type': 'application/json' }); return r.end('{"message":"Names must be unique","details":{}}');
+    }
+    for (const l of old) l.call(srv, q, r);
+  });
+  const dep = await waitForJob(o().dataDir, (await startDeploy(o(), id, deployer)).id);
+  srv.removeAllListeners('request'); for (const l of old) srv.on('request', l);
+  assert.equal(dep.status, 'failed');
+  assert.match(String(dep.error), /Names must be unique/);
+  const d = await getDeployment(o(), id, deployer);
+  assert.equal(d.status, 'Approved, not deployed');
+  assert.ok(env.prd.objects['WORKFLOW::Acme Two'], 'nothing of the other app is deleted');
+});

@@ -375,6 +375,7 @@ corrected, covered by an automated test, and run again on the tenants.
 | S28 | "Record it in Git" for a workflow made by somebody else | Pass | One file, its secret taken out |
 | S29 | A whole tenant exported while a source is deleted there | Fixed | The export stopped with HTTP 404. The source is left out now |
 | S30 | Files that still hold a value of the sandbox | Fixed | The page said only that the engine hit an error. It names the files and what to do |
+| S31 | Two servers deploy the same new workflow to one tenant in the same second | Fixed | One was deployed. SailPoint refused the other ("Names must be unique"), which then took the first one's workflow for its own; it no longer does |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
 ## Still to run

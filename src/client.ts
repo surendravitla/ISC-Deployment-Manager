@@ -152,6 +152,13 @@ async function fetchToken(url: string, clientId: string, clientSecret: string): 
 }
 
 export class IscClient {
+  /** How far SailPoint's clock is ahead of this computer's, from its last answer. */
+  private ahead: number | undefined;
+  /** The time by SailPoint's own clock, when an answer has told it. */
+  tenantNow(): string | undefined {
+    return this.ahead === undefined ? undefined : new Date(Date.now() + this.ahead).toISOString();
+  }
+
   private config?: Configuration;
   private configAt = 0;
   private readonly apis = new Map<unknown, unknown>();
@@ -206,7 +213,9 @@ export class IscClient {
         return c;
       });
       if (inst && gate) gate.install(inst, this);
-      inst?.interceptors.response.use(undefined, (error: any) => {
+      const clock = (r: any): void => { const at = Date.parse(String(r?.headers?.date ?? '')); if (at) this.ahead = at - Date.now(); };
+      inst?.interceptors.response.use((r: any) => { clock(r); return r; }, (error: any) => {
+        clock(error?.response);
         if (error?.isAxiosError && error.response) {
           const e = Object.assign(new Error(error.message), {
             name: 'HttpError', status: error.response.status, data: error.response.data, headers: error.response.headers ?? {}, code: error.code,

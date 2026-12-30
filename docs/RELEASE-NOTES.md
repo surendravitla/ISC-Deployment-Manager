@@ -66,6 +66,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Export to Git** takes out a credential written as in a header (Authorization: Bearer ...) from any text. When files can't be saved, the page says which and why.
 - **An export of a whole tenant** goes on when somebody deletes a source while it is being read. **A rollback asks first** when an object was renamed after
   the deployment, as it does for a deleted one.
+- **Two apps, or a person and the app, make the same object at the same moment.** The second one no longer takes it for its own, so a rollback leaves it alone.
 - **Damaged files.** Settings, keys or a deployment whose file is damaged are named, and the other deployments still open. A file in Git with a text where
   SailPoint has a list, or with an empty workflow step, is named with the field.
 - **A source changed by hand in Git** could lose settings the plan never showed, such as its manager correlation: the file holds two copies of a
