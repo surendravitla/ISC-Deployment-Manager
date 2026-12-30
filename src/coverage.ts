@@ -971,7 +971,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const up = await callNamed<{ version?: number }>(c.target, `Upload connector ${name}`, 'POST', 'custom_connector_version', { id }, { data: bytes, headers: { 'Content-Type': 'application/zip' } }).catch(async (e) => {
       if (!created) throw e;
       // SailPoint checks the file only now. The connector made for it a moment ago holds nothing, so it goes again.
-      w.say?.(`SailPoint refused the file: deleting the empty connector ${name} again`);
+      w.say?.(`${['RateLimitWait', 'RateLimited'].includes((e as Error).name) ? 'The file has to wait' : 'SailPoint refused the file'}: deleting the empty connector ${name} again`);
       const gone = await callNamed(c.target, `Delete connector ${name}`, 'DELETE', 'custom_connector', { id }).then(() => true, () => false);
       if (gone) {
         c.run.save('connectors-created.json', c.run.load<CustomConnector[]>('connectors-created.json', []).filter((x) => x.id !== id));
