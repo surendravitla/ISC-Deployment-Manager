@@ -168,6 +168,23 @@ function deeper(v: unknown, levels: number): boolean {
   return false;
 }
 
+/** Fields that SailPoint always writes as a list, and where: in the object itself, or in the entries of another list of it. */
+const LISTS = new Set(['entitlements', 'accessProfiles', 'segments', 'approvalSchemes', 'accessProfileIds', 'accountActions', 'attributeTransforms', 'schemas', 'provisioningPolicies', 'features',
+  'formInput', 'formElements', 'formConditions', 'usedBy', 'managedAttributeSources', 'emailRecipients', 'attributeAssignments']);
+/** The first list field that holds something else. A placeholder may stand for a list. */
+function notAList(object: Record<string, any>): string | null {
+  const look = (o: any, at: string, depth: number): string | null => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    for (const [k, v] of Object.entries(o)) {
+      if (v === null || v === undefined) continue;
+      if (LISTS.has(k) && !Array.isArray(v) && !(typeof v === 'string' && v.includes('%%'))) return `${at}${k}`;
+      if (depth && ['accessRequestConfig', 'revocationRequestConfig', 'identityAttributeConfig'].includes(k)) { const x = look(v, `${at}${k}.`, 0); if (x) return x; }
+    }
+    return null;
+  };
+  return look(object, '', 1);
+}
+
 /** One file back into an object. `where` names the file in messages. */
 export function fromFile(text: string, where: string, extraNames: Set<string> = new Set(), code?: (name: string) => string): GitItem {
   let f: any;
@@ -177,6 +194,11 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
   if (!f || typeof f !== 'object' || !/^[A-Z][A-Z_]{1,60}$/.test(String(f.type ?? '')) || typeof f.name !== 'string' || !f.name.trim() || !f.object || typeof f.object !== 'object' || Array.isArray(f.object)) {
     throw new IscError(`${where} needs "type", "name" and "object".`);
   }
+  const odd = ['TRANSFORM', 'WORKFLOW'].includes(f.type) ? null : notAList(f.object);
+  if (odd) throw new IscError(`${where}: "${odd}" has to be a list, in square brackets.`);
+  const steps = f.type === 'WORKFLOW' ? f.object.definition?.steps : null;
+  const step = steps && typeof steps === 'object' ? Object.keys(steps).find((k) => !steps[k] || typeof steps[k] !== 'object') : undefined;
+  if (step !== undefined) throw new IscError(`${where}: the step "${step}" is empty.`);
   const key = `${f.type}::${f.name}`;
   const id = typeof f.id === 'string' && f.id ? f.id : madeUpId(key);
   const references: Reference[] = (Array.isArray(f.references) ? f.references : [])

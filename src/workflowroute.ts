@@ -216,6 +216,8 @@ export async function writeWorkflow(client: IscClient, body: any, targetId: stri
   const current = await getNamed<any>(client, `Read workflow ${plan.name}`, 'workflow', { id: targetId });
   const before = secretRefs(current.definition);
   const b: any = Object.fromEntries(fields.map((f) => [f, body[f] ?? current[f]]));
+  // Taken out in the sandbox: emptied here too. The others are never empty.
+  if (!body.description && current.description) b.description = '';
   // The trigger may name the sandbox workflow itself: point it at the target's own workflow.
   if (body.id && b.trigger) b.trigger = withOwnId(b.trigger, String(body.id), targetId);
   b.definition = withTargetSecrets(withTargetParameters(b.definition, o.sandboxParams ?? new Map(), o.targetParams ?? new Map()), current, plan.given);

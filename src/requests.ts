@@ -117,6 +117,14 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/:id/template', (o, v, p, b) => E.templateFromDeployment(o, p.id, v, text(b.name))),
 ];
 
+/** The status of an answer to a failed request. An IscError is written for people (what the app refuses in its own words, or what SailPoint answered): it is always shown. */
+export function statusFor(err: unknown): number {
+  const own = (err as { status?: unknown }).status, ours = (err as Error).name === 'IscError';
+  if (typeof own !== 'number') return ours ? 422 : 500;
+  // SailPoint refusing a connection of the app is not the end of the person's own sign-in, which is what 401 means to the screens.
+  return ours && (own === 401 || own === 500) ? 502 : own;
+}
+
 /**
  * Answers one request. `viewer` is null when nobody is signed in. Errors come back as { status, body: { error } }
  * with the engine's plain-language message; unexpected ones as 500 with a generic message (logged by the host).
@@ -130,7 +138,7 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
     const hit = r.pattern.exec(clean);
     if (!hit) continue;
     const params: Record<string, string> = {};
-    r.names.forEach((n, i) => { params[n] = decodeURIComponent(hit[i + 1]); });
+    try { r.names.forEach((n, i) => { params[n] = decodeURIComponent(hit[i + 1]); }); } catch { return { status: 400, body: { error: 'This address is not written correctly.' } }; }
     try {
       mustBeThere(o.dataDir ?? '');
       await E.mustOpen(o, viewer);
@@ -138,9 +146,7 @@ export async function handleRequest(o: EngineOptions, viewer: Viewer | null, met
       if (m !== 'GET' && clean !== '/deployments/settings') await E.mustMatchLock(o);
       return { status: r.status ?? 200, body: await r.handle(o, viewer, params, obj(body) ?? {}) };
     } catch (err) {
-      const given = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : 500;
-      // SailPoint refusing a connection of the app is not the end of the person's own sign-in, which is what 401 means to the screens.
-      const code = given === 401 && (err as Error).name === 'IscError' ? 502 : given;
+      const code = statusFor(err);
       if (code === 500) log(err);
       return { status: code, body: { error: code === 500 ? 'The deployment engine hit an error. Check the app\'s log.' : (err as Error).message } };
     }

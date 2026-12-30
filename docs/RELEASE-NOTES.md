@@ -57,6 +57,15 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Rolling back a new identity profile.** SailPoint refuses to delete one while it works through its identities, which can take hours. The app
   tries again by itself every ten minutes for about three hours, also for the profile's source, and says what is still there. Before, it gave up
   after two minutes and the list only said "Rolled back".
+- **A line that breaks at the wrong moment.** SailPoint can do what it was asked and its answer get lost. A new workflow could then stay switched off,
+  or a launcher stay behind after a rollback. Whatever was begun is finished now when the deployment goes on. A connection test that never reached
+  SailPoint is sent again before the source counts as failing.
+- **Only what the plan lists is written to a source**, also when the plan lists nothing of it. The order of its servers is compared as well.
+- **Putting a source back** also restores a setting that was empty, or that was a text and became a list.
+- **A description taken out of a workflow** is taken out in the target too.
+- **Export to Git** takes out a credential written as in a header (Authorization: Bearer ...) from any text. When files can't be saved, the page says which and why.
+- **Damaged files.** Settings, keys or a deployment whose file is damaged are named, and the other deployments still open. A file in Git with a text where
+  SailPoint has a list, or with an empty workflow step, is named with the field.
 - **A source changed by hand in Git** could lose settings the plan never showed, such as its manager correlation: the file holds two copies of a
   source, and an older second copy was written along. Only what the plan lists is written now.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the

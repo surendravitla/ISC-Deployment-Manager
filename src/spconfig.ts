@@ -249,6 +249,8 @@ export function idByName(doc: ExportDoc, type: string): Record<string, string> {
 /** Lists whose order means something: the parts a transform joins, the steps of an approval. A comparison says when only it changed. */
 export const ordered = new WeakSet<object>();
 const ORDERED_KEYS = new Set(['approvalSchemes', 'connectionParameters']);
+/** Servers a connector tries one after the other. */
+const ONE_AFTER_THE_OTHER = /^(?:servers|hosts|\w*(?:Servers|Hosts|URLs|Urls))$/;
 
 const ASKED_OF_A_REQUEST = ['commentsRequired', 'denialCommentsRequired', 'reauthorizationRequired', 'requireEndDate'];
 function strip(value: any): any {
@@ -262,7 +264,7 @@ function strip(value: any): any {
     // target's own id into an identity profile's mappings when it imports them.
     const named = typeof value.sourceName === 'string' && value.sourceName !== '';
     for (const [k, v] of Object.entries(value)) if (!VOLATILE_KEYS.has(k) && !isRunState(k) && !(named && k === 'sourceId')) {
-      if (ORDERED_KEYS.has(k) && Array.isArray(v)) { out[k] = v.map(strip); ordered.add(out[k]); }
+      if ((ORDERED_KEYS.has(k) || ONE_AFTER_THE_OTHER.test(k)) && Array.isArray(v)) { out[k] = v.map(strip); ordered.add(out[k]); }
       // A transform inside a provisioning policy names the one it uses by an id.
       else if (k === 'attributes' && value.type === 'reference') out[k] = v;
       else out[k] = strip(v);

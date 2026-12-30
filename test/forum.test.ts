@@ -303,3 +303,28 @@ test('damaged files: a page says which one, and other deployments still open', a
   assert.deepEqual(select(doc, ['TRANSFORM::*']).objects.map((o) => o.self!.name), ['*']);
   assert.equal(select({ objects: doc.objects.slice(1) } as any, ['TRANSFORM::*']).objects.length, 1);
 });
+
+test('a file in Git with something else where SailPoint has a list is named, with the field', async () => {
+  const { fromFile } = await import('../src/gitfiles');
+  const file = (type: string, object: object) => JSON.stringify({ type, name: 'Acme', object: { name: 'Acme', ...object } });
+  assert.throws(() => fromFile(file('ROLE', { segments: 12.5 }), 'role/acme.json'), /role\/acme\.json: "segments" has to be a list, in square brackets\./);
+  assert.throws(() => fromFile(file('IDENTITY_PROFILE', { identityAttributeConfig: { attributeTransforms: {} } }), 'x.json'), /"identityAttributeConfig\.attributeTransforms" has to be a list/);
+  for (const ok of [null, [], '%%SEGMENTS:json%%']) fromFile(file('ROLE', { segments: ok }), 'x.json');
+  assert.throws(() => fromFile(file('WORKFLOW', { definition: { start: 'A', steps: { A: null } } }), 'x.json'), /the step "A" is empty/);
+  fromFile(file('TRANSFORM', { attributes: { schemas: 'x' } }), 'x.json');
+});
+
+test('what the app says in its own words is shown, also when it is refused without a job', async () => {
+  const { statusFor } = await import('../src/requests'), { IscError } = await import('../src/client');
+  assert.deepEqual([new IscError('Not saved: ...'), new IscError('x', 500), new IscError('x', 401), new IscError('x', 409), new TypeError('x'), Object.assign(new Error('x'), { status: 404 })].map(statusFor), [422, 502, 502, 409, 500, 404]);
+});
+
+test('a source put back: a setting that was a text and became a list, was empty or had nothing; the order of its servers', async () => {
+  const { withEdits, withPlanned } = await import('../src/coverage'), { normalize } = await import('../src/spconfig'), { compareForDeploy } = await import('../src/drift');
+  const before = { connectorAttributes: { a: 'x', b: '', c: null, keep: 1 } }, now = { id: '1', connectorAttributes: { a: ['x', 'y'], b: 'set', c: { k: 1 }, keep: 1 } };
+  const back = withEdits(withPlanned(now, before, { listsWin: true, fillEmpty: true }), before, ['connectorAttributes.a', 'connectorAttributes.b', 'connectorAttributes.c'], true);
+  assert.deepEqual(back.connectorAttributes, before.connectorAttributes);
+  const doc = (servers: string[]) => ({ version: 1, objects: [item('SOURCE', 'Acme AD', { connectorAttributes: { servers, others: servers } })] }) as any;
+  const d = compareForDeploy(normalize(doc(['a', 'b'])), normalize(doc(['b', 'a'])));
+  assert.deepEqual(Object.values(d.changed).flat().map((x: any) => x.path), ['connectorAttributes.servers[0]', 'connectorAttributes.servers[1]']);
+});

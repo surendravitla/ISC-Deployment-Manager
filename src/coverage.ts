@@ -723,7 +723,7 @@ export function findConnector(list: CustomConnector[], name: string): CustomConn
  * setting or a list that the copy from SailPoint's API beside it has not, or has empty. Without the paths (a new source): every
  * field and setting that the copy has not.
  */
-export function withEdits(full: any, object: any, changed: string[] | null): any {
+export function withEdits(full: any, object: any, changed: string[] | null, nulls = false): any {
   const out = structuredClone(full);
   const put = (path: string[]) => {
     let from: any = object, to: any = out;
@@ -735,7 +735,7 @@ export function withEdits(full: any, object: any, changed: string[] | null): any
       to = to[k];
     }
     const k = path[path.length - 1], v = from?.[k];
-    if (v !== undefined && v !== null && !isMasked(v)) to[k] = structuredClone(v);
+    if (v !== undefined && (nulls || v !== null) && !isMasked(v)) to[k] = structuredClone(v);
   };
   // The name of a setting can hold a dot itself: "group.indexColumn".
   const parts = (text: string, at: any): string[] => {
@@ -811,10 +811,12 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const nowInTarget = c.rollback ? await readSource(c.target, plan.name, c.dataDir).catch(() => null) : null;
     const laid = fromSandbox ? fullPlanned(fromSandbox, w.item, x, [stage, c.target.tenantName].filter(Boolean)) : null;
     const sandboxFull = laid ? ((w.item as GitItem).api ? withEdits(laid, w.item.object, w.current ? (planOf?.modifies?.[key] ?? []).map((y) => y.path) : null) : laid)
-      : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true, fillEmpty: true }) : w.item.object;
+      // A connection setting that was a text and became a list, or was empty: put back as it was, whatever it is now.
+      : nowInTarget ? withEdits(withPlanned(nowInTarget, w.item.object, { listsWin: true, fillEmpty: true }), w.item.object,
+        (planOf?.modifies?.[key] ?? []).map((y) => y.path).filter((y) => y.startsWith('connectorAttributes.') && !names.has(y.split('.').pop()!.split('[')[0])), true) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
       dataDir: c.dataDir, typed: c.inputs.typed?.[key], env, resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
-      ...(!c.rollback && w.current && planOf?.modifies?.[key] ? { changedFields: planOf.modifies[key].map((y) => y.path) } : {}),
+      ...(!c.rollback && w.current && planOf?.modifies ? { changedFields: (planOf.modifies[key] ?? []).map((y) => y.path) } : {}),
       deployed: c.rollback ? c.run.load<ExportDoc>('bundle.json', { objects: [] }).objects.find((o) => keyOf(o).toLowerCase() === key.toLowerCase())?.object : undefined, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
       connectorJustMade: (s) => c.bundle.objects.some((y) => y.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(s, String(y.self?.name))),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
