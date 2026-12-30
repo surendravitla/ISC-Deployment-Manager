@@ -549,7 +549,7 @@ the app tells the deployer to prepare the draft in Configuration Hub, then conti
 SailPoint limits how often some ISC write calls may be made. The limits are **per tenant**: everyone and
 everything writing to the same tenant shares one allowance, whatever account or API client they use. That
 includes people deploying in Configuration Hub's own screens, other tools and other teams. These are the limits SailPoint
-published on December 15, 2026. They are in `rules/platform-rules.json`, so a change needs no new version, and Settings,
+states in its API files on December 30, 2026; the project compares them once a week. They are in `rules/platform-rules.json`, so a change needs no new version, and Settings,
 SailPoint platform shows each with what is used of it now.
 
 | Call | SailPoint allows (per tenant) | Used by this app |
@@ -562,7 +562,9 @@ SailPoint platform shows each with what is used of it now.
 | Import connector rules (`POST /connector-rules/v1/import`) | 5 per 20 minutes | An import from the sandbox that has rules in it, one each |
 | Upload a connector file (`POST /sources/v1/{id}/upload-connector-file`) | 20 per 10 minutes | Each new or changed file |
 | Upload a custom connector (`POST /platform-connectors/v1/{id}/versions`) | 5 per 20 minutes | Each connector |
-| Create or change a transform (`POST`, `PUT /transforms/v1`) | 5 per 5 minutes each | Not used: transforms go in one import |
+| Create a transform (`POST /transforms/v1`) | 10 per 5 minutes | Not used: transforms go in one import |
+| Change a transform (`PUT /transforms/v1/{id}`) | 15 per 5 minutes | Not used, for the same reason |
+| Read one workflow (`GET /workflows/v1/{id}`) | 10 per 10 seconds for each client | Plans and checks, kept to that |
 | Connector customizer and UI plugin uploads | 5 per 20 minutes each | Not used |
 | Every other call | 100 per 10 seconds for each client and API version | Kept to 80 |
 

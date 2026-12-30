@@ -202,9 +202,22 @@ const isRead = (m: string, ep: string) => !isWrite(m) || / \/(v\d+|beta|v\d+\/[a
 
 interface Pace { sent: number[] }
 const paces = new WeakMap<IscClient, Pace>();
+const callPaces = new WeakMap<IscClient, Map<string, number[]>>();
 
-async function pace(client: IscClient): Promise<void> {
-  const r = loadRules(dataDirNow()).limits.reads_per_client;
+async function pace(client: IscClient, ep: string): Promise<void> {
+  const limits = loadRules(dataDirNow()).limits, r = limits.reads_per_client;
+  // Some calls have a lower allowance of their own: one workflow read by itself, say, 10 times in 10 seconds.
+  const own = Object.entries(limits.client_calls ?? {}).find(([call]) => sameCall(call) === ep)?.[1];
+  if (own) {
+    const all = callPaces.get(client) ?? new Map<string, number[]>();
+    callPaces.set(client, all);
+    for (;;) {
+      const now = Date.now(), sent = (all.get(ep) ?? []).filter((t) => now - t < own.seconds * 1000);
+      all.set(ep, sent);
+      if (sent.length < own.per) { sent.push(now); break; }
+      await sleep((sent[0] + own.seconds * 1000 - now) / 1000 + 0.01);
+    }
+  }
   const p = paces.get(client) ?? { sent: [] };
   paces.set(client, p);
   const windowMs = r.seconds * 1000;
@@ -243,7 +256,7 @@ function install(inst: unknown, client: IscClient): void {
     config.__iscdm = { ep, method };
     // A write that is redirected could land somewhere nobody chose; stop and say so instead.
     if (isWrite(method)) config.maxRedirects = 0;
-    await pace(client);
+    await pace(client, ep);
     if (isWrite(method) && !isRead(method, ep) && !KIND_OF[ep]) await rl.reserve(tenant(), `call:${ep}`);
     return config;
   });

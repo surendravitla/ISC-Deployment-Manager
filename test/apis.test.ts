@@ -1,14 +1,14 @@
 /** The SailPoint APIs the app uses: the list follows the code, and one that stops answering is told before a deployment needs it. */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { apiCalls, apiView, checkApis } from '../src/apis';
 import { IscClient } from '../src/client';
 import { configureGate, observationsOf } from '../src/gate';
-import { useRulesFrom } from '../src/platform';
+import { loadRules, useRulesFrom } from '../src/platform';
 import { configureRateLimits } from '../src/ratelimit';
 import { Env, setup } from './helpers';
 
@@ -90,4 +90,35 @@ test('a call SailPoint moved to a newer version goes there by itself, reads and 
     assert.equal((await c.request<any>('Create', 'POST', '/roles/v1', { data: { name: 'B' } })).data.id, 'new');
     await assert.rejects(c.request('Read one', 'GET', '/roles/v1/0123'), (e: any) => e.status === 404);
   } finally { useRulesFrom(null); }
+});
+
+test('SailPoint changes a limit: said, and written into the rules file with nothing else touched', () => {
+  const copy = mkdtempSync(join(tmpdir(), 'iscdm-limits-'));
+  try {
+    for (const d of ['scripts', 'rules', 'src']) cpSync(join(HOME, d), join(copy, d), { recursive: true });
+    const limit = (n: number, s: number, type = 'tenant') => ({ 'x-sailpoint-rate-limit': { limit: n, intervalSeconds: s, type } });
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`/acme-${i}/v1`, { get: limit(1000, 10, 'client') }]));
+    const file = join(copy, 'api.json');
+    writeFileSync(file, JSON.stringify({ paths: { ...many, '/configuration-hub/v1/deploys': { post: limit(7, 1200) }, '/workflows/v1/{id}': { get: limit(4, 10, 'client') }, '/roles/v1/{id}': { patch: limit(30, 600) } } }));
+    const was = JSON.parse(readFileSync(join(copy, 'rules', 'platform-rules.json'), 'utf8'));
+    const run = (...a: string[]) => spawnSync(process.execPath, [join(copy, 'scripts', 'sailpoint-apis.mjs'), ...a, SDK, '--limits', file], { encoding: 'utf8' });
+    const u = run('--update');
+    assert.match(u.stdout, /`POST \/configuration-hub\/v1\/deploys`: SailPoint allows 7 in 20 minutes for a tenant now\. It was 5 in 10\./, u.stderr);
+    assert.match(u.stdout, /allows a client only 4 in 10 seconds now/);
+    const now = JSON.parse(readFileSync(join(copy, 'rules', 'platform-rules.json'), 'utf8'));
+    assert.deepEqual(now.limits.published['POST /configuration-hub/v1/deploys'], { per: 7, minutes: 20 });
+    assert.deepEqual(now.limits.client_calls['GET /workflows/v1/{id}'], { per: 4, seconds: 10 });
+    assert.deepEqual({ ...now, limits: null }, { ...was, limits: null });
+    assert.doesNotMatch(run('--against').stdout, /SailPoint allows/, 'the second time there is nothing new');
+  } finally { rmSync(copy, { recursive: true, force: true }); }
+});
+
+test('one workflow is read no faster than SailPoint allows a client', async () => {
+  const target = IscClient.fromEnv('ISC_DST'), at = Date.now(), sent: number[] = [];
+  const rules = loadRules(null) as any, was = rules.limits.client_calls;
+  rules.limits.client_calls = { 'GET /workflows/v1/{id}': { per: 3, seconds: 1 } };
+  try {
+    await Promise.all(Array.from({ length: 7 }, () => target.request('Read', 'GET', '/workflows/v1/5d3f7a10-0000-4000-8000-0000000000b7').catch(() => null).then(() => sent.push(Date.now() - at))));
+    assert.ok(Math.max(...sent) >= 1900, `the seventh one waited: ${sent}`);
+  } finally { rules.limits.client_calls = was; }
 });

@@ -432,6 +432,11 @@
   },
   {
    "method": "GET",
+   "path": "/org-config/v1",
+   "about": "Get org config settings"
+  },
+  {
+   "method": "GET",
    "path": "/parameter-storage/v1/attestation",
    "older": [
     "/v2025/parameter-storage/attestation"

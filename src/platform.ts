@@ -35,7 +35,7 @@ export interface Limit { per: number; minutes: number }
 export interface RulesFile {
   version: string;
   rules: Rule[];
-  limits: { published: Record<string, Limit>; reads_per_client: { per: number; seconds: number; pace_at: number } };
+  limits: { published: Record<string, Limit>; reads_per_client: { per: number; seconds: number; pace_at: number }; client_calls?: Record<string, { per: number; seconds: number }> };
   plan_checks: { workflow_size_warn_bytes: number };
   /** A record for whoever keeps this file: features run on a real tenant. The app shows nothing from it. */
   features_tried?: { ids: string[] };

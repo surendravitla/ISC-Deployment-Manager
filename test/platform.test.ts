@@ -91,12 +91,12 @@ test('refusals with room: slowed for a day; several on one day count once; three
   assert.deepEqual(allowanceOf('acme', key, pub), pub);
 });
 
-test('a call with a published allowance is counted: the sixth transform in 5 minutes waits without calling ISC', async () => {
+test('a call with a published allowance is counted: the eleventh transform in 5 minutes waits without calling ISC', async () => {
   const api = client.api(TransformsApi);
-  for (let i = 0; i < 5; i++) await client.call('create transform', () => api.createTransformV1({ transform: { name: `T${i}`, type: 'lower', attributes: {} } as any })).catch(() => undefined);
+  for (let i = 0; i < 10; i++) await client.call('create transform', () => api.createTransformV1({ transform: { name: `T${i}`, type: 'lower', attributes: {} } as any })).catch(() => undefined);
   const before = tenant.calls.length;
-  await assert.rejects(client.call('create transform', () => api.createTransformV1({ transform: { name: 'T5', type: 'lower', attributes: {} } as any })),
-    (e: unknown) => e instanceof RateLimitWait && /SailPoint allows 5 new transforms per 5 minutes on acme/.test(e.message));
+  await assert.rejects(client.call('create transform', () => api.createTransformV1({ transform: { name: 'T10', type: 'lower', attributes: {} } as any })),
+    (e: unknown) => e instanceof RateLimitWait && /SailPoint allows 10 new transforms per 5 minutes on acme/.test(e.message));
   assert.equal(tenant.calls.length, before, 'not sent');
 });
 
@@ -523,7 +523,7 @@ test('an edited rules file in the data folder is read again without a restart', 
 
 /** SailPoint's announcement of December 15, 2026, line by line: calls and minutes, per tenant. */
 const ANNOUNCED: [string, number, number][] = [
-  ['POST /transforms/v1', 5, 5], ['PUT /transforms/v1/{id}', 5, 5],
+  ['POST /transforms/v1', 10, 5], ['PUT /transforms/v1/{id}', 15, 5],
   ['POST /configuration-hub/v1/deploys', 5, 10], ['POST /configuration-hub/v1/backups/uploads', 10, 20],
   ['POST /connector-rules/v1', 10, 20], ['PUT /connector-rules/v1/{id}', 15, 10], ['DELETE /connector-rules/v1/{id}', 10, 20], ['POST /connector-rules/v1/import', 5, 20],
   ['POST /connector-customizers/v1/{id}/versions', 5, 20], ['POST /platform-connectors/v1/{id}/versions', 5, 20],

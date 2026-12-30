@@ -216,7 +216,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 144 | SailPoint refuses a call: short wait, long wait, no time given | Waited out, or stopped with the time; never called a failure | ratelimit | Yes. On version 1.1 |
 | 145 | A waiting step starts again by itself; at most 3 times; switched off in Settings | As set | resume | Yes. On version 1.1 |
 | 146 | Several people, computers and older addresses of a call | One shared count | ratelimit, platform | Not needed |
-| 147 | SailPoint refuses earlier than published | Slower for a day; after 3 different days until an admin restores it | platform | Not yet |
+| 147 | SailPoint refuses earlier than published | Slower for a day; after 3 different days until an admin restores it | platform | Yes. The sixth connector upload; the lower number holds for a day |
 | 148 | The plan says when a deployment needs more than fits | How many calls, which limit, how long it waits | ruleapproval | Yes |
 | 149 | Rollback reaches the limit for deleting rules | Says when; Try the deletes again finishes it | ratelimit | Not yet. SailPoint lets an admin approve a rule only after a second sign-in with an authenticator app |
 | 150 | New workflow with an HTTP action, which SailPoint has paused | Held back with SailPoint's reason; the rest deploys | platform, objectapi | Not yet. The test tenant still accepts one |

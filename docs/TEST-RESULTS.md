@@ -431,6 +431,11 @@ On both servers, on a laptop and in Jenkins, against the two partner tenants. Th
 | D24 | OT-10, OT-11: schedule, change detection, classification and branding, new and then changed | Pass | The unchanged source is left alone. Rolled back |
 | D25 | CR-12: twelve connector rules whose requests of an earlier day still wait in SailPoint | Fixed | SailPoint says the name is in use. The app now says that a request waits, and where |
 | D26 | IA-3: a new identity attribute with its source and identity profile, to the tenant that stands for production | Fixed | Created and rolled back. The check after it named two attributes as different: SailPoint lists the new profile in them itself. It isn't counted now |
+| D27 | CC8A, CC8B: a sixth connector upload within 20 minutes, with the app's own count put aside | Fixed | SailPoint refused it and said when to try again. The app took the empty connector out, but did not use the time: it does now, and the message says why it waits |
+| D28 | LM-1, LM-2: 30 connector files in four minutes, where SailPoint publishes 20 in ten | Pass | SailPoint took all of them: this limit is not enforced on this tenant |
+| D29 | RW-1: 28 real workflows, 7 forms and 4 transforms from SailPoint's CoLab, as they come | Fixed | The plan names every source, form and value they lack. A form is found by its id now, one line stands for each placeholder, and a reference to the workflow's own data is no longer called a typed credential |
+| D30 | RW-DB, FW-1 to FW-3: a source with real JDBC drivers of 1.4 and 4.8 MB | Fixed | The firewall in front of SailPoint refuses such a file at the newer address. The older one is tried now, then the file is held back by name. A new source whose file is refused counts as written, so the rollback takes it out |
+| D31 | HR-2, HR-3, HR-4: a SaaS connector made with SailPoint's kit, its source, identity profile and hourly aggregation, in both tenants | Pass | Created, uploaded, tested, verified |
 
 ## Still to run
 

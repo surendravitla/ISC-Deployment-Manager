@@ -1,5 +1,5 @@
 # Once a week: compares the SailPoint APIs this app calls (rules/sailpoint-apis.json) with those in the newest client SailPoint publishes.
-# One that is gone, deprecated or experimental now becomes an issue here. Where SailPoint has a newer version of the same call, the change of the
+# One that is gone, deprecated or experimental now, or whose rate limit is another one, becomes an issue here. Where SailPoint has a newer version of the same call, the change of the
 # rules file is prepared as a pull request, after all tests ran with it. Nothing reaches a user before somebody has read it, tried it on a test
 # tenant and merged it. No tenant is asked, and no secret is needed. For the pull request, Settings, Actions, General needs
 # "Allow GitHub Actions to create and approve pull requests"; without it the issue names the branch.
@@ -21,11 +21,13 @@ jobs:
         with: { node-version: "22" }
       - name: Get the newest client, without running anything of it
         run: mkdir -p /tmp/newest && cd /tmp/newest && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund sailpoint-api-client@latest
+      - name: Get SailPoint's rate limits, as its API files state them
+        run: curl -fsSL --retry 3 -o /tmp/newest/api.json https://raw.githubusercontent.com/sailpoint-oss/api-specs/main/dereferenced/deref-sailpoint-api.json
       - name: Compare
         id: compare
         run: |
           code=0
-          node scripts/sailpoint-apis.mjs --update /tmp/newest/node_modules/sailpoint-api-client > changes.md || code=$?
+          node scripts/sailpoint-apis.mjs --update /tmp/newest/node_modules/sailpoint-api-client --limits /tmp/newest/api.json > changes.md || code=$?
           cat changes.md >> "$GITHUB_STEP_SUMMARY"
           if [ "$code" = 0 ]; then exit 0; fi
           [ -s changes.md ] || { echo "The comparison itself failed." >&2; exit 1; }

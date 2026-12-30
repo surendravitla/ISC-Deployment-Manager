@@ -160,11 +160,11 @@
         "minutes": 20
       },
       "POST /transforms/v1": {
-        "per": 5,
+        "per": 10,
         "minutes": 5
       },
       "PUT /transforms/v1/{id}": {
-        "per": 5,
+        "per": 15,
         "minutes": 5
       },
       "POST /connector-rules/v1": {
@@ -212,6 +212,16 @@
       "per": 100,
       "seconds": 10,
       "pace_at": 0.8
+    },
+    "client_calls": {
+      "GET /org-config/v1": {
+        "per": 5,
+        "seconds": 10
+      },
+      "GET /workflows/v1/{id}": {
+        "per": 10,
+        "seconds": 10
+      }
     }
   },
   "plan_checks": {

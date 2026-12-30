@@ -7,6 +7,8 @@
  *                                              compares the list with the APIs SailPoint publishes there (used once a week in GitHub)
  *   node scripts/sailpoint-apis.mjs --update <the same folder>
  *                                              also writes the newer version of each such call into rules/platform-rules.json, where there is one
+ *   ... --limits <deref-sailpoint-api.json>     also compares SailPoint's rate limits, as its API files on GitHub state them, with the rules file;
+ *                                              with --update they are written into it
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -47,6 +49,7 @@ function used(ops) {
     const text = readFileSync(join(src, f), 'utf8');
     for (const m of text.matchAll(/\.(\w+V\d+)\(/g)) { const o = ops.get(m[1]); if (o) add(o.method, [o.path], o); }
     for (const m of text.matchAll(/'(GET|POST|PUT|PATCH|DELETE)', '(\/(?!deployments\b)[a-z][^'?]*)'/g)) add(m[1], [m[2]]);
+    for (const m of text.matchAll(/\bget(?:<[^()]*>)?\('[^']*', '(\/(?!deployments\b)[a-z][^'?]*)'/g)) add('GET', [m[1]]);
     const named = (method, name) => { const p = rules.endpoints[name]; if (p) add(method, p, { about: name.replace(/_/g, ' '), experimental: !!rules.endpoint_headers[name]?.['X-SailPoint-Experimental'] }); };
     for (const m of text.matchAll(/(?:getNamed|listNamed)(?:<[^()]*>)?\([^,()]+, (?:'[^']*'|`[^`]*`|"[^"]*"), '(\w+)'/g)) named('GET', m[1]);
     for (const m of text.matchAll(/callNamed(?:<[^()]*>)?\([^,()]+, (?:'[^']*'|`[^`]*`|"[^"]*"), '(\w+)', '(\w+)'/g)) named(m[1], m[2]);
@@ -61,6 +64,49 @@ function used(ops) {
 /** /roles/v1/{id} and /roles/v2/{id} are one call in two versions. */
 const family = (p) => same(p).replace(/\/v\d+(?=\/|$)/, '/v#'), version = (p) => Number(/\/v(\d+)(?=\/|$)/.exec(p)?.[1] ?? 0);
 
+/** A JSON block of the rules file in place of the one there, and proof that nothing else changed. */
+function replaceIn(text, from, to, block, want) {
+  const out = `${text.slice(0, from)}${block}${text.slice(to)}`;
+  if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(want)) throw new Error('rules/platform-rules.json could not be changed safely.');
+  return out;
+}
+
+/** SailPoint's own limits for the calls of the app: per tenant for some writes, per client where it is lower than the usual 100 in 10 seconds. */
+function compareLimits(file, list, said, write) {
+  const f = join(HOME, 'rules', 'platform-rules.json'), text = readFileSync(f, 'utf8'), rules = JSON.parse(text), limits = rules.limits, found = new Map();
+  for (const [path, ops] of Object.entries(JSON.parse(readFileSync(file, 'utf8')).paths)) for (const [m, o] of Object.entries(ops)) {
+    const l = o?.['x-sailpoint-rate-limit'];
+    if (l && Number(l.limit) > 0 && Number(l.intervalSeconds) > 0) found.set(`${m.toUpperCase()} ${same(path)}`, { call: `${m.toUpperCase()} ${path}`, per: Number(l.limit), seconds: Number(l.intervalSeconds), type: l.type });
+  }
+  if (found.size < 20) throw new Error(`Only ${found.size} limits were found in ${file}. It looks different from before: this script has to be adapted.`);
+  const key = (c) => { const [m, p] = c.split(' '); return `${m} ${same(p)}`; }, tenant = { ...limits.published }, client = {};
+  for (const [call, was] of Object.entries(tenant)) {
+    const l = found.get(key(call));
+    if (!l || l.type !== 'tenant' || (l.per === was.per && l.seconds === was.minutes * 60)) continue;
+    said.push(`\`${call}\`: SailPoint allows ${l.per} in ${l.seconds / 60} minutes for a tenant now. It was ${was.per} in ${was.minutes}.`);
+    tenant[call] = { per: l.per, minutes: l.seconds / 60 };
+  }
+  for (const c of list) {
+    const call = `${c.method} ${c.path}`, l = found.get(key(call));
+    if (l?.type === 'tenant' && !Object.keys(tenant).some((x) => key(x) === key(call))) { said.push(`\`${call}\` has a limit now: ${l.per} in ${l.seconds / 60} minutes for a tenant.`); tenant[call] = { per: l.per, minutes: l.seconds / 60 }; }
+    if (l?.type === 'client' && l.per / l.seconds < 10) client[call] = { per: l.per, seconds: l.seconds };
+  }
+  const had = limits.client_calls ?? {};
+  for (const call of new Set([...Object.keys(had), ...Object.keys(client)])) {
+    if (JSON.stringify(had[call]) === JSON.stringify(client[call])) continue;
+    said.push(client[call] ? `\`${call}\`: SailPoint allows a client only ${client[call].per} in ${client[call].seconds} seconds now.` : `\`${call}\` has no lower limit for a client any more.`);
+  }
+  if (!write) return false;
+  const next = { ...limits, published: tenant, client_calls: Object.fromEntries(Object.entries(client).sort()) };
+  if (JSON.stringify(next) === JSON.stringify(limits)) return false;
+  // The block "limits": from its name to the brace that closes it.
+  const from = text.indexOf('"limits": {');
+  let to = text.indexOf('{', from), deep = 0, quoted = false;
+  for (; to < text.length; to++) { const c = text[to]; if (quoted) { if (c === '\\') to++; else if (c === '"') quoted = false; } else if (c === '"') quoted = true; else if (c === '{') deep++; else if (c === '}' && --deep === 0) break; }
+  writeFileSync(f, replaceIn(text, from, to + 1, `"limits": ${JSON.stringify(next, null, 2).replace(/\n/g, '\n  ')}`, { ...rules, limits: next }));
+  return true;
+}
+
 const update = process.argv.includes('--update'), at = Math.max(process.argv.indexOf('--against'), process.argv.indexOf('--update'));
 if (at > 0) {
   const list = JSON.parse(readFileSync(FILE, 'utf8')).calls, now = [...published(process.argv[at + 1]).values()], said = [], moved = {}, byHand = [];
@@ -72,6 +118,7 @@ if (at > 0) {
     if (o.deprecated && !c.deprecated) said.push(`${name} is marked as deprecated now.${next()}`);
     if (!!o.experimental !== !!c.experimental) said.push(`${name} is ${o.experimental ? 'marked as experimental now' : 'no longer experimental'}.`);
   }
+  const limitsAt = process.argv.indexOf('--limits'), paced = limitsAt > 0 && compareLimits(process.argv[limitsAt + 1], list, said, update);
   console.log(said.length ? said.map((x) => `- ${x}`).join('\n') : 'Nothing changed.');
   if (update && Object.keys(moved).length) {
     const f = join(HOME, 'rules', 'platform-rules.json'), text = readFileSync(f, 'utf8'), rules = JSON.parse(text), all = Object.fromEntries(Object.entries({ ...rules.moved, ...moved }).sort());
@@ -80,6 +127,7 @@ if (at > 0) {
     writeFileSync(f, out);
     console.log(`\nWritten into rules/platform-rules.json: ${Object.keys(moved).length === 1 ? 'this call goes' : `these ${Object.keys(moved).length} calls go`} to the newer version as soon as the present one no longer answers. Nothing changes until then.`);
   }
+  if (paced) console.log('\nThe limits are written into rules/platform-rules.json.');
   if (update && byHand.length) console.log(`\nTo be done by hand:\n${byHand.map((x) => `- ${x}`).join('\n')}`);
   process.exit(said.length ? 1 : 0);
 }
