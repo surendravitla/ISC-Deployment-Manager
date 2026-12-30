@@ -86,8 +86,8 @@
                 <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="freeCopies()" (ngModelChange)="freeCopies.set(+$event); freed.set(null)"> days <span class="quiet small">0 = leave them</span></span></div>
               <div class="conn-row"><label for="f-whole">Whole deployments older than<span class="sub">Only finished ones. One line about each stays: who, what, when and how it ended. If you need more for an audit, download its evidence first or switch on a copy under Evidence.</span></label>
                 <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="freeWhole()" (ngModelChange)="freeWhole.set(+$event); freed.set(null)"> days <span class="quiet small">0 = leave them</span></span></div>
-              <div class="conn-row"><label for="f-left">Leftover files<span class="sub">Uploaded files and built connectors that are over 30 days old (each deployment has its own copy), work folders of Git, and older copies from before an update. The newest one stays.</span></label>
-                <span class="inline"><input id="f-left" type="checkbox" [ngModel]="freeLeft()" (ngModelChange)="freeLeft.set($event); freed.set(null)"></span></div>
+              <div class="conn-row"><span class="row-label">Leftover files<span class="sub">Uploaded files and built connectors that are over 30 days old (each deployment has its own copy), work folders of Git, and older copies from before an update. The newest one stays.</span></span>
+                <label class="check"><input id="f-left" type="checkbox" [ngModel]="freeLeft()" (ngModelChange)="freeLeft.set($event); freed.set(null)"> Remove them too</label></div>
               <div class="actions conn-actions">
                 <span class="conn-note" [class.bad-text]="!!freeError()" role="status">{{ freeError() || freedText() }}</span>
                 @if (view()?.canEdit) {
