@@ -175,7 +175,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 118 | Preview, download as a zip | Files, what changed, no secret in them | app, coverage, screens, walk | Yes. On version 1.1 |
 | 119 | Push to a new branch | Asks to confirm the address; never the default branch | coverage, gitdeploy | Yes. By the pipeline |
 | 120 | A sandbox value left in a file | Not saved; says where | coverage | Yes. On version 1.1 |
-| 121 | Rule code in its own file; objects never exported | Written so; left out | gitdeploy | Yes. Rule code; never exported not yet |
+| 121 | Rule code in its own file; objects never exported | Written so; left out | gitdeploy | Yes |
 
 ## Pipeline and command line
 

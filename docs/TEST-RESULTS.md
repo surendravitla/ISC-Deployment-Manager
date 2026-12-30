@@ -367,6 +367,7 @@ corrected, covered by an automated test, and run again on the tenants.
 | S19 | Identity attributes, planned only | Pass | 14 sources they name are missing in the target: blocked, each by name |
 | S21 | Values per tenant inside lists: one entry, part of one, several in the place of one, a whole list | Pass | As written for the tenant |
 | S22 | A number of 19 digits in a workflow | Not possible in SailPoint | It rounds it, also when it is written by hand. The plan warns now |
+| S23 | A new identity profile rolled back while SailPoint works through its identities | Fixed | The delete was refused for longer than the app waited. It goes on by itself now, and the list says what is left |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
 ## Still to run

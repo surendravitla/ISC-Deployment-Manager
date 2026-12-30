@@ -54,6 +54,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   target. Every id is sent now as the target writes it.
 - **The shared folder of a team goes away** during a deployment, a check or a rollback: the step waits for it, up to 30 minutes, and goes on by
   itself. Before, a check could stop with a message about a missing plan.
+- **Rolling back a new identity profile.** SailPoint refuses to delete one while it works through its identities, which can take hours. The app
+  tries again by itself every ten minutes for about three hours, also for the profile's source, and says what is still there. Before, it gave up
+  after two minutes and the list only said "Rolled back".
 - **A source changed by hand in Git** could lose settings the plan never showed, such as its manager correlation: the file holds two copies of a
   source, and an older second copy was written along. Only what the plan lists is written now.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the
