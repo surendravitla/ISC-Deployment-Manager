@@ -501,6 +501,28 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Backup before every deploy** and **how long to keep** copies and finished deployments are settings now. What a rollback needs is never deleted.
 - **A full disk is said as such,** and leaves no half-written file.
 - **Evidence from a laptop** says that its records are not tamper-proof, because whoever owns the computer can change files there.
+- **When a token ends.** Settings, Connections shows for every SailPoint connection the token or client in use, its owner, when it ends and when it
+  was last used. Admins are told 30, 14, 7 and 1 days before, in the app, by message and in the log of a pipeline. A plan is blocked when the token
+  ends before the deploy window does. A connection that SailPoint refuses in the middle of a deploy or a rollback says what to do, and the step goes on afterwards.
+- **The sign-in page says what is wrong** when the secret of its client was changed, or when the address of the app is missing among its redirect addresses.
+- **An own web address for the tenant.** The app doesn't guess the API address from it any more. The server takes it as `API_URL`.
+- **A lost answer never makes two objects.** When the connection breaks while SailPoint creates something, the request isn't sent a second time.
+  The deploy stops, looks in the tenant when it goes on, and takes over what is there.
+- **Numbers with 16 digits and more** reach the target unchanged. They were rounded before.
+- **Line ends of Windows** in a rule or a workflow are no change. The export to Git adds a `.gitattributes` file, so Git doesn't change them.
+- **Secrets inside a longer text,** such as the body of a request to sign in somewhere, are found, not shown on any page or report, and taken out of an export to Git.
+- **Two servers on one data folder** are refused with the reason. Laptops that share a folder on purpose take turns, as before.
+- **Approvers are checked again** when the deploy starts, also whether they are still among the approvers.
+- **Owners** are matched by alias, then by email address, then by employee number, when that is switched on. Several people of one name block the plan until somebody chooses.
+- **An identity profile that fills an identity attribute the target lacks** is blocked, with the name of the attribute.
+- **Identity profiles can need more care:** one approval more than usual, and only in a deploy window (Settings, People and approvals).
+- **Custom SaaS connectors.** The plan names the sources that use the connector, and your own tags on it stay where they are.
+- **Compare.** A new page compares any two connected tenants, with a file for Excel, and lists the earlier versions of one object. An earlier version can
+  be planned again like any other change.
+- **Change request for the board.** Each deployment has a PDF with what changes, who is affected, the risk, the checks, the way back and the approvals.
+- **Good practice.** Nine checks a reviewer would make, and rules for names, each switched on by itself under Settings. They give cautions and stop nothing.
+- **Security log.** Who planned, approved, deployed and changed settings can be sent to Splunk, Microsoft Sentinel or a syslog server. The records are chained,
+  so one that is missing or changed shows.
 - **Values per tenant do more.** A value can stand inside longer text, be a number, true or false or a whole list, be meant
   for one object only, or replace whatever the sandbox has at a place. A workflow secret already entered in the target can
   be given as a value too. The Settings page shows an example of each.

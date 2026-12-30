@@ -25,6 +25,9 @@ class Setup {
   now = Date.now();
   person: Record<string, unknown> = { user_name: 'mei.chen', identity_id: 'id-mei', authorities: ['ORG_ADMIN'] };
   refresh: 'ok' | 'refused' | 'down' = 'ok';
+  /** The app's address is missing among the client's redirect addresses; the client's secret was changed. */
+  redirect: 'known' | 'missing' = 'known';
+  secret = 'app-client-secret';
   exchanges: URLSearchParams[] = [];
   issued: string[] = [];
   logs: string[] = [];
@@ -41,11 +44,12 @@ class Setup {
     this.tenant = createServer((req, res) => {
       const say = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
       if (req.url === '/oauth/info') return say(200, { authorizeEndpoint: `${tenantUrl}/oauth/authorize` });
+      if (req.url!.startsWith('/oauth/authorize')) { if (this.redirect === 'missing') return say(400, { error: 'Bad Request' }); res.writeHead(302, { location: '/login' }); return void res.end(); }
       let text = '';
       req.on('data', (d) => { text += d; });
       req.on('end', () => {
         const form = new URLSearchParams(text);
-        if (form.get('client_secret') !== 'app-client-secret') return say(401, { error: 'invalid_client' });
+        if (form.get('client_secret') !== this.secret) return say(401, { error: 'invalid_client' });
         this.exchanges.push(form);
         if (form.get('grant_type') === 'refresh_token' && this.refresh !== 'ok') return this.refresh === 'down' ? say(503, {}) : say(400, { error: 'invalid_grant' });
         if (form.get('grant_type') === 'authorization_code' && form.get('code') !== 'good-code') return say(400, { error: 'invalid_grant' });
@@ -468,6 +472,20 @@ test('the sign-in page can tell whether the tenant answers', async () => {
   assert.equal((await s.call('GET', '/api/auth/tenant')).json.reachable, true, 'asked at most once a minute');
   s.now += 61_000;
   assert.equal((await s.call('GET', '/api/auth/tenant')).json.reachable, false);
+});
+
+test('the sign-in page says that the client no longer works, or that the address is missing, before anybody tries', async () => {
+  await s.start();
+  s.secret = 'changed';
+  assert.equal((await s.call('GET', '/api/auth/tenant')).json.problem, 'client');
+  const at = await s.back(await s.begin(''), 'good-code');
+  assert.equal(at.headers.location, `${s.base}/#/sign-in?problem=client`);
+  s.secret = 'app-client-secret'; s.redirect = 'missing'; s.now += 61_000;
+  assert.equal((await s.call('GET', '/api/auth/tenant')).json.problem, 'redirect');
+  s.redirect = 'known'; s.now += 61_000;
+  assert.equal((await s.call('GET', '/api/auth/tenant')).json.problem, undefined);
+  assert.throws(() => apiUrlOf('https://iam.acme.example'), /web address of your own/);
+  assert.equal(readConfig({ TENANT_URL: 'https://iam.acme.example', API_URL: 'https://acme.api.identitynow.com', CLIENT_ID: 'a', CLIENT_SECRET: 'b' }).signIn!.apiUrl, 'https://acme.api.identitynow.com');
 });
 
 test('someone who may only look: deployments yes; settings, export and planning no', async () => {

@@ -61,13 +61,23 @@ export class TenantSignIn {
 
   private asked: { at: number; answer: boolean } | null = null;
   /** Whether the tenant answers (asked at most once a minute, whoever opens the sign-in page). */
-  private lastCheck: { at: number; answer: 'ok' | 'client' | 'no-answer' } | null = null;
+  private lastCheck: { at: number; answer: 'ok' | 'client' | 'redirect' | 'no-answer' } | null = null;
   /** The sign-in client as the tenant sees it, asked at most every five minutes, or every minute while it is refused. */
-  async clientState(): Promise<'ok' | 'client' | 'no-answer'> {
+  async clientState(): Promise<'ok' | 'client' | 'redirect' | 'no-answer'> {
     if (this.lastCheck && this.clock() - this.lastCheck.at < (this.lastCheck.answer === 'ok' ? 300_000 : 60_000)) return this.lastCheck.answer;
-    this.lastCheck = { at: this.clock(), answer: await this.check() };
+    const said = await this.check();
+    this.lastCheck = { at: this.clock(), answer: said === 'ok' && !(await this.redirectKnown()) ? 'redirect' : said };
+    if (this.lastCheck.answer === 'redirect') this.log(`The tenant doesn't know the address people are sent back to: ${this.client.redirectUri}`);
     if (this.lastCheck.answer === 'client') this.log('The tenant does not accept the sign-in client any more: its ID or secret is no longer valid.');
     return this.lastCheck.answer;
+  }
+
+  /** The tenant answers a sign-in with HTTP 400 when the address to come back to isn't among the client's. Anything else says nothing. */
+  async redirectKnown(): Promise<boolean> {
+    try {
+      const r = await axios.get(await this.address('connection-check', false), { timeout: 15_000, maxRedirects: 0, validateStatus: () => true });
+      return r.status !== 400;
+    } catch { return true; }
   }
 
   async reachable(): Promise<boolean> {

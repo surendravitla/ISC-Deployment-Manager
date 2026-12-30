@@ -204,10 +204,17 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     json(res, 200, s ? { ...about, signedIn: true, name: s.name, csrfToken: s.csrf } : { ...about, signedIn: false });
   }
 
+  /** What is wrong with the sign-in client, before anybody tries it. */
+  async function problemNow(): Promise<{ problem?: string }> {
+    if (!signIn || !(await signIn.reachable())) return {};
+    const said = await signIn.clientState();
+    return said === 'client' || said === 'redirect' ? { problem: said } : {};
+  }
+
   /** Whether the tenant answers right now, for the sign-in page. */
   async function tenantState(res: ServerResponse): Promise<void> {
     json(res, 200, { tenant: config.signIn ? new URL(config.signIn.tenantUrl).host : null, reachable: signIn ? await signIn.reachable() : null,
-      ...(signIn && (await signIn.reachable()) && (await signIn.clientState()) === 'client' ? { problem: 'client' } : {}) });
+      ...(await problemNow()) });
   }
 
   /** The shared folder in use; '' for the person's own; null when it can't be chosen here. */
@@ -247,6 +254,7 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
     const said = await next.check();
     if (said === 'no-answer') throw new HttpError(400, `${new URL(client.tenantUrl).host} did not answer. Check the tenant address and that this computer is online.`);
     if (said === 'client') throw new HttpError(400, 'SailPoint does not know this client ID and secret. Copy both again, or create the client again if the secret is lost.');
+    if (!(await next.redirectKnown())) throw new HttpError(400, `The client is right, but SailPoint doesn't know this app's address for it. Add ${client.redirectUri} to the redirect addresses of the client, exactly like this.`);
     onSignInClient({ tenantUrl: client.tenantUrl, clientId: client.clientId, clientSecret: client.clientSecret });
     config.signIn = client;
     signIn = next;
