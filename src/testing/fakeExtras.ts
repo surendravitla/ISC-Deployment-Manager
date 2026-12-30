@@ -249,11 +249,11 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     }
     if (m === 'DELETE') { x.schedules[sid] = list.filter((s) => s.type !== mm![2]); send(204, {}); return true; }
   }
-  if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/machine-account-mappings$/))) {
+  if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/machine-(account-)?mappings$/))) {
     if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }
     if (m === 'GET') { send(200, x.machineMappings[mm[1]] ?? []); return true; }
     if (m === 'DELETE') { delete x.machineMappings[mm[1]]; send(204, null); return true; }
-    if (m === 'PUT') { x.machineMappings[mm[1]] = body(); f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
+    if (m === 'PUT' && !mm[2]) { x.machineMappings[mm[1]] = body(); f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
   }
   if ((mm = path.match(/^\/source-subtypes\/v1(?:\/([^/]+))?$/))) {
     if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }

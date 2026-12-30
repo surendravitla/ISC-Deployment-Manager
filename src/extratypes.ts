@@ -414,7 +414,7 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
         }
         return out;
       };
-      await callNamed(c.client, `Set machine account mappings of ${srcName}`, 'PUT', 'source_machine_mappings', { id: sid }, { data: await withIds(byName(c.body.mappings ?? [])) });
+      await callNamed(c.client, `Set machine account mappings of ${srcName}`, 'PUT', 'source_machine_mappings_set', { id: sid }, { data: await withIds(byName(c.body.mappings ?? [])) });
       return { action: c.current ? 'updated' : 'created', id };
     },
   };

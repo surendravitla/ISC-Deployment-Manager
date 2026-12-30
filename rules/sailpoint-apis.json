@@ -774,16 +774,6 @@
    "experimental": true
   },
   {
-   "method": "PUT",
-   "path": "/sources/v1/{id}/machine-account-mappings",
-   "older": [
-    "/beta/sources/{id}/machine-account-mappings"
-   ],
-   "about": "source machine mappings",
-   "experimental": true,
-   "unpublished": true
-  },
-  {
    "method": "GET",
    "path": "/sources/v1/{id}/machine-classification-config",
    "older": [
@@ -791,6 +781,14 @@
    ],
    "about": "Machine classification config for source",
    "experimental": true
+  },
+  {
+   "method": "PUT",
+   "path": "/sources/v1/{id}/machine-mappings",
+   "older": [
+    "/beta/sources/{id}/machine-mappings"
+   ],
+   "about": "Update source\\'s machine account mappings"
   },
   {
    "method": "GET",
