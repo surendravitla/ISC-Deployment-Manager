@@ -968,8 +968,15 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
     }
   }
   const first = states[0], possible = first && !first.met && !link ? await peopleIn(first, policy.forbid_self_approval ? writers : [], client(o, 'target')) : null;
-  const tooFew = possible !== null && possible < first.count
+  let tooFew = possible !== null && possible < first.count
     ? `${first.count === 1 ? '1 approval is' : `${first.count} approvals are`} needed, but ${possible ? `only ${possible} ${possible === 1 ? 'person' : 'people'}` : 'nobody'} may approve this deployment${policy.forbid_self_approval ? " (the person who asked for it doesn't count)" : ''}. An admin adds approvers or asks for fewer approvals under Settings, People and approvals.` : null;
+  // A rule whose group is empty waits for good as well, and nobody would know why.
+  if (!tooFew && !link) for (const r of states.slice(1).filter((x) => !x.met && (x.groups.length || x.users.length))) {
+    const n = await peopleIn(r, policy.forbid_self_approval ? writers : [], client(o, 'target'));
+    if (n === null || n >= r.count) continue;
+    tooFew = `"${r.name}" needs ${r.count === 1 ? '1 approval' : `${r.count} approvals`} from ${[...r.groups.map((g) => `the group ${g}`), ...r.users].join(' or ')}, but ${n ? `only ${n} of them ${n === 1 ? 'is' : 'are'}` : 'nobody there is'} able to give one${policy.forbid_self_approval ? " (the person who asked for the deployment doesn't count)" : ''}. An admin adds people to it, or changes the rule under Settings, People and approvals.`;
+    break;
+  }
   return {
     // Names as the approvers signed in, not lower-cased.
     needed: Math.max(policy.min_approvals, reqs[0]?.count ?? 0), have: states[0]?.have.length ?? valid.size,

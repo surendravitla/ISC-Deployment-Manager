@@ -187,6 +187,17 @@ test('more approvals are asked for than people may give: the deployment says so,
   assert.match((await atOnce(yes(id, 'ben')))[0], /Only members of/);
 });
 
+test('a rule whose group nobody is in, or only the person who asked, says so; with somebody in it nothing is said', async () => {
+  group('Acme Owners', []); forgetPeople();
+  for (const x of ['cleo', 'avery']) env.prd.addIdentity(`id-${x}`, x, 'Employees', {});
+  policy({ min_approvals: 1, approval_rules: [{ name: 'Owners', when: { stages: ['target'] }, require: { count: 1, groups: ['Acme Owners'], users: [] } }], roles: { approvers: { users: ['ada', 'ben'] }, deployers: { users: ['dee'] }, authors: { users: ['avery'] } } });
+  const id = await create();
+  const few = async () => { clearGroupCache(); return (await getDeployment(o(), id, who('dee'))).approval.tooFew; };
+  assert.match((await few()) ?? '', /^"Owners" needs 1 approval from the group Acme Owners, but nobody there is able to give one/);
+  group('Acme Owners', ['avery']); assert.match((await few()) ?? '', /nobody there is able/);
+  group('Acme Owners', ['avery', 'cleo']); assert.equal(await few(), null);
+});
+
 test('messages are sent after the decision is recorded: a slow server keeps nobody waiting, and the first of two is not told to deploy', async () => {
   const { createServer } = await import('node:http');
   const got: any[] = [];
