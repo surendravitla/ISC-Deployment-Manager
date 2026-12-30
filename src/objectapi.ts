@@ -148,6 +148,9 @@ export class Resolver {
   private readonly oneOf = new Map<string, Set<string>>();
   private among(sig: string, hits: any[]): void { if (hits.length > 1) this.oneOf.set(sig, new Set(hits.map((h) => plain(String(h.id))))); }
 
+  /** How many in the target share this name, when it is more than one. */
+  sharing(type: string, name: string, sourceName?: string): number { return this.oneOf.get(`${type}|${name}|${type === 'IDENTITY' ? '' : sourceName ?? ''}|`)?.size ?? 0; }
+
   created(key: string, id: string, sandboxId?: string): void {
     this.config.set(key.toLowerCase(), id);
     this.pending.delete(key);
@@ -303,7 +306,9 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
     if (path && isRefType(t) && node.name) {
       const id = await r.resolve(t, String(node.name), node.sourceName ? String(node.sourceName) : sourceOf, node.id ? String(node.id) : undefined);
       if (!id) {
-        problems.push(`${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", which wasn't found in the target${t === 'ENTITLEMENT' ? ' (aggregate its source first)' : ''}.`);
+        const from = node.sourceName ? String(node.sourceName) : sourceOf, many = r.sharing(t, String(node.name), from);
+        problems.push(many ? `${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", and the target has ${many} with that name${t === 'ENTITLEMENT' ? `${from ? ` on ${from}` : ''}. Only the attribute and the value tell them apart: deploy it from the sandbox, with "Entitlements matched by source, attribute and value" switched on under Settings, Features` : ''}.`
+          : `${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", which wasn't found in the target${t === 'ENTITLEMENT' ? ' (aggregate its source first)' : ''}.`);
       }
       else if (id !== 'pending') {
         if (node.id) r.map(String(node.id), id);

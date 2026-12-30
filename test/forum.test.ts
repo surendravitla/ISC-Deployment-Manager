@@ -98,6 +98,8 @@ test('two entitlements of one name on one source: the one with the same attribut
   assert.equal(await cli('verify', '--run', 'runs/F7B', '--actor', 'test-deployer'), 0);
   await back('F7B');
   assert.deepEqual((prd.objects['ACCESS_PROFILE::Finance Users'].object as any).entitlements.map((e: any) => e.id), ['P-1']);
+  const byName = await plan('F7C', ['ACCESS_PROFILE::Finance Users'], { features: { ...ALL, entitlement_values: false } });
+  assert.match(byName.blockers.join(), /the target has 2 with that name on AD\. Only the attribute and the value tell them apart/);
   delete prd.objects['ACCESS_PROFILE::Finance Users'];
   prd.entitlements[prd.entitlements.length - 1].value = 'CN=Users,OU=Sales';
   const q = await plan('F8', ['ACCESS_PROFILE::Finance Users']);
