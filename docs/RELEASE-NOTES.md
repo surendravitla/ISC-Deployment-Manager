@@ -22,6 +22,8 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **The key of the data folder can be changed.** One start with the new key and the old one, and the saved credentials and copies of tenants are encrypted with the new one.
+  The README says where the key is and who can read it.
 - **A plan starts with what matters.** The page opens with what has to be fixed and what could break something in the target, the worst first. Smaller points,
   checks that ran, values and secrets are there with one click. Approvals, the change report, the PDF for the board and the plan in a pipeline's log keep the same order.
 - **Parts of a source production looks after by itself.** Create profile, other provisioning policies, correlation, account schema, delete threshold,
