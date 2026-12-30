@@ -74,7 +74,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 42 | Several together on the Approvals page | Each checked on its own; one planned again meanwhile is refused | app, screens, walk | Yes |
 | 43 | Approve planned deletes | Approved by itself, not with others; the names are listed and the button says how many are deleted | engine, screens, buttons | Yes. On version 1.1 |
 | 44 | Plan changed after approval | Needs approving again | e2e, additions | Yes |
-| 45 | More approvals by risk, type, people or stage | Each group has to approve | features | Plan only |
+| 45 | More approvals by risk, type, people or stage | Each group has to approve | features | Yes. By type, stage and risk |
 
 ## Deploying and verifying
 
@@ -122,17 +122,17 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 75 | Session, lockout, password and public identity settings | Each changed and put back | everyfeature | Yes. Session only |
 | 76 | Network allow list | Refused if this address is cut off; confirmed at deploy; put back | coverage, everyfeature | Plan only |
 | 77 | Sign-in provider | Name typed at deploy; target's certificate and addresses kept; put back | everyfeature | Plan only. Two faults fixed |
-| 78 | Branding | Texts changed; name, sender and logo stay | everyfeature, gitdeploy | Yes. A new branding; an update not yet |
+| 78 | Branding | Texts changed; name, sender and logo stay | everyfeature, gitdeploy | Yes. A new one and a change |
 | 79 | Access request settings | Changed and put back; fallback approver stays | everyfeature | Yes |
-| 80 | Password instructions | Read page by page, changed, removed | coverage | Not yet. Not switched on in the tenants |
-| 81 | Notification templates | Changed or added, and back | everyfeature | Yes. A change; an addition not yet |
+| 80 | Password instructions | Read page by page, changed, removed | coverage | Yes. One new, one changed, rolled back |
+| 81 | Notification templates | Changed or added, and back | everyfeature | Yes. A change; a file of another language is refused |
 | 82 | Password policies | Changed or added, and back | everyfeature | Yes. An addition and a change, and back |
 | 83 | Delete in the target | Transform, connector rule, workflow, form, template, instruction: in use is refused; back after a rollback | coverage, everysetting | Yes. A form |
 | 84 | Export to Git | See Export to Git | coverage, gitdeploy | Yes |
-| 85 | Deploy from Git | See New deployment and the pipeline | gitdeploy | Yes. From the pipeline |
+| 85 | Deploy from Git | See New deployment and the pipeline | gitdeploy | Yes |
 | 86 | Replace secrets already set | High risk; says a rollback can't undo it | gitdeploy | Yes |
 | 87 | Owners matched by alias | Shown on the plan; two with one alias is refused | everyfeature | Plan only. On version 1.1; rebuilt since |
-| 88 | Entitlements matched by source, attribute and value | Shown on the plan; none or two is refused | everyfeature, owners | Plan only. On version 1.1; rebuilt since |
+| 88 | Entitlements matched by source, attribute and value | Shown on the plan; none or two is refused | everyfeature, owners | Yes |
 | 89 | Deprecation notes | Listed; never blocks | deprecations | Yes. On version 1.1 |
 | 90 | Secret safety check | Run on a sandbox copy that is removed | secretroute, screens, buttons | Yes. On version 1.1 |
 | 91 | Any of these while switched off | A deployment that needs it is blocked and says which one; nothing is written | everyfeature | Yes |
@@ -152,7 +152,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 100 | Deploying: method, warnings, read-only, backups and records | Each does what it says | settings, app, secretroute | Yes. On version 1.1; read-only on 1.2 |
 | 101 | People and approvals: who may do what; how strict | All 48 requests refused to the wrong people | everysetting, server | Yes |
 | 102 | Who may open the app | Others get the no-access page | settings, screens, walk | Yes. On version 1.1 |
-| 103 | Risky-change approvals: own and suggested rules | Asked for when they apply | features, screens, buttons | Plan only |
+| 103 | Risky-change approvals: own and suggested rules | Asked for when they apply | features, screens, buttons | Yes. By type, stage and risk |
 | 104 | Deploy windows and freezes | Deploying refused outside them | features, screens, buttons | Yes |
 | 105 | Values per tenant: add, edit, remove, examples | As typed | screens, buttons | Yes |
 | 106 | Never deploy to a tenant | Left out, and the plan says so | coverage, gitdeploy | Yes. On version 1.1 |
@@ -208,7 +208,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 136 | All 12 published limits are the ones the app keeps to | The numbers of SailPoint's announcement of Dec 15, 2026 | platform | Yes. Listed on the server under SailPoint platform |
 | 137 | Connector rules: create 10 in 20 minutes, change 15 in 10, delete 10 in 20, import 5 in 20 | Waits before the limit; nothing sent twice | platform, ratelimit, ruleapproval | Yes. Create and the wait; change, delete and import not yet |
 | 138 | 22 connector files: 20 in 10 minutes | 20 go up, the deploy waits, then sends the last 2 by itself; none twice | secretroute | Yes |
-| 139 | Custom connector uploads: 5 in 20 minutes | Waits before the sixth | platform | Not yet |
+| 139 | Custom connector uploads: 5 in 20 minutes | Waits before the sixth | platform | Yes. Seven connectors; it waited three times and went on by itself |
 | 140 | Transforms: 5 in 5 minutes | Not used: all go in one import | platform | Yes. 40 transforms at once |
 | 141 | Configuration Hub deploys: 5 in 10 minutes | Waits; keeps room for the rollback | ratelimit | Yes. On version 1.1. A tenant without the licence for scheduled actions is told to prepare the draft by hand |
 | 142 | Configuration Hub uploads: 10 in 20 minutes | Waits; a skipped record never fails a deploy | ratelimit | Yes. On version 1.1 |
@@ -220,7 +220,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 148 | The plan says when a deployment needs more than fits | How many calls, which limit, how long it waits | ruleapproval | Yes |
 | 149 | Rollback reaches the limit for deleting rules | Says when; Try the deletes again finishes it | ratelimit | Not yet |
 | 150 | New workflow with an HTTP action, which SailPoint has paused | Held back with SailPoint's reason; the rest deploys | platform, objectapi | Not yet. The test tenant still accepts one |
-| 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Planned only. The test tenant still accepts such a change, and it was deployed |
+| 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Yes. The tenants still accept one: deployed and rolled back |
 | 152 | The HTTP action is allowed again: Mark fixed, Deploy held-back objects | Deployed under the same approval | platform, screens, buttons | Not yet. SailPoint has given no date |
 | 153 | Searches in a large plan | 40 names in a search; counts stop at the setting | features, platform | Yes. 217 objects |
 
@@ -229,7 +229,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 154 | Find values | Addresses, accounts and secrets of sources and workflows, with what each tenant has | valuetable, screens, buttons | Yes. 143 objects, 2,680 values; three faults fixed |
-| 155 | Download Excel, fill in, upload | The sandbox's value in every line; read back without a remark | valuetable, buttons | Yes. Uploaded and deployed; download with the fix not yet |
+| 155 | Download Excel, fill in, upload | The sandbox's value in every line; read back without a remark | valuetable, buttons | Yes. 472 rows down and back; a name that ends with a blank fixed |
 | 156 | One value that repeats in many places | Filled in once, in the second sheet or with one button | valuetable | Yes. Twelve workflows |
 | 157 | CSV, with commas or semicolons | Read as Excel saves it | valuetable, buttons | Yes. Both, deployed |
 | 158 | Properties files, one for each tenant | Read as Java reads them; a password in one is left out and said | valuetable, buttons | Yes. Deployed |
@@ -269,17 +269,17 @@ How most customers work: two tenants, developed in one and deployed to the other
 | 178 | Cloud rule | Created, changed, rolled back; its values, owner and secrets are production's own (planned and reviewed by SailPoint) | e2e, everyfeature, importparts | Not yet between the two |
 | 179 | Connector rule | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created: waits for an admin of the tenant, as SailPoint wants |
 | 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed; detection and schedules not yet |
-| 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes, the connector file. Not yet a custom connector |
+| 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 182 | Identity profile, lifecycle state | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed |
 | 183 | Identity attributes | Created, changed, rolled back; its values, owner and secrets are production's own (plan only on a shared tenant) | e2e, everyfeature, importparts | Not yet between the two |
 | 184 | Access profile | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 185 | Role | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 186 | Governance group | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 187 | SoD policy | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes. The query of an existing one can't change: SailPoint refuses it |
-| 188 | Workflow, launcher | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Workflows yes; a launcher not yet |
+| 188 | Workflow, launcher | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 189 | Form | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes, after a fix of the rollback |
-| 190 | Notification template | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Not yet between the two |
-| 191 | Password policy, password instructions | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Password policy yes; instructions not yet |
+| 190 | Notification template | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes. Changed and set back; a file of another language is refused |
+| 191 | Password policy, password instructions | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 192 | Event trigger subscription | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 193 | Service desk integration | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 194 | Organization settings, access request settings, branding | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Branding yes; the others not between the two |
@@ -306,11 +306,11 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 205 | Shared server with HTTPS: clean install from the README | Ready, with one container and a certificate |  | Yes. Azure |
-| 206 | Several people at once | Nobody waits for another's page; one deployment per tenant | shared, server | Not yet. Two people |
+| 206 | Several people at once | Nobody waits for another's page; one deployment per tenant | shared, server | Yes. Two people, a Linux and a Windows server and a laptop at once |
 | 207 | Server restarted during a deployment | Goes on or says what to do | crash | Yes. On version 1.1 |
 | 208 | Backup, then restore on another server | Deployments, settings and sealed records are readable |  | Yes. Restored on the same server, read without an error |
 | 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes |
-| 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Not yet |
+| 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Yes. Asleep for five minutes while planning and in the middle of 76 objects |
 | 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Yes |
 | 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Yes. The proxy; the certificate not yet |
 | 213 | Upgrade of either, with its data | Everything kept |  | Yes. The server |
@@ -371,17 +371,17 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 243 | Planned on one laptop, approved on another, deployed on the first | Each sees the other's step at once; the author can't approve | team | Yes |
 | 244 | Two laptops deploy at one moment, or change the same object | One waits; the second is held until planned again | team | Yes |
 | 245 | A laptop is closed in the middle of a deployment | The others are told in time; any deployer goes on, and nothing is written twice | team | Yes. Closed before the first write and in the middle of an import |
-| 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Yes. On the server, 5,000 objects; two laptops not yet |
+| 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Yes. A server with 5,000 objects, and a laptop closed while it deleted 76 |
 | 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Yes. Said by name; the check after the deployment waits for it since then |
 | 248 | Lost lines, refused calls and expired sign-ins at random moments of a deployment and a rollback | Started again, both end as planned; nothing twice | faults | Not needed |
 | 249 | The program is killed at random moments, also twice | As 248 | killed, crash | Yes. The server, at object 41 of 85 |
 | 250 | Something needs a held-back object by its name only: a create policy, another transform | Held back with it; "Deploy held-back objects" takes what is needed first | importparts, needs | Yes |
 | 251 | A held-back object is deployed later, then the deployment is rolled back | It is checked like the rest, and is not taken for a change of somebody else | coverage | Yes |
 | 252 | One approval needed, three approvers (or members of the approver group) press Approve at once | One is recorded; the others read who it was and may still deploy | people | Yes. A fault fixed: on Approvals the second one was told nothing |
-| 253 | Two approvals needed, three press at once; one person presses five times or from two devices | Two names recorded; one person counts once | people | Yes, two people |
-| 254 | One approves and one rejects at the same moment | The rejection counts | people | Not yet |
-| 255 | The approver group holds the author, is emptied or deleted, or a member leaves after approving | The author can't approve; a clear reason; an approval given stays | people | Not yet. Only that the author in it cannot approve |
-| 256 | A rule asks for a second group | Both groups approve; a member of both gives both; who can't add anything reads what is missing | people, features | Not yet |
+| 253 | Two approvals needed, three press at once; one person presses five times or from two devices | Two names recorded; one person counts once | people | Yes. Two people |
+| 254 | One approves and one rejects at the same moment | The rejection counts | people | Yes. Approved and rejected within one second: the rejection counts |
+| 255 | The approver group holds the author, is emptied or deleted, or a member leaves after approving | The author can't approve; a clear reason; an approval given stays | people | Yes. The group emptied, and a member who left and came back |
+| 256 | A rule asks for a second group | Both groups approve; a member of both gives both; who can't add anything reads what is missing | people, features | Yes |
 | 257 | Approve and withdraw, two deploys, two rollbacks, two admins saving, at the same moment | One goes through, the other is told why | people | Yes |
 | 258 | People sign in with the sandbox tenant, the approver group is in the target | The member is recognised, a non-member is not | people | Yes |
 | 259 | A governance group that doesn't exist is entered for a role | Not saved, with the group and the tenant named | people | Yes |
@@ -402,7 +402,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 264 | End date, owner and last use of the token in use, for every connection | Shown in the person's time zone and the tenant's; no secret read | expiry | Yes |
 | 265 | A token without an end date; an API client; one that may not be read | Told apart, each in its own words | expiry | Yes |
 | 266 | 30, 14, 7 and 1 days before, and when it ended | One warning each: in the app, by message, in a pipeline's log | expiry | Not yet |
-| 267 | The token ends before the deploy window does | The plan is blocked; within a week it is a caution | expiry | Not yet |
+| 267 | The token ends before the deploy window does | The plan is blocked; within a week it is a caution | expiry | Yes |
 | 268 | The token is refused while deploying or rolling back | Paused with the connection and what to do; goes on afterwards | expiry | Not yet |
 | 269 | A wrong secret in Settings, for either tenant | Says which connection and what is wrong | expiry, server | Yes. On the server and on a laptop |
 | 270 | The secret or the redirect address of the sign-in client is wrong | The sign-in page says which of the two | server | Not yet |
@@ -412,10 +412,10 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 271 | Create profile, other policies, correlation, schema, delete threshold, schedules, attribute sync, native change detection: each switched to stay | The target keeps its own, the plan says which; a new source gets all; only for named sources if asked | forum | Yes, planned: create profile, correlation and schema |
-| 272 | A source refused with SOURCE_IMPORT_FAILED and no reason | Owner, cluster and correlation are looked up and the cause is named; the bare code is never shown | forum | Not yet |
+| 272 | A source refused with SOURCE_IMPORT_FAILED and no reason | Owner, cluster and correlation are looked up and the cause is named; the bare code is never shown | forum | Yes. Three kinds of wrong source: the plan names the cause of each; SailPoint refused one without a reason |
 | 273 | Correlation by an attribute the target lacks | Said in the plan | forum | Yes, in the plan |
-| 274 | Two entitlements of one name on one source | The one with the same attribute and value; without one the plan stops; the wrong one of the two is a change | forum, everyfeature | Yes, by value. On version 1.1 |
-| 275 | A rollback of an access profile whose entitlement, or an object whose owner, has a namesake | Put back by its id | forum | Not yet |
+| 274 | Two entitlements of one name on one source | The one with the same attribute and value; without one the plan stops; the wrong one of the two is a change | forum, everyfeature | Yes |
+| 275 | A rollback of an access profile whose entitlement, or an object whose owner, has a namesake | Put back by its id | forum | Yes |
 | 276 | JDBC with merging, delimited file, Active Directory, web services: one field changed, deployed, planned again, rolled back | Only that field moves; planning again finds nothing; the source is exactly as before | forum | Yes: delimited file, JDBC and web services. Active Directory keeps a few attributes SailPoint never lets go |
 | 277 | A new identity profile with its source and lifecycle state | Created, verified, rolled back | needs, coverage | Yes |
 | 278 | A profile that fills an identity attribute the target lacks | Blocked by name; with the switch on, the attribute is added to the target's own and goes in before the profile | forum, secondlist | Planned only. The attributes are one object the whole tenant shares |
@@ -439,8 +439,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes |
 | 292 | Two servers on one data folder | The second one stops with the reason | shared | Yes |
 | 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Yes |
-| 294 | An approver leaves the group, or is no longer active, before the deploy | The deploy stops and says so | people | Not yet |
-| 295 | Retention, with a rollback that is still possible | What the rollback needs is kept | server | Not yet |
+| 294 | An approver leaves the group, or is no longer active, before the deploy | The deploy stops and says so | people | Yes |
+| 295 | Retention, with a rollback that is still possible | What the rollback needs is kept | server | Yes. With minutes in place of days, on seven real deployments; one that could still go back kept everything and was rolled back |
 
 ## Compare, go back, report
 
@@ -450,7 +450,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 297 | The earlier versions of an object, one planned again | Deployed like any change, and rolled back | versions, screens | Yes |
 | 298 | The change request as a PDF | Opens; says who, what, risk, checks and the way back | versions, screens | Yes |
 | 299 | Good practice: nine checks and rules for names | A caution each; nothing while off | siem, everysetting | Yes |
-| 300 | The security log: Splunk, Microsoft Sentinel, syslog | Each line once and in order; sent later when it was away | siem | Yes, syslog. Not yet Splunk and Sentinel |
+| 300 | The security log: Splunk, Microsoft Sentinel, syslog | Each line once and in order; sent later when it was away | siem | Yes. Splunk, Azure Log Analytics (the store of Microsoft Sentinel) and syslog |
 
 ## Changes by hand, copies in Git, and SailPoint's preview
 
@@ -461,7 +461,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Yes |
 | 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Yes. A tenant read twice, 2,981 files: 95 differ as text, by order and signatures; the comparison finds the 3 that really changed |
 | 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Yes. 1,370 objects of a tenant; the biggest simulated |
-| 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Not yet |
+| 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Yes. Both tenants |
 | 307 | SailPoint's preview finds nothing, though something is missing, or the tenant changed since the plan | Blocked by the app's own checks; the deploy stops before it writes | handmade | Yes. Both |
 | 308 | Roll back only some objects: changed, new, brought back | Only those go back; the page, report, ticket and messages name them and what stays | rollbackpart, buttons | Not yet |
 | 309 | A new object chosen that one which stays still uses; one that a newer deployment changed | Refused before anything is written, with both names | rollbackpart, buttons | Not yet |
