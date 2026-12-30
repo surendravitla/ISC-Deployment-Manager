@@ -101,6 +101,19 @@ test('a new source needs its secrets; supplied by environment variable they are 
   delete process.env.ACME_AD_PW; delete process.env.ACME_AD_DOMAIN_PW;
 });
 
+test('a secret given under Settings for a field the file doesn\'t show is written; without its variable nothing is', async () => {
+  const { sbx, prd } = env, it = ad('New text', 'x', 'y', 'SBX-AD'), rows = { extras: { features: { source_route: true }, secret_env: [{ key: 'SOURCE::Acme AD', field: 'connectorAttributes.password', tenant: 'acme', env: 'ACME_AD_PW' }] } };
+  (it.object as any).connectorAttributes = { pageSize: 100 };
+  sbx.add(it);
+  await plan('CHG14', {}, rows);
+  assert.deepEqual(json('runs/CHG14/plan.json').coverage.secrets.map((x: any) => [x.field, x.state]), [['connectorAttributes.password', 'supplied']]);
+  assert.equal(await deploy('CHG14'), 1, 'the variable is not set');
+  assert.equal(prd.objects['SOURCE::Acme AD'], undefined);
+  process.env.ACME_AD_PW = 'from-env-top';
+  try { assert.equal(await cli('apply', '--run', 'runs/CHG14', '--actor', 'test-deployer'), 0); } finally { delete process.env.ACME_AD_PW; }
+  assert.equal((prd.objects as any)['SOURCE::Acme AD'].object.connectorAttributes.password, 'from-env-top');
+});
+
 test('a firewall page on import is explained and the source moves to the object route', async () => {
   const { sbx, prd } = env;
   sbx.add(item('SOURCE', 'Acme DB', { connectorName: 'JDBC', type: 'JDBC', connectorAttributes: { getObjectSQL: 'SELECT * FROM users WHERE id = 1', password: 'x', encrypted: 'password' } }, 'SBX-DB'));

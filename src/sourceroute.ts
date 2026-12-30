@@ -273,6 +273,15 @@ export function planSource(i: SourcePlanInput): SourcePlan {
     if (p.needed.length) p.notes.push(`New source: ${p.needed.length === 1 ? 'its secret' : `its ${p.needed.length} secrets`} can be typed on the deploy screen or read from an environment variable set in Settings; otherwise it is created without ${p.needed.length === 1 ? 'it' : 'them'}. Its connection is tested once they are in, and its aggregation schedule waits for that test to pass.`);
   }
 
+  // A secret given under Settings for a field that neither tenant shows: SailPoint leaves an empty one out. It is written, not passed over.
+  if (i.routeOn) {
+    const seen = new Set([...p.secrets.map((x) => x.field), ...(i.targetFull ? secretPaths(i.targetFull, names).map(pathText) : [])]);
+    for (const [t, env] of Object.entries(i.envNames)) if (!seen.has(t) && !t.includes('[')) {
+      p.needed.push({ path: t, env });
+      p.secrets.push({ key, field: t, state: 'supplied', how: 'environment', env });
+    }
+  }
+
   // Connector files: attached by hand, compared with what the target lists as uploaded.
   const listed = String(sbx?.connectorAttributes?.connector_files ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   // An upload stays in SailPoint's history after its file was taken off the source, so the source's own list counts when it has one.
