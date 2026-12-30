@@ -393,7 +393,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 |---|---|---|---|---|
 | 261 | A plan with blockers, points that could break something and smaller ones | Blockers, then the worst first, then the smaller ones folded with their number; nothing left out | priority, screens | Yes |
 | 262 | The same on Approvals, in the change report, the PDF for the board and a pipeline's log | The same order | priority, versions, screens | Yes, on the page and in the PDF |
-| 263 | More than five points of a kind | Five are shown, and a button shows the rest | screens | Not yet |
+| 263 | More than five points of a kind | Five are shown, and a button shows the rest | screens | Yes. Twenty more, behind the button |
 
 ## Tokens and clients that end
 

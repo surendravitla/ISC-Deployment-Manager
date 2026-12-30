@@ -367,7 +367,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         if (clusters && !mine) {
           // The ones that work first: those are the ones to choose from.
           const list = [...clusters].sort((a, b) => Number(!!clusterTrouble(a)) - Number(!!clusterTrouble(b))).map((c) => `${c.name}${clusterTrouble(c) ? ` (${clusterTrouble(c)})` : ''}`);
-          const have = list.length ? ` Clusters there: ${list.slice(0, 8).join(', ')}${list.length > 8 ? ', ...' : ''}.` : '';
+          const have = list.length ? ` Clusters there: ${list.slice(0, 8).join(', ')}${list.length > 8 ? ` and ${list.length - 8} more` : ''}.` : '';
           blockers.push(`${sp.key}: needs virtual appliance cluster "${r.name}" (${r.path}), which ${i.target.tenantName} doesn't have.${have} Add a value per tenant for the cluster name (Settings, Values per tenant), or point the source at a cluster there.`);
         }
       }
