@@ -463,3 +463,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Yes. 1,370 objects of a tenant; the biggest simulated |
 | 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Not yet |
 | 307 | SailPoint's preview finds nothing, though something is missing, or the tenant changed since the plan | Blocked by the app's own checks; the deploy stops before it writes | handmade | Yes. Both |
+| 308 | Roll back only some objects: changed, new, brought back | Only those go back; the page, report, ticket and messages name them and what stays | rollbackpart, buttons | Not yet |
+| 309 | A new object chosen that one which stays still uses; one that a newer deployment changed | Refused before anything is written, with both names | rollbackpart, buttons | Not yet |
+| 310 | The rest rolled back later; all of it in parts; the next tenant of the path | Nothing is taken back twice; "Rolled back" at the end; the next tenant asks for a new deployment | rollbackpart | Not yet |
+| 311 | SailPoint moves a call to a newer version | The app goes there by itself when the old one is gone; the weekly look prepares the change | apis | Not needed. No such change yet; the weekly look ran on GitHub |

@@ -3,11 +3,12 @@ import { moment } from './ratelimit';
 import { Approval, Policy, recordNote } from './policy';
 import { requirementStates } from './governance';
 import { Pdf } from './pdf';
-import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys } from './pipeline';
+import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys, rollbackOf } from './pipeline';
 import { points, said } from './priority';
 import { status } from './report';
 import { Run } from './run';
-import { fieldWords, plainKeys } from './words';
+import { partsInWords } from './rollbackpart';
+import { fieldWords, plainKeys, rollbackLines } from './words';
 
 const show = (v: unknown): string => { const t = typeof v === 'string' ? v : JSON.stringify(v ?? null); return v === null || v === undefined || v === '' ? '(empty)' : t.length > 300 ? `${t.slice(0, 297)}...` : t; };
 const count = (n: number, one: string): string => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
@@ -68,7 +69,12 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
   if (all.length) d.table(['Who', 'Decision', 'When', 'Comment'], all.map((a) => [a.approver, a.lapsed ? 'Approved, no longer counts' : a.decision === 'approve' ? 'Approved' : a.sendBack ? 'Asked for changes' : 'Rejected', moment(a.at), a.comment || '']), [2, 2, 2, 4]);
 
   const done = run.load<DeployRecord | null>('deploy.json', null), checked = run.load<VerifyResult | null>('verify.json', null);
-  if (done) { d.heading('What happened'); d.list([`Deployed by ${done.actor}, ${moment(done.at)}.`, ...(checked ? [`Verification: ${checked.passed ? 'passed' : 'failed'}.`] : []), ...(run.has('rollback.json') ? ['Rolled back.'] : [])]); }
+  if (done) { d.heading('What happened'); d.list([`Deployed by ${done.actor}, ${moment(done.at)}.`, ...(checked ? [`Verification: ${checked.passed ? 'passed' : 'failed'}.`] : []), ...(run.has('rollback.json') ? ['Rolled back.'] : [])]);
+    // Every object by name: whoever reads this months later has no other place to look.
+    const all = run.has('rollback.json') && !partsInWords(run) ? [{ ...rollbackOf(run)!, lines: rollbackLines(rollbackOf(run)!, p.adds) }] : partsInWords(run)?.parts ?? [];
+    for (const x of all) { d.heading(`Rolled back by ${x.actor}, ${moment(x.at)}`); d.list([`Reason: ${x.reason}`, ...x.lines.flatMap((l) => [l.text, ...l.keys.map((k) => `  ${plainKeys(k)}`)])]); }
+    const stays = partsInWords(run)?.stays ?? [];
+    if (stays.length) { d.heading('Still deployed'); d.list(stays.map(plainKeys)); } }
   if (recordNote()) d.text(recordNote()!, 0.35);
   if (d.lost) d.text(`${count(d.lost, 'letter')} of another script can't be shown in this file and ${d.lost === 1 ? 'stands' : 'stand'} as "?". The report of the deployment shows them.`, 0.35);
   return d.build(`Change request ${x}`);

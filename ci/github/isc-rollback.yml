@@ -8,6 +8,7 @@ on:
       next_stage:   { description: "Roll back the second tenant (NEXT_STAGE) instead of the first", type: boolean, default: false }
       delete_added: { description: "Also delete what it added. This can't be undone", type: boolean, default: false }
       undo_later:   { description: "Also undo what others changed in its objects after it", type: boolean, default: false }
+      only:         { description: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it", type: string, default: "" }
 permissions:
   contents: read
   actions: read
@@ -40,6 +41,7 @@ jobs:
       REASON: ${{ inputs.reason }}
       DELETE_ADDED: ${{ inputs.delete_added }}
       UNDO_LATER: ${{ inputs.undo_later }}
+      ROLL_BACK_ONLY: ${{ inputs.only }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -63,6 +65,7 @@ jobs:
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "evidence-$NEXT$sha" --dir runs
           [ "$DELETE_ADDED" = true ] && set -- --delete-added
           [ "$UNDO_LATER" = true ] && set -- "$@" --undo-later
+          [ -z "$ROLL_BACK_ONLY" ] || set -- "$@" --only "$ROLL_BACK_ONLY"
           [ -z "$ISCDM_APP_URL" ] || node .iscdm/dist/cli.js send --run "runs/$RUN" --people runs/people.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in "$APPROVE_IN" --doing "rolling back" || true
           node .iscdm/dist/cli.js rollback --run "runs/$RUN" --actor "$GITHUB_ACTOR" --reason "$REASON" "$@"
           node .iscdm/dist/cli.js report --run "runs/$RUN"

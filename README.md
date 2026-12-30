@@ -776,6 +776,11 @@ Hub can't delete, so objects the deployment **added** are listed for deletion: i
 them); on the command line, `rollback --delete-added`. Automatic rollbacks delete them only when
 `rollback_delete_added` is true in the policy. Cloud rules can only be removed by SailPoint and stay listed.
 
+- **Only some objects.** Several people often deploy under one change request, and one faulty object is no reason to take back the
+  rest. Choose "Only some objects" when rolling back and tick them; on the command line `rollback --only "ROLE::Acme Finance,WORKFLOW::Acme Joiner"`,
+  in a pipeline `ROLL_BACK_ONLY`. Changed objects get their earlier version, new ones are deleted. A new object that one which stays still uses can't
+  be deleted: the app names both. The page, the report, the change request, the ticket and the messages name each object that went back and those
+  that stay. The rest can still be rolled back later. The next tenant of the path then needs a new deployment, with the corrected objects.
 - When somebody changed one of the objects after the deployment, the app names it and asks before a rollback undoes that change too.
 - After a rollback the app reads the objects back. One that SailPoint left as the deployment had it is written once more, and if
   it still differs, the deployment lists the fields to set by hand.

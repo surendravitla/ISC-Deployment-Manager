@@ -48,7 +48,7 @@ import { Point, Weight, points, said } from './priority';
 import { NOT_RESTORED, ObjectVersion, objectOf, versionsOf } from './versions';
 import { changeRequestPdf } from './cab';
 import { PRACTICES } from './practices';
-import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
+import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, rollbackCutOff, checkPart, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
   Approval, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, writersOf, worksAlone } from './policy';
 import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, substitute, windowProblem } from './governance';
@@ -77,6 +77,7 @@ import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
 import { countByType, namesByType } from './visibility';
 import { configureRateLimits, moment } from './ratelimit';
 import { refsTo } from './objectapi';
+import { keysOf, partOf, partsInWords, planLeft, rollbackParts } from './rollbackpart';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, keyOf, normalize, select } from './spconfig';
 
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -201,6 +202,7 @@ function previousState(o: EngineOptions, prevId: string): { runId: string; sourc
   else if (!v) problem = `${prevId} hasn't been verified yet.`;
   else if (!v.passed) problem = `${prevId} failed verification in ${pp.stage ?? pp.target}.`;
   else if (prev.has('rollback.json')) problem = `${prevId} was rolled back in ${pp.stage ?? pp.target}.`;
+  else if (rollbackParts(prev).length) problem = `Some objects of ${prevId} were rolled back in ${pp.stage ?? pp.target}. Deploy what is correct, and the corrected objects, as a new deployment.`;
   else if (w && (w.status === 'failed' || w.status === 'error')) problem = `${prevId}'s re-check after deploy ${w.status === 'failed' ? 'found problems' : 'could not run'}.`;
   else if (rulesNotLive(prev).length) problem = `${prevId} has a connector rule that isn't live in ${pp.target} yet: SailPoint holds it for an approval there.`;
   return { runId: prevId, sourceBundleHash: hash, problem, stage: pp.stage ?? 'target' };
@@ -517,7 +519,7 @@ const WRITING_LABELS = new Set(['Deploying', 'Rolling back', 'Deploy paused part
 
 /** What a deployment writes and where it stands, for comparing it with the others (see overlaps.ts). */
 function openPlan(run: Run, s: DeploymentSummary): OpenPlan {
-  const p = run.load<Plan>('plan.json');
+  const p = planLeft(run);
   const state = OPEN_LABELS.has(s.status) ? 'open' : WRITING_LABELS.has(s.status) ? 'writing' : run.has('deploy.json') && !run.has('rollback.json') ? 'deployed' : 'closed';
   return { id: s.id, ticket: s.ticket, target: s.target, planned: p.created, state, deployedAt: s.deployedAt, keys: [...p.adds, ...Object.keys(p.modifies)] };
 }
@@ -773,6 +775,8 @@ export interface ActionState {
   /** The checks after the deploy can be run once more by this person. */
   canVerify: boolean;
   cannotRollbackReason: string | null;
+  /** Some objects of it can be rolled back on their own. */
+  canRollbackSome: boolean;
   /** After a rollback: objects this deployment added that are still there, and whether a deployer may try again. */
   leftToDelete: string[];
   /** The rest is deleted by itself once SailPoint's allowance is there again. */
@@ -879,6 +883,8 @@ export interface DeploymentDetail extends DeploymentSummary {
   deploy: unknown;
   verify: unknown;
   rollback: unknown;
+  /** Objects rolled back on their own, by name, and those that stay deployed. */
+  rolledBackParts?: ReturnType<typeof partsInWords>;
   events: AuditEvent[];
   /** What is wrong with the chain of activity entries, or null (run.ts). */
   activityProblem: string | null;
@@ -1039,24 +1045,26 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
       else deployReason = await typeRightProblem(policy, keysOfPlan(run), viewer, client(o, 'target'));
     }
   }
-  let rollbackReason: string | null = null;
+  let rollbackReason: string | null = null, some = false;
   if (busy) rollbackReason = busyText;
   // A deploy that failed part-way has a journal but no deploy record: what it wrote can still be rolled back.
   else if (!run.has('deploy.json') && !run.has('deploy-journal.json')) rollbackReason = 'Nothing deployed yet.';
   else if (run.has('rollback.json')) rollbackReason = 'Already rolled back.';
   else if (copiesRemoved(run.dir)) rollbackReason = copiesRemoved(run.dir);
-  else if (rollbackHeldReason(overlaps)) rollbackReason = rollbackHeldReason(overlaps);
   else if (!viewer) rollbackReason = 'Sign in first.';
   else {
     const r = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
     if (!r.allowed) rollbackReason = r.reason ?? 'You are not a deployer.';
     else rollbackReason = await typeRightProblem(policy, keysOfPlan(run), viewer, client(o, 'target'));
+    // A newer deployment of one object holds a rollback of all of them, not that of the others.
+    some = !rollbackReason && !pausedJ && run.load<{ deploy: { status: string } } | null>('deploy.json', null)?.deploy.status === 'COMPLETE' && keysOf(planLeft(run)).length > 1;
+    rollbackReason ??= rollbackHeldReason(overlaps);
   }
   // Planned deletes and attached files sit in adds too, but the deployment didn't add them: rollback can't remove them.
   // Nor is a connector rule there that SailPoint still holds, or refused, nor what a deploy that stopped never got to.
   const notWritten = new Set(run.has('deploy.json') ? [...(run.load<string[] | null>('never-reached.json', null) ?? []), ...stillHeld(run).map((h) => h.key), ...rulesNotLive(run).filter((r) => r.state !== 'missing').map((r) => r.key)] : []);
   const addedObjects = [
-    ...(run.load<Plan>('plan.json').adds ?? []).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !notWritten.has(k)).map((key) => ({ key, warning: deleteWarning(key) })),
+    ...(planLeft(run).adds ?? []).filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]) && !notWritten.has(k)).map((key) => ({ key, warning: deleteWarning(key) })),
     // Connector files it put on sources that were there: taken off again.
     ...(run.has('deploy.json') || run.has('deploy-journal.json') ? connectorFilesSent(run) : []).filter((f) => !f.replaced).map((f) => ({ key: f.key, warning: null })),
     // Custom connectors the deploy created: deleting one also removes its versions.
@@ -1121,7 +1129,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     heldReason = READ_ONLY;
   }
   return {
-    canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, canVerify: !cannotVerify(o, run) && !run.has(PIPELINE_FILE) && !!viewer && (await checkRole(policy, 'deployers', viewer, client(o, 'target'))).allowed, cannotRollbackReason: rollbackReason, busy, addedObjects, paused, overlaps,
+    canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, canRollbackSome: some && !run.has(PIPELINE_FILE), canVerify: !cannotVerify(o, run) && !run.has(PIPELINE_FILE) && !!viewer && (await checkRole(policy, 'deployers', viewer, client(o, 'target'))).allowed, cannotRollbackReason: rollbackReason, busy, addedObjects, paused, overlaps,
     leftToDelete, goesOnDeleting: resumeTimers.has(`${run.id}:cleanup`), canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
     secretsNotSet: pipelineOf(run) || run.has('deploy.json') && !pausedJournal(run) ? [] : ((q) => secretsNotSet(q.coverage, q.target, q.stage ?? ''))(run.load<Plan>('plan.json')), heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
     canChange: changeReason === null, cannotChangeReason: changeReason,
@@ -1168,6 +1176,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     deploy: run.load('deploy.json', null as unknown),
     verify: withWhy(run.load<VerifyResult | null>('verify.json', null)),
     rollback: withLines(rollbackOf(run), p.adds) as unknown,
+    rolledBackParts: partsInWords(run),
     events: run.events(),
     activityProblem: run.activityProblem(),
     rollbackPoint: run.has('target-before.json') && !run.has(PIPELINE_FILE) ? { takenAt: statSync(join(run.dir, 'target-before.json')).mtime.toISOString() } : null,
@@ -1987,30 +1996,77 @@ export async function startDeployHeldBack(o: EngineOptions, id: string, viewer: 
   }, undefined, dst.tenantName);
 }
 
-export async function startRollback(o: EngineOptions, id: string, viewer: Viewer | null, reason: string, deleteAdded = false, undoLater = false): Promise<JobRecord> {
+export interface RollbackObject {
+  key: string;
+  does: 'new' | 'changed' | 'deleted';
+  /** Objects of this deployment that use it, so that a new one can't be deleted while they stay. */
+  usedBy: string[];
+  /** A newer deployment changed it since: that one is rolled back first. */
+  heldBy?: string;
+  /** Goes with this one, when that is new and rolled back. */
+  partOf?: string;
+  warning?: string;
+}
+
+/** The objects of a deployment that are still deployed, to choose some of them for a rollback. */
+export async function rollbackObjects(o: EngineOptions, id: string, viewer: Viewer | null): Promise<{ objects: RollbackObject[]; cutOff: string[] | null }> {
+  await mustHaveRole(o, 'deployers', viewer);
+  const run = mustRun(o, id), p = planLeft(run), used = new Map<string, string[]>();
+  const held = new Map(overlapsWith(o, run).filter((x) => x.kind === 'newer').flatMap((x) => x.keys.map((k) => [k.toLowerCase(), x.id] as const)));
+  const notWritten = new Set([...(run.load<string[] | null>('never-reached.json', null) ?? []), ...(run.has('deploy.json') ? stillHeld(run).map((h) => h.key) : [])]);
+  const keys = keysOf(p).filter((k) => !notWritten.has(k)), known = new Set(keys.map((k) => k.toLowerCase())), added = new Set(p.adds.map((k) => k.toLowerCase()));
+  for (const it of run.load<ExportDoc>('bundle.json').objects) {
+    const key = keyOf(it);
+    if (known.has(key.toLowerCase())) for (const r of refsTo(it)) if (added.has(r.toLowerCase())) used.set(r.toLowerCase(), [...new Set([...(used.get(r.toLowerCase()) ?? []), key])]);
+  }
+  return {
+    cutOff: rollbackCutOff(run)?.only ?? null,
+    objects: keys.map((key) => {
+      const of = partOf(key), warning = added.has(key.toLowerCase()) && !key.startsWith('DELETE::') ? deleteWarning(key) : null, heldBy = held.get(key.toLowerCase());
+      return { key, does: key.startsWith('DELETE::') ? 'deleted' as const : added.has(key.toLowerCase()) ? 'new' as const : 'changed' as const, usedBy: used.get(key.toLowerCase()) ?? [],
+        ...(heldBy ? { heldBy } : {}), ...(of && added.has(of.toLowerCase()) ? { partOf: of } : {}), ...(warning ? { warning } : {}) };
+    }).sort((a, b) => a.key.localeCompare(b.key)),
+  };
+}
+
+export async function startRollback(o: EngineOptions, id: string, viewer: Viewer | null, reason: string, deleteAdded = false, undoLater = false, only?: string[]): Promise<JobRecord> {
   const run = mustRun(o, id);
   mustBeOurs(run);
   const who = await mustHaveRole(o, 'deployers', viewer);
   if (!reason.trim()) throw new EngineError('Say why you are rolling back.', 400);
   const a = await actionState(o, run, who);
-  if (!a.canRollback) throw new EngineError(a.cannotRollbackReason ?? 'Not allowed.', 409);
+  if (!a.canRollback && !(only && a.canRollbackSome)) throw new EngineError(a.cannotRollbackReason ?? 'Not allowed.', 409);
+  // The rest of a rollback of some objects that was cut off is finished before anything else of it is.
+  const cut = rollbackCutOff(run)?.only;
+  if (cut && !only) only = cut;
+  if (only) {
+    const list = (await rollbackObjects(o, id, viewer)).objects, by = new Map(list.map((x) => [x.key.toLowerCase(), x]));
+    const held = only.map((k) => by.get(k.toLowerCase())).find((x) => x?.heldBy);
+    if (held) throw new EngineError(`${plainKeys(held.key)} was changed by ${held.heldBy} after this was deployed. Roll back ${held.heldBy} first.`, 409);
+    checkPart(run, only, deleteAdded);
+  }
   const dst = runTarget(o, run.load<Plan>('plan.json'));
   return startJob(dataDirOf(o), 'rollback', run.id, who.name, async (step) => {
     if (!undoLater) {
       // Somebody may have worked on these objects since. That is said first, and undone only if it is meant.
       step(`Looking for changes made in ${dst.tenantName} since the deploy`);
-      const laterChanges = await changedSinceDeploy(run, dst);
+      const laterChanges = await changedSinceDeploy(run, dst, only);
       if (laterChanges.length) {
         run.audit('rollback-asked', who.name, { changedSince: laterChanges.map((x) => x.key) });
         return { laterChanges };
       }
     }
-    step(deleteAdded ? 'Restoring changed objects and deleting added ones' : 'Restoring the objects this deployment changed');
-    const r = await rollbackRun(run, dst, policyOf(o), who.name, reason.slice(0, 500), undefined, deleteAdded === true, step);
+    step(only ? `Rolling back ${only.length === 1 ? 'one object' : `${only.length.toLocaleString('en-US')} objects`}; the rest stays as it is` : deleteAdded ? 'Restoring changed objects and deleting added ones' : 'Restoring the objects this deployment changed');
+    const r = await rollbackRun(run, dst, policyOf(o), who.name, reason.slice(0, 500), undefined, deleteAdded === true, step, only);
     const planned = run.load<Plan>('plan.json');
+    // What failed the checks may be exactly what was taken back: the rest is checked again, so that the page says how it stands.
+    if (only && !run.has('rollback.json') && run.load<VerifyResult | null>('verify.json', null)?.passed === false) {
+      step('Checking the objects that stay');
+      await verifyRun(run, dst, { ...policyOf(o), checks: { ...policyOf(o).checks, on_verify_failure: 'report' } }, who.name).catch((e: Error) => run.audit('verify-could-not-run', who.name, { error: e.message }));
+    }
     markDeployed(dataDirOf(o), planned.stage ?? 'target', [...planned.adds, ...Object.keys(planned.modifies)]);
     return { restored: r.restored.length, deleted: r.deleted, deleteFailed: r.deleteFailed, manualCleanup: r.manualCleanup };
-  }, (job) => { resumeLater(o, run, who.name, 'rollback', job, () => startRollback(o, id, viewer, reason, deleteAdded, true)); deleteTheRestLater(o, run, who.name, job, viewer); }, dst.tenantName);
+  }, (job) => { resumeLater(o, run, who.name, 'rollback', job, () => startRollback(o, id, viewer, reason, deleteAdded, true, only)); deleteTheRestLater(o, run, who.name, job, viewer); }, dst.tenantName);
 }
 
 /** After a rollback, tries again to delete the objects this deployment added that are still in the target. */

@@ -34,6 +34,7 @@ import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalu
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, apart, matchReferences, namesOf, twins } from './matchrefs';
+import { keysOf, planLeft, planOf, rollbackParts, savePart, stillNeeded, together, withParts } from './rollbackpart';
 import { deleteAttribute, missingAttributes, withTargetsAttributes } from './idattributes';
 import { keepSourceParts } from './sourcekeeps';
 import { withKeptAttributes } from './schemakept';
@@ -2040,7 +2041,7 @@ function deployedMeanwhile(run: Run, tenant: string, since: string): Set<string>
       if (!other.has('deploy.json') && !other.has('deploy-journal.json')) continue;
       const q = other.load<Plan>('plan.json');
       if (!sameTenant(q.target, tenant)) continue;
-      const wrote = ['deploy.json', 'deploy-journal.json', 'rollback.json'].some((f) => other.has(f) && statSync(join(other.dir, f)).mtimeMs >= from);
+      const wrote = ['deploy.json', 'deploy-journal.json', 'rollback.json', 'rollback-parts.json'].some((f) => other.has(f) && statSync(join(other.dir, f)).mtimeMs >= from);
       if (wrote) for (const k of [...q.adds, ...Object.keys(q.modifies)]) {
         out.add(k.replace(/^DELETE::/, '').toLowerCase());
         // Its logo has a new address in the branding.
@@ -2064,7 +2065,7 @@ export function takesBack(run: Run, tenant: string, modifies: Plan['modifies']):
     try {
       const other = new Run(join(all, d));
       if (!other.has('deploy.json') || other.has('rollback.json')) continue;
-      const q = other.load<Plan>('plan.json');
+      const q = planLeft(other);
       if (!sameTenant(q.target, tenant) || !keys.some((k) => q.modifies[k])) continue;
       const at = other.load<DeployRecord>('deploy.json').at;
       for (const k of keys) for (const c of q.modifies[k] ?? []) {
@@ -2088,7 +2089,7 @@ export function takesBack(run: Run, tenant: string, modifies: Plan['modifies']):
 }
 
 export async function configCheck(run: Run, target: IscClient, policy?: Policy): Promise<ConfigCheck> {
-  const p = run.load<Plan>('plan.json');
+  const p = planLeft(run);
   const bundle = run.load<ExportDoc>('bundle.json');
   const before = run.load<ExportDoc>('target-before.json');
   // The kinds the target had, and those this deployment brought to it for the first time.
@@ -2364,18 +2365,36 @@ export interface RollbackOptions {
   say?: (s: string) => void;
   /** Settings, for restoring objects the app writes itself. */
   policy?: Policy;
+  /** Only these objects of the deployment; the rest stays as it was deployed. Without it, everything that is left. */
+  only?: string[];
   /** How to restore changed objects; defaults to the route the deploy used. */
   method?: 'auto' | 'spconfig' | 'confighub';
 }
 
 /** A rollback under way, or one that was cut off: the app closed, the computer switched off, the network gone. */
 const ROLLING = 'rolling-back.json';
-export const rollbackCutOff = (run: Run): { at: string; actor: string } | null => (run.has('rollback.json') ? null : run.load<{ at: string; actor: string } | null>(ROLLING, null));
+export const rollbackCutOff = (run: Run): { at: string; actor: string; only?: string[] } | null => (run.has('rollback.json') ? null : run.load<{ at: string; actor: string; only?: string[] } | null>(ROLLING, null));
+
+/** Whether these objects can be rolled back on their own: the ones that go, with the parts of each, or undefined when that is all there is. */
+export function checkPart(run: Run, wanted: string[], deleteAdded: boolean): string[] | undefined {
+  const p = planLeft(run), there = new Set(keysOf(p).map((k) => k.toLowerCase())), unknown = wanted.filter((k) => !there.has(k.toLowerCase()));
+  if (!wanted.length) throw new IscError('Choose at least one object to roll back.');
+  if (unknown.length) throw new IscError(`This deployment has no object ${unknown.slice(0, 5).join(', ')}, or it was rolled back already.`);
+  if (run.load<DeployRecord | null>('deploy.json', null)?.deploy.status !== 'COMPLETE') throw new IscError('Only a finished deployment can be rolled back in parts. Roll back all of it, or resume it first.');
+  const only = withParts(p, wanted), isNew = p.adds.filter((k) => only.includes(k) && !k.startsWith('DELETE::'));
+  if (isNew.length && !deleteAdded) throw new IscError(`${isNew.length === 1 ? `${isNew[0]} is new, so rolling it back deletes it` : `${isNew.length} of these objects are new, so rolling them back deletes them`}. Confirm that first (--delete-added on the command line).`);
+  const needed = stillNeeded(p, run.load<ExportDoc>('bundle.json'), only);
+  if (needed.length) {
+    throw new IscError(`${needed.slice(0, 5).map((n) => `${n.key} can't be deleted while ${n.by.slice(0, 3).join(', ')}${n.by.length > 3 ? ` and ${n.by.length - 3} more` : ''} of this deployment ${n.by.length === 1 ? 'uses' : 'use'} it.`).join(' ')} Choose both, or keep both.`);
+  }
+  return only.length === there.size && !rollbackParts(run).length ? undefined : only;
+}
 
 export async function rollback(run: Run, target: IscClient, actor: string, reason = '', draftId?: string, o: RollbackOptions = {}): Promise<RollbackRecord> {
   const before = rollbackCutOff(run), touch = { wrote: !!before };
+  if (o.only) o = { ...o, only: checkPart(run, o.only, o.deleteAdded === true) };
   try {
-    const rec = await rollbackNow(run, target, actor, reason, draftId, o, touch, () => { if (!run.load(ROLLING, null)) run.save(ROLLING, { at: now(), actor }); });
+    const rec = await rollbackNow(run, target, actor, reason, draftId, o, touch, () => { if (!run.load(ROLLING, null)) run.save(ROLLING, { at: now(), actor, ...(o.only ? { only: o.only } : {}) }); });
     if (run.has(ROLLING)) run.save(ROLLING, null);
     return rec;
   } catch (e) {
@@ -2388,14 +2407,18 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
 async function rollbackNow(run: Run, target: IscClient, actor: string, reason: string, draftId: string | undefined, o: RollbackOptions,
   touch: { wrote: boolean }, writing: () => void): Promise<RollbackRecord> {
   if (o.policy) configureExtras(o.policy);
-  const p = run.load<Plan>('plan.json');
+  // What an earlier rollback of some objects took back is done with; of the rest, all or only the chosen ones.
+  const chosen = o.only ? new Set(o.only.map((k) => k.toLowerCase())) : null, left = planLeft(run);
+  const p = chosen ? planOf(left, (k) => chosen.has(k.toLowerCase())) : left;
+  const inIt = new Set(keysOf(p).map((k) => k.toLowerCase())), whole = !chosen && !rollbackParts(run).length;
+  const within = (key: string) => whole || inIt.has(key.toLowerCase());
   const snapshot = run.load<ExportDoc>('target-before.json');
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)]);
   // Objects a planned delete removed: created again from the saved copy.
   const deletedKeys = new Set(p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
   // A changed connector rule that SailPoint still holds, or refused, never went live: the earlier one is still there, and
   // SailPoint takes no second change while one waits.
-  const rulesBefore = await checkRunRules(run, target, actor).catch(() => []);
+  const rulesBefore = (await checkRunRules(run, target, actor).catch(() => [])).filter((r) => within(r.key));
   const neverChanged = new Set(rulesBefore.filter((r) => r.key in p.modifies && ['waiting', 'refused'].includes(r.state)).map((r) => r.key));
   // Restore only what this deployment touched, so unrelated production changes made since aren't reverted.
   const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => !neverChanged.has(keyOf(o)) && (touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase()))) };
@@ -2508,7 +2531,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   await restoreOwn(ownItems.filter((it) => !keyOf(it).startsWith('SOURCE::')));
   if (o.deleteAdded) { writing(); touch.wrote = true; }
   // Launchers the deploy created point at their workflows, so they go first.
-  const madeLaunchers = run.load<{ id: string; name: string }[]>('launchers-created.json', []);
+  const madeLaunchers = run.load<{ id: string; name: string; of?: string }[]>('launchers-created.json', []).filter((l) => within(l.of ?? `WORKFLOW::${l.name}`));
   const launchersDeleted: string[] = [];
   const launchersFailed: CleanupResult['failed'] = [];
   const launchersLeft: string[] = [];
@@ -2538,13 +2561,13 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   // The identity attributes it added to the tenant's list, once the profiles that fill them are gone. The list was there before, so it is put
   // back in any case; while a profile of this deployment stays, SailPoint keeps the attribute it fills.
   const attributesLeft: string[] = [];
-  for (const name of run.load<string[]>('attributes-created.json', [])) {
+  for (const name of within('IDENTITY_OBJECT_CONFIG::Identity') || [...inIt].some((k) => k.startsWith('identity_object_config::')) ? run.load<string[]>('attributes-created.json', []) : []) {
     const key = `IDENTITY_OBJECT_CONFIG::${name}`, r = await deleteAttribute(target, name);
     if (r === true) cleanup.deleted.push(key);
     else { if (o.deleteAdded) cleanup.failed.push({ key, reason: r }); attributesLeft.push(key); }
   }
   // Custom connectors this deployment created (a version uploaded to an existing one can't be taken back).
-  const madeConnectors = run.load<{ id: string; alias: string }[]>('connectors-created.json', []);
+  const madeConnectors = run.load<{ id: string; alias: string }[]>('connectors-created.json', []).filter((k) => within(`CUSTOM_CONNECTOR::${k.alias}`));
   const connectorsLeft: string[] = [];
   for (const k of madeConnectors) {
     const key = `CUSTOM_CONNECTOR::${k.alias}`;
@@ -2559,7 +2582,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   }
   // A version uploaded to a connector that was there: the one before it is the one in use again.
   const moves = run.load<ConnectorMove[]>('connectors-updated.json', []);
-  for (const m of moves.filter((x) => x.from && x.from !== x.to)) {
+  for (const m of moves.filter((x) => x.from && x.from !== x.to && !x.back && within(`CUSTOM_CONNECTOR::${x.alias}`))) {
     try {
       o.say?.(`Making version ${m.from} of ${m.alias} the one in use again`);
       await useVersion(target, m.id, m.alias, m.from!);
@@ -2569,12 +2592,12 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
     } catch { m.back = false; }
   }
   if (moves.length) run.save('connectors-updated.json', moves);
-  const sentFiles = connectorFilesSent(run);
+  const sentFiles = connectorFilesSent(run).filter((f) => within(f.key) || inIt.has(`source::${f.source}`.toLowerCase()));
   const filesOff = o.deleteAdded ? await takeFilesOff(run, target, sentFiles.filter((f) => !f.replaced)) : { deleted: [], failed: [] };
   cleanup.deleted.push(...filesOff.deleted);
   cleanup.failed.push(...filesOff.failed);
   const notPutBack: NonNullable<RollbackRecord['notPutBack']> = sentFiles.filter((f) => f.replaced).map((f) => ({ key: f.key, reason: 'This deployment replaced a file of the same name and SailPoint keeps no earlier copy. Upload the earlier one again on the source.' }));
-  notPutBack.push(...cannotPutBack(run, p), ...notWhole);
+  notPutBack.push(...cannotPutBack(run, p).filter((n) => within(n.key)), ...notWhole);
   const changedOnes = all.objects.filter((x) => keyOf(x) in p.modifies && !restoreWaiting.includes(keyOf(x)) && !notPutBack.some((n) => n.key === keyOf(x)));
   let differs = await stillDifferent(run, target, actor, changedOnes);
   // SailPoint can accept a write and keep the old value. Written once more, it usually takes it.
@@ -2592,7 +2615,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   const filesLeft = sentFiles.filter((f) => !f.replaced && !filesOff.deleted.includes(f.key)).map((f) => f.key);
   const rec: RollbackRecord = {
     at: now(), actor, reason,
-    restored: [...all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k) && !notPutBack.some((n) => n.key === k && n.fields)), ...moves.filter((m) => m.back).map((m) => `CUSTOM_CONNECTOR::${m.alias}`)].sort(),
+    restored: [...all.objects.map(keyOf).filter((k) => !restoreWaiting.includes(k) && !notPutBack.some((n) => n.key === k && n.fields)), ...moves.filter((m) => m.back && within(`CUSTOM_CONNECTOR::${m.alias}`)).map((m) => `CUSTOM_CONNECTOR::${m.alias}`)].sort(),
     deploy: result,
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,
@@ -2602,6 +2625,17 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
     ...(held.size || neverChanged.size ? { requestsWaiting: [...held, ...rulesBefore.filter((r) => r.state === 'waiting' && neverChanged.has(r.key)).map((r) => r.key)].sort() } : {}),
     ...(restoreWaiting.length ? { restoreWaiting } : {}),
   };
+  if (chosen) {
+    // One that could not be deleted is still there as it was deployed: it can be chosen again.
+    const stay = new Set(rec.manualCleanup.map((k) => k.toLowerCase())), keys = keysOf(p).filter((k) => !stay.has(k.toLowerCase()));
+    savePart(run, { ...rec, keys });
+    run.audit('rolled-back-part', actor, { reason, objects: keys, restored: rec.restored.length, deleted: rec.deleted.length, manualCleanup: rec.manualCleanup.length });
+    if (keysOf(planLeft(run)).length) return rec;
+    const all = together(rollbackParts(run));
+    run.save('rollback.json', all);
+    run.audit('rolled-back', actor, { reason, restored: all.restored.length, deleted: all.deleted.length, manualCleanup: 0 });
+    return all;
+  }
   run.save('rollback.json', rec);
   run.audit('rolled-back', actor, { reason, restored: rec.restored.length, deleted: rec.deleted.length, manualCleanup: rec.manualCleanup.length });
   return rec;
@@ -2707,11 +2741,11 @@ export interface LaterChange { key: string; fields: string[]; gone?: boolean }
  * What somebody changed in the objects of this deployment after it: a rollback would undo that too. Compared with what
  * the checks after the deploy read; without them nothing can be said. What is there now is kept with the deployment.
  */
-export async function changedSinceDeploy(run: Run, target: IscClient): Promise<LaterChange[]> {
+export async function changedSinceDeploy(run: Run, target: IscClient, only?: string[]): Promise<LaterChange[]> {
   // A rollback that was cut off changed them itself.
   if (rollbackCutOff(run)) return [];
-  if (!run.has('target-after.json') || run.events().some((e) => (e.event === 'restored-objects' || e.event === 'imported') && (e as { rollback?: boolean }).rollback)) return [];
-  const p = run.load<Plan>('plan.json');
+  if (!run.has('target-after.json') || run.events().some((e) => (e.event === 'restored-objects' || e.event === 'imported') && (e as { rollback?: boolean }).rollback) && !rollbackParts(run).length) return [];
+  const left = planLeft(run), want = only && new Set(withParts(left, only)), p = want ? planOf(left, (k) => want.has(k)) : left;
   const held = new Set(stillHeld(run).map((h) => h.key));
   const mine = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k) && !PSEUDO_TYPES.has(k.split('::')[0])));
   if (!mine.size) return [];

@@ -176,6 +176,7 @@ TICKET=CHG0012345 DEPLOYER="$WHO" REASON="Wrong mapping" sh .iscdm/ci/steps.sh r
 
 Objects it changed go back to what they were. Objects it added stay, unless you also set `DELETE_ADDED=true`.
 When somebody changed one of its objects after it, the rollback stops and names them; `UNDO_LATER=true` rolls back anyway.
+To take back only some objects, name them: `ROLL_BACK_ONLY="ROLE::Acme Finance, WORKFLOW::Acme Joiner"`. The others stay deployed.
 
 ## Step 7. Approve in the app (optional)
 

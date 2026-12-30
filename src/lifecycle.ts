@@ -15,6 +15,7 @@ import { Approval, NotifyEvent, Policy } from './policy';
 import { render } from './report';
 import { evidenceZip, exportEvidence } from './evidence';
 import { forPlan, readCredential } from './expiry';
+import { partsInWords } from './rollbackpart';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
 
@@ -264,7 +265,8 @@ async function finishTicket(run: Run, policy: Policy, actor: string, passed: boo
   if (passed && last) await step('ticket-closed', async () => { const as = await closeTicket(policy, p.ticket, `Deployed and verified by ISC Deployment Manager (${run.id}).`); return as ? { as } : null; });
 }
 
-async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord): Promise<void> {
+async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord, ofSome = false): Promise<void> {
+  const stays = ofSome ? partsInWords(run)?.stays ?? [] : [], part = stays.length > 0;
   const done = rollbackLines(r, run.load<Plan>('plan.json').adds);
   const left = [
     ...(r.manualCleanup.length ? [`These objects were created by the deployment and are still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` ${(r.deleteFailed ?? []).some((f) => /tasks? (is|are) in progress/i.test(f.reason)) ? 'SailPoint is still working through its identities and refuses the delete until it is done. The next try is after' : 'SailPoint accepts no more deletes of this kind before'} ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
@@ -273,17 +275,18 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
     ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until it is approved, the deployed version stays live.`] : [])];
   const result = done.map((x) => x.text).join(' ') || `Nothing had to be changed in ${client.tenantName}.`;
   const LABEL = { changed: 'Set back', 'brought back': 'Created again', deleted: 'Deleted' };
-  await announce(run, policy, client, 'rolled_back', actor, `Rolled back. ${result} Reason: ${r.reason}`, left, {
+  await announce(run, policy, client, 'rolled_back', actor, `${part ? `Only some objects were rolled back: ${namesByType([...r.restored, ...r.deleted], 20)}. ${stays.length === 1 ? 'One object stays' : `${stays.length.toLocaleString('en-US')} objects stay`} deployed.` : 'Rolled back.'} ${result} Reason: ${r.reason}`, left, {
+    ...(part ? { heading: 'Some objects rolled back', lead: `${run.load<Plan>('plan.json').ticket || run.id}: some objects were rolled back in ${client.tenantName}. The others stay deployed.`, todo: 'You don\'t need to do anything. Put the corrected objects into a new deployment.' } : {}),
     facts: [['What was done', result],
-      ...done.map((x) => [LABEL[x.what], namesByType(x.keys)] as [string, string]), ['Reason', r.reason], ['Rolled back by', actor]],
+      ...done.map((x) => [LABEL[x.what], namesByType(x.keys, 20)] as [string, string]), ...(part ? [['Still deployed', namesByType(stays, 20)] as [string, string]] : []), ['Reason', r.reason], ['Rolled back by', actor]],
     ...(left.length ? { lead: `${run.load<Plan>('plan.json').ticket || run.id} was rolled back in ${client.tenantName}, but not everything could be undone yet.`,
       todo: r.deleteWaitsUntil ? 'You don\'t need to do anything while the app is running. It deletes the remaining objects by itself.' : 'Finish what is listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
 }
 
-export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void) {
+export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void, only?: string[]) {
   let r: pipeline.RollbackRecord;
   try {
-    r = await pipeline.rollback(run, target, actor, reason, draftId, { deleteAdded, policy, say });
+    r = await pipeline.rollback(run, target, actor, reason, draftId, { deleteAdded, policy, say, ...(only ? { only } : {}) });
   } catch (e) {
     if (isRateLimitWait(e)) {
       run.audit('rollback-waiting', actor, e.record);
@@ -291,8 +294,8 @@ export async function rollbackRun(run: Run, target: IscClient, policy: Policy, a
     }
     throw e;
   }
-  await close(run, policy, actor, 'rolled back');
-  await announceRollback(run, policy, target, actor, r);
+  await close(run, policy, actor, run.has('rollback.json') ? 'rolled back' : 'some objects rolled back');
+  await announceRollback(run, policy, target, actor, r, !!only);
   await finishTicket(run, policy, actor, false);
   return r;
 }

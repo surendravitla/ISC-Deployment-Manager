@@ -406,6 +406,8 @@ export interface DeploymentDetail extends DeploymentSummary {
   deploy: Record<string, any> | null;
   verify: Record<string, any> | null;
   rollback: Record<string, any> | null;
+  /** Objects that were rolled back on their own, and those that stay deployed. */
+  rolledBackParts?: { parts: { at: string; actor: string; reason: string; lines: { what: string; text: string; keys: string[] }[]; notPutBack?: { key: string; reason: string }[]; deleteFailed?: { key: string; reason: string }[] }[]; stays: string[] } | null;
   events: AuditEvent[];
   /** What is wrong with the chain of activity entries, or null. */
   activityProblem?: string | null;
@@ -517,12 +519,17 @@ export interface JobRecord {
   deploymentId?: string;
 }
 
+/** An object of a deployment that can be rolled back on its own. */
+export interface RollbackObject { key: string; does: 'new' | 'changed' | 'deleted'; usedBy: string[]; heldBy?: string; partOf?: string; warning?: string }
+
 export interface ActionState {
   /** Other deployments that change the same objects in the same tenant. */
   overlaps?: { id: string; ticket: string; kind: 'first' | 'newer' | 'later'; keys: string[] }[];
   canDeploy: boolean;
   cannotDeployReason: string | null;
   canRollback: boolean;
+  /** Some objects of it can be rolled back on their own. */
+  canRollbackSome?: boolean;
   canVerify?: boolean;
   cannotRollbackReason: string | null;
   /** After a rollback: objects this deployment added that are still in the target. */

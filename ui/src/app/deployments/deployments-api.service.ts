@@ -3,7 +3,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, RollbackObject, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 /** The browser's time zone: the times in messages about this person's deployments are written in it. */
@@ -265,8 +265,13 @@ export class DeploymentsApiService {
   /** The checks after a deploy, once more. */
   verify(id: string): Promise<JobRecord> { return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/verify`, {}); }
 
-  rollback(id: string, reason: string, deleteAdded = false, undoLater = false): Promise<JobRecord> {
-    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/rollback`, { reason, deleteAdded, undoLater });
+  rollback(id: string, reason: string, deleteAdded = false, undoLater = false, only?: string[]): Promise<JobRecord> {
+    return this.post<JobRecord>(`deployments/${encodeURIComponent(id)}/rollback`, { reason, deleteAdded, undoLater, ...(only ? { only } : {}) });
+  }
+
+  /** The objects of a deployment that are still deployed, to choose some for a rollback. */
+  rollbackObjects(id: string): Promise<{ objects: RollbackObject[]; cutOff: string[] | null }> {
+    return this.get(`deployments/${encodeURIComponent(id)}/rollback-objects`);
   }
 
   /** Asks SailPoint again whether this deployment's connector rules are approved. */

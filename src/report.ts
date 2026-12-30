@@ -1,7 +1,8 @@
 /** Self-contained HTML change report for the change board and auditors. */
 import { Weight, points, said } from './priority';
 import { movedPeople } from './impact';
-import { fieldList, rollbackLines, verifyFailure } from './words';
+import { partsInWords, rolledBackKeys } from './rollbackpart';
+import { fieldList, plainKeys, rollbackLines, verifyFailure } from './words';
 import { rulesNotLive } from './ruleapproval';
 import { coverageSections } from './coverage';
 import { accessLabel } from './analysis';
@@ -35,7 +36,7 @@ const EVENTS: Record<string, string> = {
   'paused-reminder': 'Reminder: deploy still paused', 'still-running': 'Still running at SailPoint',
   'held-back': 'Held back (refused by the target)', 'ticket-checked': 'Change ticket checked', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated', 'ticket-update-failed': 'Change ticket not updated', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'app-closed-while-running': 'App closed while a step was running',
   'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rule-approval': 'Connector rule approval in SailPoint',
-  'rolled-back': 'Rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'rollback-waiting': 'Rollback waiting for ISC rate limit', 'restored-objects': 'Objects restored',
+  'rolled-back': 'Rolled back', 'rolled-back-part': 'Some objects rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'rollback-waiting': 'Rollback waiting for ISC rate limit', 'restored-objects': 'Objects restored',
   'evidence-exported': 'Evidence copied', 'draft-waiting': 'Waiting for a Configuration Hub draft',
 };
 
@@ -46,12 +47,13 @@ export function status(run: Run): [string, Tone] {
   const w = run.load<WatchState | null>('watch.json', null);
   if (w && (w.status === 'failed' || w.status === 'error')) return ['Needs attention after deploy', 'bad'];
   const held = (run.load<{ heldBack?: { deployedAt?: string }[] } | null>('deploy.json', null)?.heldBack ?? []).filter((h) => !h.deployedAt).length;
-  const heldText = held ? `, ${held} held back` : '';
+  const back = rolledBackKeys(run).size;
+  const heldText = `${held ? `, ${held} held back` : ''}${back ? `, ${back.toLocaleString('en-US')} rolled back` : ''}`;
   const rules = run.has('deploy.json') ? rulesNotLive(run) : [];
   if (rules.length && (!run.has('verify.json') || run.load<VerifyResult>('verify.json').passed)) {
     return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a connector rule is not live', 'bad'] : ['Deployed, connector rule waits for approval in SailPoint', 'warn'];
   }
-  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held ? 'warn' : 'ok'] : ['Post-deployment verification failed', 'bad'];
+  if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held || back ? 'warn' : 'ok'] : ['Post-deployment verification failed', 'bad'];
   if (run.has('deploy.json')) {
     const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;
     if (st === 'PAUSED') return ['Deploy paused part-way', 'bad'];
@@ -264,6 +266,17 @@ export function render(run: Run): string {
       o.push("<p><b>Still in the target:</b> created by the deployment and not deleted by the rollback.</p><ul>",
         ...r.manualCleanup.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
     }
+  }
+  const some = partsInWords(run);
+  if (some) {
+    o.push('<h2>Objects rolled back on their own</h2>');
+    for (const x of some.parts) {
+      o.push(`<p>By <b>${e(x.actor)}</b> at ${e(x.at)} - ${e(x.reason)}.</p>`);
+      for (const l of x.lines) o.push(`<p>${e(l.text)}</p><ul>`, ...l.keys.map((k) => `<li>${e(plainKeys(k))} <code>${e(k)}</code></li>`), '</ul>');
+      if (x.deleteFailed?.length) o.push('<p>These objects could not be deleted and are still there:</p><ul>', ...x.deleteFailed.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+      if (x.notPutBack?.length) o.push('<p>These objects could not be set back completely:</p><ul>', ...x.notPutBack.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.reason)}</li>`), '</ul>');
+    }
+    if (some.stays.length) o.push(`<p>Still deployed (${some.stays.length.toLocaleString('en-US')}):</p><ul>`, ...some.stays.map((k) => `<li>${e(plainKeys(k))} <code>${e(k)}</code></li>`), '</ul>');
   }
   const w = run.load<WatchState | null>('watch.json', null);
   if (w) {

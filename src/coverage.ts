@@ -884,8 +884,8 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       const out = await writeWorkflow(c.target, w.body, w.current ? String(w.current.self?.id) : null, plan, {
         sandboxParams: params?.s?.byId, targetParams: params?.t?.byName, launchers: featureOn(x, 'workflow_launchers'), say: w.say, forms: formMap,
         onLauncher: (id, name) => {
-          const made = c.run.load<{ id: string; name: string }[]>('launchers-created.json', []);
-          c.run.save('launchers-created.json', [...made, { id, name }]);
+          const made = c.run.load<{ id: string; name: string; of?: string }[]>('launchers-created.json', []);
+          c.run.save('launchers-created.json', [...made, { id, name, of: key }]);
           c.audit('launcher-created', { key, id });
         },
       });

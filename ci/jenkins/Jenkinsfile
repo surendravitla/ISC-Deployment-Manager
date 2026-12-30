@@ -42,6 +42,7 @@ pipeline {
     string(name: 'REASON', defaultValue: '', description: 'Roll back: why')
     booleanParam(name: 'DELETE_ADDED', defaultValue: false, description: 'Roll back: also delete what it added')
     booleanParam(name: 'UNDO_LATER', defaultValue: false, description: 'Roll back: also undo what others changed in its objects after it')
+    string(name: 'ROLL_BACK_ONLY', defaultValue: '', description: 'Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it')
   }
   environment {
     APP_REPOSITORY = 'https://github.com/surendravitla/ISC-Deployment-Manager.git'
@@ -173,7 +174,7 @@ pipeline {
           copyArtifacts(projectName: env.JOB_NAME, selector: specific(params.DEPLOYMENT), filter: 'runs/**')
           def who = input(message: "Roll back build ${params.DEPLOYMENT}?", ok: 'Roll back', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
           def ticket = sh(returnStdout: true, script: 'if [ "$STAGE" = first ]; then ls runs/*/plan.json | xargs -n1 dirname | xargs -n1 basename | awk "{ print length, \\$0 }" | sort -n | head -1 | cut -d" " -f2-; elif [ -n "$STAGE" ]; then basename "$(ls -d runs/*-"$STAGE")"; else cat runs/last 2>/dev/null || basename "$(dirname "$(ls runs/*/plan.json | head -1)")"; fi').trim()
-          files { withEnv(["TICKET=${ticket}", "DEPLOYER=${who}", "REASON=${params.REASON ?: 'Rolled back from the pipeline'}", "DELETE_ADDED=${params.DELETE_ADDED}", "UNDO_LATER=${params.UNDO_LATER}"]) { app('rollback') } }
+          files { withEnv(["TICKET=${ticket}", "DEPLOYER=${who}", "REASON=${params.REASON ?: 'Rolled back from the pipeline'}", "DELETE_ADDED=${params.DELETE_ADDED}", "UNDO_LATER=${params.UNDO_LATER}", "ROLL_BACK_ONLY=${params.ROLL_BACK_ONLY ?: ''}"]) { app('rollback') } }
         }
       }
     }

@@ -15,6 +15,8 @@
  *   apply     --run runs/CHG1 --actor test-deployer [--draft-id ID]
  *   verify    --run runs/CHG1 --actor test-deployer [--wait 120]
  *   rollback  --run runs/CHG1 --actor test-deployer [--reason "..."] [--draft-id ID] [--delete-added] [--undo-later]
+            [--only TYPE::name,TYPE::name]   only these objects; the rest stays deployed
+ *             [--only TYPE::name,TYPE::name]   only these objects; the rest stays deployed
  *   report    --run runs/CHG1 [--out report.html]
   watch     --run runs/CHG1                         re-check sources and test identities now
   evidence  --run runs/CHG1                         export the evidence with its SHA-256 manifest
@@ -52,6 +54,7 @@ import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
 import { Plan, VerifyResult, changedSinceDeploy, retryCleanup } from './pipeline';
+import { keysOf, namesGiven, partsInWords, planLeft, rollbackParts } from './rollbackpart';
 import { fieldList } from './words';
 import { canonicalHash } from './run';
 import { render } from './report';
@@ -438,7 +441,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
           const prev = new Run(str(a, 'previous'));
           const pp = prev.load<Plan>('plan.json');
           const v = prev.load<VerifyResult | null>('verify.json', null);
-          const problem = !v ? `${prev.id} hasn't been verified.` : !v.passed ? `${prev.id} failed verification.` : prev.has('rollback.json') ? `${prev.id} was rolled back.` : null;
+          const problem = !v ? `${prev.id} hasn't been verified.` : !v.passed ? `${prev.id} failed verification.` : prev.has('rollback.json') ? `${prev.id} was rolled back.` : rollbackParts(prev).length ? `some objects of ${prev.id} were rolled back. Deploy the corrected ones there first, as a change of its own.` : null;
           previous = { runId: prev.id, sourceBundleHash: pp.sourceBundleHash ?? canonicalHash(prev.load('bundle.json')), problem };
           bundle = bundle ?? (prev.has('bundle-source.json') ? prev.load('bundle-source.json') : prev.load('bundle.json'));
         }
@@ -525,10 +528,12 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
       case 'rollback': {
         const rbRun = new Run(need(a, 'run'));
         const del = a['delete-added'] === true || a['delete-added'] === 'true';
+        // One name on each line, or commas between them; a name with a comma in it is one of the deployment's and is found whole.
+        const only = str(a, 'only') ? namesGiven(str(a, 'only'), keysOf(planLeft(rbRun))) : undefined;
         // Rolled back before, and some deletes had to wait for SailPoint's allowance: only those are left to do.
         const waited = del && !!rbRun.load<{ deleteWaitsUntil?: string } | null>('rollback.json', null)?.deleteWaitsUntil;
         // As in the app: somebody's newer change of the same object is not undone without a word.
-        const later = waited || a['undo-later'] ? [] : await changedSinceDeploy(rbRun, targetOf(a, policy, rbRun));
+        const later = waited || a['undo-later'] ? [] : await changedSinceDeploy(rbRun, targetOf(a, policy, rbRun), only);
         if (later.length) {
           rbRun.audit('rollback-asked', actor(a, 'actor'), { changedSince: later.map((x) => x.key) });
           err(`ERROR: The rollback has not started. ${later.length === 1 ? 'An object' : `${later.length} objects`} of this deployment ${later.length === 1 ? 'was' : 'were'} changed after it, and a rollback would undo that too:`);
@@ -537,8 +542,11 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
           return 1;
         }
         const r = waited ? await retryCleanup(rbRun, targetOf(a, policy, rbRun), actor(a, 'actor'), log)
-          : await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, del);
+          : await rollbackRun(rbRun, targetOf(a, policy, rbRun), policy, actor(a, 'actor'), str(a, 'reason', 'manual'), str(a, 'draft-id') || undefined, del, undefined, only);
         log(`Restored ${r.restored.length} objects.`);
+        r.restored.forEach((k) => log(`  ${k}`));
+        const some = partsInWords(rbRun);
+        if (only && some?.stays.length) { log(`Still deployed: ${some.stays.length} object${some.stays.length === 1 ? '' : 's'}.`); some.stays.slice(0, 200).forEach((k) => log(`  ${k}`)); }
         if (r.deleted.length) log(`No longer in the target, of what this deployment added: ${r.deleted.join(', ')}`);
         for (const f of r.notPutBack ?? []) log(`Not put back: ${f.key}: ${f.reason}`);
         for (const f of r.deleteFailed) log(`Couldn't delete ${f.key}: ${f.reason}`);

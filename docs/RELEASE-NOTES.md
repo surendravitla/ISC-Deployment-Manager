@@ -22,6 +22,8 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **Only some objects can be rolled back.** The others stay deployed, and can be rolled back later. A new object that another one still uses is named before
+  anything happens. The page, the report, the ticket and every message name the objects that went back, and those that stay.
 - **The key of the data folder can be changed.** One start with the new key and the old one, and the saved credentials and copies of tenants are encrypted with the new one.
   The README says where the key is and who can read it.
 - **SailPoint's APIs are watched.** Settings, SailPoint platform lists each one the app uses and says which are experimental or ending. A daily look tells the admins

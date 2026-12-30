@@ -53,6 +53,7 @@ parameters:
   - { name: reason, displayName: Reason for the rollback, type: string, default: ' ' }
   - { name: deleteAdded, displayName: Also delete what it added, type: boolean, default: false }
   - { name: undoLater, displayName: Also undo what others changed in its objects after it, type: boolean, default: false }
+  - { name: rollBackOnly, displayName: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it", type: string, default: ' ' }
 
 variables:
   - group: isc-deployment
@@ -313,13 +314,15 @@ stages:
                         REASON="${RUN_REASON# }"; REASON="${REASON:-Rolled back from the pipeline}"
                         DELETE_ADDED="$(echo "$RUN_DELETE" | tr 'TF' 'tf')"
                         UNDO_LATER="$(echo "$RUN_UNDO" | tr 'TF' 'tf')"
-                        export TICKET DEPLOYER REASON DELETE_ADDED UNDO_LATER
+                        ROLL_BACK_ONLY="${RUN_ONLY# }"
+                        export TICKET DEPLOYER REASON DELETE_ADDED UNDO_LATER ROLL_BACK_ONLY
                         sh .iscdm/ci/steps.sh rollback
                       displayName: Roll back
                       env:
                         RUN_REASON: ${{ parameters.reason }}
                         RUN_DELETE: ${{ parameters.deleteAdded }}
                         RUN_UNDO: ${{ parameters.undoLater }}
+                        RUN_ONLY: ${{ parameters.rollBackOnly }}
                         ISC_PRD_CLIENT_ID: $(ISC_PRD_CLIENT_ID)
                         ISC_PRD_CLIENT_SECRET: $(ISC_PRD_CLIENT_SECRET)
                         SYSTEM_ACCESSTOKEN: $(System.AccessToken)

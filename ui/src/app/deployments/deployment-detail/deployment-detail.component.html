@@ -285,6 +285,20 @@
             </section>
           }
 
+          @if (d.rolledBackParts; as some) {
+            <section class="panel" aria-labelledby="rolled-some">
+              <div class="panel-head"><h2 id="rolled-some">Objects rolled back on their own</h2></div>
+              <ul class="lines">
+                @for (p of some.parts; track p.at) {
+                  @for (x of p.lines; track x.what) { <li><span class="mark ok"><app-icon [name]="x.what === 'deleted' ? 'trash' : 'refresh'" [size]="14" /></span><div>{{ x.text }}<div><app-names [keys]="x.keys" /></div><div class="quiet">By {{ p.actor }}, {{ when(p.at) }}: {{ p.reason }}</div></div></li> }
+                  @for (f of p.deleteFailed ?? []; track f.key) { <li><span class="mark bad"><app-icon name="error" [size]="14" /></span><div><strong>Couldn't delete {{ objectName(f.key) }}</strong>. {{ f.reason | plain }}</div></li> }
+                  @for (f of p.notPutBack ?? []; track f.key) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Not completely set back: {{ objectName(f.key) }}</strong>. {{ f.reason | plain }}</div></li> }
+                }
+                @if (some.stays.length) { <li><span class="mark"><app-icon name="check" [size]="14" /></span><div><strong>Still deployed ({{ some.stays.length | number }}):</strong> <app-names [keys]="some.stays" /></div></li> }
+              </ul>
+            </section>
+          }
+
           @if (verify(); as v) {
             <section class="panel" aria-labelledby="verified">
               <div class="panel-head"><h2 id="verified">Post-deployment verification</h2><span class="badge" [class.ok]="v.passed" [class.bad]="!v.passed">{{ v.passed ? 'Passed' : 'Failed' }}</span></div>
@@ -798,8 +812,8 @@
           }
 
           @if (d.deploy && !d.actions.canRollback && d.actions.cannotRollbackReason?.startsWith('Held')) { <p class="quiet">{{ d.actions.cannotRollbackReason }}</p> }
-          @if (d.actions.canRollback) {
-            @if (!rollbackOpen()) { <button class="btn btn-bad" type="button" (click)="rollbackOpen.set(true)" [disabled]="running()"><app-icon name="undo" />Roll back</button> }
+          @if (d.actions.canRollback || d.actions.canRollbackSome) {
+            @if (!rollbackOpen()) { <button class="btn btn-bad" type="button" (click)="openRollback(!d.actions.canRollback)" [disabled]="running()"><app-icon name="undo" />{{ d.actions.canRollback ? 'Roll back' : 'Roll back some objects' }}</button> }
             @else {
               @if (laterChanges().length) {
                 <div class="callout warn" role="alert"><app-icon name="alert" [size]="20" /><div>
@@ -807,18 +821,45 @@
                   <ul>@for (c of laterChanges().slice(0, 20); track c.key) { <li>{{ splitKey(c.key).type }} <strong>{{ splitKey(c.key).name }}</strong>: {{ c.gone ? 'no longer there under this name (deleted or renamed)' : c.fields.slice(0, 5).join(', ') }}</li> }
                     @if (laterChanges().length > 20) { <li>and {{ laterChanges().length - 20 }} more</li> }</ul></div></div>
               }
+              @if (d.actions.canRollbackSome && !laterChanges().length) {
+                <fieldset class="choice"><legend>What to roll back</legend>
+                  <label class="tick"><input type="radio" name="what-back" [checked]="!onlySome()" [disabled]="!d.actions.canRollback" (change)="openRollback(false)"><span>{{ d.rolledBackParts ? 'Everything that is left' : 'The whole deployment' }}</span></label>
+                  <label class="tick"><input type="radio" name="what-back" [checked]="onlySome()" (change)="openRollback(true)"><span>Only some objects. The others stay deployed.</span></label>
+                </fieldset>
+              }
+              @if (onlySome()) {
+                @if (!someObjects()) { <p class="quiet">Reading the objects of this deployment...</p> }
+                @else {
+                  @if (someObjects()!.length > 15) { <label class="field"><span>Find an object</span><input type="search" [ngModel]="someList.query()" (ngModelChange)="someList.search($event)"></label> }
+                  <ul class="plain small pick" aria-label="Objects to roll back">
+                    @for (x of someList.shown(); track x.key) {
+                      <li><label class="tick"><input type="checkbox" [checked]="chosen().has(x.key)" [disabled]="!!x.heldBy || !!laterChanges().length" (change)="choose(x, $any($event.target).checked)"><span><strong>{{ splitKey(x.key).name }}</strong> <span class="quiet">({{ splitKey(x.key).type }}, {{ x.does === 'new' ? 'new: it is deleted' : x.does === 'deleted' ? 'deleted: it is brought back' : 'changed: it is set back' }})</span>
+                        @if (x.heldBy) { <span class="warn-text">{{ x.heldBy }} changed it later. Roll that one back first.</span> } @else if (x.warning && chosen().has(x.key)) { <span class="warn-text">{{ x.warning }}</span> }</span></label></li>
+                    } @empty { <li class="quiet">No object matches.</li> }
+                    @if (someList.pages() > 1) { <li class="pages"><app-pager [list]="someList" label="objects" /></li> }
+                  </ul>
+                  <p class="small"><strong>{{ chosen().size | number }} of {{ someObjects()!.length | number }}</strong> chosen. @if (someObjects()!.length > 5 && !laterChanges().length) { <button class="linklike" type="button" (click)="chooseShown(true)">Choose all{{ someList.query() ? ' that match' : '' }}</button> <button class="linklike" type="button" (click)="chooseShown(false)">Clear</button> }</p>
+                  @if (stillUsed().length) {
+                    <div class="callout warn" role="alert"><app-icon name="alert" [size]="20" /><div>
+                      @for (u of stillUsed().slice(0, 5); track u.key) { <p><strong>{{ objectName(u.key) }}</strong> can't be deleted while {{ names(u.by) }} {{ u.by.length === 1 ? 'uses' : 'use' }} it.</p> }
+                      <button class="btn" type="button" (click)="takeUsersToo()">Roll these back too</button></div></div>
+                  }
+                }
+              }
               <label class="field"><span>Why roll back?</span><textarea rows="2" [ngModel]="rollbackReason()" (ngModelChange)="rollbackReason.set($event)"></textarea></label>
-              @if (onlyNew()) {
+              @if (onlySome()) {
+                @if (chosenNew().length) { <p><strong>This deletes {{ names(chosenNew()) }} in {{ d.target }}.</strong> {{ chosenNew().length === 1 ? 'It was' : 'They were' }} created by this deployment. This can't be undone.</p> }
+              } @else if (onlyNew()) {
                 <p><strong>Rolling back deletes {{ addedObjects().length === 1 ? 'the object' : 'the ' + addedObjects().length + ' objects' }} this deployment created in {{ d.target }}.</strong> It changed nothing else. This can't be undone.</p>
               } @else {
                 <p class="quiet small">Objects that this deployment changed are set back to the version saved when it was planned.@if (deletedHere()) { Objects that it deleted are brought back.@if (retiring()) { Accounts, entitlements, passwords, uploaded files and who had the access can't be brought back. } }</p>
               }
-              @if (addedObjects().length) {
+              @if (addedObjects().length && !onlySome()) {
                 @if (!onlyNew()) { <label class="tick"><input type="checkbox" [ngModel]="deleteAdded()" (ngModelChange)="deleteAdded.set($event)"><span>Also delete the {{ addedObjects().length }} new {{ plural('object', addedObjects().length) }} this deployment created. This can't be undone. Without this, {{ addedObjects().length === 1 ? 'it stays' : 'they stay' }} in {{ d.target }}.</span></label> }
                 <ul class="plain small added">@for (o of addedList.shown(); track o.key) { <li>{{ splitKey(o.key).name }} <span class="quiet">({{ splitKey(o.key).type }})</span>@if (o.warning) { <span class="warn-text"> - {{ o.warning }}</span> }</li> }
                 @if (addedList.pages() > 1) { <li class="pages"><app-pager [list]="addedList" label="added objects" /></li> }</ul>
               }
-              <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running()">{{ laterChanges().length ? 'Roll back anyway' : onlyNew() ? 'Roll back and delete ' + addedObjects().length + ' ' + plural('object', addedObjects().length) : 'Roll back now' }}</button><button class="btn" type="button" (click)="cancelRollback()">Cancel</button></div>
+              <div class="actions"><button class="btn btn-danger" type="button" (click)="rollback()" [disabled]="running() || (onlySome() && (!chosen().size || stillUsed().length > 0))">{{ laterChanges().length ? 'Roll back anyway' : onlySome() ? 'Roll back ' + chosen().size + ' ' + plural('object', chosen().size) : onlyNew() ? 'Roll back and delete ' + addedObjects().length + ' ' + plural('object', addedObjects().length) : 'Roll back now' }}</button><button class="btn" type="button" (click)="cancelRollback()">Cancel</button></div>
             }
             @if (d.rollbackPoint) { <p class="quiet small"><app-icon name="shield" /> Earlier versions saved {{ when(d.rollbackPoint.takenAt) }}</p> }
           }

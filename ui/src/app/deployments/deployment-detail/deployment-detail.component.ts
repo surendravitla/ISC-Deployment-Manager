@@ -10,7 +10,7 @@ import { ListView } from '../../ui/list-view';
 import { ReportProblemComponent } from '../report-problem/report-problem.component';
 import { NamesComponent } from '../../ui/names.component';
 import { PagerComponent } from '../../ui/pager.component';
-import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person } from '../deployments.models';
+import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person, RollbackObject } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, typeLabel, typeWords, when } from '../deployments.utils';
@@ -829,6 +829,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.nextCanaries.set('');
     this.nextOpen.set(false);
     this.laterChanges.set([]);
+    this.onlySome.set(false); this.someObjects.set(null); this.chosen.set(new Set());
     this.evidenceNote.set(null);
     this.templateOpen.set(false);
     this.templateName.set('');
@@ -884,7 +885,39 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   /** Objects of this deployment that somebody changed after it: a rollback undoes that too, so it asks first. */
   readonly laterChanges = signal<{ key: string; fields: string[]; gone?: boolean }[]>([]);
-  cancelRollback(): void { this.rollbackOpen.set(false); this.laterChanges.set([]); }
+  cancelRollback(): void { this.rollbackOpen.set(false); this.laterChanges.set([]); this.onlySome.set(false); this.chosen.set(new Set()); }
+
+  /** Rolling back only some objects: which there are, and which are ticked. */
+  readonly onlySome = signal(false);
+  readonly someObjects = signal<RollbackObject[] | null>(null);
+  readonly chosen = signal<ReadonlySet<string>>(new Set());
+  readonly someList = new ListView(() => this.someObjects() ?? [], (x) => x.key, (x) => splitKey(x.key).type, 15);
+  readonly chosenNew = computed(() => (this.someObjects() ?? []).filter((x) => x.does === 'new' && this.chosen().has(x.key)).map((x) => x.key));
+  /** New objects that are ticked while one that stays uses them: SailPoint would refuse the delete. */
+  readonly stillUsed = computed(() => (this.someObjects() ?? []).filter((x) => x.does === 'new' && this.chosen().has(x.key))
+    .map((x) => ({ key: x.key, by: x.usedBy.filter((k) => !this.chosen().has(k) && (this.someObjects() ?? []).find((y) => y.key === k)?.partOf !== x.key) })).filter((x) => x.by.length));
+  async openRollback(some = false): Promise<void> {
+    this.rollbackOpen.set(true);
+    this.onlySome.set(some);
+    if (!some || this.someObjects()) return;
+    try {
+      const r = await this.api.rollbackObjects(this.id);
+      this.someObjects.set(r.objects);
+      if (r.cutOff?.length) this.chosen.set(new Set(r.cutOff));
+    } catch (e) { this.actionError.set(e instanceof Error ? e.message : 'The objects could not be read.'); }
+  }
+  choose(x: RollbackObject, on: boolean): void {
+    this.chosen.update((s) => { const n = new Set(s); if (on) n.add(x.key); else n.delete(x.key); return n; });
+    this.laterChanges.set([]);
+  }
+  /** Everything the search and the type show, on all pages. */
+  chooseShown(on: boolean): void {
+    this.chosen.update((s) => { const n = new Set(s); for (const x of this.someList.rows()) if (!x.heldBy) { if (on) n.add(x.key); else n.delete(x.key); } return n; });
+  }
+  takeUsersToo(): void {
+    // One that uses another may be used itself.
+    while (this.stillUsed().length) this.chosen.update((s) => new Set([...s, ...this.stillUsed().flatMap((x) => x.by)]));
+  }
 
   async rollback(): Promise<void> {
     this.actionError.set(null);
@@ -893,12 +926,14 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       return;
     }
     try {
-      const job = await this.api.rollback(this.id, this.rollbackReason().trim(), this.deleteAdded() || this.onlyNew(), !!this.laterChanges().length);
+      const only = this.onlySome() ? [...this.chosen()] : undefined;
+      const job = await this.api.rollback(this.id, this.rollbackReason().trim(), only ? this.chosenNew().length > 0 : this.deleteAdded() || this.onlyNew(), !!this.laterChanges().length, only);
       this.rollbackOpen.set(false);
       this.laterChanges.set([]);
       const done = await this.follow(job.id);
       const later = (done?.result?.laterChanges ?? []) as { key: string; fields: string[]; gone?: boolean }[];
       if (later.length && !this.data()?.rolledBackAt) { this.laterChanges.set(later); this.rollbackOpen.set(true); }
+      else { this.onlySome.set(false); this.someObjects.set(null); this.chosen.set(new Set()); }
     } catch (e) {
       this.actionError.set(e instanceof Error ? e.message : 'Rollback could not start.');
     }

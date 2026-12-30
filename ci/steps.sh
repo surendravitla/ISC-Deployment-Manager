@@ -9,6 +9,7 @@
 #   steps.sh wait       with APPROVE_IN=app: waits until the deployment is approved in the app, for ISCDM_APP_WAIT minutes (60)
 #   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
 #   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added.
+#                       ROLL_BACK_ONLY="ROLE::Acme Finance, WORKFLOW::Acme Joiner" takes back only these; the rest stays deployed.
 #                       It stops when somebody changed one of its objects since; UNDO_LATER=true undoes that too
 #
 # From the tool: TICKET, TITLE, AUTHOR, ISC_DST_TENANT, ISC_DST_CLIENT_ID, ISC_DST_CLIENT_SECRET, ISCDM_SECRETS_KEY,
@@ -149,6 +150,7 @@ case "${1:-}" in
     set -- --run "$RUN" --actor "$DEPLOYER" --reason "$REASON"
     [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
     [ "${UNDO_LATER:-false}" = true ] && set -- "$@" --undo-later
+    [ -z "${ROLL_BACK_ONLY:-}" ] || set -- "$@" --only "$ROLL_BACK_ONLY"
     tell start 'rolling back'
     # 75: SailPoint takes no more deletes for now. The rest is tried again, twice at most.
     tries=${TRIES:-3}; n=1; rc=0
