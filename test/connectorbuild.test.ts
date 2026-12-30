@@ -189,3 +189,24 @@ test('in the app: a connector alone is a deployment, attached as its source or f
   assert.deepEqual([two.a.built, two.a.sha256], [undefined, one.a.sha256]);
   await assert.rejects(E.startPlan(o, admin, { ticket: 'OWN3', title: 'x', keys: [], canaries: [], attachments: [] } as any), /Choose at least one/);
 });
+
+test('SailPoint lists a connector by the name inside it: a new source finds its own, also between two that are called the same inside', async () => {
+  registry();
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true, custom_connectors: true, source_route: true }, connector_file_approval: false } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  const ext: any = env.prd.ext;
+  let shown = false;
+  Object.defineProperty(ext, 'connectorList', { configurable: true, set: () => undefined, get: () => (shown ? ext.connectors.map((c: any) => ({ name: 'acme-hr (tag: latest)', scriptName: c.id, connectorMetadata: { platform: 'sp-connect' } })) : [{ name: 'Active Directory', scriptName: 'active-directory' }]) });
+  try {
+    for (const n of ['acme-hr-one', 'acme-hr-two']) {
+      write(`config/custom-connectors/${n}`, source());
+      write('config', new Map([[`source/${n}.json`, Buffer.from(JSON.stringify({ type: 'SOURCE', name: n, object: { name: n, description: n, type: n, connectorScriptName: n, connectorAttributes: { site: n } } }))]]));
+    }
+    assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0);
+    assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N1', '--ticket', 'N1', '--author', 'test-author'), 0);
+    assert.ok(!readFileSync('runs/N1/plan.md', 'utf8').includes("doesn't list"), 'its connector comes with this deployment');
+    shown = true;
+    assert.equal(await cli('apply', '--run', 'runs/N1', '--actor', 'test-deployer'), 0, readFileSync('runs/N1/audit.jsonl', 'utf8').slice(-600));
+    for (const n of ['acme-hr-one', 'acme-hr-two']) assert.equal((env.prd.objects[`SOURCE::${n}`].object as any).connector, ext.connectors.find((c: any) => c.alias === n).id, n);
+  } finally { delete process.env.ISCDM_POLICY; Object.defineProperty(ext, 'connectorList', { value: [], writable: true, configurable: true }); }
+});

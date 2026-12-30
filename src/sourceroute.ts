@@ -10,7 +10,7 @@
  * SailPoint's import is used for a source only when the Secret safety check passed for its connector type (run on the
  * sandbox); then every list holding a secret is taken out of the import file and patched by path afterwards.
  */
-import { asIn, connectorFor, connectorIn, connectorsThere, isSaas, waitForLink, withConnectorOf } from './connectors';
+import { ListedConnector, asIn, connectorFor, connectorIn, connectorsThere, isSaas, waitForLink, withConnectorOf } from './connectors';
 import { createHash } from 'node:crypto';
 import { makeDir, writeAtomic } from './shared';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -331,6 +331,8 @@ export interface SourceWriteOptions {
   fileBytes?: (name: string) => Buffer;
   /** Whether this deployment uploads the source's own connector. */
   connectorJustMade?: (source: any) => boolean;
+  /** Finds the source's connector in SailPoint's list, also one of your own that is listed under another name. */
+  connectorIn?: (list: ListedConnector[], source: any) => Promise<ListedConnector | undefined>;
   say?: (s: string) => void;
   /** Connector files an earlier attempt of this deploy already sent, and a note of each one sent now. */
   sent?: (name: string) => boolean;
@@ -462,14 +464,15 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig', 'authoritative', 'connectorId', 'connectorImplementationId', ...EXPORT_ONLY]) delete body[k];
     if (!body.connector && sandboxFull.connectorScriptName) body.connector = sandboxFull.connectorScriptName;
     for (const f of PROFILE_FIELDS) if (body.connectorAttributes) delete body.connectorAttributes[f];
-    let there = await connectorFor(target, sandboxFull);
+    const find = o.connectorIn ?? (async (l: ListedConnector[], s: any) => connectorIn(l, s));
+    let there = await connectorFor(target, sandboxFull) ?? await find((await connectorsThere(target)) ?? [], sandboxFull);
     // One uploaded a moment ago by this deployment can take a while to be listed.
     for (let n = 0; !there && n < 6 && o.connectorJustMade?.(sandboxFull); n++) {
       o.say?.(`Waiting until SailPoint offers the connector of ${plan.name}`);
       await new Promise((r) => setTimeout(r, 10_000));
-      there = connectorIn((await connectorsThere(target)) ?? [], sandboxFull);
+      there = await find((await connectorsThere(target)) ?? [], sandboxFull);
     }
-    if (!there && o.connectorJustMade?.(sandboxFull)) throw new IscError(`${plan.key}: SailPoint doesn't list the connector uploaded by this deployment yet, after waiting a minute. Nothing of this source was written. Try again in a few minutes: resume the deploy, or roll it back.`);
+    if (!there && o.connectorJustMade?.(sandboxFull)) throw new IscError(`${plan.key}: SailPoint doesn't list the connector uploaded by this deployment yet, after waiting a minute. Nothing of this source was written. Try again in a few minutes: resume the deploy, or roll it back.`, 503);
     body = withConnectorOf(body, there);
     for (const [k, v] of Object.entries(body)) if (v === null) delete body[k];
     const problems = await translateRefs(body, o.resolve);

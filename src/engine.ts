@@ -60,7 +60,7 @@ import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
-import { builtConnector, connectorInZip } from './connectorbuild';
+import { builtConnector, connectorInZip, nameInside } from './connectorbuild';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
@@ -3347,7 +3347,7 @@ function cleanAttachments(v: unknown): Attachment[] {
   return v.slice(0, 50).map((a: any) => ({
     kind: a?.kind === 'custom-connector' ? 'custom-connector' : 'connector-file',
     source: a?.source ? String(a.source) : undefined, connector: a?.connector ? String(a.connector) : undefined,
-    name: String(a?.name ?? ''), bytes: Number(a?.bytes ?? 0), sha256: String(a?.sha256 ?? ''), reupload: a?.reupload === true, ...(a?.built === true ? { built: true } : {}), ...(Array.isArray(a?.notes) && a.notes.length ? { notes: a.notes.slice(0, 5).map((x: unknown) => String(x).slice(0, 1000)) } : {}),
+    name: String(a?.name ?? ''), bytes: Number(a?.bytes ?? 0), sha256: String(a?.sha256 ?? ''), reupload: a?.reupload === true, ...(a?.built === true ? { built: true } : {}), ...(a?.spec ? { spec: String(a.spec).slice(0, 200) } : {}), ...(Array.isArray(a?.notes) && a.notes.length ? { notes: a.notes.slice(0, 5).map((x: unknown) => String(x).slice(0, 1000)) } : {}),
   } as Attachment)).filter((a) => a.name && /^[0-9a-f]{64}$/.test(a.sha256) && (a.kind === 'custom-connector' ? !!a.connector : !!a.source));
 }
 
@@ -3373,7 +3373,7 @@ function cleanInputs(v: DeployInputs | undefined): DeployInputs {
 }
 
 /** Keeps an attached file (base64) for a plan to refer to. Authors only. */
-export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: { name?: string; content?: string; kind?: string }): Promise<{ name: string; bytes: number; sha256: string; built?: boolean; notes?: string[] }> {
+export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: { name?: string; content?: string; kind?: string }): Promise<{ name: string; bytes: number; sha256: string; built?: boolean; notes?: string[]; spec?: string }> {
   await mustHaveRole(o, 'authors', viewer);
   const content = String(body?.content ?? '');
   if (!content) throw new EngineError('No file content.', 400);
@@ -3383,9 +3383,9 @@ export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: 
   const source = body?.kind === 'custom-connector' ? connectorInZip(bytes) : null;
   if (source) {
     const made = await builtConnector(dataDirOf(o), String(body?.name ?? '').replace(/\.zip$/i, ''), source);
-    return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), made.zip), built: true, ...(made.notes.length ? { notes: made.notes } : {}) };
+    return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), made.zip), built: true, spec: nameInside(made.zip), ...(made.notes.length ? { notes: made.notes } : {}) };
   }
-  return saveAttachment(dataDirOf(o), String(body?.name ?? ''), bytes);
+  return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), bytes), ...(body?.kind === 'custom-connector' ? { spec: nameInside(bytes) } : {}) };
 }
 
 /** Runs the Secret safety check for one source on the sandbox. Admins only. */

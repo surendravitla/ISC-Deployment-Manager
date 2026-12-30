@@ -270,6 +270,7 @@ export interface Attachment {
   reupload?: boolean;
   built?: boolean;
   notes?: string[];
+  spec?: string;
 }
 
 export interface FeatureInfo { id: string; label: string; detail: string }

@@ -39,6 +39,21 @@ export const namesMatch = (s: any, name: string): boolean => namesOf(s).some((n)
 /** The name a person knows the connector by. */
 export const connectorNameOf = (s: any): string => withoutTag(namesOf(s)[0] ?? scriptOf(s));
 
+/**
+ * SailPoint lists a connector of your own under the name inside its connector-spec.json, which can be another one than it was uploaded
+ * with. So: the entry of the connector that was uploaded as the source calls it, found by its id; then the usual way; then by the name in its file.
+ */
+export function ownConnectorIn(list: ListedConnector[], source: any, uploaded: { id?: string; alias?: string }[], specs: string[] = []): ListedConnector | undefined {
+  const ids = uploaded.filter((u) => u.id && u.alias && namesMatch(source, u.alias)).map((u) => String(u.id));
+  const byId = list.find((c) => c.scriptName === scriptOf(source)) ?? list.find((c) => ids.some((id) => c.scriptName === id)) ?? list.find((c) => ids.some((id) => JSON.stringify(c).includes(id)));
+  if (byId) return byId;
+  const usual = connectorIn(list, source);
+  if (usual) return usual;
+  const named = specs.flatMap((n) => list.filter((c) => c.name === `${withoutTag(n)} (tag: latest)` || c.name === n));
+  // Two connectors with one name inside can't be told apart: better none than the wrong one.
+  return named.length === 1 ? named[0] : undefined;
+}
+
 /** The same connector in the target: by its id where that is the same in every tenant, else by its name. */
 export function connectorIn(list: ListedConnector[], source: any): ListedConnector | undefined {
   const names = namesOf(source);

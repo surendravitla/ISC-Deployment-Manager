@@ -93,6 +93,11 @@ export function connectorInZip(b: Buffer): SourceFiles | null {
   throw new IscError(`This .zip is neither a finished connector nor the source of one. ${at ? `Its ${SPEC} is in the folder "${at}": a finished connector has it and index.js at the top of the .zip, not inside a folder` : `It has no ${lacks.join(' and no ')} at the top`}. For a finished connector take the .zip that "npm run pack-zip" makes. For the source, zip the folder that holds ${SPEC}, package.json, package-lock.json and src.`);
 }
 
+/** The name in the connector-spec.json of a finished connector: SailPoint lists it under this one. */
+export function nameInside(b: Buffer): string {
+  try { return String(JSON.parse(unzip(b, 200 * 1024 * 1024).get(SPEC)!.toString('utf8').replace(/^\uFEFF/, '')).name ?? '').slice(0, 200); } catch { return ''; }
+}
+
 export const digestOf = (files: SourceFiles): string => {
   const h = createHash('sha256').update('1\n');
   for (const [n, d] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) h.update(`${n}\n${d.length}\n`).update(d);

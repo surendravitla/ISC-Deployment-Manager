@@ -26,6 +26,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   against the checksums in `package-lock.json`, and nothing of the connector is run. A finished .zip works as before.
 - **A new source on a connector in the cloud works at once.** SailPoint links a source to such a connector only when it is created in two steps; the app does that, waits for the link,
   and says when a source isn't linked.
+- **A connector whose file names it differently.** SailPoint lists a connector of your own under the name inside its `connector-spec.json`. A source now finds its connector by the connector's id, also when it was uploaded under another name.
 - **Machine accounts.** Account subtypes and mappings of a source are deployed beside its classification.
 - **Free up space.** Under Settings, Where deployments are kept, an admin can delete old rollback copies, finished deployments and temporary files. A preview shows what will be deleted and
   how much space it frees. Deployments that can still be rolled back are always kept.
