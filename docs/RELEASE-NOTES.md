@@ -69,6 +69,13 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Two apps, or a person and the app, make the same object at the same moment.** The second one no longer takes it for its own, so a rollback leaves it alone.
 - **An update of the Windows server that goes wrong** starts the app that was there again. Before, it could stay stopped until somebody installed again.
 - **Many new sources** are made faster: the tenant's list of connectors, which takes some 20 seconds, is read once and not for each source.
+- **A shared folder that goes away in the middle of a step.** Windows goes on answering for a network folder from its memory for a while. A deployment
+  that wrote just then stopped with "plan.json not found". It waits for the folder now and goes on.
+- **A rule that asks for a group of its own** ("transforms need the QA group"): whether the approver is still in that group is asked again when the
+  deployment starts, and never from a list that was read some minutes before.
+- **Deployment path:** "Only changes verified in the stage before" can be switched off for a stage.
+- **Planning hundreds of deletes** no longer holds the pages of everybody else up.
+- **Behind a proxy** a click could be answered with "502" when the app closed a connection the proxy was just using.
 - **Jenkins:** rolling back the first of two tenants found no deployment. Take the new `Jenkinsfile`.
 - **"Slow down" for a few seconds.** SailPoint counts all calls of a client over ten seconds. The app took such an answer for a limit of the one call that
   met it, and paused a deployment for ten minutes. It waits those seconds now and goes on.
