@@ -325,6 +325,8 @@ export interface SourceWriteOptions {
   deployed?: any;
   /** Turns a sandbox reference into the target's ({type, id, name}); null when it isn't there. */
   resolve: (ref: { type?: string; id?: string; name?: string }) => Promise<unknown | null>;
+  /** The new source is there; its schemas, policies, files and test follow. */
+  onMade?: () => void;
   /** Connector files by name, read when uploading. */
   fileBytes?: (name: string) => Buffer;
   /** Whether this deployment uploads the source's own connector. */
@@ -461,12 +463,12 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     for (const f of PROFILE_FIELDS) if (body.connectorAttributes) delete body.connectorAttributes[f];
     let there = await connectorFor(target, sandboxFull);
     // One uploaded a moment ago by this deployment can take a while to be listed.
-    for (let n = 0; !there && n < 6 && isSaas(sandboxFull) && o.connectorJustMade?.(sandboxFull); n++) {
+    for (let n = 0; !there && n < 6 && o.connectorJustMade?.(sandboxFull); n++) {
       o.say?.(`Waiting until SailPoint offers the connector of ${plan.name}`);
       await new Promise((r) => setTimeout(r, 10_000));
       there = connectorIn((await connectorsThere(target)) ?? [], sandboxFull);
     }
-    if (!there && isSaas(sandboxFull) && o.connectorJustMade?.(sandboxFull)) throw new IscError(`${plan.key}: SailPoint doesn't list the connector uploaded by this deployment yet, after waiting a minute. Nothing of this source was written. Try again in a few minutes: resume the deploy, or roll it back.`);
+    if (!there && o.connectorJustMade?.(sandboxFull)) throw new IscError(`${plan.key}: SailPoint doesn't list the connector uploaded by this deployment yet, after waiting a minute. Nothing of this source was written. Try again in a few minutes: resume the deploy, or roll it back.`);
     body = withConnectorOf(body, there);
     for (const [k, v] of Object.entries(body)) if (v === null) delete body[k];
     const problems = await translateRefs(body, o.resolve);
@@ -490,6 +492,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
       throw e;
     }) : String(whole.id);
     res.action = 'create';
+    o.onMade?.();
     for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
     const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });
     res.enterAfter = [...sup.missing, ...lostSecrets(needed.filter((p) => sup.supplied.some((s) => s.path === pathText(p))), after)];

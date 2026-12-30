@@ -591,6 +591,24 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('button:has-text("Check again")');
     check('Check again clears it once the request is rejected', await soon(async () => /Rolled back\s*Complete/.test(await text())));
   });
+  await step('waits', async () => {
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme Wait', { name: 'Acme Wait', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
+    const id = await newPlan('BTN-8W', ['Acme Wait']);
+    await approve(id);
+    qa.rateLimit.set('POST /workgroups/v1', { retryAfter: '900', times: 1 });
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await admin.waitForSelector('.callout.info:has-text("Waiting for SailPoint")', { timeout: 60_000 });
+    check('a deploy SailPoint makes wait says that it goes on by itself, when, and why', await soon(async () => /It continues by itself at \d+ \w+, \d+:\d\d [AP]M \w+\. You don't need to do anything[\s\S]*SailPoint refused this[\s\S]*shares this allowance/.test(await admin.locator('.callout.info:has-text("Waiting for SailPoint")').innerText())));
+    check('and is not shown as failed', await admin.locator('.callout.info:has-text("Waiting for SailPoint")').count() === 1);
+    await look(admin, 'A deploy that waits', 'waits');
+    await admin.click('button:has-text("Roll back now")');
+    await admin.waitForTimeout(400);
+    if (await admin.getByLabel('Why roll back?').isVisible().catch(() => false)) {
+      await admin.getByLabel('Why roll back?').fill('test');
+      await admin.locator('button.btn-danger:has-text("Roll back")').click();
+    }
+    await admin.waitForSelector('text=/Rolled back/', { timeout: 60_000 });
+  });
   await step('paused', async () => {
     sbx.add(item('GOVERNANCE_GROUP', 'Acme One', { name: 'Acme One', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
     sbx.add(item('GOVERNANCE_GROUP', 'Acme Two', { name: 'Acme Two', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));

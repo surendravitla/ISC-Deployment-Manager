@@ -1852,17 +1852,20 @@ ${message}`, reason, until, folderTrouble(e));
       run.audit('held-back', actor, { objects: j.heldBack.map((h) => `${h.key}: ${h.reason}`) });
     }
     if (out.error) {
+      const stoppedAt = j.writing?.key;
       const claimed = await claimLost(out.cause);
       if (claimed !== null) forgetAnswered(out.cause);
       if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
       const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed !== false ? 'unavailable' : null);
-      if (why) pause(out.cause, why, out.error.split(':')[0], claimed === null);
+      if (why) pause(out.cause, why, stoppedAt, claimed === null);
       // One object can be written in part: some of its fields were taken, one was refused.
       const partly = (out.cause as { partly?: boolean } | undefined)?.partly ? j.writing?.key ?? out.error.split(': ')[0] : '';
       const any = j.written.length || !!j.importDone || !!j.attributesDone || !!partly;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
       const imported = [...(j.importDone?.imported ?? []), ...(j.attributesDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? [])];
+      // Made by this deploy: a rollback deletes it.
+      if (partly && planned.adds.includes(partly)) { j.begun = [...new Set([...(j.begun ?? []), partly])]; run.save('deploy-journal.json', j); }
       noteNeverReached();
       run.audit('deploy-failed', actor, { method: 'auto', written: [...new Set(imported)].map((k) => `imported ${k}`).concat(j.written.map((c) => `${c.action} ${c.key}`)), error: out.error.slice(0, 1000) });
       throw new IscError(`${out.error}${any ? `\nAlready written: ${[...new Set([...imported, ...j.written.map((c) => c.key), ...(partly ? [`${partly} (in part)`] : [])])].join(', ')}. Roll back to undo ${imported.length + j.written.length + (partly ? 1 : 0) === 1 ? 'it' : 'them'}.` : ''}`);

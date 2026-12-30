@@ -32,7 +32,7 @@ const EVENTS: Record<string, string> = {
   're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', 'sent-back': 'Sent back for changes', withdrawn: 'Withdrawn',
   'apply-blocked': 'Deploy stopped by a check', 'tasks-running': 'SailPoint tasks were running', imported: 'Imported',
   deployed: 'Deployed', 'deploy-failed': 'Deploy failed', 'deploy-waiting': 'Deploy waiting for ISC rate limit',
-  'deploy-paused': 'Deploy paused part-way', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
+  'deploy-paused': 'Deploy paused part-way', 'deploy-resumed': 'Deploy resumed', 'resume-scheduled': 'Goes on by itself later', 'resume-refused': 'Resume refused (too late)',
   'paused-reminder': 'Reminder: deploy still paused', 'still-running': 'Still running at SailPoint',
   'held-back': 'Held back (refused by the target)', 'ticket-checked': 'Change ticket checked', 'ticket-refused': 'Deploy stopped by the change ticket', 'ticket-updated': 'Change ticket updated', 'ticket-update-failed': 'Change ticket not updated', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'app-closed-while-running': 'App closed while a step was running',
   'held-back-refused': 'Held-back objects not deployed (changed since the plan)', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rule-approval': 'Connector rule approval in SailPoint',
@@ -56,7 +56,8 @@ export function status(run: Run): [string, Tone] {
   if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held || back ? 'warn' : 'ok'] : ['Post-deployment verification failed', 'bad'];
   if (run.has('deploy.json')) {
     const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;
-    if (st === 'PAUSED') return ['Deploy paused part-way', 'bad'];
+    // One that goes on by itself when SailPoint's limit allows it needs nobody.
+    if (st === 'PAUSED') return ['Deploy paused part-way', run.load<{ pause?: { reason?: string; until?: string } } | null>('deploy-journal.json', null)?.pause?.until ? 'warn' : 'bad'];
     if (st === 'PARTIAL') return ['Deploy stopped part-way', 'bad'];
     return [`Deployed, not verified${heldText}`, 'warn'];
   }

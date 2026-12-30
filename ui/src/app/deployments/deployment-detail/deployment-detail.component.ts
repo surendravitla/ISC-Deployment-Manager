@@ -119,7 +119,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     else if (d.deploy || met && !blocked) Object.assign(approve, { state: 'done', note: d.approval.approvers.join(', ') || 'No approval needed' });
     else if (!blocked) Object.assign(approve, { state: 'now', note: 'Waiting' });
     if (this.deploying()) Object.assign(deploy, { state: 'now', note: p?.total ? `${p.done} of ${p.total}` : 'Running' });
-    else if (d.actions.paused) Object.assign(deploy, { state: 'bad', note: 'Paused part-way' });
+    else if (d.actions.paused) Object.assign(deploy, d.actions.paused.resumes && d.actions.paused.until ? { state: 'now', note: `Goes on ${this.localDateTime(d.actions.paused.until)}` } : { state: 'bad', note: 'Paused part-way' });
     else if (d.deployedAt) Object.assign(deploy, { state: 'done', note: when(d.deployedAt) });
     else if (d.deploy) Object.assign(deploy, { state: 'bad', note: d.status });
     else if (approve.state === 'done' && !dead) Object.assign(deploy, { state: 'now', note: 'Ready' });
@@ -137,7 +137,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const d = this.data();
     if (!d || this.running()) return '';
     const a = d.actions;
-    if (a.paused) return a.canDeploy ? 'resume' : '';
+    if (a.paused) return a.canDeploy && !(a.paused.resumes && a.paused.until) ? 'resume' : '';
     if (a.heldBack?.length && a.canDeployHeldBack) return 'held';
     if (!d.deploy && !a.withdrawn && d.approval.planBlockers.length) {
       const bs = d.approval.blockerSummary;

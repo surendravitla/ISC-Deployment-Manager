@@ -700,3 +700,23 @@ test('SailPoint refuses a connector file before the published number is reached:
   forgetLimits();
   assert.equal(await cli('apply', '--run', 'runs/F9', '--actor', 'test-deployer'), 0);
 });
+
+test('a new source whose file is refused is there: stopped part-way, said so, and the rollback takes the source out again', async () => {
+  const { prd } = env;
+  forgetLimits();
+  mkdirSync('config/connector-files/Acme New', { recursive: true }); mkdirSync('config/source', { recursive: true });
+  writeFileSync('config/source/new.json', JSON.stringify({ type: 'SOURCE', name: 'Acme New', object: { name: 'Acme New', connectorName: 'JDBC', connector: 'jdbc', connectorAttributes: { url: 'x' } } }));
+  writeFileSync('config/connector-files/Acme New/f.jar', 'PK');
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, source_route: true, connector_files: true }, connector_file_approval: false } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0);
+  await cli('plan', '--bundle', 'b.json', '--run', 'runs/FW', '--ticket', 'FW', '--author', 'test-author', '--canaries', 'canaries.txt');
+  assert.deepEqual(json('runs/FW/plan.json').blockers, []);
+  prd.answers.set('POST /sources/v1/*', { status: 403, body: '<html>Request blocked</html>', headers: { 'Content-Type': 'text/html' } });
+  assert.notEqual(await deploy('FW'), 0);
+  assert.ok('SOURCE::Acme New' in prd.objects, 'SailPoint has made it');
+  assert.equal(json('runs/FW/deploy.json').deploy.status, 'PARTIAL');
+  prd.answers.clear();
+  assert.equal(await cli('rollback', '--run', 'runs/FW', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.ok(!('SOURCE::Acme New' in prd.objects));
+});

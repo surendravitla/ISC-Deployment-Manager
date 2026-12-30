@@ -354,7 +354,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const src = sandboxFull ?? it.object, there = connectors ? connectorIn(connectors, src) : undefined, called = connectorNameOf(src);
       if (connectors && !there && isSaas(src) && !items.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
         blockers.push(`${sp.key} runs on the SaaS connector "${called}", which ${i.target.tenantName} doesn't have. Upload the connector there first, or add it to this deployment.`);
-      } else if (connectors && !there && !isSaas(src)) {
+      } else if (connectors && !there && !isSaas(src) && !items.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
         cautions.push({ id: `connector:${sp.key}`, key: sp.key, text: `${sp.key} uses the connector "${called}", which SailPoint doesn't list in ${i.target.tenantName}. It then refuses the new source without saying why. Compare the connector's name in the source with the list in SailPoint (Sources, Create New).` });
       } else if (there && !licensed(there) && !i.bundle.objects.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
         cautions.push({ id: `license:${sp.key}`, key: sp.key, text: `${sp.key}: SailPoint lists the connector "${there.name}" as not licensed in ${i.target.tenantName}. It then refuses the new source with "Missing source license". Ask your SailPoint contact before the deploy.` });
@@ -846,6 +846,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       // A connection setting that was a text and became a list, or was empty: put back as it was, whatever it is now.
       : nowInTarget ? withEdits(withPlanned(nowInTarget, w.item.object, { listsWin: true, fillEmpty: true }), w.item.object,
         (planOf?.modifies?.[key] ?? []).map((y) => y.path).filter((y) => y.startsWith('connectorAttributes.') && !names.has(y.split('.').pop()!.split('[')[0])), true) : w.item.object;
+    let made = false;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
       dataDir: c.dataDir, typed: c.inputs.typed?.[key], env, resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
       ...(!c.rollback && w.current && planOf?.modifies ? { changedFields: (planOf.modifies[key] ?? []).map((y) => y.path) } : {}),
@@ -857,6 +858,11 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
         rememberKept(c.dataDir, c.target.tenantName, plan!.name, schema, names);
         c.audit('schema-attributes-kept', { key, fields: names.map((n) => `schemas[${schema}].attributes[${n}]`), reason: 'SailPoint refused to take them out' });
       },
+      onMade: () => { made = true; },
+    }).catch((e) => {
+      // The source itself is there: the deployment stopped part-way, and its rollback takes the source out again.
+      if (made && e instanceof Error) (e as { partly?: boolean }).partly = true;
+      throw e;
     });
     sourceIds.set(plan.name, out.id);
     if (out.test && out.test.status !== 'SUCCESS') testedFailed.add(plan.name);

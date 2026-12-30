@@ -82,7 +82,7 @@ export function sailpointLimitOf(tenant: string, key: Key): Limit | null {
   return allowance ? (allowance(tenant, key, published).sailpoint ?? null) : null;
 }
 const wordsOf = (key: Key): { one: string; many: string } =>
-  isKind(key) ? WORDS[key] : OTHERS.find(([re]) => re.test(key))?.[1] ?? { one: `call to ${key.slice(5)}`, many: `calls to ${key.slice(5)}` };
+  isKind(key) ? WORDS[key] : OTHERS.find(([re]) => re.test(key))?.[1] ?? { one: `request of this kind (${key.slice(5)})`, many: `requests of this kind (${key.slice(5)})` };
 /** The other calls SailPoint publishes a limit for. */
 const OTHERS: [RegExp, { one: string; many: string }][] = ([
   [/^call:POST .*\/platform-connectors\/\S*versions$/, 'upload of a custom connector', 'uploads of custom connectors'], [/^call:POST .*\/connector-customizers\/\S*versions$/, 'upload of a connector customizer', 'uploads of connector customizers'],
@@ -102,7 +102,8 @@ export function moment(when: string | Date): string {
 
 /** "SailPoint allows 5 deploys per 10 minutes on acme. The next deploy can start at 14:32 UTC." */
 export function waitMessage(kind: Key, tenant: string, until: Date, o: { refused?: boolean; guessed?: boolean } = {}): string {
-  const l = publishedLimitOf(tenant, kind) ?? limitOf(tenant, kind);
+  // A number the app only learned from refusals is no promise of SailPoint's.
+  const l = publishedLimitOf(tenant, kind) ?? (isKind(kind) ? limitOf(tenant, kind) : null);
   const use = limitOf(tenant, kind);
   const w = wordsOf(kind);
   const head = o.refused ? `SailPoint refused this ${w.one} because the tenant's allowance is used up. ` : '';

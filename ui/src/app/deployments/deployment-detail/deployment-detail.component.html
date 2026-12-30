@@ -202,11 +202,15 @@
         }</div></div>
     }
     @if (d.actions.paused; as pz) {
-      <div class="callout bad" role="alert"><app-icon name="pause" [size]="20" /><div>
-        <p><strong>Deploy paused part-way</strong> because {{ pauseWhy(pz.reason) }}.
-          {{ pz.written.length | number }} object{{ pz.written.length === 1 ? ' was' : 's were' }} written before it stopped.@if (pz.partly) { {{ pz.partly | plain }} was written in part; resuming finishes it. }@if (pz.importing) { An import of {{ pz.importing }} {{ plural('object', pz.importing) }} was under way, so some of them may already be in {{ d.target }}; resuming takes those as this deployment's own. }</p>
+      <div class="callout" [class.info]="pz.resumes && pz.until" [class.bad]="!(pz.resumes && pz.until)" role="alert"><app-icon [name]="pz.resumes && pz.until ? 'clock' : 'pause'" [size]="20" /><div>
+        @if (pz.resumes && pz.until) {
+          <p><strong>Waiting for SailPoint. It continues by itself at {{ localDateTime(pz.until) }}.</strong> You don't need to do anything while the app is running.</p>
+          <p>{{ pz.message | plain }}</p>
+        } @else { <p><strong>Deploy paused part-way</strong> because {{ pauseWhy(pz.reason) }}.@if (pz.reason === 'rate') { {{ pz.message | plain }} }</p> }
+        <p>{{ pz.written.length ? (pz.written.length | number) + ' ' + plural('object', pz.written.length) + (pz.written.length === 1 ? ' is' : ' are') + ' written so far.' : 'Nothing is written yet.' }}@if (pz.partly) { {{ pz.partly | plain }} was written in part; resuming finishes it. }@if (pz.importing) { An import of {{ pz.importing }} {{ plural('object', pz.importing) }} was under way, so some of them may already be in {{ d.target }}; resuming takes those as this deployment's own. }</p>
         @if (pz.written.length) { <details><summary>Show what was written</summary><p><app-names [keys]="pz.written" /></p></details> }
-        <p>@if (pz.resumes && pz.until) { It continues automatically at {{ localDateTime(pz.until) }}, as long as the app is running. You don't need to do anything. If it doesn't, resume it by } @else { @if (pz.until) { It can resume from {{ localDateTime(pz.until) }}. } Resume it by } {{ localDateTime(pz.resumeBy) }}, inside the change window if there is one. After that it has to be rolled back and planned again. Resuming first checks that nothing in {{ d.target }} changed since the plan, and continues after the last object written.</p>
+        <p>@if (!pz.resumes && pz.until) { It can resume from {{ localDateTime(pz.until) }}. }{{ pz.resumes && pz.until ? 'If it has not gone on by then, press Resume.' : 'Press Resume to go on.' }} First it checks that nothing in {{ d.target }} changed since the plan, and then it goes on after the last object written.</p>
+        <p class="small">It can go on until {{ localDateTime(pz.resumeBy) }}, inside the change window if there is one. The plan was approved for {{ d.target }} as it was then, so after that it has to be rolled back and planned again.</p>
         <div class="actions">
           @if (d.actions.canDeploy) { <button class="btn" [class.btn-primary]="primary() === 'resume'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />Resume</button> } @else { <span>{{ d.actions.cannotDeployReason | plain }}</span> }
           @if (d.actions.canRollback) { <button class="btn btn-bad" type="button" (click)="rollBackPaused()" [disabled]="running()">Roll back now</button> }

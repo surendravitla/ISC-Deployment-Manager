@@ -136,7 +136,7 @@ export const EVENT_LABELS: Record<string, string> = {
   'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rolled-back': 'Rolled back', 'rolled-back-part': 'Some objects rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'cleanup-retried': 'Deletes tried again',
   'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
   'deploy-waiting': 'Deploy waiting for ISC rate limit', 'rollback-waiting': 'Rollback waiting for ISC rate limit',
-  'deploy-paused': 'Deploy paused part-way', 'withdrawn': 'Withdrawn', 're-planned': 'Fixed and planned again', 'owners-chosen': 'Owner chosen in the target', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
+  'deploy-paused': 'Deploy paused part-way', 'resume-scheduled': 'Goes on by itself later', 'withdrawn': 'Withdrawn', 're-planned': 'Fixed and planned again', 'owners-chosen': 'Owner chosen in the target', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
   'still-running': 'Still running at SailPoint', 'held-back': 'Held back (refused by the target)',
   'app-closed-while-running': 'App closed while a step was running', 'held-back-deployed': 'Held-back objects deployed', 'held-back-still-refused': 'Held-back objects tried again (still refused)', 'held-back-refused': 'Held-back objects not deployed (changed since the plan)', 'deploy-resumed': 'Deploy resumed', 'resume-refused': 'Resume refused (too late)',
   'paused-reminder': 'Reminder: deploy still paused', 'tasks-running': 'SailPoint tasks were running',
