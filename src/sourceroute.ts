@@ -767,12 +767,24 @@ export function recordUploaded(dataDir: string, tenant: string, source: string, 
   writeAtomic(f, JSON.stringify(all, null, 2));
 }
 
-/** Another version of a custom connector is in use: the package the app sent for it, when it knows that one. */
-export function connectorInUse(dataDir: string, tenant: string, name: string, version: number | null): void {
-  recordUploaded(dataDir, tenant, `connector ${name}`, [{ name: 'connector', sha256: uploadedFiles(dataDir, tenant, `connector ${name}`)[`version ${version}`] ?? '' }, { name: 'in use', sha256: String(version ?? '') }]);
+/**
+ * Which package each version of a custom connector was, as far as the app sent it. Kept for one connector by its id: one of the same name
+ * made later starts anew. Without a checksum, another version is in use.
+ */
+export function connectorSent(dataDir: string, tenant: string, name: string, id: string, version: number | null, sha256?: string): void {
+  const f = join(dataDir, 'connector-files.json'), key = `connector ${name}`;
+  let all: any = {};
+  try { all = JSON.parse(readFileSync(f, 'utf8')); } catch { /* new */ }
+  const was = all[tenant]?.[key] ?? {}, e: Record<string, string> = was.id === id ? was : { id };
+  if (sha256 && version) e[`version ${version}`] = sha256;
+  e.connector = sha256 ?? e[`version ${version}`] ?? '';
+  (all[tenant] ??= {})[key] = e;
+  makeDir(dataDir);
+  writeAtomic(f, JSON.stringify(all, null, 2));
 }
 /** The version of a custom connector that is this very package, sent by the app before; null when there is none. */
-export function versionOfPackage(dataDir: string, tenant: string, name: string, sha256: string): number | null {
-  const k = Object.entries(uploadedFiles(dataDir, tenant, `connector ${name}`)).find(([n, v]) => n.startsWith('version ') && v === sha256);
+export function versionOfPackage(dataDir: string, tenant: string, name: string, id: string, sha256: string): number | null {
+  const e = uploadedFiles(dataDir, tenant, `connector ${name}`);
+  const k = e.id === id ? Object.entries(e).find(([n, v]) => n.startsWith('version ') && v === sha256) : undefined;
   return k ? Number(k[0].slice('version '.length)) : null;
 }

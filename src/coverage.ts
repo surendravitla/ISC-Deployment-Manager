@@ -31,7 +31,7 @@ import { AppliedSubstitution } from './governance';
 import { Run } from './run';
 import {
   ConnectorFilePlan, SafetyStatus, SourcePlan, connectorTypeOf, planSource, readSource, recordUploaded, safetyStatus, secretNames, sha256,
-  connectorInUse, uploadedFiles, versionOfPackage, writeSource,
+  connectorSent, uploadedFiles, versionOfPackage, writeSource,
   uploadConnectorFile,
 } from './sourceroute';
 import { writeRule } from './ruleapproval';
@@ -282,7 +282,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (useFeature('custom_connectors', key)) {
         targetConnectors ??= await customConnectors(i.target);
         const found = targetConnectors ? !!findConnector(targetConnectors, name) : null;
-        const sent = found ? versionOfPackage(i.dataDir, i.target.tenantName, name, String(it.object?.sha256)) : null;
+        const sent = found ? versionOfPackage(i.dataDir, i.target.tenantName, name, String(findConnector(targetConnectors!, name)!.id), String(it.object?.sha256)) : null;
         if (sent && await currentVersion(i.target, String(findConnector(targetConnectors!, name)!.id)) === sent) { samePackage.add(key); continue; }
         cov.connectors.push({ name, bytes: Number(it.object?.bytes), sha256: String(it.object?.sha256), inTarget: found });
         const mine = targetConnectors ? findConnector(targetConnectors, name) : null;
@@ -939,12 +939,12 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     const id = String(conn.id);
     const was = created ? null : await currentVersion(c.target, id);
     // This very package went up before and an older or newer one is in use now: its version is put into use, and nothing is sent.
-    const before = created ? null : versionOfPackage(c.dataDir, c.target.tenantName, name, a.sha256);
+    const before = created ? null : versionOfPackage(c.dataDir, c.target.tenantName, name, id, a.sha256);
     if (before && before !== was && await useVersion(c.target, id, name, before).then(() => true, () => false)) {
       const moves = c.run.load<ConnectorMove[]>('connectors-updated.json', []), first = moves.find((x) => x.id === id);
       c.run.save('connectors-updated.json', [...moves.filter((x) => x.id !== id), { id, alias: name, from: first?.from ?? was, to: before }]);
       c.audit('connector-version', { connector: name, version: before, before: was });
-      connectorInUse(c.dataDir, c.target.tenantName, name, before);
+      connectorSent(c.dataDir, c.target.tenantName, name, id, before);
       return { action: 'updated', id };
     }
     w.say?.(`Uploading ${a.name} to connector ${name}`);
@@ -972,7 +972,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       await useVersion(c.target, id, name, version);
     }
     if (version) c.audit('connector-version', { connector: name, version, before: was });
-    recordUploaded(c.dataDir, c.target.tenantName, `connector ${name}`, [{ name: 'connector', sha256: a.sha256 }, ...(version ? [{ name: `version ${version}`, sha256: a.sha256 }] : [])]);
+    connectorSent(c.dataDir, c.target.tenantName, name, id, version, a.sha256);
     c.audit('connector-uploaded', { connector: name, file: a.name, sha256: a.sha256 });
     return { action: created ? 'created' : 'updated', id: String(conn.id) };
   };

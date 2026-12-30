@@ -295,7 +295,7 @@ test('a custom connector the target lacks is created, its .zip uploaded as the C
   const { saveAttachment, withPseudoItems } = await import('../src/coverage');
   const dataDir = process.cwd();
   process.env.ISCDM_DATA_DIR = dataDir;
-  const z = saveAttachment(dataDir, 'acme-test-connector-0.1.0.zip', Buffer.from('PK connector v1'));
+  let z = saveAttachment(dataDir, 'acme-test-connector-0.1.0.zip', Buffer.from('PK connector v1'));
   const go = async (t: string) => {
     writeFileSync('policy.json', JSON.stringify({ extras: { features: { custom_connectors: true }, connector_file_approval: false } }));
     writeFileSync('select.txt', 'TRANSFORM::*\n');
@@ -315,6 +315,7 @@ test('a custom connector the target lacks is created, its .zip uploaded as the C
   assert.equal(prd.ext.connectorVersions[0].contentType, 'application/zip');
 
   // A second deployment finds it and only adds a version, with a caution that a version can't be rolled back.
+  z = saveAttachment(dataDir, 'acme-test-connector-0.2.0.zip', Buffer.from('PK connector v2'));
   const q = await go('CHG41');
   assert.equal(q.coverage.connectors[0].inTarget, true);
   assert.ok(q.cautions.some((c: any) => /makes the version before it the one in use again/.test(c.text ?? c)), JSON.stringify(q.cautions));
@@ -326,6 +327,10 @@ test('a custom connector the target lacks is created, its .zip uploaded as the C
 
   assert.equal(await cli('rollback', '--run', 'runs/CHG40', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
   assert.equal(prd.ext.connectors.length, 0, 'the connector the deployment created is deleted');
+  // One of the same name made anew knows nothing of the versions of the one before.
+  await go('CHG42'); assert.equal(await deploy('CHG42'), 0);
+  assert.equal(prd.ext.connectors.length, 1);
+  assert.equal(await cli('rollback', '--run', 'runs/CHG42', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
   assert.ok(json('runs/CHG40/rollback.json').deleted.includes('CUSTOM_CONNECTOR::acme-test-connector'));
   delete process.env.ISCDM_DATA_DIR;
 });

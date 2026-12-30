@@ -39,7 +39,7 @@ import { withKeptAttributes } from './schemakept';
 import { INSIDE_TYPES, nameInside } from './plainids';
 import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
-import { PROFILE_FIELDS, SecretLost, connectorInUse, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
+import { PROFILE_FIELDS, SecretLost, connectorSent, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, shownValue, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
@@ -2531,7 +2531,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
       o.say?.(`Making version ${m.from} of ${m.alias} the one in use again`);
       await useVersion(target, m.id, m.alias, m.from!);
       m.back = true;
-      connectorInUse(dataDirOfRun(run), target.tenantName, m.alias, m.from!);
+      connectorSent(dataDirOfRun(run), target.tenantName, m.alias, m.id, m.from!);
       run.audit('connector-version', actor, { connector: m.alias, version: m.from, before: m.to });
     } catch { m.back = false; }
   }
