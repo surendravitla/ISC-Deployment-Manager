@@ -7,6 +7,7 @@ name: sailpoint-apis
 on:
   schedule: [{ cron: "23 7 * * 1" }]
   workflow_dispatch: {}
+  push: { paths: [".github/workflows/sailpoint-apis.yml", "scripts/sailpoint-apis.mjs"] }
 permissions:
   contents: write
   issues: write
@@ -43,8 +44,8 @@ jobs:
           if [ "$PREPARED" = yes ]; then
             { cat changes.md; echo; echo "All tests with this change: $TESTS. Before merging, deploy and roll back something small on a test tenant: a newer version can take other fields."; } > pull.md
             git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git switch -C sailpoint-apis; git add rules; git commit -qm "$title"; git push -q --force origin sailpoint-apis
-            gh pr edit sailpoint-apis --body-file pull.md 2>/dev/null || gh pr create --head sailpoint-apis --title "$title" --body-file pull.md \
+            git switch -q -C sailpoint-apis; git add rules; git commit -qm "$title"; git push -q --force origin sailpoint-apis
+            gh pr edit sailpoint-apis --body-file pull.md 2>/dev/null || gh pr create --base "$GITHUB_REF_NAME" --head sailpoint-apis --title "$title" --body-file pull.md \
               || printf '\nThe change is ready on the branch sailpoint-apis. Tests: %s.\n' "$TESTS" >> changes.md
           fi
           open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
