@@ -67,9 +67,13 @@ export function rememberHome(dir: string): void {
   home = mark ? { dir, mark } : null;
 }
 
+/** Nobody can renew a lock in a folder that is away: how long one was left alone counts from its return. */
+let seenAwayAt = 0;
+
 export class FolderAway extends Error {
   readonly status = 503;
   constructor(dir: string) {
+    seenAwayAt = Date.now();
     super(`The folder with the deployments can't be reached: ${dir}. Connect this computer to the network it is on, or start the program that brings it. Nothing is lost, and this goes on when the folder is back.`);
     this.name = 'FolderAway';
   }
@@ -183,7 +187,7 @@ function readLock(p: string): LockFile | null {
  * minutes, and one that is ahead would take a lock that is in use for one left behind.
  */
 export function ageOf(dataDir: string, p: string): number {
-  try { return Date.now() + clockOffset(dataDir) - statSync(p).mtimeMs; } catch { return Infinity; }
+  try { return Math.min(Date.now() + clockOffset(dataDir) - statSync(p).mtimeMs, seenAwayAt ? Date.now() - seenAwayAt : Infinity); } catch { return Infinity; }
 }
 const offsets = new Map<string, { at: number; ms: number }>();
 /** What has to be added to this computer's clock to get the time of the folder's computer. */

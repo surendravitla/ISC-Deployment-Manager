@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-315 cases. On a real tenant: 279 yes, 1 planned only, 12 not yet, 15 not needed there. A note says when only part of a case was tried.
+315 cases. On a real tenant: 282 yes, 6 planned only, 12 not yet, 15 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
