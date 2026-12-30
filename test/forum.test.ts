@@ -7,6 +7,7 @@ import { DEPLOY_ORDER } from '../src/objectapi';
 import { SOURCE_PARTS } from '../src/sourcekeeps';
 import { saysNothing } from '../src/refusals';
 import { item } from '../src/testing/fakeTenant';
+import { fieldList } from '../src/words';
 import { Env, cli, setup } from './helpers';
 
 let env: Env;
@@ -403,6 +404,11 @@ test('the list of identity attributes itself: one is new, one is changed, what o
   assert.deepEqual(p.modifies['IDENTITY_OBJECT_CONFIG::Identity'].map((c: any) => c.path).sort(), ['objectAttributeDetails[badge].displayName', 'objectAttributeDetails[costCentre]'], 'nothing is shown as taken away');
   await deploy('IA');
   assert.deepEqual(list(), [['badge', 'Badge number'], ['inactive', 'inactive'], ['onlyProd', 'onlyProd'], ['costCentre', 'costCentre']]);
+  // A profile that came with it is written into the attributes by SailPoint: no difference the check may complain about.
+  for (const d of (prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails) if (d.name !== 'inactive') d.attributeSources = [{ type: 'rule', properties: 'profile' }];
+  assert.equal(await cli('verify', '--run', 'runs/IA', '--actor', 'test-deployer'), 0);
+  assert.deepEqual(JSON.parse(readFileSync('runs/IA/verify.json', 'utf8')).configCheck.mismatched, {});
+  assert.equal(fieldList(['objectAttributeDetails[badge].attributeSources']), 'Identity attribute badge / where its value comes from (objectAttributeDetails[badge].attributeSources)');
   const again = await plan('IA2', ['IDENTITY_OBJECT_CONFIG::Identity']);
   assert.deepEqual([again.adds, again.modifies], [[], {}]);
   await back('IA');

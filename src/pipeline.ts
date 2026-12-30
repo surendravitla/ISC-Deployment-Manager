@@ -1537,6 +1537,8 @@ export function cameWithNew(key: string, created: string[]): boolean {
 /** Types restored through their own API on rollback (they can hold a secret). */
 const SECRET_TYPES_ROLLBACK = new Set(['IDENTITY_OBJECT_CONFIG', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
 
+const MAPPED_FROM = /^objectAttributeDetails\[[^\]]+\]\.attributeSources/;
+
 /** The app's data folder a deployment folder sits in (<data>/runs/<id>), for attachments and safety results. */
 export function dataDirOfRun(run: Run): string {
   const parent = dirname(run.dir);
@@ -2143,6 +2145,12 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     const own = ch.filter((c) => !(secret(c.left) && (secret(c.right) || (toEnter.has(k) && (c.right ?? '') === ''))));
     if (own.length) mine.changed[k] = own; else delete mine.changed[k];
   }
+  // Where an identity attribute gets its value from is no part of a deployment: SailPoint writes it itself when a profile comes, changes or goes.
+  for (const [k, ch] of Object.entries(mine.changed)) {
+    if (!k.startsWith('IDENTITY_OBJECT_CONFIG::')) continue;
+    const own = ch.filter((c) => !MAPPED_FROM.test(c.path));
+    if (own.length) mine.changed[k] = own; else delete mine.changed[k];
+  }
   // SailPoint's export leaves access profiles that are switched off out of a lifecycle state, though the state has them.
   const off = new Set(after.objects.filter((x) => x.self?.type === 'ACCESS_PROFILE' && (x.object as any)?.enabled === false).map(keyOf));
   for (const [k, ch] of Object.entries(mine.changed)) {
@@ -2729,7 +2737,7 @@ async function stillDifferent(run: Run, target: IscClient, actor: string, object
   const is = read({ ...now, objects: now.objects.filter((x) => keys.has(keyOf(x))) });
   return Object.entries(compare(was, withoutAddedLater(was, is)).changed).flatMap(([key, ch]) => {
     // Files of a source have lines of their own.
-    const fields = [...new Set(ch.map((c) => c.path).filter((f) => !/connector_files/.test(f)))];
+    const fields = [...new Set(ch.map((c) => c.path).filter((f) => !/connector_files/.test(f) && !(key.startsWith('IDENTITY_OBJECT_CONFIG::') && MAPPED_FROM.test(f))))];
     return fields.length ? [{ key, fields, reason: `It still differs from before the deployment in ${fields.slice(0, 5).join(', ')}${fields.length > 5 ? ` and ${fields.length - 5} more` : ''}. SailPoint kept the value: set it there by hand.` }] : [];
   });
 }
@@ -2758,7 +2766,7 @@ export async function changedSinceDeploy(run: Run, target: IscClient, only?: str
   run.save('before-rollback.json', now);
   const both = [...after.objects, ...now.objects], was = normalize(after, both), c = compare(was, withoutAddedLater(was, normalize(now, both)));
   // Which identity profile a source feeds is written into the source by SailPoint itself, when the profile comes and goes.
-  const others = Object.entries(c.changed).map(([key, ch]) => [key, key.startsWith('SOURCE::') ? ch.filter((x) => !PROFILE_PATHS.has(x.path)) : ch] as const).filter(([, ch]) => ch.length);
+  const others = Object.entries(c.changed).map(([key, ch]) => [key, key.startsWith('SOURCE::') ? ch.filter((x) => !PROFILE_PATHS.has(x.path)) : key.startsWith('IDENTITY_OBJECT_CONFIG::') ? ch.filter((x) => !MAPPED_FROM.test(x.path)) : ch] as const).filter(([, ch]) => ch.length);
   return [...others.map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
     .sort((a, b) => a.key.localeCompare(b.key));
 }

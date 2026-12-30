@@ -206,13 +206,14 @@ const FIELD_LABELS: Record<string, string> = {
   managementWorkgroup: 'Management group', managerCorrelationMapping: 'Manager correlation', accountCorrelationConfig: 'Account correlation',
   managerCorrelationRule: 'Manager correlation rule', accountCorrelationRule: 'Account correlation rule', beforeProvisioningRule: 'Before provisioning rule',
   connectorAttributes: 'Connection settings', cluster: 'Virtual appliance cluster', clusterRef: 'Virtual appliance cluster', owner: 'Owner', ownerRef: 'Owner',
-  accessProfileIds: 'Access profiles', deleteThreshold: 'Delete threshold', cronExpression: 'Schedule', policyQuery: 'Query', passwordPolicies: 'Password policies',
+  accessProfileIds: 'Access profiles', deleteThreshold: 'Delete threshold', cronExpression: 'Schedule', policyQuery: 'Query', attributeSources: 'Where its value comes from', passwordPolicies: 'Password policies',
 };
 
 /** "Management group (managementWorkgroup)": the plain words, and the name SailPoint's API and the files in Git use. */
 export function fieldWords(path: string): string {
   // What stands in brackets says which item of a list it is.
-  const words = path.replace(/\[[^\]]*\]/g, '').split('.').map((bare) => {
+  const words = path.replace(/^objectAttributeDetails\[([^\]]+)\]/, (_all, name) => `Identity attribute ${name}`).replace(/\[[^\]]*\]/g, '').split('.').map((bare) => {
+    if (bare.startsWith('Identity attribute ')) return bare;
     const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_all, a, b) => `${a} ${b.toLowerCase()}`);
     return w.charAt(0).toUpperCase() + w.slice(1);
   }).join(' / ').replace(/ \/ ([A-Z])(?=[a-z])/g, (_all, c) => ` / ${c.toLowerCase()}`);

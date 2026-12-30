@@ -83,7 +83,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 46 | Deploy and verify | Written in order, checked afterwards | app, objectapi, screens, walk | Yes. Up to 150 objects |
 | 47 | Secret typed on the deploy screen | Sent once, kept nowhere | secretroute, screens, buttons | Yes. On version 1.1 |
 | 48 | Leave out a workflow that needs a new secret | Stays as it was | coverage, screens, buttons | Yes |
-| 49 | Deploy held-back objects | Same rules as the deploy | objectapi, importparts, screens, buttons | Yes. Rules on version 1.1; workflows fixed now, not yet |
+| 49 | Deploy held-back objects | Same rules as the deploy | objectapi, importparts, screens, buttons | Yes |
 | 50 | SailPoint slows down, or an allowance is used up | Waits, says so, starts again | ratelimit, resume | Yes |
 | 51 | SailPoint stops answering; Resume; Roll back now | Paused; nothing written twice | objectapi, screens, buttons | Yes |
 | 52 | Server stopped in the middle | Carries on, or rolls back all of it | crash, shared | Yes. On version 1.1 |
@@ -112,7 +112,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 65 | Sources: partial updates and secret checks | Only changed fields; no secret lost | secretroute | Yes |
 | 66 | Workflows: switch off, keep secrets, restore | Off, updated, on again; own secrets kept | coverage | Yes. A new, switched-off workflow |
 | 67 | Source schedules, attribute sync, native change detection | Each changed or added, and back | everyfeature | Yes. On version 1.1 |
-| 68 | Machine identity classification | Changed and back | everyfeature | Yes. Changed; putting it back not yet |
+| 68 | Machine identity classification | Changed and back | everyfeature | Yes |
 | 69 | Connector files | Uploaded when new or changed | secretroute, gitdeploy | Yes. On version 1.1 |
 | 70 | Custom SaaS connectors | Created, version uploaded, deleted by a rollback | secretroute, gitdeploy | Yes. On version 1.1 |
 | 71 | Interactive workflow launchers | Launcher made switched off; removed by a rollback | coverage | Yes. On version 1.1 |
@@ -218,7 +218,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 146 | Several people, computers and older addresses of a call | One shared count | ratelimit, platform | Not needed |
 | 147 | SailPoint refuses earlier than published | Slower for a day; after 3 different days until an admin restores it | platform | Not yet |
 | 148 | The plan says when a deployment needs more than fits | How many calls, which limit, how long it waits | ruleapproval | Yes |
-| 149 | Rollback reaches the limit for deleting rules | Says when; Try the deletes again finishes it | ratelimit | Not yet |
+| 149 | Rollback reaches the limit for deleting rules | Says when; Try the deletes again finishes it | ratelimit | Not yet. SailPoint lets an admin approve a rule only after a second sign-in with an authenticator app |
 | 150 | New workflow with an HTTP action, which SailPoint has paused | Held back with SailPoint's reason; the rest deploys | platform, objectapi | Not yet. The test tenant still accepts one |
 | 151 | Changed workflow with an HTTP action | Held back before it is switched off | coverage | Yes. The tenants still accept one: deployed and rolled back |
 | 152 | The HTTP action is allowed again: Mark fixed, Deploy held-back objects | Deployed under the same approval | platform, screens, buttons | Not yet. SailPoint has given no date |
@@ -268,7 +268,7 @@ How most customers work: two tenants, developed in one and deployed to the other
 | 177 | Transform | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 178 | Cloud rule | Created, changed, rolled back; its values, owner and secrets are production's own (planned and reviewed by SailPoint) | e2e, everyfeature, importparts | Not yet between the two |
 | 179 | Connector rule | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created: waits for an admin of the tenant, as SailPoint wants |
-| 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed; detection and schedules not yet |
+| 180 | Source, with schedule, attribute sync and change detection | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes. The schedule, change detection and classification new, changed, rolled back |
 | 181 | Connector file, custom connector | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Yes |
 | 182 | Identity profile, lifecycle state | Created, changed, rolled back; its values, owner and secrets are production's own | e2e, everyfeature, importparts | Created and changed |
 | 183 | Identity attributes | Created, changed, rolled back; its values, owner and secrets are production's own (plan only on a shared tenant) | e2e, everyfeature, importparts | Not yet between the two |
@@ -463,7 +463,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Yes. 1,370 objects of a tenant; the biggest simulated |
 | 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Yes. Both tenants |
 | 307 | SailPoint's preview finds nothing, though something is missing, or the tenant changed since the plan | Blocked by the app's own checks; the deploy stops before it writes | handmade | Yes. Both |
-| 308 | Roll back only some objects: changed, new, brought back | Only those go back; the page, report, ticket and messages name them and what stays | rollbackpart, buttons | Not yet |
-| 309 | A new object chosen that one which stays still uses; one that a newer deployment changed | Refused before anything is written, with both names | rollbackpart, buttons | Not yet |
-| 310 | The rest rolled back later; all of it in parts; the next tenant of the path | Nothing is taken back twice; "Rolled back" at the end; the next tenant asks for a new deployment | rollbackpart | Not yet |
+| 308 | Roll back only some objects: changed, new, brought back | Only those go back; the page, report, ticket and messages name them and what stays | rollbackpart, buttons | Yes. Both tenants, in the app and from Jenkins |
+| 309 | A new object chosen that one which stays still uses; one that a newer deployment changed | Refused before anything is written, with both names | rollbackpart, buttons | Yes |
+| 310 | The rest rolled back later; all of it in parts; the next tenant of the path | Nothing is taken back twice; "Rolled back" at the end; the next tenant asks for a new deployment | rollbackpart | Yes. Both tenants |
 | 311 | SailPoint moves a call to a newer version | The app goes there by itself when the old one is gone; the weekly look prepares the change | apis | Not needed. No such change yet; the weekly look ran on GitHub |

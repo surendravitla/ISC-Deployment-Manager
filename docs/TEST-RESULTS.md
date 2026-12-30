@@ -386,7 +386,7 @@ corrected, covered by an automated test, and run again on the tenants.
 | S39 | Jenkins, both tenants deployed, then rolled back one after the other | Fixed | The second tenant was put back. For the first one the script found no deployment ("TICKET is not set"); it finds it now |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
-### The last day before the release: December 30 (1.2.0-rc.105 to rc.108)
+### The last day before the release: December 30 (1.2.0-rc.105 to rc.110)
 
 On both servers, on a laptop and in Jenkins, against the two partner tenants. The names are those of the deployments in the app.
 
@@ -421,6 +421,16 @@ On both servers, on a laptop and in Jenkins, against the two partner tenants. Th
 | D14 | IA-1: a new identity attribute in the development tenant | Fixed | SailPoint's import refuses the list of attributes without a reason. Each attribute has a call of its own now |
 | D15 | SailPoint lost the export it was making while 5,000 objects were being deleted | Fixed | The deployment waited 50 minutes without a word. It asks again after 10 minutes and says so in the log |
 | D16 | The security log in Splunk and in Azure Log Analytics, the store behind Microsoft Sentinel | Pass | 11 records sent, 11 in each of the two, each once |
+| D17 | LAP-9: a laptop frozen for five minutes, once while planning and once in the middle of 76 objects | Pass | It went on by itself. Closed while the rollback deleted the 76, the page said "Rollback stopped part-way" and a second rollback finished it |
+| D18 | SX-1 to SX-6: a cluster, an attribute and a connector the tenant doesn't have | Pass | The plan names each. SailPoint refuses an unknown connector without a reason, so the plan says it before |
+| D19 | RP-2: four changed objects and a new one; a role and a workflow rolled back alone | Pass | "Deployed and verified, 2 rolled back". The other three stay, the check of the configuration passes, the messages name all of them |
+| D20 | RP-1: an access profile chosen that a role still uses; one that RP-2 changed later | Pass | Both refused before anything is written, with the names. Chosen together, access profile and role go |
+| D21 | PR-1: eight objects of several developers under one request, one of them rolled back, with approvals on | Pass | The next tenant refuses to take the deployment on and says what to do. The rest was rolled back later |
+| D22 | JK-30: values from a CSV file, a logo for each tenant and a custom connector, from Jenkins | Fixed | Verified in the first tenant. In the second one the logo was missing: a pipeline did not take the files along. The files are checked before anything is written now |
+| D23 | JK-30: only some objects rolled back from Jenkins, twice | Fixed | The second run did not know of the first and named its source as still deployed. It looks in the tenant now |
+| D24 | OT-10, OT-11: schedule, change detection, classification and branding, new and then changed | Pass | The unchanged source is left alone. Rolled back |
+| D25 | CR-12: twelve connector rules whose requests of an earlier day still wait in SailPoint | Fixed | SailPoint says the name is in use. The app now says that a request waits, and where |
+| D26 | IA-3: a new identity attribute with its source and identity profile, to the tenant that stands for production | Fixed | Created and rolled back. The check after it named two attributes as different: SailPoint lists the new profile in them itself. It isn't counted now |
 
 ## Still to run
 
