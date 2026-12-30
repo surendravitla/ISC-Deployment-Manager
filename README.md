@@ -8,6 +8,21 @@
 | **Supported by** | Community developed. Not part of any SailPoint support plan or SLA. |
 | **License** | MIT. See [LICENSE](LICENSE). |
 
+Deploy configuration between SailPoint Identity Security Cloud (ISC) tenants the way an auditor and a production owner would want it:
+
+- **Approvals with separation of duties.** The author can't approve, and the approver can't deploy. Risky changes ask for more people: by type, by risk, by how many
+  people are affected. Approvals count for exactly the plan that was read, and are checked again when the deploy starts.
+- **What it does to people, in numbers, before it is approved.** Who gains or loses access, who would break a separation of duties policy, who gets another
+  lifecycle state. The plan opens with what could break something in production, the worst first.
+- **Rollback.** One click puts back every object as it was, field by field, and removes what was added. A deployment that was cut off is finished or undone, never left half done.
+- **Evidence.** Who planned, approved and deployed what, with chained records, a report, a PDF for the change board, and a copy in your own storage or security log.
+- **Production keeps its own.** Addresses, accounts and passwords, the create profile, correlation and schedules of a source, the secrets and on/off state of
+  a workflow stay as production has them. Nothing from the sandbox is written over them by accident.
+
+It runs on a server for a team, on one Windows computer, or as a step in GitHub, GitLab, Azure DevOps and Jenkins.
+
+![The plan of a deployment](docs/screen-plan.png)
+
 ## Quick start (10 minutes)
 
 Nothing in these steps changes a tenant.
@@ -41,16 +56,8 @@ network that can reach your tenants.
 
 ## Overview
 
-> **New in version 1.1.0, all switched off.** Sources with secrets, workflows with secrets, event trigger
-> subscriptions, service desk integrations, tenant settings, connector files, custom connectors, planned
-> deletes, values per tenant, Export to Git and the Secret safety check are new. Each is off until an admin
-> switches it on under **Settings › Features**. Try one on your own test tenant before you use it for production
-> (see [TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md)).
->
-> While they are off, a plan that would deploy a **workflow that uses a secret**, a **source with a secret inside
-> a list** (such as an Active Directory domain password) or an **event trigger subscription with HTTP basic or
-> bearer authentication** is stopped with a blocker that says why, instead of losing the secret as version 1.0.0
-> could. Try the new features on a partner tenant first: [TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md).
+Features that write more kinds of objects start switched off; an admin switches each one on under **Settings, Features**. While one is off, a plan that would
+need it is stopped with the reason. Try a new one on your own test tenant first ([TESTING-NEW-FEATURES.md](TESTING-NEW-FEATURES.md)).
 
 Deploy configuration between SailPoint Identity Security Cloud (ISC) tenants, with impact checks, approvals,
 rollback and evidence.

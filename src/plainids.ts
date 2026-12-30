@@ -83,29 +83,32 @@ const AN_ID = /\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})\b/
 const KINDS: [string, string][] = [['SOURCE', 'source'], ['ACCESS_PROFILE', 'access_profile'], ['ROLE', 'role'], ['IDENTITY_PROFILE', 'identity_profile'], ['ENTITLEMENT', 'entitlement'], ['IDENTITY', 'identity']];
 const DASHED: [string, string][] = [['GOVERNANCE_GROUP', 'workgroup'], ['WORKFLOW', 'workflow'], ['FORM_DEFINITION', 'form']];
 const MOST = 60;
+export const INSIDE_TYPES = new Set(['WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'FORM_DEFINITION']);
 const seen = new Map<string, { at: number; ref: { type: string; name: string; source?: string } | null }>();
 
 /**
- * Ids inside what somebody wrote in a workflow or an event trigger: a filter such as $.source.id == "2c91...", the identity profile a step
+ * Ids inside what somebody wrote in a workflow, a form or an event trigger: a workflow that is called by its id, a filter such as $.source.id == "2c91...", the identity profile a step
  * looks for. Each gets the name it has in that tenant, so a deploy writes the target's own id in its place. What the tenant doesn't know (an id of
  * another product) is left as it is.
  */
 export async function nameInside(client: IscClient, objects: SpItem[]): Promise<void> {
-  const known = new Set(objects.flatMap((o) => [o.self?.id, o.object?.id]).filter(Boolean).map(plain));
-  for (const it of objects.filter((x) => x.self?.type === 'WORKFLOW' || x.self?.type === 'TRIGGER_SUBSCRIPTION')) {
+  const known = new Map<string, { type: string; name: string }>();
+  for (const x of objects) for (const id of [x.self?.id, x.object?.id]) if (id && x.self?.type && x.self.name) known.set(plain(id), { type: x.self.type, name: String(x.self.name) });
+  for (const it of objects.filter((x) => INSIDE_TYPES.has(String(x.self?.type)))) {
     const o = it.object as any, had = (it as { references?: { id: string; type: string; name: string }[] }).references ?? [];
-    const named = new Set([...known, ...had.map((r) => plain(r.id))]), ids = new Set<string>();
+    const named = new Set([it.self?.id, o?.id, ...had.map((r) => r.id)].filter(Boolean).map(plain)), ids = new Set<string>();
     const walk = (v: any, k: string): void => {
       // References to a stored secret or parameter are not objects, and one with its name beside it is known.
       if (typeof v === 'string') { if (k !== 'paramID' && !/\$\.secrets\./.test(v)) for (const m of v.matchAll(AN_ID)) if (!named.has(plain(m[0]))) ids.add(m[0]); return; }
       if (Array.isArray(v)) { v.forEach((x) => walk(x, k)); return; }
       if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) if (!(kk === 'id' && typeof v.name === 'string' && v.name)) walk(x, kk);
     };
-    for (const part of ['definition', 'trigger', 'filter', 'config']) walk(o?.[part], part);
+    for (const part of ['definition', 'trigger', 'filter', 'config', 'formElements', 'formConditions', 'formInput']) walk(o?.[part], part);
     const found: { id: string; type: string; name: string; source?: string }[] = [];
     await Promise.all([...ids].slice(0, MOST).map(async (id) => {
       const sig = `${client.tenantName}|${plain(id)}`, had2 = seen.get(sig);
       let ref = had2 && Date.now() - had2.at < 10 * 60_000 ? had2.ref : undefined;
+      if (known.has(plain(id))) ref = known.get(plain(id))!;
       if (ref === undefined) {
         ref = null;
         for (const [type, name] of id.includes('-') ? DASHED : KINDS) {

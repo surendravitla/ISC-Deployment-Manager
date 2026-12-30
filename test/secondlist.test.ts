@@ -240,7 +240,7 @@ test('an identity profile that fills an identity attribute the target lacks is b
   sbx.add(people);
   prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'displayName' }, { name: 'uid' }] });
   await plan('CHG90', ['IDENTITY_PROFILE::Acme People']);
-  assert.match(json('runs/CHG90/plan.json').blockers.join(), /IDENTITY_PROFILE::Acme People fills the identity attribute "costCentre", which acme doesn't have\. Add "Identity attributes"/);
+  assert.match(json('runs/CHG90/plan.json').blockers.join(), /IDENTITY_PROFILE::Acme People fills the identity attribute "costCentre", which acme doesn't have\. Switch on "Missing identity attributes come with their identity profile"/);
   sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'costCentre' }] }, 'S-I'));
   await plan('CHG91', ['IDENTITY_PROFILE::Acme People', 'IDENTITY_OBJECT_CONFIG::Identity']);
   assert.doesNotMatch(json('runs/CHG91/plan.json').blockers.join(), /costCentre/);

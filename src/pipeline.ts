@@ -33,8 +33,9 @@ import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalu
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, apart, matchReferences, namesOf, twins } from './matchrefs';
+import { missingAttributes } from './idattributes';
 import { keepSourceParts } from './sourcekeeps';
-import { nameInside } from './plainids';
+import { INSIDE_TYPES, nameInside } from './plainids';
 import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
@@ -350,8 +351,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     return { ...x, object };
   }) };
   if (o.source) {
-    nd.bundle = { ...nd.bundle, objects: nd.bundle.objects.map((x) => (x.self?.type === 'WORKFLOW' || x.self?.type === 'TRIGGER_SUBSCRIPTION' ? { ...x } : x)) };
+    nd.bundle = { ...nd.bundle, objects: nd.bundle.objects.map((x) => (INSIDE_TYPES.has(String(x.self?.type)) ? { ...x } : x)) };
     await nameInside(o.source, nd.bundle.objects);
+  }
+  const added = o.source && o.policy && featureOn(o.policy.extras, 'identity_attributes') ? await missingAttributes(nd.bundle, o.source, target) : null;
+  if (added) {
+    say(`Added the identity attribute${added.names.length === 1 ? '' : 's'} ${added.names.join(', ')}, which ${target.tenantName} lacks`);
+    nd.bundle = { ...nd.bundle, objects: [...nd.bundle.objects, added.item] };
+    o = { ...o, includedDependencies: [...(o.includedDependencies ?? []), added.dependency] };
   }
   const began = o.startedAt ?? Date.now();
   const origin = originOf(sourceBundle);

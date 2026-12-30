@@ -321,6 +321,10 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
 
 export const originOf = (b: ExportDoc | null | undefined): GitOrigin | null => ((b as any)?.git as GitOrigin | undefined) ?? null;
 
+/** What a placeholder for a list stands for inside a list. */
+class Entries extends Array<unknown> {}
+const spliced = (v: any): any => (Array.isArray(v) ? v.flatMap((x) => (x instanceof Entries ? [...x] : [spliced(x)])) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, spliced(x)])) : v);
+
 /** Fills the %%NAME%% placeholders of a bundle read from Git with the target's values. */
 export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], target: string[], on = values.length > 0): { bundle: ExportDoc; applied: AppliedSubstitution[]; missing: string[] } {
   const applied: AppliedSubstitution[] = [];
@@ -343,6 +347,8 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
         const typed = typedValue(kind, to);
         if (typed === undefined) { missing.add(wrongKind(m[1], key, p, kind, where)); return undefined; }
         applied.push({ key, path: pathText(p), from: s, to, value: m[1] });
+        // A list in the place of one entry of a list: its entries go in there.
+        if (Array.isArray(typed) && typeof p[p.length - 1] === 'number') return Entries.from(typed);
         return typed;
       }
       let changed = false;
@@ -357,7 +363,7 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
     };
     const g = it as GitItem;
     if (/%%/.test(String(it.self?.name ?? ''))) missing.add(`${key}: a placeholder can't stand in the name of an object. The name is how the object is found in every tenant: write it out.`);
-    const object = rewrite(it.object, fill) as Record<string, any>;
+    const object = spliced(rewrite(it.object, fill)) as Record<string, any>;
     // What is left over would be deployed as it stands: one written wrongly, or one inside a value.
     const said = new Set([...missing].filter((x) => x.includes(`${key} (`)).map((x) => (/placeholder (\w+)/.exec(x) ?? /^(\w+) stands for/.exec(x))?.[1]));
     const look = (v: unknown, p: Path): void => {

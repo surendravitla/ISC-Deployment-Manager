@@ -622,7 +622,10 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     const cur = current.get(keyOf(it).toLowerCase());
     if (cur && it.self?.id) r.map(String(it.self.id), String(cur.self?.id ?? cur.object?.id));
   }
-  const sorted = [...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b)));
+  const sorted = usedFirst([...items].sort((a, b) => orderOf(keyOf(a)) - orderOf(keyOf(b))));
+  // Written while something they name by id wasn't there yet: a form that calls a workflow made after it, two workflows that call each other.
+  const revisit: { it: SpItem; id: string }[] = [];
+  const waitsFor = (it: SpItem): boolean => ((it as GitItem).references ?? []).some((x) => r.pending.has(`${x.type}::${x.name}`));
   await r.prefetch(items);
   const heldKeys = new Set((o.heldBefore ?? []).map((h) => h.key.toLowerCase()));
   // What needs a held-back object, directly or through another one, is held back below; its missing reference is no problem.
@@ -641,7 +644,12 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
     const key = keyOf(it);
     const type = key.split('::')[0];
     // Written by an earlier attempt of this deploy (it was paused): already done.
-    if (o.skip?.has(key.toLowerCase())) continue;
+    if (o.skip?.has(key.toLowerCase())) {
+      // Stopped before it was pointed at what was made after it.
+      const now = current.get(key.toLowerCase()), text = now ? JSON.stringify(now.object ?? {}) : '';
+      if (now?.self?.id && ((it as GitItem).references ?? []).some((x) => text.includes(x.id) && r.ids.get(x.id) !== x.id && !r.own.has(String(now.self!.id)))) revisit.push({ it, id: String(now.self.id) });
+      continue;
+    }
     // Something it needs was held back: hold it back too, so nothing points at a version that isn't there.
     const needs = refsTo(it).find((ref) => [...(o.heldBefore ?? []), ...heldBack].some((h) => h.key.toLowerCase() === ref.toLowerCase()));
     if (needs) {
@@ -664,6 +672,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         say(key.startsWith('DELETE::') ? `Deleting ${key.slice('DELETE::'.length)}` : `${cur0 ? 'Updating' : 'Creating'} ${key}`);
         o.onWriting?.(key, cur0 ? 'updated' : 'created');
         const out = await handler({ client, resolver: r, item: it, body, current: cur0, say });
+        if (waitsFor(it)) revisit.push({ it, id: out.id });
         if (out.action === 'created') r.created(key, out.id, it.self?.id ? String(it.self.id) : undefined);
         changes.push({ key, action: out.action, id: out.id, fields: out.fields });
         o.onWritten?.(changes[changes.length - 1]);
@@ -681,6 +690,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         say(`Updating ${key}`);
         o.onWriting?.(key, 'updated');
         const { fields, notCleared } = await updateOne(client, type, id, body, cur.object ?? {});
+        if (waitsFor(it)) revisit.push({ it, id });
         changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields, ...(notCleared.length ? { notCleared } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       } else {
@@ -694,6 +704,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
           id = now.self!.id!;
           await updateOne(client, type, id, body, now.object ?? {});
         }
+        if (waitsFor(it)) revisit.push({ it, id });
         r.created(key, id, it.self?.id ? String(it.self.id) : undefined);
         changes.push({ key, action: 'created', id, ...(notTaken.length ? { notCleared: notTaken } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
@@ -708,7 +719,30 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
       return { changes, heldBack, error: (e as Error).message.startsWith(`${key}: `) ? (e as Error).message : `${key}: ${(e as Error).message}`, cause: e };
     }
   }
+  for (const { it, id } of revisit) {
+    const key = keyOf(it), type = key.split('::')[0];
+    if (waitsFor(it)) continue;
+    try {
+      const { body } = await translate(it, r);
+      say(`Pointing ${key} at what was made after it`);
+      if (type === 'WORKFLOW' && o.handlers?.WORKFLOW) await o.handlers.WORKFLOW({ client, resolver: r, item: it, body, current: { version: 1, self: { type, id, name: it.self?.name }, object: { ...(it.object ?? {}), id } } as SpItem, say });
+      else await updateOne(client, type, id, body, {});
+    } catch (e) { return { changes, heldBack, error: `${key}: ${(e as Error).message}`, cause: e }; }
+  }
   return { changes, heldBack };
+}
+
+/** The same order, but an object of a type comes after those of its type that it uses. Two that use each other stay as they were. */
+function usedFirst(items: SpItem[]): SpItem[] {
+  const by = new Map(items.map((it) => [keyOf(it).toLowerCase(), it])), out: SpItem[] = [], done = new Set<SpItem>();
+  const put = (it: SpItem, path: Set<SpItem>): void => {
+    if (done.has(it) || path.has(it)) return;
+    path.add(it);
+    for (const x of (it as GitItem).references ?? []) { const y = by.get(`${x.type}::${x.name}`.toLowerCase()); if (y && x.type === it.self?.type) put(y, path); }
+    if (!done.has(it)) { done.add(it); out.push(it); }
+  };
+  for (const it of items) put(it, new Set());
+  return out;
 }
 
 /** An object the deploy didn't write because the target refused it for a reason outside the object itself. */
@@ -740,6 +774,8 @@ export function refsTo(it: SpItem): string[] {
   const refs: Ref[] = [];
   collectRefs(keyOf(it), it.object ?? {}, '', refs);
   for (const r of refs) if (r.name) for (const t of EXPORT_REF_TYPES[r.type] ?? []) out.add(`${t}::${r.name}`);
+  // Named only by an id in a text, such as the filter of a workflow.
+  for (const r of (it as GitItem).references ?? []) if (EXPORT_REF_TYPES[r.type]) out.add(`${r.type}::${r.name}`);
   out.delete(keyOf(it));
   return [...out];
 }

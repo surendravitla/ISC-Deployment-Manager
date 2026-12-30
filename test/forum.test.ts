@@ -23,7 +23,7 @@ async function plan(ticket: string, select: string[], extras: object = {}, polic
   return json(`runs/${ticket}/plan.json`);
 }
 const deploy = async (t: string) => { const c = await cli('apply', '--run', `runs/${t}`, '--actor', 'test-deployer'); assert.equal(c, 0, readFileSync(`runs/${t}/audit.jsonl`, 'utf8').slice(-900)); };
-const back = async (t: string) => { const c = await cli('rollback', '--run', `runs/${t}`, '--actor', 'test-deployer', '--reason', 'test'); assert.equal(c, 0, readFileSync(`runs/${t}/audit.jsonl`, 'utf8').slice(-900)); };
+const back = async (t: string, ...more: string[]) => { const c = await cli('rollback', '--run', `runs/${t}`, ...more, '--actor', 'test-deployer', '--reason', 'test'); assert.equal(c, 0, readFileSync(`runs/${t}/audit.jsonl`, 'utf8').slice(-900)); };
 
 const hr = (from: string, id: string) => item('SOURCE', 'Acme HR', {
   description: from, connectorName: 'Delimited File', type: 'DelimitedFile', connectorAttributes: { pageSize: from.length }, deleteThreshold: from.length,
@@ -167,4 +167,64 @@ test('ids inside the filter and the steps of a workflow become the ones of the t
   const gone = await plan('F14', ['WORKFLOW::Acme Joiner']);
   assert.match(gone.blockers.join(), /uses role "Acme Staff", which wasn't found/);
   assert.ok(!existsSync('runs/F14/deploy.json'));
+});
+
+test('an identity profile brings the identity attributes the target lacks, added to the target\'s own, and a rollback takes them away', async () => {
+  const { sbx, prd } = env;
+  const attr = (name: string, x: object = {}) => ({ name, displayName: name, attributeSources: [{ type: 'rule', properties: '' }], ...x });
+  prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'displayName' }, { name: 'onlyProd' }] });
+  sbx.add(item('SOURCE', 'HR', {}, 'S-1')); prd.add(item('SOURCE', 'HR', {}, 'P-1'));
+  sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('displayName', { searchable: true }), attr('costCentre'), attr('onlySandbox')] }, 'S-I'));
+  prd.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('displayName'), attr('onlyProd')] }, 'P-I'));
+  sbx.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', authoritativeSource: { type: 'SOURCE', id: 'S-1', name: 'HR' }, identityAttributeConfig: { enabled: true, attributeTransforms: ['costCentre', 'displayName'].map((n) => (
+    { identityAttributeName: n, transformDefinition: { type: 'accountAttribute', attributes: { attributeName: n, sourceName: 'HR' } } })) } }, 'S-P'));
+  assert.match((await plan('G1', ['IDENTITY_PROFILE::Acme People'])).blockers.join(), /costCentre/);
+  const p = await plan('G2', ['IDENTITY_PROFILE::Acme People'], { features: { ...ALL, identity_attributes: true } });
+  assert.deepEqual(p.blockers, []);
+  assert.deepEqual([p.includedDependencies.map((d: any) => d.key), p.coverage.order.map((s: any) => s.keys)], [['IDENTITY_OBJECT_CONFIG::Identity'], [['IDENTITY_OBJECT_CONFIG::Identity'], ['IDENTITY_PROFILE::Acme People']]]);
+  const was = structuredClone(prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object) as any;
+  await deploy('G2');
+  const now = (prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails;
+  assert.deepEqual(now.map((d: any) => d.name), ['displayName', 'onlyProd', 'costCentre'], 'nothing else of the sandbox, nothing of the target lost');
+  assert.deepEqual(now[0], was.objectAttributeDetails[0]);
+  await back('G2');
+  assert.deepEqual((prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails.map((d: any) => d.name), ['displayName', 'onlyProd']);
+});
+
+test('what calls a workflow by its id calls the target\'s: another workflow, a form and an event trigger, all new and in any order', async () => {
+  const { sbx, prd } = env;
+  const id = (n: number) => `${String(n).repeat(8)}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
+  const flow = (name: string, n: number, body: object) => item('WORKFLOW', name, { name, enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'A', steps: { A: { actionId: 'sp:http', attributes: body } } } }, id(n));
+  // The first by name calls the last, and those two call each other.
+  sbx.add(flow('Acme A', 1, { workflowId: id(3) })); sbx.add(flow('Acme B', 2, { workflowId: id(1) })); sbx.add(flow('Acme C', 3, { workflowId: id(1) }));
+  sbx.add(item('FORM_DEFINITION', 'Acme Form', { name: 'Acme Form', formInput: [], formConditions: [], formElements: [{ id: 'e1', elementType: 'TEXT', config: { note: `calls ${id(2)}` } }] }, id(4)));
+  const p = await plan('G3', ['WORKFLOW::Acme A', 'WORKFLOW::Acme B', 'WORKFLOW::Acme C', 'FORM_DEFINITION::Acme Form']);
+  assert.deepEqual(p.blockers, []);
+  await deploy('G3');
+  const there = (k: string) => prd.objects[k] as any, calls = (n: string) => there(`WORKFLOW::${n}`).object.definition.steps.A.attributes.workflowId;
+  assert.deepEqual([calls('Acme A'), calls('Acme B'), calls('Acme C')], [there('WORKFLOW::Acme C').self.id, there('WORKFLOW::Acme A').self.id, there('WORKFLOW::Acme A').self.id]);
+  assert.equal(there('FORM_DEFINITION::Acme Form').object.formElements[0].config.note, `calls ${there('WORKFLOW::Acme B').self.id}`);
+  assert.ok(!JSON.stringify(Object.values(prd.objects).map((x: any) => x.object)).match(/aaaa-4aaa-8aaa-aaaaaaaaaaaa/), 'no id of the sandbox is left');
+  assert.equal(await cli('verify', '--run', 'runs/G3', '--actor', 'test-deployer'), 0);
+  const q = await plan('G4', ['WORKFLOW::Acme A', 'WORKFLOW::Acme B', 'WORKFLOW::Acme C', 'FORM_DEFINITION::Acme Form']);
+  assert.deepEqual([q.adds, q.modifies], [[], {}]);
+  await back('G3', '--delete-added');
+  assert.deepEqual(Object.keys(prd.objects).filter((k) => /Acme/.test(k)), []);
+});
+
+test('values per tenant in lists: one entry, a part of an entry, several in the place of one, and the whole list', async () => {
+  const { applyTenantValues, toPlaceholders } = await import('../src/tenantvalues');
+  const { fillPlaceholders } = await import('../src/gitfiles');
+  const one = (object: any) => ({ version: 1, objects: [{ version: 1, self: { type: 'SOURCE', id: 'a', name: 'HR' }, object }] }) as any;
+  const val = (name: string, sb: string, prod: string, extra: object = {}) => ({ name, types: [], path: '', values: { Sandbox: sb, Production: prod }, ...extra }) as any;
+  const values = [val('OU', 'OU=Test', 'OU=Staff'), val('HOST', 'sb.acme.example', 'acme.example', { inside: true }), val('DCS', '["dc-sb"]', '["dc1","dc2"]', { path: '$..servers' })];
+  const object = { searchDNs: ['OU=Common', 'OU=Test'], urls: ['https://sb.acme.example/a', 'https://other.example'], servers: ['dc-sb'], nested: [{ servers: ['dc-sb'] }] };
+  const want = { searchDNs: ['OU=Common', 'OU=Staff'], urls: ['https://acme.example/a', 'https://other.example'], servers: ['dc1', 'dc2'], nested: [{ servers: ['dc1', 'dc2'] }] };
+  assert.deepEqual(applyTenantValues(one(object), values, ['Production']).bundle.objects[0].object, want);
+  const held = toPlaceholders(one(object).objects[0], values).object as any;
+  assert.deepEqual(held, { searchDNs: ['OU=Common', '%%OU%%'], urls: ['https://%%HOST%%/a', 'https://other.example'], servers: '%%DCS:json%%', nested: [{ servers: '%%DCS:json%%' }] });
+  assert.deepEqual(fillPlaceholders(one(held), values, ['Production']).bundle.objects[0].object, want);
+  // Written by hand: a list in the place of one entry puts its entries there.
+  assert.deepEqual(fillPlaceholders(one({ servers: ['dc0', '%%DCS:json%%', 'dc9'] }), values, ['Production']).bundle.objects[0].object, { servers: ['dc0', 'dc1', 'dc2', 'dc9'] });
+  assert.deepEqual(fillPlaceholders(one({ ports: ['%%P:json%%'] }), [val('P', '[1]', '[636]')], ['Production']).bundle.objects[0].object, { ports: [636] });
 });

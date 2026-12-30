@@ -224,7 +224,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
         ...bundle.objects.filter((it) => it.self?.type === 'IDENTITY_OBJECT_CONFIG').flatMap((it) => ((it.object as any)?.objectAttributeDetails ?? []).map((d: any) => String(d?.name ?? '').toLowerCase()))]);
       for (const m of maps) {
         const gone = m.names.filter((n) => !have.has(n.toLowerCase()));
-        if (gone.length) out.blockers.push(`${m.key} fills ${gone.length === 1 ? `the identity attribute "${gone[0]}", which ${tenant} doesn't have` : `identity attributes ${tenant} doesn't have: ${gone.join(', ')}`}. Add "Identity attributes" (IDENTITY_OBJECT_CONFIG) to this deployment, or create ${gone.length === 1 ? 'it' : 'them'} in ${tenant} first.`);
+        if (gone.length) out.blockers.push(`${m.key} fills ${gone.length === 1 ? `the identity attribute "${gone[0]}", which ${tenant} doesn't have` : `identity attributes ${tenant} doesn't have: ${gone.join(', ')}`}. Switch on "Missing identity attributes come with their identity profile" (Settings, Features) and plan again, add "Identity attributes" to this deployment, or create ${gone.length === 1 ? 'it' : 'them'} in ${tenant} first.`);
       }
     }
   }

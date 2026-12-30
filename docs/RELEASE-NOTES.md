@@ -31,6 +31,9 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Two entitlements of one name on one source.** The one with the same attribute and value is used. When the target has none, the plan stops.
 - **Rolling back beside a namesake.** An access profile whose entitlement shares its name with another one of the source, or an owner with a namesake, stopped a rollback. It is put back by its id now.
 - **Identity attributes** are imported before the identity profiles that fill them, by an import of their own.
+- **Missing identity attributes come with their identity profile** (Settings, Features, off at first). Only the ones the target lacks are added to its own.
+- **What calls a workflow by its id,** another workflow, a form or an event trigger, calls the target's, also when both are new or call each other.
+- **Values per tenant in lists.** A list can stand in the place of one entry of a list; its entries go in there.
 - **Ids inside a workflow.** An id in a trigger's filter or in a step becomes the target's own, also when its object isn't in the deployment. One the target
   lacks blocks the plan with its name.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the

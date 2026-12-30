@@ -54,6 +54,8 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await idle();
     await admin.reload(); await settle(admin);
   };
+  /** Opens everything on the page of a plan that starts folded. */
+  const unfold = () => admin.evaluate(() => { document.querySelectorAll('details.fold').forEach((x) => { x.open = true; }); });
   const planned = async () => { await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 }); await admin.waitForSelector('h2:has-text("Needs your attention")', { timeout: 60_000 }); await idle(); };
   const idle = async () => { await admin.waitForTimeout(400); await admin.waitForSelector('.running, .busy, .spin', { state: 'detached', timeout: 60_000 }).catch(() => undefined); await settle(admin); };
   const approve = async (id, before) => {
@@ -433,6 +435,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('and the plan is made', job.status === 'succeeded', String(job.error).slice(0, 400));
     await page(`deployment?id=${made.deploymentId}`); await idle();
     const height = () => admin.evaluate(() => document.documentElement.scrollHeight);
+    await unfold();
     check('workflows of a large deployment are in pages', await soon(() => admin.locator('nav[aria-label="Pages: workflows"]').first().isVisible()), (await admin.locator('main').innerText()).slice(0, 600));
     await admin.click('[role=tab]:has-text("Who is affected")');
     check('so are roles that people gain or lose', await soon(() => admin.locator('nav[aria-label="Pages: roles and access profiles"]').isVisible()));
@@ -510,9 +513,11 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     const url = () => plan(idOf(admin)).then((d) => (d.plan.modifies['WORKFLOW::Acme Notify'] ?? []).some((c) => c.path.endsWith('.url')));
     await newPlan('BTN-OWN', ['Acme Notify']);
     const own = idOf(admin);
+    await unfold();
     check('the target keeps its own address, and the page says so', !(await url()) && await admin.locator('text=keeps its own addresses and accounts').isVisible());
     await look(admin, 'Plan, own addresses kept', 'own-addresses');
     await replan(own, () => admin.click('button:has-text("Plan again with the sandbox\'s")'));
+    await unfold();
     check('asked for, the sandbox address is planned', await url() && (await plan(own)).plan.risk.level === 'high' && await admin.locator("text=addresses and accounts replace the ones").isVisible());
     await replan(own, () => admin.click('button:has-text("Plan again and keep them")'));
     check('and back', !(await url()));

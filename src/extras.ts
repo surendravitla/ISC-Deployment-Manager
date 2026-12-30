@@ -15,6 +15,7 @@ export interface FeatureInfo { id: string; label: string; detail: string }
 export const FEATURES: FeatureInfo[] = [
   { id: 'source_route', label: 'Sources: partial updates and secret checks', detail: 'Only the fields of a source that changed are sent, never its passwords, and the app checks afterwards that no password was lost.' },
   { id: 'source_details', label: 'Source schedules, attribute sync and native change detection', detail: 'Compared and deployed through their own calls.' },
+  { id: 'identity_attributes', label: 'Missing identity attributes come with their identity profile', detail: "An identity attribute that a profile fills and the target lacks is added to the target's own. The others stay as they are." },
   { id: 'machine_classification', label: 'Machine identity classification', detail: "A source's machine classification settings, only where the tenant has machine identity." },
   { id: 'connector_files', label: 'Connector files', detail: 'Files a source needs (for example JDBC drivers), attached by hand or kept in Git, uploaded when new or changed.' },
   { id: 'custom_connectors', label: 'Custom SaaS connectors', detail: 'A finished connector .zip, attached by hand or kept in Git, uploaded as a new version.' },
