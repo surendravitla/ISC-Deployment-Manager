@@ -748,7 +748,9 @@
       "/v3/workflow-library/triggers"
     ]
   },
-  "moved": {},
+  "moved": {
+    "POST /roles/v1/bulk-delete": "/roles/v2/bulk-delete"
+  },
   "endpoint_headers": {
     "parameters": {
       "X-SailPoint-Experimental": "true"
