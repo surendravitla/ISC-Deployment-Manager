@@ -235,7 +235,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 158 | Properties files, one for each tenant | Read as Java reads them; a password in one is left out and said | valuetable, buttons | Yes. Deployed |
 | 159 | A tenant's usual name in a file or heading, such as prod | Known after one question | valuetable, buttons | Yes |
 | 160 | Changed values uploaded again | Only the objects that use them are in the plan | valuetable | Yes |
-| 161 | Secrets file on the deploy screen | Fills the boxes; kept nowhere | screens, buttons | Not yet. A fault fixed: a secret named in Git had no box |
+| 161 | Secrets file on the deploy screen | Fills the boxes; kept nowhere | screens, buttons | Yes |
 | 162 | properties and CSV files in Git | Used by the pipeline of that tenant | valuetable | Yes. Properties to two tenants; CSV not yet |
 | 163 | Values that are missing: warn, block, exception | As set for the stage | valuetable | Yes. Azure DevOps |
 | 164 | Production gets its own values | Never those of the tenant before | features, valuetable | Yes. Transforms through three pipelines; sources and workflows not yet |
@@ -436,7 +436,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 288 | Line ends of Windows in a script | No change; files in Git keep theirs | bignumbers | Not needed |
 | 289 | A field that was never filled | Added instead of replaced, which SailPoint refuses | coverage | Yes |
 | 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Yes |
-| 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes. The plan; the export not yet |
+| 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes |
 | 292 | Two servers on one data folder | The second one stops with the reason | shared | Yes |
 | 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Not yet |
 | 294 | An approver leaves the group, or is no longer active, before the deploy | The deploy stops and says so | people | Not yet |
@@ -458,8 +458,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 |---|---|---|---|---|
 | 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Yes, changed by hand |
 | 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Yes |
-| 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Not yet |
+| 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Yes |
 | 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Not yet |
-| 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Not yet |
+| 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Yes. 1,370 objects of a tenant; the biggest simulated |
 | 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Not yet |
 | 307 | SailPoint's preview finds nothing, though something is missing, or the tenant changed since the plan | Blocked by the app's own checks; the deploy stops before it writes | handmade | Yes. Both |
