@@ -34,7 +34,7 @@ import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalu
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
 import { Matched, apart, matchReferences, namesOf, twins } from './matchrefs';
-import { missingAttributes } from './idattributes';
+import { deleteAttribute, missingAttributes, withTargetsAttributes } from './idattributes';
 import { keepSourceParts } from './sourcekeeps';
 import { withKeptAttributes } from './schemakept';
 import { INSIDE_TYPES, nameInside } from './plainids';
@@ -399,6 +399,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // A logo that didn't change in Git stays as the target has it, once its branding is there.
   const brands = new Set(targetExport.objects.map(keyOf).filter((k) => k.startsWith('BRANDING_CONFIG::')).map((k) => k.toLowerCase()));
   bundle = { ...bundle, objects: bundle.objects.filter((x) => !(x.object?.unchanged && brands.has(`branding_config::${String((x.object as any).source).toLowerCase()}`))) };
+  const attributes = targetExport.objects.find((x) => x.self?.type === 'IDENTITY_OBJECT_CONFIG');
+  bundle = { ...bundle, objects: bundle.objects.map((x) => (x.self?.type === 'IDENTITY_OBJECT_CONFIG' ? withTargetsAttributes(x, attributes) : x)) };
   if (o.bringsBack) {
     const there = new Set(targetExport.objects.map((x) => `delete::${keyOf(x)}`.toLowerCase())), gone = bundle.objects.map(keyOf).filter((k) => k.startsWith('DELETE::') && !there.has(k.toLowerCase()));
     if (gone.length) {
@@ -1531,7 +1533,7 @@ export function cameWithNew(key: string, created: string[]): boolean {
 
 /** SP-Config import for the types it supports, then each other object through its own API. */
 /** Types restored through their own API on rollback (they can hold a secret). */
-const SECRET_TYPES_ROLLBACK = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
+const SECRET_TYPES_ROLLBACK = new Set(['IDENTITY_OBJECT_CONFIG', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
 
 /** The app's data folder a deployment folder sits in (<data>/runs/<id>), for attachments and safety results. */
 export function dataDirOfRun(run: Run): string {
@@ -1552,7 +1554,9 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   };
   // Only what the plan lists is written: an object it calls unchanged is left alone, so nothing happens that nobody approved.
   const planned = run.load<Plan>('plan.json'), listed = new Set([...planned.adds, ...Object.keys(planned.modifies)]);
-  const isListed = (it: SpItem) => listed.has(keyOf(it)) || PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || keyOf(it).startsWith('SOURCE::');
+  const isListed = (it: SpItem) => listed.has(keyOf(it)) || PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || (keyOf(it).startsWith('SOURCE::') && sourceHasMore(keyOf(it)));
+  // A source the plan calls unchanged can still get a file, a secret or a list of its own. Without one of those it is left alone too.
+  const sourceHasMore = (k: string): boolean => { const s = cov?.sources.find((x) => x.key === k); return !s || s.create || s.route !== 'import' || !!(s.changes.length || s.secrets.length || s.needed.length || s.files.length || s.keptLists.length || s.strippedLists.length); };
   const importable = bundle.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]) && routeOf(it) === 'import' && isListed(it));
   // References in fields that stay the target's own aren't looked up: those fields are never written.
   const objs = asWritten(bundle.objects, run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects, policy.extras.never_copy, dataDirOfRun(run)).filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import' && isListed(it));
@@ -2531,6 +2535,14 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   const cleanup: CleanupResult = o.deleteAdded ? await deleteAdded(target, addedHere.filter((k) => !held.has(k)), o.say) : { deleted: [], failed: [] };
   cleanup.deleted.unshift(...launchersDeleted);
   cleanup.failed.unshift(...launchersFailed);
+  // The identity attributes it added to the tenant's list, once the profiles that fill them are gone. The list was there before, so it is put
+  // back in any case; while a profile of this deployment stays, SailPoint keeps the attribute it fills.
+  const attributesLeft: string[] = [];
+  for (const name of run.load<string[]>('attributes-created.json', [])) {
+    const key = `IDENTITY_OBJECT_CONFIG::${name}`, r = await deleteAttribute(target, name);
+    if (r === true) cleanup.deleted.push(key);
+    else { if (o.deleteAdded) cleanup.failed.push({ key, reason: r }); attributesLeft.push(key); }
+  }
   // Custom connectors this deployment created (a version uploaded to an existing one can't be taken back).
   const madeConnectors = run.load<{ id: string; alias: string }[]>('connectors-created.json', []);
   const connectorsLeft: string[] = [];
@@ -2585,7 +2597,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
     deleted: cleanup.deleted,
     deleteFailed: cleanup.failed,
     ...(cleanup.waitUntil ? { deleteWaitsUntil: cleanup.waitUntil } : {}),
-    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k) && !held.has(k)), ...connectorsLeft, ...filesLeft],
+    manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k) && !held.has(k)), ...attributesLeft, ...connectorsLeft, ...filesLeft],
     ...(notPutBack.length ? { notPutBack } : {}),
     ...(held.size || neverChanged.size ? { requestsWaiting: [...held, ...rulesBefore.filter((r) => r.state === 'waiting' && neverChanged.has(r.key)).map((r) => r.key)].sort() } : {}),
     ...(restoreWaiting.length ? { restoreWaiting } : {}),
@@ -2607,7 +2619,8 @@ export async function retryCleanup(run: Run, target: IscClient, actor: string, s
   const added = new Set(p.adds);
   const made = run.load<{ id: string; alias: string }[]>('connectors-created.json', []);
   const launchers = run.load<{ id: string; name: string }[]>('launchers-created.json', []);
-  const left = rec.manualCleanup.filter((k) => added.has(k) || made.some((m) => `CUSTOM_CONNECTOR::${m.alias}` === k) || launchers.some((l) => `LAUNCHER::${l.name}` === k));
+  const ofAttributes = new Set(run.load<string[]>('attributes-created.json', []).map((n) => `IDENTITY_OBJECT_CONFIG::${n}`));
+  const left = rec.manualCleanup.filter((k) => added.has(k) || ofAttributes.has(k) || made.some((m) => `CUSTOM_CONNECTOR::${m.alias}` === k) || launchers.some((l) => `LAUNCHER::${l.name}` === k));
   if (!left.length) throw new IscError('Nothing is left to delete.');
   const first: CleanupResult = { deleted: [], failed: [] };
   for (const k of left.filter((x) => x.startsWith('LAUNCHER::'))) {
@@ -2617,10 +2630,14 @@ export async function retryCleanup(run: Run, target: IscClient, actor: string, s
   const off = await takeFilesOff(run, target, connectorFilesSent(run).filter((f) => left.includes(f.key)));
   first.deleted.push(...off.deleted);
   first.failed.push(...off.failed);
-  const objects = left.filter((k) => !/^(CUSTOM_CONNECTOR|LAUNCHER|CONNECTOR_FILE)::/.test(k));
+  const objects = left.filter((k) => !/^(CUSTOM_CONNECTOR|LAUNCHER|CONNECTOR_FILE)::/.test(k) && !ofAttributes.has(k));
   const cleanup: CleanupResult = objects.length ? await deleteAdded(target, objects, say) : { deleted: [], failed: [] };
   cleanup.deleted.unshift(...first.deleted);
   cleanup.failed.unshift(...first.failed);
+  for (const k of left.filter((x) => ofAttributes.has(x))) {
+    const r = await deleteAttribute(target, k.split('::').slice(1).join('::'));
+    if (r === true) cleanup.deleted.push(k); else cleanup.failed.push({ key: k, reason: r });
+  }
   for (const k of left.filter((x) => x.startsWith('CUSTOM_CONNECTOR::'))) {
     const m = made.find((c) => `CUSTOM_CONNECTOR::${c.alias}` === k)!;
     try {

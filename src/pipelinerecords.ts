@@ -78,7 +78,7 @@ export const pipelineOf = (run: Run): PipelineMeta | null => run.load<PipelineMe
 
 /** What a pipeline may send, and which of it is replaced by a later plan. Anything else in a message is left out. */
 export const RECORD_JSON = ['plan.json', 'approvals.json', 'bundle.json', 'deploy.json', 'deploy-journal.json', 'verify.json', 'rollback.json',
-  'rule-approvals.json', 'left-for-later.json', 'connectors-created.json', 'connectors-updated.json', 'launchers-created.json', 'never-reached.json'];
+  'rule-approvals.json', 'left-for-later.json', 'connectors-created.json', 'connectors-updated.json', 'launchers-created.json', 'attributes-created.json', 'never-reached.json'];
 export const RECORD_TEXT = ['plan.md', 'audit.jsonl'];
 
 /** A folder name for a pipeline's deployment: which pipeline, then its own name for it. */

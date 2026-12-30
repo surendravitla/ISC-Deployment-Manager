@@ -555,6 +555,14 @@
       "/workflows/v1",
       "/v3/workflows"
     ],
+    "identity_attributes": [
+      "/identity-attributes/v1",
+      "/beta/identity-attributes"
+    ],
+    "identity_attribute": [
+      "/identity-attributes/v1/{name}",
+      "/beta/identity-attributes/{name}"
+    ],
     "launchers": [
       "/launchers/v1",
       "/beta/launchers"

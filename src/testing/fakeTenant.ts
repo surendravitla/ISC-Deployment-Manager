@@ -699,6 +699,8 @@ export class FakeTenant {
         .filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice(8)));
       // A refused object fails its whole type in that import job, as SailPoint's own services do; the preview doesn't see it.
       const badTypes = new Set(preview ? [] : (doc.objects as SpItem[]).filter((o) => this.refusedOnImport.has(`${o.self!.type}::${o.self!.name}`)
+        // SailPoint refuses the whole list of identity attributes when one of them is new.
+        || o.self!.type === 'IDENTITY_OBJECT_CONFIG'
         // SailPoint changes only the attributes of a transform that is there.
         || (o.self!.type === 'TRANSFORM' && this.objects[`TRANSFORM::${o.self!.name}`] && (this.objects[`TRANSFORM::${o.self!.name}`].object as any)?.type !== (o.object as any)?.type)).map((o) => o.self!.type!));
       for (const it of doc.objects as SpItem[]) {

@@ -1047,6 +1047,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     ...run.load<{ alias: string }[]>('connectors-created.json', []).map((c) => ({ key: `CUSTOM_CONNECTOR::${c.alias}`, warning: 'Deleting a custom connector also removes its versions; sources that use it stop working.' })),
     // Launchers the deploy created for new interactive workflows.
     ...run.load<{ name: string }[]>('launchers-created.json', []).map((l) => ({ key: `LAUNCHER::${l.name}`, warning: null })),
+    ...run.load<string[]>('attributes-created.json', []).map((n) => ({ key: `IDENTITY_OBJECT_CONFIG::${n}`, warning: 'SailPoint deletes an identity attribute only when no identity profile fills it.' })),
   ];
   const paused = pausedJ ? {
     since: pausedJ.firstPausedAt ?? pausedJ.startedAt, reason: pausedJ.pause?.reason ?? 'unavailable', message: pausedJ.pause?.message ?? '',

@@ -696,6 +696,8 @@ export function prepareImportItem(item: SpItem, targetFull: any | null, names: S
   const copy = structuredClone(item);
   const stripped: string[] = [];
   if (targetFull && copy.object) {
+    // A file written by hand may not say the type. The import takes that for another one, which it never allows.
+    if (copy.object.type === undefined && targetFull.type) copy.object.type = targetFull.type;
     for (const lp of secretLists(targetFull, new Set([...names, ...declaredSecretNames(targetFull)]))) {
       if (getAt(copy.object, lp) !== undefined) { deleteAt(copy.object, lp); stripped.push(pathText(lp)); }
     }

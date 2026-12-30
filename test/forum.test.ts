@@ -129,7 +129,7 @@ for (const [kind, body] of Object.entries(KINDS)) {
   });
 }
 
-test('identity attributes go in before the identity profile that fills them, by an import of their own; rules and transforms before the sources', async () => {
+test('identity attributes go in before the identity profile that fills them, by a call of their own; rules and transforms before the sources', async () => {
   const { sbx, prd } = env;
   prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'displayName' }] });
   sbx.add(item('SOURCE', 'HR', {}, 'S-1')); prd.add(item('SOURCE', 'HR', {}, 'P-1'));
@@ -143,7 +143,8 @@ test('identity attributes go in before the identity profile that fills them, by 
   assert.deepEqual(p.blockers, []);
   assert.deepEqual(p.coverage.order.map((s: any) => s.keys), [['TRANSFORM::Acme T'], ['IDENTITY_OBJECT_CONFIG::Identity'], ['IDENTITY_PROFILE::Acme People']]);
   await deploy('F11');
-  assert.deepEqual(seen, [['TRANSFORM'], ['IDENTITY_OBJECT_CONFIG'], ['IDENTITY_PROFILE']]);
+  assert.deepEqual(seen, [['TRANSFORM'], ['IDENTITY_PROFILE']], 'SailPoint refuses the list of attributes in an import: they have a call of their own');
+  assert.ok(prd.writes.some((w) => w.key === 'IDENTITY_ATTRIBUTE::costCentre'));
   const all = DEPLOY_ORDER.flatMap((x) => x.types), at = (t: string) => all.indexOf(t);
   assert.ok(at('ORG_CONFIG') < at('RULE') && at('RULE') < at('TRANSFORM') && at('TRANSFORM') < at('SOURCE') && at('SOURCE') < at('IDENTITY_OBJECT_CONFIG') && at('IDENTITY_OBJECT_CONFIG') < at('IDENTITY_PROFILE') && at('IDENTITY_PROFILE') < at('LIFECYCLE_STATE'));
 });
@@ -172,7 +173,6 @@ test('ids inside the filter and the steps of a workflow become the ones of the t
 test('an identity profile brings the identity attributes the target lacks, added to the target\'s own, and a rollback takes them away', async () => {
   const { sbx, prd } = env;
   const attr = (name: string, x: object = {}) => ({ name, displayName: name, attributeSources: [{ type: 'rule', properties: '' }], ...x });
-  prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'displayName' }, { name: 'onlyProd' }] });
   sbx.add(item('SOURCE', 'HR', {}, 'S-1')); prd.add(item('SOURCE', 'HR', {}, 'P-1'));
   sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('displayName', { searchable: true }), attr('costCentre'), attr('onlySandbox')] }, 'S-I'));
   prd.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('displayName'), attr('onlyProd')] }, 'P-I'));
@@ -187,7 +187,8 @@ test('an identity profile brings the identity attributes the target lacks, added
   const now = (prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails;
   assert.deepEqual(now.map((d: any) => d.name), ['displayName', 'onlyProd', 'costCentre'], 'nothing else of the sandbox, nothing of the target lost');
   assert.deepEqual(now[0], was.objectAttributeDetails[0]);
-  await back('G2');
+  assert.equal(await cli('rollback', '--run', 'runs/G2', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  assert.ok(json('runs/G2/rollback.json').deleted.includes('IDENTITY_OBJECT_CONFIG::costCentre'));
   assert.deepEqual((prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails.map((d: any) => d.name), ['displayName', 'onlyProd']);
 });
 
@@ -364,4 +365,19 @@ test('a feature that is off: a pipeline is told where in policy.json, the app wh
   assert.match(featureOffText('tenant_values'), /Settings, Features\.$/);
   rulesAreAFile(true);
   try { assert.match(featureOffText('tenant_values'), /in policy\.json, under "extras", "features": "tenant_values": true\.$/); } finally { rulesAreAFile(false); }
+});
+
+test('the list of identity attributes itself: one is new, one is changed, what only the target has stays; the rollback puts all of it back', async () => {
+  const { sbx, prd } = env, attr = (name: string, x: object = {}) => ({ name, displayName: name, attributeSources: [{ type: 'rule', properties: name }], ...x });
+  sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge number' }), attr('costCentre')] }, 'S-I'));
+  prd.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge', attributeSources: null }), attr('onlyProd')] }, 'P-I'));
+  const list = () => (prd.objects['IDENTITY_OBJECT_CONFIG::Identity'].object as any).objectAttributeDetails.map((d: any) => [d.name, d.displayName]);
+  const was = list(), p = await plan('IA', ['IDENTITY_OBJECT_CONFIG::Identity']);
+  assert.deepEqual(p.modifies['IDENTITY_OBJECT_CONFIG::Identity'].map((c: any) => c.path).sort(), ['objectAttributeDetails[badge].displayName', 'objectAttributeDetails[costCentre]'], 'nothing is shown as taken away');
+  await deploy('IA');
+  assert.deepEqual(list(), [['badge', 'Badge number'], ['onlyProd', 'onlyProd'], ['costCentre', 'costCentre']]);
+  const again = await plan('IA2', ['IDENTITY_OBJECT_CONFIG::Identity']);
+  assert.deepEqual([again.adds, again.modifies], [[], {}]);
+  await back('IA');
+  assert.deepEqual(list(), was);
 });

@@ -18,6 +18,7 @@ import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
 import { isMasked, canon, declaredSecretNames, pathText, secretPaths } from './secrets';
+import { writeAttributes } from './idattributes';
 import { DEPLOY_ORDER, importPhaseOf, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
@@ -268,6 +269,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     else if (feat && EXTRA_TYPES[type] || type === 'ORG_CONFIG') { if (useFeature(feat!, key)) cov.routes[key] = 'object'; }
     // SailPoint's import takes a rule only with the signature its own export gave it. One written or edited in Git has none.
     if (type === 'CONNECTOR_RULE' && originOf(i.bundle)) cov.routes[key] = 'object';
+    // It refuses the list of identity attributes as soon as one of them is new: each has a call of its own.
+    if (type === 'IDENTITY_OBJECT_CONFIG') cov.routes[key] = 'object';
     if (type === 'CONNECTOR_FILE') useFeature('connector_files', key);
     if (type === 'BRANDING_LOGO' && useFeature('branding', key)) {
       const b = String((it.object as any).source);
@@ -801,6 +804,11 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
   };
 
   const handlers: Record<string, ObjectHandler> = { ...extra };
+  handlers.IDENTITY_OBJECT_CONFIG = async (w) => {
+    const fields = await writeAttributes(c.target, w.body, w.current, { rollback: c.rollback === true, say: w.say,
+      created: (name) => c.run.save('attributes-created.json', [...new Set([...c.run.load<string[]>('attributes-created.json', []), name])]) });
+    return { action: fields.length ? 'updated' : 'unchanged', id: String(w.current?.self?.id ?? w.item.self?.id ?? ''), fields };
+  };
   // Kept with the deployment: one that paused half-way doesn't send them again.
   const uploadedNow = new Set<string>(c.rollback ? [] : c.run.load<string[] | null>(FILES_SENT, null) ?? []);
   const sent = (source: string, f: { name: string; sha256: string }) => {

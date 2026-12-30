@@ -409,6 +409,18 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     send(204, {});
     return true;
   }
+  // Identity attributes: one list for the tenant, each with a call of its own.
+  if ((mm = path.match(/^\/identity-attributes\/v1(?:\/([^/]+))?$/))) {
+    const it = ofType('IDENTITY_OBJECT_CONFIG')[0], list: any[] = ((it?.object as any)?.objectAttributeDetails ?? []), n = decodeURIComponent(mm[1] ?? '');
+    if (m === 'GET' && !mm[1]) { send(200, Number(url.searchParams.get('offset') ?? 0) ? [] : list.map((d) => ({ name: d.name, displayName: d.displayName ?? d.name, type: d.type ?? 'string', multi: !!d.multi, searchable: !!d.searchable, standard: !!d.standard, system: !!d.system, sources: [] }))); return true; }
+    const put = (next: any[]) => store('IDENTITY_OBJECT_CONFIG', 'Identity', { ...(it?.object ?? {}), id: it?.self?.id ?? id(), objectAttributeDetails: next });
+    const kept = (b: any) => ({ name: b.name, displayName: b.displayName, attributeSources: null, ...(b.searchable ? { searchable: true } : {}) });
+    if (m === 'POST') { const b = body(); put([...list, kept(b)]); f.writes.push({ op: 'create', key: `IDENTITY_ATTRIBUTE::${b.name}`, body: b }); send(201, b); return true; }
+    if (!list.some((d) => d.name === n)) { send(404, {}); return true; }
+    if (m === 'PUT') { const b = body(); put(list.map((d) => (d.name === n ? { ...d, ...kept(b), attributeSources: d.attributeSources } : d))); f.writes.push({ op: 'put', key: `IDENTITY_ATTRIBUTE::${n}`, body: b }); send(200, b); return true; }
+    if (ofType('IDENTITY_PROFILE').some((p) => JSON.stringify((p.object as any)?.identityAttributeConfig ?? '').includes(`"identityAttributeName":"${n}"`))) { send(400, { detailCode: '400.1', messages: [{ text: `Identity attribute ${n} is in use` }] }); return true; }
+    put(list.filter((d) => d.name !== n)); f.deleted.push(`IDENTITY_ATTRIBUTE::${n}`); send(204, {}); return true;
+  }
     if (path === '/launchers/v1') {
     if (m === 'GET') { send(200, { items: x.launchers }); return true; }
     if (m === 'POST') { const b = { ...body(), id: id() }; x.launchers.push(b); f.writes.push({ op: 'create', key: `LAUNCHER::${b.name}`, body: b }); send(201, b); return true; }

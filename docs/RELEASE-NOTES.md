@@ -24,6 +24,12 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 
 - **The key of the data folder can be changed.** One start with the new key and the old one, and the saved credentials and copies of tenants are encrypted with the new one.
   The README says where the key is and who can read it.
+- **New identity attributes.** SailPoint's import refuses the whole list as soon as one of them is new, and gives no reason. Each one is created and changed with its own call now.
+  What only the target has stays, and a rollback deletes the ones the deployment created.
+- **An export that SailPoint loses.** While a tenant is very busy, an export can stay "in progress" for good. After 10 minutes the app asks again and uses the first that ends.
+  A pipeline's log says what it is waiting for.
+- **Notification templates are kept in English only.** SailPoint takes one of another language and saves it over the English one. The plan refuses it.
+- **A source from Git that the plan calls unchanged is left alone.** Before, it was sent all the same, and SailPoint refused it when its file didn't say the type.
 - **A plan starts with what matters.** The page opens with what has to be fixed and what could break something in the target, the worst first. Smaller points,
   checks that ran, values and secrets are there with one click. Approvals, the change report, the PDF for the board and the plan in a pipeline's log keep the same order.
 - **Parts of a source production looks after by itself.** Create profile, other provisioning policies, correlation, account schema, delete threshold,
