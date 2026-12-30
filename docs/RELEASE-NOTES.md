@@ -26,6 +26,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   The README says where the key is and who can read it.
 - **New identity attributes.** SailPoint's import refuses the whole list as soon as one of them is new, and gives no reason. Each one is created and changed with its own call now.
   What only the target has stays, and a rollback deletes the ones the deployment created.
+- **An extra approval for a stage alone is asked for.** Settings accepted a rule with nothing but a stage, and it never applied.
 - **An export that SailPoint loses.** While a tenant is very busy, an export can stay "in progress" for good. After 10 minutes the app asks again and uses the first that ends.
   A pipeline's log says what it is waiting for.
 - **Notification templates are kept in English only.** SailPoint takes one of another language and saves it over the English one. The plan refuses it.

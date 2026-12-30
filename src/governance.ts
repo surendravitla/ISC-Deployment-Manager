@@ -83,8 +83,8 @@ function ruleApplies(rule: ApprovalRule, keys: string[], risk: Risk, analysis: A
     checks.push(people > w.people_over);
   }
   if (w.high_findings) checks.push((analysis?.findings ?? []).some((f) => f.level === 'high'));
-  // A rule with several conditions applies when any of them is true.
-  return checks.length > 0 && checks.some(Boolean);
+  // A rule for a stage alone applies to every deployment there. With several other conditions it applies when any of them is true.
+  return checks.length ? checks.some(Boolean) : !!w.stages?.length;
 }
 
 export function approvalRequirements(policy: Policy, keys: string[], risk: Risk, analysis: Analysis | undefined, stage: string): ApprovalRequirement[] {

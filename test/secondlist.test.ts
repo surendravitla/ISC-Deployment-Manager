@@ -60,6 +60,15 @@ test('people who hold something whose contents change, or are in a state that do
   assert.ok(approvalRequirements(policy, keys, risk as any, analysis, 'target').some((r) => r.name === 'Many'));
 });
 
+test('an extra approval for a stage alone is asked for there, and nowhere else; with types too, only for those', async () => {
+  const { approvalRequirements } = await import('../src/governance');
+  const { loadPolicy } = await import('../src/policy');
+  const policy = { ...loadPolicy(), approval_rules: [
+    { name: 'Production', when: { stages: ['prod'] }, require: { groups: ['Owners'] } }, { name: 'Roles there', when: { stages: ['prod'], types: ['ROLE'] }, require: { groups: ['Owners'] } }] } as any;
+  const names = (key: string, stage: string) => approvalRequirements(policy, [key], { level: 'low' } as any, undefined, stage).slice(1).map((r) => r.name);
+  assert.deepEqual([names('TRANSFORM::A', 'prod'), names('ROLE::A', 'prod'), names('ROLE::A', 'qa')], [['Production'], ['Production', 'Roles there'], []]);
+});
+
 test('renamed objects and names that differ by accents are pointed out; unlike objects and empty ones are not', () => {
   const role = (name: string, more: object = {}) => item('ROLE', name, { name, description: `The role ${name}`, requestable: true, accessProfiles: [{ type: 'ACCESS_PROFILE', id: `${name}-1`, name: 'Acme Desk' }], membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Sales' } }, ...more }, name);
   const doc = (...objects: any[]) => ({ version: 1, tenant: 't', objects }) as any;
