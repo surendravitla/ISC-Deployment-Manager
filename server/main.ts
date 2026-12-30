@@ -86,7 +86,18 @@ async function main(): Promise<void> {
   else server.listen(config.port, ready);
 }
 
+/** Why it can't start, in words: a folder that belongs to somebody else is the usual reason in a container. */
+export function whyNot(e: NodeJS.ErrnoException): string {
+  if (['EACCES', 'EPERM'].includes(e.code ?? '') && e.path) {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    return `The program may not write to ${e.path}.${uid !== null ? ` It runs as user ${uid}: give it the folder, for example with "chown -R ${uid} <folder>" on the computer that holds it.` : ' Give the account it runs as the right to change that folder.'}`;
+  }
+  if (e.code === 'EROFS') return `${e.path} can only be read. The app needs a folder it can write to.`;
+  if (e.code === 'ENOSPC') return 'The disk is full. Make room, then start it again.';
+  return e.message;
+}
+
 main().catch((e) => {
-  console.error(`The server could not start: ${(e as Error).message}`);
+  console.error(`The server could not start: ${whyNot(e as NodeJS.ErrnoException)}`);
   process.exit(1);
 });

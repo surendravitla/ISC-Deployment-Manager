@@ -59,7 +59,8 @@ function messageText(m: any): string {
  * That passes by itself, so the import waits and is sent again, without what already went in.
  */
 const BUSY = /while identity tasks? (is|are) in progress/i;
-const BUSY_TRIES = 40;
+/** About two and a half hours: a tenant with many people can need that long after new identity profiles. */
+const BUSY_TRIES = 120;
 
 /** SailPoint runs one import at a time on a tenant: another deployment, a pipeline or somebody in the console has one running. */
 export const isOtherImport = (e: unknown): boolean => /another import is in progress/i.test(String((e as Error)?.message ?? ''));
@@ -79,7 +80,7 @@ export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportO
   let out = await importOnce(client, doc, o);
   const imported = new Set(out.imported);
   for (let i = 0; i < BUSY_TRIES && !out.preview && out.errors.length && out.errors.every((e) => BUSY.test(e.text)); i++) {
-    const seconds = Math.min(30, getPollSeconds() * 10);
+    const seconds = Math.min(i < 20 ? 30 : 60, getPollSeconds() * (i < 20 ? 10 : 20));
     o.say?.(`${client.tenantName} is working through identities and takes no identity profile until that is done; trying again in ${seconds} seconds`);
     noteWait({ seconds, tenant: client.tenantName, what: BUSY_IDENTITIES });
     await sleep(seconds);

@@ -257,7 +257,7 @@ For GitHub, GitLab, Azure DevOps and Jenkins (GH, GL, AZ, JK).
 | 173 | Freeze, missing secret, approver who deploys | Refused before anything is written | steps | Yes |
 | 174 | The app is updated while a pipeline waits | It goes on waiting | pipelineapp | Yes. JK |
 | 175 | Rules changed together with a change | The older rules count, and it is said | steps | Yes. AZ |
-| 176 | A script of the customer's own | As the guide says | steps | Not yet |
+| 176 | A script of the customer's own | As the guide says | steps | Yes. A plan, an approval by the author refused, one by somebody else, the deployment and its rollback |
 
 ## From non-production to production
 
@@ -438,7 +438,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Yes |
 | 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes |
 | 292 | Two servers on one data folder | The second one stops with the reason | shared | Yes |
-| 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Not yet |
+| 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Yes |
 | 294 | An approver leaves the group, or is no longer active, before the deploy | The deploy stops and says so | people | Not yet |
 | 295 | Retention, with a rollback that is still possible | What the rollback needs is kept | server | Not yet |
 

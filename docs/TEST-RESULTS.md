@@ -377,6 +377,9 @@ corrected, covered by an automated test, and run again on the tenants.
 | S30 | Files that still hold a value of the sandbox | Fixed | The page said only that the engine hit an error. It names the files and what to do |
 | S31 | Two servers deploy the same new workflow to one tenant in the same second | Fixed | One was deployed. SailPoint refused the other ("Names must be unique"), which then took the first one's workflow for its own; it no longer does |
 | S32 | Update of the Windows server while the old program ends by itself at that moment | Fixed | The update stopped with "Cannot find a process", and the app stayed off. It goes on now, and after any failure the app that was there is started again |
+| S33 | A pipeline script of one's own, written after the guide step by step | Pass, after a fix of the guide | Planned, the author's own approval refused, approved by another, deployed, verified, rolled back. The guide did not say that values per tenant are switched on in `policy.json`; it does now, and so does the message |
+| S34 | 30 new sources in one deployment | Fixed | It took 20 seconds more for each than before, for a list that is read once now |
+| S35 | The whole set once more, on both servers at the same time: 75 objects new, all changed, both rolled back; sources of four kinds; role, access profile, form and workflows; a connector version; a source on the company's own connector; 23 objects at once | Pass | After each deployment "the same again" had nothing to deploy, and after each rollback the earlier version had nothing to deploy either |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
 ## Still to run
