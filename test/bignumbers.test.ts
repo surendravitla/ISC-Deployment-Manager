@@ -52,3 +52,18 @@ test('Windows line ends in a script are not a change, and a file in Git keeps it
   assert.notDeepEqual(normalize(rule('a;\nc;\n')), normalize(rule('a;\nb;\n')));
   assert.match(plainBig(JSON.stringify(fromFile(`{"type":"TRANSFORM","name":"T","object":{"n":${BIG}}}`, 't.json').object)), new RegExp(BIG));
 });
+
+test('a long number in a workflow: the plan says that SailPoint rounds it, and what it becomes', async () => {
+  const { sbx } = env;
+  sbx.add(item('WORKFLOW', 'Acme Long', { enabled: false, trigger: { type: 'EVENT' }, definition: { start: 'A', steps: { A: { attributes: { id: `\u2063${BIG}`, text: BIG } } } } }));
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, extras: { features: { workflow_route: true } } }));
+  writeFileSync('select.txt', 'WORKFLOW::Acme Long\n');
+  process.env.ISCDM_POLICY = 'policy.json';
+  try {
+    await cli('export', '--out', 'bundle.json', '--select', 'select.txt');
+    const b = readFileSync('bundle.json', 'utf8').replace(/"\u2063(\d+)"/, '$1'); writeFileSync('bundle.json', b);
+    await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/L1', '--ticket', 'L1', '--title', 'L1', '--author', 'a', '--canaries', 'canaries.txt');
+  } finally { delete process.env.ISCDM_POLICY; }
+  const c = JSON.parse(readFileSync('runs/L1/plan.json', 'utf8')).cautions.map((x: any) => x.text).join('\n');
+  assert.match(c, new RegExp(`${BIG} becomes 1234567890123456800\\. Write it as text, in quotes`));
+});

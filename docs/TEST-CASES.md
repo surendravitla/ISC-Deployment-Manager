@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-307 cases. On a real tenant: 250 yes, 10 planned only, 33 not yet, 14 not needed there. A note says when only part of a case was tried.
+307 cases. On a real tenant: 252 yes, 10 planned only, 31 not yet, 14 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -423,7 +423,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 280 | An id inside the filter or a step of a workflow | The target's own id; an id of another product stays; one that is missing blocks | forum | Yes |
 | 281 | A workflow, a form and an event trigger that call a workflow by its id, all new, also calling each other | Each calls the target's | forum | Yes, workflows and a form |
 | 282 | A new workflow started from outside; a secret in an HTTP step | Created switched off with what to do next; the target's own secret stays | coverage, objectapi | Yes |
-| 283 | Values per tenant in a list: one entry, part of an entry, several in the place of one, the whole list | As written for the tenant, also from files | forum, gitdeploy | Not yet |
+| 283 | Values per tenant in a list: one entry, part of an entry, several in the place of one, the whole list | As written for the tenant, also from files | forum, gitdeploy | Yes |
 | 284 | Export to Git of a rule | Its code is a file of its own (.bsh) beside its settings, and goes back in from there | gitdeploy, objectapi | Yes |
 | 285 | A role, an access profile, a form and two workflows in one plan | All in one go, verified, rolled back | objectapi, forum | Yes |
 
@@ -432,7 +432,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 286 | SailPoint creates an object and the answer is lost | Not created twice; found when the deploy goes on | retried | Not needed |
-| 287 | A number with 19 digits | Unchanged through export, files, plan and deploy | bignumbers | Not yet |
+| 287 | A number with 19 digits | Unchanged through export, files, plan and deploy | bignumbers | Yes, except in a workflow: SailPoint rounds it there, and the plan warns |
 | 288 | Line ends of Windows in a script | No change; files in Git keep theirs | bignumbers | Not needed |
 | 289 | A field that was never filled | Added instead of replaced, which SailPoint refuses | coverage | Yes |
 | 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Yes |
@@ -457,7 +457,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Yes, changed by hand |
-| 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Yes, planned |
+| 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Yes |
 | 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Not yet |
 | 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Not yet |
 | 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Not yet |

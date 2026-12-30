@@ -43,6 +43,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **New Active Directory sources** with a smaller account schema than SailPoint gives them were refused half-way ("Unable to delete attributes").
   They are written completely now. A few attributes SailPoint never lets go (displayName, manager, sn and others) stay, the deployment says so,
   and the next plan doesn't offer to remove them again.
+- **A number of more than 15 digits in a workflow** is rounded by SailPoint, whoever writes it. The plan says so, and what it becomes: write it as text.
 - **Custom SaaS connectors.** The same package is not sent twice, and a rollback is said to have put the earlier version in use. A package that
   went up before and is not in use any more is put in use again without sending it.
 - **The security log** starts when it is connected. What was done in the first five minutes was missing.

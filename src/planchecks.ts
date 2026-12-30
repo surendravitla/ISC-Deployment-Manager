@@ -8,6 +8,7 @@
  *   Workflow secrets: SailPoint doesn't export them, so they have to be set again after the deploy.
  *   Size: very large workflows are slow to import and may be refused.
  */
+import { longNumbers } from './bignumbers';
 import { correlationGaps, identityAttributes } from './refusals';
 import { IscClient } from './client';
 import { observationsOf } from './gate';
@@ -238,6 +239,12 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       const gaps = correlationGaps(it.object, have);
       if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. SailPoint refuses such a source without a reason, or its accounts are matched to nobody. Correct its correlation, or create the attribute in ${tenant} first.` });
     }
+  }
+
+  // A workflow keeps its numbers the way JavaScript does: SailPoint rounds a long one, whoever writes it.
+  for (const it of bundle.objects.filter((x) => x.self?.type === 'WORKFLOW')) {
+    const long = longNumbers(it.object);
+    if (long.length) out.cautions.push({ id: `long-number:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: SailPoint rounds a number of more than 15 digits in a workflow: ${long.slice(0, 3).map((n) => `${n} becomes ${BigInt(Number(n)).toString() === n ? n : JSON.stringify(Number(n))}`).join(', ')}. Write it as text, in quotes, to keep every digit.` });
   }
 
   // Owners are looked up together, 40 names a search, instead of one search each.

@@ -13,5 +13,11 @@ export function keepBig(text: string): string {
 }
 export const parseBig = <T = any>(text: string): T => JSON.parse(keepBig(text)) as T;
 
+/** The long whole numbers in something read with parseBig, as they are written. */
+export function longNumbers(v: unknown): string[] {
+  if (typeof v === 'string') return v.startsWith(MARK) ? [v.slice(1)] : [];
+  return v && typeof v === 'object' ? [...new Set(Object.values(v).flatMap(longNumbers))] : [];
+}
+
 /** JSON text with the marked ones as numbers again. */
 export const plainBig = (json: string): string => (json.includes(MARK) ? json.replace(/"\u2063(-?\d+)"/g, '$1').replace(/\u2063(?=-?\d{16})/g, '') : json);
