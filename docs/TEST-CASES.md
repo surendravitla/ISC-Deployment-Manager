@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-307 cases. On a real tenant: 218 yes, 2 planned only, 73 not yet, 14 not needed there. A note says when only part of a case was tried.
+307 cases. On a real tenant: 236 yes, 16 planned only, 41 not yet, 14 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -311,7 +311,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 208 | Backup, then restore on another server | Deployments, settings and sealed records are readable |  | Yes. Restored on the same server, read without an error |
 | 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes. On version 1.1; 1.2 not yet |
 | 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Not yet |
-| 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Not yet |
+| 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Yes |
 | 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Yes. The proxy; the certificate not yet |
 | 213 | Upgrade of either, with its data | Everything kept |  | Yes. The server |
 
@@ -334,7 +334,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 221 | Two people plan the same object; the first is deployed | The second is stopped before anything is written, and planned again shows only their own change | developers | Yes |
 | 222 | The second plans from an older copy, without the first one's change | The plan says whose change it would take back, and which fields | developers | Yes |
 | 223 | The first is rolled back after the second was deployed: in the app, from a pipeline | Stopped, with what would be undone; goes ahead when that is asked for | developers, app | Yes |
-| 224 | Windows edition, first start: alone, or a team in one shared folder | Two questions, no file to edit; the second person only signs in | server | Not yet |
+| 224 | Windows edition, first start: alone, or a team in one shared folder | Two questions, no file to edit; the second person only signs in | server | Yes. A team in one shared folder; alone on version 1.1 |
 
 ## What an object needs
 
@@ -368,11 +368,11 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 243 | Planned on one laptop, approved on another, deployed on the first | Each sees the other's step at once; the author can't approve | team | Not yet |
-| 244 | Two laptops deploy at one moment, or change the same object | One waits; the second is held until planned again | team | Not yet |
-| 245 | A laptop is closed in the middle of a deployment | The others are told in time; any deployer goes on, and nothing is written twice | team | Not yet |
+| 243 | Planned on one laptop, approved on another, deployed on the first | Each sees the other's step at once; the author can't approve | team | Yes |
+| 244 | Two laptops deploy at one moment, or change the same object | One waits; the second is held until planned again | team | Yes |
+| 245 | A laptop is closed in the middle of a deployment | The others are told in time; any deployer goes on, and nothing is written twice | team | Yes. Closed before the first write and in the middle of an import |
 | 246 | A laptop is closed in the middle of a rollback | "Rollback stopped part-way"; rolled back again it is finished | team, cutoff | Yes. On the server, 5,000 objects; two laptops not yet |
-| 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Not yet |
+| 247 | The shared folder goes away, also during a deployment | Said with its name; nothing is made in its place; it goes on when it is back | team, cutoff | Yes. Said by name; the check after the deployment waits for it since then |
 | 248 | Lost lines, refused calls and expired sign-ins at random moments of a deployment and a rollback | Started again, both end as planned; nothing twice | faults | Not needed |
 | 249 | The program is killed at random moments, also twice | As 248 | killed, crash | Yes. The server, at object 41 of 85 |
 | 250 | Something needs a held-back object by its name only: a create policy, another transform | Held back with it; "Deploy held-back objects" takes what is needed first | importparts, needs | Yes |
@@ -391,15 +391,15 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 261 | A plan with blockers, points that could break something and smaller ones | Blockers, then the worst first, then the smaller ones folded with their number; nothing left out | priority, screens | Not yet |
-| 262 | The same on Approvals, in the change report, the PDF for the board and a pipeline's log | The same order | priority, versions, screens | Not yet |
+| 261 | A plan with blockers, points that could break something and smaller ones | Blockers, then the worst first, then the smaller ones folded with their number; nothing left out | priority, screens | Yes |
+| 262 | The same on Approvals, in the change report, the PDF for the board and a pipeline's log | The same order | priority, versions, screens | Yes, on the page and in the PDF |
 | 263 | More than five points of a kind | Five are shown, and a button shows the rest | screens | Not yet |
 
 ## Tokens and clients that end
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 264 | End date, owner and last use of the token in use, for every connection | Shown in the person's time zone and the tenant's; no secret read | expiry | Not yet |
+| 264 | End date, owner and last use of the token in use, for every connection | Shown in the person's time zone and the tenant's; no secret read | expiry | Yes |
 | 265 | A token without an end date; an API client; one that may not be read | Told apart, each in its own words | expiry | Not yet |
 | 266 | 30, 14, 7 and 1 days before, and when it ended | One warning each: in the app, by message, in a pipeline's log | expiry | Not yet |
 | 267 | The token ends before the deploy window does | The plan is blocked; within a week it is a caution | expiry | Not yet |
@@ -411,12 +411,12 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 271 | Create profile, other policies, correlation, schema, delete threshold, schedules, attribute sync, native change detection: each switched to stay | The target keeps its own, the plan says which; a new source gets all; only for named sources if asked | forum | Not yet |
+| 271 | Create profile, other policies, correlation, schema, delete threshold, schedules, attribute sync, native change detection: each switched to stay | The target keeps its own, the plan says which; a new source gets all; only for named sources if asked | forum | Yes, planned: create profile, correlation and schema |
 | 272 | A source refused with SOURCE_IMPORT_FAILED and no reason | Owner, cluster and correlation are looked up and the cause is named; the bare code is never shown | forum | Not yet |
 | 273 | Correlation by an attribute the target lacks | Said in the plan | forum | Not yet |
-| 274 | Two entitlements of one name on one source | The one with the same attribute and value; without one the plan stops; the wrong one of the two is a change | forum, everyfeature | Not yet |
+| 274 | Two entitlements of one name on one source | The one with the same attribute and value; without one the plan stops; the wrong one of the two is a change | forum, everyfeature | Yes, by value. On version 1.1 |
 | 275 | A rollback of an access profile whose entitlement, or an object whose owner, has a namesake | Put back by its id | forum | Not yet |
-| 276 | JDBC with merging, delimited file, Active Directory, web services: one field changed, deployed, planned again, rolled back | Only that field moves; planning again finds nothing; the source is exactly as before | forum | Not yet |
+| 276 | JDBC with merging, delimited file, Active Directory, web services: one field changed, deployed, planned again, rolled back | Only that field moves; planning again finds nothing; the source is exactly as before | forum | Yes: delimited file, JDBC and web services. Active Directory keeps a few attributes SailPoint never lets go |
 | 277 | A new identity profile with its source and lifecycle state | Created, verified, rolled back | needs, coverage | Yes |
 | 278 | A profile that fills an identity attribute the target lacks | Blocked by name; with the switch on, the attribute is added to the target's own and goes in before the profile | forum, secondlist | Planned only. The attributes are one object the whole tenant shares |
 | 279 | The order of kinds: settings, rules, transforms, sources, identity attributes, profiles, access profiles, roles, workflows, lifecycle states | As listed, each in a step of its own | forum | Yes |
@@ -425,7 +425,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 282 | A new workflow started from outside; a secret in an HTTP step | Created switched off with what to do next; the target's own secret stays | coverage, objectapi | Yes |
 | 283 | Values per tenant in a list: one entry, part of an entry, several in the place of one, the whole list | As written for the tenant, also from files | forum, gitdeploy | Not yet |
 | 284 | Export to Git of a rule | Its code is a file of its own (.bsh) beside its settings, and goes back in from there | gitdeploy, objectapi | Yes |
-| 285 | A role, an access profile, a form and two workflows in one plan | All in one go, verified, rolled back | objectapi, forum | Not yet |
+| 285 | A role, an access profile, a form and two workflows in one plan | All in one go, verified, rolled back | objectapi, forum | Yes |
 
 ## Faults that came up while testing on real tenants
 
@@ -434,10 +434,10 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 286 | SailPoint creates an object and the answer is lost | Not created twice; found when the deploy goes on | retried | Not needed |
 | 287 | A number with 19 digits | Unchanged through export, files, plan and deploy | bignumbers | Not yet |
 | 288 | Line ends of Windows in a script | No change; files in Git keep theirs | bignumbers | Not needed |
-| 289 | A field that was never filled | Added instead of replaced, which SailPoint refuses | coverage | Not yet |
+| 289 | A field that was never filled | Added instead of replaced, which SailPoint refuses | coverage | Yes |
 | 290 | One object written in part | The deployment counts as part-way and can be rolled back | coverage | Not yet |
 | 291 | A secret typed into the body of a request | Named in the plan, shown nowhere, taken out of an export | secondlist | Yes. The plan; the export not yet |
-| 292 | Two servers on one data folder | The second one stops with the reason | shared | Not yet |
+| 292 | Two servers on one data folder | The second one stops with the reason | shared | Yes |
 | 293 | An older version meets a folder a newer one has written to | Refuses before it writes | shared | Not yet |
 | 294 | An approver leaves the group, or is no longer active, before the deploy | The deploy stops and says so | people | Not yet |
 | 295 | Retention, with a rollback that is still possible | What the rollback needs is kept | server | Not yet |
@@ -446,9 +446,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 296 | Any two connected tenants compared | What only one has, what differs, a file for Excel; nothing written | versions, screens | Not yet |
+| 296 | Any two connected tenants compared | What only one has, what differs, a file for Excel; nothing written | versions, screens | Yes |
 | 297 | The earlier versions of an object, one planned again | Deployed like any change, and rolled back | versions, screens | Not yet |
-| 298 | The change request as a PDF | Opens; says who, what, risk, checks and the way back | versions, screens | Not yet |
+| 298 | The change request as a PDF | Opens; says who, what, risk, checks and the way back | versions, screens | Yes |
 | 299 | Good practice: nine checks and rules for names | A caution each; nothing while off | siem, everysetting | Not yet |
 | 300 | The security log: Splunk, Microsoft Sentinel, syslog | Each line once and in order; sent later when it was away | siem | Not yet |
 
@@ -456,7 +456,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Not yet |
+| 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Yes, changed by hand |
 | 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Not yet |
 | 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Not yet |
 | 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Not yet |

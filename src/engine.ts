@@ -2981,6 +2981,8 @@ export async function saveConnectionSettings(o: EngineOptions, viewer: Viewer | 
   const policy = policyOf(o);
   const r = await withLock(dataDirOf(o), 'connections', 'Connections', () => saveConnections(dataDirOf(o), connectionGroups(policy.stages), list, viewer.name));
   if (r.problems.length) throw new EngineError(`Not saved:\n- ${r.problems.join('\n- ')}`, 400);
+  // The security log starts here, not at the next round: what is done in the minutes between belongs to it.
+  if (r.changed.some((k) => k.startsWith('SIEM_'))) { applyConnections(dataDirOf(o)); if (siemsSet().some((k) => !siemState(dataDirOf(o), k))) await forwardDue(o); }
   return { ...(await getSettings(o, viewer)), changed: r.changed.length ? ['connections'] : [] };
 }
 
