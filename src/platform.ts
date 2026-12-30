@@ -78,7 +78,7 @@ export function loadRules(dataDir?: string | null): RulesFile {
       const base = JSON.parse(readFileSync(BUNDLED, 'utf8')) as Record<string, unknown>;
       const mine = file as unknown as Record<string, unknown>;
       for (const k of Object.keys(base)) if (mine[k] === undefined) mine[k] = base[k];
-      for (const k of ['endpoints', 'endpoint_headers', 'never_copy']) {
+      for (const k of ['endpoints', 'endpoint_headers', 'moved', 'never_copy']) {
         mine[k] = { ...((base[k] as object) ?? {}), ...((mine[k] as object) ?? {}) };
       }
     } catch { /* the local copy is used as it is */ }

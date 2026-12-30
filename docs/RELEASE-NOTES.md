@@ -25,7 +25,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **The key of the data folder can be changed.** One start with the new key and the old one, and the saved credentials and copies of tenants are encrypted with the new one.
   The README says where the key is and who can read it.
 - **SailPoint's APIs are watched.** Settings, SailPoint platform lists each one the app uses and says which are experimental or ending. A daily look tells the admins
-  when one stops answering, and a weekly check in the repository compares the list with what SailPoint publishes.
+  when one stops answering. A weekly check in the repository compares the list with what SailPoint publishes, and prepares the change where a call has a newer version:
+  somebody reads it, tries it on a test tenant and merges it. A call that moved goes to its new address by itself.
 - **Times in the reader's own time zone.** The pages use the browser's; messages use that of the person who deploys, or a fixed one (Settings, Notifications).
 - **A deployment that waits for a limit is said once.** It goes on by itself, and the next message is the result. The limit is named in plain words.
 - **New identity attributes.** SailPoint's import refuses the whole list as soon as one of them is new, and gives no reason. Each one is created and changed with its own call now.

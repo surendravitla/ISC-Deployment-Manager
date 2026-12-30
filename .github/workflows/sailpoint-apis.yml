@@ -1,12 +1,16 @@
 # Once a week: compares the SailPoint APIs this app calls (rules/sailpoint-apis.json) with those in the newest client SailPoint publishes.
-# One that is gone, deprecated or experimental now becomes an issue here. No tenant is asked, and no secret is needed.
+# One that is gone, deprecated or experimental now becomes an issue here. Where SailPoint has a newer version of the same call, the change of the
+# rules file is prepared as a pull request, after all tests ran with it. Nothing reaches a user before somebody has read it, tried it on a test
+# tenant and merged it. No tenant is asked, and no secret is needed. For the pull request, Settings, Actions, General needs
+# "Allow GitHub Actions to create and approve pull requests"; without it the issue names the branch.
 name: sailpoint-apis
 on:
   schedule: [{ cron: "23 7 * * 1" }]
   workflow_dispatch: {}
 permissions:
-  contents: read
+  contents: write
   issues: write
+  pull-requests: write
 jobs:
   compare:
     runs-on: ubuntu-latest
@@ -17,13 +21,31 @@ jobs:
       - name: Get the newest client, without running anything of it
         run: mkdir -p /tmp/newest && cd /tmp/newest && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund sailpoint-api-client@latest
       - name: Compare
-        env: { GH_TOKEN: "${{ github.token }}" }
+        id: compare
         run: |
           code=0
-          node scripts/sailpoint-apis.mjs --against /tmp/newest/node_modules/sailpoint-api-client > changes.md || code=$?
+          node scripts/sailpoint-apis.mjs --update /tmp/newest/node_modules/sailpoint-api-client > changes.md || code=$?
           cat changes.md >> "$GITHUB_STEP_SUMMARY"
           if [ "$code" = 0 ]; then exit 0; fi
           [ -s changes.md ] || { echo "The comparison itself failed." >&2; exit 1; }
+          echo "news=yes" >> "$GITHUB_OUTPUT"
+          git diff --quiet -- rules || echo "prepared=yes" >> "$GITHUB_OUTPUT"
+      - name: Run all tests with the prepared change
+        if: steps.compare.outputs.prepared == 'yes'
+        id: tests
+        continue-on-error: true
+        run: npm ci --no-audit --no-fund && npm test
+      - name: Open the pull request and the issue
+        if: steps.compare.outputs.news == 'yes'
+        env: { GH_TOKEN: "${{ github.token }}", PREPARED: "${{ steps.compare.outputs.prepared }}", TESTS: "${{ steps.tests.outcome }}" }
+        run: |
           title="SailPoint changed APIs this app uses"
+          if [ "$PREPARED" = yes ]; then
+            { cat changes.md; echo; echo "All tests with this change: $TESTS. Before merging, deploy and roll back something small on a test tenant: a newer version can take other fields."; } > pull.md
+            git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -C sailpoint-apis; git add rules; git commit -qm "$title"; git push -q --force origin sailpoint-apis
+            gh pr edit sailpoint-apis --body-file pull.md 2>/dev/null || gh pr create --head sailpoint-apis --title "$title" --body-file pull.md \
+              || printf '\nThe change is ready on the branch sailpoint-apis. Tests: %s.\n' "$TESTS" >> changes.md
+          fi
           open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$open" ]; then gh issue edit "$open" --body-file changes.md; else gh issue create --title "$title" --body-file changes.md; fi

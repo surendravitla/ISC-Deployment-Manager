@@ -219,6 +219,21 @@ async function pace(client: IscClient): Promise<void> {
 
 type Interceptors = { interceptors: { request: { use: (ok: (c: any) => any) => void }; response: { use: (ok: (r: any) => any, bad: (e: any) => any) => void } } };
 
+/** The newer address of a call, from "moved" in the rules file: { "GET /roles/v1/{id}": "/roles/v2/{id}" }. Null when none is known. */
+export function movedTo(method: string, url: string): string | null {
+  const at = /^(https?:\/\/[^/]+)?([^?#]*)(.*)$/.exec(url);
+  if (!at) return null;
+  for (const [call, to] of Object.entries((loadRules() as { moved?: Record<string, string> }).moved ?? {})) {
+    const [m, from] = call.split(' ');
+    if (m !== method.toUpperCase() || typeof to !== 'string' || !from) continue;
+    const ids = new RegExp(`^${from.split(/\{[^}]+\}/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([^/]+)')}/?$`).exec(at[2]);
+    if (!ids) continue;
+    let i = 0;
+    return `${at[1] ?? ''}${to.replace(/\{[^}]+\}/g, () => ids[++i] ?? '')}${at[3]}`;
+  }
+  return null;
+}
+
 function install(inst: unknown, client: IscClient): void {
   const ax = inst as Interceptors;
   const tenant = (): string => client.tenantName;
@@ -236,6 +251,14 @@ function install(inst: unknown, client: IscClient): void {
     await afterAnswer(client, res?.config, res?.status, res?.headers, undefined);
     return res;
   }, async (error: any) => {
+    // An address that is gone, and SailPoint has a newer version of the same call: that one is asked, once. Nothing was done at the first.
+    const next = [404, 410].includes(error?.response?.status) && !error.config?.__moved ? movedTo(String(error.config?.method ?? 'get'), String(error.config?.url ?? '')) : null;
+    if (next) {
+      try { return await (inst as any).request({ ...error.config, url: next, __moved: true }); } catch (e: any) {
+        // Not there either: the first answer is the one that is about the object.
+        if (![404, 410].includes(e?.status ?? e?.response?.status)) throw e;
+      }
+    }
     if (error?.response) {
       const c = await afterAnswer(client, error.config, error.response.status, error.response.headers, error.response.data);
       if (c) error.classified = c;

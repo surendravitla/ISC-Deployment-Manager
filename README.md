@@ -808,7 +808,8 @@ there from every section. The screen covers:
   Restore allowance and Dismiss for admins
   It also lists every SailPoint API the app uses, and which of them SailPoint calls experimental or ending. Once a day the app asks each tenant
   whether the lists it reads still answer. When one stops, or gets an end date, the admins get an email before a deployment needs it. The addresses
-  are in `rules/platform-rules.json`: a copy of it in the data folder is used instead, so a moved API needs no new version.
+  are in `rules/platform-rules.json`: a copy of it in the data folder is used instead, so a moved API needs no new version: name its new
+  address under `moved`, as in `{ "GET /roles/v1/{id}": "/roles/v2/{id}" }`. It is asked when the present one no longer answers.
 
 **Connections and secrets** are on the same screen: the SailPoint API clients (sandbox, target and each stage), email, Microsoft Teams, Slack, your own webhook, ServiceNow, Jira, and the evidence stores (Azure and S3). Passwords, client secrets, tokens and webhook addresses are hidden while typed, stored encrypted (AES-256-GCM) in `connections.enc.json` in the data folder, and never returned by any API. The screen shows only whether each one is set, by whom and when. An admin can replace a secret or remove it, but can't read it. SailPoint connections have a **Test connection** button. A value entered on the screen takes effect at once, without a restart, and wins over the same setting in the server's `.env` file. Removing it goes back to the `.env` value, if there is one.
 

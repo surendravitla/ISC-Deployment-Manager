@@ -5,6 +5,8 @@
  *   node scripts/sailpoint-apis.mjs --check    says what is out of date, and changes nothing
  *   node scripts/sailpoint-apis.mjs --against <folder of a sailpoint-api-client>
  *                                              compares the list with the APIs SailPoint publishes there (used once a week in GitHub)
+ *   node scripts/sailpoint-apis.mjs --update <the same folder>
+ *                                              also writes the newer version of each such call into rules/platform-rules.json, where there is one
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -56,16 +58,29 @@ function used(ops) {
   return [...calls.values()].sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
 }
 
-const at = process.argv.indexOf('--against');
+/** /roles/v1/{id} and /roles/v2/{id} are one call in two versions. */
+const family = (p) => same(p).replace(/\/v\d+(?=\/|$)/, '/v#'), version = (p) => Number(/\/v(\d+)(?=\/|$)/.exec(p)?.[1] ?? 0);
+
+const update = process.argv.includes('--update'), at = Math.max(process.argv.indexOf('--against'), process.argv.indexOf('--update'));
 if (at > 0) {
-  const list = JSON.parse(readFileSync(FILE, 'utf8')).calls, now = [...published(process.argv[at + 1]).values()], said = [];
+  const list = JSON.parse(readFileSync(FILE, 'utf8')).calls, now = [...published(process.argv[at + 1]).values()], said = [], moved = {}, byHand = [];
   for (const c of list) {
     const o = now.find((x) => x.method === c.method && same(x.path) === same(c.path)), name = `\`${c.method} ${c.path}\`${c.about ? ` (${c.about})` : ''}`;
-    if (!o) { if (!c.unpublished) said.push(`${name} is no longer among the APIs SailPoint publishes.`); continue; }
-    if (o.deprecated && !c.deprecated) said.push(`${name} is marked as deprecated now.`);
+    const newer = now.filter((x) => x.method === c.method && !x.deprecated && family(x.path) === family(c.path) && version(x.path) > version(c.path)).sort((a, b) => version(b.path) - version(a.path))[0];
+    const next = () => { if (newer) moved[`${c.method} ${c.path}`] = newer.path; else byHand.push(name); return newer ? ` Its newer version is \`${newer.path}\`.` : ' No newer version of it was found.'; };
+    if (!o) { if (!c.unpublished) said.push(`${name} is no longer among the APIs SailPoint publishes.${next()}`); continue; }
+    if (o.deprecated && !c.deprecated) said.push(`${name} is marked as deprecated now.${next()}`);
     if (!!o.experimental !== !!c.experimental) said.push(`${name} is ${o.experimental ? 'marked as experimental now' : 'no longer experimental'}.`);
   }
   console.log(said.length ? said.map((x) => `- ${x}`).join('\n') : 'Nothing changed.');
+  if (update && Object.keys(moved).length) {
+    const f = join(HOME, 'rules', 'platform-rules.json'), text = readFileSync(f, 'utf8'), rules = JSON.parse(text), all = Object.fromEntries(Object.entries({ ...rules.moved, ...moved }).sort());
+    const block = `"moved": ${JSON.stringify(all, null, 2).replace(/\n/g, '\n  ')}`, out = text.replace(/"moved": \{(?:[^{}"]|"[^"]*")*\}/, () => block);
+    if (JSON.stringify(JSON.parse(out)) !== JSON.stringify({ ...rules, moved: all })) throw new Error('rules/platform-rules.json could not be changed safely.');
+    writeFileSync(f, out);
+    console.log(`\nWritten into rules/platform-rules.json: ${Object.keys(moved).length === 1 ? 'this call goes' : `these ${Object.keys(moved).length} calls go`} to the newer version as soon as the present one no longer answers. Nothing changes until then.`);
+  }
+  if (update && byHand.length) console.log(`\nTo be done by hand:\n${byHand.map((x) => `- ${x}`).join('\n')}`);
   process.exit(said.length ? 1 : 0);
 }
 

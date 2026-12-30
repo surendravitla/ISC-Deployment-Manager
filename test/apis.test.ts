@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { apiCalls, apiView, checkApis } from '../src/apis';
 import { IscClient } from '../src/client';
-import { observationsOf } from '../src/gate';
+import { configureGate, observationsOf } from '../src/gate';
+import { useRulesFrom } from '../src/platform';
 import { configureRateLimits } from '../src/ratelimit';
 import { Env, setup } from './helpers';
 
@@ -38,6 +39,21 @@ test('compared with a newer client of SailPoint: gone, deprecated and experiment
   assert.match(r.stdout, /`POST \/roles\/v1` \(.*\) is marked as deprecated now/);
   assert.equal(r.stdout.trim().split('\n').length, 2, r.stdout);
   assert.equal(spawnSync(process.execPath, [SCRIPT, '--against', resolve(newer, 'nothing')]).status, 1);
+  // The update is prepared: the newer version goes into the rules file, and what has none is left to a person.
+  const copy = mkdtempSync(join(tmpdir(), 'iscdm-home-'));
+  for (const d of ['scripts', 'rules']) cpSync(join(HOME, d), join(copy, d), { recursive: true });
+  const was = readFileSync(join(copy, 'rules', 'platform-rules.json'), 'utf8');
+  edit('sources', (t) => t.replaceAll('"/sources/v1/{id}"', '"/sources/v3/{id}"'));
+  for (let i = 0; i < 2; i += 1) {
+    const u = spawnSync(process.execPath, [join(copy, 'scripts', 'sailpoint-apis.mjs'), '--update', newer], { encoding: 'utf8' });
+    assert.equal(u.status, 1, u.stderr);
+    assert.match(u.stdout, /Its newer version is `\/roles\/v2\/bulk-delete`/);
+    assert.match(u.stdout, /To be done by hand:\n- `POST \/roles\/v1` /);
+  }
+  const text = readFileSync(join(copy, 'rules', 'platform-rules.json'), 'utf8'), moved = JSON.parse(text).moved;
+  assert.equal(moved['POST /roles/v1/bulk-delete'], '/roles/v2/bulk-delete');
+  assert.equal(moved['PATCH /sources/v1/{id}'], '/sources/v3/{id}');
+  assert.equal(text.replace(/"moved": \{(?:[^{}"]|"[^"]*")*\}/, '"moved": {}'), was, 'nothing else of the file changed');
 });
 
 test('once a day each list is asked for: one that stops answering, or answers at its older address only, is told once', async () => {
@@ -58,4 +74,19 @@ test('once a day each list is asked for: one that stops answering, or answers at
   assert.deepEqual(await checkApis(data, [client], day(2)), [], 'told once');
   assert.deepEqual(apiView(data).calls.find((c) => c.path === '/transforms/v1' && c.method === 'GET')!.troubles, [{ tenant: 'acme', state: 'gone' }]);
   assert.equal(env.prd.writes.length, writes, 'nothing is written');
+});
+
+test('a call SailPoint moved to a newer version goes there by itself, reads and writes; an object that is gone stays gone', async () => {
+  const { prd } = env, dir = mkdtempSync(join(tmpdir(), 'iscdm-moved-'));
+  writeFileSync(join(dir, 'platform-rules.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(HOME, 'rules', 'platform-rules.json'), 'utf8')), moved: { 'GET /roles/v1': '/roles/v7', 'POST /roles/v1': '/roles/v7', 'GET /roles/v1/{id}': '/roles/v7/{id}' } }));
+  configureGate();
+  useRulesFrom(dir);
+  try {
+    const c = new IscClient({ name: 'acme', baseUrl: prd.baseUrl, clientId: 'x', clientSecret: 'y' } as any);
+    prd.answers.set('GET /roles/v1', { status: 410, body: {} }); prd.answers.set('GET /roles/v7', { status: 200, body: [{ name: 'A' }] });
+    prd.answers.set('POST /roles/v1', { status: 404, body: {} }); prd.answers.set('POST /roles/v7', { status: 201, body: { id: 'new' } });
+    assert.deepEqual((await c.request<any>('Read', 'GET', '/roles/v1', { params: { limit: 1 } })).data, [{ name: 'A' }]);
+    assert.equal((await c.request<any>('Create', 'POST', '/roles/v1', { data: { name: 'B' } })).data.id, 'new');
+    await assert.rejects(c.request('Read one', 'GET', '/roles/v1/0123'), (e: any) => e.status === 404);
+  } finally { useRulesFrom(null); }
 });

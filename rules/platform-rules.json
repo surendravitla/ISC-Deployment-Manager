@@ -748,6 +748,7 @@
       "/v3/workflow-library/triggers"
     ]
   },
+  "moved": {},
   "endpoint_headers": {
     "parameters": {
       "X-SailPoint-Experimental": "true"
