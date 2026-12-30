@@ -490,7 +490,8 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     if (!/^[A-Za-z0-9 _-]{1,40}$/.test(name)) problems.push(`${label} needs a name (letters, digits, spaces, - and _).`);
     if (!/^ISC_[A-Z0-9_]{1,30}$/.test(target_prefix) || target_prefix === 'ISC_SRC') problems.push(`${label}: the connection name must look like ISC_DST or ISC_PRD, and can't be the sandbox's.`);
     const st: Stage = { name, target_prefix };
-    if (x?.requires_previous) st.requires_previous = true;
+    // The first stage has none before it; a later one asks for it unless that was switched off.
+    if (i > 0 && x?.requires_previous === false) st.requires_previous = false; else if (x?.requires_previous) st.requires_previous = true;
     return st;
   });
   const names = stageList2.map((x) => x.name.toLowerCase());

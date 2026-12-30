@@ -119,6 +119,15 @@ test('notifications, tickets, stages, limits and Configuration Hub names are set
   assert.deepEqual(p.notifications.events, ['deployed', 'verify_failed']);
   assert.equal(p.ticket.system, 'servicenow');
   assert.equal(p.stages[1].target_prefix, 'ISC_PRD');
+  // Switched off, a stage takes a change that no earlier one has seen. It stays off when something else is saved.
+  assert.equal(p.stages[1].requires_previous, true);
+  const off = await getSettings(o(), admin);
+  off.settings.stages[1].requires_previous = false;
+  await saveSettings(o(), admin, off.settings, off.version);
+  assert.equal(loadPolicy(o().policyPath).stages[1].requires_previous, false);
+  const back = await getSettings(o(), admin);
+  back.settings.stages[1].requires_previous = true;
+  await saveSettings(o(), admin, back.settings, back.version);
   assert.deepEqual(p.blocked_types, ['SOURCE']);
   assert.equal(p.max_objects, 200);
   assert.equal(p.confighub_record_prefix, 'ACME RECORD - ');

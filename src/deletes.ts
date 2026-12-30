@@ -64,20 +64,37 @@ function strings(v: unknown, out: { key: string; value: string }[] = [], key = '
   return out;
 }
 
-function refersTo(obj: unknown, type: string, name: string, id: string): boolean {
-  let hit = false;
-  const walk = (v: unknown) => {
-    if (hit || !v || typeof v !== 'object') return;
+/** What an object names, read once: thousands of deletes ask the same thousands of objects. */
+interface Named { refs: Set<string>; ids: Set<string>; text: string; exact: Set<string> }
+const known = new WeakMap<object, Named>();
+function namedIn(obj: object): Named {
+  const was = known.get(obj);
+  if (was) return was;
+  const r: Named = { refs: new Set(), ids: new Set(), text: '', exact: new Set() };
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== 'object') return;
     if (Array.isArray(v)) { v.forEach(walk); return; }
     const o = v as Record<string, any>;
-    if ((o.type === type || (type === 'CONNECTOR_RULE' && o.type === 'RULE')) && (o.name === name || (id && o.id === id))) { hit = true; return; }
-    // A reference transform names the transform it uses in attributes.id.
-    if (type === 'TRANSFORM' && o.type === 'reference' && o.attributes?.id === name) { hit = true; return; }
+    if (typeof o.type === 'string') {
+      const as = o.type === 'RULE' ? ['RULE', 'CONNECTOR_RULE'] : [o.type];
+      for (const t of as) { if (typeof o.name === 'string') r.refs.add(`${t}::${o.name}`); if (o.id) r.ids.add(`${t}::${o.id}`); }
+      // A reference transform names the transform it uses in attributes.id.
+      if (o.type === 'reference' && typeof o.attributes?.id === 'string') r.refs.add(`TRANSFORM::${o.attributes.id}`);
+    }
     Object.values(o).forEach(walk);
   };
   walk(obj);
-  if (hit) return true;
-  return strings(obj).some((s) => (id && s.value.includes(id)) || s.value === name && /rule|transform|reference|formdefinition|workflow|sourcename|applicationname/i.test(s.key));
+  const all = strings(obj);
+  r.text = all.map((x) => x.value).join('\n');
+  for (const x of all) if (/rule|transform|reference|formdefinition|workflow|sourcename|applicationname/i.test(x.key)) r.exact.add(x.value);
+  known.set(obj, r);
+  return r;
+}
+
+function refersTo(obj: unknown, type: string, name: string, id: string): boolean {
+  if (!obj || typeof obj !== 'object') return false;
+  const n = namedIn(obj);
+  return n.refs.has(`${type}::${name}`) || n.exact.has(name) || (!!id && (n.ids.has(`${type}::${id}`) || n.text.includes(id)));
 }
 
 /**
@@ -88,7 +105,6 @@ export function inUse(key: string, current: SpItem, targetObjects: SpItem[], lau
   const type = key.split('::')[0];
   const name = String(current.self?.name ?? key.split('::')[1]);
   const id = String(current.self?.id ?? current.object?.id ?? '');
-  const others = targetObjects.filter((o) => keyOf(o).toLowerCase() !== key.toLowerCase() && !goingToo.has(keyOf(o).toLowerCase()));
   const look: Record<string, string[]> = {
     TRANSFORM: ['IDENTITY_PROFILE', 'TRANSFORM', 'SOURCE'],
     CONNECTOR_RULE: ['SOURCE', 'SERVICE_DESK_INTEGRATION'],
@@ -100,7 +116,9 @@ export function inUse(key: string, current: SpItem, targetObjects: SpItem[], lau
     GOVERNANCE_GROUP: ['ACCESS_PROFILE', 'ROLE', 'SOURCE', 'SOD_POLICY', 'WORKFLOW', 'ACCESS_REQUEST_CONFIG'],
     PASSWORD_POLICY: ['SOURCE'],
   };
-  const usedBy = others.filter((o) => (look[type] ?? []).includes(String(o.self?.type)) && refersTo(o.object, type, name, id)).map(keyOf);
+  const types = new Set(look[type] ?? []), own = key.toLowerCase();
+  const usedBy = targetObjects.filter((o) => types.has(String(o.self?.type)) && refersTo(o.object, type, name, id)).map(keyOf)
+    .filter((k) => k.toLowerCase() !== own && !goingToo.has(k.toLowerCase()));
   if (type === 'WORKFLOW') for (const l of launchers) if (String(l?.reference?.id ?? '') === id) usedBy.push(`LAUNCHER::${l.name}`);
   // SailPoint deletes a source or a group that a workflow or a transform only names. That is for the approver to weigh.
   const soft = RETIRABLE.has(type) ? usedBy.filter((k) => /^(WORKFLOW|TRANSFORM|ACCESS_REQUEST_CONFIG)::/.test(k)) : [];

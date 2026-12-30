@@ -212,6 +212,8 @@ export async function peopleWhoLeft(client: IscClient, names: string[]): Promise
 /** Of the people who approved in the app, those who are no longer approvers: taken off the list, or out of the group. What can't be read changes nothing. */
 export async function noLongerApprovers(policy: Policy, client: IscClient, approvals: { approver: string; approverId?: string; byRule?: boolean; inGroups?: string[] }[]): Promise<string[]> {
   const out: string[] = [], rule = policy.roles.approvers;
+  // Asked of the tenant now: what was true five minutes ago isn't enough for a deploy.
+  clearGroupCache();
   for (const a of approvals) {
     const groups = a.byRule ? a.inGroups ?? [] : rule.groups, users = a.byRule ? [] : rule.users;
     if (!groups.length && (a.byRule || !users.length)) continue;
@@ -224,6 +226,24 @@ export async function noLongerApprovers(policy: Policy, client: IscClient, appro
     if (!still) out.push(a.approver);
   }
   return out;
+}
+
+/** Approvals with the groups their people are in now, and what is different from when they approved. A group that can't be read just now stays as it was. */
+export async function groupsAtDeploy<T extends { approver: string; approverId?: string; inGroups?: string[]; decision: string }>(client: IscClient, approvals: T[], groups: string[]): Promise<{ approvals: T[]; left: string[] }> {
+  const left: string[] = [], asked = new Set(groups);
+  const now = await Promise.all(approvals.map(async (a) => {
+    if (a.decision !== 'approve' || !a.inGroups?.some((g) => asked.has(g))) return a;
+    const inGroups: string[] = [];
+    for (const g of a.inGroups) {
+      let still = true;
+      if (asked.has(g)) {
+        try { still = await inGroup(client, g, { name: a.approver, identityId: a.approverId }); } catch (e) { still = !/^Governance group .* not found in /.test((e as Error).message); }
+      }
+      if (still) inGroups.push(g); else left.push(`${a.approver} is no longer in the group ${g}`);
+    }
+    return { ...a, inGroups };
+  }));
+  return { approvals: now, left };
 }
 
 /** Which of these governance groups the viewer belongs to (groups that can't be read are skipped). */

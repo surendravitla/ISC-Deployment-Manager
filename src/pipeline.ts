@@ -1,7 +1,7 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
-import { noLongerApprovers, peopleWhoLeft } from './roles';
+import { groupsAtDeploy, noLongerApprovers, peopleWhoLeft } from './roles';
 import { ConnectorMove, useVersion } from './connectors';
 import { sameTenant } from './tenantname';
 import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
@@ -11,7 +11,7 @@ import * as rl from './ratelimit';
 import { PROFILE_PATHS, Change, compare, compareForDeploy } from './drift';
 import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
-import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, riskOf, substitute } from './governance';
+import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, requirementGroups, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, movedPeople, preview } from './impact';
@@ -1127,6 +1127,17 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
     }
     if (without.length) problems.push([gone.length ? `The approval of ${gone.join(', ')} no longer counts: ${gone.length === 1 ? 'the account is' : 'their accounts are'} disabled in ${target.tenantName}.` : '',
       noRight.length ? `The approval of ${noRight.join(', ')} no longer counts: ${noRight.length === 1 ? 'this person is' : 'these people are'} no longer among the approvers in Settings.` : '', 'Somebody else has to approve.'].filter(Boolean).join(' '), ...without);
+    // A rule can ask for a group of its own: its approval counts while that person is in it.
+    if (!problems.length) {
+      const wanted = [...new Set([...requirementGroups(policy), ...(p.approvalRequirements ?? []).flatMap((x) => x.groups)])];
+      const today = await groupsAtDeploy(groupsClient(target), given, wanted);
+      const short = today.left.length ? checkApply(policy, p, today.approvals, actor, canonicalHash(bundle)) : [];
+      if (short.length) {
+        run.save('approvals.json', today.approvals);
+        run.audit('approval-lapsed', actor, { reason: today.left });
+        problems.push(`${today.left.join(', and ')}. Somebody who is in it has to approve.`, ...short);
+      }
+    }
   }
   if (problems.length) {
     run.audit('apply-blocked', actor, { problems });

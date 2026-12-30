@@ -559,7 +559,7 @@
                     <tr>
                       <td><input type="text" aria-label="Stage name" placeholder="e.g. Production" [(ngModel)]="st.name" (ngModelChange)="touched()"></td>
                       <td><input type="text" aria-label="Connection name" placeholder="e.g. ISC_PRD" [(ngModel)]="st.target_prefix" (ngModelChange)="touched()"></td>
-                      <td><label class="check"><input type="checkbox" [(ngModel)]="st.requires_previous" (ngModelChange)="touched()"> Required</label></td>
+                      <td>@if (i) { <label class="check"><input type="checkbox" [ngModel]="st.requires_previous !== false" (ngModelChange)="st.requires_previous = $event; touched()"> Required</label> } @else { <span class="quiet">Nothing before it</span> }</td>
                       <td><button class="btn btn-icon" type="button" aria-label="Remove this stage" (click)="remove(d.stages, i)"><app-icon name="trash" [size]="18" /></button></td>
                     </tr>
                   }

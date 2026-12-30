@@ -375,6 +375,9 @@ export function createApp({ config, engine, version, clock = Date.now, log = (l)
   const server: Server = config.certificate ? (createSecureServer(certificateOf(config.certificate), listener) as unknown as Server) : createServer(listener);
   // A large connector file over a slow line takes a while.
   server.requestTimeout = 20 * 60_000;
+  // A proxy in front keeps its connections for a minute or two. Closed here first, the click that comes just then is answered with "502".
+  server.keepAliveTimeout = 3 * 60_000;
+  server.headersTimeout = 3 * 60_000 + 10_000;
   const sweep = setInterval(() => sessions.sweep(), 60_000);
   sweep.unref();
   server.on('close', () => clearInterval(sweep));

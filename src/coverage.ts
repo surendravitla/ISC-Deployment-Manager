@@ -515,15 +515,19 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     const losses = new Map<string, Awaited<ReturnType<typeof whatIsLost>>>(), count = deletes.filter((d) => RETIRABLE.has(d.split('::')[0]) && current.has(d.toLowerCase()));
     if (featureOn(x, 'retire')) await Promise.all([0, 1, 2, 3, 4].map(async (n) => { for (let k = n; k < count.length; k += 5) losses.set(count[k], await whatIsLost(i.target, count[k], current.get(count[k].toLowerCase())!)); }));
     const nobodyHas: string[] = [];
+    // Workflows and forms name what they use by an id, which only the target's own copies hold.
+    const everything = [...i.targetExport.objects, ...written];
+    let looked = Date.now();
     for (const d of deletes) {
+      // Others use the app meanwhile.
+      if (Date.now() - looked > 50) { await new Promise((r) => { setImmediate(r); }); looked = Date.now(); }
       const type = d.split('::')[0], feature = deleteFeature(type);
       if (!feature) { blockers.push(`DELETE::${d}: ${notDeletedReason(type)}`); continue; }
       if (!useFeature(feature, `DELETE::${d}`)) continue;
       const cur = current.get(d.toLowerCase());
       if (!cur) { blockers.push(`DELETE::${d}: it isn't in ${i.target.tenantName}.`); continue; }
       if (byKey.has(d.toLowerCase())) { blockers.push(`DELETE::${d}: this deployment writes it and deletes it. Take one of the two out.`); continue; }
-      // Workflows and forms name what they use by an id, which only the target's own copies hold.
-      const u = inUse(d, cur, RETIRABLE.has(type) ? afterwards : [...i.targetExport.objects, ...written], launchers, goingToo);
+      const u = inUse(d, cur, RETIRABLE.has(type) ? afterwards : everything, launchers, goingToo);
       u.usedBy = [...new Set(u.usedBy)];
       const lost = losses.get(d) ?? null;
       if (lost?.blocker) blockers.push(`DELETE::${lost.blocker}`);

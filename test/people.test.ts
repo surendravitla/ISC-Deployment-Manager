@@ -280,6 +280,22 @@ test('an approver taken out of the group before the deploy no longer counts; som
   assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id)).status, 'succeeded');
 });
 
+test('a rule asks for a group of its own: its approval counts while the person is in it, also when the list was read a moment ago', async () => {
+  policy({ min_approvals: 1, approval_rules: [{ name: 'Transforms', when: { types: ['TRANSFORM'] }, require: { count: 1, groups: ['Acme Owners'] } }] });
+  group('Acme Owners', ['cleo', 'ada']);
+  const id = await create();
+  await yes(id, 'cleo');
+  assert.equal((await getDeployment(o(), id, who('dee'))).actions.canDeploy, true);
+  // Taken out in SailPoint: nobody tells the app, whose list of members is still fresh.
+  (env.prd.groups['Acme Owners'] as any).members = [{ id: 'id-ada', name: 'Acme ada' }];
+  const done = await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id);
+  assert.equal(done.status, 'failed');
+  assert.match(done.error!, /cleo is no longer in the group Acme Owners\. Somebody who is in it has to approve/);
+  assert.equal(env.prd.writes.length, 0);
+  await yes(id, 'ada');
+  assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id)).status, 'succeeded');
+});
+
 test('identity profiles that need more care: one more approval, and only in a deploy window', async () => {
   env.sbx.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', description: 'new' })); env.prd.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', description: 'old' }));
   const start = async () => {
