@@ -345,6 +345,8 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const src = sandboxFull ?? it.object, there = connectors ? connectorIn(connectors, src) : undefined, called = connectorNameOf(src);
       if (connectors && !there && isSaas(src) && !items.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
         blockers.push(`${sp.key} runs on the SaaS connector "${called}", which ${i.target.tenantName} doesn't have. Upload the connector there first, or add it to this deployment.`);
+      } else if (connectors && !there && !isSaas(src)) {
+        cautions.push({ id: `connector:${sp.key}`, key: sp.key, text: `${sp.key} uses the connector "${called}", which SailPoint doesn't list in ${i.target.tenantName}. It then refuses the new source without saying why. Compare the connector's name in the source with the list in SailPoint (Sources, Create New).` });
       } else if (there && !licensed(there) && !i.bundle.objects.some((o) => o.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(src, String(o.self?.name)))) {
         cautions.push({ id: `license:${sp.key}`, key: sp.key, text: `${sp.key}: SailPoint lists the connector "${there.name}" as not licensed in ${i.target.tenantName}. It then refuses the new source with "Missing source license". Ask your SailPoint contact before the deploy.` });
       }

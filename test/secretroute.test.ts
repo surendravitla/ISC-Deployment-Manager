@@ -374,6 +374,11 @@ test('a source on a custom SaaS connector is made with the connector of that nam
   prd.ext.connectorList = [{ name: 'Delimited File', scriptName: 'delimited-file' }];
   await plan('CHG43', { source_route: true });
   assert.match(json('runs/CHG43/plan.json').blockers.join(' '), /runs on the SaaS connector "acme-saas", which .* doesn't have/);
+  // One of SailPoint's own kind that it doesn't list: said as well, because the refusal gives no reason.
+  sbx.add(item('SOURCE', 'Acme AD', { description: 'x', connector: 'acme-nothing', type: 'Acme nothing', connectorAttributes: {} }, 'SBX-AD'));
+  await plan('CHG45', { source_route: true });
+  assert.match(JSON.stringify(json('runs/CHG45/plan.json').cautions), /uses the connector \\?"Acme nothing\\?", which SailPoint doesn't list/);
+  sbx.add(own('one', 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1', 'SBX-AD'));
   // There and not licensed: a caution.
   prd.ext.connectorList = [{ name: 'acme-saas', scriptName: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1', connectorMetadata: { licenseEnabled: 'false', platform: 'sp-connect' } }];
   await plan('CHG44', { source_route: true });
