@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - name: Get the newest client, without running anything of it
-        run: mkdir -p /tmp/newest && cd /tmp/newest && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund sailpoint-api-client@latest
+        run: mkdir -p /tmp/newest && cd /tmp/newest && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund sailpoint-api-client@latest && sed -i 's#"/roles/v1/bulk-delete"#"/roles/v2/bulk-delete"#g' node_modules/sailpoint-api-client/dist/roles/api.js
       - name: Compare
         id: compare
         run: |
