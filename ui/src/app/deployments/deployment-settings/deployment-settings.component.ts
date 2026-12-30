@@ -677,6 +677,32 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   });
   private looked = false;
 
+  freeCopies = signal(90);
+  freeWhole = signal(0);
+  freeLeft = signal(true);
+  freeing = signal(false);
+  freeError = signal('');
+  freed = signal<{ copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean } | null>(null);
+
+  freedText(): string {
+    const f = this.freed();
+    if (!f) return '';
+    const n = (x: number, one: string, more = `${one}s`) => `${x} ${x === 1 ? one : more}`;
+    const size = f.bytes >= 1024 ** 3 ? `${(f.bytes / 1024 ** 3).toFixed(1)} GB` : f.bytes >= 1024 ** 2 ? `${Math.round(f.bytes / 1024 ** 2)} MB` : `${Math.ceil(f.bytes / 1024)} KB`;
+    const parts = [f.copies ? `the full copies of ${n(f.copies, 'deployment')}` : '', f.deployments.length ? `${n(f.deployments.length, 'whole deployment')} (${f.deployments.slice(0, 5).join(', ')}${f.deployments.length > 5 ? ` and ${f.deployments.length - 5} more` : ''})` : '', f.leftovers ? n(f.leftovers, 'leftover file or folder', 'leftover files and folders') : ''].filter(Boolean);
+    const kept = f.kept ? ` ${n(f.kept, 'older deployment')} ${f.kept === 1 ? 'stays, because it' : 'stay, because they'} can still be rolled back or ${f.kept === 1 ? 'has' : 'have'} no evidence copy yet.` : '';
+    if (!parts.length) return `Nothing to remove with these days.${kept}`;
+    return `${f.removed ? 'Removed' : 'Would go'}: ${parts.join(', ')}. ${size} ${f.removed ? 'freed' : 'in all'}.${kept}`;
+  }
+
+  async freeUp(remove: boolean): Promise<void> {
+    this.freeing.set(true); this.freeError.set('');
+    try {
+      this.freed.set(await this.api.freeSpace({ copiesDays: this.freeCopies(), deploymentsDays: this.freeWhole(), leftovers: this.freeLeft(), remove }));
+      if (remove) { const v = await this.api.settings(); this.view.update((x) => (x ? { ...x, storage: v.storage } : x)); }
+    } catch (e) { this.freeError.set((e as Error).message); } finally { this.freeing.set(false); }
+  }
+
   async lookAtCredentials(): Promise<void> {
     this.looking.set(true); this.lookError.set('');
     try {

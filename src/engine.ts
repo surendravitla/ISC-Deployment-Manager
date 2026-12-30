@@ -7,7 +7,7 @@
  *   scan/             latest sandbox-vs-target comparison used by "New deployment"
  *   jobs/             background job records
  */
-import { applyRetention, copiesRemoved, retentionDue } from './retention';
+import { applyRetention, bytesIn, copiesRemoved, leftovers, retentionDue } from './retention';
 import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { web } from './web';
 import axios from 'axios';
@@ -2166,11 +2166,30 @@ export async function runDueRetention(o: EngineOptions, at = new Date()): Promis
   const policy = policyOf(o);
   if (!policy.evidence.keep_copies_days && !policy.evidence.keep_deployments_days) return null;
   if (!retentionDue(dataDirOf(o), at)) return null;
-  const list = listDeployments(o).map((d) => {
-    const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null);
-    return { ...d, evidenceCopied: !!run?.events().some((e) => e.event === 'evidence-exported'), objects: p ? [...p.adds, ...Object.keys(p.modifies)] : undefined };
-  });
-  return applyRetention(o.runsDir, dataDirOf(o), policy, list as any, at);
+  return applyRetention(o.runsDir, dataDirOf(o), policy, finishedOnes(o), at);
+}
+
+const finishedOnes = (o: EngineOptions): any[] => listDeployments(o).map((d) => {
+  const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null);
+  return { ...d, evidenceCopied: !!run?.events().some((e) => e.event === 'evidence-exported'), objects: p ? [...p.adds, ...Object.keys(p.modifies)] : undefined };
+});
+
+/** What an admin asks to be freed now. Days: 0 leaves that kind alone. remove: false says only what would go. */
+export interface FreeUp { copiesDays?: number; deploymentsDays?: number; leftovers?: boolean; remove?: boolean }
+export interface FreedUp { copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean }
+
+/** Frees space in the data folder now, by the same rules as the daily one. Admins only. */
+export async function freeUpSpace(o: EngineOptions, viewer: Viewer | null, body: FreeUp): Promise<FreedUp> {
+  const who = await mustHaveRole(o, 'admins', viewer);
+  const days = (v: unknown): number => { const n = Number(v ?? 0); if (!Number.isInteger(n) || n < 0 || n > 3650) throw new EngineError('The days must be a whole number from 0 to 3650.', 400); return n; };
+  const copies = days(body?.copiesDays), whole = days(body?.deploymentsDays), remove = body?.remove === true, policy = policyOf(o);
+  if (remove && stepsRunningHere().length) throw new EngineError('Something is running right now. Free the space when it has finished.', 409);
+  const work = (): FreedUp => {
+    const r = applyRetention(o.runsDir, dataDirOf(o), { ...policy, evidence: { ...policy.evidence, keep_copies_days: copies, keep_deployments_days: whole } }, finishedOnes(o), new Date(), { by: who.name, look: !remove });
+    const left = body?.leftovers === true ? leftovers(dataDirOf(o), new Date(), remove) : { bytes: 0, count: 0 };
+    return { copies: r.copies.length, deployments: r.deployments, kept: r.kept.length, leftovers: left.count, bytes: (r.bytes ?? 0) + left.bytes, removed: remove };
+  };
+  return remove ? withLock(dataDirOf(o), 'free-space', 'Freeing space', async () => work()) : work();
 }
 
 /** Sends new activity to the security log. A failure is written to the server's log once, and tried again at the next turn. */
@@ -2994,20 +3013,14 @@ const SPACE_LOW = 2 * 1024 * 1024 * 1024;
 const megabytes = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.floor(n / 1024 ** 2)} MB`);
 function mustHaveSpace(o: EngineOptions): void {
   const free = freeSpace(dataDirOf(o));
-  if (free !== null && free < SPACE_NEEDED) throw new EngineError(`The disk this app keeps its records on has only ${megabytes(free)} left, so nothing new is started: a deployment has to keep its rollback point. Free some space or make the disk larger, then try again.`, 507);
-}
-
-function sizeOf(path: string): number {
-  let n = 0;
-  try { for (const f of readdirSync(path)) { const p = join(path, f), st = statSync(p); n += st.isDirectory() ? sizeOf(p) : st.size; } } catch { /* gone meanwhile */ }
-  return n;
+  if (free !== null && free < SPACE_NEEDED) throw new EngineError(`The disk this app keeps its records on has only ${megabytes(free)} left, so nothing new is started: a deployment has to keep its rollback point. Free some space (Settings, Where deployments are kept) or make the disk larger, then try again.`, 507);
 }
 
 function storageOf(o: EngineOptions): StorageView {
   const folder = dataDirOf(o);
   const freeBytes = freeSpace(folder);
-  const runs = existsSync(o.runsDir) ? readdirSync(o.runsDir).map((id) => ({ id, bytes: sizeOf(join(o.runsDir, id)) })) : [];
-  return { usedBytes: sizeOf(folder), largest: runs.sort((a, b) => b.bytes - a.bytes).slice(0, 5), folder, settingsFile: o.policyPath ?? null, deployments: listDeployments(o).length, freeBytes, keyFrom: process.env.ISCDM_SECRETS_KEY ? 'environment' : 'file' };
+  const runs = existsSync(o.runsDir) ? readdirSync(o.runsDir).map((id) => ({ id, bytes: bytesIn(join(o.runsDir, id)) })) : [];
+  return { usedBytes: bytesIn(folder), largest: runs.sort((a, b) => b.bytes - a.bytes).slice(0, 5), folder, settingsFile: o.policyPath ?? null, deployments: listDeployments(o).length, freeBytes, keyFrom: process.env.ISCDM_SECRETS_KEY ? 'environment' : 'file' };
 }
 
 function connectionsView(o: EngineOptions, policy: Policy) {

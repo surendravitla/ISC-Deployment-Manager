@@ -79,6 +79,23 @@
               <div><dt>Key that seals the files</dt><dd>{{ st.keyFrom === 'environment' ? 'Given to the server when it starts' : 'Made by the app, kept in the same folder' }}</dd></div>
             </dl>
             <p class="panel-foot quiet small">The folder is chosen when the server is started (<code>ISCDM_DATA</code>), so it can't be changed here. The README says how to move it.</p>
+            <div class="card conn" id="free-space">
+              <div class="conn-head"><h3>Free up space</h3>
+                <span class="sub">The files are packed and encrypted already. This removes what you no longer need, now. A deployment that is open, running or can still be rolled back is never touched. To have it done every day by itself, set the days under Evidence.</span></div>
+              <div class="conn-row"><label for="f-copies">Full copies older than<span class="sub">The copy of the tenant from before a deployment takes most of the space. Without it that deployment can't be rolled back. Its plan, approvals, results and activity stay.</span></label>
+                <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="freeCopies()" (ngModelChange)="freeCopies.set(+$event); freed.set(null)"> days <span class="quiet small">0 = leave them</span></span></div>
+              <div class="conn-row"><label for="f-whole">Whole deployments older than<span class="sub">Only finished ones. One line about each stays: who, what, when and how it ended. If you need more for an audit, download its evidence first or switch on a copy under Evidence.</span></label>
+                <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="freeWhole()" (ngModelChange)="freeWhole.set(+$event); freed.set(null)"> days <span class="quiet small">0 = leave them</span></span></div>
+              <div class="conn-row"><label for="f-left">Leftover files<span class="sub">Uploaded files and built connectors that are over 30 days old (each deployment has its own copy), work folders of Git, and older copies from before an update. The newest one stays.</span></label>
+                <span class="inline"><input id="f-left" type="checkbox" [ngModel]="freeLeft()" (ngModelChange)="freeLeft.set($event); freed.set(null)"></span></div>
+              <div class="actions conn-actions">
+                <span class="conn-note" [class.bad-text]="!!freeError()" role="status">{{ freeError() || freedText() }}</span>
+                @if (view()?.canEdit) {
+                  <button class="btn" type="button" (click)="freeUp(false)" [disabled]="freeing()">{{ freeing() ? 'Counting...' : 'Show what would go' }}</button>
+                  @if (freed() && !freed()!.removed && freed()!.bytes) { <button class="btn danger" type="button" (click)="freeUp(true)" [disabled]="freeing()">Remove it for good</button> }
+                }
+              </div>
+            </div>
           } @else { <p class="panel-note">Shown to admins.</p> }
         </section>
         <!-- Connections -->

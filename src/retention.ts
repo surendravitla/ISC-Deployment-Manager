@@ -3,13 +3,13 @@
  * Two steps: first the full copies of the tenant (nearly all of the space), later the deployment itself.
  * A deployment that can still be rolled back keeps both, whatever its age: one that is live, until later deployments changed all its objects.
  */
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Policy } from './policy';
 import { makeDir, writeAtomic } from './shared';
 
 /** Copies of the tenant and of what was sent. The plan, the approvals, the results and the activity stay. */
-const COPIES = ['target-before.json', 'bundle-source.json', 'canaries-before.json', 'canaries-after.json', 'hub-draft.json'];
+const COPIES = ['target-before.json', 'bundle-source.json', 'canaries-before.json', 'canaries-after.json', 'hub-draft.json', 'before-rollback.json', 'target-after.json', 'files'];
 /** Statuses after which nothing more happens to a deployment by itself. */
 const FINISHED = /^(Rolled back|Withdrawn|Rejected|Nothing to deploy|Deployed and verified|Deployed, not verified|Post-deployment verification failed|Needs attention after deploy)/;
 export const REMOVED = 'copies-removed.json';
@@ -24,9 +24,19 @@ function canStillGoBack(d: Finished, list: Finished[]): boolean {
   return d.objects.some((k) => !later.has(k));
 }
 
-/** Removes what is older than Settings say. Returns what it did, and notes each removed deployment in a list that is kept. */
-export function applyRetention(runsDir: string, dataDir: string, policy: Policy, list: Finished[], at = new Date()): { copies: string[]; deployments: string[]; kept: string[] } {
-  const out = { copies: [] as string[], deployments: [] as string[], kept: [] as string[] };
+export function bytesIn(path: string): number {
+  try { const st = statSync(path); return st.isDirectory() ? readdirSync(path).reduce((n, f) => n + bytesIn(join(path, f)), 0) : st.size; } catch { return 0; }
+}
+
+export interface Freed { copies: string[]; deployments: string[]; kept: string[]; bytes?: number }
+
+/**
+ * Removes what is older than Settings say. Returns what it did, and notes each removed deployment in a list that is kept.
+ * now: asked for by a person on the page. look: says what would go, and removes nothing.
+ */
+export function applyRetention(runsDir: string, dataDir: string, policy: Policy, list: Finished[], at = new Date(), now?: { by: string; look?: boolean }): Freed {
+  const out: Freed = { copies: [], deployments: [], kept: [], ...(now ? { bytes: 0 } : {}) };
+  const count = (p: string) => { if (now) out.bytes! += bytesIn(p); };
   const { keep_copies_days: copies = 0, keep_deployments_days: whole = 0 } = policy.evidence ?? {};
   if (!copies && !whole) return out;
   const stores = !!(policy.evidence.folder || policy.evidence.azure_blob || policy.evidence.s3);
@@ -38,19 +48,36 @@ export function applyRetention(runsDir: string, dataDir: string, policy: Policy,
     if (whole && days >= whole) {
       // Where evidence is copied somewhere, a deployment without a copy there stays.
       if (stores && !d.evidenceCopied && /^(Deployed|Rolled back|Post-deployment|Needs attention)/.test(d.status)) { out.kept.push(d.id); continue; }
-      appendFileSync(join(dataDir, 'removed-deployments.jsonl'), `${JSON.stringify({ at: at.toISOString(), id: d.id, ticket: d.ticket, title: d.title, status: d.status, author: d.author, approvedBy: d.approvedBy ?? [], deployedBy: d.deployedBy ?? null, target: d.target, last: d.updated, after: whole })}\n`);
+      count(dir); out.deployments.push(d.id);
+      if (now?.look) continue;
+      appendFileSync(join(dataDir, 'removed-deployments.jsonl'), `${JSON.stringify({ at: at.toISOString(), id: d.id, ticket: d.ticket, title: d.title, status: d.status, author: d.author, approvedBy: d.approvedBy ?? [], deployedBy: d.deployedBy ?? null, target: d.target, last: d.updated, after: whole, ...(now ? { by: now.by } : {}) })}\n`);
       rmSync(dir, { recursive: true, force: true });
-      out.deployments.push(d.id);
       continue;
     }
     if (!copies || days < copies || existsSync(join(dir, REMOVED))) continue;
     const there = COPIES.filter((f) => existsSync(join(dir, f)));
     if (!there.length) continue;
+    there.forEach((f) => count(join(dir, f))); out.copies.push(d.id);
+    if (now?.look) continue;
     // Said first, so that a deployment never lacks its rollback point without a reason.
-    writeAtomic(join(dir, REMOVED), `${JSON.stringify({ at: at.toISOString(), after: copies, files: there })}\n`);
-    for (const f of there) unlinkSync(join(dir, f));
-    out.copies.push(d.id);
+    writeAtomic(join(dir, REMOVED), `${JSON.stringify({ at: at.toISOString(), after: copies, files: there, ...(now ? { by: now.by } : {}) })}\n`);
+    for (const f of there) rmSync(join(dir, f), { recursive: true, force: true });
   }
+  return out;
+}
+
+/** Days after which an uploaded file or a built connector that lies beside the deployments is no longer needed: each deployment has its own copy. */
+const LEFTOVER_DAYS = 30;
+
+/** What is left over in the data folder and can be made again or was copied into its deployment: uploads, built connectors, Git work folders, and all but the newest copy from before an update. */
+export function leftovers(dataDir: string, at = new Date(), remove = false): { bytes: number; count: number } {
+  const old: string[] = [], inside = (d: string) => (existsSync(join(dataDir, d)) ? readdirSync(join(dataDir, d)).map((f) => join(dataDir, d, f)) : []);
+  const days = (p: string): number => { try { return (at.getTime() - statSync(p).mtimeMs) / 86_400_000; } catch { return -1; } };
+  old.push(...[...inside('attachments'), ...inside('connector-builds')].filter((p) => days(p) >= LEFTOVER_DAYS), ...inside('git-work').filter((p) => days(p) >= 2));
+  const before = existsSync(dataDir) ? readdirSync(dataDir).filter((f) => /^backup-before-/.test(f)).map((f) => join(dataDir, f)).sort((a, b) => days(a) - days(b)) : [];
+  old.push(...before.slice(1).filter((p) => days(p) >= LEFTOVER_DAYS));
+  const out = { bytes: old.reduce((n, p) => n + bytesIn(p), 0), count: old.length };
+  if (remove) for (const p of old) rmSync(p, { recursive: true, force: true });
   return out;
 }
 
@@ -68,8 +95,8 @@ export function retentionDue(dataDir: string, at = new Date()): boolean {
 /** Why a rollback isn't possible any more, when the copy it needs was removed. */
 export function copiesRemoved(dir: string): string | null {
   try {
-    const r = JSON.parse(readFileSync(join(dir, REMOVED), 'utf8')) as { at: string; after: number };
-    return `The copy a rollback needs was removed on ${r.at.slice(0, 10)}, ${r.after} days after the last step, as Settings, Evidence say.`;
+    const r = JSON.parse(readFileSync(join(dir, REMOVED), 'utf8')) as { at: string; after: number; by?: string };
+    return `The copy a rollback needs was removed on ${r.at.slice(0, 10)}${r.by ? ` by ${r.by}, to free space` : `, ${r.after} days after the last step, as Settings, Evidence say`}.`;
   } catch { return null; }
 }
 

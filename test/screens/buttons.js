@@ -144,6 +144,11 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('#s-secrets button:has-text("Environment variable")');
     const env = admin.locator('#s-secrets tbody').first().locator('tr').last().locator('input, select');
     for (const [i, v] of ['SOURCE::Acme HR', 'connectorAttributes.password', 'Test', 'HR_PASSWORD'].entries()) { const e = env.nth(i); if (await e.evaluate((x) => x.tagName) === 'SELECT') await e.selectOption(v); else await e.fill(v); }
+    await page('deployment-settings#storage');
+    await admin.fill('#f-copies', '0'); await admin.fill('#f-whole', '3650');
+    await admin.click('#free-space button:has-text("Show what would go")');
+    await admin.waitForSelector('#free-space .conn-note:has-text("Nothing to remove")');
+    check('free up space: says when there is nothing to remove, and offers no removal', await admin.locator('#free-space button:has-text("Remove it")').count() === 0);
     await page('deployment-settings#notify');
     await admin.locator('#s-notify .events input').first().click();
     await page('deployment-settings#schedules');

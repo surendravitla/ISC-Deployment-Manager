@@ -142,6 +142,11 @@ export class DeploymentsApiService {
     return this.send<SettingsView>('PUT', 'deployments/settings/connections', { changes });
   }
 
+  /** Says what could be removed to free space, or removes it. */
+  freeSpace(body: { copiesDays: number; deploymentsDays: number; leftovers: boolean; remove: boolean }): Promise<{ copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean }> {
+    return this.post('deployments/settings/free-space', body);
+  }
+
   /** When the tokens of the connections end, read from SailPoint now. */
   lookAtCredentials(): Promise<Credential[]> {
     return this.post<Credential[]>('deployments/settings/connections/look', {});

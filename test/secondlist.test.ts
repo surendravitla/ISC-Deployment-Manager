@@ -140,6 +140,35 @@ test('kept as long as Settings say: first the full copies go, then the deploymen
   assert.equal(JSON.parse(readFileSync(join(data, 'removed-deployments.jsonl'), 'utf8')).id, 'older');
 });
 
+test('space freed on the page: said first, removed when asked, by an admin only; what a rollback needs stays', async () => {
+  const E = await import('../src/engine');
+  const { existsSync, mkdirSync, utimesSync } = await import('node:fs');
+  const { Run } = await import('../src/run');
+  const o = { runsDir: 'runs', dataDir: '.', policyPath: 'policy.json' } as any;
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, people: { admins: ['Ada Admin'] }, checks: { verify_wait_seconds: 0 } }));
+  change();
+  assert.equal(await plan('CHG85', ['TRANSFORM::Acme V'], { min_approvals: 0 }), 0);
+  const run = new Run('runs/CHG85');
+  // Withdrawn long ago: every entry of its activity is moved back.
+  run.audit('withdrawn', 'Ada Admin', { reason: 'x' }); run.save('withdrawn.json', { by: 'Ada Admin' });
+  writeFileSync('runs/CHG85/audit.jsonl', readFileSync('runs/CHG85/audit.jsonl', 'utf8').replace(/"at":"[^"]+"/g, `"at":"${ago(200).toISOString()}"`));
+  for (const [f, days] of [['attachments/old', 40], ['attachments/new', 1], ['connector-builds/old', 40], ['backup-before-1.2.0', 100], ['backup-before-1.2.1', 50]] as const) { mkdirSync(f, { recursive: true }); writeFileSync(`${f}/x`, 'x'.repeat(1000)); utimesSync(f, ago(days), ago(days)); }
+  const admin = { name: 'Ada Admin', identityId: null, authorities: ['ORG_ADMIN'] } as any;
+  await assert.rejects(E.freeUpSpace(o, { name: 'Ben', identityId: null, authorities: [] } as any, { copiesDays: 90 }), /admin/i);
+  await assert.rejects(E.freeUpSpace(o, admin, { copiesDays: -1 }), /whole number/);
+  const look = await E.freeUpSpace(o, admin, { copiesDays: 90, deploymentsDays: 0, leftovers: true });
+  assert.deepEqual([look.copies, look.deployments, look.leftovers, look.removed], [1, [], 3, false]);
+  assert.ok(look.bytes > 3000 && existsSync('runs/CHG85/target-before.json') && existsSync('attachments/old'), 'only looked');
+  const done = await E.freeUpSpace(o, admin, { copiesDays: 90, deploymentsDays: 0, leftovers: true, remove: true });
+  assert.deepEqual({ ...done, removed: false }, look, 'exactly what was shown');
+  assert.deepEqual(['runs/CHG85/target-before.json', 'attachments/old', 'attachments/new', 'connector-builds/old', 'backup-before-1.2.0', 'backup-before-1.2.1', 'runs/CHG85/plan.json'].map((f) => existsSync(f)), [false, false, true, false, false, true, true]);
+  assert.match((await import('../src/retention')).copiesRemoved('runs/CHG85')!, /by Ada Admin, to free space/);
+  const all = await E.freeUpSpace(o, admin, { deploymentsDays: 100, remove: true });
+  assert.deepEqual([all.deployments, existsSync('runs/CHG85')], [['CHG85'], false]);
+  assert.equal(JSON.parse(readFileSync('removed-deployments.jsonl', 'utf8')).by, 'Ada Admin');
+});
+
 const T = (v: string, id: string) => item('TRANSFORM', 'Acme V', { name: 'Acme V', type: 'static', attributes: { value: v } }, id);
 const change = () => { env.sbx.add(T('new', 'S-V')); env.prd.add(T('old', 'P-V')); };
 

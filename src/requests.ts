@@ -61,6 +61,7 @@ const ROUTES: Route[] = [
   route('PUT', '/deployments/settings', (o, v, _p, b) => E.saveSettings(o, v, obj(b.settings) ?? {}, text(b.version))),
   route('PUT', '/deployments/settings/connections', (o, v, _p, b) => E.saveConnectionSettings(o, v, Array.isArray(b.changes) ? b.changes : [])),
   route('POST', '/deployments/settings/connections/test', (o, v, _p, b) => E.testConnection(o, v, text(b.prefix))),
+  route('POST', '/deployments/settings/free-space', (o, v, _p, b) => E.freeUpSpace(o, v, b as any)),
   route('POST', '/deployments/settings/connections/look', (o, v) => E.lookAtCredentials(o, v)),
   route('GET', '/deployments/platform', (o, v) => E.getPlatform(o, v)),
   route('POST', '/deployments/attachments', (o, v, _p, b) => E.attachFile(o, v, { name: text(b.name), content: text(b.content), kind: text(b.kind) })),

@@ -1280,6 +1280,19 @@ records, settings, and the encrypted connections with their key. Back it up like
 keep. A rollback point exists only as long as its deployment's files do. For one deployment, **Export
 evidence (zip)** on its page saves every file with the list of their SHA-256 hashes.
 
+### Keep the data folder small
+
+The copies of a tenant are packed (to about a tenth) and encrypted. When the disk gets full, the app says so below 2 GB, and starts nothing new
+below 200 MB. An admin can free space in two ways:
+
+- **Now:** Settings, Where deployments are kept, **Free up space**. Enter from which age full copies and whole deployments may go, press **Show what
+  would go**, and then remove it. Leftover files (old uploads, built connectors, work folders of Git, copies from before older updates) can go with them.
+- **Every day by itself:** Settings, Evidence, "Keep the full copies for" and "Keep finished deployments for".
+
+Both leave alone what is open, running or can still be rolled back, and, where evidence is copied somewhere, what has no copy there yet. A removed copy
+means that deployment can't be rolled back; its plan, approvals, results and activity stay. Of a removed deployment one line stays in `removed-deployments.jsonl`: who, what,
+when, how it ended and who removed it.
+
 ## Adopters
 
 If your team uses ISC Deployment Manager and is happy to be named, open a pull request adding a line here.

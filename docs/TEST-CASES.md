@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-315 cases. On a real tenant: 282 yes, 6 planned only, 12 not yet, 15 not needed there. A note says when only part of a case was tried.
+316 cases. On a real tenant: 282 yes, 6 planned only, 12 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -471,3 +471,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 313 | A SaaS connector as its source, attached or in Git | Built without running anything of it; the same source gives the same file; what can't be built says why and stops only its own deployment | connectorbuild | Not yet. 36 of 46 public connectors build; the other 10 lack a usable lock file or name a package they don't bring |
 | 314 | A new source on a connector in the cloud | Created in two steps and linked to the connector, so its test and aggregation work | secretroute | Not yet |
 | 315 | One command: plan, ask, deploy, check | Stops where an approval is needed, also with --yes; found by its ticket from any folder | onecommand | Not yet |
+| 316 | Free up space: looked at first, then removed | Only finished deployments of that age and leftover files; never one that is open, running or can still be rolled back; who did it is noted | secondlist, buttons | Not needed there |
