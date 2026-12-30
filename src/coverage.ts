@@ -71,6 +71,9 @@ async function readWithSources(client: IscClient, types: string[], found: Map<st
 /** For a logo, `source` is the branding and `tenant` is who it is for ("default": every tenant without its own). `repo`: it came from Git. */
 export interface Attachment { kind: 'connector-file' | 'custom-connector' | 'logo'; source?: string; tenant?: string; repo?: boolean; connector?: string; name: string; bytes: number; sha256: string; reupload?: boolean }
 
+/** Said in the plan: where a connector file ends up, and who gets it off again. */
+export const FILES_GO = 'Each file is uploaded to its source and kept there by SailPoint, as if somebody had added it on the source\'s connection settings. The connector runs it, so approve only files you know. Rolling back with the choice to delete what was added takes new files off the source again; a replaced file can\'t be put back.';
+
 const LOGO = 'logo';
 /** Connector files this deploy has sent, kept so that a paused one doesn't send them twice. */
 const FILES_SENT = 'files-sent.json';
@@ -357,6 +360,9 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         cautions.push({ id: `license:${sp.key}`, key: sp.key, text: `${sp.key}: SailPoint lists the connector "${there.name}" as not licensed in ${i.target.tenantName}. It then refuses the new source with "Missing source license". Ask your SailPoint contact before the deploy.` });
       }
     }
+    // Like a logo: SailPoint gives nobody the file it has, so replacing one can't be undone.
+    const over = sp.files.filter((f) => f.upload && f.inTarget).map((f) => f.name);
+    if (over.length) cautions.push({ id: `files:${sp.key}`, key: sp.key, text: `${sp.key}: ${over.length === 1 ? `the connector file ${over[0]} in ${i.target.tenantName} is` : `${over.length} connector files in ${i.target.tenantName} are`} replaced${over.length === 1 ? '' : ` (${over.slice(0, 10).join(', ')}${over.length > 10 ? ` and ${over.length - 10} more` : ''})`}. SailPoint keeps no earlier copy, so a rollback can't put ${over.length === 1 ? 'it' : 'them'} back. Keep the earlier ${over.length === 1 ? 'file' : 'files'} until you know the new ${over.length === 1 ? 'one works' : 'ones work'}.` });
     cov.sources.push(sp);
     cov.routes[sp.key] = viaHub ? 'object' : sp.route;
     blockers.push(...sp.problems);
@@ -1124,7 +1130,7 @@ export function coverageSections(cov: Coverage | null | undefined): { title: str
       return `${l.length} ${type.toLowerCase().replace(/_/g, ' ')} object${l.length === 1 ? '' : 's'} (${names}${l.length > 5 ? `, and ${l.length - 5} more` : ''}): ${l[0].reason}`;
     }) });
   }
-  if (cov.files.length) out.push({ title: 'Connector files', lines: cov.files.flatMap((f) => f.files.map((y) => `${f.source} / ${y.name}: ${y.bytes} bytes, sha256 ${y.sha256}. ${y.note}`)) });
+  if (cov.files.length) out.push({ title: 'Connector files', lines: [FILES_GO, ...cov.files.flatMap((f) => f.files.map((y) => `${f.source} / ${y.name}: ${y.bytes} bytes, sha256 ${y.sha256}. ${y.note}`))] });
   if (cov.connectors.length) out.push({ title: 'Custom connectors', lines: cov.connectors.map((c) => `${c.name}: ${c.bytes} bytes, sha256 ${c.sha256}`) });
   if (cov.neverDeployed.length) out.push({ title: 'Never deployed to this tenant', lines: cov.neverDeployed });
   if (cov.features.length) {

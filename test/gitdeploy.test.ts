@@ -556,6 +556,8 @@ test('files kept in Git go with their objects: connector files, finished connect
     assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/F4', '--ticket', 'F4', '--author', 'test-author'), 0);
     const f4 = JSON.parse(readFileSync('runs/F4/plan.json', 'utf8'));
     assert.deepEqual([f4.adds, f4.coverage.files[0].files.map((x: any) => x.upload)], [['CONNECTOR_FILE::Acme Ledger / driver.jar'], [true]]);
+    assert.ok(f4.cautions.some((c: any) => c.id === 'files:SOURCE::Acme Ledger' && /driver\.jar in acme is replaced.*can't put it back/.test(c.text)), 'said before anybody approves');
+    assert.ok(readFileSync('runs/F4/plan.md', 'utf8').includes('uploaded to its source and kept there by SailPoint'));
     // Without a change to it, a file the target has already is no change, and the plan says so.
     assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1237', '--out', 'b.json'), 0);
     await cli('plan', '--bundle', 'b.json', '--run', 'runs/F5', '--ticket', 'F5', '--author', 'test-author');

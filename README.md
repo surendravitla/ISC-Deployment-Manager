@@ -523,7 +523,9 @@ Each plan shows the steps it will run, in this order:
 - **Connector files** (for example JDBC drivers) and **custom SaaS connector** packages are attached by hand on the
   New deployment page. The plan shows each file's name, size and SHA-256; a connector file is uploaded only when it
   is new or changed in the target. A custom connector is uploaded as a new version and never built on the
-  deployer's computer. By default, these need their own "Connector files review" approval.
+  deployer's computer. By default, these need their own "Connector files review" approval. SailPoint keeps
+  each file with its source, as if it had been added on the source's connection settings. A rollback that deletes what
+  was added takes new files off again. A replaced file can't be put back: the plan names it as a caution first.
 - **Deletes** are off until an admin switches them on, and for transforms, connector rules, workflows, forms,
   notification templates and password instructions. A delete is refused while anything in the target still uses
   the object (for a connector rule, sources and service desk integrations are checked), the object is saved
