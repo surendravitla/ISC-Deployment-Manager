@@ -9,7 +9,7 @@
  *   Size: very large workflows are slow to import and may be refused.
  */
 import { longNumbers } from './bignumbers';
-import { correlationGaps, identityAttributes } from './refusals';
+import { correlationGaps, identityAttributes, lacking } from './refusals';
 import { IscClient } from './client';
 import { observationsOf } from './gate';
 import { featureOff, loadRules } from './platform';
@@ -223,6 +223,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     if (Array.isArray(there) && there.length) {
       const have = new Set([...there.map((a) => String(a.name ?? '').toLowerCase()), ...(o.attributes ?? []).map((n) => n.toLowerCase()),
         ...bundle.objects.filter((it) => it.self?.type === 'IDENTITY_OBJECT_CONFIG').flatMap((it) => ((it.object as any)?.objectAttributeDetails ?? []).map((d: any) => String(d?.name ?? '').toLowerCase()))]);
+      await lacking(target, maps.flatMap((m) => m.names), have);
       for (const m of maps) {
         const gone = m.names.filter((n) => !have.has(n.toLowerCase()));
         if (gone.length) out.blockers.push(`${m.key} fills ${gone.length === 1 ? `the identity attribute "${gone[0]}", which ${tenant} doesn't have` : `identity attributes ${tenant} doesn't have: ${gone.join(', ')}`}. Switch on "Missing identity attributes come with their identity profile" (Settings, Features) and plan again, add "Identity attributes" to this deployment, or create ${gone.length === 1 ? 'it' : 'them'} in ${tenant} first.`);
@@ -235,6 +236,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
   if (matching.length) {
     const have = await identityAttributes(target);
     if (have.size) for (const it of bundle.objects.filter((x) => x.self?.type === 'IDENTITY_OBJECT_CONFIG')) for (const d of (it.object as any)?.objectAttributeDetails ?? []) have.add(String(d?.name ?? '').toLowerCase());
+    if (have.size) await lacking(target, matching.flatMap((it) => (it.object as any).correlationConfigDetails.attributeAssignments.map((a: any) => String(a?.property ?? ''))), have);
     for (const it of matching) {
       const gaps = correlationGaps(it.object, have);
       if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. SailPoint refuses such a source without a reason, or its accounts are matched to nobody. Correct its correlation, or create the attribute in ${tenant} first.` });

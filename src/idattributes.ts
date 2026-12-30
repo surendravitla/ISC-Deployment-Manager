@@ -6,7 +6,7 @@ import { IscClient, IscError } from './client';
 import { callNamed, listNamed } from './endpoints';
 import type { Dependency } from './dependencies';
 import { ExportDoc, SpItem, exportConfig, keyOf } from './spconfig';
-import { identityAttributes } from './refusals';
+import { identityAttributes, lacking } from './refusals';
 
 const TYPE = 'IDENTITY_OBJECT_CONFIG';
 const low = (v: unknown): string => String(v ?? '').toLowerCase();
@@ -29,7 +29,8 @@ export async function missingAttributes(bundle: ExportDoc, source: IscClient, ta
   const filled = filledBy(bundle);
   if (!filled.size) return null;
   const there = await identityAttributes(target);
-  const gone = there.size ? [...filled].filter(([k]) => !there.has(k)) : [];
+  const names = new Set(there.size ? await lacking(target, [...filled.keys()], there) : []);
+  const gone = [...filled].filter(([k]) => names.has(k));
   if (!gone.length) return null;
   const [mine, theirs] = await Promise.all([source, target].map((c) => exportConfig(c, [TYPE], 'iscdm identity attributes').then((d) => d.objects.find((x) => x.self?.type === TYPE))));
   const add = gone.flatMap(([k]) => details(mine).filter((d) => low(d?.name) === k));

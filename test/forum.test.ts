@@ -372,6 +372,14 @@ test('a feature that is off: a pipeline is told where in policy.json, the app wh
   try { assert.match(featureOffText('tenant_values'), /in policy\.json, under "extras", "features": "tenant_values": true\.$/); } finally { rulesAreAFile(false); }
 });
 
+test('an identity profile that fills an attribute SailPoint has and leaves out of its list is not blocked, and the attribute not added', async () => {
+  const { sbx, prd } = env;
+  for (const f of [sbx, prd]) f.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'inactive', displayName: 'Inactive' }, { name: 'uid', displayName: 'User name' }] }, 'I'));
+  sbx.add(item('IDENTITY_PROFILE', 'Staff', { priority: 10, identityAttributeConfig: { enabled: true, attributeTransforms: [{ identityAttributeName: 'inactive', transformDefinition: { type: 'static', attributes: { value: 'false' } } }] } }, 'S-P'));
+  const p = await plan('IN', ['IDENTITY_PROFILE::Staff']);
+  assert.deepEqual([p.blockers.filter((b: string) => /attribute/.test(b)), p.adds, Object.keys(p.modifies)], [[], ['IDENTITY_PROFILE::Staff'], []]);
+});
+
 test('the list of identity attributes itself: one is new, one is changed, what only the target has stays; the rollback puts all of it back', async () => {
   const { sbx, prd } = env, attr = (name: string, x: object = {}) => ({ name, displayName: name, attributeSources: [{ type: 'rule', properties: name }], ...x });
   sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge number' }), attr('costCentre')] }, 'S-I'));

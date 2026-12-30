@@ -4,7 +4,7 @@
  */
 import { IscClient } from './client';
 import { listNamed } from './endpoints';
-import type { SpItem } from './spconfig';
+import { SpItem, exportConfig } from './spconfig';
 
 /** Whether SailPoint's answer says no more than that it failed. */
 export const saysNothing = (text: string): boolean => /^(?:SOURCE_IMPORT_FAILED|An error occurred (?:while )?importing source\b[^()]*)$/i.test(text.replace(/ ?\(\{"exceptionMessage":(?:null|"")\}\)/g, '').trim());
@@ -36,6 +36,15 @@ export async function identityAttributes(client: IscClient): Promise<Set<string>
   return new Set((Array.isArray(list) ? list : []).map((a) => String(a?.name ?? '').toLowerCase()).filter(Boolean));
 }
 
+/** Of these names, those the tenant really lacks: SailPoint's list leaves some of its own out (inactive), its export has them all. */
+export async function lacking(client: IscClient, names: string[], have: Set<string>): Promise<string[]> {
+  const gone = names.filter((n) => n && !have.has(n.toLowerCase()));
+  if (!gone.length) return gone;
+  const all = await exportConfig(client, ['IDENTITY_OBJECT_CONFIG'], 'iscdm identity attributes').then((d) => d.objects.flatMap((x) => (x.object as any)?.objectAttributeDetails ?? []), () => [] as any[]);
+  for (const d of all) have.add(String(d?.name ?? '').toLowerCase());
+  return gone.filter((n) => !have.has(n.toLowerCase()));
+}
+
 const quoted = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
 /** What is wrong with this source in the target, in words; or what was looked at when nothing is. Never throws. */
@@ -58,6 +67,7 @@ export async function whyRefused(client: IscClient, it: SpItem): Promise<string>
   }
   if (o.correlationConfigDetails?.attributeAssignments?.length) {
     const names = await identityAttributes(client);
+    if (names.size) await lacking(client, o.correlationConfigDetails.attributeAssignments.map((a: any) => String(a?.property ?? '')), names);
     if (names.size) looked.push('its correlation');
     found.push(...correlationGaps(o, names));
   }
