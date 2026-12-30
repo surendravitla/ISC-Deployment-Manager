@@ -42,7 +42,7 @@ export function open<T = any>(dataDir: string, text: string): T {
     const inside = Buffer.concat([d.update(Buffer.from(v.data, 'base64')), d.final()]);
     return JSON.parse((v.zip === 'gzip' ? gunzipSync(inside) : inside).toString('utf8')) as T;
   } catch {
-    throw new Error('This file was sealed with another key. Use the data folder it was made in, or the same ISCDM_SECRETS_KEY. In a pipeline, every job needs that variable with the same value.');
+    throw Object.assign(new Error('This file was sealed with another key. Use the data folder it was made in, or the same ISCDM_SECRETS_KEY. In a pipeline, every job needs that variable with the same value.'), { status: 422 });
   }
 }
 

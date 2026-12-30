@@ -230,7 +230,9 @@ export function select(doc: ExportDoc, keys: string[]): ExportDoc {
     const hits = states.filter((s) => s.endsWith(` / ${k.split('::')[1]}`));
     return hits.length === 1 ? hits[0] : k;
   }));
-  const wholeTypes = new Set(keys.filter((k) => k.endsWith('::*')).map((k) => k.split('::')[0]));
+  // An object can be named * itself: then only that one is meant.
+  const all = new Set(doc.objects.map(keyOf));
+  const wholeTypes = new Set(keys.filter((k) => /^[A-Z_]+::\*$/.test(k) && !all.has(k)).map((k) => k.split('::')[0]));
   const objects = doc.objects.filter((o) => wanted.has(keyOf(o)) || wholeTypes.has(keyOf(o).split('::')[0]));
   const found = new Set(objects.map(keyOf));
   const missing = [...wanted].filter((k) => !k.endsWith('::*') && !found.has(k));

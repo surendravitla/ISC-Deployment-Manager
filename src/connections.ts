@@ -163,7 +163,11 @@ export function secretsKey(dataDir: string): Buffer {
     writeFileSync(file, randomBytes(32).toString('base64'), { mode: 0o600, flag: 'wx' });
   }
   try { chmodSync(file, 0o600); } catch { /* Windows: permissions come from the folder */ }
-  return Buffer.from(readFileSync(file, 'utf8').trim(), 'base64');
+  const key = Buffer.from(readFileSync(file, 'utf8').trim(), 'base64');
+  if (key.length !== 32) {
+    throw Object.assign(new Error(`The key file ${file} is damaged. Without it the saved connections and the exports of earlier deployments can't be read. Put the file back from a backup of this folder. Nothing in a tenant was changed by this.`), { status: 503 });
+  }
+  return key;
 }
 
 function readStore(dataDir: string): Store {

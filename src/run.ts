@@ -45,6 +45,9 @@ export interface AuditEvent {
   [k: string]: unknown;
 }
 
+/** Files every page needs: anything else in them is damage, and stays with this one deployment. */
+const ALWAYS_AN_OBJECT = new Set(['plan.json', 'bundle.json', 'target-before.json']);
+
 export class Run {
   constructor(readonly dir: string) {
     makeDir(dir);
@@ -66,7 +69,9 @@ export class Run {
       throw new Error(`${p} not found - run the earlier step first.`);
     }
     try {
-      return open<T>(this.dataDir, readText(p));
+      const v = open<T>(this.dataDir, readText(p));
+      if (ALWAYS_AN_OBJECT.has(name) && (!v || typeof v !== 'object' || Array.isArray(v))) throw new SyntaxError('not what belongs in it');
+      return v;
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e;
       // A file damaged outside the app (a disk fault, an edit by hand): said plainly, and only this deployment is affected.
@@ -146,7 +151,7 @@ export class Run {
     const out: AuditEvent[] = [];
     for (const l of readText(p).split('\n')) {
       if (!l.trim()) continue;
-      try { out.push(JSON.parse(l) as AuditEvent); } catch { /* damaged line */ }
+      try { const e = JSON.parse(l) as AuditEvent; if (e && typeof e.at === 'string' && typeof e.event === 'string') out.push(e); } catch { /* damaged line */ }
     }
     return out;
   }

@@ -288,3 +288,18 @@ test('an identity profile SailPoint does not let go for a long time, and the sou
     assert.deepEqual([second.deleted.sort(), second.waitUntil], [['IDENTITY_PROFILE::Acme People', 'SOURCE::Acme Feed'], undefined]);
   } finally { useSourceRetrySeconds(10); prd.profileBusy = 0; prd.sourceBusy = 0; }
 });
+
+test('damaged files: a page says which one, and other deployments still open', async () => {
+  const { Run } = await import('../src/run'), { select } = await import('../src/spconfig'), { loadPolicy } = await import('../src/policy'), { secretsKey } = await import('../src/connections');
+  const fs = await import('node:fs'), dir = fs.mkdtempSync('/tmp/iscdm-damage-');
+  const run = new Run(`${dir}/runs/A`);
+  for (const text of ['null', '[1]']) { fs.writeFileSync(`${dir}/runs/A/plan.json`, text); assert.throws(() => run.load('plan.json'), /its file plan\.json is damaged/); }
+  fs.writeFileSync(`${dir}/runs/A/audit.jsonl`, '[1,"x"]\nnull\n{"at":"2026-01-01T00:00:00Z","event":"planned","actor":"a"}\n');
+  assert.deepEqual(run.events().map((e) => e.event), ['planned']);
+  fs.writeFileSync(`${dir}/policy.json`, 'null'); assert.throws(() => loadPolicy(`${dir}/policy.json`), /is damaged/);
+  fs.writeFileSync(`${dir}/connections.key`, ''); const kept = process.env.ISCDM_SECRETS_KEY; delete process.env.ISCDM_SECRETS_KEY;
+  try { assert.throws(() => secretsKey(dir), /key file .*connections\.key is damaged/); } finally { if (kept) process.env.ISCDM_SECRETS_KEY = kept; }
+  const doc = { objects: [item('TRANSFORM', '*', {}, '1'), item('TRANSFORM', 'Other', {}, '2')] } as any;
+  assert.deepEqual(select(doc, ['TRANSFORM::*']).objects.map((o) => o.self!.name), ['*']);
+  assert.equal(select({ objects: doc.objects.slice(1) } as any, ['TRANSFORM::*']).objects.length, 1);
+});

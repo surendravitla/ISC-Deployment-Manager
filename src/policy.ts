@@ -439,6 +439,7 @@ export function loadPolicy(path?: string | null): Policy {
   let f: Partial<Policy>;
   try {
     f = JSON.parse(readText(path)) as Partial<Policy>;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw new SyntaxError('no settings in it');
   } catch {
     // Never run on defaults when the settings can't be read: the rules a team set would silently stop applying.
     throw Object.assign(new Error(`The settings file can't be read: ${path} is damaged. Nothing can be planned or deployed until it is fixed. The settings as they were before the last save are in policy.previous.json beside it: check that file, then copy it over policy.json.`), { status: 503 });
