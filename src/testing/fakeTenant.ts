@@ -433,7 +433,7 @@ export class FakeTenant {
     // Sources
     if (m === 'GET' && path === '/sources/v1') {
       const all = Object.values(this.objects).filter((i) => i.self!.type === 'SOURCE')
-        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', connector: i.object?.connector, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}), connectorAttributes: masked(i.object?.connectorAttributes, this.ext.secretNames) }));
+        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', connector: i.object?.connector, cluster: i.object?.cluster ?? null, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}), connectorAttributes: masked(i.object?.connectorAttributes, this.ext.secretNames) }));
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Math.min(Number(url.searchParams.get('limit') ?? 250), this.pageCap);
       const data = JSON.stringify(all.slice(offset, offset + limit));
@@ -443,6 +443,7 @@ export class FakeTenant {
     if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/check-connection$/))) {
       const src = Object.values(this.objects).find((i) => i.self!.id === mm![1]);
       if (!src) return this.send(res, 404, {});
+      if (this.ext.waitsForLink.has(mm[1])) return this.send(res, 400, { messages: [{ text: 'The source has no connector.' }] });
       return this.send(res, 200, { status: this.brokenSources.has(src.self!.name!) ? 'FAILURE' : 'SUCCESS', details: (this.brokenSources.has(src.self!.name!) && this.brokenDetail) || src.self!.name });
     }
 

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli';
 import { useCheckAgainAfter } from '../src/sanity';
+import { useLinkWait } from '../src/connectors';
 import { setPollSeconds } from '../src/client';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 
@@ -22,7 +23,7 @@ export interface Env {
 
 /** Two simulated tenants on local HTTP, env vars pointing at them, and a fresh working folder. */
 export async function setup(): Promise<Env> {
-  setPollSeconds(0); useCheckAgainAfter(0);
+  setPollSeconds(0); useCheckAgainAfter(0); useLinkWait(0);
   const sbx = new FakeTenant('acme-sb');
   const prd = new FakeTenant('acme');
   sbx.add(item('SOURCE', 'HR', { connectorAttributes: { pageSize: 500 } }, 'SBX-HR'));

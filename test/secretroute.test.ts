@@ -387,13 +387,32 @@ test('a source on a custom SaaS connector is made with the connector of that nam
   assert.equal(await deploy('CHG44'), 0, readFileSync('runs/CHG44/audit.jsonl', 'utf8').slice(-900));
   const made = prd.writes.find((w) => w.key === 'SOURCE::Acme AD')!.body as any;
   assert.equal(made.connector, 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1');
-  assert.ok(!JSON.stringify(made).includes('aaaaaaaa') && !JSON.stringify(made).includes('proxy') && !made.connectorAttributes.spConnectorInstanceId, JSON.stringify(made));
+  assert.ok(!JSON.stringify(made).includes('aaaaaaaa') && !JSON.stringify(made).includes('proxy') && !made.connectorAttributes, JSON.stringify(made));
   // Later the ids that differ are no change.
   prd.add(own('one', 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1', 'PRD-AD'));
   sbx.add(own('two', 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1', 'SBX-AD'));
   assert.equal(await plan('CHG45', { source_route: true }), 0);
   const seen = json('runs/CHG45/plan.json').coverage.sources[0].changes;
   assert.ok(seen.length === 1 && JSON.stringify(seen).includes('description'), JSON.stringify(seen));
+});
+
+test('a new source of a cloud connector is linked to it, and one SailPoint leaves unlinked is not called fine', async () => {
+  const { sbx, prd } = env;
+  const list = [{ name: 'acme-saas', scriptName: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbb1', connectorMetadata: { platform: 'sp-connect' } }];
+  prd.ext.connectorList = list;
+  sbx.add(item('SOURCE', 'Acme AD', { description: 'one', connector: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1', connectorName: 'acme-saas', connectorAttributes: { address: 'https://saas.acme.example' } }, 'SBX-AD'));
+  assert.equal(await plan('CHG46', { source_route: true }), 0);
+  assert.equal(await deploy('CHG46'), 0, readFileSync('runs/CHG46/audit.jsonl', 'utf8').slice(-900));
+  const linked = prd.objects['SOURCE::Acme AD'].object as any;
+  assert.equal(linked.cluster?.name, 'sp_connect_proxy_cluster');
+  assert.ok(linked.connectorAttributes.spConnectorInstanceId && linked.connectorAttributes.address === 'https://saas.acme.example', JSON.stringify(linked));
+  delete prd.objects['SOURCE::Acme AD'];
+  // SailPoint doesn't do it: the deployment says so instead of passing.
+  prd.ext.links = false;
+  assert.equal(await plan('CHG47', { source_route: true }), 0);
+  assert.equal(await deploy('CHG47'), 0);
+  assert.notEqual(await cli('verify', '--run', 'runs/CHG47', '--actor', 'test-deployer', '--wait', '0'), 0);
+  assert.match(readFileSync('runs/CHG47/audit.jsonl', 'utf8') + readFileSync('runs/CHG47/verify.json', 'utf8'), /has not linked this source to its connector/);
 });
 
 test('a source update and its rollback never send fields that only the export has', async () => {

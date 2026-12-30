@@ -4,6 +4,7 @@
  */
 import { IdentitiesApi, SearchApi, SourcesApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
+import { NOT_LINKED, unlinked } from './connectors';
 import { listAll } from './visibility';
 
 export interface SourceCheck {
@@ -83,7 +84,9 @@ export async function checkSources(client: IscClient, names?: string[], concurre
       } catch (e) {
         const msg = (e as Error).message;
         // ISC answers 400 for sources it has no connection to test (delimited files and the like).
-        if (/status code 400\b|\(400\)|HTTP 400/.test(msg)) {
+        if (unlinked(src)) {
+          row.detail = `${NOT_LINKED}. If this deployment made the source, roll it back and deploy it again.`;
+        } else if (/status code 400\b|\(400\)|HTTP 400/.test(msg)) {
           row.ok = true;
           row.testable = false;
           row.detail = "Can't be tested (no live connection, e.g. a delimited file)";

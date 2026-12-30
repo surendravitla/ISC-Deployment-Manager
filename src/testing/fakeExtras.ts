@@ -46,6 +46,8 @@ export interface FakeExtraState {
   refuseEnabledUpdate: boolean;
   /** Source ids whose next import or update loses list secrets (to prove the read-back catches it). */
   dropSecretsOnPatch: Set<string>;
+  /** New sources of a cloud connector that SailPoint didn't link: made with their settings in one piece, or whenever `links` is off. */
+  waitsForLink: Set<string>; links: boolean;
   holdRules: boolean;
   ruleDrafts: Map<string, { status: string; body: any; by?: string; comment?: string }>;
   /** A new source with any of these fields is refused in one piece, and says nothing about which. */
@@ -73,7 +75,7 @@ export interface FakeExtraState {
 export function newExtraState(): FakeExtraState {
   return {
     secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, uploads: {}, connectorVersions: [], connectorList: [], connectors: [], lastContentType: '', enclave: new Map(),
-    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), holdRules: false, ruleDrafts: new Map(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
+    testFails: new Set(), refuseEnabledUpdate: true, dropSecretsOnPatch: new Set(), waitsForLink: new Set(), links: true, holdRules: false, ruleDrafts: new Map(), refuseOnCreate: new Set(), refuseOnPatch: new Set(), edgeRefusesSql: false, launchers: [], parameters: [],
     singletons: {
       'network-config': { range: [], geolocation: [], whitelisted: false },
       'session-config': { maxIdleTime: 15, maxSessionTime: 480, rememberMe: false },
@@ -206,6 +208,12 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if ([...x.refuseOnCreate].some((k) => k in b)) { if (x.keepRefused) { const sid = id(); f.objects[`SOURCE::${sid}`] = { version: 1, self: { type: 'SOURCE', id: sid, name: null as any }, object: { id: sid, name: null, owner: null, connector: b.connector } } as any; } send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'its content is semantically invalid.' }] }); return true; }
     if (f.objects[`SOURCE::${b.name}`]) { send(400, { error: 'exists' }); return true; }
     const obj = { ...b, id: id(), ...(x.defaultPolicy ? { provisioningPolicies: [structuredClone(x.defaultPolicy)] } : {}), ...(x.defaultSchemas ? { schemas: structuredClone(x.defaultSchemas) } : {}) };
+    if ((x.connectorList ?? []).some((c: any) => c.scriptName === b.connector && c.connectorMetadata?.platform === 'sp-connect')) {
+      if (x.links && !b.connectorAttributes) {
+        (obj as any).connectorAttributes = { spConnectorInstanceId: id() };
+        (obj as any).cluster = { type: 'CLUSTER', id: 'cloud-1', name: 'sp_connect_proxy_cluster' };
+      } else x.waitsForLink.add(obj.id);
+    }
     store('SOURCE', b.name, obj);
     f.writes.push({ op: 'create', key: `SOURCE::${b.name}`, body: masked(b, x.secretNames) });
     send(201, masked(obj, x.secretNames));
@@ -214,6 +222,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if (m === 'POST' && (mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/test-configuration$/))) {
     const it = byId('SOURCE', mm[1]);
     if (!it) { send(404, {}); return true; }
+    if (x.waitsForLink.has(mm[1])) { send(400, { messages: [{ text: 'The source has no connector.' }] }); return true; }
     const declared = String(it.object?.connectorAttributes?.encrypted ?? '').split(',').filter(Boolean);
     const missing = declared.filter((n) => !it.object?.connectorAttributes?.[n]);
     const ok = !missing.length && !x.testFails.has(it.self!.name!) && !(f as any).misconfiguredSources?.has(it.self!.name!);

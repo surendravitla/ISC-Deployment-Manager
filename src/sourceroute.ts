@@ -10,7 +10,7 @@
  * SailPoint's import is used for a source only when the Secret safety check passed for its connector type (run on the
  * sandbox); then every list holding a secret is taken out of the import file and patched by path afterwards.
  */
-import { asIn, connectorFor, connectorIn, connectorsThere, isSaas, withConnectorOf } from './connectors';
+import { asIn, connectorFor, connectorIn, connectorsThere, isSaas, waitForLink, withConnectorOf } from './connectors';
 import { createHash } from 'node:crypto';
 import { makeDir, writeAtomic } from './shared';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -395,18 +395,19 @@ async function removeLeftover(target: IscClient, name: string, connector: string
 }
 
 async function createInSteps(target: IscClient, sandboxFull: any, body: any, secrets: PatchOp[], plan: SourcePlan, o: SourceWriteOptions,
-  names: Set<string>, asCsv: object, first: IscError): Promise<string> {
-  o.say?.(`SailPoint refused ${plan.name} in one piece: creating it first, then adding its settings`);
+  names: Set<string>, asCsv: object, first: IscError | null): Promise<string> {
+  if (first) o.say?.(`SailPoint refused ${plan.name} in one piece: creating it first, then adding its settings`);
   const start: any = { name: body.name, connector: body.connector, ...(body.description ? { description: body.description } : {}), ...(body.cluster ? { cluster: body.cluster } : {}) };
   if (body.owner) start.owner = { type: body.owner.type, id: body.owner.id };
   const made = await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: start, ...asCsv }).catch((e) => {
-    throw e instanceof IscError && e.status === 400 ? Object.assign(first, { message: `${first.message} Creating it with only ${Object.keys(start).join(', ')} was refused as well.` }) : e;
+    throw first && e instanceof IscError && e.status === 400 ? Object.assign(first, { message: `${first.message} Creating it with only ${Object.keys(start).join(', ')} was refused as well.` }) : e;
   });
   const id = String(made.data.id);
   try {
     const now = await getNamed(target, `Read back source ${plan.name}`, 'source', { id });
     const fresh = diffPatch(sandboxFull, now, { names, identity: identityFields(o.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)) });
-    const ops = [...(await resolveOps(fresh.ops, o.resolve)).filter((x) => x.op === 'remove' || (x.value !== null && x.value !== undefined)), ...secrets];
+    const ops = [...(await resolveOps(fresh.ops, o.resolve)).filter((x) => (x.op === 'remove' ? !!first : x.value !== null && x.value !== undefined)), ...secrets];
+    // Without a refusal nothing is taken off: what the new source has by itself is its link to the connector.
     const send = (list: PatchOp[]) => callNamed(target, `Set up source ${plan.name}`, 'PATCH', 'source', { id }, { data: list, headers: JSON_PATCH });
     const refusedOne = (e: unknown) => e instanceof IscError && e.status === 400;
     if (ops.length) {
@@ -480,13 +481,15 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     const asCsv = o.planned?.provisionAsCsv === true ? { params: { provisionAsCsv: true } } : {};
     const before = await unnamed(target).then((l) => new Set(l.map((s) => s.id)), () => null);
     const tidy = async (e: unknown): Promise<string> => (e instanceof IscError && (e.status ?? 0) >= 400 ? removeLeftover(target, plan.name, String(body.connector ?? ''), before, o.say) : '');
-    const whole = await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...asCsv }).then((r) => r.data, async (e) => {
+    const cloud = isSaas(body, there);
+    // One in SailPoint's cloud is always made in steps: see waitForLink.
+    const whole = cloud ? null : await callNamed<any>(target, `Create source ${plan.name}`, 'POST', 'sources', {}, { data: body, ...asCsv }).then((r) => r.data, async (e) => {
       const left = await tidy(e);
       if (e instanceof IscError) e.message += left;
       if (!(e instanceof IscError) || e.status !== 400) throw e;
       return e;
     });
-    res.id = whole instanceof IscError ? await createInSteps(target, { ...sandboxFull, connector: body.connector, cluster: body.cluster }, body, sup.ops, plan, o, names, asCsv, whole).catch(async (e) => {
+    res.id = !whole || whole instanceof IscError ? await createInSteps(target, { ...sandboxFull, connector: body.connector, cluster: body.cluster }, body, sup.ops, plan, o, names, asCsv, whole).catch(async (e) => {
       const left = await tidy(e);
       if (e instanceof IscError) e.message += left;
       throw e;
@@ -494,6 +497,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     res.action = 'create';
     o.onMade?.();
     for (const s of sup.supplied) o.onSecret?.(s.path, s.how);
+    if (cloud) await waitForLink(target, res.id, plan.name, o.say);
     const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });
     res.enterAfter = [...sup.missing, ...lostSecrets(needed.filter((p) => sup.supplied.some((s) => s.path === pathText(p))), after)];
   } else {

@@ -65,6 +65,26 @@ export function withConnectorOf(body: any, there: ListedConnector | undefined): 
   return out;
 }
 
+let linkWaitMs = 5000;
+export const useLinkWait = (ms: number): void => { linkWaitMs = ms; };
+export const NOT_LINKED = "SailPoint has not linked this source to its connector, so it can't be tested and an aggregation would fail";
+/** A source of a connector that runs in SailPoint's cloud, without the cluster that SailPoint puts in front of it. */
+export const unlinked = (s: any): boolean => !s?.cluster?.id && (!!s?.connectorAttributes?.spConnectorInstanceId || !!s?.connectorAttributes?.spConnectorSpecId || UUID.test(scriptOf(s)) || UUID.test(String(s?.type ?? '')));
+
+/**
+ * SailPoint links a new source to a connector in its cloud when it is made with only its name, owner and connector; its settings
+ * come afterwards. A source made with its settings in one piece looks complete, but every aggregation of it fails.
+ * Waits a moment for the link, and returns whether it is there.
+ */
+export async function waitForLink(client: IscClient, id: string, name: string, say?: (s: string) => void): Promise<boolean> {
+  for (let n = 0; n < 5; n++) {
+    if ((await getNamed<any>(client, `Read back source ${name}`, 'source', { id }))?.cluster?.id) return true;
+    if (!n) say?.(`Waiting until SailPoint has linked source ${name} to its connector`);
+    await new Promise((r) => setTimeout(r, linkWaitMs));
+  }
+  return false;
+}
+
 /** A source as it is in one tenant, seen from another that has it already: the same custom connector has another id there. */
 export function asIn(source: any, target: any): any {
   if (!source?.connectorAttributes?.spConnectorSpecId || !target?.connectorAttributes?.spConnectorSpecId) return source;
