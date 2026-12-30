@@ -10,7 +10,19 @@ export const BUSY_IDENTITIES = 'identity tasks in progress';
 /** The tenant takes one import at a time, whoever started the other one. */
 export const OTHER_IMPORT = 'another import in progress';
 
+/** An export that doesn't end: SailPoint sometimes loses one while a tenant is very busy. */
+export const LOST_EXPORT = 'an export that does not end';
+
 export interface SlowDown { seconds: number; tenant: string; what: string }
+
+/** The wait in words, for the page of the running step and for a pipeline's log. */
+export function waitText(w: SlowDown): string {
+  const s = Math.ceil(w.seconds), n = `${s} second${s === 1 ? '' : 's'}`;
+  if (w.what === OTHER_IMPORT) return `Another import is running on ${w.tenant}, and SailPoint takes one at a time: trying again in ${n}`;
+  if (w.what === BUSY_IDENTITIES) return `${w.tenant} is still working through its identities and takes no identity profile until that is done: trying again in ${n}`;
+  if (w.what === LOST_EXPORT) return `SailPoint has not finished reading out ${w.tenant} yet, which is longer than usual. It was asked again, and the first answer is used`;
+  return `${w.tenant} asked the app to slow down: waiting ${n}, then carrying on from the same object`;
+}
 
 const listening = new AsyncLocalStorage<(w: SlowDown) => void>();
 

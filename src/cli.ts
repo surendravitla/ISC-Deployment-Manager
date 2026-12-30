@@ -28,6 +28,7 @@
  * Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
  * Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed.
  */
+import { SlowDown, hearingWaits, waitText } from './slowdown';
 import { configureExtras, keepAttachmentsWithRun, neverDeployFilter, withFilesOf, withRepoFiles } from './coverage';
 import { readText } from './text';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -257,7 +258,13 @@ function tokenOf(a: Args, policy: ReturnType<typeof loadPolicy>): IscClient | nu
 
 export async function main(argv: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
   rulesAreAFile(true);
-  try { return await command(argv, log, err); } finally { rulesAreAFile(false); }
+  // A wait is said in the log, or a pipeline looks as if it hung. The same one, over and over, is said twice a minute.
+  let said = '', at = 0;
+  const wait = (w: SlowDown): void => {
+    if (w.seconds < 5 || (said === w.what && Date.now() - at < 30_000)) return;
+    said = w.what; at = Date.now(); log(`${waitText(w)}.`);
+  };
+  try { return await hearingWaits(wait, () => command(argv, log, err)); } finally { rulesAreAFile(false); }
 }
 
 async function command(argv: string[], log: (s: string) => void, err: (s: string) => void): Promise<number> {

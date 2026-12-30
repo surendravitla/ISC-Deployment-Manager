@@ -2,6 +2,7 @@
 import { nameIds, nameInside } from './plainids';
 import { LifecycleStatesApi, SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
+import { LOST_EXPORT, noteWait } from './slowdown';
 
 export interface SpItem {
   version?: number;
@@ -191,15 +192,31 @@ export function sourcesWithDetails(keys: Iterable<string>): Set<string> {
 async function spConfigExport(client: IscClient, types: string[], description: string, timeoutSeconds: number,
   objectOptions?: Record<string, { includedNames?: string[] }>): Promise<ExportDoc> {
   const api = client.api(SPConfigApi);
-  const job = await client.call('SPConfig export', () =>
-    api.exportSpConfigV1({ exportPayload: { description, includeTypes: types as any, ...(objectOptions ? { objectOptions: objectOptions as any } : {}) } }));
-  const jobId = (job as any).jobId ?? (job as any).id;
-  if (!jobId) throw new IscError(`Unexpected export response: ${JSON.stringify(job)}`);
-  const poll = jobPoller(`Export ${jobId}`, jobId, timeoutSeconds);
-  for (;;) {
-    const st: any = await client.call('SPConfig export status', () => api.getSpConfigExportStatusV1({ id: jobId }));
-    if (st.status === 'COMPLETE') break;
-    if (st.status === 'FAILED' || st.status === 'CANCELLED') throw new IscError(`Export job ${jobId} ended with ${st.status}: ${st.message ?? ''}`);
+  const start = async (): Promise<string> => {
+    const job = await client.call('SPConfig export', () =>
+      api.exportSpConfigV1({ exportPayload: { description, includeTypes: types as any, ...(objectOptions ? { objectOptions: objectOptions as any } : {}) } }));
+    const id = (job as any).jobId ?? (job as any).id;
+    if (!id) throw new IscError(`Unexpected export response: ${JSON.stringify(job)}`);
+    return String(id);
+  };
+  // A very busy tenant can lose an export: it stays "in progress" for good. It only reads, so it is asked for again, and the first to end is used.
+  const againAfter = Number(process.env.ISCDM_EXPORT_AGAIN_MINUTES ?? 10) * 60_000;
+  const running = [await start()];
+  let jobId = '', asked = 1, last = Date.now();
+  const poll = jobPoller(`Export ${running[0]}`, running[0], timeoutSeconds);
+  while (!jobId) {
+    for (const id of [...running]) {
+      const st: any = await client.call('SPConfig export status', () => api.getSpConfigExportStatusV1({ id }));
+      if (st.status === 'COMPLETE') { jobId = id; break; }
+      if (st.status !== 'FAILED' && st.status !== 'CANCELLED') continue;
+      if (running.length === 1) throw new IscError(`Export job ${id} ended with ${st.status}: ${st.message ?? ''}`);
+      running.splice(running.indexOf(id), 1);
+    }
+    if (jobId) break;
+    if (asked < 4 && Date.now() - last > againAfter) {
+      running.push(await start()); asked++; last = Date.now();
+      noteWait({ seconds: 5, tenant: client.tenantName, what: LOST_EXPORT });
+    }
     await poll.wait();
   }
   const doc: any = await client.call('SPConfig export download', () => api.getSpConfigExportV1({ id: jobId }));

@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
-import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, guarded, hearingWaits } from './slowdown';
+import { SlowDown, guarded, hearingWaits, waitText } from './slowdown';
 import { HOST, OWNER, acquire, ageOf, folderBack, folderTrouble, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
@@ -140,8 +140,7 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   };
   const slowed = (w: SlowDown) => {
     job.slow = { until: new Date(Date.now() + w.seconds * 1000).toISOString(), tenant: w.tenant, what: w.what };
-    note(w.what === OTHER_IMPORT ? `Another import is running on ${w.tenant}, and SailPoint takes one at a time: trying again in ${Math.ceil(w.seconds)} seconds` : w.what === BUSY_IDENTITIES ? `${w.tenant} is still working through its identities and takes no identity profile until that is done: trying again in ${Math.ceil(w.seconds)} seconds`
-      : `${w.tenant} asked the app to slow down: waiting ${Math.ceil(w.seconds)} second${Math.ceil(w.seconds) === 1 ? '' : 's'}, then carrying on from the same object`);
+    note(waitText(w));
     try { persist(dataDir, job); } catch { /* the wait goes on */ }
   };
   // The folder went away with the network: the step waits for it, and says so to whoever still sees this page.

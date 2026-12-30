@@ -154,6 +154,9 @@ export class FakeTenant {
   keptInBulk = new Set<string>();
   /** Objects the sign-in can't see: left out of exports, as for a sign-in with a lower user level ("TYPE::name"). */
   hiddenFromExport = new Set<string>();
+  /** So many exports never end, as a very busy tenant's can. */
+  loseExports = 0;
+  private lostExports = new Set<string>();
   /** Identities that are inactive (left the company), by id. */
   inactiveIdentities = new Set<string>();
   /** The most items a list call gives per page, whatever was asked for (some real calls give fewer). */
@@ -406,6 +409,7 @@ export class FakeTenant {
     }
     if ((mm = path.match(/^\/sp-config\/v1\/export\/([^/]+)$/))) {
       const e = this.exports[mm[1]] as any;
+      if (this.lostExports.has(mm[1]) || this.loseExports > 0 && this.lostExports.size < this.loseExports && this.lostExports.add(mm[1])) return this.send(res, 200, { jobId: mm[1], status: 'IN_PROGRESS' });
       if (e?.failed) return this.send(res, 200, { jobId: mm[1], status: 'FAILED', message: e.failed });
       return e ? this.send(res, 200, { jobId: mm[1], status: 'COMPLETE' }) : this.send(res, 404, {});
     }
