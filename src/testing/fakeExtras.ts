@@ -484,6 +484,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
       return true;
     }
     const b = type === 'BRANDING_CONFIG' ? formFields(raw) : body();
+    if (type === 'NOTIFICATION_TEMPLATE') b.locale = 'en'; // as the real tenants do, whatever is asked for
     const name = type === 'NOTIFICATION_TEMPLATE' ? `${b.key} (${b.medium}, ${b.locale})` : type === 'PASSWORD_INSTRUCTION' ? `${b.pageId}${b.locale ? ` (${b.locale})` : ''}` : String(b.name);
     const existing = which ? find(decodeURIComponent(which)) : f.objects[`${type}::${name}`];
     const obj = { ...(existing?.object ?? {}), ...b, id: existing?.self?.id ?? id() };

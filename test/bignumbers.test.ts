@@ -67,3 +67,13 @@ test('a long number in a workflow: the plan says that SailPoint rounds it, and w
   const c = JSON.parse(readFileSync('runs/L1/plan.json', 'utf8')).cautions.map((x: any) => x.text).join('\n');
   assert.match(c, new RegExp(`${BIG} becomes 1234567890123456800\\. Write it as text, in quotes`));
 });
+
+test('a workflow somebody starts by hand names itself in its trigger: without an id in its file, that one is its id', () => {
+  const own = '11111111-1111-4111-8111-000000000009';
+  const file = (filter: string, id?: string) => JSON.stringify({ type: 'WORKFLOW', name: 'Acme Ask', ...(id ? { id } : {}), object: { name: 'Acme Ask', definition: { start: 'End', steps: { End: { type: 'success' } } },
+    trigger: { type: 'EVENT', attributes: { id: 'idn:interactive-process-launched', 'filter.$': filter } } } });
+  assert.equal(fromFile(file(`$[?(@.workflowId == '${own}')]`), 'x.json').self!.id, own);
+  assert.equal(fromFile(file(`$[?(@.workflowId == \"${own}\")]`), 'x.json').self!.id, own);
+  assert.equal(fromFile(file(`$[?(@.workflowId == '${own}')]`, 'mine'), 'x.json').self!.id, 'mine');
+  assert.notEqual(fromFile(file("$[?(@.name == 'x')]"), 'x.json').self!.id, own);
+});

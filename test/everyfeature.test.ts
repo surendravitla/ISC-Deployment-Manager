@@ -297,3 +297,18 @@ test('a workflow owner refused for the name is sent by id alone', async () => {
   assert.deepEqual(sent, [{ type: 'IDENTITY', id: 'i1', name: 'Avery' }, { type: 'IDENTITY', id: 'i1' }]);
   await assert.rejects(withOwnerOf({ owner: { type: 'IDENTITY', id: 'i1' } }, async () => { throw new IscError('other', 400); }), /other/);
 });
+
+test('a notification template of another language is refused: SailPoint would save it over the English one', async () => {
+  const english = template('Ours');
+  env.prd.add(item('NOTIFICATION_TEMPLATE', 'access_request (EMAIL, en)', english, 'PRD-T'));
+  env.sbx.add(item('NOTIFICATION_TEMPLATE', 'access_request (EMAIL, fr)', { ...template('Demande'), locale: 'fr' }, 'SBX-T'));
+  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { notification_templates: true } } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  try {
+    writeFileSync('select.txt', 'NOTIFICATION_TEMPLATE::access_request (EMAIL, fr)\n');
+    assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0, said.join(' | '));
+    assert.equal(await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/FR', '--ticket', 'FR', '--author', 'test-author', '--canaries', 'canaries.txt'), 1);
+    assert.match(json('runs/FR/plan.json').blockers.join(), /keeps notification templates in English only.*language "fr".*Take it out/);
+    assert.equal((env.prd.objects['NOTIFICATION_TEMPLATE::access_request (EMAIL, en)'].object as any).subject, 'Ours');
+  } finally { delete process.env.ISCDM_POLICY; }
+});

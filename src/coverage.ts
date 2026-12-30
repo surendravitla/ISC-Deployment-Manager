@@ -428,6 +428,12 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     }
   }
 
+  // SailPoint takes a notification template of another language and saves it over the English one.
+  for (const it of items.filter((o) => o.self?.type === 'NOTIFICATION_TEMPLATE' && i.touched.has(keyOf(o)))) {
+    const o = it.object as any, key = keyOf(it);
+    if (String(o?.locale ?? 'en').toLowerCase() !== 'en' && !current.has(key.toLowerCase())) blockers.push(`${key}: SailPoint keeps notification templates in English only. It would save this one, in the language "${o.locale}", over the English one of ${i.target.tenantName}. Take it out of this deployment.`);
+  }
+
   // Service desk integrations and event trigger subscriptions: secrets kept or entered.
   let deskTypes: string[] | undefined;
   for (const it of items.filter((o) => ['SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'].includes(String(o.self?.type)) && i.touched.has(keyOf(o)))) {

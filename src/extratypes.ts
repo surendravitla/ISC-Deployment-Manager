@@ -317,6 +317,7 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       b.name = String(c.body.templateName ?? c.body.name ?? b.key);
       if (c.current && Object.keys(changedFields(b, c.current.object, [])).filter((k) => k !== 'name').length === 0) return { ...none, id: String(c.current.self?.id) };
       const made = (await callNamed<any>(c.client, `Save notification template ${c.item.self?.name}`, 'POST', 'notification_templates', {}, { data: b })).data;
+      if (made?.locale && b.locale && String(made.locale).toLowerCase() !== String(b.locale).toLowerCase()) throw new Error(`SailPoint saved ${c.item.self?.name} in the language "${made.locale}" instead, over the template that was there. Roll this deployment back, and check that template.`);
       return { action: c.current ? 'updated' : 'created', id: String(made?.id ?? c.current?.self?.id ?? '') };
     },
 

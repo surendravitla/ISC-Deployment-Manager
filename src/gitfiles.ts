@@ -200,7 +200,9 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
   const step = steps && typeof steps === 'object' ? Object.keys(steps).find((k) => !steps[k] || typeof steps[k] !== 'object') : undefined;
   if (step !== undefined) throw new IscError(`${where}: the step "${step}" is empty.`);
   const key = `${f.type}::${f.name}`;
-  const id = typeof f.id === 'string' && f.id ? f.id : madeUpId(key);
+  // A workflow that somebody starts by hand names itself in its trigger. Without an id in the file, that is its id: the target's own takes its place.
+  const named = f.type === 'WORKFLOW' ? /workflowid\s*==\s*['"]([0-9a-f-]{32,36})['"]/i.exec(JSON.stringify(f.object.trigger ?? null).replace(/\\"/g, '"'))?.[1] : undefined;
+  const id = typeof f.id === 'string' && f.id ? f.id : named ?? madeUpId(key);
   const references: Reference[] = (Array.isArray(f.references) ? f.references : [])
     .filter((r: any) => typeof r?.id === 'string' && r.id && typeof r?.type === 'string' && typeof r?.name === 'string')
     .map((r: any) => ({ id: r.id, type: r.type, name: r.name }));
