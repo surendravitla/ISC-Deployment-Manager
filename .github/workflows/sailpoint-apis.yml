@@ -35,7 +35,7 @@ jobs:
         if: steps.compare.outputs.prepared == 'yes'
         id: tests
         continue-on-error: true
-        run: npm ci --no-audit --no-fund && npm test
+        run: npm ci --no-audit --no-fund && npm run build && npm test
       - name: Open the pull request and the issue
         if: steps.compare.outputs.news == 'yes'
         env: { GH_TOKEN: "${{ github.token }}", PREPARED: "${{ steps.compare.outputs.prepared }}", TESTS: "${{ steps.tests.outcome }}" }
