@@ -156,7 +156,7 @@ const ALLOWED: Record<string, string[]> = {
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x/change-request': ALL, 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/report': ALL,
-  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
+  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };
 

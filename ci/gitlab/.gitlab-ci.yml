@@ -43,7 +43,7 @@ spec:
     reason: { default: "Rolled back from the pipeline", description: "Roll back: why" }
     delete_added: { default: "false", options: ["false", "true"], description: "Roll back: also delete what it added" }
     undo_later: { default: "false", options: ["false", "true"], description: "Roll back: also undo what others changed in its objects after it" }
-    only: { default: "", description: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it" }
+    roll_back_only: { default: "", description: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it" }
 ---
 variables:
   # A private copy: "https://oauth2:$APP_REPOSITORY_KEY@github.com/acme/deployment-manager.git", with that key as a masked variable.
@@ -68,7 +68,7 @@ variables:
   FIRST_ENVIRONMENT: production
   DELETE_ADDED: { value: "$[[ inputs.delete_added ]]", expand: false }
   UNDO_LATER: { value: "$[[ inputs.undo_later ]]", expand: false }
-  ROLL_BACK_ONLY: { value: "$[[ inputs.only ]]", expand: false }
+  ROLL_BACK_ONLY: { value: "$[[ inputs.roll_back_only ]]", expand: false }
 
 default:
   image: node:22
