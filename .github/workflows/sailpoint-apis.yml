@@ -50,3 +50,4 @@ jobs:
           fi
           open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$open" ]; then gh issue edit "$open" --body-file changes.md; else gh issue create --title "$title" --body-file changes.md; fi
+# trial 2
