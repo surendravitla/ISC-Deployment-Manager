@@ -98,11 +98,12 @@ test('Jenkins, roll back: the script finds the deployment of the first tenant, o
   const at = join(dir, 'script@tmp.sh');
   writeFileSync(at, script);
   const find = (STAGE: string) => execFileSync('sh', [at], { cwd: dir, env: { ...process.env, STAGE }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  mkdirSync(join(dir, 'runs/JK-18'), { recursive: true });
-  writeFileSync(join(dir, 'runs/JK-18/plan.json'), '{}');
-  assert.equal(find(''), 'JK-18');
-  mkdirSync(join(dir, 'runs/JK-18-production'));
-  assert.equal(find('first'), 'JK-18');
-  assert.equal(find('production'), 'JK-18-production');
+  const run = (name: string) => { mkdirSync(join(dir, 'runs', name), { recursive: true }); writeFileSync(join(dir, 'runs', name, 'plan.json'), '{}'); };
+  run('CHANGE-2026-000018');
+  mkdirSync(join(dir, 'runs/observations')); // the app's own notes, with a shorter name than the deployment
+  assert.equal(find(''), 'CHANGE-2026-000018');
+  run('CHANGE-2026-000018-production');
+  assert.equal(find('first'), 'CHANGE-2026-000018');
+  assert.equal(find('production'), 'CHANGE-2026-000018-production');
   rmSync(dir, { recursive: true, force: true });
 });
