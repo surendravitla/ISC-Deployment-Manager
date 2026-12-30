@@ -307,7 +307,7 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
       const id = await r.resolve(t, String(node.name), node.sourceName ? String(node.sourceName) : sourceOf, node.id ? String(node.id) : undefined);
       if (!id) {
         const from = node.sourceName ? String(node.sourceName) : sourceOf, many = r.sharing(t, String(node.name), from);
-        problems.push(many ? `${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", and the target has ${many} with that name${t === 'ENTITLEMENT' ? `${from ? ` on ${from}` : ''}. Only the attribute and the value tell them apart: deploy it from the sandbox, with "Entitlements matched by source, attribute and value" switched on under Settings, Features` : ''}.`
+        problems.push(many ? `${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", and the target has ${many} with that name${t === 'ENTITLEMENT' ? `${from ? ` on ${from}` : ''}. Only the attribute and the value tell them apart, which a file in Git doesn't have. Deploy it from the sandbox instead` : ''}.`
           : `${key}: ${path} needs ${t.toLowerCase().replace(/_/g, ' ')} "${node.name}", which wasn't found in the target${t === 'ENTITLEMENT' ? ' (aggregate its source first)' : ''}.`);
       }
       else if (id !== 'pending') {
