@@ -136,7 +136,7 @@ test('kept as long as Settings say: first the full copies go, then the deploymen
   assert.deepEqual(r, { copies: ['old'], deployments: ['older'], kept: ['live', 'unknown', 'uncopied'] }, 'one that can still be rolled back stays, whatever its age');
   assert.deepEqual(['new', 'old', 'live', 'waiting', 'busy', 'uncopied'].map((x) => existsSync(join(runs, x, 'target-before.json'))), [true, false, true, true, true, true]);
   assert.ok(existsSync(join(runs, 'old', 'plan.json')) && !existsSync(join(runs, 'older')));
-  assert.match(copiesRemoved(join(runs, 'old'))!, /removed on 2026-12-29, 30 days after/);
+  assert.match(copiesRemoved(join(runs, 'old'))!, /deleted on 2026-12-29, 30 days after/);
   assert.equal(JSON.parse(readFileSync(join(data, 'removed-deployments.jsonl'), 'utf8')).id, 'older');
 });
 
@@ -163,7 +163,7 @@ test('space freed on the page: said first, removed when asked, by an admin only;
   const done = await E.freeUpSpace(o, admin, { copiesDays: 90, deploymentsDays: 0, leftovers: true, remove: true });
   assert.deepEqual({ ...done, removed: false }, look, 'exactly what was shown');
   assert.deepEqual(['runs/CHG85/target-before.json', 'attachments/old', 'attachments/new', 'connector-builds/old', 'backup-before-1.2.0', 'backup-before-1.2.1', 'runs/CHG85/plan.json'].map((f) => existsSync(f)), [false, false, true, false, false, true, true]);
-  assert.match((await import('../src/retention')).copiesRemoved('runs/CHG85')!, /by Ada Admin, to free space/);
+  assert.match((await import('../src/retention')).copiesRemoved('runs/CHG85')!, /by Ada Admin to free up space/);
   const all = await E.freeUpSpace(o, admin, { deploymentsDays: 100, remove: true });
   assert.deepEqual([all.deployments, existsSync('runs/CHG85')], [['CHG85'], false]);
   assert.equal(JSON.parse(readFileSync('removed-deployments.jsonl', 'utf8')).by, 'Ada Admin');

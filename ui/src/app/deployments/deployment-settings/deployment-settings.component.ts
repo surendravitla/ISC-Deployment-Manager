@@ -34,7 +34,7 @@ const SECTION_OF: [string, string][] = [
   ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
   ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.source_keeps', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
   ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
-  ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['practices', 'practice'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
+  ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['practices', 'practice'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence.keep_copies_days', 'storage'], ['evidence.keep_deployments_days', 'storage'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
   ['limits', 'limits'], ['app_url', 'limits'], ['links', 'limits'], ['default_canaries', 'limits'],
 ];
@@ -341,6 +341,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     this.connReplacing.set(new Set());
     const d = structuredClone(v.settings);
     this.draft.set(d);
+    this.freeAuto.set(!!(d.evidence.keep_copies_days || d.evidence.keep_deployments_days));
+    if (this.freeAuto()) { this.freeCopies.set(d.evidence.keep_copies_days ?? 0); this.freeWhole.set(d.evidence.keep_deployments_days ?? 0); }
     this.envRows.set(Object.entries(d.environments).map(([name, e]) => ({ name, substitutions: structuredClone(e.substitutions) })));
     this.edits.update((n) => n + 1);
   }
@@ -679,26 +681,38 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
 
   freeCopies = signal(90);
   freeWhole = signal(0);
-  freeLeft = signal(true);
+  freeAuto = signal(false);
   freeing = signal(false);
   freeError = signal('');
   freed = signal<{ copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean } | null>(null);
+
+  /** The days are kept as a setting only while the daily clean-up is on; otherwise they are for this one time. */
+  freeChanged(): void {
+    this.freed.set(null); this.freeError.set('');
+    const d = this.draft();
+    if (!d) return;
+    if (this.freeAuto() && !this.freeCopies() && !this.freeWhole()) this.freeCopies.set(90);
+    const was = `${d.evidence.keep_copies_days ?? 0} ${d.evidence.keep_deployments_days ?? 0}`;
+    d.evidence.keep_copies_days = this.freeAuto() ? this.freeCopies() : 0;
+    d.evidence.keep_deployments_days = this.freeAuto() ? this.freeWhole() : 0;
+    if (was !== `${d.evidence.keep_copies_days} ${d.evidence.keep_deployments_days}`) this.touched();
+  }
 
   freedText(): string {
     const f = this.freed();
     if (!f) return '';
     const n = (x: number, one: string, more = `${one}s`) => `${x} ${x === 1 ? one : more}`;
     const size = f.bytes >= 1024 ** 3 ? `${(f.bytes / 1024 ** 3).toFixed(1)} GB` : f.bytes >= 1024 ** 2 ? `${Math.round(f.bytes / 1024 ** 2)} MB` : `${Math.ceil(f.bytes / 1024)} KB`;
-    const parts = [f.copies ? `the full copies of ${n(f.copies, 'deployment')}` : '', f.deployments.length ? `${n(f.deployments.length, 'whole deployment')} (${f.deployments.slice(0, 5).join(', ')}${f.deployments.length > 5 ? ` and ${f.deployments.length - 5} more` : ''})` : '', f.leftovers ? n(f.leftovers, 'leftover file or folder', 'leftover files and folders') : ''].filter(Boolean);
-    const kept = f.kept ? ` ${n(f.kept, 'older deployment')} ${f.kept === 1 ? 'stays, because it' : 'stay, because they'} can still be rolled back or ${f.kept === 1 ? 'has' : 'have'} no evidence copy yet.` : '';
-    if (!parts.length) return `Nothing to remove with these days.${kept}`;
-    return `${f.removed ? 'Removed' : 'Would go'}: ${parts.join(', ')}. ${size} ${f.removed ? 'freed' : 'in all'}.${kept}`;
+    const parts = [f.copies ? n(f.copies, 'rollback copy', 'rollback copies') : '', f.deployments.length ? `${n(f.deployments.length, 'deployment')} (${f.deployments.slice(0, 5).join(', ')}${f.deployments.length > 5 ? ` and ${f.deployments.length - 5} more` : ''})` : '', f.leftovers ? n(f.leftovers, 'temporary file or folder', 'temporary files and folders') : ''].filter(Boolean);
+    const kept = f.kept ? ` ${n(f.kept, 'older deployment')} ${f.kept === 1 ? 'is' : 'are'} kept, because ${f.kept === 1 ? 'it' : 'they'} can still be rolled back or ${f.kept === 1 ? 'has' : 'have'} no evidence copy yet.` : '';
+    if (!parts.length) return `There is nothing to delete with these settings.${kept}`;
+    return f.removed ? `Deleted ${parts.join(', ')}. This freed ${size}.${kept}` : `This will delete ${parts.join(', ')} and free ${size}.${kept}`;
   }
 
   async freeUp(remove: boolean): Promise<void> {
     this.freeing.set(true); this.freeError.set('');
     try {
-      this.freed.set(await this.api.freeSpace({ copiesDays: this.freeCopies(), deploymentsDays: this.freeWhole(), leftovers: this.freeLeft(), remove }));
+      this.freed.set(await this.api.freeSpace({ copiesDays: this.freeCopies(), deploymentsDays: this.freeWhole(), leftovers: true, remove }));
       if (remove) { const v = await this.api.settings(); this.view.update((x) => (x ? { ...x, storage: v.storage } : x)); }
     } catch (e) { this.freeError.set((e as Error).message); } finally { this.freeing.set(false); }
   }

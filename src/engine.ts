@@ -2166,7 +2166,9 @@ export async function runDueRetention(o: EngineOptions, at = new Date()): Promis
   const policy = policyOf(o);
   if (!policy.evidence.keep_copies_days && !policy.evidence.keep_deployments_days) return null;
   if (!retentionDue(dataDirOf(o), at)) return null;
-  return applyRetention(o.runsDir, dataDirOf(o), policy, finishedOnes(o), at);
+  const r = applyRetention(o.runsDir, dataDirOf(o), policy, finishedOnes(o), at);
+  if (!stepsRunningHere().length) leftovers(dataDirOf(o), at, true);
+  return r;
 }
 
 const finishedOnes = (o: EngineOptions): any[] => listDeployments(o).map((d) => {

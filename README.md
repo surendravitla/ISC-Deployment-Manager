@@ -1285,13 +1285,13 @@ evidence (zip)** on its page saves every file with the list of their SHA-256 has
 The copies of a tenant are packed (to about a tenth) and encrypted. When the disk gets full, the app says so below 2 GB, and starts nothing new
 below 200 MB. An admin can free space in two ways:
 
-- **Now:** Settings, Where deployments are kept, **Free up space**. Enter from which age full copies and whole deployments may go, press **Show what
-  would go**, and then remove it. Leftover files (old uploads, built connectors, work folders of Git, copies from before older updates) can go with them.
-- **Every day by itself:** Settings, Evidence, "Keep the full copies for" and "Keep finished deployments for".
+- **Now:** Settings, Where deployments are kept, **Free up space**. Enter how old rollback copies and finished deployments must be, press **Preview** to see
+  what will be deleted and how much space it frees, and then **Delete now**.
+- **Automatically:** switch on **Do this automatically every day** at the same place and save the settings.
 
-Both leave alone what is open, running or can still be rolled back, and, where evidence is copied somewhere, what has no copy there yet. A removed copy
-means that deployment can't be rolled back; its plan, approvals, results and activity stay. Of a removed deployment one line stays in `removed-deployments.jsonl`: who, what,
-when, how it ended and who removed it.
+Deployments that are in progress, waiting for approval, or can still be rolled back are always kept. If you copy evidence to your own storage, a deployment is also kept until
+its copy is there. After its rollback copy is deleted, a deployment can no longer be rolled back, but its plan, approvals, results and history are kept. For each deleted deployment, one line
+is kept in `removed-deployments.jsonl`: the ticket, the title, who was involved, the date, the result and who deleted it.
 
 ## Adopters
 

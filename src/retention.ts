@@ -1,5 +1,5 @@
 /**
- * How long finished deployments are kept (Settings, Evidence). Off until somebody sets it: nothing is ever removed without being asked.
+ * How long finished deployments are kept (Settings, Where deployments are kept). Off until somebody sets it: nothing is ever removed without being asked.
  * Two steps: first the full copies of the tenant (nearly all of the space), later the deployment itself.
  * A deployment that can still be rolled back keeps both, whatever its age: one that is live, until later deployments changed all its objects.
  */
@@ -96,7 +96,7 @@ export function retentionDue(dataDir: string, at = new Date()): boolean {
 export function copiesRemoved(dir: string): string | null {
   try {
     const r = JSON.parse(readFileSync(join(dir, REMOVED), 'utf8')) as { at: string; after: number; by?: string };
-    return `The copy a rollback needs was removed on ${r.at.slice(0, 10)}${r.by ? ` by ${r.by}, to free space` : `, ${r.after} days after the last step, as Settings, Evidence say`}.`;
+    return `This deployment can no longer be rolled back. Its rollback copy was deleted on ${r.at.slice(0, 10)}${r.by ? ` by ${r.by} to free up space` : `, ${r.after} days after its last activity, by the daily clean-up`}.`;
   } catch { return null; }
 }
 

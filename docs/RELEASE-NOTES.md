@@ -27,8 +27,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A new source on a connector in the cloud works at once.** SailPoint links a source to such a connector only when it is created in two steps; the app does that, waits for the link,
   and says when a source isn't linked.
 - **Machine accounts.** Account subtypes and mappings of a source are deployed beside its classification.
-- **Free up space.** Settings, Where deployments are kept shows what could be removed and how much space that gives, and removes it when asked: full copies and whole deployments older than the days you
-  enter, and leftover files. What can still be rolled back stays.
+- **Free up space.** Under Settings, Where deployments are kept, an admin can delete old rollback copies, finished deployments and temporary files. A preview shows what will be deleted and
+  how much space it frees. Deployments that can still be rolled back are always kept.
 - **One command.** `iscdm deploy` plans, asks, deploys and checks from a terminal or a script, without a server. The README says what it doesn't have.
 - **Only some objects can be rolled back.** The others stay deployed, and can be rolled back later. A new object that another one still uses is named before
   anything happens. The page, the report, the ticket and every message name the objects that went back, and those that stay.

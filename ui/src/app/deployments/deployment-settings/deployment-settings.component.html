@@ -67,32 +67,34 @@
 
         <section class="panel" id="s-storage" [hidden]="current() !== 'storage'" aria-labelledby="h-storage">
           <div class="panel-head"><h2 tabindex="-1" id="h-storage">Where deployments are kept</h2></div>
-          <p class="panel-note">Plans, approvals, sealed snapshots, evidence and these settings are kept in one folder on the server. Nothing is kept anywhere else. Back up the whole folder, and its key with it.</p>
+          <p class="panel-note">Plans, approvals, rollback copies, evidence and settings are all stored in one folder on the server. Back up the whole folder, including its encryption key.</p>
           @if (view()?.storage; as st) {
             <dl class="facts">
               <div><dt>Folder on the server</dt><dd class="mono">{{ st.folder }}</dd></div>
-              <div><dt>Settings file</dt><dd class="mono">{{ st.settingsFile || 'Made at the first save' }}</dd></div>
+              <div><dt>Settings file</dt><dd class="mono">{{ st.settingsFile || 'Created when you first save' }}</dd></div>
               <div><dt>Deployments kept</dt><dd>{{ st.deployments | number }}</dd></div>
               @if (st.usedBytes !== undefined) { <div><dt>Space used</dt><dd>{{ st.usedBytes / 1048576 | number: '1.0-0' }} MB{{ st.deployments ? ', about ' + (st.usedBytes / st.deployments / 1048576 | number: '1.1-1') + ' MB for each deployment' : '' }}</dd></div> }
               @if (st.largest?.length) { <div><dt>Largest deployments</dt><dd>@for (l of st.largest!; track l.id) { <span class="sub">{{ l.id }}: {{ l.bytes / 1048576 | number: '1.1-1' }} MB</span> }</dd></div> }
               @if (st.freeBytes !== null) { <div><dt>Free space</dt><dd>{{ st.freeBytes / 1073741824 | number: '1.0-1' }} GB</dd></div> }
-              <div><dt>Key that seals the files</dt><dd>{{ st.keyFrom === 'environment' ? 'Given to the server when it starts' : 'Made by the app, kept in the same folder' }}</dd></div>
+              <div><dt>Encryption key</dt><dd>{{ st.keyFrom === 'environment' ? 'Provided when the server starts' : 'Created by the app and stored in the same folder' }}</dd></div>
             </dl>
-            <p class="panel-foot quiet small">The folder is chosen when the server is started (<code>ISCDM_DATA</code>), so it can't be changed here. The README says how to move it.</p>
-            <div class="card conn" id="free-space">
-              <div class="conn-head"><h3>Free up space</h3>
-                <span class="sub">The files are packed and encrypted already. This removes what you no longer need, now. A deployment that is open, running or can still be rolled back is never touched. To have it done every day by itself, set the days under Evidence.</span></div>
-              <div class="conn-row"><label for="f-copies">Full copies older than<span class="sub">The copy of the tenant from before a deployment takes most of the space. Without it that deployment can't be rolled back. Its plan, approvals, results and activity stay.</span></label>
-                <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="freeCopies()" (ngModelChange)="freeCopies.set(+$event); freed.set(null)"> days <span class="quiet small">0 = leave them</span></span></div>
-              <div class="conn-row"><label for="f-whole">Whole deployments older than<span class="sub">Only finished ones. One line about each stays: who, what, when and how it ended. If you need more for an audit, download its evidence first or switch on a copy under Evidence.</span></label>
-                <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="freeWhole()" (ngModelChange)="freeWhole.set(+$event); freed.set(null)"> days <span class="quiet small">0 = leave them</span></span></div>
-              <div class="conn-row"><span class="row-label">Leftover files<span class="sub">Uploaded files and built connectors that are over 30 days old (each deployment has its own copy), work folders of Git, and older copies from before an update. The newest one stays.</span></span>
-                <label class="check"><input id="f-left" type="checkbox" [ngModel]="freeLeft()" (ngModelChange)="freeLeft.set($event); freed.set(null)"> Remove them too</label></div>
-              <div class="actions conn-actions">
+            <p class="panel-foot quiet small">The folder is set when the server starts (<code>ISCDM_DATA</code>), so you can't change it here. To move it, see the README.</p>
+            <div id="free-space">
+              <div class="panel-head"><h3>Free up space</h3></div>
+              <p class="panel-note">Delete old data that you no longer need. Deployments that are in progress, waiting for approval, or can still be rolled back are always kept. Temporary files, such as old uploads and Git work folders, are deleted at the same time.</p>
+              <div class="rows">
+                <div class="row"><label for="f-copies">Delete rollback copies older than<span class="sub">Before each deployment, the app saves a copy of the tenant so that the deployment can be rolled back. These copies use most of the space. After a copy is deleted, that deployment can no longer be rolled back, but its plan, approvals, results and history are kept.</span></label>
+                  <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="freeCopies()" (ngModelChange)="freeCopies.set(+$event); freeChanged()"> days <span class="quiet small">(0 = keep all)</span></span></div>
+                <div class="row"><label for="f-whole">Delete finished deployments older than<span class="sub">Deletes the full record of each deployment. A one-line summary is kept: the ticket, the title, who was involved, the date and the result. If you need the full record for an audit, download its evidence first, or set up a copy under Evidence. A deployment is then kept until its copy is there.</span></label>
+                  <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="freeWhole()" (ngModelChange)="freeWhole.set(+$event); freeChanged()"> days <span class="quiet small">(0 = keep all)</span></span></div>
+                <div class="row"><span class="row-label">Do this automatically every day<span class="sub">Uses the days above. Choose at least 30 days for rollback copies and 90 days for deployments, then press Save settings. When this is off, nothing is deleted unless you do it here.</span></span>
+                  <label class="check"><input id="f-auto" type="checkbox" [ngModel]="freeAuto()" (ngModelChange)="freeAuto.set($event); freeChanged()"> On</label></div>
+              </div>
+              <div class="actions panel-foot">
                 <span class="conn-note" [class.bad-text]="!!freeError()" role="status">{{ freeError() || freedText() }}</span>
                 @if (view()?.canEdit) {
-                  <button class="btn" type="button" (click)="freeUp(false)" [disabled]="freeing()">{{ freeing() ? 'Counting...' : 'Show what would go' }}</button>
-                  @if (freed() && !freed()!.removed && freed()!.bytes) { <button class="btn danger" type="button" (click)="freeUp(true)" [disabled]="freeing()">Remove it for good</button> }
+                  <button class="btn" type="button" (click)="freeUp(false)" [disabled]="freeing()">{{ freeing() ? 'Checking...' : 'Preview' }}</button>
+                  @if (freed() && !freed()!.removed && freed()!.bytes) { <button class="btn danger" type="button" (click)="freeUp(true)" [disabled]="freeing()">Delete now</button> }
                 }
               </div>
             </div>
@@ -905,14 +907,6 @@
                 <input type="text" placeholder="Folder in the bucket" aria-label="S3 prefix" [(ngModel)]="s3().prefix" (ngModelChange)="touched()">
                 <input type="text" placeholder="Region" aria-label="S3 region" [(ngModel)]="s3().region" (ngModelChange)="touched()">
               </span>
-            </div>
-            <div class="row">
-              <label for="e-copies">Keep the full copies for<span class="sub">The copy of the tenant from before each deployment takes most of the space, and a rollback needs it. Counted from the last step of a finished deployment. One that can still be rolled back keeps its copy, until later deployments have changed all its objects. 0 = always.</span></label>
-              <span class="inline"><input id="e-copies" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_copies_days ?? 0" (ngModelChange)="d.evidence.keep_copies_days = +$event; touched()"> days</span>
-            </div>
-            <div class="row">
-              <label for="e-whole">Keep finished deployments for<span class="sub">After that the deployment is removed, and one line about it stays: who, what, when and how it ended. One that can still be rolled back is kept, and so is one without a copy of its evidence where evidence is copied somewhere. 0 = always.</span></label>
-              <span class="inline"><input id="e-whole" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_deployments_days ?? 0" (ngModelChange)="d.evidence.keep_deployments_days = +$event; touched()"> days</span>
             </div>
           </div>
         </section>
