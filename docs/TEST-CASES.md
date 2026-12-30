@@ -161,7 +161,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 109 | Settings lock; settings changed outside the app | Everything refused until an admin saves | settings | Yes. Again on rc.13 |
 | 110 | Git: deployments from one place only | App and pipeline each refuse | gitdeploy | Yes. On rc.13, both ways |
 | 111 | Git: branch, folder, push, never export | As set | gitdeploy | Yes |
-| 112 | Notifications: each event by email, Slack, Teams, webhook | Sent; a broken channel doesn't stop a deployment | integrations, links | Yes. Email, Slack, Teams; webhook not yet |
+| 112 | Notifications: each event by email, Slack, Teams, webhook | Sent; a broken channel doesn't stop a deployment | integrations, links | Yes |
 | 113 | Change tickets: ServiceNow and Jira | Waits for approval; posts updates | integrations | Yes. Jira; no ServiceNow to test with |
 | 114 | Evidence: folder, Azure, S3; a web link as folder | Copied with checksums; the link is refused | features, settings, screens, buttons | Yes. Azure and S3 |
 | 115 | Drift and daily summary | Checked on time; sent once a day | additions | Yes. A false change of two workflows fixed |
@@ -309,7 +309,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 206 | Several people at once | Nobody waits for another's page; one deployment per tenant | shared, server | Not yet. Two people |
 | 207 | Server restarted during a deployment | Goes on or says what to do | crash | Yes. On version 1.1 |
 | 208 | Backup, then restore on another server | Deployments, settings and sealed records are readable |  | Yes. Restored on the same server, read without an error |
-| 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes. On version 1.1; 1.2 not yet |
+| 209 | One Windows computer: unzip and start, without admin rights | Opens in the browser | release | Yes |
 | 210 | Laptop sleeps during a deployment | Goes on after it wakes | crash | Not yet |
 | 211 | Two laptops, one tenant | The second sees that the target changed and doesn't overwrite it | shared, e2e | Yes |
 | 212 | Behind a proxy, with the company's certificate | Works with both set | platform | Yes. The proxy; the certificate not yet |
@@ -400,7 +400,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
 | 264 | End date, owner and last use of the token in use, for every connection | Shown in the person's time zone and the tenant's; no secret read | expiry | Yes |
-| 265 | A token without an end date; an API client; one that may not be read | Told apart, each in its own words | expiry | Not yet |
+| 265 | A token without an end date; an API client; one that may not be read | Told apart, each in its own words | expiry | Yes |
 | 266 | 30, 14, 7 and 1 days before, and when it ended | One warning each: in the app, by message, in a pipeline's log | expiry | Not yet |
 | 267 | The token ends before the deploy window does | The plan is blocked; within a week it is a caution | expiry | Not yet |
 | 268 | The token is refused while deploying or rolling back | Paused with the connection and what to do; goes on afterwards | expiry | Not yet |

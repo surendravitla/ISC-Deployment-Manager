@@ -254,7 +254,8 @@ test('a secret inside the body of a request: named in the plan, shown nowhere, t
   assert.equal(hideInText(form, 'X'), 'grant_type=client_credentials&client_id=abc&client_secret=X');
   assert.equal(hideInText('{"user":"a","password":"hunter-22","n":1}', 'X'), '{"user":"a","password":"X","n":1}');
   assert.equal(hideInText('https://x.example/a?api_key=abcdef123&b=1', 'X'), 'https://x.example/a?api_key=X&b=1');
-  for (const ok of ['client_secret={{$.trigger.secret}}', '{"token":"{{$.a.b}}"}', 'client_secret=%%HOOK_KEY%%', 'String password = getPassword(user);', 'tokenUrl=https://acme.example/t', 'grant_type=client_credentials', 'Please enter your password: it is needed']) assert.equal(secretInText(ok), false, ok);
+  assert.equal(hideInText('Call it with Authorization: Bearer abcdef0123456789xyz, please', 'X'), 'Call it with Authorization: Bearer X, please');
+  for (const ok of ['Authorization: Bearer {{$.a.b}}', 'Basic authentication-is-used here', 'client_secret={{$.trigger.secret}}', '{"token":"{{$.a.b}}"}', 'client_secret=%%HOOK_KEY%%', 'String password = getPassword(user);', 'tokenUrl=https://acme.example/t', 'grant_type=client_credentials', 'Please enter your password: it is needed']) assert.equal(secretInText(ok), false, ok);
   const { sbx, prd } = env;
   const flow = (body: string, id: string) => item('WORKFLOW', 'Acme Call', { name: 'Acme Call', enabled: false, definition: { start: 'A', steps: { A: { actionId: 'sp:http', attributes: { url: 'https://a.example', body } } } } }, id);
   sbx.add(flow(form, 'S-W')); prd.add(flow(form.replace('value-1', 'value-0'), 'P-W'));

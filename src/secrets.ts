@@ -335,6 +335,8 @@ export function setAt(obj: any, p: Path, value: unknown): void {
 const NAMED = '(?:[a-z0-9]+[_-])*(?:secret|password|passwd|pwd|passphrase|assertion|api[_-]?key)|(?:access|refresh|id|api|auth|bearer|user)[_-]?token|token';
 const IN_FORM = new RegExp(`((?:^|[?&])(?:${NAMED})=)([^&\\s"'<>]{6,})`, 'gi');
 const IN_JSON = new RegExp(`(\\\\?"(?:${NAMED}|authorization)\\\\?"\\s*:\\s*\\\\?")((?:Bearer |Basic )?[^"\\\\]{6,})`, 'gi');
+/** A credential as a header writes it, anywhere in a text. With a digit in it, so that words after "Basic" are left alone. */
+const IN_HEADER = /\b((?:Bearer|Basic)\s+)(?=[A-Za-z._~+/=-]*\d)([A-Za-z0-9._~+/=-]{16,})/gi;
 /** What stands for a value that is filled in later, or for one that isn't there. */
 const FILLED_IN = /\{\{|\$\.|%%[A-Z0-9_:]+%%|\$\{|^\*+$|^SECRET-REMOVED$/;
 export const SECRET_REMOVED = 'SECRET-REMOVED';
@@ -342,8 +344,8 @@ export const SECRET_REMOVED = 'SECRET-REMOVED';
 /** Replaces secrets inside a longer text: the body of a web request (client_id=...&client_secret=...), its JSON, or an address. Code is left alone. */
 export function hideInText(v: string, mark: string): string {
   const swap = (all: string, before: string, value: string) => (FILLED_IN.test(value) ? all : `${before}${mark}`);
-  if (/^\s*[[{]/.test(v)) return v.replace(IN_JSON, swap);
-  return /\s/.test(v.trim()) || !v.includes('=') ? v : v.replace(IN_FORM, swap);
+  if (/^\s*[[{]/.test(v)) return v.replace(IN_JSON, swap).replace(IN_HEADER, swap);
+  return /\s/.test(v.trim()) || !v.includes('=') ? v.replace(IN_HEADER, swap) : v.replace(IN_FORM, swap);
 }
 export const secretInText = (v: string): boolean => hideInText(v, '') !== v;
 
