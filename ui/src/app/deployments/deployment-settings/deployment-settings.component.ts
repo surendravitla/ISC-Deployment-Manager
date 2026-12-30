@@ -32,7 +32,7 @@ export const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((g) => g.sections);
 /** Which section of the page a part of the settings belongs to, for the "Unsaved" marks. The longest match wins. */
 const SECTION_OF: [string, string][] = [
   ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
-  ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
+  ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.source_keeps', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
   ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
   ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['practices', 'practice'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
@@ -74,7 +74,7 @@ const CHANGE_LABELS: Record<string, string> = {
   'checks.verify_wait_seconds': 'Wait before verifying (seconds)', 'checks.on_verify_failure': 'If verification fails',
   'checks.access_impact': 'Who gains or loses access', 'checks.sod': 'Separation of duties',
   'extras.git.deploy_from': 'Deployments may come from', 'extras.git.read_branch': 'Branch to deploy from', 'extras.git.subfolder': 'Folder in the repository',
-  'extras.network_address': "This computer's address", 'extras.connector_file_approval': 'Connector files and custom SaaS connectors need their own approval',
+  'extras.source_keeps': 'Parts of a source each tenant looks after', 'extras.network_address': "This computer's address", 'extras.connector_file_approval': 'Connector files and custom SaaS connectors need their own approval',
 };
 
 const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
@@ -582,6 +582,12 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     p.on = on ? [...p.on.filter((x) => x !== id), id] : p.on.filter((x) => x !== id);
     this.touched();
   }
+  togglePart(id: string, on: boolean): void {
+    const k = this.draft()!.extras.source_keeps;
+    k.parts = on ? [...k.parts.filter((x) => x !== id), id] : k.parts.filter((x) => x !== id);
+    this.touched();
+  }
+  onlySources(text: string): void { this.draft()!.extras.source_keeps.sources = text.split(',').map((x) => x.trim()).filter(Boolean); this.touched(); }
   readonly typeLabel = typeLabel;
   readonly nameTypes = ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'WORKFLOW', 'TRANSFORM', 'GOVERNANCE_GROUP', 'FORM_DEFINITION', 'CONNECTOR_RULE', 'IDENTITY_PROFILE', 'SOD_POLICY'];
   addNameRule(): void { this.draft()!.practices.names.push({ type: 'ROLE', pattern: '' }); this.touched(); }

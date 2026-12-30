@@ -94,6 +94,7 @@ export interface SettingsView {
   editReason?: string;
   /** The good practice checks there are. */
   practices: { id: string; label: string; detail: string }[];
+  sourceParts: { id: string; label: string; detail: string }[];
   /** Stage names, for the "stages" choices of windows, freezes, rules and environment values. */
   stages: string[];
   /** Settings kept in policy.json that this screen doesn't change (none now; kept for older screens). */

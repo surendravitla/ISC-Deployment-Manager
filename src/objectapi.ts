@@ -23,20 +23,24 @@ import { ExportDoc, SpItem, keyOf, stable } from './spconfig';
 
 /** Types this route writes, in the order they are written (what's used before what uses it). */
 export const OBJECT_ROUTE_ORDER = ['GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE'];
+export type ImportPhase = 'import1' | 'attributes' | 'import2';
 export const OBJECT_ROUTE_TYPES = new Set(OBJECT_ROUTE_ORDER);
 
 /**
- * The whole deploy order. Objects nothing depends on come first; governance groups and password policies before
- * the sources that may point at them; SailPoint's import in two parts around the sources written through their own
- * API; forms before the workflows whose triggers name them; lifecycle states last, after the access they grant.
+ * The whole deploy order. Tenant settings and objects nothing depends on come first; governance groups and password policies before
+ * the sources that may point at them; rules, then transforms, then sources; the identity attributes, which name sources, before the
+ * identity profiles that fill them; forms before the workflows whose triggers name them; lifecycle states last, after the access they grant.
  */
-export const DEPLOY_ORDER: { phase: 'before' | 'import1' | 'sources' | 'import2' | 'after'; types: string[] }[] = [
+export const DEPLOY_ORDER: { phase: 'before' | 'sources' | 'after' | ImportPhase; types: string[] }[] = [
   { phase: 'before', types: ['CONNECTOR_RULE', 'ORG_CONFIG', 'BRANDING_CONFIG', 'BRANDING_LOGO', 'PASSWORD_INSTRUCTION', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', 'CUSTOM_CONNECTOR'] },
   { phase: 'import1', types: ['RULE', 'CONNECTOR_RULE', 'TRANSFORM', 'SOURCE'] },
   { phase: 'sources', types: ['SOURCE', 'CONNECTOR_FILE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'SOURCE_SCHEDULE', 'SERVICE_DESK_INTEGRATION'] },
-  { phase: 'import2', types: ['IDENTITY_OBJECT_CONFIG', 'IDENTITY_PROFILE'] },
+  { phase: 'attributes', types: ['IDENTITY_OBJECT_CONFIG'] },
+  { phase: 'import2', types: ['IDENTITY_PROFILE'] },
   { phase: 'after', types: ['ACCESS_REQUEST_CONFIG', 'NOTIFICATION_TEMPLATE', 'FORM_DEFINITION', 'WORKFLOW', 'ACCESS_PROFILE', 'ROLE', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'DELETE'] },
 ];
+/** Which of the imports takes an object. The last one takes every importable object the others didn't, so nothing is left out. */
+export const importPhaseOf = (key: string): ImportPhase => { const t = key.split('::')[0]; return t === 'IDENTITY_OBJECT_CONFIG' ? 'attributes' : DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types.includes(t) ? 'import1' : 'import2'; };
 const FULL_ORDER = DEPLOY_ORDER.flatMap((s) => s.types);
 
 /** Writes one object of a type the deploy handles itself (sources, workflows, settings...). */
@@ -140,6 +144,10 @@ export class Resolver {
     }
   }
 
+  /** The ids of all that share a name. */
+  private readonly oneOf = new Map<string, Set<string>>();
+  private among(sig: string, hits: any[]): void { if (hits.length > 1) this.oneOf.set(sig, new Set(hits.map((h) => plain(String(h.id))))); }
+
   created(key: string, id: string, sandboxId?: string): void {
     this.config.set(key.toLowerCase(), id);
     this.pending.delete(key);
@@ -192,7 +200,7 @@ export class Resolver {
         if (mine.length !== 1) mine = hits.filter((h) => h.displayName === n || h.name === n);
         if (mine.length === 1) this.cache.set(`IDENTITY|${n}||`, String(mine[0].id));
         else if (!mine.length) unseen.push(n);
-        else { this.settled.add(`IDENTITY|${n}||`); this.several.add(n); }
+        else { this.settled.add(`IDENTITY|${n}||`); this.several.add(n); this.among(`IDENTITY|${n}||`, mine); }
       }
     }
     // Not written this way: once more, whatever the capitals. A user name is the same one in capitals.
@@ -212,7 +220,7 @@ export class Resolver {
       for (const e of part) {
         const mine = hits.filter((h) => h.name === e.name && (!e.source || h.source?.name === e.source));
         if (mine.length === 1) this.cache.set(`ENTITLEMENT|${e.name}|${e.source ?? ''}|`, String(mine[0].id));
-        else this.settled.add(`ENTITLEMENT|${e.name}|${e.source ?? ''}|`);
+        else { this.settled.add(`ENTITLEMENT|${e.name}|${e.source ?? ''}|`); this.among(`ENTITLEMENT|${e.name}|${e.source ?? ''}|`, mine); }
       }
     }
   }
@@ -225,6 +233,8 @@ export class Resolver {
     // A person is found by name alone, whatever source the object that names them belongs to.
     const sig = `${type}|${name}|${type === 'IDENTITY' ? '' : sourceName ?? ''}|`;
     if (this.cache.has(sig) && this.cache.get(sig) !== null) return this.cache.get(sig)!;
+    // Several have this name, and the id is one of theirs: an object put back as the target had it.
+    if (sandboxId && this.oneOf.get(sig)?.has(plain(sandboxId))) return sandboxId;
     // Prefetch already searched for it and found none, or several: searching again one by one finds the same.
     if (this.settled.has(sig)) return null;
     let id: string | null = null;
@@ -251,14 +261,15 @@ export class Resolver {
       if (hits.length !== 1) hits = (await this.search('identities', `displayName.exact:${q}`)).filter((h) => h.displayName === name || h.name === name);
       if (!hits.length) hits = anyCapitals(await this.search('identities', `name:${q} OR displayName:${q}`), name);
       id = hits.length === 1 ? String(hits[0].id) : null;
-      if (id === null) { this.settled.add(sig); if (hits.length > 1) this.several.add(name); }
+      if (id === null) { this.settled.add(sig); if (hits.length > 1) this.several.add(name); this.among(sig, hits); }
     } else if (type === 'ENTITLEMENT') {
       const q = `name.exact:${JSON.stringify(name)}${sourceName ? ` AND source.name.exact:${JSON.stringify(sourceName)}` : ''}`;
       const hits = (await this.search('entitlements', q)).filter((h) => h.name === name && (!sourceName || h.source?.name === sourceName));
       id = hits.length === 1 ? String(hits[0].id) : null;
+      this.among(sig, hits);
     }
     this.cache.set(sig, id);
-    return id;
+    return id ?? (sandboxId && this.oneOf.get(sig)?.has(plain(sandboxId)) ? sandboxId : null);
   }
 
   /** The name of a sandbox governance group known only by id (approval schemes), from the sandbox tenant. */
@@ -312,7 +323,7 @@ export async function translate(it: SpItem, r: Resolver, dryRun = false): Promis
   const known = new Set<string>();
   for (const ref of (it as GitItem).references ?? []) {
     if (r.ids.has(ref.id) || r.matched.has(ref.id) || !isGitRef(ref.type)) { known.add(ref.id); continue; }
-    const id = await r.resolve(ref.type, ref.name, ref.type === 'ENTITLEMENT' ? sourceOf : undefined);
+    const id = await r.resolve(ref.type, ref.name, ref.type === 'ENTITLEMENT' ? ref.source ?? sourceOf : undefined);
     if (!id) problems.push(`${key}: uses ${ref.type.toLowerCase().replace(/_/g, ' ')} "${ref.name}", which wasn't found in the target.`);
     else if (id !== 'pending') r.map(ref.id, id);
     known.add(ref.id);

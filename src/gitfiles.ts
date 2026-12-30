@@ -43,7 +43,7 @@ function nearly(s: string): string[] {
 }
 const ID_TEXT = /[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
-export interface Reference { id: string; type: string; name: string }
+export interface Reference { id: string; type: string; name: string; /** Of an entitlement. */ source?: string }
 
 /** Where a bundle's files came from. Part of the bundle, so an approval covers one commit. */
 export interface GitOrigin { repository: string; ref: string; commit: string; folder: string }

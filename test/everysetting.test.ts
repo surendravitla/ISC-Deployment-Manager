@@ -52,7 +52,7 @@ const EXTRAS = {
   tenant_values: [{ name: 'HOST', types: ['SOURCE::HR'], path: '$..host', values: { Sandbox: 'hr-sb.acme.example', target: 'hr.acme.example' }, inside: true }, { name: 'CRON', types: [], path: '$..cron', values: { target: '1' }, any: true }],
   never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }], missing_values: { target: 'block' }, tenant_names: { uat: 'target' },
   git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'] },
-  network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
+  network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, source_keeps: { parts: ['correlation', 'schedules'], sources: ['Acme HR'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
 };
 
 test('every settings field is saved, and read back as it was typed', async () => {

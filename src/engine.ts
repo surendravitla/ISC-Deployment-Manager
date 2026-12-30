@@ -42,6 +42,7 @@ import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { Credential, day, dueWarning, ended, knownFor, lookAgain, warningOf } from './expiry';
 import { SIEM_NAMES, SiemKind, forwardAudit, sendTo, siemState, siemsSet, testRecord } from './siem';
+import { SOURCE_PARTS } from './sourcekeeps';
 import { Point, Weight, points, said } from './priority';
 import { NOT_RESTORED, ObjectVersion, objectOf, versionsOf } from './versions';
 import { changeRequestPdf } from './cab';
@@ -473,7 +474,7 @@ export function deployProgress(o: EngineOptions, id: string): DeployProgress {
   const p = run.load<Plan>('plan.json');
   const j = run.load<Partial<DeployJournal> | null>('deploy-journal.json', null);
   const d = run.load<{ objects?: { key: string }[]; imported?: string[]; heldBack?: { key: string; deployedAt?: string }[] } | null>('deploy.json', null);
-  const done = new Set<string>([...(j?.written ?? []).map((c) => c.key), ...(j?.importDone?.imported ?? []), ...(j?.import2Done?.imported ?? []),
+  const done = new Set<string>([...(j?.written ?? []).map((c) => c.key), ...(j?.importDone?.imported ?? []), ...(j?.attributesDone?.imported ?? []), ...(j?.import2Done?.imported ?? []),
     ...(d?.objects ?? []).map((c) => c.key), ...(d?.imported ?? [])]);
   const held = new Set((d?.heldBack ?? j?.heldBack ?? []).filter((h) => !(h as { deployedAt?: string }).deployedAt).map((h) => h.key));
   for (const k of held) done.delete(k);
@@ -2811,6 +2812,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     editReason: r.allowed ? undefined : r.reason,
     stages: stagesOf(policy).map((s) => s.name),
     fileOnly: FILE_ONLY,
+    sourceParts: SOURCE_PARTS.map(({ id, label, detail }) => ({ id, label, detail })),
     practices: PRACTICES.map(({ id, label, detail }) => ({ id, label, detail })),
     lastChange: lastSettingsChange(o.policyPath ?? null),
     connections: connectionsView(o, policy),

@@ -1,0 +1,170 @@
+/** What customers report about moving SailPoint configuration: settings only production has, refusals without a reason, two entitlements of one name. */
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, test } from 'node:test';
+import { IscClient } from '../src/client';
+import { DEPLOY_ORDER } from '../src/objectapi';
+import { SOURCE_PARTS } from '../src/sourcekeeps';
+import { saysNothing } from '../src/refusals';
+import { item } from '../src/testing/fakeTenant';
+import { Env, cli, setup } from './helpers';
+
+let env: Env;
+beforeEach(async () => { env = await setup(); process.env.ISCDM_POLICY = 'policy.json'; });
+afterEach(async () => { delete process.env.ISCDM_POLICY; await env.stop(); });
+
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+const ALL = { source_route: true, source_details: true, workflow_route: true };
+async function plan(ticket: string, select: string[], extras: object = {}, policy: object = {}): Promise<any> {
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: ALL, ...extras }, ...policy }));
+  writeFileSync('select.txt', `${select.join('\n')}\n`);
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${ticket}`, '--ticket', ticket, '--title', ticket, '--author', 'test-author', '--canaries', 'canaries.txt');
+  return json(`runs/${ticket}/plan.json`);
+}
+const deploy = async (t: string) => { const c = await cli('apply', '--run', `runs/${t}`, '--actor', 'test-deployer'); assert.equal(c, 0, readFileSync(`runs/${t}/audit.jsonl`, 'utf8').slice(-900)); };
+const back = async (t: string) => { const c = await cli('rollback', '--run', `runs/${t}`, '--actor', 'test-deployer', '--reason', 'test'); assert.equal(c, 0, readFileSync(`runs/${t}/audit.jsonl`, 'utf8').slice(-900)); };
+
+const hr = (from: string, id: string) => item('SOURCE', 'Acme HR', {
+  description: from, connectorName: 'Delimited File', type: 'DelimitedFile', connectorAttributes: { pageSize: from.length }, deleteThreshold: from.length,
+  provisioningPolicies: [{ name: 'Account', usageType: 'CREATE', fields: [{ name: 'login', transform: { type: 'static', attributes: { value: from } } }] }, { name: 'Off', usageType: 'DISABLE', fields: [{ name: from }] }],
+  correlationConfigDetails: { id: `${id}-c`, name: 'c', attributeAssignments: [{ property: 'uid', value: from, operation: 'EQ', complex: false, ignoreCase: false }] },
+}, id);
+
+test('parts of a source that production looks after stay as they are, each by its own switch, and come along when it is off', async () => {
+  const { sbx, prd } = env;
+  const was = hr('prod', 'P-HR').object as any;
+  sbx.add(hr('sandbox', 'S-HR')); prd.add(hr('prod', 'P-HR'));
+  const off = await plan('F1', ['SOURCE::Acme HR']);
+  assert.ok(['provisioningPolicies', 'correlationConfigDetails', 'deleteThreshold'].every((f) => off.modifies['SOURCE::Acme HR'].some((c: any) => c.path.startsWith(f))), 'all of it is planned');
+  const some = await plan('F2', ['SOURCE::Acme HR'], { source_keeps: { parts: ['create_profile'], sources: [] } });
+  const paths = JSON.stringify(some.modifies['SOURCE::Acme HR']);
+  assert.ok(!paths.includes('login') && /DISABLE|provisioningPolicies/.test(paths) && paths.includes('correlationConfigDetails'), paths);
+  const none = await plan('F3', ['SOURCE::Acme HR'], { source_keeps: { parts: SOURCE_PARTS.map((p) => p.id), sources: [] } });
+  assert.deepEqual([...new Set(none.modifies['SOURCE::Acme HR'].map((c: any) => c.path))].sort(), ['connectorAttributes.pageSize', 'description']);
+  assert.match(none.kept.join('\n'), /SOURCE::Acme HR: acme keeps its own create profile, other provisioning policies, correlation, delete threshold, as Settings say/);
+  await deploy('F3');
+  const now = prd.objects['SOURCE::Acme HR'].object as any;
+  assert.deepEqual([now.provisioningPolicies, now.correlationConfigDetails.attributeAssignments, now.deleteThreshold, now.description], [was.provisioningPolicies, was.correlationConfigDetails.attributeAssignments, was.deleteThreshold, 'sandbox']);
+  const other = await plan('F4', ['SOURCE::Acme HR'], { source_keeps: { parts: ['correlation'], sources: ['Acme CRM'] } });
+  assert.ok(JSON.stringify(other.modifies).includes('correlationConfigDetails'), 'only the sources that are named');
+});
+
+test('a new source gets every part, because there is nothing to keep; its schedule in production is left alone afterwards', async () => {
+  const { sbx, prd } = env;
+  sbx.add(hr('sandbox', 'S-HR'));
+  const keeps = { source_keeps: { parts: SOURCE_PARTS.map((p) => p.id), sources: [] } };
+  await plan('F5', ['SOURCE::Acme HR'], keeps); await deploy('F5');
+  assert.equal((prd.objects['SOURCE::Acme HR'].object as any).provisioningPolicies.length, 2);
+  const { keepSourceParts } = await import('../src/sourcekeeps');
+  const s = item('SOURCE_SCHEDULE', 'Acme HR / ACCOUNT_AGGREGATION', { cronExpression: '0 1 * * *', source: { type: 'SOURCE', name: 'Acme HR' } });
+  const doc = (...objects: any[]) => ({ objects }) as any;
+  assert.deepEqual(keepSourceParts(doc(s), doc(hr('prod', 'P')), { parts: ['schedules'], sources: [] }, 'acme').left, ['SOURCE_SCHEDULE::Acme HR / ACCOUNT_AGGREGATION']);
+  assert.equal(keepSourceParts(doc(s), doc(), { parts: ['schedules'], sources: [] }, 'acme').bundle.objects.length, 1);
+});
+
+test('SailPoint refuses a source without a reason: the likely cause is named, never the bare code', async () => {
+  const { sbx, prd } = env;
+  assert.ok(saysNothing("An error occurred importing source: 'SalesForce'") && saysNothing('An error occurred importing source: \'X\' ({"exceptionMessage":null})') && saysNothing('SOURCE_IMPORT_FAILED'));
+  assert.ok(!saysNothing("An error occurred importing source: 'AD' (Referenced by internal schema property \"x\".)"), 'a reason SailPoint gives is kept');
+  const { withReasons, correlationGaps } = await import('../src/refusals');
+  prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'uid' }, { name: 'email' }] });
+  assert.deepEqual(correlationGaps({ correlationConfigDetails: { attributeAssignments: [{ property: 'badge', value: 'nr' }, { property: 'uid', value: 'id' }] }, schemas: [{ name: 'account', attributes: [{ name: 'id' }] }] }, new Set(['uid'])),
+    ['it matches accounts by the identity attribute "badge", which isn\'t there', 'it matches accounts by their attribute "nr", which isn\'t in its account schema']);
+  const bad = hr('sandbox', 'S-HR'); (bad.object as any).correlationConfigDetails.attributeAssignments[0].property = 'badge';
+  sbx.add(bad);
+  const p = await plan('F6', ['SOURCE::Acme HR']);
+  assert.match(p.cautions.map((c: any) => c.text).join('\n'), /SOURCE::Acme HR: it matches accounts by the identity attribute "badge", which isn't there/);
+  const [e] = await withReasons(IscClient.fromEnv('ISC_DST'), [{ type: 'SOURCE', text: "An error occurred importing source: 'Acme HR'" }], [{ ...bad, object: { ...bad.object, owner: { type: 'IDENTITY', name: 'nobody' }, cluster: { type: 'CLUSTER', name: 'Gone VA' } } }]);
+  assert.match(e.text, /Most likely: its owner "nobody" isn't in acme; its virtual appliance cluster "Gone VA" isn't in acme; it matches accounts by the identity attribute "badge"/);
+});
+
+test('two entitlements of one name on one source: the one with the same attribute and value is used, and without one the plan stops', async () => {
+  const { sbx, prd } = env;
+  sbx.add(item('SOURCE', 'AD', {}, 'S-AD')); prd.add(item('SOURCE', 'AD', {}, 'P-AD'));
+  sbx.entitlements.push({ id: 'S-E', name: 'Users', source: 'AD', attribute: 'memberOf', value: 'CN=Users,OU=Finance' });
+  prd.entitlements.push({ id: 'P-1', name: 'Users', source: 'AD', attribute: 'memberOf', value: 'CN=Users,OU=HR' }, { id: 'P-2', name: 'Users', source: 'AD', attribute: 'memberOf', value: 'CN=Users,OU=Finance' });
+  sbx.add(item('ACCESS_PROFILE', 'Finance Users', { description: 'a', enabled: true, source: { type: 'SOURCE', id: 'S-AD', name: 'AD' }, entitlements: [{ type: 'ENTITLEMENT', id: 'S-E', name: 'Users' }] }));
+  const p = await plan('F7', ['ACCESS_PROFILE::Finance Users']);
+  assert.deepEqual(p.blockers, []);
+  await deploy('F7');
+  assert.deepEqual((prd.objects['ACCESS_PROFILE::Finance Users'].object as any).entitlements.map((e: any) => e.id), ['P-2']);
+  // The access profile gives the other one of the two: the names are the same, and it is a change all the same.
+  (prd.objects['ACCESS_PROFILE::Finance Users'].object as any).entitlements = [{ type: 'ENTITLEMENT', id: 'P-1', name: 'Users' }];
+  const w = await plan('F7B', ['ACCESS_PROFILE::Finance Users']);
+  assert.deepEqual(Object.keys(w.modifies), ['ACCESS_PROFILE::Finance Users']);
+  await deploy('F7B');
+  assert.deepEqual((prd.objects['ACCESS_PROFILE::Finance Users'].object as any).entitlements.map((e: any) => e.id), ['P-2']);
+  assert.equal(await cli('verify', '--run', 'runs/F7B', '--actor', 'test-deployer'), 0);
+  await back('F7B');
+  assert.deepEqual((prd.objects['ACCESS_PROFILE::Finance Users'].object as any).entitlements.map((e: any) => e.id), ['P-1']);
+  delete prd.objects['ACCESS_PROFILE::Finance Users'];
+  prd.entitlements[prd.entitlements.length - 1].value = 'CN=Users,OU=Sales';
+  const q = await plan('F8', ['ACCESS_PROFILE::Finance Users']);
+  assert.match(q.blockers.join(), /no entitlement on "AD" in acme with memberOf = "CN=Users,OU=Finance"/);
+});
+
+const KINDS: Record<string, any> = {
+  'JDBC with merging': { type: 'JDBC', connectorName: 'JDBC', connectorAttributes: { url: 'jdbc:oracle:thin:@db.acme.example:1521/HR', user: 'svc', SQL: 'select * from people order by id', mergeRows: true, indexColumns: ['id'], mergeColumns: ['role', 'dept'], partitionStatements: [], 'group.SQL': 'select * from roles', 'group.mergeRows': false } },
+  'delimited file': { type: 'DelimitedFile', connectorName: 'Delimited File', connectorAttributes: { file: 'people.csv', delimiter: ',', hasHeader: true, mergeRows: true, indexColumn: 'id', mergeColumns: ['groups'], filterEmptyRecords: true, columnNames: ['id', 'name', 'groups'] } },
+  'Active Directory': { type: 'Active Directory - Direct', connectorName: 'Active Directory - Direct', connectorAttributes: { forestSettings: [{ forestName: 'acme.example', gcServer: 'gc.acme.example' }], domainSettings: [{ domainDN: 'DC=acme,DC=example', servers: ['dc1', 'dc2'] }], searchDNs: [{ searchDN: 'OU=People,DC=acme,DC=example', searchScope: 'SUBTREE', iterateSearchFilter: '(objectClass=user)' }], 'group.searchDNs': [{ searchDN: 'OU=Groups' }], pageSize: 100 } },
+  'web services': { type: 'Web Services', connectorName: 'Web Services', connectorAttributes: { genericWebServiceBaseUrl: 'https://api.acme.example', authenticationMethod: 'No Auth', connectionParameters: [
+    { uniqueNameForEndPoint: 'Get people', operationType: 'Account Aggregation', contextUrl: '/people', httpMethodType: 'GET', header: { Accept: 'application/json' }, resMappingObj: { id: 'id', name: 'name' }, rootPath: '$.people', sequenceNumberForEndpoint: '1', pagingInitialOffset: 0, body: { bodyFormat: 'raw' } },
+    { uniqueNameForEndPoint: 'Get groups', operationType: 'Group Aggregation', contextUrl: '/groups', httpMethodType: 'GET', header: {}, resMappingObj: { id: 'gid' }, rootPath: '$', sequenceNumberForEndpoint: '2', body: { bodyFormat: 'raw' } }] } },
+};
+for (const [kind, body] of Object.entries(KINDS)) {
+  test(`${kind}: only what changed is written to the source, planning again finds nothing, and a rollback leaves it as it was`, async () => {
+    const { sbx, prd } = env;
+    const make = (d: string, id: string) => item('SOURCE', 'Acme App', { description: d, features: ['ENABLE'], ...structuredClone(body), ...{ schemas: [{ id: `${id}-a`, name: 'account', nativeObjectType: 'account', identityAttribute: 'id', displayAttribute: 'name', attributes: [{ name: 'id', type: 'STRING', isMulti: false }, { name: 'groups', type: 'STRING', isMulti: true }] }] } }, id);
+    prd.add(make('before', 'P-APP')); sbx.add(make('after', 'S-APP'));
+    const was = structuredClone(prd.objects['SOURCE::Acme App'].object) as any;
+    const p = await plan('F9', ['SOURCE::Acme App']);
+    assert.deepEqual(p.modifies['SOURCE::Acme App'].map((c: any) => c.path), ['description']);
+    await deploy('F9');
+    assert.deepEqual({ ...prd.objects['SOURCE::Acme App'].object, description: 'before' }, was, 'nothing else moved');
+    const again = await plan('F10', ['SOURCE::Acme App']);
+    assert.deepEqual([again.adds, again.modifies], [[], {}]);
+    await back('F9');
+    assert.deepEqual(prd.objects['SOURCE::Acme App'].object, was);
+  });
+}
+
+test('identity attributes go in before the identity profile that fills them, by an import of their own; rules and transforms before the sources', async () => {
+  const { sbx, prd } = env;
+  prd.answers.set('GET /identity-attributes/v1', { status: 200, body: [{ name: 'displayName' }] });
+  sbx.add(item('SOURCE', 'HR', {}, 'S-1')); prd.add(item('SOURCE', 'HR', {}, 'P-1'));
+  sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [{ name: 'costCentre' }] }, 'S-I'));
+  sbx.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', authoritativeSource: { type: 'SOURCE', id: 'S-1', name: 'HR' }, identityAttributeConfig: { enabled: true, attributeTransforms: [
+    { identityAttributeName: 'costCentre', transformDefinition: { type: 'accountAttribute', attributes: { attributeName: 'cc', sourceName: 'HR' } } }] } }, 'S-P'));
+  sbx.add(item('TRANSFORM', 'Acme T', { type: 'upper', attributes: {} }));
+  const seen: string[][] = [];
+  prd.onImport = (doc: any, preview: boolean) => { if (!preview) seen.push(doc.objects.map((o: any) => o.self.type)); };
+  const p = await plan('F11', ['IDENTITY_OBJECT_CONFIG::Identity', 'IDENTITY_PROFILE::Acme People', 'TRANSFORM::Acme T']);
+  assert.deepEqual(p.blockers, []);
+  assert.deepEqual(p.coverage.order.map((s: any) => s.keys), [['TRANSFORM::Acme T'], ['IDENTITY_OBJECT_CONFIG::Identity'], ['IDENTITY_PROFILE::Acme People']]);
+  await deploy('F11');
+  assert.deepEqual(seen, [['TRANSFORM'], ['IDENTITY_OBJECT_CONFIG'], ['IDENTITY_PROFILE']]);
+  const all = DEPLOY_ORDER.flatMap((x) => x.types), at = (t: string) => all.indexOf(t);
+  assert.ok(at('ORG_CONFIG') < at('RULE') && at('RULE') < at('TRANSFORM') && at('TRANSFORM') < at('SOURCE') && at('SOURCE') < at('IDENTITY_OBJECT_CONFIG') && at('IDENTITY_OBJECT_CONFIG') < at('IDENTITY_PROFILE') && at('IDENTITY_PROFILE') < at('LIFECYCLE_STATE'));
+});
+
+test('ids inside the filter and the steps of a workflow become the ones of the target; one of another product stays; one that is missing there blocks', async () => {
+  const { sbx, prd } = env;
+  const S = 'a'.repeat(32), P = 'b'.repeat(32), R = 'c'.repeat(32), Q = 'd'.repeat(32), other = '11111111-2222-4333-8444-555555555555';
+  sbx.add(item('SOURCE', 'HR', {}, S)); prd.add(item('SOURCE', 'HR', {}, P));
+  sbx.add(item('ROLE', 'Acme Staff', { name: 'Acme Staff' }, R)); prd.add(item('ROLE', 'Acme Staff', { name: 'Acme Staff' }, Q));
+  sbx.add(item('WORKFLOW', 'Acme Joiner', { name: 'Acme Joiner', enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:account-created', 'filter.$': `$[?(@.source.id == "${S}")]` } },
+    definition: { start: 'Give', steps: { Give: { actionId: 'sp:access:manage', attributes: { addIdentities: 'x', roleIds: [R], tenant: other } } } } }, 'S-W'));
+  const p = await plan('F12', ['WORKFLOW::Acme Joiner']);
+  assert.deepEqual(p.blockers, []);
+  await deploy('F12');
+  const made = prd.objects['WORKFLOW::Acme Joiner'].object as any;
+  assert.equal(made.trigger.attributes['filter.$'], `$[?(@.source.id == "${P}")]`);
+  assert.deepEqual([made.definition.steps.Give.attributes.roleIds, made.definition.steps.Give.attributes.tenant], [[Q], other]);
+  const again = await plan('F13', ['WORKFLOW::Acme Joiner']);
+  assert.deepEqual([again.adds, again.modifies], [[], {}], 'the same workflow is no change');
+  delete prd.objects['ROLE::Acme Staff']; delete prd.objects['WORKFLOW::Acme Joiner'];
+  const gone = await plan('F14', ['WORKFLOW::Acme Joiner']);
+  assert.match(gone.blockers.join(), /uses role "Acme Staff", which wasn't found/);
+  assert.ok(!existsSync('runs/F14/deploy.json'));
+});

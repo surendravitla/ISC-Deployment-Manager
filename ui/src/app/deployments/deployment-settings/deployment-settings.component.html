@@ -673,6 +673,20 @@
               </tbody>
             </table></div>
           </div>
+          <div class="panel-head"><h3 id="h-parts">Parts of a source each tenant looks after by itself</h3></div>
+          <p class="panel-note">A source that is in the target already keeps the target's own for each part that is on, whatever the sandbox or Git has. A new source gets all of them.</p>
+          <div class="rows">
+            @for (p of view()?.sourceParts ?? []; track p.id) {
+              <div class="row">
+                <span class="row-label">{{ p.label }}<span class="sub">{{ p.detail }}</span></span>
+                <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.source_keeps.parts.includes(p.id)" (ngModelChange)="togglePart(p.id, $event)" [attr.aria-label]="p.label"> The target keeps its own</label>
+              </div>
+            }
+            @if (d.extras.source_keeps.parts.length) {
+              <div class="row"><span class="row-label" id="l-parts">Only for these sources<span class="sub">Names with a comma between them. Empty: every source.</span></span>
+                <input type="text" aria-labelledby="l-parts" [disabled]="!canEdit()" [ngModel]="d.extras.source_keeps.sources.join(', ')" (change)="onlySources($any($event.target).value)"></div>
+            }
+          </div>
         </section>
 
         <section class="panel" id="s-owners" [hidden]="current() !== 'owners'" aria-labelledby="h-owners">

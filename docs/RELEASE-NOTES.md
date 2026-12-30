@@ -24,6 +24,15 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 
 - **A plan starts with what matters.** The page opens with what has to be fixed and what could break something in the target, the worst first. Smaller points,
   checks that ran, values and secrets are there with one click. Approvals, the change report, the PDF for the board and the plan in a pipeline's log keep the same order.
+- **Parts of a source production looks after by itself.** Create profile, other provisioning policies, correlation, account schema, delete threshold,
+  schedules, attribute sync and native change detection: with a part switched on (Settings, Values per tenant), a source keeps the target's own.
+- **A source refused without a reason.** SailPoint answers "SOURCE_IMPORT_FAILED" and nothing else. The app looks at the owner, the virtual appliance cluster and the
+  correlation, and names what is wrong. A correlation by an attribute the target lacks is said in the plan already.
+- **Two entitlements of one name on one source.** The one with the same attribute and value is used. When the target has none, the plan stops.
+- **Rolling back beside a namesake.** An access profile whose entitlement shares its name with another one of the source, or an owner with a namesake, stopped a rollback. It is put back by its id now.
+- **Identity attributes** are imported before the identity profiles that fill them, by an import of their own.
+- **Ids inside a workflow.** An id in a trigger's filter or in a step becomes the target's own, also when its object isn't in the deployment. One the target
+  lacks blocks the plan with its name.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the
   right order (Settings, Features, "Retire sources, roles and profiles", off until switched on). The plan says who and what is
   affected. The verification fails when something that was to be deleted is still there. A rollback creates the objects again

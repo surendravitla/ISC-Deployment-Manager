@@ -17,7 +17,7 @@ import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
 import { EXTRA_TYPES, ORG_SETTINGS, extraHandlers, featureOfKey, neverCopy, readExtras, withTargetsOwn } from './extratypes';
 import { isMasked, canon, declaredSecretNames, pathText, secretPaths } from './secrets';
-import { DEPLOY_ORDER, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
+import { DEPLOY_ORDER, importPhaseOf, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectHandler, Resolver } from './objectapi';
 import { Caution } from './planchecks';
 import { Ref, collectRefs } from './analysis';
 import { sameTenant, tenantWord } from './tenantname';
@@ -213,7 +213,7 @@ const stepLabel: Record<string, string> = {
   before: 'Connector rules from Git, tenant settings, branding, password instructions, governance groups, password policies, custom connectors',
   import1: "SailPoint's import: rules, connector rules, transforms and sources",
   sources: 'Sources through their own API (partial updates), their files and details, service desk integrations',
-  import2: "SailPoint's import: identity attribute config and identity profiles",
+  attributes: "SailPoint's import: identity attributes", import2: "SailPoint's import: identity profiles",
   after: 'Access request settings, notification templates, forms, workflows, access profiles, roles, SoD policies, lifecycle states, event trigger subscriptions, deletes',
 };
 
@@ -585,19 +585,17 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     for (const k of bulk) cov.shownRoutes[k] = via === 'confighub' ? 'confighub' : 'import';
     if (own.length) cov.order.push({ step: ++step, label: 'Then through their own API (they can hold a secret, or are files or deletes)', keys: own });
   }
-  const first = DEPLOY_ORDER.find((p) => p.phase === 'import1')!.types;
   for (const ph of via === 'auto' ? DEPLOY_ORDER : []) {
+    const isImport = ['import1', 'attributes', 'import2'].includes(ph.phase);
     const keys = items.filter((o) => {
       const k = keyOf(o);
       const t = String(o.self?.type);
       if (same.has(k) || !(i.touched.has(k) || PSEUDO_TYPES.has(t))) return false;
       const route = cov.routes[k] ?? (OBJECT_ROUTE_TYPES.has(t) || !SPCONFIG_IMPORTABLE.has(t) ? 'object' : 'import');
-      // The deploy's second import takes every importable object the first one didn't.
-      if (ph.phase === 'import1') return route === 'import' && ph.types.includes(t);
-      if (ph.phase === 'import2') return route === 'import' && !first.includes(t);
+      if (isImport) return route === 'import' && importPhaseOf(k) === ph.phase;
       return route !== 'import' && ph.types.includes(t);
     }).map(keyOf);
-    for (const k of keys) cov.shownRoutes[k] = ph.phase === 'import1' || ph.phase === 'import2' ? 'import' : (cov.routes[k] === 'confighub' ? 'confighub' : 'object');
+    for (const k of keys) cov.shownRoutes[k] = isImport ? 'import' : (cov.routes[k] === 'confighub' ? 'confighub' : 'object');
     if (keys.length) cov.order.push({ step: ++step, label: stepLabel[ph.phase], keys });
   }
   i.run.save('coverage.json', cov);

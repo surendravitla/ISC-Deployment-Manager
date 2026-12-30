@@ -77,3 +77,45 @@ export async function nameIds(client: IscClient, objects: SpItem[]): Promise<voi
     if (references.length) (it as { references?: unknown }).references = references;
   }
 }
+
+const AN_ID = /\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
+/** What an id can belong to, by how SailPoint writes it: with dashes, or without. */
+const KINDS: [string, string][] = [['SOURCE', 'source'], ['ACCESS_PROFILE', 'access_profile'], ['ROLE', 'role'], ['IDENTITY_PROFILE', 'identity_profile'], ['ENTITLEMENT', 'entitlement'], ['IDENTITY', 'identity']];
+const DASHED: [string, string][] = [['GOVERNANCE_GROUP', 'workgroup'], ['WORKFLOW', 'workflow'], ['FORM_DEFINITION', 'form']];
+const MOST = 60;
+const seen = new Map<string, { at: number; ref: { type: string; name: string; source?: string } | null }>();
+
+/**
+ * Ids inside what somebody wrote in a workflow or an event trigger: a filter such as $.source.id == "2c91...", the identity profile a step
+ * looks for. Each gets the name it has in that tenant, so a deploy writes the target's own id in its place. What the tenant doesn't know (an id of
+ * another product) is left as it is.
+ */
+export async function nameInside(client: IscClient, objects: SpItem[]): Promise<void> {
+  const known = new Set(objects.flatMap((o) => [o.self?.id, o.object?.id]).filter(Boolean).map(plain));
+  for (const it of objects.filter((x) => x.self?.type === 'WORKFLOW' || x.self?.type === 'TRIGGER_SUBSCRIPTION')) {
+    const o = it.object as any, had = (it as { references?: { id: string; type: string; name: string }[] }).references ?? [];
+    const named = new Set([...known, ...had.map((r) => plain(r.id))]), ids = new Set<string>();
+    const walk = (v: any, k: string): void => {
+      // References to a stored secret or parameter are not objects, and one with its name beside it is known.
+      if (typeof v === 'string') { if (k !== 'paramID' && !/\$\.secrets\./.test(v)) for (const m of v.matchAll(AN_ID)) if (!named.has(plain(m[0]))) ids.add(m[0]); return; }
+      if (Array.isArray(v)) { v.forEach((x) => walk(x, k)); return; }
+      if (v && typeof v === 'object') for (const [kk, x] of Object.entries(v)) if (!(kk === 'id' && typeof v.name === 'string' && v.name)) walk(x, kk);
+    };
+    for (const part of ['definition', 'trigger', 'filter', 'config']) walk(o?.[part], part);
+    const found: { id: string; type: string; name: string; source?: string }[] = [];
+    await Promise.all([...ids].slice(0, MOST).map(async (id) => {
+      const sig = `${client.tenantName}|${plain(id)}`, had2 = seen.get(sig);
+      let ref = had2 && Date.now() - had2.at < 10 * 60_000 ? had2.ref : undefined;
+      if (ref === undefined) {
+        ref = null;
+        for (const [type, name] of id.includes('-') ? DASHED : KINDS) {
+          const x = await getNamed<any>(client, 'Read what an id belongs to', name, { id }).catch(() => null);
+          if (x?.name && plain(x.id) === plain(id)) { ref = { type, name: String(type === 'IDENTITY' ? x.alias ?? x.name : x.name), ...(type === 'ENTITLEMENT' && x.source?.name ? { source: String(x.source.name) } : {}) }; break; }
+        }
+        seen.set(sig, { at: Date.now(), ref });
+      }
+      if (ref) found.push({ id, ...ref });
+    }));
+    if (found.length) (it as { references?: unknown }).references = [...had, ...found];
+  }
+}

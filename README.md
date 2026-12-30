@@ -906,6 +906,12 @@ it blocks the plan, and a missing password stops the deploy before anything is w
 A value of the wrong kind, such as a word where a number belongs, blocks the plan. Passwords and keys are never values:
 see "Secrets for a deployment from Git".
 
+### Parts of a source each tenant looks after by itself
+
+Under Settings, Values per tenant, each of these can stay as the target has it: create profile, other provisioning policies, correlation, account schema, delete
+threshold, schedules, attribute sync, native change detection. All are off at first. It counts for a source that is in the target already, for deployments from the sandbox and
+from Git; a new source gets everything. The plan says what was kept. The list can be limited to some sources by name.
+
 ## Replace a credential
 
 When a token or password changes, every workflow and source that uses it has to follow. With "Replace a credential"

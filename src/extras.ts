@@ -4,6 +4,7 @@
  * deletions. Every feature starts switched off.
  */
 
+import { SOURCE_PARTS, SourceKeeps } from './sourcekeeps';
 import { checkFolder, checkRef } from './gitsource';
 import type { PipelinePerson } from './pipelinerecords';
 import { loadRules } from './platform';
@@ -98,6 +99,8 @@ export interface Extras {
   connector_file_approval: boolean;
   /** Tenant setting fields never copied, per setting (adds to the rules file's list). */
   never_copy: Record<string, string[]>;
+  /** Parts of a source the target keeps as it has them; `sources` limits it to those by name (none: every source). */
+  source_keeps: SourceKeeps;
   /** People whose name in a pipeline isn't their SailPoint user name or email address. */
   pipeline_people: PipelinePerson[];
 }
@@ -114,6 +117,7 @@ export const DEFAULT_EXTRAS: Extras = {
   owner_match: 'name',
   connector_file_approval: true,
   never_copy: {},
+  source_keeps: { parts: [], sources: [] },
   pipeline_people: [],
 };
 
@@ -181,12 +185,15 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
   if (network_address && !isIp(network_address)) problems.push(`Network address "${network_address}" isn't an IP address.`);
   const never_copy: Record<string, string[]> = {};
   for (const [k, v] of Object.entries((r.never_copy ?? {}) as Record<string, unknown>)) never_copy[k] = strList(v);
+  const source_keeps: SourceKeeps = { parts: strList(r.source_keeps?.parts), sources: strList(r.source_keeps?.sources) };
+  for (const id of source_keeps.parts) if (!SOURCE_PARTS.some((p) => p.id === id)) problems.push(`Parts of a source: "${id}" isn't one of them.`);
+  source_keeps.parts = source_keeps.parts.filter((id) => SOURCE_PARTS.some((p) => p.id === id));
   return {
     extras: {
       features, tenant_values, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
-      never_copy,
+      never_copy, source_keeps,
       pipeline_people: (Array.isArray(r.pipeline_people) ? r.pipeline_people : [])
         .map((x: any) => ({ pipeline: String(x?.pipeline ?? '').trim().slice(0, 200), person: String(x?.person ?? '').trim().slice(0, 200) }))
         .filter((x: PipelinePerson) => x.pipeline && x.person),

@@ -1,5 +1,5 @@
 /** SPConfig export and normalization, so two tenants can be compared object by object. */
-import { nameIds } from './plainids';
+import { nameIds, nameInside } from './plainids';
 import { LifecycleStatesApi, SPConfigApi } from 'sailpoint-api-client';
 import { IscClient, IscError, getPollSeconds, jobPoller, sleep } from './client';
 
@@ -131,6 +131,8 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   }
   doc.objects = doc.objects.filter((it) => !ofAWorkflow(it));
   await nameIds(client, doc.objects);
+  // Ids inside a workflow are looked up only for the ones a deployment is about.
+  if (detailsFor) { const about = new Set([...detailsFor].map((k) => k.toLowerCase())); await nameInside(client, doc.objects.filter((it) => about.has(keyOf(it).toLowerCase()))); }
   return doc;
 }
 

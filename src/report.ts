@@ -59,8 +59,8 @@ export function status(run: Run): [string, Tone] {
     return [`Deployed, not verified${heldText}`, 'warn'];
   }
   // The app stopped while deploying and left no record: something of the deploy may be in the target.
-  const jr = run.load<{ written?: unknown[]; importDone?: unknown; writing?: unknown; importing?: { stillRunning?: boolean } } | null>('deploy-journal.json', null);
-  if (jr && ((jr.written ?? []).length || jr.importDone || jr.writing || (jr.importing && !jr.importing.stillRunning))) return ['Deploy stopped part-way', 'bad'];
+  const jr = run.load<{ written?: unknown[]; importDone?: unknown; attributesDone?: unknown; import2Done?: unknown; writing?: unknown; importing?: { stillRunning?: boolean } } | null>('deploy-journal.json', null);
+  if (jr && ((jr.written ?? []).length || jr.importDone || jr.attributesDone || jr.import2Done || jr.writing || (jr.importing && !jr.importing.stillRunning))) return ['Deploy stopped part-way', 'bad'];
   const replanning = run.load<{ replanning?: { failed?: string } } | null>('plan.json', null)?.replanning;
   if (replanning) return replanning.failed ? ['Planning again failed', 'bad'] : ['Being planned again', 'info'];
   const all = run.load<Approval[]>('approvals.json', []);

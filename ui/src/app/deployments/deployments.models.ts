@@ -302,6 +302,7 @@ export interface Extras {
   owner_match: 'name' | 'alias';
   connector_file_approval: boolean;
   never_copy: Record<string, string[]>;
+  source_keeps: { parts: string[]; sources: string[] };
   pipeline_people: { pipeline: string; person: string }[];
 }
 
@@ -680,6 +681,7 @@ export interface SettingsView {
   lastChange?: { at: string; by: string; sections: string[] };
   changed?: string[];
   practices?: { id: string; label: string; detail: string }[];
+  sourceParts?: { id: string; label: string; detail: string }[];
   connections?: { groups: ConnectionGroup[]; states: Record<string, ConnectionState>; credentials?: Credential[] };
   setup?: SetupState;
   /** Where the server keeps its records (admins only). */

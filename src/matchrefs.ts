@@ -14,8 +14,58 @@ export interface Matched { bundle: ExportDoc; applied: AppliedSubstitution[]; id
 
 const quoted = (s: unknown) => String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
+/** The entitlements these objects name (sandbox ids) whose name several entitlements of the same source have in the target. */
+export async function twins(bundle: ExportDoc, target: IscClient): Promise<Set<string>> {
+  const named = new Map<string, { name: string; source: string; ids: Set<string> }>();
+  const walk = (n: any, source: string): void => {
+    if (Array.isArray(n)) { n.forEach((x) => walk(x, source)); return; }
+    if (!n || typeof n !== 'object') return;
+    if (n.type === 'ENTITLEMENT' && n.id && n.name && (n.sourceName || source)) {
+      const src = String(n.sourceName ?? source), k = `${n.name}|${src}`.toLowerCase(), e = named.get(k) ?? { name: String(n.name), source: src, ids: new Set<string>() };
+      e.ids.add(String(n.id)); named.set(k, e);
+    }
+    Object.values(n).forEach((x) => walk(x, source));
+  };
+  for (const it of bundle.objects) walk(it.object, String((it.object as any)?.source?.name ?? ''));
+  const all = [...named.values()], out = new Set<string>();
+  for (let i = 0; i < all.length; i += 40) {
+    const part = all.slice(i, i + 40);
+    const query = part.map((e) => `(name.exact:"${quoted(e.name)}" AND source.name.exact:"${quoted(e.source)}")`).join(' OR ');
+    const hits = await target.request<any[]>('Search entitlements', 'POST', '/search/v1', { params: { limit: 250 }, data: { indices: ['entitlements'], query: { query } } }).then((r) => r.data, () => null);
+    // Several there under one name, or several here that would become one.
+    for (const e of part) if (e.ids.size > 1 || (Array.isArray(hits) && hits.filter((h) => h.name === e.name && h.source?.name === e.source).length > 1)) e.ids.forEach((id) => out.add(id));
+  }
+  return out;
+}
+
+/** For comparing: entitlements whose name says too little carry their id beside it, so the wrong one of two is a difference. */
+export function apart(objects: SpItem[], names: string[]): SpItem[] {
+  if (!names.length) return objects;
+  const set = new Set(names);
+  const walk = (n: any): any => {
+    if (Array.isArray(n)) return n.map(walk);
+    if (!n || typeof n !== 'object') return n;
+    const out = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, walk(v)]));
+    return n.type === 'ENTITLEMENT' && n.id && set.has(String(n.name)) ? { ...out, name: `${n.name} (${n.id})` } : out;
+  };
+  return objects.map((it) => ({ ...it, object: walk(it.object) }));
+}
+
+/** The names of these entitlements, as the bundle has them. */
+export function namesOf(objects: SpItem[], ids: Set<string>): string[] {
+  const out = new Set<string>();
+  const walk = (n: any): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!n || typeof n !== 'object') return;
+    if (n.type === 'ENTITLEMENT' && ids.has(String(n.id))) out.add(String(n.name));
+    Object.values(n).forEach(walk);
+  };
+  objects.forEach((it) => walk(it.object));
+  return [...out];
+}
+
 export async function matchReferences(bundle: ExportDoc, source: IscClient, target: IscClient, targetExport: ExportDoc,
-  on: { alias: boolean; value: boolean; skipNames?: string[] }): Promise<Matched> {
+  on: { alias: boolean; value: boolean; skipNames?: string[]; /** Only these entitlements, by their sandbox id. */ only?: Set<string> }): Promise<Matched> {
   const applied: AppliedSubstitution[] = [];
   const problems = new Set<string>();
   const found = new Map<string, { id: string; name: string; by?: string } | string>();
@@ -58,7 +108,7 @@ export async function matchReferences(bundle: ExportDoc, source: IscClient, targ
   const walk = async (node: any, key: string, p: Path): Promise<any> => {
     if (Array.isArray(node)) { const out = []; for (const [i, x] of node.entries()) out.push(await walk(x, key, [...p, i])); return out; }
     if (!node || typeof node !== 'object') return node;
-    const kind = node.type === 'IDENTITY' && on.alias ? 'person' : node.type === 'ENTITLEMENT' && on.value ? 'entitlement' : null;
+    const kind = node.type === 'IDENTITY' && on.alias ? 'person' : node.type === 'ENTITLEMENT' && on.value && (!on.only || on.only.has(String(node.id))) ? 'entitlement' : null;
     if (kind && typeof node.id === 'string' && node.id && typeof node.name === 'string' && !(kind === 'person' && skip.has(node.name))) {
       const sig = `${kind}|${node.id}`;
       if (!found.has(sig)) found.set(sig, kind === 'person' ? await person(node.id, node.name) : await entitlement(node.id, node.name));

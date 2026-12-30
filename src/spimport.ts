@@ -5,6 +5,7 @@
  * backs up the target's configuration before importing. With preview it only reports what would
  * happen and changes nothing, which the plan uses to have SailPoint itself check references.
  */
+import { withReasons } from './refusals';
 import { plainBig } from './bignumbers';
 import { File as NodeFile } from 'node:buffer';
 import { SPConfigApi } from 'sailpoint-api-client';
@@ -87,6 +88,7 @@ export async function importConfig(client: IscClient, doc: ExportDoc, o: ImportO
     for (const k of out.imported) imported.add(k);
   }
   out.imported = [...imported];
+  out.errors = await withReasons(client, out.errors, doc.objects);
   return out;
 }
 

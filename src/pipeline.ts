@@ -16,7 +16,7 @@ import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, movedPeople, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
-import { notThereYet, DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
+import { ImportPhase, importPhaseOf, notThereYet, DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -32,7 +32,9 @@ import { likelyFields, withoutValue } from './valuetable';
 import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalues';
 import { type TenantValue } from './extras';
 import { pathText } from './secrets';
-import { Matched, matchReferences } from './matchrefs';
+import { Matched, apart, matchReferences, namesOf, twins } from './matchrefs';
+import { keepSourceParts } from './sourcekeeps';
+import { nameInside } from './plainids';
 import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
@@ -320,6 +322,9 @@ export function importSaid(errors: string[], said: string[]): string[] {
   });
 }
 
+/** Names of entitlements that two or more of one source have in the target; see apart(). */
+const sameNames = (run: Run): string[] => run.load<string[]>('same-names.json', []);
+
 export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient, o: PlanOptions): Promise<Plan> {
   const say = o.progress ?? (() => undefined);
   if (o.policy) configureExtras(o.policy);
@@ -344,6 +349,10 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (Array.isArray(members) && members.length) withMembers.add(keyOf(x));
     return { ...x, object };
   }) };
+  if (o.source) {
+    nd.bundle = { ...nd.bundle, objects: nd.bundle.objects.map((x) => (x.self?.type === 'WORKFLOW' || x.self?.type === 'TRIGGER_SUBSCRIPTION' ? { ...x } : x)) };
+    await nameInside(o.source, nd.bundle.objects);
+  }
   const began = o.startedAt ?? Date.now();
   const origin = originOf(sourceBundle);
   const filled = origin ? fillPlaceholders(nd.bundle, o.policy && featureOn(o.policy.extras, 'tenant_values') ? o.policy.extras.tenant_values : [], tenantNames, !!o.policy && featureOn(o.policy.extras, 'tenant_values'))
@@ -383,10 +392,15 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   run.save('target-before.json', targetExport);
   const matchOn = { alias: !!o.policy && featureOn(o.policy.extras, 'owner_alias'), value: !!o.policy && featureOn(o.policy.extras, 'entitlement_values') };
   let matched: Matched | null = null;
+  // Two entitlements of one name on one source: which of them is meant is known by its attribute and value.
+  const several = o.source && !matchOn.value ? await twins(bundle, target) : new Set<string>();
+  const twinNames = namesOf(bundle.objects, several);
+  if (twinNames.length) run.save('same-names.json', twinNames);
+  if (o.source && several.size) matchOn.value = true;
   if (o.source && (matchOn.alias || matchOn.value)) {
     say(`Matching ${[matchOn.alias ? 'people by alias' : '', matchOn.value ? 'entitlements by value' : ''].filter(Boolean).join(' and ')} in ${target.tenantName}`);
     // An owner the author or an admin chose stays the chosen one.
-    matched = await matchReferences(bundle, o.source, target, targetExport, { ...matchOn, skipNames: ow.used.map((c) => c.to) });
+    matched = await matchReferences(bundle, o.source, target, targetExport, { ...matchOn, skipNames: ow.used.map((c) => c.to), ...(several.size ? { only: several } : {}) });
     bundle = matched.bundle;
     sub.applied.push(...matched.applied);
     run.save('bundle.json', bundle);
@@ -404,6 +418,11 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run.save('bundle.json', bundle);
   }
   const ownSaid = ownLines(mineThere.own, target.tenantName, keepsOwn);
+  const partsKept = keepSourceParts(bundle, targetExport, o.policy?.extras.source_keeps, target.tenantName, sub.applied);
+  if (partsKept.lines.length) {
+    bundle = partsKept.bundle;
+    run.save('bundle.json', bundle);
+  }
 
   const order = freePriorities(bundle, targetExport, target.tenantName);
   if (order.applied.length) {
@@ -476,7 +495,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
   // Fields that belong to a tenant are never written, so they are no change either.
   compared.objects = asWritten(compared.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run));
-  const res = compareForDeploy(normalize(compared), normalize({ ...targetExport, objects: await withClusters(target, compared.objects, targetExport.objects) }));
+  const res = compareForDeploy(normalize({ ...compared, objects: apart(compared.objects, twinNames) }), normalize({ ...targetExport, objects: apart(await withClusters(target, compared.objects, targetExport.objects), twinNames) }));
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
@@ -640,7 +659,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
     kept: linesOnce([...(movesPeople.length ? [`${movesPeople.join(', ')}: SailPoint works the change out for everybody in the profile by itself, at the latest with its daily processing. The app can't hold that back, so look at the numbers of people above first.`] : []),
       ...(notPreviewed.length ? [`SailPoint's import preview doesn't look at these kinds of objects: ${notPreviewed.join(', ')}. The app checked them itself.`] : []),
-      ...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
+      ...partsKept.lines, ...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
       ...Object.entries(res.fixed).map(([k, f]) => `${k}: ${fieldList(f)} ${f.length === 1 ? 'is' : 'are'} different in ${target.tenantName}. SailPoint sets ${f.length === 1 ? 'it' : 'them'} when a source is made and doesn't let anybody change ${f.length === 1 ? 'it' : 'them'}, so ${target.tenantName} keeps its own.`),
       ...[...withMembers].filter((k) => thereNow.has(k.toLowerCase())).map((k) => `${k}: ${target.tenantName} keeps its own members. People aren't copied between tenants.`),
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
@@ -1307,7 +1326,9 @@ export interface DeployJournal {
   actor: string;
   bundleHash: string;
   importDone?: { jobId: string; status: string; backupJobId?: string; imported: string[]; warnings: string[] };
-  /** The second import (identity attribute config and identity profiles), after the sources written one by one. */
+  /** The identity attributes, by themselves: a profile that fills a new one is taken only once it is there. */
+  attributesDone?: { jobId: string; status: string; backupJobId?: string; imported: string[]; warnings: string[] };
+  /** The last import (identity profiles), after the sources written one by one. */
   import2Done?: { jobId: string; status: string; backupJobId?: string; imported: string[]; warnings: string[] };
   written: ObjectChange[];
   /** Objects whose change was begun when the app stopped: what they hold now may be this deploy's own work, half done. */
@@ -1366,7 +1387,7 @@ export function holdBackReason(_key: string, e: unknown): string | null {
 /** A paused deploy's journal, or null. */
 /** What a deploy had written when it stopped: its imports and the objects written one by one. */
 export const writtenBefore = (j: DeployJournal): string[] => [
-  ...[...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? [])].map((k) => `imported ${k}`),
+  ...[...(j.importDone?.imported ?? []), ...(j.attributesDone?.imported ?? []), ...(j.import2Done?.imported ?? [])].map((k) => `imported ${k}`),
   ...j.written.filter((c) => c.action !== 'unchanged').map((c) => `${c.action} ${c.key}`),
 ];
 
@@ -1378,7 +1399,7 @@ export function pausedJournal(run: Run): DeployJournal | null {
   // that fails part-way always records PARTIAL). It is treated as paused, so it can be resumed or rolled back.
   const j = d ? null : run.load<DeployJournal | null>('deploy-journal.json', null);
   const sent = j?.importing && !j.importing.stillRunning ? j.importing : undefined;
-  if (!j || !(j.written.length || j.importDone || j.writing || sent)) return null;
+  if (!j || !(j.written.length || j.importDone || j.attributesDone || j.import2Done || j.writing || sent)) return null;
   const at = j.writing?.at ?? sent?.at ?? j.startedAt;
   return { ...j, firstPausedAt: j.firstPausedAt ?? at, pause: j.pause ?? {
     at, reason: 'stopped',
@@ -1515,14 +1536,13 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const allTypes = [...new Set(bundle.objects.map((it) => keyOf(it).split('::')[0]))];
   // An import an earlier attempt started (and may have finished since) counts as this deploy's own writing.
   if (run.has('never-reached.json')) run.save('never-reached.json', null);
-  const firstTypes = DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types;
-  const partOf = (phase: 1 | 2) => importable.map(keyOf).filter((k) => (phase === 1) === firstTypes.includes(k.split('::')[0]));
+  const partOf = (phase: ImportPhase) => importable.map(keyOf).filter((k) => importPhaseOf(k) === phase);
   const notTaken = new Set((j.heldBack ?? []).map((h) => h.key));
   // What each finished import brought. The second one (identity profiles) comes after the sources: a deploy that paused
   // before it has not written those yet.
-  const importedKeys = [...(j.importDone ? partOf(1) : []), ...(j.import2Done ? partOf(2) : [])].filter((k) => !notTaken.has(k));
+  const importedKeys = [...(j.importDone ? partOf('import1') : []), ...(j.attributesDone ? partOf('attributes') : []), ...(j.import2Done ? partOf('import2') : [])].filter((k) => !notTaken.has(k));
   const runningStep = run.load<SailPointJob | null>('sailpoint-job.json', null)?.step;
-  const sentKeys = j.importing?.keys ?? (runningStep === 'deploy-import' && !j.importDone ? partOf(1) : runningStep === 'deploy-import-2' && !j.import2Done ? partOf(2) : []);
+  const sentKeys = j.importing?.keys ?? (runningStep === 'deploy-import' && !j.importDone ? partOf('import1') : runningStep === 'deploy-import-attributes' && !j.attributesDone ? partOf('attributes') : runningStep === 'deploy-import-2' && !j.import2Done ? partOf('import2') : []);
   // Sent before a stop, outcome unknown: each of these may or may not be in the target, and either is this deploy's own.
   const maybeImported = new Set(sentKeys.map((k) => k.toLowerCase()));
   const inBundle = new Set(bundle.objects.map((x) => keyOf(x).toLowerCase()));
@@ -1555,7 +1575,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     const list = new Set([...planned.adds, ...Object.keys(planned.modifies)].filter((k) => !writtenKeys.has(k.toLowerCase()) && !PSEUDO_TYPES.has(k.split('::')[0]) && !k.startsWith('DELETE::')));
     const pickKeys = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((x) => list.has(keyOf(x))) });
     const mine = pickKeys({ ...bundle, objects: asWritten(bundle.objects, now0.objects, policy.extras.never_copy, dataDirOfRun(run)) }), there = pickKeys(now0);
-    const same = compareForDeploy(normalize(mine, bundle.objects), normalize(there, now0.objects));
+    const same = compareForDeploy(normalize({ ...mine, objects: apart(mine.objects, sameNames(run)) }, bundle.objects), normalize({ ...there, objects: apart(there.objects, sameNames(run)) }, now0.objects));
     for (const x of there.objects) {
       const key = keyOf(x), isNew = planned.adds.includes(key);
       if (same.changed[key] || (isNew && Date.parse(String(x.object?.created ?? '')) < Date.parse(j.startedAt) - 120_000)) continue;
@@ -1590,7 +1610,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   // written when it stopped may have reached the target, so it still counts.
   const noteNeverReached = (): void => {
     const sent = run.load<SailPointJob | null>('sailpoint-job.json', null)?.step === 'deploy-import';
-    const reached = new Set([...j.written.map((c) => c.key), ...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? []),
+    const reached = new Set([...j.written.map((c) => c.key), ...(j.importDone?.imported ?? []), ...(j.attributesDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? []),
       ...(j.importing?.keys ?? []), ...(j.begun ?? []), ...(sent ? importable.map(keyOf) : []), ...(j.writing ? [j.writing.key] : [])]);
     run.save('never-reached.json', bundle.objects.map(keyOf).filter((k) => !reached.has(k)));
   };
@@ -1650,14 +1670,13 @@ ${message}`, reason, until);
   });
   const names = secretNames(dataDir);
   for (const phase of DEPLOY_ORDER) {
-    if (phase.phase === 'import1' || phase.phase === 'import2') {
-      // The second import takes every importable object the first one didn't, so nothing is left out.
-      const first = DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types;
-      const all = importable.filter((it) => (phase.phase === 'import1') === first.includes(keyOf(it).split('::')[0]));
+    if (phase.phase === 'import1' || phase.phase === 'attributes' || phase.phase === 'import2') {
+      const all = importable.filter((it) => importPhaseOf(keyOf(it)) === phase.phase);
       // The first import may have held back something these need.
-      const without = phase.phase === 'import2' && j.heldBack?.length ? needing(all, j.heldBack.map((h) => h.key)) : new Map<string, string>();
+      const without = phase.phase !== 'import1' && j.heldBack?.length ? needing(all, j.heldBack.map((h) => h.key)) : new Map<string, string>();
       const part = all.filter((it) => !without.has(keyOf(it)));
-      const done = phase.phase === 'import1' ? j.importDone : j.import2Done;
+      const slot = phase.phase === 'import1' ? 'importDone' : phase.phase === 'attributes' ? 'attributesDone' : 'import2Done', done = j[slot];
+      const suffix = phase.phase === 'import2' ? '-2' : phase.phase === 'attributes' ? '-attributes' : '';
       if (!done) for (const [key, because] of without) {
         if (j.heldBack!.some((h) => h.key === key)) continue;
         say(`Holding back ${key}: it needs ${because}, which was held back`);
@@ -1680,12 +1699,12 @@ ${message}`, reason, until);
         if (prep.stripped.length) say(`${keyOf(it)}: ${prep.stripped.join(', ')} kept as in ${target.tenantName} (they hold secrets)`);
       }
       say(`Importing ${part.length} object${part.length === 1 ? '' : 's'} into ${target.tenantName} (SP-Config import)`);
-      const job = sailpointJob(run, phase.phase === 'import1' ? 'deploy-import' : 'deploy-import-2', say);
+      const job = sailpointJob(run, `deploy-import${suffix}`, say);
       let res: ImportOutcome;
       j.importing = { keys: part.map(keyOf), at: now() };
       run.save('deploy-journal.json', j);
       try {
-        res = await following(job, run, actor, () => importConfig(target, { ...bundle, objects: file }, { name: `iscdm-${run.id}${phase.phase === 'import2' ? '-2' : ''}`, ...job, ...(j.written.length || j.importDone ? {} : { otherImport: 'throw' as const }) }));
+        res = await following(job, run, actor, () => importConfig(target, { ...bundle, objects: file }, { name: `iscdm-${run.id}${suffix}`, ...job, ...(j.written.length || j.importDone || j.attributesDone ? {} : { otherImport: 'throw' as const }) }));
       } catch (e) {
         // Still running at SailPoint: the next attempt follows the same job. Any other answer: nothing was imported.
         if (isStillRunning(e)) j.importing.stillRunning = true; else delete j.importing;
@@ -1701,9 +1720,9 @@ ${message}`, reason, until);
         // Anything but a plain failure (cancelled, unknown state) stops here as before.
         if (res.status !== 'FAILED' && res.status !== 'COMPLETE') importStoppedPartWay(run, actor, res, record);
         say('SailPoint failed the import; finding the objects it refuses');
-        const parts = await importInParts(target, bundle, file, res, `iscdm-${run.id}${phase.phase === 'import2' ? '-2' : ''}`, say);
+        const parts = await importInParts(target, bundle, file, res, `iscdm-${run.id}${suffix}`, say);
         run.audit('import-in-parts', actor, { importJob: res.jobId, tries: parts.jobs, imported: parts.imported.length, heldBack: parts.held.map((h) => `${h.key}: ${h.reason}`.slice(0, 300)) });
-        if (!parts.imported.length && !j.written.length && !j.importDone && !(record.imported ?? []).length) {
+        if (!parts.imported.length && !j.written.length && !j.importDone && !j.attributesDone && !(record.imported ?? []).length) {
           // Nothing of this deploy went in: it failed, with nothing to roll back.
           delete j.importing;
           run.save('deploy-journal.json', j);
@@ -1715,7 +1734,7 @@ ${message}`, reason, until);
         for (const h of parts.held) (j.heldBack ??= []).push(h);
       }
       const doneRec = { jobId: res.jobId, status: res.status, backupJobId: res.backupJobId, imported: res.imported, warnings: res.warnings.map((m) => `${m.type}: ${m.text}`) };
-      if (phase.phase === 'import1') j.importDone = doneRec; else j.import2Done = doneRec;
+      j[slot] = doneRec;
       delete j.importing;
       run.save('deploy-journal.json', j);
       Object.assign(record, { deploy: { jobId: res.jobId, status: res.status }, backupJobId: res.backupJobId, imported: [...(record.imported ?? []), ...res.imported], warnings: [...(record.warnings ?? []), ...doneRec.warnings] });
@@ -1754,7 +1773,7 @@ ${message}`, reason, until);
       current = await exportConfig(target, types, `iscdm deploy ${run.id}`, undefined, undefined, part.map(keyOf));
     } catch (e) {
       const why = pauseReasonOf(e);
-      if (why && (j.importDone || j.written.length)) pause(e, why);
+      if (why && (j.importDone || j.attributesDone || j.import2Done || j.written.length)) pause(e, why);
       throw e;
     }
     run.save('deploy-journal.json', j);
@@ -1784,10 +1803,10 @@ ${message}`, reason, until);
       if (why) pause(out.cause, why, out.error.split(':')[0], claimed === null);
       // One object can be written in part: some of its fields were taken, one was refused.
       const partly = (out.cause as { partly?: boolean } | undefined)?.partly ? j.writing?.key ?? out.error.split(': ')[0] : '';
-      const any = j.written.length || !!j.importDone || !!partly;
+      const any = j.written.length || !!j.importDone || !!j.attributesDone || !!partly;
       record.deploy = { jobId: record.deploy.jobId, status: out.cause instanceof SecretLost ? 'FAILED' : any ? 'PARTIAL' : 'FAILED' };
       if (any || out.cause instanceof SecretLost) run.save('deploy.json', record);
-      const imported = [...(j.importDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? [])];
+      const imported = [...(j.importDone?.imported ?? []), ...(j.attributesDone?.imported ?? []), ...(j.import2Done?.imported ?? []), ...(record.imported ?? [])];
       noteNeverReached();
       run.audit('deploy-failed', actor, { method: 'auto', written: [...new Set(imported)].map((k) => `imported ${k}`).concat(j.written.map((c) => `${c.action} ${c.key}`)), error: out.error.slice(0, 1000) });
       throw new IscError(`${out.error}${any ? `\nAlready written: ${[...new Set([...imported, ...j.written.map((c) => c.key), ...(partly ? [`${partly} (in part)`] : [])])].join(', ')}. Roll back to undo ${imported.length + j.written.length + (partly ? 1 : 0) === 1 ? 'it' : 'them'}.` : ''}`);
@@ -2062,7 +2081,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   // A service desk integration was written with the ids the sources have in the target.
   const desks = { ...idByName(before, 'SOURCE'), ...idByName(after, 'SOURCE') };
   const expected = pick(bundle, true).objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, desks) : it));
-  const mine = compareForDeploy(normalize({ ...bundle, objects: asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)) }, bundle.objects), normalize(pick(after, true), after.objects));
+  const seen = pick(after, true);
+  const mine = compareForDeploy(normalize({ ...bundle, objects: apart(asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)), sameNames(run)) }, bundle.objects), normalize({ ...seen, objects: apart(seen.objects, sameNames(run)) }, after.objects));
   // A workflow keeps the target's own secret where the sandbox has its own: another reference is what was meant.
   const secret = (v: unknown) => typeof v === 'string' && v.startsWith('$.secrets.');
   // One that is still to be entered by hand is listed as such, and is no difference.

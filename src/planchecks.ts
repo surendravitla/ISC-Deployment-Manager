@@ -8,6 +8,7 @@
  *   Workflow secrets: SailPoint doesn't export them, so they have to be set again after the deploy.
  *   Size: very large workflows are slow to import and may be refused.
  */
+import { correlationGaps, identityAttributes } from './refusals';
 import { IscClient } from './client';
 import { observationsOf } from './gate';
 import { featureOff, loadRules } from './platform';
@@ -225,6 +226,17 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
         const gone = m.names.filter((n) => !have.has(n.toLowerCase()));
         if (gone.length) out.blockers.push(`${m.key} fills ${gone.length === 1 ? `the identity attribute "${gone[0]}", which ${tenant} doesn't have` : `identity attributes ${tenant} doesn't have: ${gone.join(', ')}`}. Add "Identity attributes" (IDENTITY_OBJECT_CONFIG) to this deployment, or create ${gone.length === 1 ? 'it' : 'them'} in ${tenant} first.`);
       }
+    }
+  }
+
+  // SailPoint answers a source that is matched by something the target lacks with an error that names nothing, or matches nobody.
+  const matching = bundle.objects.filter((it) => it.self?.type === 'SOURCE' && (it.object as any)?.correlationConfigDetails?.attributeAssignments?.length);
+  if (matching.length) {
+    const have = await identityAttributes(target);
+    if (have.size) for (const it of bundle.objects.filter((x) => x.self?.type === 'IDENTITY_OBJECT_CONFIG')) for (const d of (it.object as any)?.objectAttributeDetails ?? []) have.add(String(d?.name ?? '').toLowerCase());
+    for (const it of matching) {
+      const gaps = correlationGaps(it.object, have);
+      if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. SailPoint refuses such a source without a reason, or its accounts are matched to nobody. Correct its correlation, or create the attribute in ${tenant} first.` });
     }
   }
 
