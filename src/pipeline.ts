@@ -8,7 +8,7 @@ import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
 import { IscClient, IscError, isStillRunning, sleep } from './client';
 import * as hub from './confighub';
 import * as rl from './ratelimit';
-import { Change, compare, compareForDeploy } from './drift';
+import { PROFILE_PATHS, Change, compare, compareForDeploy } from './drift';
 import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, riskOf, substitute } from './governance';
@@ -2683,7 +2683,9 @@ export async function changedSinceDeploy(run: Run, target: IscClient): Promise<L
   const now = await whole(target, after.objects, pick({ ...all, objects: await withClusters(target, after.objects, all.objects) }));
   run.save('before-rollback.json', now);
   const both = [...after.objects, ...now.objects], was = normalize(after, both), c = compare(was, withoutAddedLater(was, normalize(now, both)));
-  return [...Object.entries(c.changed).map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
+  // Which identity profile a source feeds is written into the source by SailPoint itself, when the profile comes and goes.
+  const others = Object.entries(c.changed).map(([key, ch]) => [key, key.startsWith('SOURCE::') ? ch.filter((x) => !PROFILE_PATHS.has(x.path)) : ch] as const).filter(([, ch]) => ch.length);
+  return [...others.map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
     .sort((a, b) => a.key.localeCompare(b.key));
 }
 

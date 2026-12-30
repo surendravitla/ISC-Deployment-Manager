@@ -259,3 +259,16 @@ test('a source on a connector of the company\'s own has the connector\'s id as i
   assert.deepEqual(compareForDeploy(of('61150497-4128-4f7b-9fcf-30644f4905ea'), of('335d9a4e-6de9-4b99-810e-d4ffa73eb5d0')).changed, {});
   assert.ok(compareForDeploy(of('DelimitedFile'), of('JDBC')).changed['SOURCE::Acme Own'], 'another type of connector is one');
 });
+
+test('a rollback does not ask about what SailPoint writes into a source when an identity profile starts or stops to use it', async () => {
+  const { sbx, prd } = env, { changedSinceDeploy } = await import('../src/pipeline'), { Run } = await import('../src/run'), { IscClient } = await import('../src/client');
+  const body = (d: string) => ({ description: d, connectorName: 'Delimited File', type: 'DelimitedFile', connectorAttributes: { delimiter: ';' } });
+  sbx.add(item('SOURCE', 'Acme Feed', body('two'))); prd.add(item('SOURCE', 'Acme Feed', body('one')));
+  await plan('F22', ['SOURCE::Acme Feed']); await deploy('F22');
+  await cli('verify', '--run', 'runs/F22', '--actor', 'test-deployer', '--wait', '0');
+  const target = new IscClient({ name: 'acme', baseUrl: prd.baseUrl, clientId: 'x', clientSecret: 'y' }), o = prd.objects['SOURCE::Acme Feed'].object as any;
+  o.connectorAttributes = { ...o.connectorAttributes, cloudIdentityProfileName: 'Acme Staff', cloudAuthoritativeSourcePrecedence: 140 };
+  assert.deepEqual(await changedSinceDeploy(new Run('runs/F22'), target), []);
+  o.description = 'three';
+  assert.deepEqual(await changedSinceDeploy(new Run('runs/F22'), target), [{ key: 'SOURCE::Acme Feed', fields: ['description'] }]);
+});
