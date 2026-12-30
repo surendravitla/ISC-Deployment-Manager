@@ -292,12 +292,12 @@
               @if (d.rolledBackAt) { <p class="panel-note">These checks ran before the rollback.</p> }
               <ul class="lines">
                 @if (configCheck(); as cc) {
-                  @if (!cc.missing.length && !mismatched().length && !cc.notDeleted?.length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Deployed objects: passed.</strong> Every {{ cc.waiting?.length ? 'other ' : '' }}deployed object in {{ d.target }} is as planned.</div></li> }
+                  @if (!cc.missing.length && !mismatched().length && !cc.notDeleted?.length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Deployed objects: passed.</strong> Every {{ cc.waiting?.length ? 'other ' : '' }}deployed object in {{ d.target }} was read back and matches the plan.</div></li> }
                   @else { <li><span class="mark bad"><app-icon name="x" [size]="14" /></span><div><strong>Deployed objects: failed.</strong> The app read the objects in {{ d.target }} again after the deployment. {{ objectsFailed() }}</div></li> }
                   @for (k of missingList.shown(); track k) { <li class="under"><div><strong>{{ splitKey(k).type }} {{ splitKey(k).name }}</strong> is missing in {{ d.target }}.@if (cc.needed?.[k]; as by) { It was held back, and {{ splitKey(by[0]).name }}@if (by.length > 1) { and {{ by.length - 1 }} more} {{ by.length === 1 ? 'needs' : 'need' }} it. }</div></li> }
                   @for (k of cc.notDeleted ?? []; track k) { <li class="under"><div><strong>{{ splitKey(k).type }} {{ splitKey(k).name }}</strong> is still in {{ d.target }}.</div></li> }
                   @if (missingList.pages() > 1) { <li class="pages"><app-pager [list]="missingList" label="missing objects" /></li> }
-                  @for (m of mismatchList.shown(); track m[0]) { <li class="under"><div><strong>{{ splitKey(m[0]).type }} {{ splitKey(m[0]).name }}</strong> has {{ m[1].length === 1 ? 'a field that is' : m[1].length + ' fields that are' }} not as planned:
+                  @for (m of mismatchList.shown(); track m[0]) { <li class="under"><div><strong>{{ splitKey(m[0]).type }} {{ splitKey(m[0]).name }}</strong> has {{ m[1].length === 1 ? 'a field that does' : m[1].length + ' fields that do' }} not match the plan:
                       <ul class="differs">@for (f of m[1]; track f) { <li>{{ fieldWords(f) }}@if (planned(m[0], f); as x) { <span class="sub">Planned: <code>{{ x.planned }}</code></span><span class="sub">In {{ d.target }}: <code>{{ x.now }}</code></span> }</li> }</ul></div></li> }
                   @if (mismatchList.pages() > 1) { <li class="pages"><app-pager [list]="mismatchList" label="objects that differ" /></li> }
                   @for (k of cc.waiting ?? []; track k) {

@@ -72,7 +72,7 @@ export function verifyFailure(v: { passed: boolean; newlyFailingSources: { name:
   const needed = v.configCheck?.needed ?? {};
   const field = (f: string) => fieldWords(f).replace(/ \(.*$/, '');
   return [
-    differ.length ? `${differ.length} object${differ.length === 1 ? ' is' : 's are'} not as planned: ${fewOf(differ.map(([k, f]) => `${plainKeys(k)} (${fewOf(f.map(field), 3)})`), 3)}.` : '',
+    differ.length ? `${differ.length} object${differ.length === 1 ? ' does' : 's do'} not match the plan: ${fewOf(differ.map(([k, f]) => `${plainKeys(k)} (${fewOf(f.map(field), 3)})`), 3)}.` : '',
     gone.length ? `${gone.length} object${gone.length === 1 ? ' is' : 's are'} missing in the tenant: ${fewOf(gone.map((k) => plainKeys(k) + (needed[k] ? ` (held back, and ${fewOf(needed[k].map(plainKeys), 2)} ${needed[k].length === 1 ? 'needs' : 'need'} it)` : '')), 3)}.` : '',
     v.configCheck?.notDeleted?.length ? `${v.configCheck.notDeleted.length} object${v.configCheck.notDeleted.length === 1 ? ' was' : 's were'} to be deleted and ${v.configCheck.notDeleted.length === 1 ? 'is' : 'are'} still there: ${fewOf(v.configCheck.notDeleted.map(plainKeys), 3)}.` : '',
     src.length ? `${src.length} source${src.length === 1 ? '' : 's'} can't connect: ${fewOf(src.map((s) => s.name), 3)}.` : '',

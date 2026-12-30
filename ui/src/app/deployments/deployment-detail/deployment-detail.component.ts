@@ -169,7 +169,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       const toReview = n((k) => review.has(k));
       const state = heldHere ? { tone: 'warn', text: `${heldHere} held back` }
         : d.rolledBackAt ? { tone: '', text: 'Rolled back' }
-        : d.deployedAt ? wrongHere ? { tone: 'bad', text: `${wrongHere} not as planned` } : cc ? { tone: 'ok', text: 'Read back and matched' } : { tone: '', text: 'Not read back' }
+        : d.deployedAt ? wrongHere ? { tone: 'bad', text: `${wrongHere} not like the plan` } : cc ? { tone: 'ok', text: 'Read back and matched' } : { tone: '', text: 'Not read back' }
         : blocked ? { tone: 'bad', text: `${blocked} need${blocked === 1 ? 's' : ''} fixing` } : toReview ? { tone: 'warn', text: `${toReview} to review` } : { tone: 'ok', text: 'No problems found' };
       const kinds = [...new Set(st.keys.map((k) => (k.startsWith('DELETE::') ? 'Deletes' : plural(this.typeLabel(k), 2))))];
       const title = kinds.map((k, i) => (i ? k.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : k)).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -741,7 +741,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** What the check of the deployed objects found, in words. */
   readonly objectsFailed = computed(() => {
     const cc = this.configCheck(), gone = cc?.missing.length ?? 0, left = cc?.notDeleted?.length ?? 0, other = this.mismatched().length;
-    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'is' : 'are'} not as planned.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : '', left ? `${left} ${plural('object', left)} ${left === 1 ? 'was' : 'were'} to be deleted and ${left === 1 ? 'is' : 'are'} still there.` : ''].filter(Boolean).join(' ');
+    return [other ? `${other} ${plural('object', other)} ${other === 1 ? 'does' : 'do'} not match the plan.` : '', gone ? `${gone} ${plural('object', gone)} ${gone === 1 ? 'is' : 'are'} missing.` : '', left ? `${left} ${plural('object', left)} ${left === 1 ? 'was' : 'were'} to be deleted and ${left === 1 ? 'is' : 'are'} still there.` : ''].filter(Boolean).join(' ');
   });
   /** Which checks failed, in one or a few sentences: the server's words, or what this page can count for a record of an earlier version. */
   readonly whatFailed = computed(() => (this.verify() as { why?: string } | null)?.why || this.objectsFailed() || 'See below.');

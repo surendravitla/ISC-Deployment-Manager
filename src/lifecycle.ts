@@ -195,6 +195,13 @@ export function whatWasDeployed(p: Pick<Plan, 'adds'>, d: pipeline.DeployRecord)
   return `${said ? `${said}.` : 'No object had to be changed.'}${held ? ` ${objects(held)} ${held === 1 ? 'was' : 'were'} held back and not deployed.` : ''}`;
 }
 
+/** The names of what was deployed, a few of each type. */
+function whichObjects(run: Run): [string, string][] {
+  const d = run.load<pipeline.DeployRecord>('deploy.json');
+  const keys = [...new Set([...(d.imported ?? []), ...(d.objects ?? []).filter((c) => c.action !== 'unchanged').map((c) => c.key)])];
+  return keys.length ? [[keys.length === 1 ? 'Object' : 'Objects', namesByType(keys)]] : [];
+}
+
 /** A reminder that a deploy is still paused part-way (sent after 15 minutes, 1 hour and 4 hours). */
 export async function remindPaused(run: Run, policy: Policy, client: IscClient | null, after: string, summary: string): Promise<void> {
   await announce(run, policy, client, 'failed', 'reminder', summary, [], { heading: 'Deploy still paused', tone: 'todo', lead: summary.split('. ')[0] + '.', todo: summary.split('. ').slice(1).join('. '), facts: [] });
@@ -215,17 +222,17 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
   const unexpected = Object.keys(v.unexpectedChanges).length;
   if (v.passed) {
     const waiting = v.waitingForSecrets ?? [];
-    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `All checks passed: ${v.configCheck ? 'every deployed object is as planned, ' : ''}nothing changed unexpectedly, and no source stopped working.`
+    await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `All checks passed: ${v.configCheck ? 'every deployed object matches the plan, ' : ''}nothing changed unexpectedly, and no source stopped working.`
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
       [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`)], {
-        facts: [['Result', deployed(run)], ['Verified', [v.configCheck ? 'every deployed object matches the plan' : '', v.sourcesAfter.length ? 'all sources still connect' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
+        facts: [['Result', deployed(run)], ...whichObjects(run), ['Verified', [v.configCheck ? 'every deployed object was read back from the tenant and matches the plan' : '', v.sourcesAfter.length ? 'all sources still connect' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
         ...(rules.length || waiting.length ? { todo: 'Finish what is listed below in SailPoint.', tone: 'todo' as const, detailsTitle: 'Left to do in SailPoint' } : {}),
       });
   } else {
     await announce(run, policy, target, 'verify_failed', actor,
       `Post-deployment verification failed. ${verifyFailure(v)}`,
       [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `This test identity changed unexpectedly: ${k}`),
-        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} is not as planned. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
+        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} does not match the plan. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
         ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
       { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
         ...(v.rollback ? { todo: 'You don\'t need to do anything. The app rolled the deployment back by itself. A second message says what was undone.' } : {}) });

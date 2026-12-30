@@ -474,7 +474,7 @@ test('a refused call and a failed verification are said in words, with what fail
     "Create Service desk integration Acme desk: SailPoint answered with an error (HTTP 400): The 'clusterRef' attribute must be specified.");
   assert.equal(plainError('Something else went wrong with ROLE::A'), 'Something else went wrong with Role A');
   const v = { passed: false, newlyFailingSources: [{ name: 'Acme AD' }], unexpectedChanges: { 'avery.acme': [] }, configCheck: { mismatched: { 'SOURCE::Acme HR': ['managementWorkgroup', 'description'] }, missing: ['ROLE::Acme Reader'] } };
-  assert.equal(verifyFailure(v), "1 object is not as planned: Source Acme HR (Management group, Description). 1 object is missing in the tenant: Role Acme Reader. 1 source can't connect: Acme AD. 1 test identity changed unexpectedly: avery.acme.");
+  assert.equal(verifyFailure(v), "1 object does not match the plan: Source Acme HR (Management group, Description). 1 object is missing in the tenant: Role Acme Reader. 1 source can't connect: Acme AD. 1 test identity changed unexpectedly: avery.acme.");
   assert.equal(verifyFailure({ ...v, passed: true }), '');
 });
 

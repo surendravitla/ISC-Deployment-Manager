@@ -411,8 +411,8 @@ async function main() {
     const bad = (rolledBack) => async (route) => {
       const r = await route.fetch(); const d = await r.json();
       d.status = rolledBack ? 'Rolled back' : 'Post-deployment verification failed'; d.tone = 'bad';
-      if (!rolledBack) d.why = '1 object is not as planned: Source Acme HR (Management group, Connection settings / idle timeout).';
-      d.verify = { ...d.verify, passed: false, why: '1 object is not as planned: Source Acme HR (Management group, Connection settings / idle timeout).', configCheck: { missing: [], otherChanges: ['ROLE::Acme Reader'], mismatched: { 'SOURCE::Acme HR': ['managementWorkgroup', 'connectorAttributes.idleTimeout'] },
+      if (!rolledBack) d.why = '1 object does not match the plan: Source Acme HR (Management group, Connection settings / idle timeout).';
+      d.verify = { ...d.verify, passed: false, why: '1 object does not match the plan: Source Acme HR (Management group, Connection settings / idle timeout).', configCheck: { missing: [], otherChanges: ['ROLE::Acme Reader'], mismatched: { 'SOURCE::Acme HR': ['managementWorkgroup', 'connectorAttributes.idleTimeout'] },
         values: { 'SOURCE::Acme HR': [{ path: 'managementWorkgroup', planned: 'Acme HR admins', now: 'nothing' }, { path: 'connectorAttributes.idleTimeout', planned: '30', now: '60' }] } } };
       if (rolledBack) {
         d.rolledBackAt = new Date().toISOString(); d.rolledBackBy = 'alex.morgan';
@@ -426,7 +426,7 @@ async function main() {
     const failing = bad(false), undone = bad(true);
     await admin.route(theOne, failing); await admin.reload(); await settle(admin);
     const checks = await admin.locator('section[aria-labelledby="verified"]').innerText();
-    check('a failed check says which, the field in plain words with its own name, and both values', ['Deployed objects: failed', '1 object is not as planned: Source Acme HR', 'Management group (managementWorkgroup)', 'Planned: Acme HR admins', 'In acme-qa: nothing', 'What you can do'].every((x) => checks.includes(x)), checks);
+    check('a failed check says which, the field in plain words with its own name, and both values', ['Deployed objects: failed', '1 object does not match the plan: Source Acme HR', 'Management group (managementWorkgroup)', 'Planned: Acme HR admins', 'In acme-qa: nothing', 'What you can do'].every((x) => checks.includes(x)), checks);
     await look(admin, 'Verification failed', 'check-failed');
     await admin.unroute(theOne, failing); await admin.route(theOne, undone); await admin.reload(); await settle(admin);
     const undoneText = await admin.locator('section[aria-labelledby="rolled"]').innerText();
