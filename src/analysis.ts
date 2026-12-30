@@ -841,11 +841,18 @@ function workflowSummaries(inp: AnalysisInput, findings: Finding[]): WorkflowSum
 
 // ---------------------------------------------------------------- 5. lifecycle states
 
-function sourceNames(ids: unknown, inp: AnalysisInput): string[] {
-  const names = new Map<string, string>();
-  for (const doc of [inp.bundle, inp.target]) for (const o of doc.objects) if (o.self?.type === 'SOURCE' && o.self.id) names.set(String(o.self.id), String(o.self.name));
-  return (Array.isArray(ids) ? ids : []).map((i: any) => names.get(String(i?.id ?? i)) ?? String(i?.name ?? i));
+/** What the ids are called: by the objects of this deployment and of the target, and by what a file in Git says of the ids it holds. */
+export function namesOfIds(type: string, ids: unknown, inp: AnalysisInput): string[] {
+  const plain = (id: unknown) => String(id ?? '').replace(/-/g, '').toLowerCase(), names = new Map<string, string>();
+  for (const doc of [inp.bundle, inp.target]) {
+    for (const o of doc.objects) {
+      if (o.self?.type === type && o.self.id) names.set(plain(o.self.id), String(o.self.name));
+      for (const r of (o as { references?: { id: string; type: string; name: string }[] }).references ?? []) if (r.type === type && !names.has(plain(r.id))) names.set(plain(r.id), r.name);
+    }
+  }
+  return (Array.isArray(ids) ? ids : []).map((i: any) => names.get(plain(i?.id ?? i)) ?? String(i?.name ?? i));
 }
+const sourceNames = (ids: unknown, inp: AnalysisInput): string[] => namesOfIds('SOURCE', ids, inp);
 
 function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
   if (!s) return [];
@@ -856,7 +863,7 @@ function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
     const where = a.allSources ? 'all sources' : sourceNames(a.sourceIds, inp).join(', ') || 'no sources';
     out.push(`${act.charAt(0).toUpperCase()}${act.slice(1)} accounts on ${where}${a.excludeSourceIds?.length ? ` (except ${sourceNames(a.excludeSourceIds, inp).join(', ')})` : ''}`);
   }
-  const aps = refNames(s.accessProfileIds ?? s.accessProfiles);
+  const aps = s.accessProfileIds ? namesOfIds('ACCESS_PROFILE', s.accessProfileIds, inp) : refNames(s.accessProfiles);
   if (aps.length) out.push(`Give access profiles: ${aps.join(', ')}`);
   if (s.accessActionConfiguration?.removeAllAccessEnabled) out.push('Remove all access');
   const mail = s.emailNotificationOption ?? {};

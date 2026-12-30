@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
-import { criteriaToQuery } from '../src/analysis';
+import { criteriaToQuery, namesOfIds } from '../src/analysis';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { compile } from '../src/testing/searchQuery';
 import { Env, cli, setup } from './helpers';
@@ -253,4 +253,12 @@ test('objects that share a name are never planned as each other', async () => {
   assert.equal(blockerSummary(['LIFECYCLE_STATE::Active'], other).groups[0].kind, 'names');
   // The same profile, a new name, and other types are fine.
   assert.deepEqual(sharedNames(doc(state('Staff'), state('Staff', 'Leaver')), doc(state('Staff')), 'acme'), []);
+});
+
+test('a lifecycle state from Git names the sources and access profiles its ids mean, though they are not in this deployment', () => {
+  const id = 'aaaabbbbccccddddeeeeffff00001111', dashed = 'aaaabbbb-cccc-dddd-eeee-ffff00001111';
+  const state = { version: 1, self: { type: 'LIFECYCLE_STATE', id: 'x', name: 'Leaver' }, object: {}, references: [{ id: dashed, type: 'SOURCE', name: 'Acme HR' }, { id: 'ap-1', type: 'ACCESS_PROFILE', name: 'Acme Basic' }] };
+  const inp = { bundle: { version: 1, objects: [state] }, target: { version: 1, objects: [item('SOURCE', 'Acme CRM', {}, 'crm-1')] } } as any;
+  assert.deepEqual(namesOfIds('SOURCE', [id, 'crm-1', 'nobody'], inp), ['Acme HR', 'Acme CRM', 'nobody']);
+  assert.deepEqual(namesOfIds('ACCESS_PROFILE', ['ap-1'], inp), ['Acme Basic']);
 });
