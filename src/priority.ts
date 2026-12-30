@@ -41,7 +41,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
     const small = SMALLER.test(f.message);
     rest.push({ weight: small ? 'look' : 'break', from: 'review', text: f.message, key: f.key, rank: small ? 201 : 2.5 });
   }
-  for (const s of (p.sourcesBefore ?? []).filter((x) => !x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails')))) rest.push({ weight: 'look', from: 'source', text: `${s.name} was already failing before this change: ${s.detail}. It won't count against this deploy.`, rank: 202 });
+  for (const s of (p.sourcesBefore ?? []).filter((x) => !x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails')))) rest.push({ weight: 'look', from: 'source', text: `${s.name} was already failing before this change: ${String(s.detail).replace(/\.+$/, '')}. It won't count against this deploy.`, rank: 202 });
   for (const w of (p.warnings ?? []).filter((x) => !blockers.some((b) => b.startsWith(x)))) rest.push({ weight: 'look', from: 'warning', text: w, rank: 203 });
   for (const v of p.visibility ?? []) for (const w of v.warnings ?? []) rest.push({ weight: 'look', from: 'rights', text: w, rank: 204 });
   // Sorting keeps the order within a rank.

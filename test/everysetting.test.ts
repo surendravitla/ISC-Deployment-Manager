@@ -38,7 +38,7 @@ const FULL: Settings = {
   practices: { on: ['description', 'empty_access'], names: [{ type: 'ROLE', pattern: 'APP-*' }] },
   deploy_rights: [{ types: ['SOURCE'], groups: ['G9'], users: ['u9'] }],
   environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
-  evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' }, keep_copies_days: 45, keep_deployments_days: 400 },
+  evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' }, keep_copies_days: 45, keep_deployments_days: 400, clean_live: true },
   drift: { every_hours: 6, keep_days: 90, only_deployments: ['prod'] },
   digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
   notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false, requester: false } },

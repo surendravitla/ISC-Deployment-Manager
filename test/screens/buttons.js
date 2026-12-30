@@ -149,8 +149,8 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('#free-space button:has-text("Preview")');
     await admin.waitForSelector('#free-space .conn-note:has-text("nothing to delete")');
     check('free up space: says when there is nothing to remove, and offers no removal', await admin.locator('#free-space button:has-text("Delete now")').count() === 0);
-    await admin.check('#f-auto'); await admin.fill('#f-copies', '45'); await admin.fill('#f-whole', '0'); await saveAll();
-    check('the daily clean-up is kept with its days', (await settings()).evidence.keep_copies_days === 45);
+    await admin.check('#f-live'); await admin.check('#f-auto'); await admin.fill('#f-copies', '45'); await admin.fill('#f-whole', '0'); await saveAll();
+    check('the daily clean-up is kept with its days', (await settings()).evidence.keep_copies_days === 45 && (await settings()).evidence.clean_live === true);
     await page('deployments'); await page('deployment-settings#storage');
     check('and shown again', await admin.isChecked('#f-auto') && await admin.inputValue('#f-copies') === '45');
     if (process.env.SHOTS) await admin.screenshot({ path: `${process.env.SHOTS}/free-space.png`, fullPage: true });

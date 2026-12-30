@@ -28,14 +28,15 @@ export function bytesIn(path: string): number {
   try { const st = statSync(path); return st.isDirectory() ? readdirSync(path).reduce((n, f) => n + bytesIn(join(path, f)), 0) : st.size; } catch { return 0; }
 }
 
-export interface Freed { copies: string[]; deployments: string[]; kept: string[]; bytes?: number }
+/** live: those old enough that could still be rolled back; kept, or among the removed ones with clean_live. */
+export interface Freed { copies: string[]; deployments: string[]; kept: string[]; live: string[]; bytes?: number }
 
 /**
  * Removes what is older than Settings say. Returns what it did, and notes each removed deployment in a list that is kept.
  * now: asked for by a person on the page. look: says what would go, and removes nothing.
  */
 export function applyRetention(runsDir: string, dataDir: string, policy: Policy, list: Finished[], at = new Date(), now?: { by: string; look?: boolean }): Freed {
-  const out: Freed = { copies: [], deployments: [], kept: [], ...(now ? { bytes: 0 } : {}) };
+  const out: Freed = { copies: [], deployments: [], kept: [], live: [], ...(now ? { bytes: 0 } : {}) };
   const count = (p: string) => { if (now) out.bytes! += bytesIn(p); };
   const { keep_copies_days: copies = 0, keep_deployments_days: whole = 0 } = policy.evidence ?? {};
   if (!copies && !whole) return out;
@@ -43,7 +44,10 @@ export function applyRetention(runsDir: string, dataDir: string, policy: Policy,
   for (const d of list) {
     const days = (at.getTime() - Date.parse(d.updated)) / 86_400_000;
     if (d.busy || !FINISHED.test(d.status) || !(days >= 0)) continue;
-    if (days >= (copies || whole) && canStillGoBack(d, list)) { out.kept.push(d.id); continue; }
+    if (days >= (copies || whole) && canStillGoBack(d, list)) {
+      if (!policy.evidence.clean_live) { out.kept.push(d.id); out.live.push(d.id); continue; }
+      out.live.push(d.id);
+    }
     const dir = join(runsDir, d.id);
     if (whole && days >= whole) {
       // Where evidence is copied somewhere, a deployment without a copy there stays.

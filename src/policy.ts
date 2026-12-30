@@ -282,6 +282,8 @@ export interface EvidenceSettings {
   keep_copies_days?: number;
   /** Days after its last step that a finished deployment is kept at all. 0 or absent: always. */
   keep_deployments_days?: number;
+  /** The days count for a deployment that can still be rolled back as well. Off: those stay. */
+  clean_live?: boolean;
 }
 
 /** admins change the settings; nobody can while it is empty. */

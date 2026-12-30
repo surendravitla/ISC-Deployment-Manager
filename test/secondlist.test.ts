@@ -131,13 +131,17 @@ test('kept as long as Settings say: first the full copies go, then the deploymen
     return { id, ticket: id, title: id, status, author: 'a', target: 'acme', updated: new Date(at.getTime() - days * 86_400_000).toISOString(), busy: false, evidenceCopied: true, ...more };
   };
   const list = [make('new', 5, 'Deployed and verified', { objects: ['ROLE::a'] }), make('old', 40, 'Deployed and verified', { objects: ['ROLE::a'] }), make('older', 400, 'Rolled back'), make('live', 400, 'Deployed and verified', { objects: ['ROLE::a', 'ROLE::b'] }), make('unknown', 400), make('waiting', 400, 'Waiting for approval'), make('busy', 400, 'Rolled back', { busy: true }), make('uncopied', 400, 'Rolled back', { evidenceCopied: false })];
-  assert.deepEqual(applyRetention(runs, data, { evidence: {} } as any, list, at), { copies: [], deployments: [], kept: [] }, 'nothing without being asked');
+  assert.deepEqual(applyRetention(runs, data, { evidence: {} } as any, list, at), { copies: [], deployments: [], kept: [], live: [] }, 'nothing without being asked');
   const r = applyRetention(runs, data, { evidence: { keep_copies_days: 30, keep_deployments_days: 365, folder: '/x' } } as any, list, at);
-  assert.deepEqual(r, { copies: ['old'], deployments: ['older'], kept: ['live', 'unknown', 'uncopied'] }, 'one that can still be rolled back stays, whatever its age');
+  assert.deepEqual(r, { copies: ['old'], deployments: ['older'], kept: ['live', 'unknown', 'uncopied'], live: ['live', 'unknown'] }, 'one that can still be rolled back stays, whatever its age');
   assert.deepEqual(['new', 'old', 'live', 'waiting', 'busy', 'uncopied'].map((x) => existsSync(join(runs, x, 'target-before.json'))), [true, false, true, true, true, true]);
   assert.ok(existsSync(join(runs, 'old', 'plan.json')) && !existsSync(join(runs, 'older')));
   assert.match(copiesRemoved(join(runs, 'old'))!, /deleted on 2026-12-29, 30 days after/);
   assert.equal(JSON.parse(readFileSync(join(data, 'removed-deployments.jsonl'), 'utf8')).id, 'older');
+  // Included on purpose: the days count for them too. What is waiting or running never goes.
+  const all = applyRetention(runs, data, { evidence: { keep_copies_days: 30, clean_live: true } } as any, list.filter((x) => x.id !== 'older'), at);
+  assert.deepEqual([all.copies, all.kept, all.live], [['live', 'unknown', 'uncopied'], [], ['live', 'unknown']]);
+  assert.deepEqual(['new', 'live', 'waiting', 'busy'].map((x) => existsSync(join(runs, x, 'target-before.json'))), [true, false, true, true]);
 });
 
 test('space freed on the page: said first, removed when asked, by an admin only; what a rollback needs stays', async () => {

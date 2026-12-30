@@ -1289,8 +1289,10 @@ below 200 MB. An admin can free space in two ways:
   what will be deleted and how much space it frees, and then **Delete now**.
 - **Automatically:** switch on **Do this automatically every day** at the same place and save the settings.
 
-Deployments that are in progress, waiting for approval, or can still be rolled back are always kept. If you copy evidence to your own storage, a deployment is also kept until
-its copy is there. After its rollback copy is deleted, a deployment can no longer be rolled back, but its plan, approvals, results and history are kept. For each deleted deployment, one line
+Deployments that are in progress or waiting for approval are always kept, and so are those that can still be rolled back, unless you switch on **Include deployments that can still
+be rolled back**. Most successful deployments are never rolled back, so without that option little may be freed. If you copy evidence to your own storage, a deployment is also kept until
+its copy is there. After its rollback copy is deleted, a deployment can no longer be rolled back, but its plan, approvals, results and history are kept. The copies in your own storage are never deleted by the app: use a retention rule
+there (S3 Lifecycle, Azure Blob lifecycle management). For each deleted deployment, one line
 is kept in `removed-deployments.jsonl`: the ticket, the title, who was involved, the date, the result and who deleted it.
 
 ## Adopters

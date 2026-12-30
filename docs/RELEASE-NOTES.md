@@ -29,7 +29,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A connector whose file names it differently.** SailPoint lists a connector of your own under the name inside its `connector-spec.json`. A source now finds its connector by the connector's id, also when it was uploaded under another name.
 - **Machine accounts.** Account subtypes and mappings of a source are deployed beside its classification.
 - **Free up space.** Under Settings, Where deployments are kept, an admin can delete old rollback copies, finished deployments and temporary files. A preview shows what will be deleted and
-  how much space it frees. Deployments that can still be rolled back are always kept.
+  how much space it frees. Deployments that can still be rolled back are kept unless the admin includes them.
 - **One command.** `iscdm deploy` plans, asks, deploys and checks from a terminal or a script, without a server. The README says what it doesn't have.
 - **Only some objects can be rolled back.** The others stay deployed, and can be rolled back later. A new object that another one still uses is named before
   anything happens. The page, the report, the ticket and every message name the objects that went back, and those that stay.

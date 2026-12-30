@@ -2177,8 +2177,8 @@ const finishedOnes = (o: EngineOptions): any[] => listDeployments(o).map((d) => 
 });
 
 /** What an admin asks to be freed now. Days: 0 leaves that kind alone. remove: false says only what would go. */
-export interface FreeUp { copiesDays?: number; deploymentsDays?: number; leftovers?: boolean; remove?: boolean }
-export interface FreedUp { copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean }
+export interface FreeUp { copiesDays?: number; deploymentsDays?: number; leftovers?: boolean; live?: boolean; remove?: boolean }
+export interface FreedUp { copies: number; deployments: string[]; kept: number; live: number; leftovers: number; bytes: number; removed: boolean }
 
 /** Frees space in the data folder now, by the same rules as the daily one. Admins only. */
 export async function freeUpSpace(o: EngineOptions, viewer: Viewer | null, body: FreeUp): Promise<FreedUp> {
@@ -2187,9 +2187,9 @@ export async function freeUpSpace(o: EngineOptions, viewer: Viewer | null, body:
   const copies = days(body?.copiesDays), whole = days(body?.deploymentsDays), remove = body?.remove === true, policy = policyOf(o);
   if (remove && stepsRunningHere().length) throw new EngineError('Something is running right now. Free the space when it has finished.', 409);
   const work = (): FreedUp => {
-    const r = applyRetention(o.runsDir, dataDirOf(o), { ...policy, evidence: { ...policy.evidence, keep_copies_days: copies, keep_deployments_days: whole } }, finishedOnes(o), new Date(), { by: who.name, look: !remove });
+    const r = applyRetention(o.runsDir, dataDirOf(o), { ...policy, evidence: { ...policy.evidence, keep_copies_days: copies, keep_deployments_days: whole, clean_live: body?.live === true } }, finishedOnes(o), new Date(), { by: who.name, look: !remove });
     const left = body?.leftovers === true ? leftovers(dataDirOf(o), new Date(), remove) : { bytes: 0, count: 0 };
-    return { copies: r.copies.length, deployments: r.deployments, kept: r.kept.length, leftovers: left.count, bytes: (r.bytes ?? 0) + left.bytes, removed: remove };
+    return { copies: r.copies.length, deployments: r.deployments, kept: r.kept.length, live: r.live.length, leftovers: left.count, bytes: (r.bytes ?? 0) + left.bytes, removed: remove };
   };
   return remove ? withLock(dataDirOf(o), 'free-space', 'Freeing space', async () => work()) : work();
 }

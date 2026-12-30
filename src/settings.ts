@@ -439,6 +439,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
   if (whole && whole < 90) problems.push('Delete finished deployments older than: enter at least 90 days for the daily clean-up, or 0 to keep them all.');
   if (copies) evidence.keep_copies_days = copies;
   if (whole) evidence.keep_deployments_days = whole;
+  if ((copies || whole) && e.clean_live === true) evidence.clean_live = true;
   if (String(e.s3?.bucket ?? '').trim()) {
     evidence.s3 = { bucket: String(e.s3.bucket).trim() };
     if (String(e.s3.prefix ?? '').trim()) evidence.s3.prefix = String(e.s3.prefix).trim();

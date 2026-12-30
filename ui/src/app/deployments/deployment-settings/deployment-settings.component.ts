@@ -342,7 +342,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const d = structuredClone(v.settings);
     this.draft.set(d);
     this.freeAuto.set(!!(d.evidence.keep_copies_days || d.evidence.keep_deployments_days));
-    if (this.freeAuto()) { this.freeCopies.set(d.evidence.keep_copies_days ?? 0); this.freeWhole.set(d.evidence.keep_deployments_days ?? 0); }
+    if (this.freeAuto()) { this.freeCopies.set(d.evidence.keep_copies_days ?? 0); this.freeWhole.set(d.evidence.keep_deployments_days ?? 0); this.freeLive.set(!!d.evidence.clean_live); }
     this.envRows.set(Object.entries(d.environments).map(([name, e]) => ({ name, substitutions: structuredClone(e.substitutions) })));
     this.edits.update((n) => n + 1);
   }
@@ -682,9 +682,10 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   freeCopies = signal(90);
   freeWhole = signal(0);
   freeAuto = signal(false);
+  freeLive = signal(false);
   freeing = signal(false);
   freeError = signal('');
-  freed = signal<{ copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean } | null>(null);
+  freed = signal<{ copies: number; deployments: string[]; kept: number; live: number; leftovers: number; bytes: number; removed: boolean } | null>(null);
 
   /** The days are kept as a setting only while the daily clean-up is on; otherwise they are for this one time. */
   freeChanged(): void {
@@ -692,10 +693,11 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const d = this.draft();
     if (!d) return;
     if (this.freeAuto() && !this.freeCopies() && !this.freeWhole()) this.freeCopies.set(90);
-    const was = `${d.evidence.keep_copies_days ?? 0} ${d.evidence.keep_deployments_days ?? 0}`;
+    const now = () => `${d.evidence.keep_copies_days ?? 0} ${d.evidence.keep_deployments_days ?? 0} ${!!d.evidence.clean_live}`, was = now();
     d.evidence.keep_copies_days = this.freeAuto() ? this.freeCopies() : 0;
     d.evidence.keep_deployments_days = this.freeAuto() ? this.freeWhole() : 0;
-    if (was !== `${d.evidence.keep_copies_days} ${d.evidence.keep_deployments_days}`) this.touched();
+    if (this.freeAuto() && this.freeLive()) d.evidence.clean_live = true; else delete d.evidence.clean_live;
+    if (was !== now()) this.touched();
   }
 
   freedText(): string {
@@ -704,7 +706,9 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const n = (x: number, one: string, more = `${one}s`) => `${x} ${x === 1 ? one : more}`;
     const size = f.bytes >= 1024 ** 3 ? `${(f.bytes / 1024 ** 3).toFixed(1)} GB` : f.bytes >= 1024 ** 2 ? `${Math.round(f.bytes / 1024 ** 2)} MB` : `${Math.ceil(f.bytes / 1024)} KB`;
     const parts = [f.copies ? n(f.copies, 'rollback copy', 'rollback copies') : '', f.deployments.length ? `${n(f.deployments.length, 'deployment')} (${f.deployments.slice(0, 5).join(', ')}${f.deployments.length > 5 ? ` and ${f.deployments.length - 5} more` : ''})` : '', f.leftovers ? n(f.leftovers, 'temporary file or folder', 'temporary files and folders') : ''].filter(Boolean);
-    const kept = f.kept ? ` ${n(f.kept, 'older deployment')} ${f.kept === 1 ? 'is' : 'are'} kept, because ${f.kept === 1 ? 'it' : 'they'} can still be rolled back or ${f.kept === 1 ? 'has' : 'have'} no evidence copy yet.` : '';
+    const live = !this.freeLive() && f.live ? ` ${n(f.live, 'older deployment')} ${f.live === 1 ? 'is' : 'are'} kept because ${f.live === 1 ? 'it' : 'they'} can still be rolled back. Switch on the option above to include ${f.live === 1 ? 'it' : 'them'}.` : '';
+    const waits = f.kept - (this.freeLive() ? 0 : f.live), lose = this.freeLive() && f.live ? ` ${n(f.live, 'deployment')} can then no longer be rolled back.` : '';
+    const kept = `${lose}${live}${waits > 0 ? ` ${n(waits, 'older deployment')} ${waits === 1 ? 'is' : 'are'} kept until the evidence has been copied to your storage.` : ''}`;
     if (!parts.length) return `There is nothing to delete with these settings.${kept}`;
     return f.removed ? `Deleted ${parts.join(', ')}. This freed ${size}.${kept}` : `This will delete ${parts.join(', ')} and free ${size}.${kept}`;
   }
@@ -712,7 +716,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   async freeUp(remove: boolean): Promise<void> {
     this.freeing.set(true); this.freeError.set('');
     try {
-      this.freed.set(await this.api.freeSpace({ copiesDays: this.freeCopies(), deploymentsDays: this.freeWhole(), leftovers: true, remove }));
+      this.freed.set(await this.api.freeSpace({ copiesDays: this.freeCopies(), deploymentsDays: this.freeWhole(), leftovers: true, live: this.freeLive(), remove }));
       if (remove) { const v = await this.api.settings(); this.view.update((x) => (x ? { ...x, storage: v.storage } : x)); }
     } catch (e) { this.freeError.set((e as Error).message); } finally { this.freeing.set(false); }
   }

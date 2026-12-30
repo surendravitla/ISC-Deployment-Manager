@@ -143,7 +143,7 @@ export class DeploymentsApiService {
   }
 
   /** Says what could be removed to free space, or removes it. */
-  freeSpace(body: { copiesDays: number; deploymentsDays: number; leftovers: boolean; remove: boolean }): Promise<{ copies: number; deployments: string[]; kept: number; leftovers: number; bytes: number; removed: boolean }> {
+  freeSpace(body: { copiesDays: number; deploymentsDays: number; leftovers: boolean; live: boolean; remove: boolean }): Promise<{ copies: number; deployments: string[]; kept: number; live: number; leftovers: number; bytes: number; removed: boolean }> {
     return this.post('deployments/settings/free-space', body);
   }
 
