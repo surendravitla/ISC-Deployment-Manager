@@ -26,7 +26,19 @@ Set-StrictMode -Version 2
 $Task = 'ISC Deployment Manager'
 $from = Split-Path -Parent $PSScriptRoot
 
-function Fail($text) { Write-Host ''; Write-Host $text -ForegroundColor Red; exit 1 }
+# True while the app that was there is stopped for its update: whatever goes wrong meanwhile, it is started again.
+$script:Stopped = $false
+function Fail($text) {
+  Write-Host ''; Write-Host $text -ForegroundColor Red
+  if ($script:Stopped) {
+    $script:Stopped = $false
+    try {
+      Enable-ScheduledTask -TaskName $Task | Out-Null; Start-ScheduledTask -TaskName $Task
+      Write-Host 'The app that was there has been started again.' -ForegroundColor Yellow
+    } catch { Write-Host "The app that was there could not be started again: $($_.Exception.Message)" -ForegroundColor Red }
+  }
+  exit 1
+}
 function Plain([securestring]$s) { [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
 trap { Fail "Not installed: $($_.Exception.Message)" }
 
@@ -125,15 +137,19 @@ if ($TenantUrl -notmatch '^https?://') { $TenantUrl = "https://$TenantUrl" }
 
 # ---------------------------------------------------------------- stop the old one, copy the program, write the settings
 if (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue) {
+  $script:Stopped = $true
   Disable-ScheduledTask -TaskName $Task | Out-Null
   Stop-ScheduledTask -TaskName $Task
 }
 $node = Join-Path $ProgramFolder 'node.exe'
-Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $node } | ForEach-Object { Stop-Process -Id $_.Id -Force; $_.WaitForExit(10000) | Out-Null }
+Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $node } | ForEach-Object {
+  # It may have ended by itself a moment ago, as its task was stopped.
+  Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+  try { $_.WaitForExit(10000) | Out-Null } catch { }
+}
 $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($busy) {
   $other = (Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue).ProcessName
-  if ($update) { Enable-ScheduledTask -TaskName $Task | Out-Null }
   Fail "Port $Port is used by another program ($other). Stop it, or give the app another port with -Port."
 }
 # Port 80 only sends people on who type the address without https. Another web server, such as IIS, may have it already.
@@ -165,6 +181,7 @@ $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $as = New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount
 Register-ScheduledTask -TaskName $Task -Action $action -Trigger $triggers -Settings $settings -Principal $as -Force -Description 'Moves SailPoint configuration between tenants. Started with Windows.' | Out-Null
+$script:Stopped = $false
 Start-ScheduledTask -TaskName $Task
 
 # ---------------------------------------------------------------- does it answer

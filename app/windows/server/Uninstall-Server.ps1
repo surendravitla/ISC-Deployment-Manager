@@ -18,7 +18,7 @@ if (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue) {
   Unregister-ScheduledTask -TaskName $Task -Confirm:$false
 }
 $node = Join-Path $ProgramFolder 'node.exe'
-Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $node } | ForEach-Object { Stop-Process -Id $_.Id -Force; $_.WaitForExit(10000) | Out-Null }
+Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $node } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; try { $_.WaitForExit(10000) | Out-Null } catch { } }
 Get-NetFirewallRule -DisplayName $Task -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 # Only a folder this app was installed to.
 if (Test-Path (Join-Path $ProgramFolder 'server\start-server.cjs')) { Set-Location $env:SystemRoot; Remove-Item $ProgramFolder -Recurse -Force }

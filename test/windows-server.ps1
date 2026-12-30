@@ -72,6 +72,11 @@ Check 'settings and lines added by hand are kept' ((Get-Content (Join-Path $Data
 $r = Install @("-CertificateFile '$Work\two.pfx'", '-CertificatePassword $s')
 Check 'a new certificate is put in place' ($r.code -eq 0 -and (Serving) -eq $two) $r.out
 
+$l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 3999); $l.Start()
+$r = Install @('-BehindProxy', '-Port 3999')
+Check 'an update that goes wrong starts the app that was there again' ($r.code -eq 1 -and $r.out -match 'used by another program' -and $r.out -match 'has been started again' -and $null -ne (Answers $Site)) $r.out
+$l.Stop()
+
 $r = Install @('-BehindProxy')
 Check 'behind a proxy it listens on this computer only' ($r.code -eq 0 -and (Get-NetTCPConnection -LocalPort 3000 -State Listen).LocalAddress -eq '127.0.0.1' -and @(Get-NetFirewallRule -DisplayName $Task -ErrorAction SilentlyContinue).Count -eq 0) $r.out
 
