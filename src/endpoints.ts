@@ -51,16 +51,19 @@ export async function callNamed<T = any>(client: IscClient, what: string, method
   const start = working.get(key) ?? 0;
   const order = [...all.slice(start), ...all.slice(0, start)];
   const extra = ((loadRules(o.dataDir) as any).endpoint_headers?.[name] ?? {}) as Record<string, string>;
-  let last: unknown;
+  let last: unknown, firewall = false;
   for (const p of order) {
     try {
       const r = await client.request<T>(what, method, fill(p, vars), { params: o.params, data: o.data, headers: { ...extra, ...(o.headers ?? {}) } });
+      if (firewall) return r;
       working.set(key, all.indexOf(p));
       if (all.indexOf(p) > 0) void noteOlderPath(client.tenantName, name, p, all[0], o.dataDir);
       return r;
     } catch (e) {
       last = e;
-      if (![404, 410].includes((e as IscError).status ?? 0) || order.indexOf(p) === order.length - 1) throw e;
+      // What the firewall in front of SailPoint refuses at one address (a real driver file, say) it can let through at the other. Nothing was done.
+      if ((e as IscError).edgeRefusal) firewall = true;
+      if (!((e as IscError).edgeRefusal || [404, 410].includes((e as IscError).status ?? 0)) || order.indexOf(p) === order.length - 1) throw e;
     }
   }
   throw last;

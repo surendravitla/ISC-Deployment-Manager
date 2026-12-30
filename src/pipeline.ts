@@ -1426,7 +1426,9 @@ export function pauseReasonOf(e: unknown): PauseReason | null {
 }
 
 /** Refusals that hold an object back instead of stopping the deploy: a feature SailPoint has switched off on the tenant. */
-export function holdBackReason(_key: string, e: unknown): string | null {
+export function holdBackReason(key: string, e: unknown): string | null {
+  // One file of many: the rest of the deployment doesn't wait for it.
+  if (key.startsWith('CONNECTOR_FILE::') && (e as IscError)?.edgeRefusal) return (e as IscError).message;
   const p = (e as IscError)?.plain;
   return p?.category === 'feature_disabled' ? p.text : null;
 }
@@ -1853,7 +1855,8 @@ ${message}`, reason, until, folderTrouble(e));
     }
     if (out.error) {
       const stoppedAt = j.writing?.key;
-      const claimed = await claimLost(out.cause);
+      // Known to be there, and refused for good after that: no waiting makes it better.
+      const claimed = (out.cause as { partly?: boolean } | undefined)?.partly && !pauseReasonOf(out.cause) ? false : await claimLost(out.cause);
       if (claimed !== null) forgetAnswered(out.cause);
       if (out.cause instanceof SecretLost) run.audit('secret-lost', actor, { key: out.cause.key, fields: out.cause.fields });
       const why = out.cause instanceof SecretLost ? null : pauseReasonOf(out.cause) ?? (claimed !== false ? 'unavailable' : null);

@@ -712,11 +712,30 @@ test('a new source whose file is refused is there: stopped part-way, said so, an
   assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0);
   await cli('plan', '--bundle', 'b.json', '--run', 'runs/FW', '--ticket', 'FW', '--author', 'test-author', '--canaries', 'canaries.txt');
   assert.deepEqual(json('runs/FW/plan.json').blockers, []);
-  prd.answers.set('POST /sources/v1/*', { status: 403, body: '<html>Request blocked</html>', headers: { 'Content-Type': 'text/html' } });
+  prd.answers.set('POST /sources/v1/*', { status: 400, body: { messages: [{ text: 'must not contain connector framework classes' }] } });
   assert.notEqual(await deploy('FW'), 0);
   assert.ok('SOURCE::Acme New' in prd.objects, 'SailPoint has made it');
   assert.equal(json('runs/FW/deploy.json').deploy.status, 'PARTIAL');
   prd.answers.clear();
   assert.equal(await cli('rollback', '--run', 'runs/FW', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
   assert.ok(!('SOURCE::Acme New' in prd.objects));
+});
+
+test('the firewall refuses a driver at one address: the other one is tried; refused at both, the file is held back and the source is there', async () => {
+  const { prd } = env;
+  forgetLimits();
+  mkdirSync('config/connector-files/Acme Fw', { recursive: true }); mkdirSync('config/source', { recursive: true });
+  writeFileSync('config/source/fw.json', JSON.stringify({ type: 'SOURCE', name: 'Acme Fw', object: { name: 'Acme Fw', connectorName: 'JDBC', connector: 'jdbc', connectorAttributes: { url: 'x' } } }));
+  writeFileSync('config/connector-files/Acme Fw/f.jar', 'PK');
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { git_deploy: true, source_route: true, connector_files: true }, connector_file_approval: false } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1234', '--out', 'b.json'), 0);
+  await cli('plan', '--bundle', 'b.json', '--run', 'runs/FX', '--ticket', 'FX', '--author', 'test-author', '--canaries', 'canaries.txt');
+  const no = { status: 403, body: '<html>Request blocked</html>', headers: { 'Content-Type': 'text/html' } };
+  prd.answers.set('POST /sources/v1/*', no); prd.answers.set('POST /v3/sources/*', no);
+  await deploy('FX');
+  const d = json('runs/FX/deploy.json');
+  assert.deepEqual([d.deploy.status, d.heldBack.map((h: any) => h.key)], ['COMPLETE', ['CONNECTOR_FILE::Acme Fw / f.jar']]);
+  assert.match(d.heldBack[0].reason, /firewall in front of SailPoint refused the file f\.jar\. Add it by hand/);
+  assert.ok('SOURCE::Acme Fw' in prd.objects);
 });

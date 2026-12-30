@@ -563,7 +563,11 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
   // Connector files of a new source go up now, before its connection is tested with them. Those of a source that is
   // there are objects of the deployment by themselves, so a deploy that has to wait half-way knows which ones went.
   for (const f of res.action === 'create' || res.enterAfter.length || o.restoring ? plan.files.filter((x) => x.upload && !o.sent?.(x.name)) : []) {
-    await uploadConnectorFile(target, res.id, plan, f, o.fileBytes?.(f.name), o.say);
+    try { await uploadConnectorFile(target, res.id, plan, f, o.fileBytes?.(f.name), o.say); } catch (e) {
+      // Tried once more as an object of its own, and held back there: no reason to stop the source.
+      if ((e as IscError).edgeRefusal && !o.restoring) continue;
+      throw e;
+    }
     o.onSent?.(f);
     res.uploaded.push(f.name);
   }
@@ -671,7 +675,10 @@ export async function uploadConnectorFile(target: IscClient, sourceId: string, p
   if (createHash('sha256').update(bytes).digest('hex') !== f.sha256) throw new IscError(`${plan.key}: ${f.name} has changed since it was approved (its checksum differs). Plan again.`);
   const body = multipart('file', f.name, bytes);
   say?.(`Uploading connector file ${f.name} to ${plan.name}`);
-  await callNamed(target, `Upload connector file ${f.name}`, 'POST', 'connector_file', { id: sourceId }, { data: body.data, headers: body.headers });
+  await callNamed(target, `Upload connector file ${f.name}`, 'POST', 'connector_file', { id: sourceId }, { data: body.data, headers: body.headers }).catch((e) => {
+    if (e instanceof IscError && e.edgeRefusal) e.message = `The firewall in front of SailPoint refused the file ${f.name}. Add it by hand in SailPoint, on the connection settings of ${plan.name}.`;
+    throw e;
+  });
 }
 
 export async function testSource(target: IscClient, id: string, name: string): Promise<{ status: string; details: string }> {
