@@ -445,7 +445,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     if (String(e.s3.region ?? '').trim()) evidence.s3.region = String(e.s3.region).trim();
   }
 
-  const drift = { only_deployments: strList(s.drift?.only_deployments), every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168), keep_days: num(s.drift?.keep_days ?? 365, 'Keep changes made outside the app for', 7, 2555) };
+  const drift = { every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168), keep_days: num(s.drift?.keep_days ?? 365, 'Keep changes made outside the app for', 7, 2555), only_deployments: strList(s.drift?.only_deployments) };
   const g = s.digest ?? {};
   const digest: DigestSettings = {};
   if (String(g.at ?? '').trim()) {

@@ -27,6 +27,10 @@ export interface FakeExtraState {
   schedules: Record<string, any[]>;
   /** A provisioning policy this tenant gives every new source, as SailPoint does for some connectors. */
   defaultPolicy?: Record<string, unknown>;
+  /** Schemas a new source gets by itself. */
+  defaultSchemas?: any[];
+  /** Attributes something else in the tenant uses, besides those a create policy uses: a schema update without them is refused. */
+  heldAttributes?: string[];
   attrSync: Record<string, any>;
   ncd: Record<string, any>;
   machineClassification: Record<string, any>;
@@ -186,6 +190,11 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (mm[3] && which < 0) { send(404, { error: 'not found' }); return true; }
     if (m === 'DELETE') { list.splice(which, 1); f.deleted.push(`SOURCE::${it.self!.name}/${field}/${mm[3]}`); send(204, {}); return true; }
     const b = field === 'schemas' ? { id: id(), ...body() } : body();
+    if (field === 'schemas' && which >= 0 && x.heldAttributes) {
+      const stays = new Set((b.attributes ?? []).map((a: any) => a.name)), used = [...x.heldAttributes, ...(o.provisioningPolicies ?? []).flatMap((p: any) => (p.fields ?? []).map((y: any) => y.name))];
+      const gone = (list[which].attributes ?? []).map((a: any) => a.name).filter((n: string) => !stays.has(n) && used.includes(n));
+      if (gone.length) { send(400, { detailCode: '400.1', messages: [{ locale: 'en-US', text: `Unable to delete attributes "${gone.join(', ')}" because it is referenced by "other configuration".` }] }); return true; }
+    }
     if (which >= 0) list[which] = b; else list.push(b);
     f.writes.push({ op: which >= 0 ? 'put' : 'create', key: `SOURCE::${it.self!.name}/${field}/${b.name}`, body: b });
     send(which >= 0 ? 200 : 201, b);
@@ -196,7 +205,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (f.failWrites.has(b.name)) { send(f.failStatus, { error: 'simulated failure' }); return true; }
     if ([...x.refuseOnCreate].some((k) => k in b)) { if (x.keepRefused) { const sid = id(); f.objects[`SOURCE::${sid}`] = { version: 1, self: { type: 'SOURCE', id: sid, name: null as any }, object: { id: sid, name: null, owner: null, connector: b.connector } } as any; } send(400, { detailCode: '400.1 Bad request content', messages: [{ text: 'its content is semantically invalid.' }] }); return true; }
     if (f.objects[`SOURCE::${b.name}`]) { send(400, { error: 'exists' }); return true; }
-    const obj = { ...b, id: id(), ...(x.defaultPolicy ? { provisioningPolicies: [structuredClone(x.defaultPolicy)] } : {}) };
+    const obj = { ...b, id: id(), ...(x.defaultPolicy ? { provisioningPolicies: [structuredClone(x.defaultPolicy)] } : {}), ...(x.defaultSchemas ? { schemas: structuredClone(x.defaultSchemas) } : {}) };
     store('SOURCE', b.name, obj);
     f.writes.push({ op: 'create', key: `SOURCE::${b.name}`, body: masked(b, x.secretNames) });
     send(201, masked(obj, x.secretNames));

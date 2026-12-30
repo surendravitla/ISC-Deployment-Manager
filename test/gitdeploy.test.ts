@@ -590,3 +590,27 @@ test('files of a type whose feature is off, and a plan that could not be made: t
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N2', '--ticket', 'N2', '--author', 'test-author', '--owners', 'owners.json'), 1);
   assert.match(readFileSync('runs/N2/plan.md', 'utf8'), /^# No plan/);
 });
+
+test('a source changed in Git: only the fields the plan lists are written, though the older copy beside them says something else', async () => {
+  const { sbx, prd } = env;
+  const body = (d: string, name = 'Acme CSV') => ({ description: d, type: 'DelimitedFile', connectorName: 'Delimited File', managerCorrelationMapping: { accountAttributeName: 'manager', identityAttributeName: 'uid' }, connectorAttributes: { delimiter: ';', cloudDisplayName: name, mergeRows: true } });
+  sbx.add(item('SOURCE', 'Acme CSV', body('one')));
+  await exported();
+  // Changed by hand in Git: the exported part is right, the copy beside it is from another source.
+  const work = join(env.dir, 'hand'), file = join(work, 'config/source/Acme CSV.json');
+  g(env.dir, 'clone', '--quiet', bare, work);
+  const f = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(f.api, 'the file holds the copy from the API too');
+  f.object.description = 'two'; f.object.connectorAttributes.cloudDisplayName = 'Another';
+  f.api = { ...f.api, description: 'one', managerCorrelationMapping: null, connectorAttributes: { ...f.api.connectorAttributes, delimiter: ',', cloudDisplayName: 'Another', mergeRows: false } };
+  writeFileSync(file, JSON.stringify(f, null, 2));
+  g(work, 'add', '.'); g(work, 'commit', '-m', 'hand'); g(work, 'push', bare, 'main');
+  prd.add(item('SOURCE', 'Acme CSV', body('one'), 'P-CSV'));
+  const id = await plan('GITOLD', ['SOURCE::Acme CSV']);
+  const d = await getDeployment(o(), id, approver);
+  assert.deepEqual(d.plan.modifies['SOURCE::Acme CSV'].map((c: any) => c.path), ['description'], 'the name SailPoint keeps for a source is no change either');
+  await decide(o(), id, approver, 'approve');
+  await ok(startDeploy(o(), id, deployer));
+  const now = prd.objects['SOURCE::Acme CSV'].object as any;
+  assert.deepEqual([now.description, now.managerCorrelationMapping, now.connectorAttributes], ['two', body('x').managerCorrelationMapping, body('x').connectorAttributes]);
+});

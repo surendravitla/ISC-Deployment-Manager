@@ -41,6 +41,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Export to Git shows real changes only.** Another order of fields or lists is no change, unchanged files are not written, and the code of cloud rules is a readable file as well.
 - **A copy of whole tenants in Git at set times,** each on a branch of its own, with a commit only when something changed.
 - **New Active Directory sources** with a smaller account schema than SailPoint gives them were refused half-way ("Unable to delete attributes"). Their policies are written first now.
+- **A source changed by hand in Git** could lose settings the plan never showed, such as its manager correlation: the file holds two copies of a
+  source, and an older second copy was written along. Only what the plan lists is written now.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the
   right order (Settings, Features, "Retire sources, roles and profiles", off until switched on). The plan says who and what is
   affected. The verification fails when something that was to be deleted is still there. A rollback creates the objects again

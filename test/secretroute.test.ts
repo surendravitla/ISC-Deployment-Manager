@@ -631,3 +631,17 @@ test('a rollback empties the fields of a source that had nothing before the depl
   assert.deepEqual([o.description, o.managementWorkgroup ?? null, o.managerCorrelationMapping ?? null], ['v1', null, null]);
   assert.deepEqual(json('runs/CHG50/rollback.json').notPutBack ?? [], []);
 });
+
+test('a schema SailPoint refuses, because its own create policy uses more attributes, is written after the policy; attributes something else uses stay', async () => {
+  const { sbx, prd } = env;
+  sbx.add(ad('Text', 'sbx-top', 'sbx-domain', 'SBX-AD'));
+  Object.assign(sbx.objects['SOURCE::Acme AD'].object as any, parts(['dn', 'costCenter'], 'new', 'S'));
+  Object.assign(prd.ext, {
+    defaultPolicy: { name: 'Account', usageType: 'CREATE', fields: [{ name: 'mobile' }, { name: 'sn' }] }, heldAttributes: ['pager'],
+    defaultSchemas: [{ id: 'P-new', name: 'account', nativeObjectType: 'User', identityAttribute: 'dn', attributes: ['dn', 'mobile', 'sn', 'pager'].map((name) => ({ name, type: 'STRING', isMulti: false })) }],
+  });
+  assert.equal(await plan('CHG42S', { source_route: true }), 0);
+  assert.equal(await deploy('CHG42S'), 0);
+  const account = (prd.objects['SOURCE::Acme AD'].object as any).schemas.find((s: any) => s.name === 'account');
+  assert.deepEqual(account.attributes.map((a: any) => a.name).sort(), ['costCenter', 'dn', 'memberOf', 'pager']);
+});

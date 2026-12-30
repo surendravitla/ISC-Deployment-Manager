@@ -807,6 +807,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       : nowInTarget ? withPlanned(nowInTarget, w.item.object, { listsWin: true, fillEmpty: true }) : w.item.object;
     const out = await writeSource(c.target, sandboxFull, c.rollback ? { ...plan, needed: [], files: [] } : plan, {
       dataDir: c.dataDir, typed: c.inputs.typed?.[key], env, resolve: resolveRef(w.resolver), say: w.say, planned: w.item.object, restoring: c.rollback === true,
+      ...(!c.rollback && w.current && planOf?.modifies?.[key] ? { changedFields: planOf.modifies[key].map((y) => y.path) } : {}),
       deployed: c.rollback ? c.run.load<ExportDoc>('bundle.json', { objects: [] }).objects.find((o) => keyOf(o).toLowerCase() === key.toLowerCase())?.object : undefined, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
       connectorJustMade: (s) => c.bundle.objects.some((y) => y.self?.type === 'CUSTOM_CONNECTOR' && namesMatch(s, String(y.self?.name))),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),

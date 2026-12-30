@@ -107,7 +107,7 @@ export function compare(left: Normalized, right: Normalized): DriftResult {
 }
 
 /** Set by SailPoint when an identity profile starts to use a source: never written by a deployment. */
-const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdentityProfileName', 'cloudExternalId'].map((f) => `connectorAttributes.${f}`));
+const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdentityProfileName', 'cloudExternalId', 'cloudDisplayName'].map((f) => `connectorAttributes.${f}`));
 /** Written by adding the deployment's fields to what the target has. */
 /** Types written field by field: one the deployment's copy doesn't mention stays as the target has it. */
 const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG', 'GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);

@@ -306,6 +306,8 @@ export interface SourceWriteOptions {
   env?: NodeJS.ProcessEnv;
   /** The source as planned, in the form of SailPoint's export: its schemas, provisioning policies and correlation have calls of their own. */
   planned?: any;
+  /** The fields the plan lists as changed. A field that is in `planned` and not listed is as planned already, and is not written. */
+  changedFields?: string[];
   /** A rollback: `planned` is the source as it was, so parts added since are taken out. */
   restoring?: boolean;
   /** A rollback: the source as this deployment wrote it. Settings it added are taken off again. */
@@ -427,6 +429,14 @@ function addedSettings(deployed: any, before: any, now: any, secrets: Path[]): P
 }
 
 /** Writes one source through its own API with partial updates; reads it back after every write. */
+const fieldOf = (pointerText: string): string[] => { const p = pointerText.split('/').slice(1).map((x) => x.replace(/~1/g, '/').replace(/~0/g, '~')); return p[0] === 'connectorAttributes' ? p.slice(0, 2) : p.slice(0, 1); };
+/** Whether the plan shows a change of this field, or can't speak of it because its copy doesn't hold the field. */
+function isListed(pointerText: string, planned: any, changed: string[]): boolean {
+  const f = fieldOf(pointerText), text = f.join('.'), has = f.length === 2 ? planned?.connectorAttributes : planned;
+  if (!has || !(f[f.length - 1] in has)) return true;
+  return changed.some((c) => c === text || c.startsWith(`${text}.`) || c.startsWith(`${text}[`) || c.startsWith(`${text} (`) || text.startsWith(`${c}.`));
+}
+
 export async function writeSource(target: IscClient, sandboxFull: any, plan: SourcePlan, o: SourceWriteOptions): Promise<SourceWriteResult> {
   const names = new Set([...secretNames(o.dataDir), ...declaredSecretNames(sandboxFull)]);
   const envNames = Object.fromEntries(plan.needed.filter((n) => n.env).map((n) => [n.path, n.env!]));
@@ -477,7 +487,8 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     const before = secretPaths(current, names);
     const fresh = diffPatch(asIn(sandboxFull, current), current, { names, identity: identityFields(o.dataDir), skip: (pp) => SKIP_TOP.has(String(pp[0])) || SKIP_TOP.has(pathText(pp)) });
     if (fresh.problems.length) throw new IscError(`${plan.key}: ${fresh.problems.join(' ')}`);
-    const ops = await resolveOps(fresh.ops, o.resolve);
+    const listed = o.changedFields ? fresh.ops.filter((x) => isListed(x.path, o.planned, o.changedFields!)) : fresh.ops;
+    const ops = await resolveOps(listed, o.resolve);
     if (ops.length) {
       o.say?.(`Updating source ${plan.name}: ${ops.length} field${ops.length === 1 ? '' : 's'}`);
       await callNamed(target, `Update source ${plan.name}`, 'PATCH', 'source', { id: res.id }, { data: ops, headers: JSON_PATCH }).catch((e) => {
@@ -486,7 +497,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
         throw e;
       });
       res.action = 'update';
-      res.changed = fresh.changes;
+      res.changed = listed.length === fresh.ops.length ? fresh.changes : listed.map((x) => fieldOf(x.path).join('.'));
       const after = await getNamed(target, `Read back source ${plan.name}`, 'source', { id: res.id });
       const lost = lostSecrets(before, after);
       if (lost.length) throw new SecretLost(plan.key, lost);
