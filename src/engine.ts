@@ -3660,7 +3660,7 @@ function tell(p: Policy, r: CredentialRequest, actor: string, event: 'planned' |
     planned: [`${actor} asks for approval to replace a credential in ${r.tenant}.`, 'Open the request, review the places it would change, and approve or reject it. The new value is typed only after the approval.'],
     approved: [`${actor} approved the request to replace a credential in ${r.tenant}.`, 'If this is your request, open it and type the new value.'],
     rejected: [`${actor} rejected the request to replace a credential in ${r.tenant}. Nothing was changed.`, 'If this is your request, read the reason.'],
-    deployed: [`The credential was replaced in ${r.tenant}.`, 'No action is needed. This message is for information only.'],
+    deployed: [`The credential was replaced in ${r.tenant}.`, 'You don\'t need to do anything. This message is for your information.'],
     failed: [`The credential was not replaced everywhere in ${r.tenant}.`, 'Open the request to see which places are left and why.'],
   }[event];
   void notify(p, { event, runId: '', ticket: r.ticket, title: r.title, target: r.tenant, stage: r.stage, actor, heading, summary, lead, todo,

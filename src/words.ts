@@ -17,6 +17,16 @@ export function plainKeys(text: string): string {
   return text.replace(/\b(DELETE::)?([A-Z][A-Z_]{2,})::/g, (all, del, type) => (TYPE_LABELS[type] ? `${del ? 'Delete of ' : ''}${TYPE_LABELS[type]} ` : all));
 }
 
+/** "Transforms (500): a, b, c and 497 more; Role: d". Names a reader can take in at a glance: the page has all of them. */
+export function namesByType(keys: string[], few = 3): string {
+  const by = new Map<string, string[]>();
+  for (const k of keys) { const [type, ...name] = k.replace(/^DELETE::/, '').split('::'); by.set(type, [...(by.get(type) ?? []), name.join('::')]); }
+  return [...by].map(([type, names]) => {
+    const one = TYPE_LABELS[type] ?? type, many = /y$/.test(one) ? `${one.slice(0, -1)}ies` : /s$|ing$|tion$|sync$/.test(one) && type !== 'SERVICE_DESK_INTEGRATION' && type !== 'TRIGGER_SUBSCRIPTION' ? one : `${one}s`;
+    return names.length === 1 ? `${one}: ${names[0]}` : `${many} (${names.length.toLocaleString('en-US')}): ${names.length <= few + 1 ? names.join(', ') : `${names.slice(0, few).join(', ')} and ${(names.length - few).toLocaleString('en-US')} more`}`;
+  }).join('; ');
+}
+
 /** Fields whose name in SailPoint says little to somebody who doesn't write code. */
 const FIELD_LABELS: Record<string, string> = {
   managementWorkgroup: 'Management group', managerCorrelationMapping: 'Manager correlation', accountCorrelationConfig: 'Account correlation',
@@ -47,9 +57,9 @@ export function rollbackLines(r: { restored: string[]; deleted?: string[] }, add
   const back = r.restored.filter((k) => gone.has(k.toLowerCase())), changed = r.restored.filter((k) => !gone.has(k.toLowerCase())), deleted = r.deleted ?? [];
   const n = (k: string[], what: string) => `${k.length.toLocaleString('en-US')} ${what} object${k.length === 1 ? ' was' : 's were'}`;
   return ([
-    { what: 'changed', keys: changed, text: `${n(changed, 'changed')} restored to ${changed.length === 1 ? 'its previous version' : 'their previous versions'}.` },
-    { what: 'brought back', keys: back, text: `${n(back, 'deleted')} recreated.` },
-    { what: 'deleted', keys: deleted, text: `${n(deleted, 'new')} removed.` },
+    { what: 'changed', keys: changed, text: `${n(changed, 'changed')} set back to ${changed.length === 1 ? 'its' : 'their'} earlier version.` },
+    { what: 'brought back', keys: back, text: `${n(back, 'deleted')} created again.` },
+    { what: 'deleted', keys: deleted, text: `${deleted.length.toLocaleString('en-US')} object${deleted.length === 1 ? '' : 's'} that this deployment had created ${deleted.length === 1 ? 'was' : 'were'} deleted.` },
   ] as RollbackLine[]).filter((x) => x.keys.length);
 }
 

@@ -151,7 +151,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Laptops with a shared folder.** When one laptop lost its network at a bad moment, a deployment on another could fail with "HTTP 409". It waits up to
   30 seconds now and goes on.
 - **No false approval emails.** With 0 approvals in Settings, a new plan still sent "Approval needed" by email, Slack and Teams. Nobody is asked now.
-- **Clearer messages.** The emails after a deploy, a check and a rollback are shorter: "1 new object was removed. The deployment is completely undone in acme-prod."
+- **Clearer messages.** The emails after a deploy, a check and a rollback are shorter: "CHG0001 was rolled back. Its changes are no longer in acme-prod (production)."
   An object that was left out is no longer said to have been refused by SailPoint.
 - **Rollback of lifecycle states.** SailPoint gives a state an identity state of its own when it is changed. A rollback called that "not fully restored", and
   the next rollback took it for a change of somebody else.

@@ -2,7 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
-import { fieldList, plainError, rollbackLines, verifyFailure } from './words';
+import { fieldList, namesByType, plainError, rollbackLines, verifyFailure } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan, openApprovals, requirementsNow, stagesOf } from './policy';
 import { IscClient, IscError } from './client';
@@ -79,7 +79,7 @@ export function decisionOn(run: Run, policy: Policy, client: IscClient | null, w
   const words = sendBack
     ? { heading: 'Changes requested', tone: 'todo' as const, lead: `${who} sent ${ticket} back for changes. Nothing was changed in ${plan.target}.`, todo: 'If this is your deployment, open it, read what to change, and press "Change and plan again". The new plan goes to the approvers automatically.' }
     : missing ? { heading: `Approved, ${missing} more needed`, tone: 'todo' as const, todo: `${more} If you are an approver and have not approved it yet, open the deployment and review it.` }
-    : yes && run.has('pipeline.json') ? { todo: 'The pipeline deploys it now. No action is needed.' } : {};
+    : yes && run.has('pipeline.json') ? { todo: 'You don\'t need to do anything. The pipeline deploys it now.' } : {};
   const tell = (alone?: (entry: () => void) => Promise<void>) => announce(run, policy, client, yes ? 'approved' : 'rejected', who,
     yes ? `Approved by ${who}.${missing ? ` ${more}` : ''}` : sendBack ? `Sent back for changes by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
     { ...words, facts: [['Requested by', plan.author], [yes ? 'Approved by' : sendBack ? 'Sent back by' : 'Rejected by', who], [yes ? 'Comment' : sendBack ? 'What to change' : 'Reason', comment]], ...(comment ? { details: [] } : {}) }, alone);
@@ -123,7 +123,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
     } else if (pipeline.isDeployPaused(e)) {
       await announce(run, policy, target, 'failed', actor, `${(e as Error).message.split('\n')[0].slice(0, 400)}${e.until && policy.resume_after_wait !== false ? ' If the app is running then, it continues automatically.' : ''}`, [], {
         heading: 'Deploy paused', tone: 'todo', lead: `The deployment of ${p.ticket || run.id} to ${p.target} is paused.`,
-        todo: e.until && policy.resume_after_wait !== false ? `No action is needed while the app is running. It continues automatically at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
+        todo: e.until && policy.resume_after_wait !== false ? `You don't need to do anything while the app is running. It continues by itself at ${moment(e.until)}.` : 'Open the deployment and press Resume, or roll back what was already written.',
         facts: [['Reason', (e as Error).message.split('\n').slice(1).join(' ').slice(0, 300)], ['Deployed by', actor]] });
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', plainError((e as Error).message).slice(0, 400)], ['Started by', actor]] });
@@ -218,7 +218,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
     await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `All checks passed: ${v.configCheck ? 'every deployed object is as planned, ' : ''}nothing changed unexpectedly, and no source stopped working.`
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
       [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`)], {
-        facts: [['Result', deployed(run)], ['Checked', [v.configCheck ? 'every deployed object is as planned' : '', v.sourcesAfter.length ? 'no source stopped working' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
+        facts: [['Result', deployed(run)], ['Verified', [v.configCheck ? 'every deployed object matches the plan' : '', v.sourcesAfter.length ? 'all sources still connect' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
         ...(rules.length || waiting.length ? { todo: 'Finish what is listed below in SailPoint.', tone: 'todo' as const, detailsTitle: 'Left to do in SailPoint' } : {}),
       });
   } else {
@@ -228,7 +228,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
         ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} is not as planned. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
         ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
       { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
-        ...(v.rollback ? { todo: 'No action is needed. The app rolled the deployment back automatically. A second message describes what was done.' } : {}) });
+        ...(v.rollback ? { todo: 'You don\'t need to do anything. The app rolled the deployment back by itself. A second message says what was undone.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);
   }
   await finishTicket(run, policy, actor, v.passed);
@@ -263,11 +263,12 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
     ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there under Approvals, Connector Rules. If somebody approves them, they go live.`] : []),
     ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until it is approved, the deployed version stays live.`] : [])];
   const result = done.map((x) => x.text).join(' ') || `Nothing had to be changed in ${client.tenantName}.`;
-  const LABEL = { changed: 'Restored', 'brought back': 'Recreated', deleted: 'Removed' };
+  const LABEL = { changed: 'Set back', 'brought back': 'Created again', deleted: 'Deleted' };
   await announce(run, policy, client, 'rolled_back', actor, `Rolled back. ${result} Reason: ${r.reason}`, left, {
-    facts: [['Result', `${result}${left.length ? '' : ` The deployment is completely undone in ${client.tenantName}.`}`],
-      ...done.map((x) => [LABEL[x.what], some(x.keys)] as [string, string]), ['Reason', r.reason], ['Rolled back by', actor]],
-    ...(left.length ? { todo: r.deleteWaitsUntil ? 'No action is needed while the app is running. It deletes the remaining objects automatically.' : 'Some things are left to do. They are listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
+    facts: [['What was done', result],
+      ...done.map((x) => [LABEL[x.what], namesByType(x.keys)] as [string, string]), ['Reason', r.reason], ['Rolled back by', actor]],
+    ...(left.length ? { lead: `${run.load<Plan>('plan.json').ticket || run.id} was rolled back in ${client.tenantName}, but not everything could be undone yet.`,
+      todo: r.deleteWaitsUntil ? 'You don\'t need to do anything while the app is running. It deletes the remaining objects by itself.' : 'Finish what is listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
 }
 
 export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void) {
