@@ -10,7 +10,7 @@ import { status } from '../src/report';
 import { RuleState } from '../src/ruleapproval';
 import { Run } from '../src/run';
 import { IscClient } from '../src/client';
-import { checkRunRules } from '../src/ruleapproval';
+import { checkRunRules, writeRule } from '../src/ruleapproval';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 
@@ -49,6 +49,12 @@ test('a new rule waits for approval in SailPoint: not called deployed until it i
   await checkRunRules(run, target, 'test');
   assert.equal(kept(run).state, 'live');
   assert.equal(status(run)[0], 'Deployed and verified');
+});
+
+test('a rule whose request still waits is refused by SailPoint: the app says what is waiting and where', async () => {
+  const target = IscClient.fromEnv('ISC_DST');
+  env.prd.ext.ruleDrafts.set('r-1', { status: 'PENDING_APPROVAL', body: {} });
+  await assert.rejects(writeRule(target, 'Acme Rule', 'r-1', { name: 'Acme Rule' }), /Acme Rule already has a change waiting for approval in .*Connector Rules/);
 });
 
 test('a rule refused in SailPoint is said, with who and why', async () => {

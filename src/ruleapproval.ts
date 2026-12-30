@@ -79,7 +79,7 @@ export async function writeRule(client: IscClient, name: string, id: string | nu
       : await callNamed<any>(client, `Create connector rule ${name}`, 'POST', 'connector_rules', {}, { data: rule });
     return { id: String(r.data?.id ?? id ?? ''), status: String(r.data?.status ?? '') };
   } catch (e) {
-    if (e instanceof IscError && e.status === 400 && /REFERENCE_CONFLICT/.test(e.message)) {
+    if (e instanceof IscError && e.status === 400 && /reference[ _]conflict/i.test(e.message)) {
       throw new IscError(`Connector rule ${name} already has a change waiting for approval in ${client.tenantName}, or a rule of that name was just made. Have it approved or refused there first (Approvals, Connector Rules).`, 400);
     }
     throw e;

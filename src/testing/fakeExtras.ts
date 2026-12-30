@@ -458,7 +458,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   if (m === 'GET' && path === '/connector-rules/v1') { send(200, ofType('CONNECTOR_RULE').map((i) => ({ ...i.object, id: i.self!.id, name: i.self!.name }))); return true; }
   if (x.holdRules && (mm = path.match(/^\/connector-rules\/v1(?:\/([^/]+))?$/)) && (m === 'POST' || m === 'PUT')) {
     const rid = mm[1] ?? id();
-    if (/^PENDING/.test(x.ruleDrafts.get(rid)?.status ?? '')) { send(400, { detailCode: '400.1.409 Reference conflict', messages: [{ text: 'REFERENCE_CONFLICT' }] }); return true; }
+    if (/^PENDING/.test(x.ruleDrafts.get(rid)?.status ?? '')) { send(400, { detailCode: '400.1.409 Reference conflict', messages: [{ text: 'Unable to create rule because the name is already being used.' }] }); return true; }
     x.ruleDrafts.set(rid, { status: 'PENDING_APPROVAL', body: body() });
     send(202, { id: rid, status: 'PENDING_APPROVAL' });
     return true;
