@@ -9,6 +9,8 @@ import { saysNothing } from '../src/refusals';
 import { item } from '../src/testing/fakeTenant';
 import { fieldList } from '../src/words';
 import { Env, cli, setup } from './helpers';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 let env: Env;
 beforeEach(async () => { env = await setup(); process.env.ISCDM_POLICY = 'policy.json'; });
@@ -298,7 +300,7 @@ test('an identity profile SailPoint does not let go for a long time, and the sou
 
 test('damaged files: a page says which one, and other deployments still open', async () => {
   const { Run } = await import('../src/run'), { select } = await import('../src/spconfig'), { loadPolicy } = await import('../src/policy'), { secretsKey } = await import('../src/connections');
-  const fs = await import('node:fs'), dir = fs.mkdtempSync('/tmp/iscdm-damage-');
+  const fs = await import('node:fs'), dir = fs.mkdtempSync(join(tmpdir(), 'iscdm-damage-'));
   const run = new Run(`${dir}/runs/A`);
   for (const text of ['null', '[1]']) { fs.writeFileSync(`${dir}/runs/A/plan.json`, text); assert.throws(() => run.load('plan.json'), /its file plan\.json is damaged/); }
   fs.writeFileSync(`${dir}/runs/A/audit.jsonl`, '[1,"x"]\nnull\n{"at":"2026-01-01T00:00:00Z","event":"planned","actor":"a"}\n');
@@ -352,7 +354,7 @@ test('a source deleted while the whole tenant is being exported is left out, and
   const items = [item('SOURCE', 'Acme Gone', { name: 'Acme Gone' }, 'P-GONE'), item('SOURCE', 'Acme Stays', { name: 'Acme Stays' }, 'P-S')] as any[];
   const x = await exportExtras(client, items, items, null);
   const { mkdtempSync } = await import('node:fs');
-  assert.deepEqual(stageExport(items, [], mkdtempSync('/tmp/iscdm-git-'), '', x).files.map((f) => f.path), ['source/Acme Stays.json']);
+  assert.deepEqual(stageExport(items, [], mkdtempSync(join(tmpdir(), 'iscdm-git-')), '', x).files.map((f) => f.path), ['source/Acme Stays.json']);
 });
 
 test('the list of connectors is read once for many new sources, and again for one it does not have', async () => {

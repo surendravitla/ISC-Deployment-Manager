@@ -79,7 +79,7 @@ test('the change request as a PDF: opens, says who, what and how it is undone, a
   writeFileSync(path, pdf);
   assert.match(pdf.subarray(0, 8).toString(), /^%PDF-1\.4/);
   // Where the tool is installed, another program reads it too.
-  const read = spawnSync('pdftotext', ['-layout', path, '-'], { encoding: 'utf8' });
+  const read = spawnSync('pdftotext', ['-layout', '-enc', 'UTF-8', path, '-'], { encoding: 'utf8' });
   if (!read.error) {
     for (const t of ['Change request CHG9', 'Access for the Cologne office', 'avery', 'Zugänge für Kölner Büro', 'How it is undone', '2 letters of another script', 'Page 1 of']) assert.ok(read.stdout.includes(t), `${t} in\n${read.stdout}`);
   }

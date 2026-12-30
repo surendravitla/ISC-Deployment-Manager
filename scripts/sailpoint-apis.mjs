@@ -136,7 +136,7 @@ const ops = published(join(HOME, 'node_modules', 'sailpoint-api-client'));
 const calls = used(ops).map((c) => ([...ops.values()].some((o) => o.method === c.method && same(o.path) === same(c.path)) ? c : { ...c, unpublished: true }));
 const text = `${JSON.stringify({ about: 'The SailPoint APIs the app calls, made by scripts/sailpoint-apis.mjs from its code. older: tried when a tenant does not have the first one yet. experimental: SailPoint may change it at any time. unpublished: not in the client SailPoint publishes.', calls }, null, 1)}\n`;
 if (process.argv.includes('--check')) {
-  const is = existsSync(FILE) ? readFileSync(FILE, 'utf8') : '';
+  const is = existsSync(FILE) ? readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n') : '';
   if (is === text) { console.log(`${calls.length} calls, up to date.`); process.exit(0); }
   console.error('rules/sailpoint-apis.json is out of date. Run: node scripts/sailpoint-apis.mjs');
   process.exit(1);

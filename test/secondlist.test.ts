@@ -8,6 +8,8 @@ import { plainSecrets } from '../src/planchecks';
 import { loadPolicy } from '../src/policy';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 let env: Env;
 beforeEach(async () => { env = await setup(); });
@@ -272,7 +274,7 @@ test('a secret inside the body of a request: named in the plan, shown nowhere, t
   const p = json('runs/CHG95/plan.json');
   assert.match(JSON.stringify(p.cautions), /Acme Call has a credential typed into its steps \(steps\.A\.attributes\.body\)/);
   for (const f of ['plan.json', 'plan.md', 'report.html']) assert.doesNotMatch(readFileSync(`runs/CHG95/${f}`, 'utf8'), /s3cr3t/, f);
-  const pv = stageExport([flow(form, 'S-W')], [], mkdtempSync('/tmp/iscdm-git-'), '');
+  const pv = stageExport([flow(form, 'S-W')], [], mkdtempSync(join(tmpdir(), 'iscdm-git-')), '');
   const text = readFileSync(`${pv.staged}/${pv.files[0].path}`, 'utf8');
   assert.match(text, /client_secret=SECRET-REMOVED/); assert.doesNotMatch(text, /s3cr3t/);
   assert.match(pv.findings.map((f) => f.text).join(), /Holds a secret inside longer text/);
