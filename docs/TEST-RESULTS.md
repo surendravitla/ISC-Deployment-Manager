@@ -386,6 +386,42 @@ corrected, covered by an automated test, and run again on the tenants.
 | S39 | Jenkins, both tenants deployed, then rolled back one after the other | Fixed | The second tenant was put back. For the first one the script found no deployment ("TICKET is not set"); it finds it now |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
+### The last day before the release: December 30 (1.2.0-rc.105 to rc.108)
+
+On both servers, on a laptop and in Jenkins, against the two partner tenants. The names are those of the deployments in the app.
+
+**Large deployments, to the tenant that stands for production**
+
+| Deployment | Objects | Result |
+|---|---|---|
+| R85-BIG, BIG5-1 | 5,000 new, of mixed types | Deployed, verified, rolled back |
+| BIG3-1, BIG3-2 | 3,000 new, then 1,667 of them changed | Deployed, verified, rolled back |
+| BIG-5 | 1,270 planned deletes | Deleted, verified, put back by the rollback |
+| BIG105, 5,500 in one | 5,500 new | Refused as meant: the limit is 5,000, and the plan says so |
+| BIG105-A and BIG105-B | The same 5,500 in two deployments: 5,000 and 500 | Both deployed, verified and rolled back. The rollback of the 5,000 took 23 minutes |
+| DEL105-production | 1,500 planned deletes | Deleted, verified, put back by the rollback |
+
+**Two people, tokens and special objects**
+
+| No. | What was tried | Result | Note |
+|---|---|---|---|
+| D1 | JK-24: two approvals needed, given by two people, one after the other | Pass | The author's own approval is refused. After the deployment nobody can reject it any more |
+| D2 | JK-25: one approves and one rejects within the same second | Pass | Both are recorded, the rejection counts, nothing is deployed |
+| D3 | P2-9: an approver leaves the approving group after approving | Pass | The deploy is refused within seconds, with the name of the person. Somebody who comes back can approve again (fixed) |
+| D4 | P2-10, P2-12: the approving group is emptied, after or before the approval | Fixed | The deploy is refused. A plan made with the group empty did not say that nobody can approve; it does now |
+| D5 | TOK-3: the tenant's token ends before the deploy window opens | Pass | The plan is blocked and says both dates |
+| D6 | OT-1: a launcher with its workflow, both new | Pass | Deployed, verified, rolled back |
+| D7 | OT-1: a notification template in another language than the tenant has | Fixed | SailPoint saved it over the English one. The check after the deployment found it, the original is back (OT-R), and a plan with such a file is blocked now |
+| D8 | OT-2: password instructions, one new and one changed | Pass | Deployed, verified, rolled back |
+| D9 | OT-7: a branding changed | Pass | Deployed, verified, rolled back |
+| D10 | CC-1, CC-2, CC7: custom connectors, more uploads than the five SailPoint allows in 20 minutes | Pass | The deployment waits, says until when, goes on by itself and is verified. It sent three emails; it sends one now, and the result |
+| D11 | F3-1, F3-2, F3-5: two entitlements of one name on one source | Pass | Matched by value. With the name alone the plan stops and lists both |
+| D12 | F3-8: rollback of an access profile whose entitlement has a namesake | Pass | The right one is back. The same plan again finds nothing to deploy |
+| D13 | HT-1: a workflow with an HTTP action | Pass | These tenants still accept one: deployed, verified, rolled back |
+| D14 | IA-1: a new identity attribute in the development tenant | Fixed | SailPoint's import refuses the list of attributes without a reason. Each attribute has a call of its own now |
+| D15 | SailPoint lost the export it was making while 5,000 objects were being deleted | Fixed | The deployment waited 50 minutes without a word. It asks again after 10 minutes and says so in the log |
+| D16 | The security log in Splunk and in Azure Log Analytics, the store behind Microsoft Sentinel | Pass | 11 records sent, 11 in each of the two, each once |
+
 ## Still to run
 
 | What | Why not yet |
