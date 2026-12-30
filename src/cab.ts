@@ -4,6 +4,7 @@ import { Approval, Policy, recordNote } from './policy';
 import { requirementStates } from './governance';
 import { Pdf } from './pdf';
 import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys } from './pipeline';
+import { points, said } from './priority';
 import { status } from './report';
 import { Run } from './run';
 import { fieldWords, plainKeys } from './words';
@@ -27,11 +28,12 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
     ...(p.git ? [['Source', `${p.git.repository}, commit ${p.git.commit.slice(0, 12)}`]] : []),
   ], [1, 4]);
 
-  const said = [...(p.analysis?.findings ?? []).filter((f) => f.level === 'high').map((f) => plainKeys(`${f.key}: ${f.message}`)), ...(p.cautions ?? []).map((c) => plainKeys(c.text))];
+  const every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => plainKeys(said(x))), breaks = told('break'), smaller = told('look');
   if (p.blockers?.length) { d.heading('To be fixed before approval'); d.list(p.blockers.map(plainKeys)); }
-  d.heading('What the board should know');
-  if (said.length) d.list(said.slice(0, 60)); else d.text('The checks found nothing that needs a decision.');
-  if (said.length > 60) d.text(`And ${said.length - 60} more, on the deployment's page.`);
+  d.heading(`What could break in ${p.target}`);
+  if (breaks.length) d.list(breaks.slice(0, 30)); else d.text(`The checks found nothing that could break something in ${p.target}.`);
+  if (breaks.length > 30) d.text(`And ${breaks.length - 30} more, on the deployment's page.`);
+  if (smaller.length) d.text(`${count(smaller.length, 'smaller point')} ${smaller.length === 1 ? 'is' : 'are'} listed at the end.`);
 
   d.heading('Who is affected');
   const access = (p.analysis?.access ?? []).filter((a) => a.gained || a.lost || a.holders);
@@ -56,6 +58,8 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
   d.heading('How it is undone');
   d.list([p.checks?.on_verify_failure === 'rollback' ? 'A failed check rolls the deployment back by itself.' : 'If a check fails, a deployer decides whether to roll back.',
     'A rollback puts the changed objects back as they were in the copy of the tenant taken before the deploy, and deletes what was created.', ...(dels.length ? ['Deleted objects are created again from that copy, without accounts, passwords and who had the access.'] : [])]);
+
+  if (smaller.length) { d.heading('Smaller points'); d.list(smaller.slice(0, 60)); if (smaller.length > 60) d.text(`And ${smaller.length - 60} more, on the deployment's page.`); }
 
   d.heading('Approvals');
   const yes = all.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash);

@@ -304,6 +304,8 @@ It is the same app as on a server, with the same checks and the same rules. What
 | A deploy stops when the tenant changed since its plan | Yes | Yes | Yes |
 | Another person approves | From any device | On the same computer | On their own computer |
 
+Update all computers that share a folder on the same day: version 1.1 doesn't know the newer data and could write over it. From 1.2 on, an older version refuses a folder a newer one has written to.
+
 The first page asks **Just me** or **My team**. For a team, everybody enters the same shared folder: the first person connects the
 tenant, the others only sign in. Use a network share, not a OneDrive or Dropbox folder. Give only the team
 access to it: it holds the saved connections and, unless `ISCDM_SECRETS_KEY` is set, the key they are encrypted with. When to use the server instead: "Which setup to use" above.
@@ -379,6 +381,11 @@ the scopes the plan's object types need, and compares the count of each type in 
 
 Lists are read to the end: the app stops on an empty page, not a short one, and refuses a list that ends before
 the total SailPoint gave.
+
+### What a plan shows first
+
+**Needs your attention** is the first thing on the page of a plan: what has to be fixed, then what could break something in the target or take access away from
+people, the worst first. Smaller points, the checks that ran, values, sources, workflows and secrets are folded below. Approving covers all of them.
 
 ### Cautions approvers acknowledge
 
@@ -699,7 +706,7 @@ deploy still checks that nothing it changes was edited in the target since the p
 ## Fixing, re-approving and withdrawing a deployment
 
 - **A plan with mistakes isn't sent for approval.** Its status is "Needs fixing", approvers aren't notified, and
-  nobody can approve it. The problems are listed under Pre-deploy checks.
+  nobody can approve it. The problems are listed under Needs your attention.
 - **Fix and plan again.** The author or an admin opens the deployment and chooses Fix and plan again. The form opens
   with what was planned (objects, test identities, title, checks) and the same ticket. The corrected plan replaces
   the old one, which is kept with its approvals under the deployment's `history` folder.
@@ -769,7 +776,7 @@ them); on the command line, `rollback --delete-added`. Automatic rollbacks delet
 
 ## Settings screen
 
-Admins change the settings in the app: **Settings**. It has 19 sections in five groups, one shown at a time. What you
+Admins change the settings in the app: **Settings**. It has 23 sections in five groups, one shown at a time. What you
 change in one is kept while you look at the others, sections with unsaved changes are marked, and **Save settings** is
 there from every section. The screen covers:
 
@@ -933,6 +940,42 @@ authoritative source first, or use a stand-in.
 
 **Never deploy to a tenant** (same screen) lists objects that exist for one tenant only, such as a test workflow.
 They are left out of every plan for the tenants listed, and the plan says so.
+
+## When a token or client ends
+
+Settings, Connections has a table **When the tokens end** with every SailPoint connection: the token or client in use, its owner, when it ends (in
+your time and the tenant's), when it was last used, and whether SailPoint still accepts it. **Check now** asks again; the app looks once a day by itself.
+Only the dates are read, never a secret.
+
+- Admins are told 30, 14, 7 and 1 days before the end: in the app, by the channels under Notifications, and in the log of every pipeline run.
+- A plan is blocked when the token ends before the deploy window does, and has a caution when it ends within a week.
+- The owner or a tenant admin can set a later date in SailPoint, for up to 3 months after it ended. The secret stays the same then.
+- If SailPoint refuses the connection in the middle of a deploy or a rollback, the step pauses, says which connection and what to do, and goes on after that.
+- A client that isn't a personal access token has no end date. The app shows when it was last used, if SailPoint tells it.
+
+## Compare two tenants, and go back to an earlier version
+
+**Compare** in the menu compares any two connected tenants. It lists what is only in one of them and what differs, opens the fields side by side, and
+gives a file for Excel. Nothing is written.
+
+The same page lists the earlier versions of one object: how it was before and after each deployment. **Plan this version** makes an ordinary plan
+from one, with the usual checks and approvals. Not possible for sources, identity attributes and uploaded files; the page says why.
+
+## Change request for a change board
+
+Each deployment has **Change request (PDF)**: what changes, who is affected, the risk, the checks, how it is taken back, and the approvals so far. It
+is made fresh each time, so it always shows the state of that moment.
+
+## Good practice
+
+Settings, Good practice has nine checks a reviewer would make, for example a role anybody can request without an approval, or a source without a limit
+for accounts that disappear, and rules for names by type (`APP - *`). Each is switched on by itself. They give cautions and stop nothing.
+
+## Security log (Splunk, Microsoft Sentinel, syslog)
+
+Who planned, approved, deployed, rolled back and changed settings can be sent to your security log within five minutes. Set it up under
+Settings, Connections: the HTTP Event Collector of Splunk, a data collection rule of Microsoft Sentinel, or a syslog server (TLS by default, port 6514).
+Each record carries the checksum of the one before, so a record that is missing or changed shows. While the log can't be reached the records wait and are sent later.
 
 ## Export to Git
 
@@ -1397,6 +1440,10 @@ other than the one who sent it. Limit who can reach the app's server and its dat
 
 ## Known limits
 
+- One server for one data folder. A second server on the same folder (a second container on one file share, for example) is refused with the reason.
+  Laptops that share a folder on purpose are different: they take turns.
+- A tenant with a web address of its own needs its API address too: `API_URL` in the server's settings, and the API address in each connection. The app never guesses it.
+- An earlier version of a source can't be planned from the Compare page: a copy lacks its passwords and uploaded files. Roll back the deployment instead.
 - SailPoint holds a connector rule made or changed through its API until an admin of that tenant approves it (Approvals,
   Connector Rules). By default the person whose access the app uses can't approve it. The deployment shows that it waits.
 - Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and

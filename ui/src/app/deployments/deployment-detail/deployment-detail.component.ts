@@ -160,7 +160,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const held = new Set((d.actions.heldBack ?? []).map((h) => h.key));
     const cc = this.configCheck();
     const wrong = new Set([...(cc?.missing ?? []), ...this.mismatched().map(([k]) => k)]);
-    const review = new Set([...this.reviewItems().map((f) => f.key), ...(d.plan.cautions ?? []).flatMap((c) => c.keys ?? [c.key])]);
+    const review = new Set(this.breaks().flatMap((x) => x.keys ?? [x.key ?? '']));
     return cv.order.map((st) => {
       const n = (test: (k: string) => boolean) => st.keys.filter(test).length;
       const heldHere = n((k) => held.has(k));
@@ -178,12 +178,15 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     });
   });
 
-  readonly checksToReview = computed(() => {
-    const d = this.data();
-    if (!d) return 0;
-    return d.plan.warnings.length + (d.plan.cautions?.length ?? 0) + this.reviewItems().length + this.failingSources().length
-      + (d.plan.visibility ?? []).reduce((n, v) => n + (v.warnings?.length ?? 0), 0);
-  });
+  /** What the checks said, worst first: to fix, could break something, and the smaller points that start folded. */
+  private readonly weighed = (w: 'fix' | 'break' | 'look') => (this.data()?.points ?? []).filter((x) => x.weight === w);
+  readonly fixes = computed(() => this.weighed('fix'));
+  readonly breaks = computed(() => this.weighed('break'));
+  readonly smaller = computed(() => this.weighed('look'));
+  readonly smallerList = new ListView(() => this.smaller(), (x) => x.text, undefined, 10);
+  readonly allFixes = signal(false);
+  readonly allBreaks = signal(false);
+  readonly secretsToEnter = computed(() => { const p = this.data()?.plan; return p ? (p.coverage?.secrets ?? []).filter((x) => x.state === 'enter').length : 0; });
   readonly gained = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.gained ?? 0), 0));
   readonly lost = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.lost ?? 0), 0));
 
@@ -699,9 +702,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly sourceImpactList = new ListView(() => this.analysis()?.sources ?? [], this.named, undefined, 10);
   readonly workflowList = new ListView(() => this.data()?.plan.coverage?.workflows ?? [], this.named, undefined, 10);
   readonly sourceList = new ListView(() => this.data()?.plan.coverage?.sources ?? [], this.named, undefined, 10);
-  readonly reviewList = new ListView(() => this.reviewItems(), this.named, undefined, 10);
-  readonly cautionList = new ListView(() => this.data()?.plan.cautions ?? [], (c) => c.text);
-  readonly warningList = new ListView(() => this.openWarnings(), (w) => String(w), undefined, 10);
   readonly missingList = new ListView(() => this.configCheck()?.missing ?? [], (k) => k, undefined, 10);
   readonly mismatchList = new ListView(() => this.mismatched(), (m) => m[0], undefined, 10);
   readonly notPutBackList = new ListView(() => this.rollbackInfo()?.notPutBack ?? [], this.named, undefined, 10);
@@ -723,7 +723,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly canariesChecked = computed(() =>
     this.profiles().reduce((n, [, p]) => n + p.canariesInProfile, 0));
   readonly notPreviewable = computed(() => this.profiles().flatMap(([, p]) => p.notPreviewable));
-  readonly failingSources = computed(() => (this.data()?.plan.sourcesBefore ?? []).filter((s) => !s.ok));
   readonly shortHash = computed(() => (this.data()?.plan.bundleHash ?? '').slice(0, 12));
   readonly verify = computed(() => this.data()?.verify as {
     passed: boolean; newlyFailingSources: { name: string; detail: string }[]; sourcesAfter?: { name: string; ok: boolean | null }[]
@@ -910,10 +909,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly cannotRetryCleanupReason = computed(() => this.data()?.actions.cannotRetryCleanupReason ?? null);
 
   /** Warnings that don't stop the plan: one that does is already listed as a blocker. */
-  readonly openWarnings = computed(() => {
-    const d = this.data();
-    return (d?.plan.warnings ?? []).filter((w) => !d!.approval.planBlockers.some((b) => b.startsWith(w)));
-  });
   readonly rulesBusy = signal(false);
   readonly ruleRefused = computed(() => (this.data()?.rulesNotLive ?? []).some((r) => r.state !== 'waiting'));
   async checkRules(): Promise<void> {

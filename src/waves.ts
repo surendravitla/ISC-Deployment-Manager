@@ -54,7 +54,7 @@ export function blockerSummary(keys: string[], blockers: string[], needs: Map<st
   const blocked = new Set<string>();
   for (const b of blockers) {
     const key = keyOfBlocker(b, keys);
-    const k = KINDS.find((x) => x.test.test(b)) ?? { kind: 'other' as const, label: 'Other problems', next: 'See each line under Pre-deploy checks.' };
+    const k = KINDS.find((x) => x.test.test(b)) ?? { kind: 'other' as const, label: 'Other problems', next: 'See each line under Needs your attention.' };
     const g = groups.get(k.kind) ?? { kind: k.kind, label: k.label, next: k.next, count: 0, objects: [] };
     g.count += 1;
     if (key) {

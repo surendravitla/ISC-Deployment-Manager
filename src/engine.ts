@@ -42,6 +42,7 @@ import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
 import { Credential, day, dueWarning, ended, knownFor, lookAgain, warningOf } from './expiry';
 import { SIEM_NAMES, SiemKind, forwardAudit, sendTo, siemState, siemsSet, testRecord } from './siem';
+import { Point, Weight, points, said } from './priority';
 import { NOT_RESTORED, ObjectVersion, objectOf, versionsOf } from './versions';
 import { changeRequestPdf } from './cab';
 import { PRACTICES } from './practices';
@@ -856,6 +857,8 @@ export async function withdraw(o: EngineOptions, id: string, viewer: Viewer | nu
 
 export interface DeploymentDetail extends DeploymentSummary {
   plan: Plan;
+  /** What to know first, worst first. */
+  points: Point[];
   approvals: Approval[];
   approval: ApprovalState;
   actions: ActionState;
@@ -1127,11 +1130,13 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
   } catch (e) {
     ticketError = (e as Error).message;
   }
+  const approval = await approvalState(o, run, viewer);
   return {
     ...summary(run, dataDirOf(o), policyOf(o)),
     plan: p,
+    points: points(p, approval.planBlockers),
     approvals: run.load<Approval[]>('approvals.json', []),
-    approval: await approvalState(o, run, viewer),
+    approval,
     actions: await actionState(o, run, viewer),
     leftForLater: run.load<LeftForLater[]>('left-for-later.json', []),
     rulesNotLive: run.has('deploy.json') && !run.has('rollback.json') ? rulesNotLive(run).map((r) => ({ key: r.key, state: r.state, text: ruleStateText(r, p.target), checkedAt: r.checkedAt })) : [],
@@ -1188,10 +1193,8 @@ export interface ApprovalItem {
   deletes: string[];
   gained: number;
   lost: number;
-  warnings: string[];
-  cautions: string[];
-  /** Points of the impact analysis marked for review. */
-  review: string[];
+  /** What the approver acknowledges, worst first. */
+  points: { weight: Weight; text: string }[];
   requirements: { name: string; have: number; count: number }[];
   /** Null when this person may decide it now; otherwise why not. */
   notYours: string | null;
@@ -1215,8 +1218,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       risk: p.risk ?? null, adds: p.adds.filter((k) => !k.startsWith('DELETE::')), deletes,
       modifies: Object.entries(p.modifies).map(([key, changes]) => ({ key, fields: [...new Set(changes.map((c) => c.path))] })),
       gained: access.reduce((n, r) => n + (r.gained ?? 0), 0), lost: access.reduce((n, r) => n + (r.lost ?? 0), 0),
-      warnings: p.warnings, cautions: (p.cautions ?? []).map((c) => c.text),
-      review: (p.analysis?.findings ?? []).filter((f) => f.level === 'high').map((f) => `${f.key}: ${f.message}`),
+      points: points(p, []).map((x) => ({ weight: x.weight, text: said(x) })),
       requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
       held: s.held,
       tool: s.pipeline?.tool ?? null,

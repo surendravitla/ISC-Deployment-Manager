@@ -233,7 +233,7 @@ async function main() {
     await look(admin, 'New deployment', 'new');
     await admin.click('button:has-text("Make the plan")');
     await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 });
-    await admin.waitForSelector('h2:has-text("Pre-deploy checks")');
+    await admin.waitForSelector('h2:has-text("Needs your attention")');
     const link = admin.url();
 
     // ------------------------------------------------------------------ reading the plan
@@ -569,7 +569,7 @@ async function main() {
     const sheet = admin.waitForEvent('download'); await admin.click('button:has-text("Download for Excel")');
     check('the comparison downloads as a file for Excel', /^compare-.*\.csv$/.test((await sheet).suggestedFilename()));
     await look(admin, 'Compare tenants', 'compare');
-    const wrote = await admin.evaluate(async () => { const l = await (await fetch('/api/deployments')).json(); for (const d of l.filter((x) => x.modifies)) { const r = await (await fetch(`/api/deployments/${encodeURIComponent(d.id)}`)).json(); const k = Object.keys(r.plan?.modifies ?? {}).find((x) => !/^(SOURCE|ENTITLEMENT|DELETE)::/.test(x)); if (k) return k; } return null; });
+    const wrote = await admin.evaluate(async () => { const l = await (await fetch('/api/deployments')).json(); for (const d of l.filter((x) => x.deployedAt)) { const r = await (await fetch(`/api/deployments/${encodeURIComponent(d.id)}`)).json(); const k = [...Object.keys(r.plan?.modifies ?? {}), ...(r.plan?.adds ?? [])].find((x) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(x)); if (k) return k; } return null; });
     if (wrote) {
       await admin.goto(`${w.url}/#/compare?object=${encodeURIComponent(wrote)}`); await admin.reload(); await settle(admin);
       check('the versions of a deployed object are listed', await admin.locator('section[aria-labelledby="back"] .rows-list li').count() > 0, wrote);

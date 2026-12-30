@@ -41,6 +41,7 @@ import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
+import { Weight, points, said } from './priority';
 import { Caution, TRANSFORM_NAME, httpSteps, isTold, linesOnce, nameProblem, oddNames, planChecks, saidOnce, sharedNames } from './planchecks';
 import { classify as classifyAnswer } from './platform';
 import { DeprecationNotes, deprecationLines, deprecationNotes } from './deprecations';
@@ -726,6 +727,9 @@ export function planMarkdown(p: Plan): string {
   if (p.stage && p.stage !== 'target') L.push(`Stage **${p.stage}**${p.previousRun ? ` · continues ${p.previousRun}` : ''}`, '');
   if (p.git) L.push(`From Git: \`${p.git.repository}\`, ${p.git.ref}, commit \`${p.git.commit}\`${p.git.folder ? `, folder ${p.git.folder}` : ''}`, '');
   if (p.risk) L.push(`Risk **${p.risk.level}** (score ${p.risk.score})${p.risk.reasons.length ? `: ${p.risk.reasons.join('; ')}` : ''}`, '');
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `- ${said(x)}`), smaller = of('look');
+  if (of('fix').length) L.push('## Has to be fixed first', '', ...of('fix'), '');
+  L.push(`## Could break something in ${p.target}`, '', ...(of('break').length ? of('break') : ['- Nothing found.']), '');
   if (p.approvalRequirements?.length) {
     L.push('## Approvals needed', '', ...p.approvalRequirements.map((r) => `- ${r.name}: ${r.count} from ${[...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ') || 'any approver'}`), '');
   }
@@ -759,12 +763,8 @@ export function planMarkdown(p: Plan): string {
     L.push('');
   }
   for (const sec of coverageSections(p.coverage)) L.push(`## ${sec.title}`, '', ...sec.lines.map((l) => (/^\d+\. /.test(l) ? l : `- ${l}`)), '');
-  if (p.cautions?.length) L.push('## Approvers acknowledge these by approving', '', ...p.cautions.map((c) => `- ${c.text}`), '');
-  if (p.blockers?.length) L.push('## ⛔ Blockers', '', ...p.blockers.map((w) => `- ${w}`), '');
+  if (smaller.length) L.push('## Smaller points', '', ...smaller, '');
   if (p.kept?.length) L.push('## Good to know', '', ...p.kept.map((w) => `- ${w}`), '');
-  if (p.warnings.length) L.push('## ⚠️ Warnings', '', ...p.warnings.map((w) => `- ${w}`), '');
-  const high = (p.analysis?.findings ?? []).filter((f) => f.level === 'high');
-  if (high.length) L.push('## Review before approving', '', ...high.map((f) => `- \`${f.key}\`: ${f.message}`), '');
   const realAdds = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]));
   if (realAdds.length) L.push('## Adds', '', ...realAdds.map((k) => `- \`${k}\``), '');
   const mods = Object.entries(p.modifies);

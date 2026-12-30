@@ -2,6 +2,9 @@
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
+/** What a check said, and how much it matters: to fix, could break something in the target, or a smaller point. */
+export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; id?: string; key?: string; keys?: string[] }
+
 export interface DeploymentSummary {
   /** Who asked for it first, when somebody else planned it again. */
   requestedBy?: string;
@@ -56,9 +59,7 @@ export interface ApprovalItem {
   held: string | null;
   gained: number;
   lost: number;
-  warnings: string[];
-  cautions: string[];
-  review: string[];
+  points: Point[];
   requirements: { name: string; have: number; count: number }[];
   /** Null when this person may decide it now; otherwise why not. */
   notYours: string | null;
@@ -388,6 +389,7 @@ export interface AuditEvent {
 }
 
 export interface DeploymentDetail extends DeploymentSummary {
+  points: Point[];
   plan: Plan;
   /** Where evidence is copied; empty when no storage is set up. */
   evidenceStores?: string[];

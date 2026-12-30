@@ -16,6 +16,45 @@
   }
 </ng-template>
 
+<ng-template #pointLine let-x>
+  @if (data(); as d) {
+    <div>@if (x.key && x.from === 'review') { <strong>{{ splitKey(x.key).name }}:</strong>&ngsp;}{{ x.text | plain }}
+      @if (x.from === 'caution') {
+                  @if (ownerOf(x); as owner) {
+                    @if (!d.deploy && !d.actions.withdrawn && canReplan()) {
+                      @if (ownerFeature()) {
+                        <div class="actions"><button class="btn" type="button" (click)="openOwner(owner)" [disabled]="running()" [attr.aria-expanded]="ownerFor() === owner">{{ x.id.startsWith('owner-stand-in:') ? 'Change owner' : 'Choose owner in ' + d.target }}</button></div>
+                      } @else if (ownerFeature() === false) { <span class="sub">To pick someone in {{ d.target }} here, an admin can switch on "Choose owners in the target" under Settings, Features.</span> }
+                    }
+                    @if (ownerFor() === owner) {
+                      <div class="group" role="group" [attr.aria-label]="'Choose the owner in ' + d.target">
+                        <p>Pick the person in {{ d.target }} who will own what "{{ ownerFor() }}" owns in the sandbox. This plans the deployment again, and the new plan is approved again.</p>
+                        <form class="actions" (submit)="$event.preventDefault(); searchOwners()">
+                          <input class="grow" type="search" [ngModel]="ownerQuery()" (ngModelChange)="ownerQuery.set($event)" name="ownerQuery" placeholder="Name or email" [attr.aria-label]="'Search people in ' + d.target" autocomplete="off">
+                          <button class="btn" type="submit" [disabled]="ownerSearching() || ownerQuery().trim().length < 2"><app-icon name="search" />Search</button><button class="btn" type="button" (click)="ownerFor.set(null)">Cancel</button>
+                        </form>
+                        @if (ownerSearching()) { <p class="quiet" role="status">Searching {{ d.target }}...</p> }
+                        @if (ownerError(); as err) { <p class="error" role="alert">{{ err }}</p> }
+                        @if (ownerResults(); as r) {
+                          @if (ownerQuery().trim().length >= 2 && !r.people.length && !ownerSearching()) { <p>Nobody in {{ r.tenant }} matches "{{ ownerQuery() }}".</p> }
+                          @for (p of r.people; track p.id) {
+                            <div class="person"><div><strong>{{ p.displayName }}</strong><span class="sub">{{ p.name }}@if (p.email) {, {{ p.email }} }@if (p.state) {, <span [class.bad-text]="inactive(p)">{{ p.state }}</span> }</span></div>
+                              @if (inactive(p)) { <span class="quiet small">Inactive, can't own objects</span> } @else { <button class="btn" type="button" (click)="chooseOwner(p, false)" [disabled]="running()" [attr.aria-label]="'Use ' + p.displayName">Use</button> }</div>
+                          }
+                          @if (r.signedIn; as me) {
+                            <div class="person"><div><strong>Stand-in:</strong> {{ me.displayName }}<span class="sub">The person this app signs in to {{ r.tenant }} as. The report flags it as an owner to change after the deploy.</span></div>
+                              <button class="btn" type="button" (click)="chooseOwner(me, true)" [disabled]="running()">Use as stand-in</button></div>
+                          }
+                        }
+                        <label class="tick"><input type="checkbox" [ngModel]="rememberOwner()" (ngModelChange)="rememberOwner.set($event)" name="rememberOwner"><span>Remember for {{ d.target }}, so later deployments use the same person (admins only)</span></label>
+                        <p class="quiet small">First deployment and the right person isn't in {{ d.target }} yet? People come from aggregating the authoritative source. Aggregate it first and plan again, or use a stand-in now.</p>
+                      </div>
+                    }
+                  }
+      }</div>
+  }
+</ng-template>
+
 <ng-template #approvalFacts>
   @if (data(); as d) {
     <dl class="facts">
@@ -29,11 +68,15 @@
       }
       @if (d.approval.approvers.length) { <div><dt>By</dt><dd>{{ d.approval.approvers.join(', ') }}</dd></div> }
       <div><dt>Who can approve</dt><dd>{{ d.approval.approverRule }}</dd></div>
+    </dl>
+    <details><summary>The rules of this approval</summary>
+    <dl class="facts">
       @if (d.approval.forbidSelfApproval) { <div><dt>Can't approve</dt><dd>{{ d.approval.author }} (author)</dd></div> }
       <div><dt>Config Hub approval</dt><dd>{{ d.approval.confighubApproval === 'ignore' ? 'Not used' : d.approval.confighubApproval === 'required' ? 'Required' : 'Respected if switched on' }}</dd></div>
     </dl>
     <p class="quiet small">An approval covers bundle <code>{{ shortHash() }}</code> only. If anything changes, a new approval is needed.
       @if (d.approval.forbidApproverAsDeployer) { Approvers can't deploy the change themselves. }</p>
+    </details>
   }
 </ng-template>
 
@@ -134,7 +177,7 @@
         @if (canReplan()) { <div class="actions"><button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button></div> }</div></div>
     } @else if (!d.deploy && d.approval.planBlockers.length) {
       <div class="callout bad" role="alert"><app-icon name="edit" [size]="20" /><div>
-        <p><strong>This plan needs fixing</strong> before it can be approved, so it hasn't been sent to approvers. The problems are listed under Pre-deploy checks.</p>
+        <p><strong>This plan needs fixing</strong> before it can be approved, so it hasn't been sent to approvers. The problems are listed below.</p>
         @if (canReplan()) {
           <div class="actions"><button class="btn" [class.btn-primary]="primary() === 'replan'" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button>
             <button class="btn" type="button" (click)="fixAndPlanAgain()" [disabled]="running()">Change and plan again</button></div>
@@ -284,6 +327,34 @@
             </section>
           }
 
+          <details class="panel fold" [open]="!d.deploy">
+            <summary class="panel-head"><h2 id="checks">{{ d.deploy ? 'What the plan warned about' : 'Needs your attention' }}</h2>
+              <span class="badge" [class]="'badge ' + (fixes().length ? 'bad' : breaks().length ? 'warn' : 'ok')">{{ fixes().length ? fixes().length + ' to fix' : breaks().length ? breaks().length + ' could break something' : 'Nothing that could break' }}</span></summary>
+            @if (d.plan.risk && d.plan.risk.level !== 'low' && d.plan.risk.reasons.length) { <p class="panel-note"><strong>Risk {{ d.plan.risk.level }}:</strong> {{ d.plan.risk.reasons.join('; ') | plain }}.</p> }
+            <ul class="lines">
+              @if (!fixes().length && !breaks().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>The checks found nothing that could break something in {{ d.target }}.</strong></div></li> }
+              @for (x of fixes().slice(0, allFixes() ? undefined : 5); track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><div>{{ x.text | plain }}</div></li> }
+              @if (fixes().length > 5 && !allFixes()) { <li><button class="linklike" type="button" (click)="allFixes.set(true)">Show {{ fixes().length - 5 }} more to fix</button></li> }
+              @if (mayAskException()) {
+                <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
+                  <strong>Can't it wait for the values?</strong> Ask for an exception. The new plan names your reason, and one more approver than usual has to agree.
+                  <label class="field"><span>Reason</span><input type="text" maxlength="500" [ngModel]="exceptionReason()" (ngModelChange)="exceptionReason.set($event)"></label>
+                  <div class="actions"><button class="btn" type="button" [disabled]="running() || working() || exceptionReason().trim().length < 5" (click)="planAgainNow([], false, undefined, undefined, exceptionReason().trim())">Plan again with an exception</button></div>
+                </div></li>
+              }
+              @for (x of breaks().slice(0, allBreaks() ? undefined : 5); track $index) { <li><span class="mark" [class.bad]="x.from === 'fact'" [class.warn]="x.from !== 'fact'"><app-icon name="alert" [size]="14" /></span><ng-container *ngTemplateOutlet="pointLine; context: { $implicit: x }" /></li> }
+              @if (breaks().length > 5 && !allBreaks()) { <li><button class="linklike" type="button" (click)="allBreaks.set(true)">Show {{ breaks().length - 5 }} more that could break something</button></li> }
+              @for (k of leaveOutable(); track k) {
+                <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div>{{ splitKey(k).name }} can be left out. <div class="actions"><button class="btn" type="button" (click)="planWithout(k)">Plan again without it</button></div></div></li>
+              }
+            </ul>
+            @if (smaller().length) {
+              <details class="panel-foot"><summary>{{ smaller().length }} smaller {{ plural('point', smaller().length) }}</summary>
+                <ul class="lines">@for (x of smallerList.shown(); track $index) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><ng-container *ngTemplateOutlet="pointLine; context: { $implicit: x }" /></li> }
+                  @if (smallerList.pages() > 1) { <li class="pages"><app-pager [list]="smallerList" label="smaller points" /></li> }</ul></details>
+            }
+          </details>
+
           @if (d.plan.coverage; as cv) {
             <section class="panel" aria-labelledby="order">
               <div class="panel-head"><h2 id="order">{{ d.deployedAt ? 'What was written' : 'What will be written, in order' }}</h2></div>
@@ -306,75 +377,15 @@
             </section>
           }
 
-          <section class="panel" aria-labelledby="checks">
-            <div class="panel-head"><h2 id="checks">Pre-deploy checks</h2>
-              <span class="badge" [class]="'badge ' + (d.approval.planBlockers.length ? 'bad' : checksToReview() ? 'warn' : 'ok')">{{ d.approval.planBlockers.length ? d.approval.planBlockers.length + ' to fix' : checksToReview() ? checksToReview() + ' to review' : 'Nothing to review' }}</span></div>
+          <h2 class="more" id="more">More about this plan</h2>
+          <details class="panel fold"><summary class="panel-head"><h3>Checks that ran</h3></summary>
             <ul class="lines">
-              @if (d.approval.planBlockers.length === 0) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>No blockers.</strong> {{ d.deploy || d.actions.withdrawn ? 'Nothing was in the way when this was planned.' : 'Nothing stops this plan from being approved.' }}</div></li> }
-              @for (b of d.approval.planBlockers; track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><div>{{ b | plain }}</div></li> }
-              @if (mayAskException()) {
-                <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
-                  <strong>Can't it wait for the values?</strong> Ask for an exception. The new plan names your reason, and one more approver than usual has to agree.
-                  <label class="field"><span>Reason</span><input type="text" maxlength="500" [ngModel]="exceptionReason()" (ngModelChange)="exceptionReason.set($event)"></label>
-                  <div class="actions"><button class="btn" type="button" [disabled]="running() || working() || exceptionReason().trim().length < 5" (click)="planAgainNow([], false, undefined, undefined, exceptionReason().trim())">Plan again with an exception</button></div>
-                </div></li>
-              }
-              @if (canReplan() && !d.deploy && !d.plan.git && (d.plan.keptOwn || d.plan.replaceOwn)) {
-                <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
-                  @if (d.plan.replaceOwn) { <strong>The sandbox's addresses and accounts replace the ones {{ d.target }} has.</strong> Keep {{ d.target }}'s own instead: }
-                  @else { <strong>{{ d.target }} keeps its own addresses and accounts</strong> where the sandbox has others (below). Only if they are really meant to change: }
-                  <button class="linklike" type="button" [disabled]="running() || working()" (click)="planAgainNow([], false, undefined, undefined, undefined, !d.plan.replaceOwn)">{{ d.plan.replaceOwn ? 'Plan again and keep them' : 'Plan again with the sandbox\'s' }}</button></div></li>
-              }
-              @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div>{{ w | plain }}</div></li> }
-              @for (w of warningList.shown(); track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div>{{ w | plain }}</div></li> }
-                @if (warningList.pages() > 1) { <li class="pages"><app-pager [list]="warningList" label="warnings" /></li> }
-              @for (k of leaveOutable(); track k) {
-                <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div>{{ splitKey(k).name }} can be left out. <div class="actions"><button class="btn" type="button" (click)="planWithout(k)">Plan again without it</button></div></div></li>
-              }
-              @for (c of cautionList.shown(); track c.id) {
-                <li><span class="mark warn"><app-icon name="flag" [size]="14" /></span><div><strong>Approvers acknowledge:</strong> {{ c.text | plain }}
-                  @if (ownerOf(c); as owner) {
-                    @if (!d.deploy && !d.actions.withdrawn && canReplan()) {
-                      @if (ownerFeature()) {
-                        <div class="actions"><button class="btn" type="button" (click)="openOwner(owner)" [disabled]="running()" [attr.aria-expanded]="ownerFor() === owner">{{ c.id.startsWith('owner-stand-in:') ? 'Change owner' : 'Choose owner in ' + d.target }}</button></div>
-                      } @else if (ownerFeature() === false) { <span class="sub">To pick someone in {{ d.target }} here, an admin can switch on "Choose owners in the target" under Settings, Features.</span> }
-                    }
-                    @if (ownerFor() === owner) {
-                      <div class="group" role="group" [attr.aria-label]="'Choose the owner in ' + d.target">
-                        <p>Pick the person in {{ d.target }} who will own what "{{ ownerFor() }}" owns in the sandbox. This plans the deployment again, and the new plan is approved again.</p>
-                        <form class="actions" (submit)="$event.preventDefault(); searchOwners()">
-                          <input class="grow" type="search" [ngModel]="ownerQuery()" (ngModelChange)="ownerQuery.set($event)" name="ownerQuery" placeholder="Name or email" [attr.aria-label]="'Search people in ' + d.target" autocomplete="off">
-                          <button class="btn" type="submit" [disabled]="ownerSearching() || ownerQuery().trim().length < 2"><app-icon name="search" />Search</button><button class="btn" type="button" (click)="ownerFor.set(null)">Cancel</button>
-                        </form>
-                        @if (ownerSearching()) { <p class="quiet" role="status">Searching {{ d.target }}...</p> }
-                        @if (ownerError(); as err) { <p class="error" role="alert">{{ err }}</p> }
-                        @if (ownerResults(); as r) {
-                          @if (ownerQuery().trim().length >= 2 && !r.people.length && !ownerSearching()) { <p>Nobody in {{ r.tenant }} matches "{{ ownerQuery() }}".</p> }
-                          @for (p of r.people; track p.id) {
-                            <div class="person"><div><strong>{{ p.displayName }}</strong><span class="sub">{{ p.name }}@if (p.email) {, {{ p.email }} }@if (p.state) {, <span [class.bad-text]="inactive(p)">{{ p.state }}</span> }</span></div>
-                              @if (inactive(p)) { <span class="quiet small">Inactive, can't own objects</span> } @else { <button class="btn" type="button" (click)="chooseOwner(p, false)" [disabled]="running()" [attr.aria-label]="'Use ' + p.displayName">Use</button> }</div>
-                          }
-                          @if (r.signedIn; as me) {
-                            <div class="person"><div><strong>Stand-in:</strong> {{ me.displayName }}<span class="sub">The person this app signs in to {{ r.tenant }} as. The report flags it as an owner to change after the deploy.</span></div>
-                              <button class="btn" type="button" (click)="chooseOwner(me, true)" [disabled]="running()">Use as stand-in</button></div>
-                          }
-                        }
-                        <label class="tick"><input type="checkbox" [ngModel]="rememberOwner()" (ngModelChange)="rememberOwner.set($event)" name="rememberOwner"><span>Remember for {{ d.target }}, so later deployments use the same person (admins only)</span></label>
-                        <p class="quiet small">First deployment and the right person isn't in {{ d.target }} yet? People come from aggregating the authoritative source. Aggregate it first and plan again, or use a stand-in now.</p>
-                      </div>
-                    }
-                  }</div></li>
-              }
-                @if (cautionList.pages() > 1) { <li class="pages"><app-pager [list]="cautionList" label="what approvers acknowledge" /></li> }
               @for (v of d.plan.visibility ?? []; track v.tenant + v.side) {
-                @for (w of v.warnings ?? []; track $index) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Sign-in scopes:</strong> {{ w | plain }}</div></li> }
                 @if (!v.problems.length) {
                   <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>{{ v.tenant }} ({{ v.side === 'source' ? 'sandbox' : 'target' }}) sign-in:</strong> user level {{ v.level?.join(', ') ?? 'not given' }}@if (v.counts.length) {; counts agree for {{ agreeingTypes(v) }}}.
                     @if (v.notes.length) { <span class="sub">Not checked: {{ v.notes.join(' ') }}</span> }</div></li>
                 }
               }
-              @for (f of reviewList.shown(); track $index) { <li><span class="mark warn"><app-icon name="eye" [size]="14" /></span><div><strong>Review:</strong> {{ splitKey(f.key).name }} - {{ f.message }}</div></li> }
-                @if (reviewList.pages() > 1) { <li class="pages"><app-pager [list]="reviewList" label="to review" /></li> }
               @if (d.plan.importCheck; as ic) {
                 <li><span class="mark" [class.ok]="!ic.errors.length && ic.status === 'COMPLETE'" [class.warn]="ic.errors.length || ic.status !== 'COMPLETE'"><app-icon [name]="ic.status === 'COMPLETE' ? 'check' : 'alert'" [size]="14" /></span><div><strong>SailPoint import preview:</strong> {{ ic.status === 'UNAVAILABLE' ? "couldn't run" : ic.status.toLowerCase() }}, {{ ic.errors.length }} {{ plural('error', ic.errors.length) }}, {{ ic.warnings.length }} {{ plural('warning', ic.warnings.length) }}. Nothing was changed.</div></li>
               }
@@ -391,21 +402,31 @@
                   }
                   @for (n of dep.notChecked; track $index) { <span class="sub">Not checked: {{ n | plain }}</span> }</div></li>
               }
-              @for (s of failingSources(); track s.name) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>{{ s.name }} was already failing</strong> before this change: {{ s.detail | plain }}. It won't count against this deploy.</div></li> }
             </ul>
-          </section>
+          </details>
+          @if (d.plan.kept?.length || d.plan.keptOwn || d.plan.replaceOwn) {
+            <details class="panel fold"><summary class="panel-head"><h3>What stays, and how it is written</h3></summary>
+              <ul class="lines">
+              @if (canReplan() && !d.deploy && !d.plan.git && (d.plan.keptOwn || d.plan.replaceOwn)) {
+                <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
+                  @if (d.plan.replaceOwn) { <strong>The sandbox's addresses and accounts replace the ones {{ d.target }} has.</strong> Keep {{ d.target }}'s own instead: }
+                  @else { <strong>{{ d.target }} keeps its own addresses and accounts</strong> where the sandbox has others (below). Only if they are really meant to change: }
+                  <button class="linklike" type="button" [disabled]="running() || working()" (click)="planAgainNow([], false, undefined, undefined, undefined, !d.plan.replaceOwn)">{{ d.plan.replaceOwn ? 'Plan again and keep them' : 'Plan again with the sandbox\'s' }}</button></div></li>
+              }
+              @for (w of d.plan.kept ?? []; track $index) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div>{{ w | plain }}</div></li> }
+              </ul>
+            </details>
+          }
 
           @if (d.plan.includedDependencies?.length) {
-            <section class="panel" aria-labelledby="deps">
-              <div class="panel-head"><h2 id="deps">Added because the chosen objects need them</h2><span class="quiet">{{ d.plan.includedDependencies!.length }}</span></div>
+            <details class="panel fold"><summary class="panel-head"><h3 id="deps">Added because the chosen objects need them</h3><span class="quiet">{{ d.plan.includedDependencies!.length }}</span></summary>
               <ul class="lines">@for (x of d.plan.includedDependencies!; track x.key) { <li><div><strong>{{ splitKey(x.key).name }}</strong><span class="sub">{{ splitKey(x.key).type }}, {{ x.reason === 'missing' ? 'not in ' + d.target : 'differs in ' + d.target }}, needed by {{ x.neededBy.map(n => splitKey(n.key).name).join(', ') }}</span></div></li> }</ul>
-            </section>
+            </details>
           }
 
           @if (d.plan.coverage; as cv) {
             @if (cv.sources.length) {
-              <section class="panel" aria-labelledby="sources">
-                <div class="panel-head"><h2 id="sources">Sources</h2></div>
+              <details class="panel fold"><summary class="panel-head"><h3 id="sources">Sources</h3><span class="quiet">{{ cv.sources.length }}</span></summary>
                 <ul class="lines">
                   @for (s of sourceList.shown(); track s.key) {
                     <li><span class="mark"><app-icon name="server" [size]="14" /></span><div><strong>{{ s.name }}</strong>&ngsp;<span class="quiet">({{ s.connectorType }})</span>: {{ s.routeReason }}
@@ -415,11 +436,10 @@
                   }
                 @if (sourceList.pages() > 1) { <li class="pages"><app-pager [list]="sourceList" label="sources" /></li> }
                 </ul>
-              </section>
+              </details>
             }
             @if (cv.workflows.length) {
-              <section class="panel" aria-labelledby="workflows">
-                <div class="panel-head"><h2 id="workflows">Workflows</h2></div>
+              <details class="panel fold"><summary class="panel-head"><h3 id="workflows">Workflows</h3><span class="quiet">{{ cv.workflows.length }}</span></summary>
                 <ul class="lines">
                   @for (w of workflowList.shown(); track w.key) {
                     <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div><strong>{{ w.name }}</strong>:
@@ -434,14 +454,13 @@
                   }
                 @if (workflowList.pages() > 1) { <li class="pages"><app-pager [list]="workflowList" label="workflows" /></li> }
                 </ul>
-              </section>
+              </details>
             }
           }
 
           @if (d.plan.substitutions?.length) {
-            <section class="panel" aria-labelledby="values">
-              <div class="panel-head"><h2 id="values">Values for {{ d.target }}</h2>@if (!viewOnly()) { <a routerLink="/deployment-settings" fragment="env">Values per tenant</a> }</div>
-              <p class="panel-note">Filled in for {{ d.target }} from Settings before anything is deployed. The approval covers the values shown here.</p>
+            <details class="panel fold"><summary class="panel-head"><h3 id="values">Values for {{ d.target }}</h3><span class="quiet">{{ d.plan.substitutions!.length }}</span></summary>
+              <p class="panel-note">Filled in for {{ d.target }} from Settings before anything is deployed. The approval covers the values shown here.@if (!viewOnly()) { <a routerLink="/deployment-settings" fragment="env">Values per tenant</a> }</p>
               @if (valueList.foundCount() > 25 || valueList.query()) { <div class="panel-body"><label class="field"><span>Search values</span><input type="search" [ngModel]="valueList.query()" (ngModelChange)="valueList.search($event)"></label></div> }
               <app-list-types [list]="valueList" label="values" />
               <div class="scroll" tabindex="0" role="region" aria-label="Values">
@@ -449,12 +468,11 @@
                   <tbody>@for (x of valueList.shown(); track $index) { <tr><td>@if (x.value) { <code>{{ x.value }}</code> } @else { <span class="quiet">Find and replace</span> }</td><th scope="row">{{ splitKey(x.key).name }}<span class="sub break">{{ splitKey(x.key).type }}, {{ x.path }}</span></th><td><span class="was">{{ x.from }}</span></td><td><span class="will">{{ x.to }}</span></td></tr> }</tbody></table>
               </div>
               <app-pager [list]="valueList" label="values" />
-            </section>
+            </details>
           }
 
           @if (d.plan.coverage?.secrets?.length) {
-            <section class="panel" aria-labelledby="secrets">
-              <div class="panel-head"><h2 id="secrets">Secrets in {{ d.target }}</h2></div>
+            <details class="panel fold"><summary class="panel-head"><h3 id="secrets">Secrets in {{ d.target }}</h3>@if (secretsToEnter(); as n) { <span class="badge warn">{{ n }} to enter</span> }</summary>
               <p class="panel-note">SailPoint never exports passwords or client secrets, and this app never keeps them. A secret already set in {{ d.target }} is {{ d.plan.replaceSecrets ? 'replaced only where the list says so' : 'never sent or changed' }}. A new one comes from an environment variable named in Settings, is typed on the deploy screen (sent with that deploy only), or is entered in SailPoint afterwards.</p>
               @if (secretList.foundCount() > 25 || secretList.query()) { <div class="panel-body"><label class="field"><span>Search secrets</span><input type="search" [ngModel]="secretList.query()" (ngModelChange)="secretList.search($event)"></label></div> }
               <app-list-types [list]="secretList" label="secrets" />
@@ -471,25 +489,23 @@
                   </tbody></table>
               </div>
               <app-pager [list]="secretList" label="secrets" />
-            </section>
+            </details>
           } @else if (!d.plan.coverage && d.plan.secrets?.length) {
-            <section class="panel" aria-labelledby="secrets">
-              <div class="panel-head"><h2 id="secrets">Secrets in {{ d.target }}</h2></div>
+            <details class="panel fold"><summary class="panel-head"><h3 id="secrets">Secrets in {{ d.target }}</h3></summary>
               <p class="panel-note">SailPoint never exports passwords or client secrets, and this app never keeps them. Anything marked "enter after deploy" is typed into SailPoint by someone who has it.</p>
               <ul class="lines">@for (x of d.plan.secrets!; track $index) { <li><div>{{ splitKey(x.key).name }}: {{ x.field }} ({{ x.state === 'kept' ? 'kept' : 'enter after deploy' }})</div></li> }</ul>
-            </section>
+            </details>
           }
 
           @if (checkRows().length) {
-            <section class="panel" aria-labelledby="chosen">
-              <div class="panel-head"><h2 id="chosen">Checks for this deployment</h2>
-                @if (d.plan.tookSeconds) { <span class="quiet">Making this plan took {{ d.plan.tookSeconds < 90 ? d.plan.tookSeconds + ' s' : (d.plan.tookSeconds / 60 | number: '1.0-0') + ' min' }}</span> }</div>
+            <details class="panel fold"><summary class="panel-head"><h3 id="chosen">Which checks were chosen</h3>
+                @if (d.plan.tookSeconds) { <span class="quiet">Making this plan took {{ d.plan.tookSeconds < 90 ? d.plan.tookSeconds + ' s' : (d.plan.tookSeconds / 60 | number: '1.0-0') + ' min' }}</span> }</summary>
               @if (d.plan.checksRefused?.length) { <p class="panel-note">Locked by your admin, so the author's change was not used: {{ d.plan.checksRefused!.join(', ') }}.</p> }
               <div class="scroll" tabindex="0" role="region" aria-label="Checks for this deployment">
                 <table class="table w600"><thead><tr><th scope="col">Check</th><th scope="col">Setting</th><th scope="col">Chosen by</th></tr></thead>
                   <tbody>@for (r of checkRows(); track r.label) { <tr><th scope="row">{{ r.label }}</th><td>{{ r.value }}</td><td [class.warn-text]="r.changed">{{ r.by }}</td></tr> }</tbody></table>
               </div>
-            </section>
+            </details>
           }
           @if (d.deploy) { <ng-container *ngTemplateOutlet="whatHappened" /> }
         }
@@ -719,7 +735,7 @@
             @if (d.approval.canDecide) {
               @if (madeAgain()) { <p class="bad-text" role="status"><strong>This plan was made again while you had it open.</strong> Read it again before you decide.</p> }
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
-              @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the {{ d.plan.cautions!.length === 1 ? 'caution' : d.plan.cautions!.length + ' cautions' }} under Pre-deploy checks.</p> }
+              @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the points under Needs your attention, the smaller ones too.</p> }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
                   <ul class="names">@for (x of allDeletes() ? d.plan.coverage!.deletes : d.plan.coverage!.deletes.slice(0, 25); track x.key) { <li>{{ typeLabel(x.key) }}: <strong>{{ splitKey(x.key).name }}</strong>@if (x.effect) { <span class="sub">{{ x.effect }}</span> }</li> }</ul>
@@ -834,8 +850,8 @@
           </section>
         }
 
-        <section class="panel" aria-labelledby="details">
-          <div class="panel-head"><h2 id="details">Details</h2></div>
+        <details class="panel fold">
+          <summary class="panel-head"><h2 id="details">Details</h2></summary>
           <dl class="facts">
             <div><dt>Ticket</dt><dd class="mono">{{ d.ticket || '-' }}</dd></div>
             @if (d.ticketStatus; as ts) { <div><dt>{{ ts.system }}</dt><dd>@if (ts.url) { <a [href]="ts.url" target="_blank" rel="noopener">{{ ts.found ? ts.status : 'not found' }}</a> } @else { {{ ts.found ? ts.status : 'not found' }} }</dd></div> }
@@ -850,7 +866,7 @@
             @if (d.plan.previousRun) { <div><dt>Continues</dt><dd><a routerLink="/deployment" [queryParams]="{ id: d.plan.previousRun }">{{ d.plan.previousRun }}</a></dd></div> }
           </dl>
           @if (d.deploy) { <details class="panel-foot"><summary>Approval</summary><ng-container *ngTemplateOutlet="approvalFacts" /></details> }
-        </section>
+        </details>
 
         <section class="panel" aria-labelledby="take">
           <div class="panel-head"><h2 id="take">Downloads</h2></div>

@@ -54,7 +54,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await idle();
     await admin.reload(); await settle(admin);
   };
-  const planned = async () => { await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 }); await admin.waitForSelector('h2:has-text("Pre-deploy checks")', { timeout: 60_000 }); await idle(); };
+  const planned = async () => { await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 }); await admin.waitForSelector('h2:has-text("Needs your attention")', { timeout: 60_000 }); await idle(); };
   const idle = async () => { await admin.waitForTimeout(400); await admin.waitForSelector('.running, .busy, .spin', { state: 'detached', timeout: 60_000 }).catch(() => undefined); await settle(admin); };
   const approve = async (id, before) => {
     await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);

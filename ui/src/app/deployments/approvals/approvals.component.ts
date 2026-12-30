@@ -8,7 +8,7 @@ import { ApprovalObjectsComponent } from './approval-objects.component';
 import { keepFresh } from '../keep-fresh';
 import { IconComponent } from '../../ui/icon.component';
 import { DeploymentsApiService } from '../deployments-api.service';
-import { ApprovalItem } from '../deployments.models';
+import { ApprovalItem, Point } from '../deployments.models';
 import { RISK_TEXT, plural, splitKey, typeWords, when } from '../deployments.utils';
 
 /** Every deployment waiting for approval on one page. Each one ticked is still decided, and recorded, on its own. */
@@ -53,7 +53,9 @@ export class ApprovalsComponent implements OnInit {
   });
   readonly easy = computed(() => this.mine().filter((a) => !a.openFirst && !a.held && a.risk?.level !== 'high'));
   readonly allEasy = computed(() => this.easy().length > 0 && this.easy().every((a) => this.chosen().has(a.id)));
-  readonly acknowledged = computed(() => this.picked().reduce((n, a) => n + a.cautions.length, 0));
+  readonly breaks = (a: { points: Point[] }): Point[] => a.points.filter((x) => x.weight === 'break');
+  readonly smaller = (a: { points: Point[] }): Point[] => a.points.filter((x) => x.weight === 'look');
+  readonly acknowledged = computed(() => this.picked().reduce((n, a) => n + a.points.length, 0));
 
   keys(a: ApprovalItem): string[] { return a.modifies.map((m) => m.key); }
   kindOf(a: ApprovalItem): string { return stageKind(this.frame.caps(), a.stage, a.target); }

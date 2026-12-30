@@ -22,6 +22,8 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **A plan starts with what matters.** The page opens with what has to be fixed and what could break something in the target, the worst first. Smaller points,
+  checks that ran, values and secrets are there with one click. Approvals, the change report, the PDF for the board and the plan in a pipeline's log keep the same order.
 - **Retiring an application.** Its role, access profiles and source can be deleted in one planned, approved deployment, in the
   right order (Settings, Features, "Retire sources, roles and profiles", off until switched on). The plan says who and what is
   affected. The verification fails when something that was to be deleted is still there. A rollback creates the objects again

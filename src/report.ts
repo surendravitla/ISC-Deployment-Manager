@@ -1,4 +1,5 @@
 /** Self-contained HTML change report for the change board and auditors. */
+import { Weight, points, said } from './priority';
 import { movedPeople } from './impact';
 import { fieldList, rollbackLines, verifyFailure } from './words';
 import { rulesNotLive } from './ruleapproval';
@@ -93,6 +94,9 @@ export function render(run: Run): string {
     '<h2>Scope</h2>',
     `<p>${addedKeys(p).length} added · ${Object.keys(p.modifies).length} modified · ${deletedKeys(p).length ? `${deletedKeys(p).length} deleted · ` : ''}${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
   ];
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${e(said(x))}</li>`);
+  if (of('fix').length) o.push('<h2>Had to be fixed first</h2><ul>', ...of('fix'), '</ul>');
+  o.push(`<h2>Could break something in ${e(p.target)}</h2><ul>`, ...(of('break').length ? of('break') : ['<li>Nothing found.</li>']), '</ul>');
   if (p.checks) {
     const by = (k: string) => {
       const c = p.checksChosen?.[k as keyof typeof p.checks] ?? 'default';
@@ -115,7 +119,7 @@ export function render(run: Run): string {
     if (p.importCheck.warnings.length) o.push('<ul>', ...p.importCheck.warnings.map((w) => `<li>${e(w)}</li>`), '</ul>');
   }
   for (const sec of coverageSections(p.coverage)) o.push(`<h2>${e(sec.title)}</h2><ul>`, ...sec.lines.map((l) => `<li>${e(l)}</li>`), '</ul>');
-  if (p.cautions?.length) o.push('<h2>Acknowledged by approving</h2><ul>', ...p.cautions.map((c) => `<li>${e(c.text)}</li>`), '</ul>');
+  if (of('look').length) o.push('<h2>Smaller points</h2><ul>', ...of('look'), '</ul>');
   if (p.visibility?.length) {
     o.push('<h2>What the sign-ins could see</h2><ul>');
     for (const v of p.visibility) {
@@ -125,11 +129,7 @@ export function render(run: Run): string {
     }
     o.push('</ul>');
   }
-  if (p.blockers?.length) o.push('<h2>Blockers</h2><ul>', ...p.blockers.map((w) => `<li class="bad">${e(w)}</li>`), '</ul>');
-  const high = (p.analysis?.findings ?? []).filter((f) => f.level === 'high');
-  if (high.length) o.push('<h2>Reviewed before approval</h2><ul>', ...high.map((f) => `<li><code>${e(f.key)}</code>: ${e(f.message)}</li>`), '</ul>');
   if (p.kept?.length) o.push('<h2>Good to know</h2><ul>', ...p.kept.map((w) => `<li>${e(w)}</li>`), '</ul>');
-  if (p.warnings.length) o.push('<h2>Warnings</h2><ul>', ...p.warnings.map((w) => `<li>${e(w)}</li>`), '</ul>');
   const realAdds = p.adds.filter((k) => !['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR'].includes(k.split('::')[0]));
   if (realAdds.length) o.push('<h3>Added</h3><ul>', ...realAdds.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
   const mods = Object.entries(p.modifies);
