@@ -12,7 +12,7 @@ import { IscClient } from './client';
 import { observationsOf } from './gate';
 import { featureOff, loadRules } from './platform';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
-import { declaredSecretNames, isMasked, looksSecret } from './secrets';
+import { declaredSecretNames, isMasked, looksSecret, SECRET_REMOVED, secretInText } from './secrets';
 
 export interface Caution { id: string; key: string; text: string; /** All objects of a caution that is said once for several. */ keys?: string[] }
 
@@ -146,7 +146,8 @@ export function plainSecrets(object: unknown, known: Set<string> = new Set()): s
     if (typeof v === 'string') {
       if (isMasked(v) || !v || known.has(name) || /^\$\{secret:/.test(v)) return;
       const code = v.length > 40 && /[;{}\n]/.test(v);
-      if (code ? IN_CODE.test(v) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(v) : looksSecret(name, v)) out.push(path);
+      if (secretInText(v)) out.push(path);
+      else if (code ? IN_CODE.test(v) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(v) : looksSecret(name, v)) out.push(path);
     } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`, name));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k, k);
   };
@@ -178,6 +179,9 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
         const v = valueAt(it.object?.definition, p);
         return typeof v === 'string' && v !== '' && !isMasked(v) && looksSecret(p.split('.').at(-1) ?? '', v);
       });
+      typed.push(...plainSecrets(it.object?.definition ?? {}).filter((p) => !typed.includes(p) && secretInText(String(valueAt(it.object?.definition, p) ?? ''))));
+      const gone = JSON.stringify(it.object?.definition ?? {}).includes(SECRET_REMOVED);
+      if (gone) out.blockers.push(`${key}: the export to Git took a secret out of its steps, and ${SECRET_REMOVED} stands in its place. Keep the secret in a workflow parameter in SailPoint, use the parameter in the step, and export the workflow again.`);
       if (typed.length) {
         out.cautions.push({ id: `typed-credentials:${key}`, key, text: `${key} has ${typed.length === 1 ? 'a credential' : `${typed.length} credentials`} typed into its steps `
           + `(${typed.slice(0, 4).join(', ')}${typed.length > 4 ? ', ...' : ''}). SailPoint exports these as they are, so they are copied to ${tenant} unchanged `

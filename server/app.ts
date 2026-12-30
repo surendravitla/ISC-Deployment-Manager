@@ -41,7 +41,7 @@ class HttpError extends Error {
 }
 
 /** Pages that a link may ask for. Anything else opens Deployments. */
-const PAGE = /^\/(deployments|approvals|deployment|deployment-new|deployment-settings|deployment-export|credentials)(\?[A-Za-z0-9._~%&=+:-]*)?(#[A-Za-z0-9_-]+)?$/;
+const PAGE = /^\/(deployments|approvals|deployment|deployment-new|deployment-settings|deployment-export|compare|credentials)(\?[A-Za-z0-9._~%&=+:-]*)?(#[A-Za-z0-9_-]+)?$/;
 export const pageOf = (v: unknown): string => (typeof v === 'string' && v.length < 300 && PAGE.test(v) ? v : '/deployments');
 
 const TYPES: Record<string, string> = {

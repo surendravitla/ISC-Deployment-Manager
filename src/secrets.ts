@@ -332,6 +332,29 @@ export function setAt(obj: any, p: Path, value: unknown): void {
   v[p[p.length - 1] as any] = value;
 }
 
+const NAMED = '(?:[a-z0-9]+[_-])*(?:secret|password|passwd|pwd|passphrase|assertion|api[_-]?key)|(?:access|refresh|id|api|auth|bearer|user)[_-]?token|token';
+const IN_FORM = new RegExp(`((?:^|[?&])(?:${NAMED})=)([^&\\s"'<>]{6,})`, 'gi');
+const IN_JSON = new RegExp(`(\\\\?"(?:${NAMED}|authorization)\\\\?"\\s*:\\s*\\\\?")((?:Bearer |Basic )?[^"\\\\]{6,})`, 'gi');
+/** What stands for a value that is filled in later, or for one that isn't there. */
+const FILLED_IN = /\{\{|\$\.|%%[A-Z0-9_:]+%%|\$\{|^\*+$|^SECRET-REMOVED$/;
+export const SECRET_REMOVED = 'SECRET-REMOVED';
+
+/** Replaces secrets inside a longer text: the body of a web request (client_id=...&client_secret=...), its JSON, or an address. Code is left alone. */
+export function hideInText(v: string, mark: string): string {
+  const swap = (all: string, before: string, value: string) => (FILLED_IN.test(value) ? all : `${before}${mark}`);
+  if (/^\s*[[{]/.test(v)) return v.replace(IN_JSON, swap);
+  return /\s/.test(v.trim()) || !v.includes('=') ? v : v.replace(IN_FORM, swap);
+}
+export const secretInText = (v: string): boolean => hideInText(v, '') !== v;
+
+/** The values of a change for people to read: whatever is a secret is only named. */
+export function shownValue(path: string, v: unknown): unknown {
+  const leaf = path.replace(/\[[^\]]*\]/g, '').split('.').pop() ?? '';
+  if (typeof v === 'string') return v && !isMasked(v) && looksSecret(leaf, v) ? '(not shown)' : hideInText(v, '(not shown)');
+  if (Array.isArray(v)) return v.map((x) => shownValue(path, x));
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shownValue(k, x)])) : v;
+}
+
 /** Text that looks like a secret, for scanning files before they leave the app (Git export). */
 export function looksSecret(key: string, value: unknown): boolean {
   if (typeof value !== 'string' || !value) return false;

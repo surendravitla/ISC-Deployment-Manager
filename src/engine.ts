@@ -30,7 +30,7 @@ import { importConfig } from './spimport';
 import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport, stageExport, exportExtras, exportable } from './gitexport';
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
-import { looksSecret } from './secrets';
+import { shownValue } from './secrets';
 import { compare, compareForDeploy } from './drift';
 import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
 import { readLock, removeLock, writeLock } from './settingslock';
@@ -1763,7 +1763,7 @@ export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null
     step('Comparing');
     const l = normalize({ ...x, objects: x.objects }), r = normalize({ ...y, objects: y.objects });
     const res = compare(l, r);
-    const say = (v: unknown, path: string) => { const t = typeof v === 'string' ? v : JSON.stringify(v ?? null); return v !== null && looksSecret(path.split('.').at(-1) ?? '', t) ? '(a secret)' : t.slice(0, 500); };
+    const say = (v: unknown, path: string) => { const t = shownValue(path, v); return (typeof t === 'string' ? t : JSON.stringify(t ?? null)).slice(0, 500); };
     const out: TenantComparison = { at: now(), by: viewer.name, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
       same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length,
       changed: Object.fromEntries(Object.entries(res.changed).map(([k, cs]) => [k, cs.slice(0, 50).map((c) => ({ path: c.path, left: say(c.left, c.path), right: say(c.right, c.path) }))])) };
@@ -2100,7 +2100,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCredentials(o), () => runDueDigest(o), () => runDueRetention(o), () => forwardDue(o)]) {
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCredentials(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
       try {
         await step();
       } catch {
@@ -3349,9 +3349,18 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   return all;
 }
 
+/** A prepared export that nobody saved within a day is removed: it is a plain copy of the tenant's configuration. */
+function forgetOldExports(dir: string, at = Date.now()): void {
+  for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+    const m = /^export-(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)/.exec(f);
+    if (m && at - Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) > 24 * 3600_000) rmSync(join(dir, f), { recursive: true, force: true });
+  }
+}
+
 function stagedExport(o: EngineOptions, exportId: unknown): ExportPreview {
   const id = String(exportId ?? '');
   if (!/^export-\d{14,17}$/.test(id)) throw new EngineError('Unknown export.', 404);
+  forgetOldExports(join(dataDirOf(o), 'git-exports'));
   const f = join(dataDirOf(o), 'git-exports', `${id}.json`);
   if (!existsSync(f)) throw new EngineError('This export is no longer staged. Preview it again.', 404);
   return JSON.parse(readText(f)) as ExportPreview;

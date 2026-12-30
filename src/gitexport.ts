@@ -17,7 +17,7 @@ import { IscClient, IscError } from './client';
 import { getNamed } from './endpoints';
 import { Reference, SECRET_PREFIX, idIndex, isSecretToken, mustBlank, referencesIn, tokenize, withoutVolatile } from './gitfiles';
 import { RepoAccess, gitWith, workingCopy } from './gitsource';
-import { canon, pathText } from './secrets';
+import { canon, pathText, SECRET_REMOVED, hideInText, secretInText } from './secrets';
 import { secretNames } from './sourceroute';
 import { SpItem, keyOf } from './spconfig';
 import { parameters } from './workflowroute';
@@ -42,7 +42,8 @@ function scan(obj: unknown, file: string, values: TenantValue[], key?: string): 
   const walk = (v: unknown, p: (string | number)[]) => {
     if (typeof v === 'string') {
       if (isSecretToken(v)) out.push({ file, path: pathText(p), kind: 'secret', text: `Not written. A deploy from Git reads it from the variable ${SECRET_PREFIX}${v.slice(9, -1)}.` });
-      else if (mustBlank(String(p[p.length - 1] ?? ''), v)) out.push({ file, path: pathText(p), kind: 'secret', text: 'Looks like a secret: removed from the file.' }); }
+      else if (mustBlank(String(p[p.length - 1] ?? ''), v)) out.push({ file, path: pathText(p), kind: 'secret', text: 'Looks like a secret: removed from the file.' });
+      else if (secretInText(v)) out.push({ file, path: pathText(p), kind: 'secret', text: `Holds a secret inside longer text. It is taken out, and ${SECRET_REMOVED} stands in its place, so this file can't be deployed as it is. In SailPoint, keep the secret in a workflow parameter and use that here.` }); }
     else if (Array.isArray(v)) v.forEach((x, i) => walk(x, [...p, i]));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, [...p, k]);
   };
@@ -59,7 +60,7 @@ export function exportable(items: SpItem[], never: string[]): SpItem[] {
 
 /** Blanks secret-looking values, so nothing that looks like a secret ever reaches a file. */
 function blankSecrets(v: unknown, key = ''): unknown {
-  if (typeof v === 'string') return mustBlank(key, v) ? '' : v;
+  if (typeof v === 'string') return mustBlank(key, v) ? '' : hideInText(v, SECRET_REMOVED);
   if (Array.isArray(v)) return v.map((x) => blankSecrets(x, key));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blankSecrets(x, k)]));
   return v;

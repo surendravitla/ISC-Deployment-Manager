@@ -36,7 +36,7 @@ import { Matched, matchReferences } from './matchrefs';
 import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
-import { looksSecret, secretPaths } from './secrets';
+import { looksSecret, shownValue, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
@@ -634,7 +634,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const p: Plan = {
     runId: run.id, created: now(), ticket: o.ticket, title: o.title || o.ticket, author: o.author, ...(o.writers?.length ? { writers: o.writers } : {}),
     target: target.tenantName, bundleHash: canonicalHash(bundle), objectCount: bundle.objects.length,
-    adds: res.onlyLeft, modifies, notInBundle: res.onlyRight.length,
+    adds: res.onlyLeft, modifies: Object.fromEntries(Object.entries(modifies).map(([k, cs]) => [k, cs.map((c) => ({ ...c, target: shownValue(c.path, c.target), bundle: shownValue(c.path, c.bundle) }))])), notInBundle: res.onlyRight.length,
     warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
     kept: linesOnce([...(movesPeople.length ? [`${movesPeople.join(', ')}: SailPoint works the change out for everybody in the profile by itself, at the latest with its daily processing. The app can't hold that back, so look at the numbers of people above first.`] : []),

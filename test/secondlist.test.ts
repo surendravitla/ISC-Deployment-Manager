@@ -245,3 +245,28 @@ test('an identity profile that fills an identity attribute the target lacks is b
   await plan('CHG91', ['IDENTITY_PROFILE::Acme People', 'IDENTITY_OBJECT_CONFIG::Identity']);
   assert.doesNotMatch(json('runs/CHG91/plan.json').blockers.join(), /costCentre/);
 });
+
+test('a secret inside the body of a request: named in the plan, shown nowhere, taken out of a Git export, and such a file is not deployed', async () => {
+  const { hideInText, secretInText } = await import('../src/secrets');
+  const { stageExport } = await import('../src/gitexport');
+  const { mkdtempSync } = await import('node:fs');
+  const form = 'grant_type=client_credentials&client_id=abc&client_secret=s3cr3t-value-1';
+  assert.equal(hideInText(form, 'X'), 'grant_type=client_credentials&client_id=abc&client_secret=X');
+  assert.equal(hideInText('{"user":"a","password":"hunter-22","n":1}', 'X'), '{"user":"a","password":"X","n":1}');
+  assert.equal(hideInText('https://x.example/a?api_key=abcdef123&b=1', 'X'), 'https://x.example/a?api_key=X&b=1');
+  for (const ok of ['client_secret={{$.trigger.secret}}', '{"token":"{{$.a.b}}"}', 'client_secret=%%HOOK_KEY%%', 'String password = getPassword(user);', 'tokenUrl=https://acme.example/t', 'grant_type=client_credentials', 'Please enter your password: it is needed']) assert.equal(secretInText(ok), false, ok);
+  const { sbx, prd } = env;
+  const flow = (body: string, id: string) => item('WORKFLOW', 'Acme Call', { name: 'Acme Call', enabled: false, definition: { start: 'A', steps: { A: { actionId: 'sp:http', attributes: { url: 'https://a.example', body } } } } }, id);
+  sbx.add(flow(form, 'S-W')); prd.add(flow(form.replace('value-1', 'value-0'), 'P-W'));
+  await plan('CHG95', ['WORKFLOW::Acme Call'], { min_approvals: 0 });
+  const p = json('runs/CHG95/plan.json');
+  assert.match(JSON.stringify(p.cautions), /Acme Call has a credential typed into its steps \(steps\.A\.attributes\.body\)/);
+  for (const f of ['plan.json', 'plan.md', 'report.html']) assert.doesNotMatch(readFileSync(`runs/CHG95/${f}`, 'utf8'), /s3cr3t/, f);
+  const pv = stageExport([flow(form, 'S-W')], [], mkdtempSync('/tmp/iscdm-git-'), '');
+  const text = readFileSync(`${pv.staged}/${pv.files[0].path}`, 'utf8');
+  assert.match(text, /client_secret=SECRET-REMOVED/); assert.doesNotMatch(text, /s3cr3t/);
+  assert.match(pv.findings.map((f) => f.text).join(), /Holds a secret inside longer text/);
+  sbx.add(flow(form.replace('s3cr3t-value-1', 'SECRET-REMOVED'), 'S-W'));
+  await plan('CHG96', ['WORKFLOW::Acme Call'], { min_approvals: 0 });
+  assert.match(json('runs/CHG96/plan.json').blockers.join(), /took a secret out of its steps/);
+});

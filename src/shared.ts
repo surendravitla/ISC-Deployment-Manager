@@ -22,7 +22,7 @@ let home: { dir: string; mark: string } | null = null;
 /** Raised when a version keeps something in a way that the versions before it would read wrongly. 1 was version 1.1. */
 export const DATA_FORMAT = 2;
 /** Not copied before an update: the deployments themselves are only ever added to, and the others are made again. */
-const NOT_BACKED_UP = /^(runs|jobs|locks|logs|cache|scans?|exports?|backup-.*|folder\.id)$/i;
+const NOT_BACKED_UP = /^(runs|jobs|locks|logs|cache|scans?|exports?|git-exports|backup-.*|folder\.id)$/i;
 
 /**
  * Called at the start, before anything is read. A folder that a newer version has written is refused, and says which one and where

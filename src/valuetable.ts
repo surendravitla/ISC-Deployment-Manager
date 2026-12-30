@@ -6,7 +6,7 @@
  */
 import { SECRET_PREFIX, secretVarName, tenantSlug } from './secretvars';
 import { Extras, SecretEnv, TenantValue } from './extras';
-import { Path, declaredSecretNames, looksSecret, pathText, secretPaths } from './secrets';
+import { Path, declaredSecretNames, looksSecret, secretInText, pathText, secretPaths } from './secrets';
 import { SpItem, keyOf } from './spconfig';
 import { fieldPath, valueFor } from './tenantvalues';
 import { readXlsx, writeXlsx } from './xlsx';
@@ -369,7 +369,7 @@ export function likelyFields(it: SpItem): { path: Path; value: string }[] {
     if (Array.isArray(n)) { n.forEach((x, i) => walk(x, [...p, i])); return; }
     if (n && typeof n === 'object') { for (const [k, x] of Object.entries(n)) if (!RUN_STATE.test(k) && !/['\]]/.test(k)) walk(x, [...p, k]); return; }
     const leaf = String([...p].reverse().find((k) => typeof k === 'string') ?? '');
-    if (!secret.has(pathText(p)) && !looksSecret(leaf, n) && differsByTenant(leaf, n)) out.push({ path: p, value: String(n) });
+    if (!secret.has(pathText(p)) && !looksSecret(leaf, n) && !secretInText(String(n)) && differsByTenant(leaf, n)) out.push({ path: p, value: String(n) });
   };
   for (const part of PARTS[String(it.self?.type)] ?? []) walk((it.object as any)?.[part], [part]);
   return out;

@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { basename, join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { secretsKey } from './connections';
-import { looksSecret } from './secrets';
+import { looksSecret, hideInText } from './secrets';
 import { writeAtomic } from './shared';
 import { readText } from './text';
 
@@ -52,7 +52,7 @@ export const readSealed = <T = any>(dataDir: string, path: string, fallback?: T)
 
 /** Text that looks like a credential is blanked, for copies that leave the app (evidence). */
 export function blankCredentials(v: unknown, key = ''): unknown {
-  if (typeof v === 'string') return looksSecret(key, v) ? '' : v;
+  if (typeof v === 'string') return looksSecret(key, v) ? '' : hideInText(v, '');
   if (Array.isArray(v)) return v.map((x) => blankCredentials(x, key));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blankCredentials(x, k)]));
   return v;
