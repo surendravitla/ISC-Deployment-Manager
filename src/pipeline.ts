@@ -23,6 +23,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
+import { folderTrouble } from './shared';
 import { TYPE_LABELS, fieldList } from './words';
 import { Coverage, PSEUDO_TYPES, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
@@ -1386,7 +1387,7 @@ export const resumeLimitHours = (): number => Number(process.env.ISCDM_RESUME_LI
 
 /** The deploy stopped part-way and can be resumed (or rolled back). */
 export class DeployPaused extends IscError {
-  constructor(message: string, readonly reason: PauseReason, readonly until?: string) {
+  constructor(message: string, readonly reason: PauseReason, readonly until?: string, /** The folder with the records was away: the step goes on by itself when it is back. */ readonly folder = false) {
     super(message, 409);
     this.name = 'DeployPaused';
   }
@@ -1395,6 +1396,7 @@ export const isDeployPaused = (e: unknown): e is DeployPaused => e instanceof De
 
 /** Why a write failed, if it is the kind of reason that passes by itself. */
 export function pauseReasonOf(e: unknown): PauseReason | null {
+  if (folderTrouble(e)) return 'unavailable';
   if (rl.isRateLimitWait(e)) return 'rate';
   const status = (e as { status?: number })?.status;
   if (status === 429) return 'rate';
@@ -1657,11 +1659,11 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     run.save('deploy.json', record);
     noteNeverReached();
     run.audit('deploy-paused', actor, { reason, message: message.slice(0, 500), until: until ?? null, written: writtenBefore(j), resumeBy: resumeByOf(j).toISOString() });
-    const why = (e as Error).name === 'FolderAway' ? "the folder with the deployments couldn't be reached" : reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
+    const why = folderTrouble(e) ? "the folder with the deployments couldn't be reached" : reason === 'rate' ? "the tenant's SailPoint allowance is used up" : reason === 'sign-in' ? 'SailPoint no longer accepted the sign-in'
       : reason === 'busy' ? 'SailPoint was running another job of the same kind' : "SailPoint didn't answer, or had an error of its own";
     throw new DeployPaused(`Deploy paused after ${writtenBefore(j).length} of ${objs.length + importable.length} objects because ${why}. `
       + `${until ? `It can resume from ${rl.moment(until)}. ` : ''}Resume it by ${rl.moment(resumeByOf(j))}, or roll back what was written.
-${message}`, reason, until);
+${message}`, reason, until, folderTrouble(e));
   };
 
   // A write SailPoint answered with an error didn't happen; only one left without any answer may have.

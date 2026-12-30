@@ -448,7 +448,8 @@ first, lifecycle states last).
 
 ### Secrets
 
-The app never stores a secret value and has no vault integration in this version.
+Secrets of your sources, workflows and other objects are never stored. The app's own credentials (the API clients of the tenants, email,
+tickets, the Git repository) are kept encrypted, see "Connections and secrets". There is no vault integration in this version.
 
 - **Raw tenant exports are sealed on disk.** SailPoint returns some credentials in plain text, such as a client
   secret or an `Authorization` header typed into a workflow's HTTP step. The bundle, the rollback point

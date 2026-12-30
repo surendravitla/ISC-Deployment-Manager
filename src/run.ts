@@ -14,10 +14,10 @@
 import { stillMine } from './slowdown';
 import { readText } from './text';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isSealedName, open, seal } from './sealed';
-import { HOST, writeAtomic, makeDir, mustBeThere } from './shared';
+import { HOST, writeAtomic, makeDir, mustBeThere, whenThere } from './shared';
 import { userInfo } from 'node:os';
 import { stable } from './spconfig';
 
@@ -66,10 +66,14 @@ export class Run {
     if (!existsSync(p)) {
       if (!existsSync(this.dir)) mustBeThere(this.dataDir);
       if (fallback !== undefined) return fallback;
-      throw new Error(`${p} not found - run the earlier step first.`);
+      // Not there although it has to be: on a share that is just going or coming back it is, a moment later.
+      try { whenThere(() => statSync(p)); } catch (e) {
+        if ((e as Error).name === 'FolderAway') throw e;
+        throw new Error(`${p} not found - run the earlier step first.`);
+      }
     }
     try {
-      const v = open<T>(this.dataDir, readText(p));
+      const v = open<T>(this.dataDir, whenThere(() => readText(p)));
       if (ALWAYS_AN_OBJECT.has(name) && (!v || typeof v !== 'object' || Array.isArray(v))) throw new SyntaxError('not what belongs in it');
       return v;
     } catch (e) {
@@ -80,11 +84,11 @@ export class Run {
   }
 
   save(name: string, data: unknown): string {
-    stillMine();
+    whenThere(stillMine);
     const p = join(this.dir, name);
     // Written under another name first: the app stopping part-way never leaves half a file behind.
-    if (typeof data !== 'string' && isSealedName(name)) writeAtomic(p, seal(this.dataDir, data));
-    else writeAtomic(p, typeof data === 'string' ? data : `${JSON.stringify(data, null, 2)}\n`);
+    const text = typeof data !== 'string' && isSealedName(name) ? seal(this.dataDir, data) : typeof data === 'string' ? data : `${JSON.stringify(data, null, 2)}\n`;
+    whenThere(() => writeAtomic(p, text));
     return p;
   }
 
@@ -95,14 +99,16 @@ export class Run {
   }
 
   audit(event: string, actor = '', details: Record<string, unknown> = {}): void {
-    stillMine();
+    whenThere(stillMine);
     // The time, the event and the person are the entry's own: a detail of the same name never replaces them.
     const entry = { at: now(), event, actor };
     // Each entry carries the SHA-256 of the line before it, so a line changed or taken out later shows.
     const file = join(this.dir, 'audit.jsonl');
-    const lines = existsSync(file) ? readText(file).split('\n').filter((l) => l.trim()) : [];
-    const prev = lines.length ? lineHash(lines[lines.length - 1]) : '';
-    appendFileSync(file, `${JSON.stringify({ ...entry, ...details, ...madeFrom(), ...entry, prev })}\n`);
+    whenThere(() => {
+      const lines = existsSync(file) ? readText(file).split('\n').filter((l) => l.trim()) : [];
+      const prev = lines.length ? lineHash(lines[lines.length - 1]) : '';
+      appendFileSync(file, `${JSON.stringify({ ...entry, ...details, ...madeFrom(), ...entry, prev })}\n`);
+    });
   }
 
   /**

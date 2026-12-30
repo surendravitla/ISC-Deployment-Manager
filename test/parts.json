@@ -417,7 +417,7 @@
   "A plan whose target has no value for a placeholder it uses is marked Needs fixing. Never put passwords or secrets",
   "When a sandbox owner isn't in a target, the plan lets the author pick someone there. Choices remembered by an admin are used by every later deployment to that",
   "Nothing remembered",
-  "SailPoint never exports passwords or client secrets. This app never stores a secret value. A secret already set in the target is never sent or changed. A new",
+  "SailPoint never exports passwords or client secrets. This app never stores a secret of a source or another object. Its own credentials, under Connections, are kept encrypted. A secret already set in the target is never sent or changed. A new",
   "Values per tenant are saved as placeholders, and secrets are never written. Needs \"Export to Git\" or \"Deploy from Git\" under",
   "Sent by email, Teams, Slack or your webhook, whichever are set up under",
   "Connect ServiceNow or Jira under",

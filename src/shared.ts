@@ -84,11 +84,45 @@ export function mustBeThere(dir: string): void {
 /** Longest a running step waits for a folder that has gone away: then it stops, and says why. */
 const AWAY_MS = Number(process.env.ISCDM_FOLDER_WAIT_MS) || 30 * 60_000;
 let seenAt = 0;
+/** What Windows and Linux say when a network folder can't be reached. A right that is missing or a full disk is something else. */
+const GONE = /^(ENOENT|UNKNOWN|EIO|ENXIO|ENODEV|ENOTCONN|ESTALE|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|EHOSTDOWN|ENETDOWN|ECONNRESET|ECONNABORTED|EPIPE|EBADF|ENOTDIR)$/;
+const within = (p: string): boolean => { if (!home) return false; const b = relative(home.dir, p); return !b.startsWith('..') && !isAbsolute(b); };
+
+/**
+ * Whether the folder everything is kept in takes a write now. Windows goes on answering for a share from its memory for a while after the
+ * network is gone, files included, so reading its mark is not enough.
+ */
+function takesWrites(dir: string): boolean {
+  const p = join(dir, `.here-${OWNER.replace(/[^A-Za-z0-9._-]/g, '_')}`);
+  try { writeFileSync(p, ''); } catch (e) { return !GONE.test(String((e as NodeJS.ErrnoException).code)); }
+  try { unlinkSync(p); } catch { /* taken away with the next one */ }
+  return true;
+}
+
+/** An error of the folder itself: it is away, or was when this was tried. */
+export function folderTrouble(e: unknown): boolean {
+  if ((e as Error)?.name === 'FolderAway') return true;
+  const x = e as NodeJS.ErrnoException | undefined;
+  return !!x?.path && GONE.test(String(x.code)) && within(x.path);
+}
+
+/** How long a read or write of the records is tried again on the spot: enough for a share that is just coming back. */
+const SETTLE_MS = Number(process.env.ISCDM_FOLDER_SETTLE_MS) || 10_000;
+/** Reads or writes something in the folder; one that is away for a moment gets that moment, and is said to be away after it. */
+export function whenThere<T>(work: () => T): T {
+  for (const until = Date.now() + SETTLE_MS; ;) {
+    try { return work(); } catch (e) {
+      if (!home || !folderTrouble(e) || (markOf(home.dir) === home.mark && takesWrites(home.dir))) throw e;
+      if (Date.now() >= until) throw new FolderAway(home.dir);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    }
+  }
+}
 /** Waits until the folder is back. `told` hears that it is away, and that it is there again. */
-export async function folderBack(dir: string, told: (away: boolean) => void, pauseMs = 2_000): Promise<void> {
-  if (!home || home.dir !== dir || Date.now() - seenAt < 1_000) return;
+export async function folderBack(dir: string, told: (away: boolean) => void, sure = false, pauseMs = 2_000): Promise<void> {
+  if (!home || home.dir !== dir || (!sure && Date.now() - seenAt < 1_000)) return;
   for (let until = Date.now() + AWAY_MS, waited = false; ; waited = true) {
-    if (markOf(dir) === home.mark) { seenAt = Date.now(); if (waited) told(false); return; }
+    if (markOf(dir) === home.mark && takesWrites(dir)) { seenAt = Date.now(); if (waited) told(false); return; }
     if (Date.now() >= until) throw new FolderAway(dir);
     told(true);
     await new Promise((r) => { setTimeout(r, pauseMs); });
@@ -209,7 +243,7 @@ export function acquire(dataDir: string, name: string, what = 'This', staleMs = 
           let cur = readLock(p);
           if (!cur) {
             mustBeThere(dataDir);
-            try { const fd = openSync(p, 'wx'); try { writeSync(fd, body()); } finally { closeSync(fd); } } catch { /* somebody else has it now */ }
+            try { const fd = openSync(p, 'wx'); try { writeSync(fd, body()); } finally { closeSync(fd); } } catch (e) { if (folderTrouble(e)) throw new FolderAway(dataDir); /* somebody else has it now */ }
             cur = readLock(p);
           }
           if (cur?.owner !== OWNER) throw new LockLost();

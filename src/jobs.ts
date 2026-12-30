@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { clock, isRateLimitWait } from './ratelimit';
 import { BUSY_IDENTITIES, OTHER_IMPORT, SlowDown, guarded, hearingWaits } from './slowdown';
-import { HOST, OWNER, acquire, ageOf, folderBack, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
+import { HOST, OWNER, acquire, ageOf, folderBack, folderTrouble, lockHeld, mustBeThere, processAlive, writeAtomic, makeDir } from './shared';
 
 /** How often a running job renews its heartbeat, and how old one may get before the job counts as stopped. */
 const HEARTBEAT_MS = Number(process.env.ISCDM_HEARTBEAT_MS ?? 30_000);
@@ -160,7 +160,18 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
   beat.unref?.();
   void (async () => {
     try {
-      job.result = await guarded(() => { lock.mine(); tenantLock?.mine(); }, () => hearingWaits(slowed, () => work(step)), () => folderBack(dataDir, away));
+      for (let again = 0; ; again++) {
+        try {
+          job.result = await guarded(() => { lock.mine(); tenantLock?.mine(); }, () => hearingWaits(slowed, () => work(step)), () => folderBack(dataDir, away));
+          break;
+        } catch (e) {
+          // The folder went away in the middle of something. The step is started again when it is back, as after a restart: what was done is known.
+          if (again >= 5 || !(folderTrouble(e) || (e as { folder?: boolean }).folder)) throw e;
+          note('The folder with the deployments went away in the middle of this step');
+          await folderBack(dataDir, away, true);
+          lock.renew(); tenantLock?.renew();
+        }
+      }
       job.status = 'succeeded';
       job.step = 'Done';
     } catch (e) {

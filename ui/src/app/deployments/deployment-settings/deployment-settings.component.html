@@ -717,7 +717,7 @@
             <h2 tabindex="-1" id="h-secrets">Secrets</h2>
             <button class="btn" type="button" [disabled]="!canEdit()" (click)="addSecretEnv()"><app-icon name="plus" />Environment variable</button>
           </div>
-          <p class="panel-note">SailPoint never exports passwords or client secrets. This app never stores a secret value. A secret already set in the target is never sent or changed. A new one is entered in SailPoint after the deploy, typed on the deploy screen (sent with that deploy only), or read from an environment variable on the deploying computer. Only the variable's name is kept here.</p>
+          <p class="panel-note">SailPoint never exports passwords or client secrets. This app never stores a secret of a source or another object. Its own credentials, under Connections, are kept encrypted. A secret already set in the target is never sent or changed. A new one is entered in SailPoint after the deploy, typed on the deploy screen (sent with that deploy only), or read from an environment variable on the deploying computer. Only the variable's name is kept here.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="Secrets"><table class="table w600 edit">
             <thead><tr><th scope="col">Object</th><th scope="col">Field</th><th scope="col">Tenant</th><th scope="col">Environment variable</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
             <tbody>

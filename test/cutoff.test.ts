@@ -1,6 +1,7 @@
 /** A rollback that is cut off, and a shared folder that goes away. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -83,5 +84,24 @@ test('a step that runs while the folder goes away waits for it and goes on by it
   renameSync(d, `${d}-away`);
   assert.throws(() => run.load('plan.json'), FolderAway);
   renameSync(`${d}-away`, d);
+  rmSync(d, { recursive: true, force: true });
+});
+
+test('a folder that goes away between a write to the tenant and its record: a moment is waited out on the spot, longer and the step starts again', { skip: process.platform === 'win32' }, async () => {
+  const d = mkdtempSync(join(tmpdir(), 'iscdm-home-'));
+  rememberHome(d);
+  const { startJob, waitForJob } = await import('../src/jobs');
+  // Taken away and brought back by another program, as a network does it, whatever this one is doing.
+  const away = (seconds: number) => { renameSync(d, `${d}-away`); spawn('sh', ['-c', `sleep ${seconds}; mv "${d}-away" "${d}"`], { stdio: 'ignore' }).unref(); };
+  const run = new Run(join(d, 'runs', 'W2'));
+  let times = 0;
+  const short = startJob(d, 'deploy', 'W2', 'test-deployer', async (step) => { step('Writing'); times++; away(1.5); run.save('one.json', {}); run.audit('written', 'x'); });
+  assert.deepEqual([(await waitForJob(d, short.id)).status, times, run.has('one.json')], ['succeeded', 1, true]);
+  times = 0;
+  const long = startJob(d, 'verify', 'W2', 'test-deployer', async (step) => { step('Writing'); if (!times++) away(12); run.save('two.json', {}); });
+  const end = await waitForJob(d, long.id);
+  assert.deepEqual([end.status, times, run.has('two.json')], ['succeeded', 2, true]);
+  assert.match(end.log!.map((l) => l.text).join('|'), /went away in the middle of this step/);
+  assert.deepEqual(readdirSync(d).filter((f) => f.startsWith('.here-')), []);
   rmSync(d, { recursive: true, force: true });
 });
