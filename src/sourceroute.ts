@@ -90,7 +90,7 @@ export async function readSource(client: IscClient, name: string, dataDir?: stri
   const list = await listNamed<any>(client, `Find source ${name}`, 'sources', {}, { filters: `name eq "${name.replace(/"/g, '\\"')}"` });
   const hit = list.find((s) => s.name === name);
   if (!hit) return null;
-  return getNamed(client, `Read source ${name}`, 'source', { id: String(hit.id) });
+  return getNamed(client, `Read source ${name}`, 'source', { id: String(hit.id) }).catch((e) => { if ((e as IscError).status === 404) return null; throw e; });
 }
 
 /** Some tenants leave the cluster out of exported sources. Where the deployment names one, the target's own is read. */

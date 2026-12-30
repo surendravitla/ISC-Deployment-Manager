@@ -121,7 +121,13 @@ export async function exportExtras(client: IscClient, all: SpItem[], items: SpIt
   const sources = new Map<string, any>();
   const queue = items.filter((x) => x.self?.type === 'SOURCE' && x.self.id);
   const next = async (): Promise<void> => {
-    for (let it = queue.shift(); it; it = queue.shift()) sources.set(String(it.self!.name), await getNamed(client, `Read source ${it.self!.name}`, 'source', { id: String(it.self!.id) }));
+    for (let it = queue.shift(); it; it = queue.shift()) {
+      try { sources.set(String(it.self!.name), await getNamed(client, `Read source ${it.self!.name}`, 'source', { id: String(it.self!.id) })); } catch (e) {
+        // Somebody deleted it while the tenant was being read: it is left out, like anything that isn't there.
+        if ((e as IscError).status !== 404) throw e;
+        items.splice(items.indexOf(it), 1);
+      }
+    }
   };
   await Promise.all(Array.from({ length: 4 }, next));
   const uses = items.some((x) => x.self?.type === 'WORKFLOW' && JSON.stringify(x.object ?? {}).includes('"paramID"'));

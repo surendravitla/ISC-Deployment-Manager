@@ -337,3 +337,13 @@ test('an object renamed after the deployment is not taken for one the export lef
   const there = env.prd.objects['GOVERNANCE_GROUP::Acme G']; there.object!.name = 'Acme G2'; there.self!.name = 'Acme G2';
   assert.equal((await leftOut(target, [one], [])).length, 0);
 });
+
+test('a source deleted while the whole tenant is being exported is left out, and the export goes on', async () => {
+  const { exportExtras, stageExport } = await import('../src/gitexport'), { IscClient } = await import('../src/client');
+  const client = new IscClient({ name: 'acme', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+  env.prd.add(item('SOURCE', 'Acme Stays', { name: 'Acme Stays' }, 'P-S'));
+  const items = [item('SOURCE', 'Acme Gone', { name: 'Acme Gone' }, 'P-GONE'), item('SOURCE', 'Acme Stays', { name: 'Acme Stays' }, 'P-S')] as any[];
+  const x = await exportExtras(client, items, items, null);
+  const { mkdtempSync } = await import('node:fs');
+  assert.deepEqual(stageExport(items, [], mkdtempSync('/tmp/iscdm-git-'), '', x).files.map((f) => f.path), ['source/Acme Stays.json']);
+});

@@ -368,6 +368,13 @@ corrected, covered by an automated test, and run again on the tenants.
 | S21 | Values per tenant inside lists: one entry, part of one, several in the place of one, a whole list | Pass | As written for the tenant |
 | S22 | A number of 19 digits in a workflow | Not possible in SailPoint | It rounds it, also when it is written by hand. The plan warns now |
 | S23 | A new identity profile rolled back while SailPoint works through its identities | Fixed | The delete was refused for longer than the app waited. It goes on by itself now, and the list says what is left |
+| S24 | The shared folder away for 75 seconds in the middle of a deployment, again | Pass | Named on the page; it went on by itself 84 seconds later and was verified |
+| S25 | A made-up secret in the body of a request: planned, deployed, exported | Fixed | Named in the plan and taken out of the file. A second one, written in a sentence as a header, was not taken out |
+| S26 | Messages to a webhook of one's own; the same with a wrong address | Pass | Four messages arrived. With the wrong address the rollback went on and the page names the channel |
+| S27 | A secret from a file on the deploy screen | Pass | 1 of 1 filled in, one name not used here; stored nowhere |
+| S28 | "Record it in Git" for a workflow made by somebody else | Pass | One file, its secret taken out |
+| S29 | A whole tenant exported while a source is deleted there | Fixed | The export stopped with HTTP 404. The source is left out now |
+| S30 | Files that still hold a value of the sandbox | Fixed | The page said only that the engine hit an error. It names the files and what to do |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
 ## Still to run
