@@ -177,11 +177,13 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       }
       const all = secretFields(it.object?.definition ?? {});
       // A credential typed into a step comes out of SailPoint's export as it is (it isn't masked).
+      // {{$.trigger._metadata.secret}} only says where the value comes from when the workflow runs.
+      const comesIn = (v: unknown) => typeof v === 'string' && /^\s*(\{\{\s*\$\.[^{}]+\}\}|\$\.[\w.$[\]'"-]+)\s*$/.test(v) && !/\$\.secrets\./.test(v);
       const typed = all.filter((p) => {
         const v = valueAt(it.object?.definition, p);
-        return typeof v === 'string' && v !== '' && !isMasked(v) && looksSecret(p.split('.').at(-1) ?? '', v);
+        return !comesIn(v) && typeof v === 'string' && v !== '' && !isMasked(v) && looksSecret(p.split('.').at(-1) ?? '', v);
       });
-      typed.push(...plainSecrets(it.object?.definition ?? {}).filter((p) => !typed.includes(p) && secretInText(String(valueAt(it.object?.definition, p) ?? ''))));
+      typed.push(...plainSecrets(it.object?.definition ?? {}).filter((p) => !typed.includes(p) && !comesIn(valueAt(it.object?.definition, p)) && secretInText(String(valueAt(it.object?.definition, p) ?? ''))));
       const gone = JSON.stringify(it.object?.definition ?? {}).includes(SECRET_REMOVED);
       if (gone) out.blockers.push(`${key}: the export to Git took a secret out of its steps, and ${SECRET_REMOVED} stands in its place. Keep the secret in a workflow parameter in SailPoint, use the parameter in the step, and export the workflow again.`);
       if (typed.length) {

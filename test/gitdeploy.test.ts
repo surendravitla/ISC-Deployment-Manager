@@ -13,6 +13,7 @@ import { checkFolder, checkRef, checkUrl, gitEnv, readRepository } from '../src/
 import { IscClient } from '../src/client';
 import { getSettings, saveSettings } from '../src/engine';
 import { pipelineMayDeploy } from '../src/oneway';
+import { planChecks } from '../src/planchecks';
 import { APP_ONLY_NAME, exportConfig } from '../src/spconfig';
 import { waitForJob } from '../src/jobs';
 import { clearGroupCache } from '../src/roles';
@@ -497,6 +498,20 @@ test('a pipeline without the app: the second tenant gets the files too, each its
     await last.stop();
     for (const k of ['ISC_PRD_TENANT', 'ISC_PRD_BASE_URL', 'ISC_PRD_CLIENT_ID', 'ISC_PRD_CLIENT_SECRET', 'ISCDM_POLICY', 'ISCDM_SECRETS_KEY']) delete process.env[k];
   }
+});
+
+test('files taken from elsewhere: a form is found by its id, one line for each placeholder, and a reference is no typed secret', async () => {
+  const FORM = '57e25357-e5d5-4ba0-a6ac-d3bb6520731d', http = (n: string) => ({ type: 'action', actionId: 'sp:http', attributes: { url: '%%API_URL%%/x', oAuthClientId: '%%CLIENT%%', jsonRequestBody: { secret: '{{$.trigger._metadata.secret}}' } }, nextStep: n });
+  put('w/form-definition/a.json', JSON.stringify({ type: 'FORM_DEFINITION', name: 'Acme Ask', object: { id: FORM, name: 'Acme Ask', formElements: [] } }));
+  put('w/workflow/a.json', JSON.stringify({ type: 'WORKFLOW', name: 'Acme Flow', object: { name: 'Acme Flow', definition: { start: 'Ask', steps: { Ask: { type: 'action', actionId: 'sp:forms', attributes: { formDefinitionId: FORM }, nextStep: 'A' }, A: http('B'), B: http('End'), End: { type: 'success' } } } } }));
+  const doc = readFolder('w'), form = doc.objects.find((x) => x.self!.type === 'FORM_DEFINITION')!, flow = doc.objects.find((x) => x.self!.type === 'WORKFLOW')!;
+  assert.equal(form.self!.id, FORM);
+  assert.deepEqual((flow as any).references, [{ id: FORM, type: 'FORM_DEFINITION', name: 'Acme Ask' }]);
+  const { missing } = fillPlaceholders(doc, [], ['acme'], true);
+  assert.equal(missing.length, 2, missing.join('|'));
+  assert.match(missing[0], /^WORKFLOW::Acme Flow holds the placeholder API_URL in 2 places \(.*A\.attributes\.url, .*B\.attributes\.url\), which has no value for acme/);
+  const out = await planChecks(IscClient.fromEnv('ISC_DST'), doc);
+  assert.ok(!out.cautions.some((c) => /typed into its steps/.test(c.text)), JSON.stringify(out.cautions));
 });
 
 test('files kept in Git go with their objects: connector files, finished connectors, a logo per tenant, rule code', async () => {

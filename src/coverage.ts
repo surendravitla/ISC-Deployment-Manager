@@ -428,7 +428,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         forms = forms ?? await formNames(i.source, i.target);
         for (const fid of fids) {
           const name = formNameOf(it, fid) ?? forms.sandbox.get(fid);
-          if (!name) blockers.push(originOf(i.bundle) ? `${key} shows a form (id ${fid}) its file doesn't name under "references". Export the workflow to Git again.` : `${key} shows a form (id ${fid}) that isn't in the sandbox any more. Fix the workflow in the sandbox first.`);
+          if (!name) blockers.push(originOf(i.bundle) ? `${key} shows a form (id ${fid}) no file here has. Add the form's file, or export the workflow to Git again so that the form is named under "references".` : `${key} shows a form (id ${fid}) that isn't in the sandbox any more. Fix the workflow in the sandbox first.`);
           else if (!forms.target.has(name) && !i.touched.has(`FORM_DEFINITION::${name}`)) {
             blockers.push(`${key} shows the form "${name}", which isn't in ${i.target.tenantName}. Add the form to this deployment.`);
           }

@@ -24,6 +24,7 @@ import { Path, VOLATILE, declaredSecretNames, deleteAt, getAt, looksSecret, path
 import { SECRET_PREFIX, secretPart } from './secretvars';
 import { ExportDoc, SpItem, isRunState, keyOf, placeStates, withoutHistory } from './spconfig';
 import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
+import { formRefs } from './workflowroute';
 
 export { SECRET_PREFIX };
 const MASK = '********';
@@ -31,6 +32,8 @@ const MASK = '********';
 const API_ONLY = ['connector', 'connectorId', 'connectorName', 'connectorImplementationId', 'connectionType', 'authoritative', 'category', 'credentialProviderEnabled'];
 const TOKEN = /^\$\{secret:([A-Z][A-Z0-9_]{0,99})\}$/;
 const ANY_TOKEN = /\$\{\s*secrets?\s*[:.=]/i;
+/** An id as SailPoint gives them. */
+const ID = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})$/i;
 const PLACEHOLDER = /^%%([A-Z][A-Z0-9_]*)(?::(number|boolean|json))?%%$/;
 const INSIDE = /%%([A-Z][A-Z0-9_]*)%%/g;
 /** Meant as a placeholder and not written as one: small letters, a space, a dash, a word after the colon, or one % at an end. */
@@ -204,7 +207,9 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
   const key = `${f.type}::${f.name}`;
   // A workflow that somebody starts by hand names itself in its trigger. Without an id in the file, that is its id: the target's own takes its place.
   const named = f.type === 'WORKFLOW' ? /workflowid\s*==\s*['"]([0-9a-f-]{32,36})['"]/i.exec(JSON.stringify(f.object.trigger ?? null).replace(/\\"/g, '"'))?.[1] : undefined;
-  const id = typeof f.id === 'string' && f.id ? f.id : named ?? madeUpId(key);
+  // Taken from the API or a download, the object holds its id itself.
+  const inside = typeof f.object.id === 'string' && ID.test(f.object.id) ? f.object.id : undefined;
+  const id = typeof f.id === 'string' && f.id ? f.id : named ?? inside ?? madeUpId(key);
   const references: Reference[] = (Array.isArray(f.references) ? f.references : [])
     .filter((r: any) => typeof r?.id === 'string' && r.id && typeof r?.type === 'string' && typeof r?.name === 'string')
     .map((r: any) => ({ id: r.id, type: r.type, name: r.name }));
@@ -325,6 +330,15 @@ export function sameIds(objects: GitItem[]): GitItem[] {
   });
 }
 
+/** A workflow names the form a step shows by its id alone. When the form has a file here with that id, the workflow gets its name too. */
+function withForms(objects: GitItem[]): GitItem[] {
+  const forms = new Map(objects.filter((o) => o.self?.type === 'FORM_DEFINITION').map((o) => [String(o.self!.id), String(o.self!.name)]));
+  return objects.map((it) => {
+    const more = it.self?.type !== 'WORKFLOW' ? [] : formRefs((it.object as any)?.definition).filter((id) => forms.has(id) && !it.references?.some((r) => r.type === 'FORM_DEFINITION' && r.id === id));
+    return more.length ? { ...it, references: [...(it.references ?? []), ...more.map((id) => ({ id, type: 'FORM_DEFINITION', name: forms.get(id)! }))] } : it;
+  });
+}
+
 /** Every object file under a folder (one folder per type), as one bundle. */
 export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc {
   if (!existsSync(folder) || !lstatSync(folder).isDirectory()) throw new IscError('There is no such folder in the repository at that commit.');
@@ -347,7 +361,7 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
     }
   }
   if (!objects.length) throw new IscError('There are no object files in that folder. Each is <type>/<name>.json, as Export to Git writes them.');
-  return { version: 1, objects: sameIds(objects) } as unknown as ExportDoc;
+  return { version: 1, objects: sameIds(withForms(objects)) } as unknown as ExportDoc;
 }
 
 export const originOf = (b: ExportDoc | null | undefined): GitOrigin | null => ((b as any)?.git as GitOrigin | undefined) ?? null;
@@ -360,13 +374,14 @@ const spliced = (v: any): any => (Array.isArray(v) ? v.flatMap((x) => (x instanc
 export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], target: string[], on = values.length > 0): { bundle: ExportDoc; applied: AppliedSubstitution[]; missing: string[] } {
   const applied: AppliedSubstitution[] = [];
   const missing = new Set<string>();
+  const where = target[target.length - 1];
+  const empty = new Map<string, { key: string; name: string; at: Set<string>; known: boolean }>();
   const objects = bundle.objects.map((it) => {
     const key = keyOf(it);
-    const where = target[target.length - 1];
     const lookUp = (name: string, p: Path): string | undefined => {
       const v = values.find((x) => x.name === name);
       const to = v ? valueFor(v, target) : undefined;
-      if (to === undefined) missing.add(`${key} (${pathText(p)}) holds the placeholder ${name}, which has no value for ${where}. ${v ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${v || on ? '' : ', and switch on "Values per tenant" under Features'}. For files in Git, a line %%${name}%%=value in config/<tenant>.target.properties does the same.`);
+      if (to === undefined) { const e = empty.get(`${key}|${name}`) ?? { key, name, at: new Set<string>(), known: !!v }; e.at.add(pathText(p)); empty.set(`${key}|${name}`, e); }
       return to;
     };
     const fill = (s: string, p: Path): unknown => {
@@ -396,7 +411,7 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
     if (/%%/.test(String(it.self?.name ?? ''))) missing.add(`${key}: a placeholder can't stand in the name of an object. The name is how the object is found in every tenant: write it out.`);
     const object = spliced(rewrite(it.object, fill)) as Record<string, any>;
     // What is left over would be deployed as it stands: one written wrongly, or one inside a value.
-    const said = new Set([...missing].filter((x) => x.includes(`${key} (`)).map((x) => (/placeholder (\w+)/.exec(x) ?? /^(\w+) stands for/.exec(x))?.[1]));
+    const said = new Set([...[...empty.values()].filter((e) => e.key === key).map((e) => e.name), ...[...missing].filter((x) => x.includes(`${key} (`)).map((x) => (/placeholder (\w+)/.exec(x) ?? /^(\w+) stands for/.exec(x))?.[1] ?? '')]);
     const look = (v: unknown, p: Path): void => {
       if (typeof v === 'string') {
         for (const t of nearly(v)) {
@@ -415,7 +430,12 @@ export function fillPlaceholders(bundle: ExportDoc, values: TenantValue[], targe
     applied.length = seen; // the API's copy holds the same values again
     return { ...it, object, ...(api ? { api } : {}) } as SpItem;
   });
-  return { bundle: { ...bundle, objects }, applied, missing: [...missing] };
+  // One line for each placeholder of an object, however many of its fields use it.
+  const lacking = [...empty.values()].map(({ key, name, at, known }) => {
+    const p = [...at], many = p.length > 1;
+    return `${key}${many ? '' : ` (${p[0]})`} holds the placeholder ${name}${many ? ` in ${p.length} places (${p.slice(0, 3).join(', ')}${p.length > 3 ? ` and ${p.length - 3} more` : ''})` : ''}, which has no value for ${where}. ${known ? 'Add it' : 'Add the placeholder'} under Settings, Values per tenant${known || on ? '' : ', and switch on "Values per tenant" under Features'}. For files in Git, a line %%${name}%%=value in config/<tenant>.target.properties does the same.`;
+  });
+  return { bundle: { ...bundle, objects }, applied, missing: [...lacking, ...missing] };
 }
 
 /** The environment variables that supply an object's secrets, by field. */
