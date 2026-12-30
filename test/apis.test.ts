@@ -53,7 +53,8 @@ test('compared with a newer client of SailPoint: gone, deprecated and experiment
   const text = readFileSync(join(copy, 'rules', 'platform-rules.json'), 'utf8'), moved = JSON.parse(text).moved;
   assert.equal(moved['POST /roles/v1/bulk-delete'], '/roles/v2/bulk-delete');
   assert.equal(moved['PATCH /sources/v1/{id}'], '/sources/v3/{id}');
-  assert.equal(text.replace(/"moved": \{(?:[^{}"]|"[^"]*")*\}/, '"moved": {}'), was, 'nothing else of the file changed');
+  const rest = (x: string) => x.replace(/"moved": \{(?:[^{}"]|"[^"]*")*\}/, '"moved": {}');
+  assert.equal(rest(text), rest(was), 'nothing else of the file changed');
 });
 
 test('once a day each list is asked for: one that stops answering, or answers at its older address only, is told once', async () => {
