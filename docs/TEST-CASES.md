@@ -249,7 +249,7 @@ For GitHub, GitLab, Azure DevOps and Jenkins (GH, GL, AZ, JK).
 | 165 | Listed in the app, with people, checks and evidence | Beside the app's own deployments | pipelineapp, steps | Yes. All four |
 | 166 | Approved in the app | Waits, then deploys exactly that plan | pipelineapp, steps | Yes. All four |
 | 167 | Own change, or a person the app can't find | Nobody can approve it | pipelineapp | Yes. GL |
-| 168 | One tenant, then the next | Planned again with that tenant's values, approved again | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
+| 168 | One tenant, then the next | Planned again with that tenant's values, approved again | steps, pipelines | Yes. GH, GL, AZ, JK |
 | 169 | Roll back the first tenant | As it was | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
 | 170 | Roll back only the second tenant: delete what was added | The first stays | steps | Yes. GH, GL, AZ; JK not yet |
 | 171 | Roll back only the second tenant: put back what was changed | The first stays | steps | Yes, in the app; not yet through a pipeline |
@@ -459,7 +459,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 301 | A tenant is marked as changed only through deployments; somebody changes, deletes and adds an object by hand | A violation: admins told, checked without hours set, accepted only with a reason | handmade | Yes, changed by hand |
 | 302 | Bring back as it was | A plan with exactly those objects; approved and deployed; the next check finds nothing | handmade | Yes |
 | 303 | Record it in Git | Only the files of those objects; the file of a deleted one is taken out | handmade | Yes |
-| 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Not yet |
+| 304 | Exported twice, with fields and lists in another order | No file changes | handmade | Yes. A tenant read twice, 2,981 files: 95 differ as text, by order and signatures; the comparison finds the 3 that really changed |
 | 305 | 6,000 objects and one of 5 MB, a million lines | Exported whole | handmade | Yes. 1,370 objects of a tenant; the biggest simulated |
 | 306 | A copy of whole tenants at set times | A branch for each, a commit only when something changed, never the default branch | handmade | Not yet |
 | 307 | SailPoint's preview finds nothing, though something is missing, or the tenant changed since the plan | Blocked by the app's own checks; the deploy stops before it writes | handmade | Yes. Both |
