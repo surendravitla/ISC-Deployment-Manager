@@ -596,7 +596,23 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
 
   // ------------------------------------------------------------------ changes made outside the app
   await step('drift', async () => {
-    await page('deployments');
+    const checkNow = async () => { await admin.locator('button:has-text("Check now")').first().click(); await admin.waitForTimeout(800); await admin.waitForSelector('button:has-text("Check now"):not([disabled])', { timeout: 60_000 }); };
+    await setSettings({ 'drift.only_deployments': ['Test'] });
+    await page('deployments'); await admin.reload(); await settle(admin);
+    await checkNow();
+    qa.objects['TRANSFORM::Email Lower Case'].object.attributes = { note: 'first change by hand' };
+    await checkNow();
+    check('a tenant changed only through deployments counts a change by hand as a violation', await soon(async () => /1 violation\b/.test(await admin.locator('main').innerText())), (await admin.locator('main').innerText()).slice(0, 1500));
+    check('and has no way to accept it without a word', await admin.locator('button:has-text("Accept as is")').count() === 0);
+    await admin.locator('.linklike[aria-expanded]').first().click();
+    const reason = admin.getByLabel(/reason for accepting/), accept = admin.getByRole('button', { name: 'Accept with this reason' });
+    check('a reason is needed first', await accept.isDisabled());
+    await look(admin, 'A tenant changed only through deployments', 'violation');
+    await reason.fill('Agreed with the owner, CHG9'); await accept.click();
+    await admin.waitForSelector('button:has-text("Accept with this reason")', { state: 'detached' });
+    check('with a reason it is accepted', await soon(async () => /Accepted by alex\.morgan/.test(await admin.locator('main').innerText())));
+    await setSettings({ 'drift.only_deployments': [] });
+    await page('deployments'); await admin.reload(); await settle(admin);
     const row = admin.locator('button:has-text("Check now")').first();
     await row.click(); await admin.waitForTimeout(800); await admin.waitForSelector('button:has-text("Check now"):not([disabled])', { timeout: 60_000 });
     qa.objects['TRANSFORM::Email Lower Case'].object.attributes = { note: 'changed by hand' };
