@@ -347,3 +347,14 @@ test('a source deleted while the whole tenant is being exported is left out, and
   const { mkdtempSync } = await import('node:fs');
   assert.deepEqual(stageExport(items, [], mkdtempSync('/tmp/iscdm-git-'), '', x).files.map((f) => f.path), ['source/Acme Stays.json']);
 });
+
+test('the list of connectors is read once for many new sources, and again for one it does not have', async () => {
+  const { connectorFor } = await import('../src/connectors'), { IscClient } = await import('../src/client');
+  const x = (env.prd as any).ext; x.connectorList = [{ name: 'Active Directory', scriptName: 'active-directory' }];
+  const target = new IscClient({ name: 'acme', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'y' }), reads = () => env.prd.calls.filter((c) => /^GET \/connectors/.test(c)).length;
+  for (let i = 0; i < 5; i++) assert.equal((await connectorFor(target, { connector: 'active-directory' }))?.name, 'Active Directory');
+  assert.equal(reads(), 1);
+  x.connectorList.push({ name: 'Acme CRM', scriptName: 'crm' });
+  assert.equal((await connectorFor(target, { connector: 'crm' }))?.name, 'Acme CRM');
+  assert.equal(reads(), 2);
+});

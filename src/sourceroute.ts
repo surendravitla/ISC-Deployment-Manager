@@ -10,7 +10,7 @@
  * SailPoint's import is used for a source only when the Secret safety check passed for its connector type (run on the
  * sandbox); then every list holding a secret is taken out of the import file and patched by path afterwards.
  */
-import { asIn, connectorIn, connectorsThere, isSaas, withConnectorOf } from './connectors';
+import { asIn, connectorFor, connectorIn, connectorsThere, isSaas, withConnectorOf } from './connectors';
 import { createHash } from 'node:crypto';
 import { makeDir, writeAtomic } from './shared';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -450,7 +450,7 @@ export async function writeSource(target: IscClient, sandboxFull: any, plan: Sou
     for (const k of ['id', 'created', 'modified', 'healthy', 'status', 'since', 'connectorFileUploadHistory', 'schemas', 'accountCorrelationConfig', 'authoritative', 'connectorId', 'connectorImplementationId', ...EXPORT_ONLY]) delete body[k];
     if (!body.connector && sandboxFull.connectorScriptName) body.connector = sandboxFull.connectorScriptName;
     for (const f of PROFILE_FIELDS) if (body.connectorAttributes) delete body.connectorAttributes[f];
-    let there = connectorIn((await connectorsThere(target)) ?? [], sandboxFull);
+    let there = await connectorFor(target, sandboxFull);
     // One uploaded a moment ago by this deployment can take a while to be listed.
     for (let n = 0; !there && n < 6 && isSaas(sandboxFull) && o.connectorJustMade?.(sandboxFull); n++) {
       o.say?.(`Waiting until SailPoint offers the connector of ${plan.name}`);

@@ -13,7 +13,16 @@ export const CLOUD_CLUSTER = 'sp_connect_proxy_cluster';
 
 export async function connectorsThere(client: IscClient): Promise<ListedConnector[] | null> {
   const list = await listNamed<ListedConnector>(client, 'List connectors', 'connector_list').catch(() => null);
-  return list?.length ? list.filter((c) => c?.scriptName) : null;
+  const there = list?.length ? list.filter((c) => c?.scriptName) : null;
+  if (there) lately.set(client, { at: Date.now(), there });
+  return there;
+}
+/** The whole list takes SailPoint some 20 seconds: for source after source of one deployment, the one read lately serves. */
+const lately = new WeakMap<IscClient, { at: number; there: ListedConnector[] }>();
+/** The target's connector for a source. One the list read lately doesn't have is looked up again. */
+export async function connectorFor(client: IscClient, source: any): Promise<ListedConnector | undefined> {
+  const known = lately.get(client);
+  return (known && Date.now() - known.at < 10 * 60_000 ? connectorIn(known.there, source) : undefined) ?? connectorIn((await connectorsThere(client)) ?? [], source);
 }
 
 const scriptOf = (s: any): string => String(s?.connector ?? s?.connectorScriptName ?? '');
