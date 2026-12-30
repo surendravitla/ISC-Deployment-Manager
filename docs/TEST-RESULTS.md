@@ -383,6 +383,7 @@ corrected, covered by an automated test, and run again on the tenants.
 | S36 | 75 objects from one server while the other deploys as well: SailPoint asks for a pause of 3 seconds | Fixed | The deployment was paused for ten minutes, and went on by itself. The 3 seconds are enough now |
 | S37 | A deployment of an identity profile while SailPoint works through its identities | Pass | It waited 21 minutes, went on by itself and was verified |
 | S38 | Azure DevOps and Jenkins, each to two tenants, on the last version | Pass | Deployed and verified in both. Jenkins refuses a rollback by somebody who is not one of its deployers |
+| S39 | Jenkins, both tenants deployed, then rolled back one after the other | Fixed | The second tenant was put back. For the first one the script found no deployment ("TICKET is not set"); it finds it now |
 | S20 | Workflows of others after each deployment | Fixed | About 30 were listed as changed that nobody had touched |
 
 ## Still to run

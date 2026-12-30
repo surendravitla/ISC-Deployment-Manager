@@ -1,10 +1,11 @@
 /** The files for Azure DevOps, GitLab and Jenkins: they read, name steps that exist, and say who approved. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { load, loadAll } from 'js-yaml';
 
@@ -87,4 +88,21 @@ test('Azure DevOps: what is new is counted from the run before this one', async 
   list = [build(7, 'individualCI', 'this')]; assert.equal(await ask(), '', 'the first run');
   status = 403; assert.equal(await ask(), '', 'not allowed to read it');
   server.close();
+});
+
+test('Jenkins, roll back: the script finds the deployment of the first tenant, of the second one, and the only one', { skip: process.platform === 'win32' }, () => {
+  const written = /def ticket = sh\(returnStdout: true, script: '((?:\\.|[^'\\])*)'\)/.exec(file('jenkins/Jenkinsfile'))![1];
+  const script = written.replace(/\\(.)/g, '$1'); // as Groovy hands it to the shell
+  const dir = mkdtempSync(join(tmpdir(), 'iscdm-jk-'));
+  // Jenkins runs a script from a file, so $0 is a path with characters that awk does not take.
+  const at = join(dir, 'script@tmp.sh');
+  writeFileSync(at, script);
+  const find = (STAGE: string) => execFileSync('sh', [at], { cwd: dir, env: { ...process.env, STAGE }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  mkdirSync(join(dir, 'runs/JK-18'), { recursive: true });
+  writeFileSync(join(dir, 'runs/JK-18/plan.json'), '{}');
+  assert.equal(find(''), 'JK-18');
+  mkdirSync(join(dir, 'runs/JK-18-production'));
+  assert.equal(find('first'), 'JK-18');
+  assert.equal(find('production'), 'JK-18-production');
+  rmSync(dir, { recursive: true, force: true });
 });

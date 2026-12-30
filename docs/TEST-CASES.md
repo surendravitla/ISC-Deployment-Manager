@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-307 cases. On a real tenant: 252 yes, 10 planned only, 31 not yet, 14 not needed there. A note says when only part of a case was tried.
+307 cases. On a real tenant: 260 yes, 10 planned only, 23 not yet, 14 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -250,9 +250,9 @@ For GitHub, GitLab, Azure DevOps and Jenkins (GH, GL, AZ, JK).
 | 166 | Approved in the app | Waits, then deploys exactly that plan | pipelineapp, steps | Yes. All four |
 | 167 | Own change, or a person the app can't find | Nobody can approve it | pipelineapp | Yes. GL |
 | 168 | One tenant, then the next | Planned again with that tenant's values, approved again | steps, pipelines | Yes. GH, GL, AZ, JK |
-| 169 | Roll back the first tenant | As it was | steps, pipelines | Yes. GH, GL, AZ; JK not yet |
-| 170 | Roll back only the second tenant: delete what was added | The first stays | steps | Yes. GH, GL, AZ; JK not yet |
-| 171 | Roll back only the second tenant: put back what was changed | The first stays | steps | Yes, in the app; not yet through a pipeline |
+| 169 | Roll back the first tenant | As it was | steps, pipelines | Yes. GH, GL, AZ, JK |
+| 170 | Roll back only the second tenant: delete what was added | The first stays | steps | Yes. GH, GL, AZ, JK |
+| 171 | Roll back only the second tenant: put back what was changed | The first stays | steps | Yes. JK |
 | 172 | Stopped halfway, then rolled back | What was written is undone | steps | Yes. GL |
 | 173 | Freeze, missing secret, approver who deploys | Refused before anything is written | steps | Yes |
 | 174 | The app is updated while a pipeline waits | It goes on waiting | pipelineapp | Yes. JK |

@@ -45,7 +45,7 @@ pipeline {
   }
   environment {
     APP_REPOSITORY = 'https://github.com/surendravitla/ISC-Deployment-Manager.git'
-    APP_VERSION = 'v1.2.0-rc.104'     // pin a version
+    APP_VERSION = 'v1.2.0-rc.105'     // pin a version
     ISC_SRC_TENANT = 'acme-sb'
     ISC_DST_TENANT = 'acme'
     // ISC_DST_BASE_URL = 'https://acme.api.identitynow.com'   only if the address is another one
@@ -172,7 +172,7 @@ pipeline {
           if (!(params.DEPLOYMENT ==~ /\d+/)) { error('DEPLOYMENT is the number of the build that deployed.') }
           copyArtifacts(projectName: env.JOB_NAME, selector: specific(params.DEPLOYMENT), filter: 'runs/**')
           def who = input(message: "Roll back build ${params.DEPLOYMENT}?", ok: 'Roll back', submitter: env.DEPLOYERS, submitterParameter: 'DEPLOYER')
-          def ticket = sh(returnStdout: true, script: 'if [ "$STAGE" = first ]; then ls -d runs/*/ | xargs -n1 basename | awk "{ print length, \$0 }" | sort -n | head -1 | cut -d" " -f2-; elif [ -n "$STAGE" ]; then basename "$(ls -d runs/*-"$STAGE")"; else cat runs/last 2>/dev/null || basename "$(dirname "$(ls runs/*/plan.json | head -1)")"; fi').trim()
+          def ticket = sh(returnStdout: true, script: 'if [ "$STAGE" = first ]; then ls -d runs/*/ | xargs -n1 basename | awk "{ print length, \\$0 }" | sort -n | head -1 | cut -d" " -f2-; elif [ -n "$STAGE" ]; then basename "$(ls -d runs/*-"$STAGE")"; else cat runs/last 2>/dev/null || basename "$(dirname "$(ls runs/*/plan.json | head -1)")"; fi').trim()
           files { withEnv(["TICKET=${ticket}", "DEPLOYER=${who}", "REASON=${params.REASON ?: 'Rolled back from the pipeline'}", "DELETE_ADDED=${params.DELETE_ADDED}", "UNDO_LATER=${params.UNDO_LATER}"]) { app('rollback') } }
         }
       }
