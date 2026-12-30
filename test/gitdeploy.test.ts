@@ -647,3 +647,9 @@ test('a token that may read a repository and not write to it is told apart from 
   writeFileSync(join(work, 'x'), 'x'); g(work, 'add', '.'); g(work, 'commit', '-m', 'x');
   await assert.rejects(gitWith({ url: bare, token: 't' } as any, work, ['push', '--quiet', 'origin', 'HEAD:refs/heads/x']), /can be read, but the access token may not write/);
 });
+
+test('a source copied from the API into Git: the fields an export leaves out go with the call, not with what is compared', () => {
+  const it = fromFile(JSON.stringify({ type: 'SOURCE', name: 'Acme HR', object: { name: 'Acme HR', description: 'x', connector: 'delimited-file', connectorName: 'Delimited File', connectionType: 'file', connectorAttributes: { delimiter: ',' } } }), 'hr.json') as any;
+  assert.deepEqual([it.object.connector, it.object.connectorName, it.object.connectionType, it.object.description], [undefined, undefined, undefined, 'x']);
+  assert.deepEqual([it.api.connector, it.api.connectorName, it.api.connectionType, it.api.connectorAttributes.delimiter], ['delimited-file', 'Delimited File', 'file', ',']);
+});

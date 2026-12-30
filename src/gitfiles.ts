@@ -27,6 +27,8 @@ import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
 
 export { SECRET_PREFIX };
 const MASK = '********';
+/** Fields of a source that SailPoint's API has and its export leaves out. */
+const API_ONLY = ['connector', 'connectorId', 'connectorName', 'connectorImplementationId', 'connectionType', 'authoritative', 'category', 'credentialProviderEnabled'];
 const TOKEN = /^\$\{secret:([A-Z][A-Z0-9_]{0,99})\}$/;
 const ANY_TOKEN = /\$\{\s*secrets?\s*[:.=]/i;
 const PLACEHOLDER = /^%%([A-Z][A-Z0-9_]*)(?::(number|boolean|json))?%%$/;
@@ -225,6 +227,11 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
       deleteAt(object, toPath(p));
       setAt(api, toPath(p), MASK);
     }
+  }
+  if (f.type === 'SOURCE' && API_ONLY.some((k) => object[k] !== undefined)) {
+    // Copied from the API's answer: an export doesn't have these fields, so compared with one they would always differ.
+    if (!api) api = structuredClone(object);
+    for (const k of API_ONLY) if (object[k] !== undefined) { api[k] ??= object[k]; delete object[k]; }
   }
   Object.assign(vars, typed);
   // Every reference gets an id, as SailPoint's import expects; it resolves them by name.

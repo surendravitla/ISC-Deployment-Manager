@@ -231,6 +231,12 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     }
   }
 
+  // SailPoint keeps one number in two fields and takes the first.
+  for (const it of bundle.objects.filter((x) => x.self?.type === 'SOURCE')) {
+    const one = (it.object as any)?.deleteThreshold, two = (it.object as any)?.connectorAttributes?.deleteThresholdPercentage;
+    if (one != null && two != null && Number(one) !== Number(two)) out.cautions.push({ id: `threshold:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has two different delete thresholds: ${one} in deleteThreshold and ${two} in connectorAttributes.deleteThresholdPercentage. SailPoint uses ${one} for both. Give both the same number.` });
+  }
+
   // SailPoint answers a source that is matched by something the target lacks with an error that names nothing, or matches nobody.
   const matching = bundle.objects.filter((it) => it.self?.type === 'SOURCE' && (it.object as any)?.correlationConfigDetails?.attributeAssignments?.length);
   if (matching.length) {

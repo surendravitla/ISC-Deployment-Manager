@@ -380,6 +380,20 @@ test('an identity profile that fills an attribute SailPoint has and leaves out o
   assert.deepEqual([p.blockers.filter((b: string) => /attribute/.test(b)), p.adds, Object.keys(p.modifies)], [[], ['IDENTITY_PROFILE::Staff'], []]);
 });
 
+test('a source chosen with a deployment and the same in the target is not sent; one with two delete thresholds is told', async () => {
+  const { sbx, prd } = env, src = (n: number) => ({ description: 'same', deleteThreshold: 10, connectorAttributes: { deleteThresholdPercentage: n } });
+  sbx.add(item('SOURCE', 'HR', src(10), 'S-1')); prd.add(item('SOURCE', 'HR', src(10), 'P-1'));
+  sbx.add(item('SOURCE', 'CRM', src(12), 'S-2'));
+  sbx.add(item('TRANSFORM', 'Acme T', { type: 'static', attributes: { value: 'a' } }, 'S-T'));
+  const seen: string[] = [];
+  prd.onImport = (doc: any, preview: boolean) => { if (!preview) seen.push(...doc.objects.map((o: any) => `${o.self.type}::${o.self.name}`)); };
+  const p = await plan('SAME', ['SOURCE::HR', 'SOURCE::CRM', 'TRANSFORM::Acme T']);
+  assert.deepEqual([p.adds, Object.keys(p.modifies)], [['SOURCE::CRM', 'TRANSFORM::Acme T'], []]);
+  assert.deepEqual(p.cautions.filter((c: any) => c.id.startsWith('threshold:')).map((c: any) => c.key), ['SOURCE::CRM']);
+  await deploy('SAME');
+  assert.ok(!seen.includes('SOURCE::HR') && !prd.writes.some((w: any) => w.key === 'SOURCE::HR'), seen.join());
+});
+
 test('the list of identity attributes itself: one is new, one is changed, what only the target has stays; the rollback puts all of it back', async () => {
   const { sbx, prd } = env, attr = (name: string, x: object = {}) => ({ name, displayName: name, attributeSources: [{ type: 'rule', properties: name }], ...x });
   sbx.add(item('IDENTITY_OBJECT_CONFIG', 'Identity', { objectAttributeDetails: [attr('badge', { displayName: 'Badge number' }), attr('costCentre')] }, 'S-I'));

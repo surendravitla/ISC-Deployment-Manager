@@ -1556,7 +1556,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
   const planned = run.load<Plan>('plan.json'), listed = new Set([...planned.adds, ...Object.keys(planned.modifies)]);
   const isListed = (it: SpItem) => listed.has(keyOf(it)) || PSEUDO_TYPES.has(keyOf(it).split('::')[0]) || (keyOf(it).startsWith('SOURCE::') && sourceHasMore(keyOf(it)));
   // A source the plan calls unchanged can still get a file, a secret or a list of its own. Without one of those it is left alone too.
-  const sourceHasMore = (k: string): boolean => { const s = cov?.sources.find((x) => x.key === k); return !s || s.create || s.route !== 'import' || !!(s.changes.length || s.secrets.length || s.needed.length || s.files.length || s.keptLists.length || s.strippedLists.length); };
+  const sourceHasMore = (k: string): boolean => { const s = cov?.sources.find((x) => x.key === k); return !!s && (s.create || s.route !== 'import' || !!(s.changes.length || s.secrets.length || s.needed.length || s.files.length || s.keptLists.length || s.strippedLists.length)); };
   const importable = bundle.objects.filter((it) => SPCONFIG_IMPORTABLE.has(keyOf(it).split('::')[0]) && routeOf(it) === 'import' && isListed(it));
   // References in fields that stay the target's own aren't looked up: those fields are never written.
   const objs = asWritten(bundle.objects, run.load<ExportDoc>('target-before.json', { objects: [] } as any).objects, policy.extras.never_copy, dataDirOfRun(run)).filter((it) => (OBJECT_ROUTE_TYPES.has(keyOf(it).split('::')[0]) || cov?.routes[keyOf(it)] === 'object') && routeOf(it) !== 'import' && isListed(it));
