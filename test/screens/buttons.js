@@ -149,10 +149,10 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('#free-space button:has-text("Preview")');
     await admin.waitForSelector('#free-space .conn-note:has-text("nothing to delete in this range")');
     check('free up space: says when there is nothing to delete, and offers no deletion', await admin.locator('#free-space button:has-text("Delete now")').count() === 0);
-    await admin.selectOption('#f-copies', { label: '3 months' }); await admin.selectOption('#f-whole', { label: '7 years' }); await admin.check('#f-live-daily'); await saveAll();
-    check('the automatic clean-up is kept with its ages', (await settings()).evidence.keep_copies_days === 90 && (await settings()).evidence.keep_deployments_days === 2555 && (await settings()).evidence.clean_live === true);
+    await admin.selectOption('#f-copies', { label: '1 day' }); await admin.selectOption('#f-whole', { label: '2 years' }); await admin.check('#f-live-daily'); await saveAll();
+    check('the automatic clean-up is kept with its ages', (await settings()).evidence.keep_copies_days === 1 && (await settings()).evidence.keep_deployments_days === 730 && (await settings()).evidence.clean_live === true);
     await page('deployments'); await page('deployment-settings#storage');
-    check('and shown again', await admin.isChecked('#f-live-daily') && await admin.locator('#f-copies option:checked').innerText() === '3 months');
+    check('and shown again', await admin.isChecked('#f-live-daily') && await admin.locator('#f-copies option:checked').innerText() === '1 day');
     if (process.env.SHOTS) await admin.screenshot({ path: `${process.env.SHOTS}/free-space.png`, fullPage: true });
     await admin.selectOption('#f-copies', { label: 'Never delete' }); await admin.selectOption('#f-whole', { label: 'Never delete' }); await saveAll();
     check('switched off, nothing is deleted by itself', !(await settings()).evidence?.keep_copies_days);
