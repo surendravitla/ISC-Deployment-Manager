@@ -1287,7 +1287,8 @@ below 200 MB. An admin can free space in two ways:
 
 - **Now:** Settings, Where deployments are kept, **Delete now**. Choose the dates between which the deployments finished, and whether to delete only their
   rollback copies or their records as well. **Preview** shows what will be deleted and how much space it frees.
-- **Automatically, every day:** enter the days under **Delete automatically every day** and save the settings.
+- **Automatically:** choose an age for rollback copies (1 week to 1 year) and one for deployment records (1 week to 7 years) under **Delete automatically**, and save the settings.
+  Only what is older than that is deleted. Both start at "Never delete".
 
 | | Rollback copy | Deployment record |
 |---|---|---|

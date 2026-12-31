@@ -685,6 +685,13 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   freeError = signal('');
   freed = signal<{ copies: number; deployments: string[]; kept: number; live: number; leftovers: number; bytes: number; removed: boolean } | null>(null);
 
+  /** The ages to choose from; one set in the settings file that isn't among them is shown too. Records are audit evidence, so they can be kept for longer. */
+  ages(now: number | undefined, longer: boolean): { days: number; label: string }[] {
+    const all = [[0, 'Never delete'], [7, '1 week'], [15, '15 days'], [30, '1 month'], [90, '3 months'], [180, '6 months'], [365, '1 year'], ...(longer ? [[730, '2 years'], [1095, '3 years'], [1825, '5 years'], [2555, '7 years']] : [])] as [number, string][];
+    if (now && !all.some(([d]) => d === now)) all.push([now, `${now} days`]);
+    return all.sort((a, b) => a[0] - b[0]).map(([days, label]) => ({ days, label }));
+  }
+
   freeAgain(): void { this.freed.set(null); this.freeError.set(''); }
 
   freedText(): string {

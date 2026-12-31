@@ -105,13 +105,14 @@
                   @if (freed() && !freed()!.removed && freed()!.bytes) { <button class="btn danger" type="button" (click)="freeUp(true)" [disabled]="freeing()">Delete now</button> }
                 }
               </div>
-              <h4 class="part">Delete automatically every day</h4>
+              <h4 class="part">Delete automatically</h4>
+              <p class="part-note">Only data older than the time you choose is deleted. Save the settings to start.</p>
               <div class="rows">
-                <div class="row"><label for="f-copies">Delete rollback copies after<span class="sub">Counted from the last activity of the deployment.</span></label>
-                  <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_copies_days ?? 0" (ngModelChange)="d.evidence.keep_copies_days = +$event; touched()"> days <span class="quiet small">(0 = never)</span></span></div>
-                <div class="row"><label for="f-whole">Delete deployment records after<span class="sub">Deletes the rollback copy as well. If you copy evidence to your own storage, a record is kept until its copy is there.</span></label>
-                  <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_deployments_days ?? 0" (ngModelChange)="d.evidence.keep_deployments_days = +$event; touched()"> days <span class="quiet small">(0 = never)</span></span></div>
-                <div class="row"><span class="row-label">Include deployments that can still be rolled back<span class="sub">If you include them, they can no longer be rolled back after these days.</span></span>
+                <div class="row"><label for="f-copies">Rollback copies older than<span class="sub">The backup of the tenant from before a deployment. After it is deleted, that deployment can no longer be rolled back. Its record is kept.</span></label>
+                  <select id="f-copies" [ngModel]="d.evidence.keep_copies_days ?? 0" (ngModelChange)="d.evidence.keep_copies_days = $event; touched()">@for (a of ages(d.evidence.keep_copies_days, false); track a.days) { <option [ngValue]="a.days">{{ a.label }}</option> }</select></div>
+                <div class="row"><label for="f-whole">Deployment records older than<span class="sub">The audit evidence: plan, approvals, results and history. The rollback copy goes with it, if it is still there. If you copy evidence to your own storage, a record is kept until its copy is there.</span></label>
+                  <select id="f-whole" [ngModel]="d.evidence.keep_deployments_days ?? 0" (ngModelChange)="d.evidence.keep_deployments_days = $event; touched()">@for (a of ages(d.evidence.keep_deployments_days, true); track a.days) { <option [ngValue]="a.days">{{ a.label }}</option> }</select></div>
+                <div class="row"><span class="row-label">Include deployments that can still be rolled back<span class="sub">If this is off, their data is kept however old it is.</span></span>
                   <label class="check"><input id="f-live-daily" type="checkbox" [ngModel]="d.evidence.clean_live ?? false" (ngModelChange)="d.evidence.clean_live = $event; touched()"> On</label></div>
               </div>
             </div>
