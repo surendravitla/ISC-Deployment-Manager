@@ -36,6 +36,9 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   assert.match(sentEmails[0].subject, /^Approval needed: CHG1 in /);
   assert.match(sentEmails[0].text, /asks for approval to deploy CHG1 to .*\n\nWhat to do: Open the deployment, review the changes, and approve or reject it/);
   assert.match(sentEmails[0].text, /Changes: +\d+ objects? to create and \d+ to change/);
+  // Which objects, a line for each type; of a changed one its fields too.
+  assert.match(sentEmails[0].text, /To create: +[A-Z][a-z ]+(?: \(\d+\))?: \S/);
+  assert.match(sentEmails[0].text, /To change: +[A-Z][a-z ]+: [^\n]+ \([A-Z][^)]*\)/);
   assert.match(sentEmails[0].html, /<strong>What to do:<\/strong>/);
   assert.match(sentEmails[0].text, /https:\/\/promo\.acme\.test\/#\/deployment\?id=CHG1/);
   assert.match(svc.at('/slack')[0].body.text, /Approval needed: CHG1/);
@@ -107,3 +110,10 @@ function readAudit(): any[] {
   return readFileSync('runs/CHG1/audit.jsonl', 'utf8').split('\n').filter(Boolean).map((l: string) => JSON.parse(l));
 }
 void writeFileSync;
+
+test('what a plan does, in names: many of a type are cut short, and a new version of a connector that is there is a change', async () => {
+  const { whatChanges } = await import('../src/lifecycle');
+  const p = { adds: ['CUSTOM_CONNECTOR::acme-hr', 'SOURCE::Acme HR', ...Array.from({ length: 9 }, (_, n) => `TRANSFORM::T${n}`), 'DELETE::ROLE::Acme Old'], modifies: { 'ROLE::Acme Sales': [{ path: 'description' }, { path: 'owner.name' }] }, coverage: { connectors: [{ name: 'acme-hr', inTarget: true }] } } as any;
+  assert.deepEqual(whatChanges(p), [['Changes', '10 objects to create, 2 to change and 1 to delete'],
+    ['To create', 'Source: Acme HR\nTransforms (9): T0, T1, T2, T3, T4 and 4 more'], ['To change', 'Role: Acme Sales (Description, Owner / name)\nCustom connector: acme-hr (new version)'], ['To delete', 'Role: Acme Old']]);
+});

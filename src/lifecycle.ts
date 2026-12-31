@@ -2,7 +2,7 @@
  * The deployment steps with everything around them: change-ticket checks and updates, notifications,
  * and the report. Used by the app and by the command line, so both behave the same.
  */
-import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plainKeys } from './words';
+import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plainKeys, fieldWords } from './words';
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { checkPlan, openApprovals, requirementsNow, stagesOf } from './policy';
 import { IscClient, IscError } from './client';
@@ -35,11 +35,23 @@ export async function announce(run: Run, policy: Policy, client: IscClient | nul
 
 const objects = (n: number): string => `${n.toLocaleString('en-US')} object${n === 1 ? '' : 's'}`;
 const list = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
-/** "12 objects to create, 3 to change and 1 to delete" */
-const changes = (p: Plan): string => {
-  const parts = ([[pipeline.addedKeys(p).length, 'create'], [Object.keys(p.modifies).length, 'change'], [pipeline.deletedKeys(p).length, 'delete']] as [number, string][]).filter(([n]) => n);
-  return list(parts.map(([n, w], i) => `${i ? n.toLocaleString('en-US') : objects(n)} to ${w}`)) || 'none';
-};
+/** What a plan creates, changes and deletes. A new version of a connector that is there already is a change of it, though the plan lists it with the new objects. */
+function touches(p: Plan): { create: string[]; change: string[]; remove: string[] } {
+  const there = new Set((p.coverage?.connectors ?? []).filter((c) => c.inTarget).map((c) => `CUSTOM_CONNECTOR::${c.name}`)), added = pipeline.addedKeys(p);
+  return { create: added.filter((k) => !there.has(k)), change: [...Object.keys(p.modifies), ...added.filter((k) => there.has(k))], remove: pipeline.deletedKeys(p) };
+}
+/** For a message: "12 objects to create, 3 to change and 1 to delete", and which ones, a line for each type. A few changed objects are named with their fields. */
+export function whatChanges(p: Plan): [string, string][] {
+  const t = touches(p), parts = ([[t.create.length, 'create'], [t.change.length, 'change'], [t.remove.length, 'delete']] as [number, string][]).filter(([n]) => n);
+  const names = (keys: string[]) => namesByType(keys, 5).replace(/; (?=[A-Z][A-Za-z ]+(?: \([\d,]+\))?: )/g, '\n');
+  const field = (f: string) => fieldWords(f).replace(/ \(.*$/, '');
+  const changed = t.change.length > 8 ? names(t.change) : t.change.map((k) => {
+    const f = [...new Set((p.modifies[k] ?? []).map((c) => field(c.path)))];
+    return `${names([k])}${f.length ? ` (${f.slice(0, 4).join(', ')}${f.length > 4 ? ` and ${f.length - 4} more` : ''})` : k.startsWith('CUSTOM_CONNECTOR::') ? ' (new version)' : ''}`;
+  }).join('\n');
+  return [['Changes', list(parts.map(([n, w], i) => `${i ? n.toLocaleString('en-US') : objects(n)} to ${w}`)) || 'none'],
+    ['To create', names(t.create)], ['To change', changed], ['To delete', names(t.remove)]];
+}
 const deployed = (run: Run): string => whatWasDeployed(run.load<Plan>('plan.json'), run.load<pipeline.DeployRecord>('deploy.json'));
 /** Names for a message: all of a few, the first ten of many. */
 const some = (keys: string[]): string => (keys.length <= 20 ? keys.join(', ') : `${keys.slice(0, 10).join(', ')} and ${(keys.length - 10).toLocaleString('en-US')} more`);
@@ -59,7 +71,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   await announce(run, policy, target, 'planned', o.author,
     `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { facts: [['Changes', changes(p)], ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
+    { facts: [...whatChanges(p), ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
   return p;
 }
 
@@ -147,7 +159,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
       ? `Deployed with SP-Config import (job ${deploy.deploy.jobId}).`
       : `Deployed through Configuration Hub (job ${deploy.deploy.jobId}).`, deploy.heldBack?.length ? [`These objects were held back and not deployed: ${some(deploy.heldBack.map((x) => x.key))}`] : [],
     // The message about the checks follows within minutes and says it is deployed: one of the two is enough for people.
-    { facts: [['Result', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : changes(p)], ['Deployed by', actor]], machineOnly: (o.verify !== false || !!o.checksFollow) && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
+    { facts: [['Result', deploy.method === 'auto' ? whatWasDeployed(p, deploy) : whatChanges(p)[0][1]], ['Deployed by', actor]], machineOnly: (o.verify !== false || !!o.checksFollow) && ['verify_passed', 'verify_failed'].every((x) => policy.notifications.events.includes(x as NotifyEvent)) });
   if (policy.record_in_confighub && deploy.method !== 'confighub') {
     // Configuration Hub's own deploys are already there; others are recorded as an upload of what was deployed.
     o.progress?.('Recording the deploy in Configuration Hub');

@@ -67,7 +67,7 @@ export function asText(m: Message, links: { label: string; url: string }[]): str
   const wide = Math.max(0, ...m.facts.map(([k]) => k.length)) + 2;
   return [
     m.lead, '', `What to do: ${m.next}`,
-    ...(m.facts.length ? ['', ...m.facts.map(([k, v]) => `${`${k}:`.padEnd(wide)}${v}`)] : []),
+    ...(m.facts.length ? ['', ...m.facts.map(([k, v]) => `${`${k}:`.padEnd(wide)}${v.replace(/\n/g, `\n${' '.repeat(wide)}`)}`)] : []),
     ...(m.lines.length ? ['', `${m.linesTitle}:`, ...m.lines.map((l) => `- ${l}`)] : []),
     ...(links.length ? ['', ...links.map((l) => `${l.label}: ${l.url}`)] : []),
     '', 'Sent by ISC Deployment Manager. An admin chooses who gets these messages under Settings, Notifications.',
@@ -82,7 +82,7 @@ export function asHtml(m: Message, links: { label: string; url: string }[]): str
   const [ink, soft] = TONES[m.tone];
   const font = "font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
   const row = ([k, v]: [string, string]) => `<tr><td style="${font}font-size:14px;line-height:20px;color:#5b6675;padding:9px 16px 9px 0;border-top:1px solid #e6e9ee;vertical-align:top;width:130px">${h(k)}</td>`
-    + `<td style="${font}font-size:14px;line-height:20px;color:#1b2430;padding:9px 0;border-top:1px solid #e6e9ee;vertical-align:top">${h(v)}</td></tr>`;
+    + `<td style="${font}font-size:14px;line-height:20px;color:#1b2430;padding:9px 0;border-top:1px solid #e6e9ee;vertical-align:top">${h(v).replace(/\n/g, '<br>')}</td></tr>`;
   const button = (l: { label: string; url: string }, first: boolean) => `<a href="${h(l.url)}" style="${font}display:inline-block;font-size:15px;line-height:20px;font-weight:600;text-decoration:none;padding:11px 20px;border-radius:6px;margin:0 10px 8px 0;${first ? 'background:#1f5fd6;color:#ffffff;border:1px solid #1f5fd6' : 'background:#ffffff;color:#1f5fd6;border:1px solid #1f5fd6'}">${h(l.label)}</a>`;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h(m.subject)}</title></head>`
     + `<body style="margin:0;padding:0;background:#f2f4f7"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f4f7"><tr><td align="center" style="padding:24px 12px">`

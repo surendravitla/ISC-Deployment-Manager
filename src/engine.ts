@@ -36,7 +36,7 @@ import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } fro
 import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
-import { announce, deployRun, planRun, decisionOn, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun } from './lifecycle';
+import { announce, deployRun, planRun, decisionOn, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun, whatChanges } from './lifecycle';
 import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
@@ -2402,7 +2402,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     const asks = approvalsNeeded(policy, plan, true).some((r) => r.count > 0);
     await notify(policy, { event: 'planned', machineOnly: !asks, runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
       summary: `Planned in ${link.tool}${asks ? ' and waiting for approval here' : ', no approval is needed'}: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
-      facts: [['Changes', `${plan.adds.length} to create or delete, ${Object.keys(plan.modifies).length} to change`], ['Planned in', link.tool], ['Requested by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
+      facts: [...whatChanges(plan), ['Planned in', link.tool], ['Requested by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
   const held = listDeployments(o).find((s) => s.id === id)?.held ?? null;

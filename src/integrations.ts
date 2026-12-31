@@ -216,7 +216,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
             { type: 'TextBlock', text: m.label, weight: 'Bolder', color: { todo: 'Warning', good: 'Good', bad: 'Attention', plain: 'Default' }[m.tone], wrap: true },
             { type: 'TextBlock', text: m.lead, weight: 'Bolder', size: 'Medium', wrap: true, spacing: 'Small' },
             { type: 'TextBlock', text: `**What to do:** ${m.next}`, wrap: true, spacing: 'Small' },
-            ...(m.facts.length ? [{ type: 'FactSet', facts: m.facts.map(([k, v]) => ({ title: k, value: v })) }] : []),
+            ...(m.facts.length ? [{ type: 'FactSet', facts: m.facts.map(([k, v]) => ({ title: k, value: v.replace(/\n/g, '; ') })) }] : []),
             ...(m.lines.length ? [{ type: 'TextBlock', text: m.linesTitle, weight: 'Bolder', wrap: true }, ...m.lines.map((l) => ({ type: 'TextBlock', text: `- ${l}`, wrap: true, spacing: 'Small' }))] : []),
           ],
           actions: links.map((l) => ({ type: 'Action.OpenUrl', title: l.label, url: l.url })),
