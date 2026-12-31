@@ -10,7 +10,7 @@ import { status } from '../src/report';
 import { RuleState } from '../src/ruleapproval';
 import { Run } from '../src/run';
 import { IscClient } from '../src/client';
-import { checkRunRules, writeRule } from '../src/ruleapproval';
+import { checkRunRules, ruleRefused, writeRule } from '../src/ruleapproval';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 
@@ -191,4 +191,12 @@ test('an earlier rule put back waits for approval itself: not called put back un
   env.prd.ext.ruleDrafts.clear();
   const after = await checkRequestsWaiting(run, IscClient.fromEnv('ISC_DST'), 'test');
   assert.deepEqual([after.restoreWaiting, after.notPutBack ?? []], [[], []]);
+});
+
+test('a rule that SailPoint\'s new checks refuse: said in words, with who can switch them off', () => {
+  const type = 'Update connector rule Names -> HTTP 400: {"messages":[{"text":"Illegal value \\"BuildMap\\" for field \\"type\\"."}]}';
+  assert.equal(ruleRefused(type, 'Names', 'prd', true), 'SailPoint does not accept rules of the type BuildMap in prd right now, so connector rule Names was not saved. The rule that is there now keeps working. If it worked before, ask SailPoint Support to switch off the new rule checks for this tenant, then deploy again.');
+  const code = '{"text":"[{\\"line\\":2,\\"message\\":\\"Remove reference to PreparedStatement\\"},{\\"line\\":9,\\"message\\":\\"Remove reference to executeQuery\\"}]"}';
+  assert.match(ruleRefused(code, 'Names', 'prd', false)!, /code that uses PreparedStatement, executeQuery in prd right now, so connector rule Names was not saved\. If it worked before/);
+  assert.equal(ruleRefused('Illegal value "x" for field "name".', 'Names', 'prd', false), null);
 });

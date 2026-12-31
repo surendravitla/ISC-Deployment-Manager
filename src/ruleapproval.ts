@@ -72,6 +72,18 @@ export async function checkRunRules(run: Run, client: IscClient, actor: string):
   return now;
 }
 
+/**
+ * SailPoint added checks to connector rules late in 2026. They refuse a type that its own guide allows (BuildMap), and code that ran before
+ * (a statement in a JDBC rule). SailPoint Support switches them off for one tenant, so the message says that. Null: another error.
+ */
+export function ruleRefused(message: string, name: string, tenant: string, exists: boolean): string | null {
+  const type = /Illegal value \\*"(\w+)\\*" for field \\*"type\\*"/.exec(message)?.[1];
+  const calls = [...new Set([...message.matchAll(/Remove reference to ([\w.]+)/g)].map((m) => m[1]))];
+  if (!type && !calls.length) return null;
+  const what = type ? `rules of the type ${type}` : `code that uses ${calls.slice(0, 5).join(', ')}`;
+  return `SailPoint does not accept ${what} in ${tenant} right now, so connector rule ${name} was not saved.${exists ? ' The rule that is there now keeps working.' : ''} If it worked before, ask SailPoint Support to switch off the new rule checks for this tenant, then deploy again.`;
+}
+
 /** Writes a rule. SailPoint refuses a second change while one is waiting. */
 export async function writeRule(client: IscClient, name: string, id: string | null, rule: object): Promise<{ id: string; status: string }> {
   try {
@@ -82,6 +94,8 @@ export async function writeRule(client: IscClient, name: string, id: string | nu
     if (e instanceof IscError && e.status === 400 && /reference[ _]conflict/i.test(e.message)) {
       throw new IscError(`Connector rule ${name} already has a change waiting for approval in ${client.tenantName}, or a rule of that name was just made. Have it approved or refused there first (Approvals, Connector Rules).`, 400);
     }
+    const refused = e instanceof IscError && e.status === 400 ? ruleRefused(e.message, name, client.tenantName, !!id) : null;
+    if (refused) throw new IscError(refused, 400);
     throw e;
   }
 }
