@@ -633,9 +633,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
     bundle: { ...bundle, objects: asWritten(bundle.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run)) }, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
     secretsPassedOn: [...new Set((cv?.coverage.secrets ?? []).map((x) => x.key))].filter((k) => cv!.coverage.secrets.every((x) => x.key !== k || x.state !== 'enter')),
-    samples: Object.fromEntries(Object.entries(impact.profiles).map(([k, x]) => [k, x.sample])), lost: cv?.coverage.deletes ?? [],
+    say, samples: Object.fromEntries(Object.entries(impact.profiles).map(([k, x]) => [k, x.sample])), lost: cv?.coverage.deletes ?? [],
     matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles).filter((k) => impact.profiles[k].canariesInProfile || impact.profiles[k].sample?.looked),
-    options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 60 },
+    options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 200 },
   });
   for (const [profile, x] of Object.entries(impact.profiles)) {
     const s = x.sample, moved = movedPeople(s), n = (v: number): string => v.toLocaleString('en-US');

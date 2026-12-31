@@ -218,7 +218,7 @@ export function readSettings(path: string | null): Settings {
     notifications: { events: [...p.notifications.events], email: { to: [...p.notifications.email.to], approver_group: p.notifications.email.approver_group, requester: p.notifications.email.requester !== false }, ...(p.notifications.time_zone ? { time_zone: p.notifications.time_zone } : {}) },
     ticket: { ...p.ticket, approved_values: [...p.ticket.approved_values] },
     stages: p.stages.map((x) => ({ ...x })),
-    limits: { blocked_types: [...p.blocked_types], max_objects: p.max_objects, max_searches_per_plan: p.max_searches_per_plan ?? 60, people_looked_at: p.people_looked_at ?? 300, keep_earlier_plans: p.keep_earlier_plans ?? 3, rate_limits: structuredClone(p.rate_limits), resume_after_wait: p.resume_after_wait !== false, network: { ...p.network } },
+    limits: { blocked_types: [...p.blocked_types], max_objects: p.max_objects, max_searches_per_plan: p.max_searches_per_plan ?? 200, people_looked_at: p.people_looked_at ?? 300, keep_earlier_plans: p.keep_earlier_plans ?? 3, rate_limits: structuredClone(p.rate_limits), resume_after_wait: p.resume_after_wait !== false, network: { ...p.network } },
     app_url: p.app_url,
     links: { ...p.links },
     default_canaries: [...p.default_canaries],
@@ -505,7 +505,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
   const limits = {
     blocked_types: strList(l.blocked_types).map((x) => x.toUpperCase()),
     max_objects: num(l.max_objects ?? 5000, 'Most objects in one deployment', 1, 5000),
-    max_searches_per_plan: num(l.max_searches_per_plan ?? 60, 'Most searches in one plan', 10, 2000),
+    max_searches_per_plan: num(l.max_searches_per_plan ?? 200, 'Most searches in one plan', 10, 2000),
     people_looked_at: num(l.people_looked_at ?? 300, 'People looked at for each identity profile', 40, 100000),
     keep_earlier_plans: num(l.keep_earlier_plans ?? 3, 'Earlier plans kept in full', 1, 50),
     rate_limits: Object.fromEntries((Object.keys(DEFAULT_RATE_LIMITS) as LimitKind[]).map((k) => {

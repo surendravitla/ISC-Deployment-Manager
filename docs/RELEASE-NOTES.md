@@ -27,6 +27,8 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A new source on a connector in the cloud works at once.** SailPoint links a source to such a connector only when it is created in two steps; the app does that, waits for the link,
   and says when a source isn't linked.
 - **A connector whose file names it differently.** SailPoint lists a connector of your own under the name inside its `connector-spec.json`. A source now finds its connector by the connector's id, also when it was uploaded under another name.
+- **Roles with rules on accounts.** The plan reads the accounts of the sources such a rule names and counts who gets or loses the role. Nothing
+  of the accounts is kept but the number and up to ten names.
 - **Machine accounts.** Account subtypes and mappings of a source are deployed beside its classification.
 - **People affected by each object.** The plan has a line for every object, whatever its kind: how many people, and how. For identity profiles and transforms also what the new lifecycle state does to people, and which
   roles they get or lose because their values change. The approval message names the objects that are created, changed and deleted, and has the same numbers in short.

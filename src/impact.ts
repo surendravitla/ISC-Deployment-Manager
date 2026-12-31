@@ -137,20 +137,28 @@ export function fits(c: any, values: Map<string, string>, more: { unknown?: Set<
     const settles = op === 'OR';
     return parts.includes(settles) ? settles : parts.includes(null) ? null : !settles;
   }
-  const kind = String(c?.key?.type ?? '').toUpperCase(), prop = String(c?.key?.property ?? '').replace(/^attribute\./, '');
-  if (kind === 'ACCOUNT' && more.account && c?.stringValue != null) {
+  const kind = String(c?.key?.type ?? '').toUpperCase(), prop = String(c?.key?.property ?? '').replace(/^attribute\./, ''), want = wanted(c);
+  if (kind === 'ACCOUNT' && more.account && want.length) {
     // Somebody new has an account on this one source and nowhere else.
     if (String(c.key.sourceId ?? '').replace(/-/g, '') !== more.account.sourceId.replace(/-/g, '')) return op === 'NOT_EQUALS' ? null : false;
-    values = new Map([[prop.toLowerCase(), String(more.account.values[prop] ?? '')]]);
-  } else if (kind !== 'IDENTITY' || c?.stringValue === undefined || c.stringValue === null) return kind === 'ENTITLEMENT' && more.account ? false : null;
-  else if (more.unknown?.has(prop.toLowerCase())) return null;
-  const have = (values.get(String(c.key.property ?? '').replace(/^attribute\./, '').toLowerCase()) ?? '').toLowerCase(), want = String(c.stringValue).toLowerCase();
+    return compares(op, [more.account.values[prop]].flat().map((v) => String(v ?? '')), want);
+  }
+  if (kind !== 'IDENTITY' || !want.length) return kind === 'ENTITLEMENT' && more.account ? false : null;
+  if (more.unknown?.has(prop.toLowerCase())) return null;
+  return compares(op, [values.get(prop.toLowerCase()) ?? ''], want);
+}
+
+/** What a rule compares with. SailPoint keeps it as one value in older roles and as a list in newer ones; any of the list will do. */
+export const wanted = (c: any): string[] => (c?.stringValue !== undefined && c?.stringValue !== null ? [String(c.stringValue)] : Array.isArray(c?.values) ? c.values.filter((v: unknown) => v !== null && v !== undefined).map(String) : []);
+
+export function compares(op: string, have: string[], want: string[]): boolean | null {
+  const any = (f: (h: string, w: string) => boolean): boolean => have.some((h) => want.some((w) => f(h.toLowerCase(), w.toLowerCase())));
   switch (op) {
-    case 'EQUALS': return have === want;
-    case 'NOT_EQUALS': return have !== want;
-    case 'CONTAINS': return have.includes(want);
-    case 'STARTS_WITH': return have.startsWith(want);
-    case 'ENDS_WITH': return have.endsWith(want);
+    case 'EQUALS': return any((h, w) => h === w);
+    case 'NOT_EQUALS': return !any((h, w) => h === w);
+    case 'CONTAINS': return any((h, w) => h.includes(w));
+    case 'STARTS_WITH': return any((h, w) => h.startsWith(w));
+    case 'ENDS_WITH': return any((h, w) => h.endsWith(w));
     default: return null;
   }
 }

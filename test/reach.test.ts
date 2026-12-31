@@ -150,3 +150,47 @@ test('a role rule is worked out for one person the way the search does it', () =
   const account = { ...rule('x'), key: { type: 'ACCOUNT', property: 'x' } };
   assert.deepEqual([fits({ operation: 'OR', children: [rule('Sales'), account] }, v), fits({ operation: 'OR', children: [rule('Ops'), account] }, v), fits({ operation: 'AND', children: [rule('Ops'), account] }, v)], [true, null, false]);
 });
+
+test('a role whose rule looks at accounts: who gets and loses it, counted from the accounts themselves', async () => {
+  const { sbx, prd } = env;
+  for (const t of [sbx, prd]) { t.add(item('SOURCE', 'HR', { connectorAttributes: {} })); t.add(item('SOURCE', 'Badges', { connectorAttributes: {} })); }
+  const id = (t: FakeTenant, name: string): string => t.objects[`SOURCE::${name}`].self!.id!;
+  // As SailPoint keeps them: one value in older roles, a list in newer ones.
+  const on = (t: FakeTenant, source: string, property: string, values: string[], type = 'ACCOUNT', operation = 'EQUALS') => ({ operation, key: { type, property: `attribute.${property}`, sourceId: id(t, source) }, stringValue: null, values, children: null });
+  const who = (property: string, values: string[]) => ({ operation: 'EQUALS', key: { type: 'IDENTITY', property: `attribute.${property}`, sourceId: null }, stringValue: null, values, children: null });
+  const role = (t: FakeTenant, name: string, criteria: any) => t.add(item('ROLE', name, { enabled: true, membership: { type: 'STANDARD', criteria }, accessProfiles: [] }));
+  const both = (operation: string, ...children: any[]) => ({ operation, children, stringValue: null, values: null, key: null });
+  role(sbx, 'Active staff', both('AND', who('lcs', ['active']), on(sbx, 'HR', 'status', ['Active', 'Leave'])));
+  role(prd, 'Active staff', both('AND', who('lcs', ['active']), on(prd, 'HR', 'status', ['Active'])));
+  role(sbx, 'Lab', both('OR', who('dept', ['Lab']), on(sbx, 'Badges', 'zone', ['lab'])));
+  role(sbx, 'Groups', on(sbx, 'HR', 'memberOf', ['cn=b'], 'ENTITLEMENT'));
+  role(sbx, 'Odd', on(sbx, 'HR', 'status', ['x'], 'ACCOUNT', 'NOT_EQUALS'));
+  role(sbx, 'Two towns', who('town', ['Oslo', 'Rome']));
+  prd.add(item('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: { attributeTransforms: ['lcs', 'dept', 'town'].map((n) => ({ identityAttributeName: n, transformDefinition: { type: 'none', attributes: { attributeName: n } } })) } }));
+  const rows: any[] = [];
+  for (let i = 0; i < 600; i++) {
+    const n = `h${String(i).padStart(3, '0')}`;
+    prd.addIdentity(n, n, 'Staff', { lcs: i % 2 ? 'active' : 'gone', dept: i < 5 ? 'Lab' : 'x', town: i < 3 ? 'Oslo' : i < 7 ? 'Rome' : 'Lima' });
+    prd.accountsOn.set(n, ['HR']);
+    rows.push({ identity: n, Status: i % 10 === 1 ? 'leave' : i % 10 === 3 ? 'active' : 'off', memberOf: i % 100 ? ['cn=a'] : ['cn=a', 'CN=B'] });
+  }
+  prd.addIdentity('z1', 'Zoe', 'Staff', { lcs: 'active', dept: 'Lab' });
+  prd.accountRows[id(prd, 'HR')] = rows;
+  prd.accountCounts[id(prd, 'HR')] = 600;
+  prd.accountRows[id(prd, 'Badges')] = [{ identity: 'h001', zone: 'lab' }, { identity: 'h009', zone: 'LAB' }, { identity: 'h010', zone: 'hall' }, { zone: 'lab' }];
+  prd.accountCounts[id(prd, 'Badges')] = 4;
+  for (const n of ['h001', 'h009', 'h010']) prd.accountsOn.set(n, ['HR', 'Badges']);
+  writeFileSync('select.txt', ['Active staff', 'Lab', 'Groups', 'Odd', 'Two towns'].map((n) => `ROLE::${n}\n`).join(''));
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  writeFileSync('canaries.txt', 'h001\n');
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R6', '--ticket', 'R6', '--author', 'a', '--canaries', 'canaries.txt');
+  const a = JSON.parse(readFileSync('runs/R6/plan.json', 'utf8')).analysis, of = (n: string) => a.access.find((x: any) => x.key === `ROLE::${n}`);
+  assert.deepEqual([of('Active staff').gained, of('Active staff').lost], [60, 0], JSON.stringify(of('Active staff')));
+  assert.deepEqual(of('Active staff').canaries.gained, ['h001']);
+  // Five by department, h009 by the badge, Zoe without any account; h001 fits twice and counts once.
+  assert.equal(of('Lab').gained, 7, JSON.stringify(of('Lab')));
+  assert.equal(of('Groups').gained, 6);
+  assert.equal(of('Two towns').gained, 7);
+  assert.equal(of('Odd').predictable, false);
+  assert.match(a.reach.find((r: any) => r.key === 'ROLE::Odd').what, /was not counted: its rule also takes people without an account/);
+});

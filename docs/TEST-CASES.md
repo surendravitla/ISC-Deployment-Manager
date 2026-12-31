@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-333 cases. On a real tenant: 296 yes, 6 planned only, 15 not yet, 16 not needed there. A note says when only part of a case was tried.
+336 cases. On a real tenant: 296 yes, 6 planned only, 18 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -489,3 +489,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 331 | SailPoint refuses one attribute, a changed transform or a missing source while people's new values are worked out | That one is named with the reason; the others are still worked out | reach | Yes. All three |
 | 332 | A new identity profile whose states SailPoint makes itself | Their names stay, no two get the same priority, and the deployment goes on | objectapi | Yes |
 | 333 | A planned new lifecycle state after the deployment | Counts as planned, with the access that follows; what SailPoint has not applied yet is named | offline | Not yet. Seen that SailPoint applies it later |
+| 334 | A role whose membership rule looks at accounts or groups on a source, alone or together with identity attributes | The accounts are read and compared, so the plan says how many people get or lose the role, also those without any account | reach | Not yet |
+| 335 | A role rule with a list of values, the way newer roles keep them | Any of the values counts, in the plan and for new people | reach | Not yet |
+| 336 | A transform used by a profile that was looked at already, in a plan that has used its searches | The number of people comes from what was looked at; one plan never gives two numbers for the same people | reach | Not yet |

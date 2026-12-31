@@ -324,7 +324,7 @@ export const DEFAULT_POLICY: Policy = {
   confighub_approval: 'auto',
   blocked_types: [],
   max_objects: 5000,
-  max_searches_per_plan: 60,
+  max_searches_per_plan: 200,
   people_looked_at: 300,
   keep_earlier_plans: 3,
   rate_limits: structuredClone(DEFAULT_RATE_LIMITS),

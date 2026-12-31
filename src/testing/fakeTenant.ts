@@ -441,7 +441,8 @@ export class FakeTenant {
     // How many accounts a source has.
     if (m === 'GET' && path === '/accounts/v1') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'X-Total-Count': String(this.accountCounts[/sourceId eq "([^"]*)"/.exec(url.searchParams.get('filters') ?? '')?.[1] ?? ''] ?? 0) });
-      return void res.end(JSON.stringify((this.accountRows[/sourceId eq "([^"]*)"/.exec(url.searchParams.get('filters') ?? '')?.[1] ?? ''] ?? []).slice(0, Number(url.searchParams.get('limit') ?? 250)).map((attributes) => ({ attributes }))));
+      const from = Number(url.searchParams.get('offset') ?? 0);
+      return void res.end(JSON.stringify((this.accountRows[/sourceId eq "([^"]*)"/.exec(url.searchParams.get('filters') ?? '')?.[1] ?? ''] ?? []).slice(from, from + Number(url.searchParams.get('limit') ?? 250)).map(({ identity, ...attributes }: any) => ({ attributes, ...(identity ? { identityId: identity, identity: { id: identity, name: identity } } : {}) }))));
     }
 
     // Roles and access profiles, at most 50 to a page.

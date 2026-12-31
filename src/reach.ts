@@ -176,7 +176,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       if (!isNew && r.lost && keep !== null) {
         if (keep) out.push(`${persons(keep, 'keeps', 'keep')} it${changes ? ' and ' + (keep === 1 ? 'gets' : 'get') + ' its new contents' : ''}.`);
       } else if (!isNew) out.push(holders === null ? notCounted : holders === 0 ? 'Nobody has it today.' : `${persons(holders, 'has', 'have')} it today and ${changes ? `${holders === 1 ? 'gets' : 'get'} its new contents` : `${holders === 1 ? 'keeps' : 'keep'} the same access`}.`);
-      if (!r.predictable) out.push('Who gets or loses it by its rule can only be seen after the deploy.');
+      if (!r.predictable) out.push(r.note?.split('. Test')[0] ? `${r.note.split('. Test')[0]}.` : 'Who gets or loses it by its rule can only be seen after the deploy.');
       if (isNew && !r.gained && r.predictable) out.push(r.gained === undefined ? notCounted : 'Nobody gets it by itself.');
       return { people: !r.predictable || (r.gained === undefined && r.lost === undefined && holders === null) ? null : (r.gained ?? 0) + (r.lost ?? 0) + (changes ? keep ?? 0 : 0), what: out.join(' ') };
     }
@@ -233,7 +233,9 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       if (type === 'FORM_DEFINITION') return { people: null, what: `${used} Whoever that workflow asks sees it; who that is can't be counted before.` };
       if (type === 'GOVERNANCE_GROUP') return { people: Number.isFinite(members) ? members : null, what: used };
       const profiles = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE').length, where = profiles === ends.length ? 'in' : profiles ? 'both' : 'on';
-      const n = await count(queryFor(ends)), hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
+      const hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
+      // Counted already while looking at them. Another search a minute later can give another number, or be one too many.
+      const n = hits.length === ends.length ? hits.reduce((t, k) => t + inp.samples![nameOf(k)]!.people, 0) : await count(queryFor(ends));
       const said = hits.slice(0, 3).map((k) => `${nameOf(k)}: ${sampleWords(nameOf(k), inp.samples![nameOf(k)]!, inp)}`);
       const known = profiles === ends.length && hits.length === ends.length ? hits.map((k) => inp.samples![nameOf(k)]!) : null, changed = known?.reduce((t, x) => t + scaledTo(x.changed ?? 0, x), 0);
       return { people: known ? changed || (known.some((x) => x.people > x.looked) ? null : 0) : n, what: [used, n === null ? notCounted : n === 0 ? 'Nobody is behind that today.' : where === 'in' ? `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'}.` : where === 'on' ? `${persons(n, 'has', 'have')} an account there.` : `${persons(n, 'is', 'are')} in these profiles or ${n === 1 ? 'has' : 'have'} an account on these sources.`, ...said].join(' ') };

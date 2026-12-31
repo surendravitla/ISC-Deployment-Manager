@@ -15,6 +15,8 @@
  * (7, deleting objects a deployment added during rollback, is in cleanup.ts.)
  * Everything here only reads from the tenants.
  */
+import { AccountReader, sourcesOfRule, Who } from './accountrules';
+import { wanted } from './impact';
 import type { PeopleSample } from './impact';
 import { Newcomers, rolesForNewcomers } from './newcomers';
 import { Reach, ReachInput, reachOf, workflowsStarted } from './reach';
@@ -140,6 +142,8 @@ export interface Analysis {
 }
 
 export interface AnalysisInput {
+  /** Says what the plan is doing, for whoever waits for it. */
+  say?: (s: string) => void;
   /** Sources whose passwords go with the deployment, all of them. */
   secretsPassedOn?: string[];
   bundle: ExportDoc;
@@ -185,7 +189,7 @@ export class Searcher {
   skipped: string[] = [];
   /** Of the entitlements counted by name: how many of that name each source has. */
   readonly onSource = new Map<string, Map<string, number>>();
-  constructor(private readonly client: IscClient) {}
+  constructor(readonly client: IscClient) {}
 
   left(): number {
     return this.budget - this.lookups;
@@ -543,15 +547,15 @@ export function criteriaToQuery(c: any): string | null {
   const key = c?.key ?? {};
   if (String(key.type ?? '').toUpperCase() !== 'IDENTITY') return null;
   const prop = String(key.property ?? '').replace(/^attribute\./, '');
-  if (!prop || c.stringValue === undefined || c.stringValue === null) return null;
-  const field = `attributes.${prop}`;
-  const v = String(c.stringValue);
+  const want = wanted(c), field = `attributes.${prop}`;
+  if (!prop || !want.length) return null;
+  const any = (f: (v: string) => string): string => (want.length > 1 ? `(${want.map(f).join(' OR ')})` : f(want[0]));
   switch (op) {
-    case 'EQUALS': return `${field}:${q(v)}`;
-    case 'NOT_EQUALS': return `(NOT ${field}:${q(v)})`;
-    case 'CONTAINS': return `${field}:*${wild(v)}*`;
-    case 'STARTS_WITH': return `${field}:${wild(v)}*`;
-    case 'ENDS_WITH': return `${field}:*${wild(v)}`;
+    case 'EQUALS': return any((v) => `${field}:${q(v)}`);
+    case 'NOT_EQUALS': return `(NOT ${any((v) => `${field}:${q(v)}`)})`;
+    case 'CONTAINS': return any((v) => `${field}:*${wild(v)}*`);
+    case 'STARTS_WITH': return any((v) => `${field}:${wild(v)}*`);
+    case 'ENDS_WITH': return any((v) => `${field}:*${wild(v)}`);
     default: return null;
   }
 }
@@ -605,6 +609,29 @@ function predict(exp: Record<string, Set<string>>, id: string, what: string[]): 
   for (const w of what) set.add(w);
 }
 
+/** Compares the rules of a role before and after by reading accounts. Null: neither has a rule on accounts. */
+async function throughAccounts(inp: AnalysisInput, reader: AccountReader, after: any, before: any): Promise<{ gained: Who; lost: Who } | { why: string } | null> {
+  const rules = [before, after].map((r) => {
+    if (!r) return null;
+    const m = r.membership;
+    if (String(m?.type ?? '').toUpperCase() === 'STANDARD') return structuredClone(m.criteria);
+    return undefined;
+  });
+  if (rules.includes(undefined)) return { why: 'the role changes between a list of names and a rule' };
+  const sources = new Map<string, { id: string; name: string }>();
+  // The rule carries the id its source has where it was made; the accounts are read in the target.
+  const here = (c: any): void => {
+    if (c?.children?.length) { c.children.forEach(here); return; }
+    if (!c?.key?.sourceId) return;
+    const name = String(c.key.sourceName ?? namesOfIds('SOURCE', [c.key.sourceId], inp)[0] ?? ''), there = inp.target.objects.find((o) => o.self?.type === 'SOURCE' && o.self.name === name);
+    // A source that isn't in the target has no accounts there: nobody fits yet.
+    if (there?.self?.id) { c.key.sourceId = there.self.id; sources.set(String(there.self.id), { id: String(there.self.id), name }); }
+  };
+  rules.forEach(here);
+  if (!rules.some((c) => c && sourcesOfRule(c).length)) return null;
+  return reader.compare(rules[0], rules[1], [...sources.values()]);
+}
+
 async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Set<string>>, gainers: Gainer[]): Promise<AccessImpact[]> {
   const out: AccessImpact[] = [];
   const countsOn = inp.options?.counts !== false;
@@ -615,6 +642,7 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
   // Changed roles and access profiles first: they are the ones people already hold, so searches go to them first.
   const touched = [...inp.adds, ...Object.keys(inp.modifies)].filter((k) => ['ROLE', 'ACCESS_PROFILE'].includes(typeOf(k)))
     .sort((a, b) => Number(inp.adds.includes(a)) - Number(inp.adds.includes(b)) || a.localeCompare(b));
+  const reader = new AccountReader(s.client, s, inp.say);
   // A row takes up to 6 searches; past the plan's limit the rest are listed as not counted.
   const PER_ROW = 6 + (canaryIds.length ? 2 : 0);
 
@@ -677,9 +705,23 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
     const mA = membershipOf(after);
     const mB = before ? membershipOf(before) : { query: null, complex: false, label: 'not in production' };
     row.rules = { before: before ? mB.label : null, after: mA.label };
-    if (mA.complex || mB.complex) {
+    const byAccounts = (mA.complex || mB.complex) && counts ? await throughAccounts(inp, reader, mA.complex || mA.query ? after : null, before && (mB.complex || mB.query) ? before : null) : null;
+    if (byAccounts && !('why' in byAccounts)) {
+      const all = async (w: Who): Promise<{ n: number; names: string[]; tests: string[] }> => ({
+        n: w.people.size + (w.rest ? await s.count(w.rest) : 0),
+        names: [...[...w.people.values()].slice(0, SAMPLE), ...(w.rest && w.people.size < SAMPLE ? (await s.find(w.rest)).map((x) => x.name) : [])].slice(0, SAMPLE),
+        tests: [...canaryIds.filter((id) => w.people.has(id)), ...(w.rest && canaryIds.length ? (await s.find(`${w.rest} AND ${canaryFilter(canaryIds)}`, 250)).map((h) => h.id) : [])],
+      });
+      const g = await all(byAccounts.gained), l = await all(byAccounts.lost);
+      Object.assign(row, { gained: g.n, lost: l.n, sample: { gained: g.names, lost: l.names } });
+      row.canaries.gained.push(...g.tests);
+      row.canaries.lost.push(...l.tests);
+      // For the separation of duties estimate, as far as one search holds that many names.
+      const ids = [...byAccounts.gained.people.keys()].slice(0, 500), who = [...(ids.length ? [canaryFilter(ids)] : []), ...(byAccounts.gained.rest ? [byAccounts.gained.rest] : [])];
+      if (who.length) gainers.push({ query: who.length > 1 ? `(${who.join(' OR ')})` : who[0], adds: [`ROLE:${name}`, ...contentsAfter] });
+    } else if (mA.complex || mB.complex) {
       row.predictable = false;
-      row.note = `Membership can't be predicted (${(mA.complex ? mA : mB).label}). Test identities are compared after deploy instead.`;
+      row.note = `Who gets or loses this role was not counted: ${byAccounts?.why ?? (counts ? (mA.complex ? mA : mB).label : 'no searches were left')}. Test identities are compared after deploy instead.`;
     } else {
       const gainedQ = mA.query ? (mB.query ? `(${mA.query} AND NOT ${mB.query})` : mA.query) : null;
       const lostQ = mB.query ? (mA.query ? `(${mB.query} AND NOT ${mA.query})` : mB.query) : null;
