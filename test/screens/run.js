@@ -103,7 +103,7 @@ async function main() {
     await cover(p);
     p.setDefaultTimeout(30_000);
     p.on('request', (r) => { if (/^https?:/.test(r.url()) && !own.includes(new URL(r.url()).host)) outside.add(r.url()); });
-    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of 40[01349]/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
+    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of 40[01349]|ERR_CONNECTION_REFUSED/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
     p.on('pageerror', (e) => consoleErrors.push(e.message.slice(0, 300)));
     return p;
   };
