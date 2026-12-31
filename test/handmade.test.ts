@@ -140,7 +140,7 @@ test('a preview of SailPoint that finds nothing is no proof: own checks block al
     sbx.add(item('ROLE', 'Acme R', { name: 'Acme R', accessProfiles: [{ type: 'ACCESS_PROFILE', id: 'x', name: 'Not There' }] }));
     const p = await plan('P1', 'ROLE::Acme R');
     assert.deepEqual(p.importCheck?.errors ?? [], [], 'SailPoint found nothing');
-    assert.match(p.blockers.join(), /ACCESS_PROFILE "Not There"/);
+    assert.match(p.blockers.join(), /the access profile "Not There"/);
     sbx.add(item('TRANSFORM', 'Acme V', { type: 'upper', attributes: {} })); prd.add(item('TRANSFORM', 'Acme V', { type: 'upper', attributes: { x: 1 } }));
     const q = await plan('P2', 'TRANSFORM::Acme V');
     assert.deepEqual([q.importCheck.status, q.importCheck.errors, q.blockers], ['COMPLETE', [], []]);

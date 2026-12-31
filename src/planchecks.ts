@@ -233,6 +233,12 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     }
   }
 
+  // SailPoint takes only these as the first step of an identity attribute. Anything else it refuses in the middle of the deployment.
+  for (const it of bundle.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE')) {
+    const wrong = ((it.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).filter((m: any) => m?.transformDefinition?.type && !['accountAttribute', 'reference', 'rule', 'none'].includes(m.transformDefinition.type)).map((m: any) => `${m.identityAttributeName} (${m.transformDefinition.type})`);
+    if (wrong.length) out.cautions.push({ id: `profile-direct:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: SailPoint will probably refuse this profile. It has a transform written directly into it: ${wrong.join(', ')}. Save it as a transform with its own name, and use that name in the profile.` });
+  }
+
   // SailPoint keeps one number in two fields and takes the first.
   for (const it of bundle.objects.filter((x) => x.self?.type === 'SOURCE')) {
     const one = (it.object as any)?.deleteThreshold, two = (it.object as any)?.connectorAttributes?.deleteThresholdPercentage;

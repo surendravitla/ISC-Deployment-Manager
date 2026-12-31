@@ -214,3 +214,8 @@ test('names SailPoint refuses are told before, held back quickly, and what was w
     assert.match(verifyFailure(v), /missing in the tenant: Transform Bob's word \(held back, and Source Bob App needs it\)/);
   } finally { delete process.env.ISCDM_POLICY; await env.stop(); }
 });
+
+test('an identity profile with a transform written directly into it: said before the deploy, with what to do', async () => {
+  const p = await planOf('IDENTITY_PROFILE::Staff', (e) => { e.sbx.add(named('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: { enabled: true, attributeTransforms: [{ identityAttributeName: 'displayName', transformDefinition: { type: 'static', attributes: { value: 'Acme' } } }] } })); });
+  assert.match(p.said, /SailPoint will probably refuse this profile\. It has a transform written directly into it: displayName \(static\)\. Save it as a transform/);
+});
