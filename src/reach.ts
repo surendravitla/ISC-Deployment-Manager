@@ -102,13 +102,15 @@ export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput
       const does = lifecycleDoes((of(inp.bundle) ?? of(inp.target))?.object, inp);
       if (does.length) out.push(`The state "${to}" does this to them: ${does.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}.`);
     }
-  } else out.push('Nobody gets another lifecycle state.');
+  } else if (!s.notTried?.cloudLifecycleState) out.push('Nobody gets another lifecycle state.');
   const roles = Object.entries(s.roles ?? {});
   const lose = roles.filter(([, r]) => r.lose), gain = roles.filter(([, r]) => r.gain);
   if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}`))}, because their values no longer fit its rule.`);
   if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}`))}, because their values now fit its rule.`);
   const values = Object.entries(s.attributes).filter(([k]) => k !== 'cloudLifecycleState').sort((x, y) => y[1] - x[1]);
   if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} get another ${k}`))}.`);
+  const not = Object.entries(s.notTried ?? {});
+  if (not.length) out.push(`Not worked out: ${some(not.map(([k, why]) => `${k} (${why.replace(/\.$/, '')})`))}.`);
   if (about) out.push(`Worked out from ${num(s.looked)} people picked at random.`);
   return out.join(' ');
 }

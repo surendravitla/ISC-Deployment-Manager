@@ -30,6 +30,8 @@ export interface PeopleSample {
   attributes: Record<string, number>;
   /** Of those looked at: who newly fits the rule of a role, or no longer does, because of those values. */
   roles?: Record<string, { gain: number; lose: number }>;
+  /** Attributes whose new value could not be worked out, and why. */
+  notTried?: Record<string, string>;
   /** Why the numbers cover less than the whole change, when they do. */
   because?: string;
 }
@@ -57,6 +59,58 @@ function withTransforms(node: any, transforms: Map<string, any>, depth = 0): any
   }
   return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, withTransforms(v, transforms, depth)]));
 }
+/** A transform every tenant has and that leaves a value as it is, but for accents: SailPoint takes no changed transform written into a profile, only behind one it has. */
+const THROUGH = ['Remove Diacritical Marks', 'ToLower', 'ToUpper'];
+async function passThrough(client: IscClient): Promise<string | null> {
+  const r = await client.request<{ name?: string }[]>('List the transforms every tenant has', 'GET', '/transforms/v1', { params: { filters: 'internal eq true', limit: 250 } }).catch(() => null);
+  const names = new Set((r?.data ?? []).map((x) => String(x?.name ?? '')));
+  return THROUGH.find((n) => names.has(n)) ?? null;
+}
+/** The values as they compare when they went through it. */
+const plainValue = (v: unknown, through: string | null): string => {
+  const t = String(v ?? '');
+  return !through ? t : through === THROUGH[0] ? t.normalize('NFKD').replace(/\p{M}/gu, '') : t.toLowerCase();
+};
+/** SailPoint takes these as the first step of an attribute as they are. */
+const AS_IS = new Set(['accountAttribute', 'reference', 'rule']);
+/** One attribute after the other, ready for SailPoint: what it would refuse for all of them at once is left out and named. */
+function readyFor(cfg: any, sources: Set<string>, through: string | null): { cfg: any; left: Record<string, string>; wrapped: Set<string> } {
+  const left: Record<string, string> = {}, wrapped = new Set<string>(), keep: any[] = [];
+  for (const m of cfg.attributeTransforms ?? []) {
+    const name = String(m.identityAttributeName ?? ''), def = m.transformDefinition;
+    const missing = sourcesIn(def).find((n) => !sources.has(n));
+    if (missing) { left[name] = `the source ${missing} isn't in the target yet`; continue; }
+    if (def?.type && !AS_IS.has(def.type)) {
+      if (!through) { left[name] = 'SailPoint has no way to try a changed transform here'; continue; }
+      wrapped.add(name);
+      keep.push({ ...m, transformDefinition: { type: 'reference', attributes: { id: through, input: def } } });
+    } else keep.push(m);
+  }
+  return { cfg: { ...cfg, attributeTransforms: keep }, left, wrapped };
+}
+const sourcesIn = (node: any): string[] => (Array.isArray(node) ? node.flatMap(sourcesIn) : node && typeof node === 'object'
+  ? [...(typeof node.sourceName === 'string' && node.sourceName ? [node.sourceName] : []), ...Object.values(node).flatMap(sourcesIn)] : []);
+/** The attribute SailPoint's refusal is about. */
+const refusedAttribute = (message: string): string | undefined => /Illegal value \\*"([^"\\]+)\\*" for field \\*"attributeName/.exec(message)?.[1] ?? /Transform Type\\*" value does not exist in the system: \\*"([^".\\]+)\./.exec(message)?.[1];
+/** What SailPoint said, without the envelope around it. */
+const said = (message: string): string => (/"text\\*":\s*\\*"((?:[^"\\]|\\+"(?!,\\*"|\}))+)/.exec(message)?.[1] ?? message).replace(/\\+/g, '').slice(0, 200);
+
+type Tried = { cfg: any; left: Record<string, string>; wrapped: Set<string>; through: string | null };
+/** Asks SailPoint for one person's new values. An attribute it refuses is left out, for everybody after this one too. */
+async function askPreview(client: IscClient, id: string, t: Tried): Promise<any> {
+  for (;;) {
+    try {
+      return await client.call('Identity preview', () => client.api(IdentityProfilesApi).generateIdentityPreviewV1({ identityPreviewRequest: { identityId: id, identityAttributeConfig: t.cfg } as any }));
+    } catch (e) {
+      const m = String((e as Error).message ?? e), bad = refusedAttribute(m), list = t.cfg.attributeTransforms as any[];
+      const at = bad ? list.findIndex((x) => String(x.identityAttributeName).toLowerCase() === bad.toLowerCase()) : -1;
+      if (at < 0) throw new Error(said(m));
+      t.left[bad!] = said(m);
+      t.cfg = { ...t.cfg, attributeTransforms: list.filter((_, i) => i !== at) };
+    }
+  }
+}
+
 /** Whether a named transform is used anywhere inside, directly or through another one. */
 const uses = (node: any, names: Set<string>): boolean => (Array.isArray(node) ? node.some((x) => uses(x, names)) : !!node && typeof node === 'object'
   && ((node.type === 'reference' && names.has(String(node.attributes?.id ?? ''))) || Object.values(node).some((x) => uses(x, names))));
@@ -81,16 +135,19 @@ export function fits(c: any, values: Map<string, string>): boolean | null {
   }
 }
 
-async function samplePeople(client: IscClient, profile: string, cfg: any, roles: { name: string; criteria: any }[] = []): Promise<PeopleSample | undefined> {
-  const api = client.api(IdentityProfilesApi), search = client.api(SearchApi);
+const sameValue = (a: any, t: Tried): boolean => (t.wrapped.has(a.name) ? plainValue(a.value, t.through).trim() === plainValue(a.previousValue, t.through).trim() : String(a.value ?? '') === String(a.previousValue ?? ''));
+
+async function samplePeople(client: IscClient, profile: string, t: Tried, roles: { name: string; criteria: any }[] = []): Promise<PeopleSample | undefined> {
+  const search = client.api(SearchApi);
   const query = `identityProfile.name.exact:${JSON.stringify(profile)}`;
   // Ids are random, so the first of them are as good as any.
   const r = await client.callResponse('Count the people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'] } as any, limit: SAMPLE, count: true } as any), 5, { read: true });
   const some = (r.data ?? []) as any[];
   const out: PeopleSample = { people: Number((r.headers as any)?.['x-total-count'] ?? some.length) || some.length, looked: 0, stateChanges: 0, moves: {}, attributes: {} };
-  for (let i = 0; i < some.length; i += 5) {
-    await Promise.all(some.slice(i, i + 5).map(async (h) => {
-      const p: any = await client.call('Identity preview', () => api.generateIdentityPreviewV1({ identityPreviewRequest: { identityId: String(h.id), identityAttributeConfig: cfg } as any })).catch((e) => { out.because ??= String((e as Error).message ?? e).slice(0, 400); return null; });
+  // The first person alone: what SailPoint refuses for one it refuses for all.
+  for (let i = 0; i < some.length; i += i ? 5 : 1) {
+    await Promise.all(some.slice(i, i ? i + 5 : 1).map(async (h) => {
+      const p: any = await askPreview(client, String(h.id), t).catch((e) => { out.because ??= (e as Error).message; return null; });
       if (!p) return;
       out.looked++;
       const now = new Map<string, string>(), then = new Map<string, string>();
@@ -104,7 +161,7 @@ async function samplePeople(client: IscClient, profile: string, cfg: any, roles:
       }
       for (const a of p.previewAttributes ?? []) {
         if (Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) { out.because ??= `${a.name}: ${JSON.stringify(a.errorMessages).slice(0, 300)}`; continue; }
-        if (String(a.value ?? '') === String(a.previousValue ?? '')) continue;
+        if (sameValue(a, t)) continue;
         out.attributes[a.name] = (out.attributes[a.name] ?? 0) + 1;
         if (a.name !== 'cloudLifecycleState') continue;
         out.stateChanges++;
@@ -129,7 +186,6 @@ function remapSources(node: any, sourceIds: Record<string, string>): void {
 }
 
 export async function preview(client: IscClient, bundle: ExportDoc, targetExport: ExportDoc, touched: Set<string>, canaries: Snapshot, people = false, say: (s: string) => void = () => undefined): Promise<Impact> {
-  const api = client.api(IdentityProfilesApi);
   const sourceIds = idByName(targetExport, 'SOURCE');
   const out: Impact = { profiles: {}, expected: {} };
   const transforms = new Map(bundle.objects.filter((it) => it.self?.type === 'TRANSFORM' && touched.has(keyOf(it))).map((it) => [String(it.self!.name), it.object as any]));
@@ -143,19 +199,21 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
   const after = new Map([...targetExport.objects, ...bundle.objects.filter((x) => touched.has(keyOf(x)))].filter((x) => x.self?.type === 'ROLE').map((x) => [keyOf(x), x]));
   const roles = [...after.values()].filter((x) => x.object?.enabled !== false && String(x.object?.membership?.type ?? '').toUpperCase() === 'STANDARD').map((x) => ({ name: String(x.self!.name), criteria: x.object?.membership?.criteria }));
   let looked = 0;
+  let pass: { name: string | null } | undefined;
   for (const item of [...bundle.objects.filter((x) => touched.has(keyOf(x))), ...through]) {
     const key = keyOf(item);
     if (!key.startsWith('IDENTITY_PROFILE::')) continue;
     const profile = key.split('::')[1];
     const cfg = withTransforms(structuredClone(item.object?.identityAttributeConfig ?? {}), transforms);
     remapSources(cfg, sourceIds);
+    if ((cfg.attributeTransforms ?? []).some((m: any) => m.transformDefinition?.type && !AS_IS.has(m.transformDefinition.type))) pass ??= { name: await passThrough(client) };
+    const t: Tried = { ...readyFor(cfg, new Set(Object.keys(sourceIds)), pass?.name ?? null), through: pass?.name ?? null };
     const members = Object.entries(canaries).filter(([, s]) => s.identityProfile === profile).map(([id]) => id);
     const entry: ProfileImpact = { canariesInProfile: members.length, identities: {}, notPreviewable: [] };
     for (const id of members.slice(0, MAX_PER_PROFILE)) {
       let resp: any;
       try {
-        resp = await client.call('Identity preview', () =>
-          api.generateIdentityPreviewV1({ identityPreviewRequest: { identityId: id, identityAttributeConfig: cfg } as any }));
+        resp = await askPreview(client, id, t);
       } catch (e) {
         entry.notPreviewable.push(`${id}: ${(e as Error).message.slice(0, 200)}`);
         continue;
@@ -166,7 +224,7 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
           entry.notPreviewable.push(`${id}.${a.name}: ${JSON.stringify(a.errorMessages)}`);
           continue;
         }
-        if (JSON.stringify(a.value) !== JSON.stringify(a.previousValue)) changes[a.name] = { from: a.previousValue ?? null, to: a.value ?? null };
+        if (t.wrapped.has(a.name) ? !sameValue(a, t) : JSON.stringify(a.value) !== JSON.stringify(a.previousValue)) changes[a.name] = { from: a.previousValue ?? null, to: a.value ?? null };
       }
       if (Object.keys(changes).length) {
         entry.identities[id] = { name: canaries[id]?.name, changes };
@@ -175,7 +233,8 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
     }
     if (people && there.has(key) && looked++ < PROFILES) {
       say(`Looking at what changes for people of the identity profile ${profile}`);
-      entry.sample = await samplePeople(client, profile, cfg, roles).catch(() => undefined);
+      entry.sample = await samplePeople(client, profile, t, roles).catch(() => undefined);
+      if (entry.sample && Object.keys(t.left).length) entry.sample.notTried = { ...t.left };
     }
     out.profiles[profile] = entry;
   }

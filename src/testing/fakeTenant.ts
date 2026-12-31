@@ -25,6 +25,9 @@ export function item(type: string, name: string, obj: Record<string, unknown>, i
   return { version: 1, self: { type, id: oid, name }, object: { id: oid, name, ...obj } };
 }
 
+/** Transforms every tenant has. */
+const BUILT_IN = ['ToUpper', 'ToLower', 'Remove Diacritical Marks'];
+
 function applyTransform(tdef: any, raw: unknown): unknown {
   if (raw === undefined || raw === null) return null;
   const t = tdef?.type;
@@ -63,6 +66,8 @@ export class FakeTenant {
   brokenSources = new Set<string>();
   /** What a failing source answers its connection test with; its own name when not set. */
   brokenDetail = '';
+  /** Identity attributes this tenant doesn't have. */
+  readonly unknownAttributes = new Set<string>();
   /** Sources whose connector in the cloud has to wake up: the first test runs out of time. */
   readonly asleep = new Set<string>();
   identities: Record<string, Identity> = {};
@@ -296,11 +301,23 @@ export class FakeTenant {
     return this.objects[`IDENTITY_PROFILE::${profile}`]?.object?.identityAttributeConfig ?? {};
   }
 
+  /** What a transform makes of somebody's account: the few kinds the tests use, by name and one inside another. */
+  private valueOf(td: any, raw: Record<string, string>): unknown {
+    if (td.type === 'reference') {
+      if (BUILT_IN.includes(td.attributes?.id)) return this.valueOf(td.attributes.input ?? {}, raw);
+      const named = this.objects[`TRANSFORM::${td.attributes?.id}`]?.object as any;
+      return named ? this.valueOf({ type: named.type, attributes: { ...(named.attributes ?? {}), input: named.attributes?.input ?? td.attributes?.input } }, raw) : null;
+    }
+    const input = td.attributes?.input ? this.valueOf(td.attributes.input, raw) : raw[td.attributes?.attributeName];
+    if (td.type === 'lookup') return td.attributes?.table?.[String(input)] ?? td.attributes?.table?.default ?? null;
+    return applyTransform(td, input);
+  }
+
   private attrsFor(raw: Record<string, string>, cfg: any): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const t of cfg.attributeTransforms ?? []) {
       const td = t.transformDefinition ?? {};
-      out[t.identityAttributeName] = applyTransform(td, raw[td.attributes?.attributeName]);
+      out[t.identityAttributeName] = this.valueOf(td, raw);
     }
     return out;
   }
@@ -523,6 +540,11 @@ export class FakeTenant {
       const r = json();
       const i = this.identities[r.identityId];
       if (!i) return this.send(res, 404, {});
+      for (const t of r.identityAttributeConfig?.attributeTransforms ?? []) {
+        const no = (text: string) => this.send(res, 400, { detailCode: '400.1.3 Illegal value', messages: [{ locale: 'en-US', text }] });
+        if (this.unknownAttributes.has(t.identityAttributeName)) return no(`Illegal value "${t.identityAttributeName}" for field "attributeName".`);
+        if (!['accountAttribute', 'reference', 'rule'].includes(t.transformDefinition?.type)) return no(`The following "Transform Type" value does not exist in the system: "${t.identityAttributeName}.${t.transformDefinition?.type}".`);
+      }
       const next = this.attrsFor(i.raw, r.identityAttributeConfig ?? {});
       return this.send(res, 200, {
         identity: { id: r.identityId, name: i.name },
@@ -553,6 +575,7 @@ export class FakeTenant {
     // Transforms by name
     if (m === 'GET' && path === '/transforms/v1') {
       const f = url.searchParams.get('filters') ?? url.searchParams.get('name') ?? '';
+      if (f === 'internal eq true') return this.send(res, 200, BUILT_IN.map((name) => ({ id: name, name, type: 'x', internal: true })));
       const want = (f.match(/^name eq "(.*)"$/) ?? [])[1] ?? (url.searchParams.get('name') || undefined);
       return this.send(res, 200, Object.values(this.objects).filter((o) => o.self!.type === 'TRANSFORM' && (!want || o.self!.name === want)).map((o) => ({ ...o.object, id: o.self!.id, name: o.self!.name })));
     }

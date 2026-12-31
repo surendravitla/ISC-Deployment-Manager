@@ -60,6 +60,29 @@ test('every kind of object says whom it touches, and how', async () => {
   assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'Nobody is touched by any of the 2 objects today.');
 });
 
+test('a changed transform and what the target does not know: the rest of the people\'s values is still worked out', async () => {
+  const { sbx, prd } = env;
+  const by = (attribute: string, id?: string) => (id ? { type: 'reference', attributes: { id, input: { type: 'accountAttribute', attributes: { attributeName: attribute, sourceName: 'HR' } } } } : { type: 'accountAttribute', attributes: { attributeName: attribute, sourceName: 'HR' } });
+  const cfg = { attributeTransforms: [
+    { identityAttributeName: 'cloudLifecycleState', transformDefinition: by('badge', 'State') }, { identityAttributeName: 'department', transformDefinition: by('dept') },
+    { identityAttributeName: 'costCenter', transformDefinition: by('dept') }, { identityAttributeName: 'phone', transformDefinition: { type: 'accountAttribute', attributes: { attributeName: 'phone', sourceName: 'Phones' } } },
+  ] };
+  for (const t of [sbx, prd]) {
+    t.add(item('SOURCE', 'HR', { connectorAttributes: {} }));
+    t.add(item('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: cfg }));
+    t.add(item('TRANSFORM', 'State', { name: 'State', type: 'lookup', attributes: { table: t === sbx ? { b2: 'leaver', default: 'active' } : { default: 'active' } } }));
+  }
+  for (const id of ['b1', 'b2', 'b3']) prd.addIdentity(id, `Person ${id}`, 'Staff', { badge: id, dept: 'Sales' });
+  prd.unknownAttributes.add('costCenter');
+  writeFileSync('select.txt', 'TRANSFORM::State\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R2', '--ticket', 'R2', '--author', 'a');
+  const [r] = JSON.parse(readFileSync('runs/R2/plan.json', 'utf8')).analysis.reach;
+  assert.equal(r.people, 3);
+  assert.match(r.what, /1 person gets another lifecycle state \(active to leaver: 1\)/);
+  assert.match(r.what, /Not worked out: phone \(the source Phones isn't in the target yet\), costCenter \(Illegal value "costCenter" for field "attributeName"\)/);
+});
+
 test('a role rule is worked out for one person the way the search does it', () => {
   const v = new Map([['department', 'Sales']]);
   assert.equal(fits(rule('sales'), v), true);
