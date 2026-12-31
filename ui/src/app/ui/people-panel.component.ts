@@ -14,7 +14,7 @@ interface Row { id: string; name: string; user?: string; email?: string; object:
   imports: [DecimalPipe, IconComponent, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dialog #box aria-labelledby="people-title" (close)="closed.emit()" (click)="$event.target === box && box.close()">
+    <dialog #box aria-labelledby="people-title" (close)="closed.emit()" (click)="beside($event)">
       <div class="inside">
         <header><h2 id="people-title">People affected</h2><button class="btn icon" type="button" aria-label="Close" (click)="box.close()"><app-icon name="x" /></button></header>
         @if (error()) { <p class="bad-text" role="alert">{{ error() }}</p> }
@@ -82,6 +82,8 @@ export class PeoplePanelComponent implements AfterViewInit {
   readonly list = new ListView<Row>(() => this.rows(), (p) => `${p.name} ${p.user ?? ''} ${p.email ?? ''}`, undefined, 20);
 
   ngAfterViewInit(): void { this.box().nativeElement.showModal(); }
+  /** A press beside the panel closes it. No value is given back: false would stop the press from doing anything inside the panel. */
+  beside(e: Event): void { const box = this.box().nativeElement; if (e.target === box) box.close(); }
   pick(key: string): void { this.picked.set(key); this.list.search(''); }
   turn(what: string): void { this.turned.set(what); this.list.search(''); }
 

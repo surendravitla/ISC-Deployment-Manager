@@ -512,7 +512,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     const [file] = await Promise.all([admin.waitForEvent('download'), box.locator('button:has-text("Download as CSV")').click()]);
     const lines = readFileSync(await file.path(), 'utf8').trim().split('\r\n');
     check('the file holds everybody, whatever is searched', lines.length === 30 && /Name.*User name.*Email/.test(lines[0]) && lines.some((l) => l.includes('Acme Namer 29')), `${lines.length} ${lines[0]}`);
-    if (!await box.locator('details').evaluate((e) => e.open)) await box.locator('summary:has-text("Check it in SailPoint")').click();
+    await box.locator('summary:has-text("Check it in SailPoint")').click();
     check('with the search for SailPoint', await soon(async () => /attributes\.department/.test(await box.locator('pre').innerText())), await box.locator('.scroll').innerText());
     await box.locator('select').selectOption({ label: 'Acme Second (Role)' });
     check('another object is picked without closing', await soon(async () => await rows.count() === 1 && /Acme Namer 30/.test(await rows.first().innerText())));
@@ -527,7 +527,11 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await look(admin, 'People by name on a phone', 'people-by-name-narrow');
     await admin.setViewportSize(size);
     await box.locator('button[aria-label=Close]').click();
-    check('and the cross closes it', await soon(async () => await box.count() === 0));
+    check('the cross closes it', await soon(async () => await box.count() === 0));
+    await admin.click('button:has-text("Show who gains access")');
+    await rows.first().waitFor();
+    await admin.mouse.click(40, 300);
+    check('and a press beside it', await soon(async () => await box.count() === 0));
     for (let n = 1; n <= 30; n++) delete qa.identities[`named-${String(n).padStart(2, '0')}`];
   });
 
