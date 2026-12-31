@@ -487,6 +487,9 @@ tickets, the Git repository) are kept encrypted, see "Connections and secrets". 
   field, and read back afterwards. A step with a new secret is entered in SailPoint after the deploy, and the
   workflow stays off until then. In a workflow that is on in the target, that is its own high-risk line, and the
   deployer may leave that workflow out of the deploy.
+- **A workflow that calls another one** calls the target's: its id is replaced, also when both are new or call each
+  other. The one that is called is made and switched on first. When a workflow is on after the deploy and calls one
+  that stays off, the plan names both, whether or not the calling one is part of the deployment.
 - **SailPoint's import** is used for a source only when the **Secret safety check** passed for its connector type.
   An admin runs it under Settings › Secrets: it makes a short-lived copy of one sandbox source with made-up
   secrets, tries a partial update and an import the way this app sends them, reads the copy back after each, and

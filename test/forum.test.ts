@@ -221,6 +221,44 @@ test('what calls a workflow by its id calls the target\'s: another workflow, a f
   assert.deepEqual(Object.keys(prd.objects).filter((k) => /Acme/.test(k)), []);
 });
 
+test('a workflow that is on and calls one that stays off is said in the plan; the one that is called is made and switched on first', async () => {
+  const { sbx, prd } = env;
+  const id = (n: number) => `${String(n).repeat(8)}-bbbb-4bbb-8bbb-bbbbbbbbbbbb`;
+  const flow = (name: string, n: number, enabled: boolean, calls?: string, trigger: object = { type: 'EVENT', attributes: { id: 'idn:identity-created' } }) => item('WORKFLOW', name, { name, enabled, trigger, definition: { start: 'A', steps: { A: { actionId: 'sp:http', attributes: calls ? { url: `https://acme.example/${calls}` } : {} } } } }, id(n));
+  const said = (p: any) => p.cautions.filter((c: any) => c.id.startsWith('wf-calls:')).map((c: any) => c.text);
+  // Both new. The main one is on, the other off.
+  sbx.add(flow('Acme Main', 1, true, id(2))); sbx.add(flow('Acme Sub', 2, false));
+  const both = ['WORKFLOW::Acme Main', 'WORKFLOW::Acme Sub'];
+  let p = await plan('W1', both);
+  assert.equal(said(p).length, 1); assert.match(said(p)[0], /^WORKFLOW::Acme Main is on in .* and calls WORKFLOW::Acme Sub, which stays off\. .*Switch Acme Sub on in SailPoint first/);
+  // Started from outside: on in the sandbox, and off here until its trigger has credentials.
+  sbx.add(flow('Acme Sub', 2, true, undefined, { type: 'EXTERNAL', attributes: {} }));
+  p = await plan('W2', both);
+  assert.match(said(p)[0], /which stays off until its trigger has credentials there/);
+  // Both on: nothing to say, and the called one is there and on before the main one is made.
+  sbx.add(flow('Acme Sub', 2, true));
+  p = await plan('W3', both);
+  assert.deepEqual(said(p), []);
+  await deploy('W3');
+  assert.deepEqual(Object.keys(prd.objects).filter((k) => /Acme (Main|Sub)/.test(k)), ['WORKFLOW::Acme Sub', 'WORKFLOW::Acme Main'], 'in the order they were made');
+  const there = (k: string) => (prd.objects[`WORKFLOW::${k}`] as any);
+  assert.ok(there('Acme Main').object.enabled && there('Acme Sub').object.enabled);
+  assert.ok(there('Acme Main').object.definition.steps.A.attributes.url.endsWith(there('Acme Sub').self.id));
+  // Only the called one changes: the plan says who calls it while it is off for a moment.
+  sbx.add({ ...flow('Acme Sub', 2, true), object: { ...(flow('Acme Sub', 2, true).object as any), description: 'other' } } as any);
+  p = await plan('W4', ['WORKFLOW::Acme Sub']);
+  assert.match(p.cautions.find((c: any) => c.id === 'wf-off:WORKFLOW::Acme Sub').text, /WORKFLOW::Acme Main calls it\.$/);
+  // It was switched off in the target by hand and is changed: it stays off, and the main one, not in this deployment, is on.
+  there('Acme Sub').object.enabled = false;
+  p = await plan('W5', ['WORKFLOW::Acme Sub']);
+  assert.match(said(p)[0], /^WORKFLOW::Acme Main is on in .* calls WORKFLOW::Acme Sub, which stays off/);
+  // Neither is in the deployment: that is how the tenant was before.
+  p = await plan('W6', ['WORKFLOW::Acme Sub'].slice(1).concat('TRANSFORM::Email Lower'));
+  assert.deepEqual(said(p), []);
+  await back('W3', '--delete-added');
+  assert.deepEqual(Object.keys(prd.objects).filter((k) => /Acme (Main|Sub)/.test(k)), []);
+});
+
 test('values per tenant in lists: one entry, a part of an entry, several in the place of one, and the whole list', async () => {
   const { applyTenantValues, toPlaceholders } = await import('../src/tenantvalues');
   const { fillPlaceholders } = await import('../src/gitfiles');

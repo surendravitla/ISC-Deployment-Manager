@@ -39,7 +39,7 @@ import {
 import { writeRule } from './ruleapproval';
 import { ExportDoc, SpItem, keyOf, useExtraTypes } from './spconfig';
 import { SPCONFIG_IMPORTABLE } from './spimport';
-import { WorkflowPlan, formRefs, parameters, planWorkflow, secretRefs, writeWorkflow } from './workflowroute';
+import { WorkflowPlan, formRefs, idKey, parameters, planWorkflow, secretRefs, workflowsCalled, writeWorkflow } from './workflowroute';
 
 /** Types that can hold a secret: never through Configuration Hub until it is checked for secrets. */
 export const SECRET_TYPES = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
@@ -489,6 +489,32 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (wp.needsCredentials) cautions.push({ id: `wf-credentials:${key}`, key, text: `${key} is started from outside SailPoint, and SailPoint doesn't switch such a workflow on before its trigger has credentials in ${i.target.tenantName}. It is created switched off: open it there, generate the credentials of its external trigger, then switch it on. The system that starts it needs the new address and credentials.` });
       for (const k of wp.kept) cov.secrets.push({ key, field: k, state: 'kept' });
       for (const k of wp.enterAfter) cov.secrets.push({ key, field: k, state: 'enter' });
+    }
+  }
+
+  // A workflow that is on and calls one that is off: SailPoint starts the first, and its step can't start the second.
+  if (wfItems.length) {
+    const flows = [...current.values()].filter((o) => o.self?.type === 'WORKFLOW'), touched = new Map(wfItems.map((o) => [keyOf(o).toLowerCase(), o]));
+    const here = new Map(flows.map((o) => [idKey(o.self?.id ?? o.object?.id), keyOf(o)]));
+    const from = new Map([...wfItems, ...items.filter((o) => o.self?.type === 'WORKFLOW')].flatMap((o) => [[idKey(o.self?.id), keyOf(o)] as [string, string], ...((o as GitItem).references ?? []).filter((r) => r.type === 'WORKFLOW').map((r) => [idKey(r.id), `WORKFLOW::${r.name}`] as [string, string])]).filter(([id]) => id));
+    const after = (key: string): { on: boolean; why: string } => {
+      const wp = cov.workflows.find((w) => w.key.toLowerCase() === key.toLowerCase());
+      if (wp) return { on: wp.enabledInSandbox && !wp.staysOff && !(wp.create && wp.enterAfter.length), why: wp.needsCredentials ? ' until its trigger has credentials there' : wp.enterAfter.length ? ' until its secret is entered there' : '' };
+      return { on: !!flows.find((o) => keyOf(o).toLowerCase() === key.toLowerCase())?.object?.enabled, why: '' };
+    };
+    const all = [...wfItems, ...flows.filter((o) => !touched.has(keyOf(o).toLowerCase()))], callers = new Map<string, string[]>();
+    for (const o of all) {
+      const key = keyOf(o), mine = touched.has(key.toLowerCase());
+      if (!after(key).on) continue;
+      const calls = workflowsCalled(key, o.object?.definition, mine ? new Map([...here, ...from]) : here);
+      for (const c of calls) callers.set(c.toLowerCase(), [...(callers.get(c.toLowerCase()) ?? []), key]);
+      // Two that this deployment leaves alone are as they were.
+      const off = calls.filter((c) => (mine || touched.has(c.toLowerCase())) && !after(c).on);
+      for (const c of off) cautions.push({ id: `wf-calls:${key}:${c}`, key, text: `${key} is on in ${i.target.tenantName} after the deploy and calls ${c}, which stays off${after(c).why}. The step that calls it can't start it. Switch ${c.slice(10)} on in SailPoint first, or leave ${key.slice(10)} off until then.` });
+    }
+    for (const wp of cov.workflows.filter((w) => w.switchOff)) {
+      const by = callers.get(wp.key.toLowerCase()), said = cautions.find((c) => c.id === `wf-off:${wp.key}`);
+      if (by?.length && said) said.text += ` ${by.slice(0, 5).join(', ')}${by.length > 5 ? ` and ${by.length - 5} more` : ''} ${by.length === 1 ? 'calls' : 'call'} it.`;
     }
   }
 

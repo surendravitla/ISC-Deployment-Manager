@@ -133,6 +133,17 @@ test('the owner of a source is found whatever the capitals, as the plan says; on
   assert.match(twice.blockers, /owner needs identity "Sam Hill", and several people in the target have that name/);
 });
 
+test('two objects with other missing owners, one of them an additional owner: each is named, with where, and can be replaced', async () => {
+  const p = await planOf('ROLE::A', (e) => {
+    e.prd.addIdentity('6'.repeat(32), 'Riley Stone', 'Employees', { name: 'Riley Stone' });
+    e.sbx.add(named('ROLE', 'A', { enabled: false, owner: ref('IDENTITY', 'Riley Stone', 'x1'), additionalOwners: [ref('IDENTITY', 'User One', 'x2'), ref('IDENTITY', 'User Two', 'x3')], accessProfiles: [], entitlements: [] }));
+  });
+  for (const n of ['User One', 'User Two']) {
+    assert.match(p.blockers, new RegExp(`Needs identity "${n}" \\(additionalOwners.*Change the owner or create the identity first`));
+    assert.match(p.said, new RegExp(`The owner "${n}" of ROLE::A isn't in`), 'the button to choose another owner stands beside this');
+  }
+});
+
 test('an attribute that a schema leaves unset is no change to one with an empty text', async () => {
   const { normalize } = await import('../src/spconfig'), { compareForDeploy } = await import('../src/drift');
   const of = (v: unknown): any => ({ version: 1, objects: [source({ schemas: [{ name: 'account', nativeObjectType: 'user', identityAttribute: v, displayAttribute: 'name' }] })] });

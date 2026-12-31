@@ -27,6 +27,27 @@ test('a chosen owner replaces the sandbox owner with the target person, id inclu
   assert.deepEqual(r.used, [pick]);
 });
 
+test('two owners who are missing: each gets the person chosen, additional owners and the owner of a policy too, nobody twice', () => {
+  const who = (name: string) => ({ type: 'IDENTITY', id: `sb-${name}`, name });
+  const doc2 = { version: 1, objects: [
+    { version: 1, self: { type: 'ROLE', id: 'r', name: 'Acme Role' }, object: { name: 'Acme Role', owner: who('pat.lee'), additionalOwners: [who('sam.ray'), who('kim.fox'), { type: 'GOVERNANCE_GROUP', id: 'g', name: 'Acme Owners' }] } },
+    { version: 1, self: { type: 'ACCESS_PROFILE', id: 'a', name: 'Acme Access' }, object: { name: 'Acme Access', owner: who('sam.ray') } },
+    { version: 1, self: { type: 'SOD_POLICY', id: 's', name: 'Acme Policy' }, object: { name: 'Acme Policy', ownerRef: who('pat.lee'), violationOwnerAssignmentConfig: { assignmentRule: 'STATIC', ownerRef: who('sam.ray') } } },
+  ] } as any;
+  const id = (n: number) => `2c9180867d1a000${n}`, sam = { from: 'sam.ray', to: 'riley.fox', id: id(2) };
+  const [role, access, policy] = applyOwners(doc2, [pick, sam]).bundle.objects.map((o) => o.object as any);
+  assert.equal(role.owner.name, 'test-admin');
+  assert.deepEqual(role.additionalOwners.map((o: any) => o.name), ['riley.fox', 'kim.fox', 'Acme Owners']);
+  assert.equal(access.owner.name, 'riley.fox');
+  assert.deepEqual([policy.ownerRef.name, policy.violationOwnerAssignmentConfig.ownerRef.name], ['test-admin', 'riley.fox']);
+  // One stand-in for all of them is the owner, and not an additional owner as well.
+  const all = applyOwners(doc2, ['pat.lee', 'sam.ray', 'kim.fox'].map((from) => ({ ...pick, from, standIn: true })));
+  assert.equal((all.bundle.objects[0].object as any).owner.name, 'test-admin');
+  assert.deepEqual((all.bundle.objects[0].object as any).additionalOwners.map((o: any) => o.name), ['Acme Owners']);
+  assert.deepEqual(all.applied.filter((x) => x.key === 'ROLE::Acme Role').map((x) => x.path), ['owner', 'additionalOwners[0]', 'additionalOwners[1]']);
+  assert.equal((doc2.objects[0].object as any).additionalOwners.length, 3, 'the sandbox objects stay as they are');
+});
+
 test('a stand-in owner is marked as one', () => {
   const r = applyOwners(doc(), [{ ...pick, standIn: true }]);
   assert.equal(r.applied[0].value, 'Stand-in owner');

@@ -40,6 +40,16 @@ export function paramRefs(definition: unknown): string[] {
   return [...out];
 }
 
+const plainId = (id: unknown): string => String(id ?? '').replace(/-/g, '').toLowerCase();
+
+/** The workflows a workflow starts from its own steps: those of `known` (id to key) whose id stands anywhere in its steps. Never itself. */
+export function workflowsCalled(key: string, definition: unknown, known: Map<string, string>): string[] {
+  const text = JSON.stringify((definition as { steps?: unknown } | undefined)?.steps ?? {});
+  const ids = text.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32}\b/gi) ?? [];
+  return [...new Set(ids.map((id) => known.get(plainId(id))).filter((k): k is string => !!k && k.toLowerCase() !== key.toLowerCase()))].sort();
+}
+export const idKey = plainId;
+
 export interface WorkflowPlan {
   key: string;
   name: string;

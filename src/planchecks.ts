@@ -15,6 +15,7 @@ import { observationsOf } from './gate';
 import { featureOff, loadRules } from './platform';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
 import { declaredSecretNames, isMasked, looksSecret, SECRET_REMOVED, secretInText } from './secrets';
+import { ownersIn } from './owners';
 
 export interface Caution { id: string; key: string; text: string; /** All objects of a caution that is said once for several. */ keys?: string[] }
 
@@ -130,8 +131,7 @@ export function sharedNames(bundle: ExportDoc, targetExport: ExportDoc, target: 
 function ownersOf(bundle: ExportDoc, matched: Set<string>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const it of bundle.objects) {
-    const o = it.object?.owner;
-    if (o?.type === 'IDENTITY' && o.name && !matched.has(String(o.id))) out.set(String(o.name), [...(out.get(String(o.name)) ?? []), keyOf(it)]);
+    for (const o of ownersIn(it.object)) if (!matched.has(String(o.id))) out.set(o.name, [...new Set([...(out.get(o.name) ?? []), keyOf(it)])]);
   }
   return out;
 }

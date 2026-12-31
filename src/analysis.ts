@@ -28,6 +28,7 @@ import { FieldChange } from './pipeline';
 import { SourceCheck, Snapshot } from './sanity';
 import { VOLATILE } from './secrets';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
+import { OWNER_PATH } from './owners';
 
 // ---------------------------------------------------------------- types
 
@@ -510,7 +511,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       if (n === undefined) { s.skipped.push(`identity "${r.name}"`); continue; }
       if (n === 0) {
         stats.missing++;
-        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}"${at(r)}, who doesn't exist in production. ${/^(.*\.)?owner$/i.test(r.path) ? 'Change the owner' : 'Take the person off the object'} or create the identity first.` });
+        findings.push({ level: 'blocker', key: r.from, message: `Needs identity "${r.name}"${at(r)}, who doesn't exist in production. ${OWNER_PATH.test(r.path) ? 'Change the owner' : 'Take the person off the object'} or create the identity first.` });
       }
     } else if (r.type === 'ENTITLEMENT') {
       const n = ents.get(r.name.toLowerCase());

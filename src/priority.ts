@@ -12,7 +12,7 @@ export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 
 /** Cautions that name something that stops working, goes missing or ends up twice, the worst first. Every other one is a smaller point. */
 const BREAKS = [
   'retire:', 'named:', 'own-values:', 'takes-back:', 'credential', 'secret:', 'values-exception', 'cluster:', 'license:', 'correlation:', 'long-number:', 'connector-version:', 'no-create-policy:', 'same-values:',
-  'plain-secret:', 'code-password:', 'sandbox-address:', 'test-address:', 'wf-stays-off:', 'wf-credentials:', 'owner-missing:', 'owner-inactive:', 'members:', 'not-there-yet:', 'renamed:', 'nearly-there:', 'odd-name:', 'http:', 'logo:',
+  'plain-secret:', 'code-password:', 'sandbox-address:', 'test-address:', 'wf-stays-off:', 'wf-calls:', 'wf-credentials:', 'owner-missing:', 'owner-inactive:', 'members:', 'not-there-yet:', 'renamed:', 'nearly-there:', 'odd-name:', 'http:', 'logo:',
 ];
 /** Points of the impact analysis that are only worth a look: a guess, or how a workflow works. */
 const SMALLER = /looks like the name of a rule|^Workflow steps that change/;

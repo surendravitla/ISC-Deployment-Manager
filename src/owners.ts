@@ -79,19 +79,37 @@ export function mergeChoices(remembered: OwnerChoice[], given: OwnerChoice[]): O
   return [...remembered.filter((r) => !given.some((g) => g.from === r.from)), ...given];
 }
 
-/** Puts the chosen owners into the objects. */
+/** Where an object names an owner: its own, its additional ones, and those of a separation of duties policy. */
+export function ownersIn(object: any): { path: string; name: string; id?: string }[] {
+  const one = (path: string, n: any) => (n?.type === 'IDENTITY' && n.name ? [{ path, name: String(n.name), ...(n.id ? { id: String(n.id) } : {}) }] : []);
+  return [...one('owner', object?.owner), ...one('ownerRef', object?.ownerRef), ...one('violationOwnerAssignmentConfig.ownerRef', object?.violationOwnerAssignmentConfig?.ownerRef),
+    ...(Array.isArray(object?.additionalOwners) ? object.additionalOwners.flatMap((n: any, i: number) => one(`additionalOwners[${i}]`, n)) : [])];
+}
+/** The path of an owner, as ownersIn gives it. */
+export const OWNER_PATH = /(^|\.)(owner|ownerRef|additionalOwners(\[\d+\]|\.\d+)?)$/i;
+
+/** Puts the chosen owners into the objects. Nobody is an additional owner twice, or beside being the owner. */
 export function applyOwners(bundle: ExportDoc, choices: OwnerChoice[]): { bundle: ExportDoc; applied: (AppliedSubstitution & { standIn?: boolean })[]; used: OwnerChoice[] } {
   if (!choices.length) return { bundle, applied: [], used: [] };
   const applied: (AppliedSubstitution & { standIn?: boolean })[] = [];
   const used = new Set<OwnerChoice>();
   const objects = bundle.objects.map((it: SpItem) => {
-    const o = it.object?.owner;
-    if (o?.type !== 'IDENTITY' || !o.name) return it;
-    const c = choices.find((x) => x.from === String(o.name));
-    if (!c || c.to === o.name) return it;
-    used.add(c);
-    applied.push({ key: keyOf(it), path: 'owner', from: String(o.name), to: c.to, value: c.standIn ? 'Stand-in owner' : 'Owner chosen', ...(c.standIn ? { standIn: true } : {}) });
-    return { ...it, object: { ...it.object, owner: { type: 'IDENTITY', id: c.id, name: c.to } } } as SpItem;
+    const spots = ownersIn(it.object).flatMap((s) => { const c = choices.find((x) => x.from === s.name); return c && c.to !== s.name ? [{ ...s, c }] : []; });
+    if (!spots.length) return it;
+    const object: any = { ...it.object };
+    for (const { path, name, c } of spots) {
+      used.add(c);
+      applied.push({ key: keyOf(it), path, from: name, to: c.to, value: c.standIn ? 'Stand-in owner' : 'Owner chosen', ...(c.standIn ? { standIn: true } : {}) });
+      const person = { type: 'IDENTITY', id: c.id, name: c.to }, at = /^additionalOwners\[(\d+)\]$/.exec(path);
+      if (at) object.additionalOwners = object.additionalOwners.map((n: any, i: number) => (i === Number(at[1]) ? person : n));
+      else if (path.startsWith('violation')) object.violationOwnerAssignmentConfig = { ...object.violationOwnerAssignmentConfig, ownerRef: person };
+      else object[path] = person;
+    }
+    if (Array.isArray(object.additionalOwners)) {
+      const seen = new Set([String(object.owner?.name ?? '').toLowerCase()]);
+      object.additionalOwners = object.additionalOwners.filter((n: any) => { const who = String(n?.name ?? '').toLowerCase(); if (n?.type !== 'IDENTITY' || !who) return true; if (seen.has(who)) return false; seen.add(who); return true; });
+    }
+    return { ...it, object } as SpItem;
   });
   return { bundle: { ...bundle, objects }, applied, used: [...used] };
 }

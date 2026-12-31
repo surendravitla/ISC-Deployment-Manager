@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-361 cases. On a real tenant: 312 yes, 6 planned only, 27 not yet, 16 not needed there. A note says when only part of a case was tried.
+368 cases. On a real tenant: 313 yes, 6 planned only, 33 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -517,3 +517,10 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 359 | Several objects affect people | One is picked at the top of the panel without closing it, or all together | buttons | Not yet |
 | 360 | Thousands of people lose a role | Up to 10,000 are named, the panel says how many are not, and the search finds all of them | analysis | Not yet |
 | 361 | An earlier version of an object no deployment has changed | It is in the list: every object the app has a copy of | versions | Not yet |
+| 362 | The rule of a role that is in use changes: other people get it, those who had it lose it; then it is rolled back | The directory follows the plan both ways, once SailPoint has processed the people | live test | Yes. Ten in and nine out, and back again |
+| 363 | A main workflow and the one it calls, both new and both on | The called one is made and switched on first; the main one calls it by its id in the target | forum | Not yet |
+| 364 | The main one is on, the called one stays off: off in the sandbox, switched off by hand, or without credentials for its trigger | The plan names both and says why, also when the main one isn't in the deployment | forum | Not yet |
+| 365 | Only the called workflow changes while the main one is on | The plan says who calls it while it is off for a few seconds | forum | Not yet |
+| 366 | Rollback of a main workflow and the one it calls | Both are gone, or as they were, on or off | forum | Not yet |
+| 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Not yet with several at once |
+| 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Not yet |
