@@ -9,6 +9,8 @@ import { ListTypesComponent } from '../../ui/list-types.component';
 import { ListView } from '../../ui/list-view';
 import { ReportProblemComponent } from '../report-problem/report-problem.component';
 import { NamesComponent } from '../../ui/names.component';
+import { TextDiff, textDiff } from '../../../../../src/textdiff';
+import { TextDiffComponent } from '../../ui/text-diff.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person, RollbackObject } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -35,7 +37,7 @@ function secretsIn(text: string): Map<string, string> | null {
 
 @Component({
   selector: 'app-deployment-detail',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, NamesComponent, PagerComponent, PlainPipe, ReportProblemComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, NamesComponent, PagerComponent, PlainPipe, ReportProblemComponent, TextDiffComponent],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
@@ -606,8 +608,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         };
       });
   });
-  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { filledIn?: Record<string, string[]>; needed?: Record<string, string[]>; mismatched: Record<string, string[]>; explained?: Record<string, { what: string[]; why: string; todo: string }>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
+  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { filledIn?: Record<string, string[]>; needed?: Record<string, string[]>; mismatched: Record<string, string[]>; explained?: Record<string, { what: string[]; why: string; todo: string }>; values?: Record<string, { path: string; planned: string; now: string; diff?: TextDiff }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly fieldWords = fieldWords;
+  readonly textDiff = textDiff;
   /** The button says what is deleted too, so nobody approves that unread. */
   readonly allDeletes = signal(false);
   /** Something is deleted that a rollback can't bring back whole. */

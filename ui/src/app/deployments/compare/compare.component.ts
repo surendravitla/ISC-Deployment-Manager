@@ -6,6 +6,7 @@ import { FrameService } from '../../frame.service';
 import { IconComponent } from '../../ui/icon.component';
 import { ListTypesComponent } from '../../ui/list-types.component';
 import { ListView } from '../../ui/list-view';
+import { TextDiffComponent } from '../../ui/text-diff.component';
 import { PagerComponent } from '../../ui/pager.component';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { ObjectVersion, TenantComparison } from '../deployments.models';
@@ -16,7 +17,7 @@ interface Row { key: string; type: string; name: string; how: 'left' | 'right' |
 /** Two tenants side by side, and the earlier versions of one object. Nothing here writes to a tenant. */
 @Component({
   selector: 'app-compare',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, PagerComponent, TextDiffComponent],
   templateUrl: './compare.component.html',
   styleUrl: './compare.component.scss',
 })
@@ -46,28 +47,53 @@ export class CompareComponent implements OnInit {
   readonly list = new ListView<Row>(() => this.rows().filter((r) => !this.show() || r.how === this.show()), (r) => r.name, (r) => typeLabel(r.type));
 
   // Earlier versions
-  readonly types = ['ROLE', 'ACCESS_PROFILE', 'WORKFLOW', 'TRANSFORM', 'IDENTITY_PROFILE', 'LIFECYCLE_STATE', 'FORM_DEFINITION', 'GOVERNANCE_GROUP', 'SOD_POLICY', 'CONNECTOR_RULE', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION', 'SOURCE'];
+  private readonly allTypes = ['ROLE', 'ACCESS_PROFILE', 'WORKFLOW', 'TRANSFORM', 'IDENTITY_PROFILE', 'LIFECYCLE_STATE', 'FORM_DEFINITION', 'GOVERNANCE_GROUP', 'SOD_POLICY', 'CONNECTOR_RULE', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'];
+  /** The kinds the app has versions of come first, with how many objects. */
+  readonly types = computed(() => {
+    const n = new Map<string, number>();
+    for (const k of this.known()) n.set(k.split('::')[0], (n.get(k.split('::')[0]) ?? 0) + 1);
+    const all = this.typed() ? [...new Set([...n.keys(), ...this.allTypes, this.type()])] : [...n.keys()];
+    return all.map((type) => ({ type, count: n.get(type) ?? 0 })).sort((a, b) => typeLabel(a.type).localeCompare(typeLabel(b.type)));
+  });
   readonly stages = computed(() => this.frame.caps()?.stages ?? []);
   readonly stage = signal('');
   readonly type = signal('ROLE');
   readonly name = signal('');
   readonly known = signal<string[]>([]);
-  readonly names = computed(() => this.known().filter((k) => k.startsWith(`${this.type()}::`)).map((k) => k.slice(this.type().length + 2)).slice(0, 500));
+  /** The name is typed instead of chosen: an object no deployment changed. */
+  readonly typed = signal(false);
+  readonly narrow = signal('');
+  readonly allNames = computed(() => this.known().filter((k) => k.startsWith(`${this.type()}::`)).map((k) => k.slice(this.type().length + 2)));
+  readonly names = computed(() => this.allNames().filter((n) => n.toLowerCase().includes(this.narrow().trim().toLowerCase())));
   readonly versions = signal<{ tenant: string; key: string; versions: ObjectVersion[]; cannot: string | null } | null>(null);
   readonly planning = signal<ObjectVersion | null>(null);
   readonly ticket = signal('');
 
   async ngOnInit(): Promise<void> {
     try {
-      const [tenants, last, scan] = await Promise.all([this.api.tenantsToCompare(), this.api.comparison(), this.api.scan().catch(() => null)]);
+      const [tenants, last] = await Promise.all([this.api.tenantsToCompare(), this.api.comparison(), this.readNames()]);
       this.tenants.set(tenants);
       this.left.set(tenants[0]?.prefix ?? ''); this.right.set(tenants[1]?.prefix ?? '');
       this.result.set(last);
-      this.known.set((scan?.objects ?? []).map((x) => x.key));
     } catch (e) { this.error.set((e as Error).message); }
     const key = this.route.snapshot.queryParamMap.get('object');
-    if (key?.includes('::')) { this.type.set(key.split('::')[0]); this.name.set(key.split('::').slice(1).join('::')); await this.find(); }
+    if (key?.includes('::')) { this.typed.set(!this.known().includes(key)); this.type.set(key.split('::')[0]); this.name.set(key.split('::').slice(1).join('::')); await this.find(); }
   }
+
+  private async readNames(): Promise<void> {
+    this.known.set(await this.api.versionNames(this.stage()).catch(() => []));
+    if (!this.known().length) this.typed.set(true); else this.chooseType(this.types().find((t) => t.type === 'ROLE')?.type ?? this.types()[0].type);
+  }
+
+  async chooseStage(stage: string): Promise<void> { this.stage.set(stage); this.typed.set(false); await this.readNames(); }
+
+  chooseType(type: string): void { this.type.set(type); this.narrow.set(''); this.chooseName(''); }
+
+  chooseName(name: string): void { this.versions.set(null); this.name.set(name); }
+
+  search(text: string): void { this.narrow.set(text); if (!this.names().includes(this.name())) this.chooseName(this.names().length === 1 ? this.names()[0] : ''); }
+
+  byHand(typed: boolean): void { this.typed.set(typed); if (!typed) this.chooseType(this.types()[0].type); else this.chooseName(''); }
 
   async compare(): Promise<void> {
     await this.doing('Reading both tenants. On a large tenant this takes a few minutes.', async () => {

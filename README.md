@@ -1033,10 +1033,10 @@ Only the dates are read, never a secret.
 ## Compare two tenants, and go back to an earlier version
 
 **Compare** in the menu compares any two connected tenants. It lists what is only in one of them and what differs, opens the fields side by side, and
-gives a file for Excel. Nothing is written.
+gives a file for Excel. Of rules, workflows and other long texts only the lines that differ are shown, on the plan page too. Nothing is written.
 
 The same page lists the earlier versions of one object: how it was before and after each deployment. **Plan this version** makes an ordinary plan
-from one, with the usual checks and approvals. Not possible for sources, identity attributes and uploaded files; the page says why.
+from one, with the usual checks and approvals. The kind and the name are chosen from what deployments to that tenant have changed; another name can be typed. Not possible for sources, identity attributes and uploaded files; the page says why.
 
 ## Change request for a change board
 

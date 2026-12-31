@@ -165,6 +165,8 @@ export class DeploymentsApiService {
   tenantsToCompare(): Promise<{ prefix: string; tenant: string }[]> { return this.get('deployments/tenants'); }
   comparison(): Promise<TenantComparison | null> { return this.get('deployments/compare'); }
   startComparison(left: string, right: string): Promise<JobRecord> { return this.post('deployments/compare', { left, right }); }
+  /** The objects that deployments to a tenant changed. */
+  versionNames(stage: string): Promise<string[]> { return this.post('deployments/versions/names', { stage }); }
   /** The earlier versions of one object that the deployments of a tenant hold. */
   versions(key: string, stage: string): Promise<{ tenant: string; versions: ObjectVersion[]; cannot: string | null }> { return this.post('deployments/versions', { key, stage }); }
 

@@ -1,4 +1,5 @@
 /** Self-contained HTML change report for the change board and auditors. */
+import { textDiff } from './textdiff';
 import { Weight, points, said } from './priority';
 import { movedPeople } from './impact';
 import { partsInWords, rolledBackKeys } from './rollbackpart';
@@ -24,6 +25,15 @@ th{background:#f6f7f9}code{background:#f1f3f6;padding:1px 4px;border-radius:4px;
 const e = (x: unknown): string =>
   String(typeof x === 'string' ? x : JSON.stringify(x ?? null))
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+
+/** Both values, or for long texts only the lines that differ. */
+function changeCells(now: unknown, after: unknown): string {
+  const d = textDiff(now, after);
+  if (!d) return `<td>${e(now)}</td><td>${e(after)}</td>`;
+  if (d.note) return `<td colspan="2">${e(d.note)}</td>`;
+  const lines = d.lines.map((l) => (l.op === '~' ? `(${e(l.text)})` : `<span class="${l.op === '-' ? 'bad' : l.op === '+' ? 'ok' : ''}">${l.op} ${e(l.text)}</span>`)).join('\n');
+  return `<td colspan="2">Lines with - are there now, lines with + after the deploy.<pre style="white-space:pre-wrap;overflow-wrap:anywhere">${lines}${d.more ? `\nAnd ${d.more} more lines.` : ''}</pre></td>`;
+}
 
 /** Audit events in plain words (the same as on the deployment page). */
 const EVENTS: Record<string, string> = {
@@ -139,7 +149,8 @@ export function render(run: Run): string {
   if (mods.length) {
     o.push('<h3>Modified</h3><table><tr><th>Object</th><th>Field</th><th>Production now</th><th>After deploy</th></tr>');
     for (const [k, ch] of mods) {
-      for (const c of ch.slice(0, 25)) o.push(`<tr><td><code>${e(k)}</code></td><td><code>${e(c.path)}</code></td><td>${e(c.target)}</td><td>${e(c.bundle)}</td></tr>`);
+      for (const c of ch.slice(0, 25)) o.push(`<tr><td><code>${e(k)}</code></td><td><code>${e(c.path)}</code></td>${changeCells(c.target, c.bundle)}</tr>`);
+      if (ch.length > 25) o.push(`<tr><td></td><td colspan="3">And ${ch.length - 25} more fields, on the deployment's page.</td></tr>`);
     }
     o.push('</table>');
   }

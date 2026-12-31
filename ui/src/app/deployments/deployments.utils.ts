@@ -1,3 +1,4 @@
+import { textDiff } from '../../../../src/textdiff';
 import { ImpactRow, Plan, ScopeRow } from './deployments.models';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -66,7 +67,7 @@ export function show(value: unknown, max = 80): string {
   return s.length > max ? `${s.slice(0, max - 1)}...` : s;
 }
 
-export function scopeRows(plan: Plan, maxFieldsPerObject = 6): ScopeRow[] {
+export function scopeRows(plan: Plan, maxFieldsPerObject = 200): ScopeRow[] {
   const rows: ScopeRow[] = [];
   for (const key of plan.adds) {
     if (key.startsWith('DELETE::')) {
@@ -83,8 +84,10 @@ export function scopeRows(plan: Plan, maxFieldsPerObject = 6): ScopeRow[] {
   }
   for (const [key, changes] of Object.entries(plan.modifies)) {
     const { type, name } = splitKey(key);
-    changes.slice(0, maxFieldsPerObject).forEach((c) =>
-      rows.push({ objectName: name, objectType: type, change: 'Modify', field: c.path, now: show(c.target), after: show(c.bundle) }));
+    changes.slice(0, maxFieldsPerObject).forEach((c) => {
+      const diff = textDiff(c.target, c.bundle);
+      rows.push({ objectName: name, objectType: type, change: 'Modify', field: c.path, now: show(c.target), after: show(c.bundle), ...(diff ? { diff } : {}) });
+    });
     if (changes.length > maxFieldsPerObject) {
       rows.push({ objectName: name, objectType: type, change: 'Modify', field: `+${changes.length - maxFieldsPerObject} more fields`, now: '', after: '' });
     }

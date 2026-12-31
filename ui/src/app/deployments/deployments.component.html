@@ -177,7 +177,7 @@
                         <ul class="plain">
                           @for (k of d.latest.added; track k) { <li><strong>Added</strong> {{ splitKey(k).name }} <span class="sub">{{ splitKey(k).type }}</span></li> }
                           @for (k of d.latest.removed; track k) { <li><strong>Deleted</strong> {{ splitKey(k).name }} <span class="sub">{{ splitKey(k).type }}</span></li> }
-                          @for (c of changedList(d); track c[0]) { <li><strong>Changed</strong> {{ splitKey(c[0]).name }} <span class="sub">{{ splitKey(c[0]).type }}: {{ c[1].slice(0, 4).join(', ') }}{{ c[1].length > 4 ? '...' : '' }}</span></li> }
+                          @for (c of changedList(d); track c[0]) { <li><strong>Changed</strong> {{ splitKey(c[0]).name }} <span class="sub">{{ splitKey(c[0]).type }}: {{ c[1].slice(0, 4).join(', ') }}{{ c[1].length > 4 ? ' and ' + (c[1].length - 4) + ' more' : '' }}</span></li> }
                           @if (driftHidden(d); as n) { <li class="quiet">and {{ n }} more</li> }
                         </ul>
                         @if (d.count && !d.latest.accepted) {

@@ -36,13 +36,14 @@
               <li>
                 <div class="line"><span class="what"><strong>{{ x.name }}</strong><span class="sub">{{ typeLabel(x.type) }}</span></span>
                   @if (x.how === 'changed') {
-                    <button class="btn" type="button" (click)="openRow.set(openRow() === x.key ? '' : x.key)" [attr.aria-expanded]="openRow() === x.key">{{ r.changed[x.key].length === 1 ? '1 field' : r.changed[x.key].length + ' fields' }}<app-icon [name]="openRow() === x.key ? 'up' : 'down'" /></button>
+                    <button class="btn" type="button" (click)="openRow.set(openRow() === x.key ? '' : x.key)" [attr.aria-expanded]="openRow() === x.key">{{ r.changed[x.key].length + (r.more?.[x.key] ?? 0) === 1 ? '1 field' : r.changed[x.key].length + (r.more?.[x.key] ?? 0) + ' fields' }}<app-icon [name]="openRow() === x.key ? 'up' : 'down'" /></button>
                   } @else { <span class="badge">Only in {{ x.how === 'left' ? r.left : r.right }}</span> }</div>
                 @if (openRow() === x.key) {
-                  <div class="scroll whole" tabindex="0" role="region" [attr.aria-label]="'Differences of ' + x.name"><table class="table w600">
+                  <div class="scroll whole" tabindex="0" role="region" [attr.aria-label]="'Differences of ' + x.name"><table class="table stacks">
                     <thead><tr><th>Field</th><th>{{ r.left }}</th><th>{{ r.right }}</th></tr></thead>
-                    <tbody>@for (c of r.changed[x.key]; track c.path) { <tr><td class="mono">{{ c.path }}</td><td class="mono">{{ c.left }}</td><td class="mono">{{ c.right }}</td></tr> }</tbody>
+                    <tbody>@for (c of r.changed[x.key]; track c.path) { <tr><td class="mono" data-label="Field">{{ c.path }}</td>@if (c.diff) { <td colspan="2" data-label="Difference"><app-text-diff [diff]="c.diff" [left]="r.left" [right]="r.right" /></td> } @else { <td class="mono" [attr.data-label]="r.left">{{ c.left }}</td><td class="mono" [attr.data-label]="r.right">{{ c.right }}</td> }</tr> }</tbody>
                   </table></div>
+                  @if (r.more?.[x.key]; as n) { <p class="quiet">And {{ n | number }} more {{ n === 1 ? 'field' : 'fields' }} that are different.</p> }
                 }
               </li>
             }
@@ -58,12 +59,15 @@
     <div class="panel-body">
       <p class="quiet">What the app has kept of an object from the deployments of a tenant. An earlier version can be planned again, with the same approvals and checks as any other change.</p>
       <div class="find four">
-        @if (stages().length > 1) { <label class="field"><span>Tenant</span><select [ngModel]="stage()" (ngModelChange)="stage.set($event); versions.set(null)"><option value="">{{ stages()[0].tenant }}</option>@for (s of stages().slice(1); track s.name) { <option [value]="s.name">{{ s.tenant }}</option> }</select></label> }
-        <label class="field"><span>Kind</span><select [ngModel]="type()" (ngModelChange)="type.set($event); versions.set(null)">@for (t of types; track t) { <option [value]="t">{{ typeLabel(t) }}</option> }</select></label>
-        <label class="field"><span>Name</span><input type="text" autocomplete="off" list="known-names" [ngModel]="name()" (ngModelChange)="name.set($event); versions.set(null)" (keydown.enter)="name().trim() && find()"></label>
-        <datalist id="known-names">@for (n of names(); track n) { <option [value]="n"></option> }</datalist>
+        @if (stages().length > 1) { <label class="field"><span>Tenant</span><select [ngModel]="stage()" (ngModelChange)="chooseStage($event)"><option value="">{{ stages()[0].tenant }}</option>@for (s of stages().slice(1); track s.name) { <option [value]="s.name">{{ s.tenant }}</option> }</select></label> }
+        <label class="field"><span>Kind</span><select [ngModel]="type()" (ngModelChange)="typed() ? type.set($event) : chooseType($event)">@for (t of types(); track t.type) { <option [value]="t.type">{{ typeLabel(t.type) }}{{ t.count ? ' (' + t.count + ')' : '' }}</option> }</select></label>
+        @if (typed()) { <label class="field"><span>Name</span><input type="text" autocomplete="off" [ngModel]="name()" (ngModelChange)="chooseName($event)" (keydown.enter)="name().trim() && find()"></label> } @else {
+          @if (allNames().length > 25) { <label class="field"><span>Find a name</span><input type="search" autocomplete="off" [ngModel]="narrow()" (ngModelChange)="search($event)"></label> }
+          <label class="field"><span>Name</span><select [ngModel]="name()" (ngModelChange)="chooseName($event)"><option value="" disabled>Choose one of {{ names().length | number }}</option>@for (n of names(); track n) { <option [value]="n">{{ n }}</option> }</select></label>
+        }
         <button class="btn btn-primary" type="button" (click)="find()" [disabled]="!!busy() || !name().trim()"><app-icon name="clock" />Show versions</button>
       </div>
+      @if (known().length) { <p class="quiet">{{ typed() ? 'Objects no deployment has changed yet can be looked up by name too.' : 'The lists hold what deployments to this tenant have changed.' }} <button class="linklike" type="button" (click)="byHand(!typed())">{{ typed() ? 'Choose from the list' : 'Type another name' }}</button></p> }
       @if (versions(); as v) {
         @if (v.cannot) { <p>{{ v.cannot }}</p> }
         @if (!v.versions.length) { <p>No deployment to {{ v.tenant }} has kept a copy of this object. Check the kind and the name, with its capitals.</p> }

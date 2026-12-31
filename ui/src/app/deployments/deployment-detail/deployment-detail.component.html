@@ -322,7 +322,7 @@
                         <ul class="differs">@for (w of x.what; track w) { <li>{{ w }}</li> }</ul>
                         <p class="explain"><strong>Why:</strong> {{ x.why }}</p><p class="explain"><strong>What to do:</strong> {{ x.todo }}</p>
                       }
-                      <details [open]="!cc.explained?.[m[0]]"><summary>The exact values</summary><ul class="differs">@for (f of m[1]; track f) { <li>{{ fieldWords(f) }}@if (planned(m[0], f); as x) { <span class="sub">Planned: <code>{{ x.planned }}</code></span><span class="sub">In {{ d.target }}: <code>{{ x.now }}</code></span> }</li> }</ul></details></div></li> }
+                      <details [open]="!cc.explained?.[m[0]]"><summary>The exact values</summary><ul class="differs">@for (f of m[1]; track f) { <li>{{ fieldWords(f) }}@if (planned(m[0], f); as x) { @if (x.diff) { <app-text-diff [diff]="x.diff" left="Planned" [right]="'In ' + d.target" /> } @else { <span class="sub">Planned: <code>{{ x.planned }}</code></span><span class="sub">In {{ d.target }}: <code>{{ x.now }}</code></span> } }</li> }</ul></details></div></li> }
                   @if (mismatchList.pages() > 1) { <li class="pages"><app-pager [list]="mismatchList" label="objects that differ" /></li> }
                   @for (k of cc.waiting ?? []; track k) {
                     @if (ruleWaits(k)) { <li><span class="mark warn"><app-icon name="clock" [size]="14" /></span><div><strong>{{ splitKey(k).name }}</strong> is not live yet: SailPoint waits for an admin's approval.</div></li> }
@@ -549,8 +549,9 @@
                     <tr><th scope="row">{{ r.objectName }}<span class="sub">{{ r.objectType }}</span></th>
                       <td><span class="badge" [class.ok]="r.change === 'Add'" [class.warn]="r.change === 'Modify'" [class.bad]="r.change === 'Delete'" [class.info]="r.change === 'Upload'">{{ r.change === 'Add' ? 'New' : r.change === 'Modify' ? 'Changed' : r.change }}</span></td>
                       <td class="mono break">{{ r.field }}</td>
+                      @if (r.diff; as t) { <td colspan="2"><app-text-diff [diff]="t" [left]="'Now in ' + d.target" right="After the deploy" /></td> } @else {
                       <td>@if (r.now) { @if (r.change === 'Modify') { <span class="was">{{ r.now }}</span> } @else { <span class="quiet">{{ r.now }}</span> } }</td>
-                      <td>@if (r.after) { @if (r.change === 'Modify') { <span class="will">{{ r.after }}</span> } @else { <span class="quiet">{{ r.after }}</span> } }</td></tr>
+                      <td>@if (r.after) { @if (r.change === 'Modify') { <span class="will">{{ r.after }}</span> } @else { <span class="quiet">{{ r.after }}</span> } }</td> }</tr>
                   }
                 </tbody>
               </table>
@@ -569,7 +570,7 @@
                 @if (cv.settings.length) {
                   <div class="scroll" tabindex="0" role="region" aria-label="Tenant settings">
                     <table class="table w760"><thead><tr><th scope="col">Setting</th><th scope="col">Field</th><th scope="col">Now in {{ d.target }}</th><th scope="col">After</th></tr></thead>
-                      <tbody>@for (x of cv.settings; track $index) { <tr><th scope="row">{{ splitKey(x.key).name }}</th><td class="mono break">{{ x.field }}</td><td><span class="was">{{ show(x.before) }}</span></td><td>@if (x.neverCopied) { <span class="quiet">Never copied; stays as it is</span> } @else { <span class="will">{{ show(x.after) }}</span> }</td></tr> }</tbody></table>
+                      <tbody>@for (x of cv.settings; track $index) { <tr><th scope="row">{{ splitKey(x.key).name }}</th><td class="mono break">{{ x.field }}</td>@if (!x.neverCopied && textDiff(x.before, x.after); as t) { <td colspan="2"><app-text-diff [diff]="t" left="Before" right="After" /></td> } @else { <td><span class="was">{{ show(x.before) }}</span></td><td>@if (x.neverCopied) { <span class="quiet">Never copied; stays as it is</span> } @else { <span class="will">{{ show(x.after) }}</span> }</td> }</tr> }</tbody></table>
                   </div>
                 }
               </section>

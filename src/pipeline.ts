@@ -45,6 +45,7 @@ import { practiceCautions } from './practices';
 import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, connectorSent, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, shownValue, secretPaths } from './secrets';
+import { TextDiff, textDiff } from './textdiff';
 import { checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, notYet, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
@@ -1936,7 +1937,7 @@ export interface ConfigCheck {
   /** Deployed objects that don't match what was planned, with the differing fields. */
   mismatched: Record<string, string[]>;
   /** What the plan had for those fields and what the target has. Nothing that looks like a secret. */
-  values?: Record<string, { path: string; planned: unknown; now: unknown }[]>;
+  values?: Record<string, { path: string; planned: unknown; now: unknown; diff?: TextDiff }[]>;
   /** For each of them in sentences: what is different, how that came about as far as the app can tell, and what to do. */
   explained?: Record<string, Explained>;
   /** Deployed objects missing from the target after deploy. */
@@ -2244,7 +2245,7 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   return {
     mismatched: Object.fromEntries(differ.map(([k, ch]) => [k, ch.map((c) => c.path)])),
     ...(filled.length ? { filledIn: Object.fromEntries(filled.map(([k, x]) => [k, x.what])) } : {}),
-    ...(differ.length ? { values: Object.fromEntries(differ.map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])),
+    ...(differ.length ? { values: Object.fromEntries(differ.map(([k, ch]) => [k, ch.slice(0, 50).map((c) => { const planned = shortValue(c.path, c.left), now = shortValue(c.path, c.right), diff = planned === '(not shown)' || now === '(not shown)' ? null : textDiff(shownValue(c.path, c.left), shownValue(c.path, c.right)); return { path: c.path, planned, now, ...(diff ? { diff } : {}) }; })])),
       explained: Object.fromEntries(differ.map(([k]) => [k, why.get(k)!])) } : {}),
     // Files and logos are in no export, so they can't be missing from one.
     missing: [...mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])), ...Object.keys(needed)],

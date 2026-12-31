@@ -32,6 +32,7 @@ import { ExportPreview, PushResult, branchName, repoInfo, saveExport, zipExport,
 import { SourcesApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
 import { shownValue } from './secrets';
+import { fromDifference, TextDiff, textDiff } from './textdiff';
 import { compare, compareForDeploy } from './drift';
 import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
 import { readLock, removeLock, writeLock } from './settingslock';
@@ -1782,15 +1783,28 @@ export async function objectVersions(o: EngineOptions, viewer: Viewer | null, ke
   }) };
 }
 
+/** The objects the deployments of a stage's tenant changed: the names to choose from. */
+export function objectsWithVersions(o: EngineOptions, viewer: Viewer | null, stageName?: string): string[] {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const tenant = needStageClient(stageNamed(o, stageName)).tenantName.toLowerCase(), keys = new Set<string>();
+  for (const d of listDeployments(o)) {
+    const p = openRun(o, d.id)?.load<Plan | null>('plan.json', null);
+    if (p?.target.toLowerCase() === tenant) for (const k of [...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})]) if (!NOT_RESTORED[k.split('::')[0]]) keys.add(k);
+  }
+  return [...keys].sort((a, b) => a.localeCompare(b));
+}
+
 // ------------------------------------------------------------------------------- compare two tenants
 
-export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string }[]>; same: number }
+export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string; diff?: TextDiff }[]>; more?: Record<string, number>; same: number }
 const comparisonFile = (o: EngineOptions) => join(dataDirOf(o), 'cache', 'comparison.json');
 
 /** The tenants the app has a connection to, for the choice on the page. */
 export function tenantsToCompare(o: EngineOptions, viewer: Viewer | null): { prefix: string; tenant: string }[] {
   if (!viewer) throw new EngineError('Sign in first.', 401);
-  return sailpointConnections(o).map((c) => ({ prefix: c.prefix, tenant: c.client.tenantName }));
+  // One tenant can have two connections, as the sandbox and as the first stage: it is still one to compare.
+  const seen = new Set<string>();
+  return sailpointConnections(o).filter((c) => !seen.has(c.client.tenant.baseUrl) && !!seen.add(c.client.tenant.baseUrl)).map((c) => ({ prefix: c.prefix, tenant: c.client.tenantName }));
 }
 
 /** Reads two tenants and compares every object. Nothing is planned or written. */
@@ -1808,10 +1822,15 @@ export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null
     step('Comparing');
     const l = normalize({ ...x, objects: x.objects }), r = normalize({ ...y, objects: y.objects });
     const res = compare(l, r);
-    const say = (v: unknown, path: string) => { const t = shownValue(path, v); return (typeof t === 'string' ? t : JSON.stringify(t ?? null)).slice(0, 500); };
+    const side = (c: { path: string; left?: unknown; right?: unknown }) => {
+      const a = shownValue(c.path, c.left), b = shownValue(c.path, c.right), diff = textDiff(a, b), one = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? null));
+      const [left, right] = fromDifference(one(a), one(b), 500);
+      return { path: c.path, left, right, ...(diff ? { diff } : left === right ? { diff: { lines: [], note: 'The difference is in a part that is not shown, such as a password or a key.' } } : {}) };
+    };
     const out: TenantComparison = { at: now(), by: viewer.name, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
       same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length,
-      changed: Object.fromEntries(Object.entries(res.changed).map(([k, cs]) => [k, cs.slice(0, 50).map((c) => ({ path: c.path, left: say(c.left, c.path), right: say(c.right, c.path) }))])) };
+      changed: Object.fromEntries(Object.entries(res.changed).map(([k, cs]) => [k, cs.slice(0, 50).map(side)])),
+      more: Object.fromEntries(Object.entries(res.changed).filter(([, cs]) => cs.length > 50).map(([k, cs]) => [k, cs.length - 50])) };
     makeDir(join(dataDirOf(o), 'cache'));
     writeSealed(dataDirOf(o), comparisonFile(o), out);
     return { onlyLeft: out.onlyLeft.length, onlyRight: out.onlyRight.length, changed: Object.keys(out.changed).length };

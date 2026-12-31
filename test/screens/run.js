@@ -572,6 +572,8 @@ async function main() {
       await admin.waitForSelector('.rows-list table tbody tr', { timeout: 5000 }).catch(() => undefined);
       check('one that differs opens with its fields side by side', await admin.locator('.rows-list table tbody tr').count() > 0);
     }
+    const offered = await admin.locator('.find select >> nth=0').locator('option').allTextContents();
+    check('each tenant is offered once', new Set(offered).size === offered.length, offered.join('|'));
     const sheet = admin.waitForEvent('download'); await admin.click('button:has-text("Download for Excel")');
     check('the comparison downloads as a file for Excel', /^compare-.*\.csv$/.test((await sheet).suggestedFilename()));
     await look(admin, 'Compare tenants', 'compare');
@@ -579,7 +581,11 @@ async function main() {
     if (wrote) {
       await admin.goto(`${w.url}/#/compare?object=${encodeURIComponent(wrote)}`); await admin.reload(); await settle(admin);
       check('the versions of a deployed object are listed', await admin.locator('section[aria-labelledby="back"] .rows-list li').count() > 0, wrote);
+      const picks = admin.locator('section[aria-labelledby="back"] select');
+      check('the kind and the name are chosen from lists of what the app has', await picks.last().locator('option').count() > 1 && await admin.locator('section[aria-labelledby="back"] input[type="text"]').count() === 0);
       await look(admin, 'Earlier versions', 'versions');
+      await admin.click('button:has-text("Type another name")');
+      check('another name can be typed', await admin.locator('section[aria-labelledby="back"] input[type="text"]').count() === 1);
     } else check('the versions of a deployed object are listed', false, 'no deployment to look at');
 
     // ------------------------------------------------------------------ settings, one section at a time

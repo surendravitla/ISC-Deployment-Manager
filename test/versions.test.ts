@@ -1,9 +1,9 @@
 /** An earlier version of one object, planned again; and two tenants compared without a deployment. */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { getDeployment, lastTenantCompare, objectVersions, startDeploy, startPlan, startRollback, startTenantCompare, tenantsToCompare } from '../src/engine';
+import { getDeployment, lastTenantCompare, objectVersions, objectsWithVersions, startDeploy, startPlan, startRollback, startTenantCompare, tenantsToCompare } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
@@ -30,6 +30,7 @@ test('three versions of a role are listed with what changed, the oldest is plann
   env.sbx.add(role('three', 'S-R'));
   await deploy(await plan('CHG2'));
   assert.equal(there(), 'three');
+  assert.deepEqual(objectsWithVersions(o(), who('viv')), [K], 'names to choose from: what deployments changed');
   const v = await objectVersions(o(), who('viv'), K);
   assert.equal(v.cannot, null);
   assert.deepEqual(v.versions.map((x) => [x.run, x.side, x.fields]), [['CHG2', 'after', ['description']], ['CHG1', 'after', ['description']], ['CHG1', 'before', undefined]]);
@@ -66,6 +67,21 @@ test('two tenants compared: what only one has, what differs, and no secret among
   assert.doesNotMatch(JSON.stringify(r), /-secret/);
   assert.ok(r.changed['SOURCE::AD'].some((c) => c.left === 'a' && c.right === 'b'));
   assert.equal(env.prd.writes.length, before);
+});
+
+test('two pages of code that differ in one line: that line is shown, and one tenant with two connections is listed once', async () => {
+  const code = (x: string, secret: string) => `${Array.from({ length: 40 }, (_, i) => `import java.util.Part${i};`).join('\n')}\nString sql = "${x}";\nString password = "${secret}";\nreturn run(sql);`;
+  const rule = (x: string, s: string, id: string) => item('CONNECTOR_RULE', 'Acme JDBC', { name: 'Acme JDBC', type: 'JDBCProvision', sourceCode: { version: '1.0', script: code(x, s) } }, id);
+  env.sbx.add(rule('select 1', 'aaa-secret', 'S-C')); env.prd.add(rule('select 2', 'aaa-secret', 'P-C'));
+  for (const k of ['URL', 'BASE_URL', 'CLIENT_ID', 'CLIENT_SECRET', 'NAME']) if (process.env[`ISC_SRC_${k}`]) process.env[`ISC_STAGE2_${k}`] = process.env[`ISC_SRC_${k}`];
+  const p = JSON.parse(readFileSync(o().policyPath, 'utf8'));
+  writeFileSync(o().policyPath, JSON.stringify({ ...p, stages: [{ name: 'first', target_prefix: 'ISC_STAGE2' }, { name: 'production', target_prefix: 'ISC_DST' }] }));
+  try { assert.deepEqual(tenantsToCompare(o(), who('avery')).map((t) => t.tenant), ['acme-sb', 'acme']); } finally { for (const k of Object.keys(process.env)) if (k.startsWith('ISC_STAGE2_')) delete process.env[k]; }
+  await done(await startTenantCompare(o(), who('avery'), 'ISC_SRC', 'ISC_DST'));
+  const c = lastTenantCompare(o(), who('avery'))!.changed['CONNECTOR_RULE::Acme JDBC'];
+  assert.equal(c.length, 1);
+  assert.deepEqual(c[0].diff!.lines.filter((l) => l.op === '-' || l.op === '+').map((l) => l.op + l.text), ['-String sql = "select 1";', '+String sql = "select 2";']);
+  assert.ok(c[0].left.includes('select 1') && c[0].right.includes('select 2'), 'the file for Excel starts near the difference too');
 });
 
 test('the change request as a PDF: opens, says who, what and how it is undone, and long names stay on the page', async () => {

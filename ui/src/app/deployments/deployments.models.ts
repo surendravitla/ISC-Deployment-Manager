@@ -1,5 +1,7 @@
 /** Shapes returned by the ISC Deployment Manager engine (isc-deployment-manager). */
 
+import type { TextDiff } from '../../../../src/textdiff';
+
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
 /** What a check said, and how much it matters: to fix, could break something in the target, or a smaller point. */
@@ -433,6 +435,8 @@ export interface ScopeRow {
   field: string;
   now: string;
   after: string;
+  /** Long texts: only the lines that differ. */
+  diff?: TextDiff;
 }
 
 export interface ImpactRow {
@@ -673,7 +677,7 @@ export interface Settings {
 export interface ConnectionField { key: string; label: string; secret: boolean; hint?: string; choices?: string[]; }
 export interface ConnectionGroup { id: string; label: string; hint?: string; fields: ConnectionField[]; }
 export interface ConnectionState { key: string; set: boolean; source: 'screen' | 'server' | null; value?: string; setAt?: string; setBy?: string; }
-export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string }[]>; same: number }
+export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string; diff?: TextDiff }[]>; more?: Record<string, number>; same: number }
 /** An object as a deployment found it or wrote it. */
 export interface ObjectVersion { at: string; run: string; side: 'before' | 'after'; ticket: string; by: string; absent?: boolean; fields?: string[] }
 

@@ -1,4 +1,5 @@
 /** Compare two normalized snapshots and render a change-board-friendly Markdown report. */
+import { fromDifference } from './textdiff';
 import { Normalized, ordered, stable } from './spconfig';
 
 export interface Change {
@@ -162,10 +163,7 @@ export function compareForDeploy(sandbox: Normalized, target: Normalized): Drift
   return { ...res, stays, fixed };
 }
 
-function short(v: unknown, n = 120): string {
-  const s = typeof v === 'string' ? v : stable(v);
-  return s.length <= n ? s : `${s.slice(0, n - 1)}...`;
-}
+const sides = (a: unknown, b: unknown): [string, string] => fromDifference(typeof a === 'string' ? a : stable(a), typeof b === 'string' ? b : stable(b), 160);
 
 export function toMarkdown(res: DriftResult, leftName: string, rightName: string, maxFields = 15): string {
   const L = [`# Configuration drift: ${leftName} → ${rightName}`, '',
@@ -178,7 +176,7 @@ export function toMarkdown(res: DriftResult, leftName: string, rightName: string
     L.push('## Different', '');
     for (const [key, changes] of changed) {
       L.push(`### \`${key}\` - ${changes.length} field${changes.length === 1 ? '' : 's'}`, '', `| Field | ${leftName} | ${rightName} |`, '|---|---|---|');
-      for (const c of changes.slice(0, maxFields)) L.push(`| \`${c.path}\` | ${short(c.left)} | ${short(c.right)} |`.replace(/\n/g, ' '));
+      for (const c of changes.slice(0, maxFields)) L.push(`| \`${c.path}\` | ${sides(c.left, c.right).join(' | ')} |`.replace(/\n/g, ' '));
       if (changes.length > maxFields) L.push(`| ... ${changes.length - maxFields} more | | |`);
       L.push('');
     }

@@ -8,9 +8,12 @@ import { points, said } from './priority';
 import { status } from './report';
 import { Run } from './run';
 import { partsInWords } from './rollbackpart';
+import { fromDifference } from './textdiff';
 import { fieldWords, plainKeys, rollbackLines } from './words';
 
-const show = (v: unknown): string => { const t = typeof v === 'string' ? v : JSON.stringify(v ?? null); return v === null || v === undefined || v === '' ? '(empty)' : t.length > 300 ? `${t.slice(0, 297)}...` : t; };
+const show = (v: unknown): string => (v === null || v === undefined || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
+/** Both sides of a change, each from where they begin to differ. */
+const sides = (now: unknown, after: unknown): [string, string] => fromDifference(show(now), show(after), 300);
 const count = (n: number, one: string): string => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
 
 export function changeRequestPdf(run: Run, policy: Policy): Buffer {
@@ -48,7 +51,7 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
   d.heading('What changes');
   if (adds.length) { d.text('Created'); d.list(adds.slice(0, 200).map(plainKeys)); if (adds.length > 200) d.text(`And ${adds.length - 200} more.`); }
   if (dels.length) { d.text('Deleted'); d.list(dels.slice(0, 200).map((k) => plainKeys(k.replace(/^DELETE::/, '')))); }
-  const lines = mods.flatMap(([k, cs]) => cs.slice(0, 25).map((c) => [plainKeys(k), fieldWords(c.path), show(c.target), show(c.bundle)]));
+  const lines = mods.flatMap(([k, cs]) => cs.slice(0, 25).map((c) => [plainKeys(k), fieldWords(c.path), ...sides(c.target, c.bundle)]));
   if (lines.length) { d.table(['Object', 'Field', 'Now', 'After'], lines.slice(0, 400), [3, 3, 4, 4]); if (lines.length > 400) d.text(`And ${lines.length - 400} more fields, in the report of the deployment.`); }
 
   d.heading('How it is checked');

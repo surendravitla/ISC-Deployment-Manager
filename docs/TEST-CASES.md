@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-346 cases. On a real tenant: 306 yes, 6 planned only, 18 not yet, 16 not needed there. A note says when only part of a case was tried.
+349 cases. On a real tenant: 306 yes, 6 planned only, 21 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -502,3 +502,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 344 | A value of the source tenant left inside longer text | Named in the plan with object, field and the value's name | valuetable | Not yet |
 | 345 | An export that may not be saved | Every file by name, with the field and the value's name | coverage | Not yet |
 | 346 | A message about a deployment that affects nobody, or has a high risk | Says why: all objects new, nothing uses them, workflows switched off; the reasons of the risk | reach | Not yet |
+| 347 | A rule, workflow or template that differs in one line | Only the changed lines with what stands around them: comparison, plan, check after a deployment, connector settings, evidence, PDF | textdiff, versions | Not yet |
+| 348 | One tenant connected twice, as the sandbox and as a stage | Offered once in the comparison | versions, screens | Not yet |
+| 349 | The object of an earlier version chosen from a list | Kind and name from what deployments changed; another name can be typed | versions, screens | Not yet |
