@@ -11,6 +11,7 @@ import { IscClient, IscError, RateLimited, isStillRunning, sleep } from './clien
 import * as hub from './confighub';
 import * as rl from './ratelimit';
 import { PROFILE_PATHS, Change, compare, compareForDeploy } from './drift';
+import { fewInWords, PEOPLE_FILE } from './named';
 import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, requirementGroups, riskOf, substitute } from './governance';
@@ -634,10 +635,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
     bundle: { ...bundle, objects: asWritten(bundle.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run)) }, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
     secretsPassedOn: [...new Set((cv?.coverage.secrets ?? []).map((x) => x.key))].filter((k) => cv!.coverage.secrets.every((x) => x.key !== k || x.state !== 'enter')),
-    say, samples: Object.fromEntries(Object.entries(impact.profiles).map(([k, x]) => [k, x.sample])), lost: cv?.coverage.deletes ?? [],
+    say, samples: Object.fromEntries(Object.entries(impact.profiles).map(([k, x]) => [k, x.sample])), onPeople: (g) => { if (g.length) run.save(PEOPLE_FILE, g); }, lost: cv?.coverage.deletes ?? [],
     matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles).filter((k) => impact.profiles[k].canariesInProfile || impact.profiles[k].sample?.looked),
     options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 200 },
   });
+  // The names have a file of their own; the plan keeps the numbers.
+  for (const x of Object.values(impact.profiles)) delete x.sample?.who;
   for (const [profile, x] of Object.entries(impact.profiles)) {
     const s = x.sample, moved = movedPeople(s), n = (v: number): string => v.toLocaleString('en-US');
     if (!s?.looked) continue;
@@ -882,7 +885,7 @@ export function planMarkdown(p: Plan): string {
   }
   if (a?.reach?.length) {
     L.push('## People affected by each object', '');
-    for (const r of a.reach) L.push(`- \`${r.key}\` (${r.change}): ${r.what}`);
+    for (const r of a.reach) L.push(`- \`${r.key}\` (${r.change}): ${[r.what, ...(r.who ?? []).map((w) => fewInWords(w))].join(' ')}`);
     L.push('');
   }
   if (a?.lifecycle.length) {

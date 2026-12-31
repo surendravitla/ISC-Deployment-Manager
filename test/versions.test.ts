@@ -26,11 +26,12 @@ const there = () => env.prd.objects[K].object!.description;
 
 test('three versions of a role are listed with what changed, the oldest is planned, deployed and rolled back', async () => {
   env.prd.add(role('one', 'P-R')); env.sbx.add(role('two', 'S-R'));
+  env.prd.add(item('ROLE', 'Acme Untouched', { name: 'Acme Untouched' }, 'P-U'));
   await deploy(await plan('CHG1'));
   env.sbx.add(role('three', 'S-R'));
   await deploy(await plan('CHG2'));
   assert.equal(there(), 'three');
-  assert.deepEqual(objectsWithVersions(o(), who('viv')), [K], 'names to choose from: what deployments changed');
+  assert.deepEqual(objectsWithVersions(o(), who('viv')).filter((k) => k.startsWith('ROLE::')), [K, 'ROLE::Acme Untouched'], 'names to choose from: what deployments changed, and the rest of what the copy of the tenant holds');
   const v = await objectVersions(o(), who('viv'), K);
   assert.equal(v.cannot, null);
   assert.deepEqual(v.versions.map((x) => [x.run, x.side, x.fields]), [['CHG2', 'after', ['description']], ['CHG1', 'after', ['description']], ['CHG1', 'before', undefined]]);

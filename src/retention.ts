@@ -9,7 +9,7 @@ import type { Policy } from './policy';
 import { makeDir, writeAtomic } from './shared';
 
 /** Copies of the tenant and of what was sent. The plan, the approvals, the results and the activity stay. */
-const COPIES = ['target-before.json', 'bundle-source.json', 'canaries-before.json', 'canaries-after.json', 'hub-draft.json', 'before-rollback.json', 'target-after.json', 'files'];
+const COPIES = ['target-before.json', 'bundle-source.json', 'canaries-before.json', 'canaries-after.json', 'people.json', 'hub-draft.json', 'before-rollback.json', 'target-after.json', 'files'];
 /** Statuses after which nothing more happens to a deployment by itself. */
 const FINISHED = /^(Rolled back|Withdrawn|Rejected|Nothing to deploy|Deployed and verified|Deployed, not verified|Post-deployment verification failed|Needs attention after deploy)/;
 export const REMOVED = 'copies-removed.json';

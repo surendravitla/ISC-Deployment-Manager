@@ -67,7 +67,7 @@
         }
         <button class="btn btn-primary" type="button" (click)="find()" [disabled]="!!busy() || !name().trim()"><app-icon name="clock" />Show versions</button>
       </div>
-      @if (known().length) { <p class="quiet">{{ typed() ? 'Objects no deployment has changed yet can be looked up by name too.' : 'The lists hold what deployments to this tenant have changed.' }} <button class="linklike" type="button" (click)="byHand(!typed())">{{ typed() ? 'Choose from the list' : 'Type another name' }}</button></p> }
+      @if (known().length) { <p class="quiet">{{ typed() ? 'An object that is no longer in the tenant can be looked up by its name too.' : 'The lists hold every object of this tenant that the app has a copy of.' }} <button class="linklike" type="button" (click)="byHand(!typed())">{{ typed() ? 'Choose from the list' : 'Type another name' }}</button></p> }
       @if (versions(); as v) {
         @if (v.cannot) { <p>{{ v.cannot }}</p> }
         @if (!v.versions.length) { <p>No deployment to {{ v.tenant }} has kept a copy of this object. Check the kind and the name, with its capitals.</p> }

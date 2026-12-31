@@ -374,7 +374,7 @@ Everything here only reads from the tenants.
 | Separation of duties | Test identities who would newly violate any SoD policy, and, for new or changed policies, how many people in production would |
 | Workflows | Trigger and steps in plain words; steps that change production (disable, delete, change access, call external systems) and workflows the deploy switches on are flagged. ISC has no workflow dry run. |
 | Lifecycle states | What each changed state now does (account actions, access, emails) and how many people are in it today |
-| Every object, whatever its kind | "People affected by each object", under "Who is affected": one line for each object with the number of people and how they are affected. For an identity profile or a transform: how many people get another lifecycle state, what that state does to them, and who gets or loses a role because their values change (from up to 40 people of each profile, picked at random and scaled up). For a source and its settings: people with an account on it. For rules, transforms, password policies, connectors and governance groups: what uses them, and the people behind that. For notification templates, branding and tenant settings: everybody in the tenant. For a workflow: its trigger and how often it has run. What SailPoint can't count before a deploy is shown as "Not known". The approval message has the same in short |
+| Every object, whatever its kind | "People affected by each object", under "Who is affected": one line for each object with the number of people and how they are affected. For an identity profile or a transform: how many people get another lifecycle state, what that state does to them, and who gets or loses a role because their values change (from up to 40 people of each profile, picked at random and scaled up). For a source and its settings: people with an account on it. For rules, transforms, password policies, connectors and governance groups: what uses them, and the people behind that. For notification templates, branding and tenant settings: everybody in the tenant. For a workflow: its trigger and how often it has run. What SailPoint can't count before a deploy is shown as "Not known". The approval message has the same in short. The first names stand beside each number. **Show people** opens all of them in a panel at the side, 20 on a page: by object and by what happens to them, with a search, a file for Excel, and the query that finds the same people in SailPoint |
 | When it reaches people | SailPoint saves a role, access profile, identity profile or transform at once, but gives and removes access only when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant, or after someone selects Apply Changes on the Roles page, which processes every identity in the tenant. The plan and the page of a finished deployment say so |
 | Sources | Connection tested before and after deploy (only sources the deployment touches or refers to; `source_checks` in the policy can make it `all` or `none`; sources ISC can't test, such as delimited files, are marked as such), what changed (correlation, schema, provisioning, credentials), and the steps needed after deploy (secrets, first aggregation) |
 | What was checked | A table of every object, the checks that ran, and what couldn't be checked before deploy |
@@ -462,6 +462,9 @@ tickets, the Git repository) are kept encrypted, see "Connections and secrets". 
   (AES-256-GCM) with the data folder's key (`connections.key`, or `ISCDM_SECRETS_KEY`). Files left in plain text by
   an older version are sealed the next time the app starts. Keep the key with the data folder: without it, the
   sealed files can't be read.
+- **A plan names the people it affects**: name, user name and email, up to 10,000 for each object and each thing that happens
+  to them, in `people.json`, encrypted like the exports. They are removed with the other copies of an old deployment. The first
+  five of each stand in the plan and the change report too. `ISCDM_PEOPLE_NAMED` in the server's settings sets another number, and 0 names nobody.
 - **Evidence copies are readable, with credentials blanked**, the same way Export to Git blanks them.
 - **A credential typed into a workflow step is a plan caution** of its own: it is copied to the target as it is,
   and a workflow secret would keep it out of exports.
@@ -1037,7 +1040,7 @@ Only the dates are read, never a secret.
 gives a file for Excel. Of rules, workflows and other long texts only the lines that differ are shown, on the plan page too. Nothing is written.
 
 The same page lists the earlier versions of one object: how it was before and after each deployment. **Plan this version** makes an ordinary plan
-from one, with the usual checks and approvals. The kind and the name are chosen from what deployments to that tenant have changed; another name can be typed. Not possible for sources, identity attributes and uploaded files; the page says why.
+from one, with the usual checks and approvals. The kind and the name are chosen from every object of the tenant that the app has a copy of: each plan keeps one. The name of an object that is gone can be typed. Not possible for sources, identity attributes and uploaded files; the page says why.
 
 ## Change request for a change board
 

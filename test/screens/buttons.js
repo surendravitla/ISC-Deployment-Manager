@@ -488,6 +488,49 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('all of them are gone', !keys.some((k) => k in qa.objects));
   });
 
+  // ------------------------------------------------------------------ the people of a plan, by name
+  await step('people by name', async () => {
+    for (let n = 1; n <= 30; n++) qa.addIdentity(`named-${String(n).padStart(2, '0')}`, `Acme Namer ${n}`, 'Employees', { name: `Acme Namer ${n}`, dept: 'Naming' });
+    for (let n = 1; n <= 30; n++) qa.identities[`named-${String(n).padStart(2, '0')}`].attributes = { department: 'Naming' };
+    const naming = (name, value) => sbx.add(item('ROLE', name, { name, enabled: true, requestable: false, owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, accessProfiles: [], membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: value, children: [] } } }));
+    qa.identities['named-30'].attributes = { department: 'Naming Two' };
+    naming('Acme Naming', 'Naming'); naming('Acme Second', 'Naming Two');
+    await newPlan('BTN-N1', ['Acme Naming', 'Acme Second']);
+    await admin.click('[role=tab]:has-text("Who is affected")');
+    const row = admin.locator('section[aria-labelledby=reach] tr', { hasText: 'Acme Naming' }).first(), text = await row.innerText();
+    check('the first names stand beside the number', /29 people get it/.test(text) && /Get it: Acme Namer 1, .* and 24 more/.test(text), text);
+    const box = admin.locator('app-people-panel dialog'), rows = box.locator('tbody tr');
+    check('the list is not on the page before somebody asks', await box.count() === 0);
+    await row.locator('button:has-text("Show people")').click();
+    await rows.first().waitFor();
+    check('all of them in the panel, 20 on a page', await rows.count() === 20 && /1 to 20 of 29/.test(await box.innerText()), await box.innerText());
+    await look(admin, 'People by name', 'people-by-name');
+    await box.locator('button:has-text("Next")').click();
+    check('the rest on the next page', await soon(async () => await rows.count() === 9));
+    await box.locator('input[type=search]').fill('Namer 17');
+    check('one of them is found by name', await soon(async () => await rows.count() === 1));
+    const [file] = await Promise.all([admin.waitForEvent('download'), box.locator('button:has-text("Download as CSV")').click()]);
+    const lines = readFileSync(await file.path(), 'utf8').trim().split('\r\n');
+    check('the file holds everybody, whatever is searched', lines.length === 30 && /Name.*User name.*Email/.test(lines[0]) && lines.some((l) => l.includes('Acme Namer 29')), `${lines.length} ${lines[0]}`);
+    if (!await box.locator('details').evaluate((e) => e.open)) await box.locator('summary:has-text("Check it in SailPoint")').click();
+    check('with the search for SailPoint', await soon(async () => /attributes\.department/.test(await box.locator('pre').innerText())), await box.locator('.scroll').innerText());
+    await box.locator('select').selectOption({ label: 'Acme Second (Role)' });
+    check('another object is picked without closing', await soon(async () => await rows.count() === 1 && /Acme Namer 30/.test(await rows.first().innerText())));
+    await admin.keyboard.press('Escape');
+    check('Escape closes it', await soon(async () => await box.count() === 0));
+    await admin.click('button:has-text("Show who gains access")');
+    await rows.first().waitFor();
+    check('the number at the top opens all objects together', /1 to 20 of 30/.test(await box.innerText()) && /All objects \(2\)/.test(await box.innerText()), await box.innerText());
+    const size = admin.viewportSize();
+    await admin.setViewportSize({ width: 390, height: 844 });
+    check('it fills a phone and does not push the page wider', await box.evaluate((e) => Math.round(e.getBoundingClientRect().width) === 390 && document.documentElement.scrollWidth <= 390));
+    await look(admin, 'People by name on a phone', 'people-by-name-narrow');
+    await admin.setViewportSize(size);
+    await box.locator('button[aria-label=Close]').click();
+    check('and the cross closes it', await soon(async () => await box.count() === 0));
+    for (let n = 1; n <= 30; n++) delete qa.identities[`named-${String(n).padStart(2, '0')}`];
+  });
+
   // ------------------------------------------------------------------ secrets on the deploy screen, held-back and paused deploys
   await step('typed secret', async () => {
     sbx.add(item('SOURCE', 'Acme Ledger', { name: 'Acme Ledger', connectorName: 'JDBC', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, connectorAttributes: { url: 'x', password: 'sandbox-pw', encrypted: 'password' } }));

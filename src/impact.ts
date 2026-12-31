@@ -7,6 +7,7 @@
  * Limit (SailPoint docs): a transform that doesn't exist in the target yet can't be previewed;
  * those attributes are reported as "not previewable".
  */
+import type { NamedPerson } from './named';
 import { IdentityProfilesApi, SearchApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
 import { ExportDoc, idByName, keyOf } from './spconfig';
@@ -37,6 +38,8 @@ export interface PeopleSample {
   notTried?: Record<string, string>;
   /** Why the numbers cover less than the whole change, when they do. */
   because?: string;
+  /** Who they are, by what happens to them. Taken out before the plan is saved: the names have a file of their own. */
+  who?: Record<string, NamedPerson[]>;
 }
 export interface Impact {
   profiles: Record<string, ProfileImpact>;
@@ -190,6 +193,7 @@ async function samplePeople(client: IscClient, profile: string, t: Tried, roles:
       if (!p) { out.failed = (out.failed ?? 0) + 1; return; }
       out.looked++;
       let other = false;
+      const note = (what: string) => { ((out.who ??= {})[what] ??= []).push({ id: String(h.id), name: String(h.displayName ?? h.name ?? h.id), ...(h.name ? { user: String(h.name) } : {}), ...(h.email ? { email: String(h.email) } : {}) }); };
       const now = new Map<string, string>(), then = new Map<string, string>();
       for (const [k, v] of Object.entries(h.attributes ?? {})) for (const m of [now, then]) m.set(k.toLowerCase(), String(v ?? ''));
       for (const a of p.previewAttributes ?? []) { now.set(String(a.name).toLowerCase(), String(a.previousValue ?? '')); then.set(String(a.name).toLowerCase(), String(a.value ?? '')); }
@@ -198,6 +202,7 @@ async function samplePeople(client: IscClient, profile: string, t: Tried, roles:
         if (was === null || will === null || was === will) continue;
         const row = ((out.roles ??= {})[r.name] ??= { gain: 0, lose: 0 });
         if (will) row.gain++; else row.lose++;
+        note(`${will ? 'Get' : 'Lose'} the role ${r.name}`);
       }
       for (const a of p.previewAttributes ?? []) {
         if (Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) { out.because ??= `${a.name}: ${JSON.stringify(a.errorMessages).slice(0, 300)}`; continue; }
@@ -208,8 +213,9 @@ async function samplePeople(client: IscClient, profile: string, t: Tried, roles:
         out.stateChanges++;
         const move = `${a.previousValue || 'none'} to ${a.value || 'none'}`;
         out.moves[move] = (out.moves[move] ?? 0) + 1;
+        note(`Move from the state ${move}`);
       }
-      if (other) out.changed = (out.changed ?? 0) + 1;
+      if (other) { out.changed = (out.changed ?? 0) + 1; note('Get another value'); }
     }));
   }
   return out;

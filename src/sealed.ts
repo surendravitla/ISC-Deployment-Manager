@@ -16,9 +16,9 @@ import { looksSecret, hideInText } from './secrets';
 import { writeAtomic } from './shared';
 import { readText } from './text';
 
-/** Files holding raw tenant exports. */
+/** Files holding raw tenant exports, or people by name. */
 export const SEALED_FILES = new Set(['bundle.json', 'bundle-source.json', 'target-before.json', 'target-after.json', 'before-rollback.json',
-  'sandbox.json', 'target.json', 'baseline.json', 'current.json']);
+  'people.json', 'sandbox.json', 'target.json', 'baseline.json', 'current.json']);
 export const isSealedName = (name: string): boolean => SEALED_FILES.has(basename(name));
 
 interface Box { sealed: 'aes-256-gcm'; zip?: 'gzip'; iv: string; tag: string; data: string }

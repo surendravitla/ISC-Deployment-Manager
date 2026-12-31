@@ -3,7 +3,9 @@
  * access-profile impact, SoD, workflows, lifecycle states, sources, coverage, Configuration Hub draft
  * issues, and rollback deleting what a deployment added.
  */
+import { Run } from '../src/run';
 import assert from 'node:assert/strict';
+import { nameThem, PeopleGroup } from '../src/named';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { criteriaToQuery, ruleInWords, namesOfIds } from '../src/analysis';
@@ -113,6 +115,15 @@ test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify
   assert.equal(role.lost, 0);
   assert.equal(role.inError, 1);
   assert.match(a.reach.find((r: any) => r.key === 'ROLE::Sales Access').what, /1 of them has a processing error in SailPoint, and a role may not reach that person before it is solved there/);
+  // By name: in the plan the first few, in their own file everybody, with the search that finds them.
+  const who = a.reach.find((r: any) => r.key === 'ROLE::Sales Access').who;
+  assert.deepEqual(who.map((w: any) => [w.what, w.total, w.few]).slice(0, 2), [['Get it', 2, ['Acme Finance Approver', 'Fred Finance']], ['Have a processing error in SailPoint', 1, ['Fred Finance']]]);
+  const names = new Run('runs/CHG2').load<PeopleGroup[]>('people.json').filter((g) => g.key === 'ROLE::Sales Access');
+  assert.deepEqual(names.map((g) => [g.what, g.people.map((x) => x.id)]), [['Get it', ['f1', 'f2']], ['Have a processing error in SailPoint', ['f2']], ['Have it and get its new contents', ['l1', 's1', 's2']]]);
+  assert.match(names[0].query!, /department/);
+  assert.match(readFileSync('runs/CHG2/plan.md', 'utf8'), /Get it: Acme Finance Approver, Fred Finance\./);
+  assert.match(readFileSync('runs/CHG2/report.html', 'utf8'), /Get it: Acme Finance Approver, Fred Finance\./);
+  assert.ok(!readFileSync('runs/CHG2/people.json', 'utf8').includes('Fred'), 'kept encrypted on the disk');
   assert.equal(role.holders, 3); // s1, s2, l1 hold it today
   assert.deepEqual(role.canaries.gained, ['Acme Finance Approver']);
   assert.ok(role.canaries.holders.includes('Acme Sales User'));
@@ -289,4 +300,18 @@ test('new lifecycle states that do the same and hold nobody are one line, not on
   assert.equal(said.length, 3, said.join('\n'));
   assert.ok(said.some((m: string) => m === '3 new lifecycle states will delete accounts on all sources for everybody who moves into them. Nobody is in them today: A / archived, B / archived, C / archived.'), said.join('\n'));
   assert.ok(said.some((m: string) => /^2 new lifecycle states will disable/.test(m)) && said.some((m: string) => /\(1 are in it today/.test(m)), said.join('\n'));
+});
+
+test('names of people: page by page up to the most, moves first, and a search that fails leaves the numbers alone', async () => {
+  const everybody = Array.from({ length: 1200 }, (_, i) => ({ id: `p${String(i).padStart(4, '0')}`, name: `u${i}`, displayName: `Person ${i}` }));
+  let calls = 0, fail = false;
+  const client: any = { api: () => ({ searchPostV1: (x: any) => { calls++; if (fail) throw new Error('HTTP 500'); const after = x.search.searchAfter?.[0] ?? ''; return everybody.filter((p) => p.id > after).slice(0, x.limit); } }), call: async (_: string, f: () => unknown) => f() };
+  const group = (what: string, total: number): PeopleGroup => ({ key: 'ROLE::A', what, total, query: 'x', people: [] });
+  const of = async (most: number, left = 1000) => { calls = 0; let n = left; const g = await nameThem(client, [group('Are in it', 1200), group('Lose it', 1200), group('Get it', 3)], () => n, () => { n--; }, most); return g.map((x) => [x.what, x.people.length]); };
+  assert.deepEqual(await of(1000), [['Are in it', 250], ['Lose it', 1000], ['Get it', 3]]);
+  assert.equal(calls, 6);
+  assert.deepEqual(await of(1000, 2), [['Are in it', 0], ['Lose it', 250], ['Get it', 3]], 'few searches left: who gains and loses comes first');
+  assert.deepEqual(await of(0), [], 'switched off');
+  fail = true;
+  assert.deepEqual(await of(1000), [['Are in it', 0], ['Lose it', 0], ['Get it', 0]]);
 });

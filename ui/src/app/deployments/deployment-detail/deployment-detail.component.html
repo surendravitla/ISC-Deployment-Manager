@@ -612,10 +612,11 @@
           }
         }
 
+        @if (peopleFor(); as f) { <app-people-panel [groups]="people()" [error]="peopleError()" [object]="f.key" [what]="f.what" [file]="d.id" (closed)="peopleFor.set(null)" /> }
         @if (tab() === 'people') {
           <div class="counters">
-            <div class="counter" style="--tone: var(--ok)"><span class="eyebrow">Gain access</span><strong>{{ gained() | number }}</strong><span class="sub">People, through roles and access profiles</span></div>
-            <div class="counter" style="--tone: var(--bad)"><span class="eyebrow">Lose access</span><strong>{{ lost() | number }}</strong><span class="sub">People, through roles and access profiles</span></div>
+            <div class="counter" style="--tone: var(--ok)"><span class="eyebrow">Gain access</span><strong>{{ gained() | number }}</strong><span class="sub">People, through roles and access profiles</span>@if (hasNames('Get it')) { <button class="linklike" type="button" aria-haspopup="dialog" (click)="showPeople('', 'Get it')">Show who gains access</button> }</div>
+            <div class="counter" style="--tone: var(--bad)"><span class="eyebrow">Lose access</span><strong>{{ lost() | number }}</strong><span class="sub">People, through roles and access profiles</span>@if (hasNames('Lose it')) { <button class="linklike" type="button" aria-haspopup="dialog" (click)="showPeople('', 'Lose it')">Show who loses access</button> }</div>
             <div class="counter" style="--tone: var(--warn)"><span class="eyebrow">Change lifecycle state</span><strong>{{ movedPeople() | number }}</strong><span class="sub">People, because their values change</span></div>
           </div>
           @if (analysis()?.reach?.length) {
@@ -627,7 +628,9 @@
                   <table class="table top">
                     <thead><tr><th scope="col">Object</th><th scope="col" class="num">People</th><th scope="col">How</th></tr></thead>
                     <tbody>@for (r of reachList.shown(); track r.key) { <tr><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
-                      <td class="num">@if (r.people === null) { <span class="quiet">Not known</span> } @else { <strong>{{ r.people | number }}</strong> }</td><td>{{ r.what }}</td></tr> }</tbody>
+                      <td class="num">@if (r.people === null) { <span class="quiet">Not known</span> } @else { <strong>{{ r.people | number }}</strong> }</td><td>{{ r.what }}
+                        @for (w of r.who ?? []; track w.what) { <div class="who"><strong>{{ w.what }}:</strong> {{ w.few.join(', ') }}@if (w.total > w.few.length) { and {{ w.total - w.few.length | number }} more }</div> }
+                        @if (r.who?.length) { <button class="btn small show-people" type="button" aria-haspopup="dialog" (click)="showPeople(r.key)">Show people</button> }</td></tr> }</tbody>
                   </table>
                 </div>
                 <app-pager [list]="reachList" label="objects" />

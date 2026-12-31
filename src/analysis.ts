@@ -15,6 +15,7 @@
  * (7, deleting objects a deployment added during rollback, is in cleanup.ts.)
  * Everything here only reads from the tenants.
  */
+import { fewOf, NamedPerson, nameThem, PeopleGroup } from './named';
 import { AccountReader, sourcesOfRule, Who } from './accountrules';
 import { wanted } from './impact';
 import type { PeopleSample } from './impact';
@@ -144,6 +145,8 @@ export interface Analysis {
 }
 
 export interface AnalysisInput {
+  /** Takes the people the plan's numbers are about, by name. */
+  onPeople?: (groups: PeopleGroup[]) => void;
   /** Says what the plan is doing, for whoever waits for it. */
   say?: (s: string) => void;
   /** Sources whose passwords go with the deployment, all of them. */
@@ -197,6 +200,12 @@ export class Searcher {
   budget = Infinity;
   /** What wasn't counted because the searches ran out. */
   skipped: string[] = [];
+  /** People to be named once everything is counted. */
+  readonly groups: PeopleGroup[] = [];
+  /** Notes a group of people with the search that finds them. */
+  group(key: string, what: string, total: number | null | undefined, query: string | null | undefined, people: NamedPerson[] = [], lookedAt?: { some: number; all: number }): void {
+    if (total && (query || people.length) && !this.groups.some((g) => g.key === key && g.what === what)) this.groups.push({ key, what, total, ...(query ? { query } : {}), ...(lookedAt && lookedAt.all > lookedAt.some ? { lookedAt } : {}), people });
+  }
   /** Of the entitlements counted by name: how many of that name each source has. */
   readonly onSource = new Map<string, Map<string, number>>();
   constructor(readonly client: IscClient) {}
@@ -691,6 +700,7 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
         if (counts) {
           row.holders = await s.count(held);
           row.sample.gained = (await s.find(held)).map((x) => x.name);
+          s.group(key, 'Have it and get its new contents', row.holders, held);
         }
         for (const id of canaryIds.filter((i) => holds(i, 'ACCESS_PROFILE', name))) {
           row.canaries.holders.push(inp.canaries[id].name ?? id);
@@ -740,6 +750,10 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
       });
       const g = await all(byAccounts.gained), l = await all(byAccounts.lost);
       Object.assign(row, { gained: g.n, lost: l.n, sample: { gained: g.names, lost: l.names } });
+      for (const [what, w, n] of [['Get it', byAccounts.gained, g.n], ['Lose it', byAccounts.lost, l.n]] as const) {
+        const its = [...w.people.keys()];
+        s.group(key, what, n, its.length > 200 ? null : [...(its.length ? [canaryFilter(its)] : []), ...(w.rest ? [w.rest] : [])].join(' OR '), its.length > 200 ? [...w.people].map(([id, name]) => ({ id, name })) : []);
+      }
       row.canaries.gained.push(...g.tests);
       row.canaries.lost.push(...l.tests);
       // For the separation of duties estimate, as far as one search holds that many names.
@@ -774,6 +788,9 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
       }
       const moving = [...(row.gained ? [gainedQ!] : []), ...(row.lost ? [lostQ!] : [])];
       if (!same && moving.length && counts && s.left() >= 1) row.inError = await s.count(`(${moving.join(' OR ')}) AND processingState:ERROR`);
+      s.group(key, 'Get it', row.gained, gainedQ);
+      s.group(key, 'Lose it', row.lost, lostQ);
+      s.group(key, 'Have a processing error in SailPoint', row.inError, `(${moving.join(' OR ')}) AND processingState:ERROR`);
       if (same && mA.query) row.gained = row.lost = 0;
       if (!mA.query && !mB.query && !before) {
         row.gained = row.lost = 0;
@@ -785,6 +802,7 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
       const held = accessQuery('ROLE', name);
       if (row.accessAdded.length) gainers.push({ query: mA.query && mA.query !== mB.query ? `(${held} OR ${mA.query})` : held, adds: row.accessAdded });
       if (counts) row.holders = await s.count(held);
+      if (!row.lost) s.group(key, 'Have it and get its new contents', row.holders, held);
     }
     if (outOfSearches && row.predictable) row.note = row.note ?? `Not counted: this plan reached its limit of ${s.budget} searches (Settings › Limits and links). Test identities are still compared after deploy.`;
     if (!counts && row.predictable) row.note = row.note ?? 'Counting who gains or loses access was switched off for this deployment.';
@@ -852,6 +870,7 @@ async function sodImpact(inp: AnalysisInput, s: Searcher, exp: Record<string, Se
       const newQ = b && b.left.length && b.right.length ? `(${afterQ}) AND NOT (${side(b.left)} AND ${side(b.right)})` : afterQ;
       row.newlyViolating = newQ === afterQ ? row.violatorsAfter : await s.count(newQ);
       row.sample = (await s.find(newQ)).map((x) => x.name);
+      s.group(`SOD_POLICY::${name}`, 'Newly break it', row.newlyViolating, newQ);
     } else if (p.change === 'existing' && inp.options?.sodTenant && sides.left.length && sides.right.length && gainers.length) {
       // Unchanged policy: people who gain one side and already hold the other.
       const side = (names: string[]) => `(${names.map((n) => `@access(name.exact:${q(n)})`).join(' OR ')})`;
@@ -997,6 +1016,7 @@ async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Findin
       changes: old ? [...minus(does, before).map((d) => `Now: ${d}`), ...minus(before, does).map((d) => `No longer: ${d}`)] : does.map((d) => `New: ${d}`),
     };
     row.peopleInState = await s.count(inState(tech, st));
+    s.group(key, 'Are in this state today', row.peopleInState, inState(tech, st));
     const destructive = minus(does, before).filter((d) => /^(Delete|Disable) accounts|Remove all access/.test(d));
     if (destructive.length) {
       const will = destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join(' and ');
@@ -1155,6 +1175,7 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
     const stay = stayQ && s.left() > 1 ? await s.count(stayQ).catch(() => 0) : 0, move = below.length && s.left() > 1 ? await s.count(`${holds} AND ${named(below)}`).catch(() => 0) : 0;
     const n = Math.max(0, all - stay), fresh = Math.max(0, n - move), say = (x: number) => x.toLocaleString('en-US');
     taken.set(nameOf(k), { accounts: all, stay, move, fresh });
+    if (move) s.group(k, 'Move into it from another identity profile', move, `${holds} AND ${named(below)}`);
     made += fresh;
     if (move) findings.push({ level: 'high', key: k, message: `${say(move)} ${move === 1 ? 'person moves' : 'people move'} from another identity profile into this new one, because it has a higher priority (${mineAt}) and they have an account on its source ${there.self?.name}. Their attributes, lifecycle state and access can change.` });
     if (!n) continue;
@@ -1174,9 +1195,13 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
     findings.push({ level: 'high', key: w.key, message: `This deployment ${w.why === 'made' ? 'creates new identities' : `changes identity attributes${w.attributes.length ? ` (${w.attributes.join(', ')})` : ''}`}. This workflow starts automatically when that happens: about ${w.people.toLocaleString('en-US')} ${w.people === 1 ? 'time' : 'times'}.${risky.length ? ` It then does this in production: ${risky.slice(0, 4).map((x) => `${x.name} (${x.action})`).join(', ')}.` : ''} Switch it off for the change if that isn't meant.` });
   }
   const partial = { findings, dependencies, access, sod, workflows, lifecycle, sources };
+  const reach = await reachOf(reached, partial, s);
+  const people = inp.options?.counts === false ? [] : await nameThem(client, s.groups, () => s.left(), () => { s.lookups++; });
+  for (const r of reach) { const who = fewOf(r.key, people); if (who.length) r.who = who; }
+  inp.onPeople?.(people);
   return named({
     ...partial,
-    reach: await reachOf(reached, partial, s),
+    reach,
     coverage: coverage(inp, partial),
     expectedAccess: Object.fromEntries(Object.entries(exp).map(([id, v]) => [id, [...v].sort()])),
     sodPredictions,

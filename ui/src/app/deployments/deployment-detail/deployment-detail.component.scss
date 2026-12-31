@@ -4,6 +4,7 @@
 .lines .actions { margin-top: 8px; } li > div.actions { margin-top: 0; }
 .person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); } .person > div { flex: 1 1 200px; }
 .flush { padding: 0; } .has { display: flex; gap: 6px; } .has app-icon { margin-top: 3px; }
+.show-people { margin-top: 8px; } .counter .linklike { padding: 0; }
 .links { gap: 0; padding-block: 8px; } .links .linklike { padding: 0; }
 .added { max-height: 220px; overflow: auto; } details.panel-foot { padding-block: 4px; } .box fieldset p { margin: 0; }
 details ul.plain, details ol.plain { padding-bottom: 12px; } details .facts { padding: 0; }

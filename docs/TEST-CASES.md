@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-357 cases. On a real tenant: 312 yes, 6 planned only, 23 not yet, 16 not needed there. A note says when only part of a case was tried.
+361 cases. On a real tenant: 312 yes, 6 planned only, 27 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -513,3 +513,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 355 | A role in the plan, the access in the directory: accounts created and put in the group for the people the plan counted | The same people in Active Directory, but for those SailPoint has a processing error for | live test | Yes |
 | 356 | People with a processing error in SailPoint among those who gain or lose a role | The plan says how many, and where to look | analysis | Not yet |
 | 357 | A source whose passwords stand in the file as tokens, one token in two places | Typed once on the deploy screen, sent with this deploy only; SailPoint's connection test passes | secretroute, buttons | Yes |
+| 358 | The people behind each number of a plan, by name | The first five beside the number; all of them in a panel at the side, 20 on a page, with search, a file for Excel and the search for SailPoint | analysis, buttons | Not yet |
+| 359 | Several objects affect people | One is picked at the top of the panel without closing it, or all together | buttons | Not yet |
+| 360 | Thousands of people lose a role | Up to 10,000 are named, the panel says how many are not, and the search finds all of them | analysis | Not yet |
+| 361 | An earlier version of an object no deployment has changed | It is in the list: every object the app has a copy of | versions | Not yet |

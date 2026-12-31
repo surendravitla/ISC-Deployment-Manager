@@ -77,7 +77,7 @@ export const PIPELINE_AUDIT = 'pipeline-audit.jsonl';
 export const pipelineOf = (run: Run): PipelineMeta | null => run.load<PipelineMeta | null>(PIPELINE_FILE, null);
 
 /** What a pipeline may send, and which of it is replaced by a later plan. Anything else in a message is left out. */
-export const RECORD_JSON = ['plan.json', 'approvals.json', 'bundle.json', 'deploy.json', 'deploy-journal.json', 'verify.json', 'rollback.json', 'rollback-parts.json',
+export const RECORD_JSON = ['plan.json', 'people.json', 'approvals.json', 'bundle.json', 'deploy.json', 'deploy-journal.json', 'verify.json', 'rollback.json', 'rollback-parts.json',
   'rule-approvals.json', 'left-for-later.json', 'connectors-created.json', 'connectors-updated.json', 'launchers-created.json', 'attributes-created.json', 'never-reached.json'];
 export const RECORD_TEXT = ['plan.md', 'audit.jsonl'];
 

@@ -3,7 +3,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, RollbackObject, SecretEnv, TenantValue, ValueRow, ValueTable } from './deployments.models';
+import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, RollbackObject, SecretEnv, TenantValue, ValueRow, ValueTable, PeopleGroup } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 /** The browser's time zone: the times in messages about this person's deployments are written in it. */
@@ -189,6 +189,7 @@ export class DeploymentsApiService {
   }
 
   /** The plan of a deployment that has no page yet. */
+  people(id: string): Promise<PeopleGroup[]> { return this.get<PeopleGroup[]>(`deployments/${encodeURIComponent(id)}/people`); }
   planning(id: string): Promise<JobRecord | null> { return this.get<JobRecord | null>(`deployments/${encodeURIComponent(id)}/planning`); }
   job(id: string): Promise<JobRecord> {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);

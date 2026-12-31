@@ -4,6 +4,7 @@
  */
 import type { Analysis, AnalysisInput, Searcher } from './analysis';
 import { collectRefs, lifecycleDoes, Ref } from './analysis';
+import { FewNamed, fewInWords } from './named';
 import type { Newcomers } from './newcomers';
 import { movedPeople, peopleRange, PeopleSample } from './impact';
 import { ExportDoc, keyOf, SpItem } from './spconfig';
@@ -16,6 +17,8 @@ export interface Reach {
   people: number | null;
   /** The same in words. */
   what: string;
+  /** The first few of them by name. */
+  who?: FewNamed[];
 }
 
 /** Settings of one source, named "<source> / <what>" or like the source itself. */
@@ -164,6 +167,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     return counted.get(query)!;
   };
   const started = workflowsStarted(inp);
+  /** The people looked at one by one, by what happens to them. */
+  const looked = (key: string, smp: PeopleSample): void => { for (const [what, list] of Object.entries(smp.who ?? {})) s.group(key, what, list.length, null, list, { some: smp.looked, all: smp.people }); };
   const notCounted = 'How many people that is was not counted.';
   const one = async (key: string, isNew: boolean): Promise<Omit<Reach, 'key' | 'change'>> => {
     const type = typeOf(key), name = nameOf(key), now = target.get(key)?.object as any, planned = bundle.get(key)?.object as any;
@@ -200,8 +205,10 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       }
       const smp = inp.samples?.[name];
       // Some were looked at and none of them changes: that isn't "nobody".
+      if (smp?.looked) looked(key, smp);
       if (smp?.looked) return { people: smp.changed ? scaledTo(smp.changed, smp) : smp.people > smp.looked ? null : 0, what: `${persons(smp.people, 'is', 'are')} in it. ${sampleWords(name, smp, inp)}` };
       const n = await count(`identityProfile.name.exact:${q(name)}`);
+      s.group(key, 'Are in it', n, `identityProfile.name.exact:${q(name)}`);
       return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody is' : persons(n, 'is', 'are')} in it.${n ? ` Whose values change could not be worked out${smp?.because ? `: ${smp.because}` : '.'}` : ''}` };
     }
     if (type === 'LIFECYCLE_STATE') {
@@ -219,10 +226,12 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const waits = type === 'SOURCE' && !target.has(key) ? endsOf(key, users, NAMES_A_SOURCE) : [];
       if (waits.length) {
         const n = await count(queryFor(waits));
+        s.group(key, 'Are behind it', n, queryFor(waits));
         return { people: n, what: `New source, but ${inWords(waits)} in the target ${waits.length === 1 ? 'names' : 'name'} it already.${n ? ` ${persons(n, 'is', 'are')} behind that: their values can change with its first aggregation.` : ' Its first aggregation can change what they do.'}` };
       }
       if (!target.has(`SOURCE::${src}`)) return { people: 0, what: type === 'SOURCE' ? 'New source: nobody has an account on it until its first aggregation.' : `The source ${src} is new: nobody has an account on it yet.` };
       const n = await count(`@accounts(source.name.exact:${q(src)})`), all = n === 0 ? await s.accounts(String(target.get(`SOURCE::${src}`)!.self?.id ?? '')) : null;
+      s.group(key, `Have an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}`, n, `@accounts(source.name.exact:${q(src)})`);
       return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}${all ? `. It has ${num(all)} ${all === 1 ? 'account that belongs' : 'accounts that belong'} to nobody yet` : ''}.` };
     }
     if (type === 'SOD_POLICY') {
@@ -255,6 +264,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
       // Counted already while looking at them. Another search a minute later can give another number, or be one too many.
       const n = hits.length === ends.length ? hits.reduce((t, k) => t + inp.samples![nameOf(k)]!.people, 0) : await count(queryFor(ends));
+      if (hits.length === ends.length) for (const k of hits) looked(key, inp.samples![nameOf(k)]!); else s.group(key, 'Are behind it', n, queryFor(ends));
       const said = hits.slice(0, 3).map((k) => `${nameOf(k)}: ${sampleWords(nameOf(k), inp.samples![nameOf(k)]!, inp)}`);
       const known = profiles === ends.length && hits.length === ends.length ? hits.map((k) => inp.samples![nameOf(k)]!) : null, changed = known?.reduce((t, x) => t + scaledTo(x.changed ?? 0, x), 0);
       return { people: known ? changed || (known.some((x) => x.people > x.looked) ? null : 0) : n, what: [used, n === null ? notCounted : n === 0 ? 'Nobody is behind that today.' : where === 'in' ? `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'}.` : where === 'on' ? `${persons(n, 'has', 'have')} an account there.` : `${persons(n, 'is', 'are')} in these profiles or ${n === 1 ? 'has' : 'have'} an account on these sources.`, ...said].join(' ') };
@@ -265,6 +275,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
   const out: Reach[] = [];
   for (const d of inp.lost ?? []) {
     const n = /^([\d,]+) (?:person|people) /.exec(d.effect ?? '') ?? /\(([\d,]+) (?:person|people) /.exec(d.effect ?? '');
+    const its = typeOf(d.key), has = ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'IDENTITY_PROFILE'].includes(its) ? queryFor([d.key]) : null;
+    if (n) s.group(d.key, its === 'SOURCE' ? 'Have an account on it' : its === 'IDENTITY_PROFILE' ? 'Are in it' : 'Lose it', Number(n[1].replace(/,/g, '')), has);
     out.push({ key: d.key, change: 'deleted', people: n ? Number(n[1].replace(/,/g, '')) : /^Nobody has it|none belongs to a person/.test(d.effect ?? '') ? 0 : null, what: d.effect || 'It is deleted. Nothing in the target uses it any more.' });
   }
   const mine = [...inp.adds.map((k) => [k, true] as const), ...Object.keys(inp.modifies).map((k) => [k, false] as const)].filter(([k]) => typeOf(k) !== 'DELETE');
@@ -296,7 +308,7 @@ function nobodyBecause(reach: Reach[]): string {
 /** For a message: the few objects that affect people, and by kind the ones that don't. */
 export function reachInShort(reach: Reach[] | undefined, few = 5): string {
   if (!reach?.length) return '';
-  const say = (r: Reach): string => `${TYPE_LABELS[typeOf(r.key)] ?? typeOf(r.key)} ${nameOf(r.key)}: ${r.change === 'deleted' ? 'deleted. ' : ''}${r.what}`;
+  const say = (r: Reach): string => `${TYPE_LABELS[typeOf(r.key)] ?? typeOf(r.key)} ${nameOf(r.key)}: ${r.change === 'deleted' ? 'deleted. ' : ''}${[r.what, ...(r.who ?? []).filter((w) => /^(Get|Lose|Move|Newly)/.test(w.what)).map((w) => fewInWords(w, 3))].join(' ')}`;
   const hit = reach.filter((r) => r.people || r.people === null), none = reach.filter((r) => r.people === 0).map((r) => r.key), more = hit.length - few;
   if (!hit.length) return reach.length === 1 ? reach[0].what : nobodyBecause(reach);
   return [...hit.slice(0, few).map(say), ...(more > 0 ? [`${num(more)} more ${more === 1 ? 'object affects' : 'objects affect'} people. See the deployment's page.`] : []), ...(none.length ? [`No effect on people: ${counted(none)}.`] : [])].join('\n');

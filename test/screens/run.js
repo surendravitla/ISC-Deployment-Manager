@@ -35,7 +35,8 @@ function layoutProblems() {
   const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
   if (wide > 0) out.push(`the page is ${wide} px wider than the screen: ${[...document.querySelectorAll('body *')].filter((e) => shown(e) && !e.closest('.scroll') && e.getBoundingClientRect().right > document.documentElement.clientWidth).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${e.className}`).join(', ')}`);
   const hits = [];
-  for (const e of document.querySelectorAll('button, a[href], input, select, textarea, summary')) {
+  // Behind an open panel nothing can be pressed: only what is in the panel counts.
+  for (const e of (document.querySelector('dialog:modal') ?? document).querySelectorAll('button, a[href], input, select, textarea, summary')) {
     if (!shown(e) || e.closest('.sr, .skip') || e.classList.contains('sr')) continue;
     // A link inside a sentence is read as text; a tick box counts with the label around it.
     const p = e.closest('p, dd, li > span, .panel-head, .crumbs');

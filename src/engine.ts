@@ -8,6 +8,7 @@
  *   jobs/             background job records
  */
 import { reachInShort } from './reach';
+import { PEOPLE_FILE, PeopleGroup } from './named';
 import { applyRetention, bytesIn, copiesRemoved, leftovers, retentionDue } from './retention';
 import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { web } from './web';
@@ -810,10 +811,10 @@ async function isAuthorOrAdmin(o: EngineOptions, run: Run, viewer: Viewer): Prom
   return (await checkRole(policyOf(o), 'admins', viewer, client(o, 'target'))).allowed;
 }
 
-const PLAN_FILES = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'approvals.json', 'canaries-before.json', 'target-before.json', 'report.html', 'hub-draft.json'];
+const PLAN_FILES = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'approvals.json', 'canaries-before.json', 'target-before.json', 'report.html', 'hub-draft.json', PEOPLE_FILE];
 
 /** The tenant exports of a plan: large, and only needed while the plan can still be deployed or rolled back. */
-const PLAN_EXPORTS = ['bundle.json', 'bundle-source.json', 'target-before.json', 'canaries-before.json', 'hub-draft.json'];
+const PLAN_EXPORTS = ['bundle.json', 'bundle-source.json', 'target-before.json', 'canaries-before.json', 'hub-draft.json', PEOPLE_FILE];
 
 /** Moves the current plan's files to history/plan-N and returns N. Plans older than the last `keep` lose their exports. */
 function archivePlan(run: Run, keep = 3): number {
@@ -835,7 +836,7 @@ function archivePlan(run: Run, keep = 3): number {
  * planned again, so the deployment stays in the list and its page while the new plan runs, waits or fails.
  * The new plan replaces these files when it is done.
  */
-const KEPT_WHILE_PLANNING = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'canaries-before.json', 'target-before.json', 'report.html'];
+const KEPT_WHILE_PLANNING = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'canaries-before.json', 'target-before.json', 'report.html', PEOPLE_FILE];
 function keepVisibleWhilePlanning(run: Run, n: number, by: string): void {
   const from = join(run.dir, 'history', `plan-${n}`);
   for (const f of KEPT_WHILE_PLANNING) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(run.dir, f));
@@ -1164,6 +1165,13 @@ export function planningOf(o: EngineOptions, viewer: Viewer | null, id: string):
   const last = its.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   // Through the usual reading, which notices a computer that stopped in the middle.
   return last ? getJob(dataDirOf(o), last.id) ?? last : null;
+}
+
+/** The people behind the plan's numbers, by name, as they were when it was made. */
+export function peopleOf(o: EngineOptions, viewer: Viewer | null, id: string): PeopleGroup[] {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const all = mustRun(o, id).load<PeopleGroup[]>(PEOPLE_FILE, []);
+  return (Array.isArray(all) ? all : []).filter((g) => typeof g?.key === 'string' && Array.isArray(g.people));
 }
 
 export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer | null): Promise<DeploymentDetail> {
@@ -1794,13 +1802,27 @@ export async function objectVersions(o: EngineOptions, viewer: Viewer | null, ke
   }) };
 }
 
-/** The objects the deployments of a stage's tenant changed: the names to choose from. */
+/** What the copy of a plan holds, by its folder and when it was made: a copy never changes, and a large one takes a while to read. */
+const namesInCopy = new Map<string, string[]>();
+const NEVER_VERSIONED = /^(CONNECTOR_FILE|CUSTOM_CONNECTOR|BRANDING_LOGO)::/;
+
+/** The objects of a stage's tenant that the app has a copy of: the names to choose from. Every deployment names what it changed, and the newest copies of the tenant name the rest. */
 export function objectsWithVersions(o: EngineOptions, viewer: Viewer | null, stageName?: string): string[] {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const tenant = needStageClient(stageNamed(o, stageName)).tenantName.toLowerCase(), keys = new Set<string>();
-  for (const d of listDeployments(o)) {
-    const p = openRun(o, d.id)?.load<Plan | null>('plan.json', null);
-    if (p?.target.toLowerCase() === tenant) for (const k of [...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})]) if (!/^(CONNECTOR_FILE|CUSTOM_CONNECTOR|BRANDING_LOGO)::/.test(k)) keys.add(k);
+  const runs = listDeployments(o).flatMap((d) => { const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null); return run && p?.target.toLowerCase() === tenant ? [{ run, p }] : []; });
+  for (const { p } of runs) for (const k of [...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})]) if (!NEVER_VERSIONED.test(k)) keys.add(k);
+  let read = 0;
+  for (const { run, p } of runs.sort((a, b) => b.p.created.localeCompare(a.p.created))) {
+    if (read >= 3) break;
+    const at = `${run.dir} ${p.created}`;
+    if (!namesInCopy.has(at)) {
+      if (namesInCopy.size >= 20) namesInCopy.delete(namesInCopy.keys().next().value!);
+      namesInCopy.set(at, (run.load<ExportDoc | null>('target-before.json', null)?.objects ?? []).map(keyOf).filter((k) => !NEVER_VERSIONED.test(k)));
+    }
+    const names = namesInCopy.get(at)!;
+    if (names.length) read++;
+    for (const k of names) keys.add(k);
   }
   return [...keys].sort((a, b) => a.localeCompare(b));
 }
@@ -2386,6 +2408,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     || !/^[0-9a-f]{64}$/.test(String(plan.bundleHash)) || Number.isNaN(Date.parse(plan.created)) || (plan.blockers !== undefined && !texts(plan.blockers))) throw new EngineError(UNREADABLE, 400);
   for (const f of RECORD_TEXT) if (files[f] !== undefined && typeof files[f] !== 'string') throw new EngineError(`${f} can't be read.`, 400);
   if (files['approvals.json'] !== undefined && !Array.isArray(files['approvals.json'])) throw new EngineError("approvals.json can't be read.", 400);
+  if (files[PEOPLE_FILE] !== undefined && !Array.isArray(files[PEOPLE_FILE])) throw new EngineError(`${PEOPLE_FILE} can't be read.`, 400);
   const policy = policyOf(o);
   if (b.approveIn === 'app' && !key.approve) throw new EngineError(`The pipeline takes its approvals from the app, but that is off for the key "${key.name}". An admin switches it on under Settings, Pipelines.`, 409);
   const id = recordId(key.name, ticket);

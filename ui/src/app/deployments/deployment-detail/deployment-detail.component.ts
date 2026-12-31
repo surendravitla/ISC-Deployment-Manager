@@ -11,8 +11,9 @@ import { ReportProblemComponent } from '../report-problem/report-problem.compone
 import { NamesComponent } from '../../ui/names.component';
 import { TextDiff, textDiff } from '../../../../../src/textdiff';
 import { TextDiffComponent } from '../../ui/text-diff.component';
+import { PeoplePanelComponent } from '../../ui/people-panel.component';
 import { PagerComponent } from '../../ui/pager.component';
-import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, Person, RollbackObject } from '../deployments.models';
+import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, PeopleGroup, Person, RollbackObject } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
@@ -37,7 +38,7 @@ function secretsIn(text: string): Map<string, string> | null {
 
 @Component({
   selector: 'app-deployment-detail',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, NamesComponent, PagerComponent, PlainPipe, ReportProblemComponent, TextDiffComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, ListTypesComponent, NamesComponent, PagerComponent, PeoplePanelComponent, PlainPipe, ReportProblemComponent, TextDiffComponent],
   templateUrl: './deployment-detail.component.html',
   styleUrl: './deployment-detail.component.scss',
 })
@@ -715,11 +716,25 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   private readonly kindOf = (x: { key: string }) => splitKey(x.key).type;
   /** People who get another lifecycle state, over all identity profiles. */
   readonly movedPeople = computed(() => (this.analysis()?.stateMoves ?? []).reduce((n, r) => n + r.people, 0));
+  /** Whose names are open in the panel, and all of them, read when somebody asks. */
+  readonly peopleFor = signal<{ key: string; what: string } | null>(null);
+  readonly people = signal<PeopleGroup[] | null>(null);
+  readonly peopleError = signal('');
+  private peopleOf = '';
+  /** Whether the plan holds names of people this happens to. */
+  hasNames(what: string): boolean { return (this.analysis()?.reach ?? []).some((r) => r.who?.some((w) => w.what === what)); }
+  async showPeople(key: string, what = ''): Promise<void> {
+    this.peopleFor.set({ key, what });
+    const plan = `${this.id} ${this.data()?.plan.created}`;
+    if (this.people() && this.peopleOf === plan) return;
+    this.people.set(null); this.peopleError.set('');
+    try { this.people.set(await this.api.people(this.id)); this.peopleOf = plan; } catch (e) { this.peopleError.set(e instanceof Error ? e.message : 'The names could not be read.'); }
+  }
   /** Objects that touch people, or where nobody can say; the others are folded away. */
   readonly touching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people !== 0));
   /** SailPoint saves these at once, and works out who gets or loses access when it processes identities. */
   readonly takesEffectLater = computed(() => this.touching().some((r) => /^(ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|LIFECYCLE_STATE|TRANSFORM)::/.test(r.key)));
-  readonly whenItApplies = 'SailPoint gives and removes access when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant. To have it sooner, select Apply Changes on the Roles page in SailPoint. That processes every identity in the tenant.';
+  readonly whenItApplies = 'SailPoint gives and removes access when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant. To have it sooner for some people, open Identities in SailPoint, select them, and choose Actions, Process Identities. Apply Changes on the Roles page processes every identity in the tenant.';
   readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0));
   readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
