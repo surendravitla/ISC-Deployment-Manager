@@ -424,9 +424,9 @@ export function findRows(sandbox: SpItem[], stages: { name: string; items: SpIte
 /** The variable the app looks for by itself for a secret in one tenant. */
 export const automaticName = (key: string, field: string, tenant: string): string => secretVarName(key.split('::').slice(1).join('::'), field.replace(/^\$\./, ''), tenant);
 
-/** The fields of an object that have a value given for this tenant. */
+/** The fields of an object that have a value given for this tenant, also in a row that names several objects. */
 export const givenPaths = (key: string, values: TenantValue[], tenants: string[]): Set<string> =>
-  new Set(values.filter((v) => inTable(v) && v.types[0].toLowerCase() === key.toLowerCase() && valueFor(v, tenants) !== undefined).map((v) => v.path));
+  new Set(values.filter((v) => v.any === true && !v.inside && TABLE_PATH.test(v.path) && v.types.some((t) => t.toLowerCase() === key.toLowerCase()) && valueFor(v, tenants) !== undefined).map((v) => v.path));
 
 /** Likely fields of an object that nobody gave a value for in this tenant. The sandbox's own value, given on purpose, counts as one. */
 export function withoutValue(it: SpItem, values: TenantValue[], tenants: string[], replaced: Set<string>): { path: Path; value: string }[] {
