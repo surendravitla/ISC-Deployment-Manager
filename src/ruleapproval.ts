@@ -53,7 +53,7 @@ async function requestsOf(client: IscClient, rules: { id: string; name: string }
   const titles = (a: any): string[] => (Array.isArray(a?.name) ? a.name.map((n: any) => String(n?.value ?? '')) : [String(a?.name ?? '')]);
   for (const r of rules) {
     const byId = open.filter((a) => (a.referenceData ?? []).some((x: any) => String(x?.id ?? '') === r.id));
-    const hits = byId.length ? byId : open.filter((a) => titles(a).some((t) => t === `Create: ${r.name}` || t === `Update: ${r.name}`));
+    const hits = byId.length ? byId : open.filter((a) => titles(a).some((t) => [r.name, `Create: ${r.name}`, `Update: ${r.name}`].includes(t)));
     if (hits.length !== 1) continue;
     const people = (hits[0].assignedTo ?? hits[0].approvers ?? []).map((x: any) => String(x?.name ?? '')).filter(Boolean) as string[];
     out.set(r.id, { id: String(hits[0].approvalId ?? hits[0].id ?? ''), assignedTo: [...new Set(people)] });

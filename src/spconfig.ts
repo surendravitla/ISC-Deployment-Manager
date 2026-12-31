@@ -385,6 +385,15 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     if (o.description === '') o.description = null;
     // Whether a transform is one of SailPoint's own is for SailPoint to say.
     if (item.self?.type === 'TRANSFORM') delete o.internal;
+    // What SailPoint fills in by itself for a connector rule: the version of the code a second time, and an empty signature.
+    if (item.self?.type === 'CONNECTOR_RULE') {
+      if (o.attributes && typeof o.attributes === 'object') {
+        const { sourceVersion: _, ...kept } = o.attributes as Record<string, unknown>;
+        o.attributes = Object.keys(kept).length ? kept : null;
+      }
+      const sig = o.signature as { input?: unknown[]; output?: unknown } | null | undefined;
+      if (!sig || (!(sig.input ?? []).length && !sig.output)) o.signature = null;
+    }
     // How many members and uses a governance group has is counted by SailPoint; the members themselves are compared.
     if (item.self?.type === 'GOVERNANCE_GROUP') { delete o.memberCount; delete o.connectionCount; }
     // SailPoint fills this in when a workflow doesn't say it.

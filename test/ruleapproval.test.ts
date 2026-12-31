@@ -243,3 +243,13 @@ test('requests an earlier version left open: "Check again" cancels them', async 
   const after = await checkRequestsWaiting(run, IscClient.fromEnv('ISC_DST'), 'test');
   assert.deepEqual([after.requestsWaiting, after.requestsCancelled], [[], ['CONNECTOR_RULE::Acme Rule']]);
 });
+
+test('a changed rule: only the code counts as changed, and the plan says which sources run it', async () => {
+  env.prd.ext.holdRules = false;
+  env.prd.add(item('CONNECTOR_RULE', 'Acme Rule', { name: 'Acme Rule', type: 'ConnectorAfterCreate', attributes: { sourceVersion: '1.0' }, signature: { input: [], output: null }, sourceCode: { version: '1.0', script: 'return 1;' } }));
+  env.prd.add(item('SOURCE', 'Acme HR', { connectorAttributes: { customizationRule: 'Acme Rule' } }));
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R50', '--ticket', 'R50', '--author', 'test-author'), 0);
+  const p = new Run('runs/R50').load<{ modifies: Record<string, { path: string }[]>; cautions: { id: string; text: string }[] }>('plan.json');
+  assert.deepEqual(Object.values(p.modifies)[0].map((c) => c.path), ['sourceCode.script']);
+  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^Source Acme HR runs this rule\. The new code is used from the next time/);
+});

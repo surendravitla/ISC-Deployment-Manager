@@ -12,7 +12,7 @@ import * as hub from './confighub';
 import * as rl from './ratelimit';
 import { PROFILE_PATHS, Change, compare, compareForDeploy } from './drift';
 import { fewInWords, PEOPLE_FILE } from './named';
-import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities } from './analysis';
+import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities, sourcesRunning } from './analysis';
 import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, requirementGroups, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
@@ -468,10 +468,16 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
   pc.cautions.push(...order.cautions);
+  const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
+  for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
+    const runs = sourcesRunning(String(it.self?.name), targetExport.objects);
+    pc.cautions.push({ id: `${runs.length ? 'rule-runs' : 'rule-unused'}:${keyOf(it)}`, key: keyOf(it), text: runs.length
+      ? `${runs.length === 1 ? `Source ${runs[0]} runs this rule` : `${runs.length} sources run this rule: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. The new code is used from the next time the source loads or changes accounts, for all of its accounts. The app cannot run the code before that, so read the change.`
+      : `No source in ${target.tenantName} runs this rule at the moment.` });
+  }
   for (const key of await alreadyWaiting(target, bundle.objects.map(keyOf), dirname(run.dir))) {
     pc.cautions.push({ id: `rule-waiting:${key}`, key, text: `${key} already has a change that waits for approval in ${target.tenantName}. SailPoint takes one change at a time, so this deployment would stop. Approve or reject that one first in SailPoint, under Approvals, Connector Rules.` });
   }
-  const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects) {
     if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and has no members yet, because people are not copied between tenants. Add the members there. Until then, no one receives the requests this group approves.` });
     if (it.self?.type === 'SOD_POLICY' && (it.object as any)?.scheduled === true) pc.cautions.push({ id: `sod-schedule:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} runs on a schedule. SailPoint does not export the schedule, so set it in ${target.tenantName} after the deployment.` });

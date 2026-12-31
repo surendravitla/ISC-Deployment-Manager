@@ -343,6 +343,12 @@ const RULE_SETTING = /rule$/i;
 const KNOWN_RULE_SETTING = /(?:map|maps|provision|create|modify|delete|enable|disable|unlock|before|after|operation|iteration|iterate|object|customi[sz]ation|response|aggregation)rule$/i;
 const ruleName = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= 128 && !/[\r\n{};]/.test(v) && !/^(?:true|false|yes|no|none|null|\d+)$/i.test(v.trim());
 
+/** Which sources run a connector rule: those that name it in their connection settings. */
+export function sourcesRunning(name: string, items: SpItem[]): string[] {
+  const has = (n: any): boolean => (Array.isArray(n) ? n.some(has) : !!n && typeof n === 'object' && Object.entries(n).some(([k, v]) => (RULE_SETTING.test(k) && v === name) || has(v)));
+  return items.filter((x) => x.self?.type === 'SOURCE' && has((x.object as any)?.connectorAttributes)).map((x) => String(x.self?.name)).sort();
+}
+
 const BACK_REFS = new Set(['self', 'usedBy', 'usedByList']);
 
 /**

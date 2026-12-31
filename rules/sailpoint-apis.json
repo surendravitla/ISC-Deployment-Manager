@@ -287,6 +287,22 @@
   },
   {
    "method": "GET",
+   "path": "/generic-approvals/v1",
+   "older": [
+    "/v2025/generic-approvals"
+   ],
+   "about": "Get approvals"
+  },
+  {
+   "method": "POST",
+   "path": "/generic-approvals/v1/{id}/cancel",
+   "older": [
+    "/v2025/generic-approvals/{id}/cancel"
+   ],
+   "about": "Post Approval Cancel"
+  },
+  {
+   "method": "GET",
    "path": "/identities/v1",
    "older": [
     "/v2025/identities"
