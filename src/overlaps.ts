@@ -27,6 +27,8 @@ export interface Overlap {
   /** first: it goes before this one. newer: deployed after this was planned (or, for a rollback, after this was deployed). later: waits for this one. */
   kind: 'first' | 'newer' | 'later';
   keys: string[];
+  /** It has written a part of its changes: being deployed, paused or stopped. */
+  writing?: boolean;
 }
 
 const plain = (key: string) => key.replace(/^DELETE::/, '').toLowerCase();
@@ -59,7 +61,7 @@ export function overlapsOf(me: OpenPlan, all: OpenPlan[]): Overlap[] {
     if (x.id === me.id || x.state === 'closed') continue;
     const keys = sharedKeys(me, x);
     if (!keys.length) continue;
-    const add = (kind: Overlap['kind']) => out.push({ id: x.id, ticket: x.ticket || x.id, kind, keys });
+    const add = (kind: Overlap['kind']) => out.push({ id: x.id, ticket: x.ticket || x.id, kind, keys, ...(x.state === 'writing' ? { writing: true } : {}) });
     if (me.state === 'open') {
       if (x.state === 'writing') add('first');
       else if (x.state === 'deployed') { if (t(x.deployedAt) >= t(me.planned)) add('newer'); }
@@ -84,7 +86,7 @@ export function heldReason(list: Overlap[]): string | null {
   const newer = list.find((x) => x.kind === 'newer');
   if (newer) return `Held: ${named(newer)} has changed ${objects(newer.keys)} since this was planned. Plan this again, so it starts from what is there now.`;
   const first = list.find((x) => x.kind === 'first');
-  if (first) return `Held: ${named(first)} changes ${objects(first.keys)} and goes first. Deploy or withdraw that one, then come back to this one.`;
+  if (first) return `Held: ${named(first)} changes ${objects(first.keys)} and goes first. ${first.writing ? 'It has written part of its changes: finish it or roll it back' : 'Deploy or withdraw that one'}, then come back to this one.`;
   return null;
 }
 

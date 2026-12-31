@@ -434,9 +434,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
   const wrongFolder = evidence.folder ? evidenceFolderProblem(evidence.folder) : null;
   if (wrongFolder) problems.push(wrongFolder);
   if (e.azure_blob) evidence.azure_blob = true;
-  const copies = num(e.keep_copies_days ?? 0, 'Delete rollback copies older than', 0, 3650), whole = num(e.keep_deployments_days ?? 0, 'Delete finished deployments older than', 0, 3650);
-  if (copies && copies < 30) problems.push('Delete rollback copies older than: enter at least 30 days for the daily clean-up, or 0 to keep them all.');
-  if (whole && whole < 90) problems.push('Delete finished deployments older than: enter at least 90 days for the daily clean-up, or 0 to keep them all.');
+  const copies = num(e.keep_copies_days ?? 0, 'Delete rollback copies after', 0, 3650), whole = num(e.keep_deployments_days ?? 0, 'Delete deployment records after', 0, 3650);
   if (copies) evidence.keep_copies_days = copies;
   if (whole) evidence.keep_deployments_days = whole;
   if ((copies || whole) && e.clean_live === true) evidence.clean_live = true;

@@ -31,40 +31,46 @@ export function bytesIn(path: string): number {
 /** live: those old enough that could still be rolled back; kept, or among the removed ones with clean_live. */
 export interface Freed { copies: string[]; deployments: string[]; kept: string[]; live: string[]; bytes?: number }
 
+/** Asked for on the page. from, to: moments between which the last activity of a deployment was. records: the whole deployment, not only its copy of the tenant. */
+export interface ByHand { by: string; look?: boolean; from?: number; to: number; records?: boolean; live?: boolean }
+
 /**
  * Removes what is older than Settings say. Returns what it did, and notes each removed deployment in a list that is kept.
- * now: asked for by a person on the page. look: says what would go, and removes nothing.
+ * now: asked for by a person on the page, for a range of dates. look: says what would go, and removes nothing.
  */
-export function applyRetention(runsDir: string, dataDir: string, policy: Policy, list: Finished[], at = new Date(), now?: { by: string; look?: boolean }): Freed {
+export function applyRetention(runsDir: string, dataDir: string, policy: Policy, list: Finished[], at = new Date(), now?: ByHand): Freed {
   const out: Freed = { copies: [], deployments: [], kept: [], live: [], ...(now ? { bytes: 0 } : {}) };
   const count = (p: string) => { if (now) out.bytes! += bytesIn(p); };
   const { keep_copies_days: copies = 0, keep_deployments_days: whole = 0 } = policy.evidence ?? {};
-  if (!copies && !whole) return out;
+  if (!now && !copies && !whole) return out;
   const stores = !!(policy.evidence.folder || policy.evidence.azure_blob || policy.evidence.s3);
   for (const d of list) {
     const days = (at.getTime() - Date.parse(d.updated)) / 86_400_000;
     if (d.busy || !FINISHED.test(d.status) || !(days >= 0)) continue;
-    if (days >= (copies || whole) && canStillGoBack(d, list)) {
-      if (!policy.evidence.clean_live) { out.kept.push(d.id); out.live.push(d.id); continue; }
+    const last = Date.parse(d.updated), chosen = !!now && last >= (now.from ?? 0) && last < now.to;
+    const wholeDue = now ? chosen && !!now.records : !!whole && days >= whole, copyDue = now ? chosen : !!copies && days >= copies;
+    if (!wholeDue && !copyDue) continue;
+    if (canStillGoBack(d, list)) {
+      if (!(now ? now.live : policy.evidence.clean_live)) { out.kept.push(d.id); out.live.push(d.id); continue; }
       out.live.push(d.id);
     }
     const dir = join(runsDir, d.id);
-    if (whole && days >= whole) {
+    if (wholeDue) {
       // Where evidence is copied somewhere, a deployment without a copy there stays.
       if (stores && !d.evidenceCopied && /^(Deployed|Rolled back|Post-deployment|Needs attention)/.test(d.status)) { out.kept.push(d.id); continue; }
       count(dir); out.deployments.push(d.id);
       if (now?.look) continue;
-      appendFileSync(join(dataDir, 'removed-deployments.jsonl'), `${JSON.stringify({ at: at.toISOString(), id: d.id, ticket: d.ticket, title: d.title, status: d.status, author: d.author, approvedBy: d.approvedBy ?? [], deployedBy: d.deployedBy ?? null, target: d.target, last: d.updated, after: whole, ...(now ? { by: now.by } : {}) })}\n`);
+      appendFileSync(join(dataDir, 'removed-deployments.jsonl'), `${JSON.stringify({ at: at.toISOString(), id: d.id, ticket: d.ticket, title: d.title, status: d.status, author: d.author, approvedBy: d.approvedBy ?? [], deployedBy: d.deployedBy ?? null, target: d.target, last: d.updated, after: now ? Math.floor(days) : whole, ...(now ? { by: now.by } : {}) })}\n`);
       rmSync(dir, { recursive: true, force: true });
       continue;
     }
-    if (!copies || days < copies || existsSync(join(dir, REMOVED))) continue;
+    if (!copyDue || existsSync(join(dir, REMOVED))) continue;
     const there = COPIES.filter((f) => existsSync(join(dir, f)));
     if (!there.length) continue;
     there.forEach((f) => count(join(dir, f))); out.copies.push(d.id);
     if (now?.look) continue;
     // Said first, so that a deployment never lacks its rollback point without a reason.
-    writeAtomic(join(dir, REMOVED), `${JSON.stringify({ at: at.toISOString(), after: copies, files: there, ...(now ? { by: now.by } : {}) })}\n`);
+    writeAtomic(join(dir, REMOVED), `${JSON.stringify({ at: at.toISOString(), after: now ? Math.floor(days) : copies, files: there, ...(now ? { by: now.by } : {}) })}\n`);
     for (const f of there) rmSync(join(dir, f), { recursive: true, force: true });
   }
   return out;

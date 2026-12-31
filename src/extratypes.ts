@@ -102,9 +102,15 @@ const OWN_FIELDS = new Set(['ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'BRANDING_CON
 
 /** A deployment's settings and branding as they would be written: the fields that belong to a tenant are the target's. */
 export function asWritten(items: SpItem[], target: SpItem[], extra: Record<string, string[]>, dataDir?: string | null): SpItem[] {
-  if (!items.some((it) => OWN_FIELDS.has(String(it.self?.type)) || it.self?.type === 'SOURCE')) return items;
+  if (!items.some((it) => OWN_FIELDS.has(String(it.self?.type)) || ['SOURCE', 'MACHINE_MAPPING'].includes(String(it.self?.type)))) return items;
   const there = new Map(target.map((o) => [`${o.self?.type}::${o.self?.name}`.toLowerCase(), o]));
   return items.map((it) => {
+    // SailPoint adds a mapping for the account's own name by itself. One the plan doesn't set stays as the target has it.
+    if (it.self?.type === 'MACHINE_MAPPING') {
+      const own = (m: any): boolean => m?.target?.attributeName === 'nativeIdentity', mine: any[] = (it.object as any)?.mappings ?? [];
+      const theirs = ((there.get(`machine_mapping::${it.self.name}`.toLowerCase())?.object as any)?.mappings ?? []).find(own);
+      return theirs && !mine.some(own) ? { ...it, object: { ...it.object, mappings: [...mine, theirs] } } : it;
+    }
     if (it.self?.type === 'SOURCE') {
       // SailPoint takes the password policies of a source only when it is created.
       const cur = there.get(`source::${it.self.name}`.toLowerCase());
@@ -186,7 +192,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
     }
     if (want.has('MACHINE_MAPPING')) {
       const list = await safeDetail(() => getNamed<any[]>(client, `Read machine account mappings of ${name}`, 'source_machine_mappings', { id }), []);
-      if (Array.isArray(list) && list.length) out.push(item('MACHINE_MAPPING', name, { mappings: list.map((m) => byName(mappingByName(m, id, sources))), source: { type: 'SOURCE', name } }, `${id}-MACHINE_MAPPING`));
+      if (Array.isArray(list) && list.length) out.push(item('MACHINE_MAPPING', name, { name, mappings: list.map((m) => byName(mappingByName(m, id, sources))), source: { type: 'SOURCE', name } }, `${id}-MACHINE_MAPPING`));
     }
     for (const [type, endpoint] of [['SOURCE_ATTR_SYNC', 'source_attr_sync'], ['SOURCE_NCD', 'source_ncd'], ['MACHINE_CLASSIFICATION', 'source_machine_classification']] as const) {
       if (!want.has(type)) continue;

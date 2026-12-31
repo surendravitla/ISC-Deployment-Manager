@@ -81,23 +81,38 @@
             <p class="panel-foot quiet small">The folder is set when the server starts (<code>ISCDM_DATA</code>), so you can't change it here. To move it, see the README.</p>
             <div id="free-space">
               <div class="panel-head"><h3>Free up space</h3></div>
-              <p class="panel-note">Delete old data that you no longer need. Deployments that are in progress or waiting for approval are always kept. Temporary files, such as old uploads and Git work folders, are deleted at the same time. Evidence copies in your own storage (a folder, Azure or S3) are never deleted by the app. Set a retention rule there instead.</p>
+              <div class="panel-note">
+                <p>The app keeps two kinds of data for each deployment:</p>
+                <ul>
+                  <li><strong>Rollback copy:</strong> a copy of the tenant from just before the deployment. It is large, and it is only used to roll that deployment back.</li>
+                  <li><strong>Deployment record:</strong> the plan, approvals, results and history. It is small, and auditors may ask for it.</li>
+                </ul>
+                <p>Deployments that are in progress or waiting for approval are never deleted. The app never deletes the evidence copies in your own storage (a folder, Azure or S3) either.</p>
+              </div>
+              <h4 class="part">Delete now</h4>
               <div class="rows">
-                <div class="row"><label for="f-copies">Delete rollback copies older than<span class="sub">Before each deployment, the app saves a copy of the tenant so that the deployment can be rolled back. These copies use most of the space. After a copy is deleted, that deployment can no longer be rolled back, but its plan, approvals, results and history are kept.</span></label>
-                  <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="freeCopies()" (ngModelChange)="freeCopies.set(+$event); freeChanged()"> days <span class="quiet small">(0 = keep all)</span></span></div>
-                <div class="row"><label for="f-whole">Delete finished deployments older than<span class="sub">Deletes the full record of each deployment. A one-line summary is kept: the ticket, the title, who was involved, the date and the result. If you need the full record for an audit, download its evidence first, or set up a copy under Evidence. A deployment is then kept until its copy is there.</span></label>
-                  <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="freeWhole()" (ngModelChange)="freeWhole.set(+$event); freeChanged()"> days <span class="quiet small">(0 = keep all)</span></span></div>
-                <div class="row"><span class="row-label">Include deployments that can still be rolled back<span class="sub">Most successful deployments are never rolled back, so without this option they are kept however old they are. With it, the days above apply to them too, and once their rollback copy is deleted they can no longer be rolled back.</span></span>
-                  <label class="check"><input id="f-live" type="checkbox" [ngModel]="freeLive()" (ngModelChange)="freeLive.set($event); freeChanged()"> On</label></div>
-                <div class="row"><span class="row-label">Do this automatically every day<span class="sub">Uses the days above. Choose at least 30 days for rollback copies and 90 days for deployments, then press Save settings. When this is off, nothing is deleted unless you do it here.</span></span>
-                  <label class="check"><input id="f-auto" type="checkbox" [ngModel]="freeAuto()" (ngModelChange)="freeAuto.set($event); freeChanged()"> On</label></div>
+                <div class="row"><span class="row-label">Deployments finished between<span class="sub">Uses the date of the last activity. Leave the first date empty to include everything up to the second date.</span></span>
+                  <span class="inline"><input id="f-from" type="date" aria-label="From" [ngModel]="freeFrom()" (ngModelChange)="freeFrom.set($event); freeAgain()"> and <input id="f-to" type="date" aria-label="To" [ngModel]="freeTo()" (ngModelChange)="freeTo.set($event); freeAgain()"></span></div>
+                <div class="row"><label for="f-what">What to delete<span class="sub">If you delete a record, a one-line summary is kept: the ticket, the title, who was involved, the date and the result.</span></label>
+                  <select id="f-what" [ngModel]="freeRecords()" (ngModelChange)="freeRecords.set($event); freeAgain()"><option [ngValue]="false">Rollback copies only</option><option [ngValue]="true">Rollback copies and deployment records</option></select></div>
+                <div class="row"><span class="row-label">Include deployments that can still be rolled back<span class="sub">Most successful deployments are never rolled back, so they stay in this group. If you include them, they can no longer be rolled back.</span></span>
+                  <label class="check"><input id="f-live" type="checkbox" [ngModel]="freeLive()" (ngModelChange)="freeLive.set($event); freeAgain()"> On</label></div>
               </div>
               <div class="actions panel-foot">
                 <span class="conn-note" [class.bad-text]="!!freeError()" role="status">{{ freeError() || freedText() }}</span>
                 @if (view()?.canEdit) {
-                  <button class="btn" type="button" (click)="freeUp(false)" [disabled]="freeing()">{{ freeing() ? 'Checking...' : 'Preview' }}</button>
+                  <button class="btn" type="button" (click)="freeUp(false)" [disabled]="freeing() || !freeTo()">{{ freeing() ? 'Checking...' : 'Preview' }}</button>
                   @if (freed() && !freed()!.removed && freed()!.bytes) { <button class="btn danger" type="button" (click)="freeUp(true)" [disabled]="freeing()">Delete now</button> }
                 }
+              </div>
+              <h4 class="part">Delete automatically every day</h4>
+              <div class="rows">
+                <div class="row"><label for="f-copies">Delete rollback copies after<span class="sub">Counted from the last activity of the deployment.</span></label>
+                  <span class="inline"><input id="f-copies" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_copies_days ?? 0" (ngModelChange)="d.evidence.keep_copies_days = +$event; touched()"> days <span class="quiet small">(0 = never)</span></span></div>
+                <div class="row"><label for="f-whole">Delete deployment records after<span class="sub">Deletes the rollback copy as well. If you copy evidence to your own storage, a record is kept until its copy is there.</span></label>
+                  <span class="inline"><input id="f-whole" type="number" min="0" max="3650" [ngModel]="d.evidence.keep_deployments_days ?? 0" (ngModelChange)="d.evidence.keep_deployments_days = +$event; touched()"> days <span class="quiet small">(0 = never)</span></span></div>
+                <div class="row"><span class="row-label">Include deployments that can still be rolled back<span class="sub">If you include them, they can no longer be rolled back after these days.</span></span>
+                  <label class="check"><input id="f-live-daily" type="checkbox" [ngModel]="d.evidence.clean_live ?? false" (ngModelChange)="d.evidence.clean_live = $event; touched()"> On</label></div>
               </div>
             </div>
           } @else { <p class="panel-note">Shown to admins.</p> }

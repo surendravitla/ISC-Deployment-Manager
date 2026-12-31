@@ -74,6 +74,9 @@ export interface FakeExtraState {
   idStart?: string;
 }
 
+/** SailPoint keeps this mapping itself, whatever is sent. */
+const nativeOne = (sourceId: string) => ({ target: { type: 'IDENTITY', attributeName: 'nativeIdentity', sourceId }, transformDefinition: { type: 'accountAttribute', attributes: { attributeName: 'name', sourceName: 'HR' } } });
+
 export function newExtraState(): FakeExtraState {
   return {
     secretNames: new Set(FAKE_SECRET_NAMES), schedules: {}, attrSync: {}, ncd: {}, machineClassification: {}, machineMappings: {}, machineSubtypes: [], uploads: {}, connectorVersions: [], connectorList: [], connectors: [], lastContentType: '', enclave: new Map(),
@@ -255,8 +258,8 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (m === 'DELETE') { delete x.machineMappings[mm[1]]; send(204, null); return true; }
     // As on a real tenant: the address in SailPoint's client isn't there.
     if (!mm[2]) { send(404, {}); return true; }
-    if (m === 'POST' && x.mappingsPut === false) { (x.machineMappings[mm[1]] ??= []).push(body()); send(200, body()); return true; }
-    if (m === 'PUT' && x.mappingsPut !== false) { x.machineMappings[mm[1]] = body(); f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
+    if (m === 'POST' && x.mappingsPut === false) { x.machineMappings[mm[1]] = [...(x.machineMappings[mm[1]] ?? []).filter((y: any) => y.target.attributeName !== 'nativeIdentity'), body(), nativeOne(mm[1])]; send(200, body()); return true; }
+    if (m === 'PUT' && x.mappingsPut !== false) { x.machineMappings[mm[1]] = [...body().filter((y: any) => y.target.attributeName !== 'nativeIdentity'), nativeOne(mm[1])]; f.writes.push({ op: 'put', key: `machine-account-mappings::${mm[1]}`, body: body() }); send(200, body()); return true; }
   }
   if ((mm = path.match(/^\/source-subtypes\/v1(?:\/([^/]+))?$/))) {
     if (!x.machineSubtypes) { send(403, { messages: [{ text: 'Forbidden' }] }); return true; }

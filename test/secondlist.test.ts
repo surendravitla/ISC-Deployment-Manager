@@ -159,16 +159,20 @@ test('space freed on the page: said first, removed when asked, by an admin only;
   writeFileSync('runs/CHG85/audit.jsonl', readFileSync('runs/CHG85/audit.jsonl', 'utf8').replace(/"at":"[^"]+"/g, `"at":"${ago(200).toISOString()}"`));
   for (const [f, days] of [['attachments/old', 40], ['attachments/new', 1], ['connector-builds/old', 40], ['backup-before-1.2.0', 100], ['backup-before-1.2.1', 50]] as const) { mkdirSync(f, { recursive: true }); writeFileSync(`${f}/x`, 'x'.repeat(1000)); utimesSync(f, ago(days), ago(days)); }
   const admin = { name: 'Ada Admin', identityId: null, authorities: ['ORG_ADMIN'] } as any;
-  await assert.rejects(E.freeUpSpace(o, { name: 'Ben', identityId: null, authorities: [] } as any, { copiesDays: 90 }), /admin/i);
-  await assert.rejects(E.freeUpSpace(o, admin, { copiesDays: -1 }), /whole number/);
-  const look = await E.freeUpSpace(o, admin, { copiesDays: 90, deploymentsDays: 0, leftovers: true });
+  const till = (days: number) => ago(days).toISOString();
+  await assert.rejects(E.freeUpSpace(o, { name: 'Ben', identityId: null, authorities: [] } as any, { to: till(90) }), /admin/i);
+  await assert.rejects(E.freeUpSpace(o, admin, {}), /Choose the date/);
+  await assert.rejects(E.freeUpSpace(o, admin, { from: till(1), to: till(5) }), /before the last one/);
+  // Outside the range: older than its first date, or newer than its last.
+  for (const range of [{ from: till(150), to: till(1) }, { to: till(210) }]) assert.equal((await E.freeUpSpace(o, admin, range)).copies, 0);
+  const range = { from: till(230), to: till(190) }, look = await E.freeUpSpace(o, admin, range);
   assert.deepEqual([look.copies, look.deployments, look.leftovers, look.removed], [1, [], 3, false]);
   assert.ok(look.bytes > 3000 && existsSync('runs/CHG85/target-before.json') && existsSync('attachments/old'), 'only looked');
-  const done = await E.freeUpSpace(o, admin, { copiesDays: 90, deploymentsDays: 0, leftovers: true, remove: true });
+  const done = await E.freeUpSpace(o, admin, { ...range, remove: true });
   assert.deepEqual({ ...done, removed: false }, look, 'exactly what was shown');
   assert.deepEqual(['runs/CHG85/target-before.json', 'attachments/old', 'attachments/new', 'connector-builds/old', 'backup-before-1.2.0', 'backup-before-1.2.1', 'runs/CHG85/plan.json'].map((f) => existsSync(f)), [false, false, true, false, false, true, true]);
   assert.match((await import('../src/retention')).copiesRemoved('runs/CHG85')!, /by Ada Admin to free up space/);
-  const all = await E.freeUpSpace(o, admin, { deploymentsDays: 100, remove: true });
+  const all = await E.freeUpSpace(o, admin, { ...range, records: true, remove: true });
   assert.deepEqual([all.deployments, existsSync('runs/CHG85')], [['CHG85'], false]);
   assert.equal(JSON.parse(readFileSync('removed-deployments.jsonl', 'utf8')).by, 'Ada Admin');
 });

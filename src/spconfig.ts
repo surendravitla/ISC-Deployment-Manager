@@ -69,6 +69,12 @@ export function withoutAddedLater(before: Normalized, now: Normalized): Normaliz
       out[k] = { ...(v as any), identityState: (before[k] as any).identityState ?? null };
       continue;
     }
+    // It keeps the mapping for the machine account's own name itself.
+    if (k.startsWith('MACHINE_MAPPING::') && Array.isArray((v as any)?.mappings) && before[k]) {
+      const own = (m: any): boolean => m?.target?.attributeName === 'nativeIdentity';
+      out[k] = ((before[k] as any).mappings ?? []).some(own) ? v : { ...(v as any), mappings: (v as any).mappings.filter((m: any) => !own(m)) };
+      continue;
+    }
     out[k] = extra.length ? { ...(v as any), connectorAttributes: Object.fromEntries(Object.entries(is).filter(([f]) => !extra.includes(f))) } : v;
   }
   return out;

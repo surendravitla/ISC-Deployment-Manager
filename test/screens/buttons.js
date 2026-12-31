@@ -145,16 +145,16 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     const env = admin.locator('#s-secrets tbody').first().locator('tr').last().locator('input, select');
     for (const [i, v] of ['SOURCE::Acme HR', 'connectorAttributes.password', 'Test', 'HR_PASSWORD'].entries()) { const e = env.nth(i); if (await e.evaluate((x) => x.tagName) === 'SELECT') await e.selectOption(v); else await e.fill(v); }
     await page('deployment-settings#storage');
-    await admin.fill('#f-copies', '0'); await admin.fill('#f-whole', '3650');
+    await admin.fill('#f-from', '2020-01-01'); await admin.fill('#f-to', '2020-12-31'); await admin.selectOption('#f-what', { label: 'Rollback copies and deployment records' });
     await admin.click('#free-space button:has-text("Preview")');
-    await admin.waitForSelector('#free-space .conn-note:has-text("nothing to delete")');
-    check('free up space: says when there is nothing to remove, and offers no removal', await admin.locator('#free-space button:has-text("Delete now")').count() === 0);
-    await admin.check('#f-live'); await admin.check('#f-auto'); await admin.fill('#f-copies', '45'); await admin.fill('#f-whole', '0'); await saveAll();
+    await admin.waitForSelector('#free-space .conn-note:has-text("nothing to delete in this range")');
+    check('free up space: says when there is nothing to delete, and offers no deletion', await admin.locator('#free-space button:has-text("Delete now")').count() === 0);
+    await admin.fill('#f-copies', '45'); await admin.check('#f-live-daily'); await saveAll();
     check('the daily clean-up is kept with its days', (await settings()).evidence.keep_copies_days === 45 && (await settings()).evidence.clean_live === true);
     await page('deployments'); await page('deployment-settings#storage');
-    check('and shown again', await admin.isChecked('#f-auto') && await admin.inputValue('#f-copies') === '45');
+    check('and shown again', await admin.isChecked('#f-live-daily') && await admin.inputValue('#f-copies') === '45');
     if (process.env.SHOTS) await admin.screenshot({ path: `${process.env.SHOTS}/free-space.png`, fullPage: true });
-    await admin.uncheck('#f-auto'); await saveAll();
+    await admin.fill('#f-copies', '0'); await saveAll();
     check('switched off, nothing is deleted by itself', !(await settings()).evidence?.keep_copies_days);
     await page('deployment-settings#notify');
     await admin.locator('#s-notify .events input').first().click();

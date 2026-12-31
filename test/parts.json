@@ -518,8 +518,8 @@
   "An address has to answer",
   "A search in SailPoint has to find a number",
   "Back up to Configuration Hub before each deploy",
-  "Delete rollback copies older than",
-  "Delete finished deployments older than", "Do this automatically every day",
+  "Delete rollback copies after",
+  "Delete deployment records after", "Delete automatically every day", "Deployments finished between", "What to delete",
   "Put the evidence on the ticket",
   "When everything passed, move the ticket to"
  ],
