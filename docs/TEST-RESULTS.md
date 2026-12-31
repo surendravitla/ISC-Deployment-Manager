@@ -455,6 +455,8 @@ Everything of acme-sb that is not a test object was planned against acme-qa: 377
 | All 377 in one plan | Planned in 5 minutes 34 seconds | 171 ready, 193 wait for a source, an owner, an entitlement or a file; the page groups them |
 | 63 real objects deployed: 28 transforms, 5 forms, 30 workflows | Written in 72 seconds | The check failed: SailPoint had filled in a field in the approval step of 3 workflows. Fixed, checked again: verified |
 | 10,000 people in one identity profile, a transform changed | Planned in 78 seconds | Two such plans at the same time: 58 seconds each, the same numbers |
+| The rule of a real role changed, with 9,990 people | Exact | The plan: 9,690 lose it, 300 get it. After SailPoint processed them nobody of the 9,690 had it and nobody of the 300 was without it. Rolled back in 79 seconds |
+| When that reached the people | Added to the page | SailPoint saves the role at once, and works out who has it once a day or after Apply Changes. The page did not say so |
 
 ## Still to run
 

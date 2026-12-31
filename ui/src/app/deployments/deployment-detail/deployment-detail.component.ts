@@ -705,7 +705,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly touching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people !== 0));
   /** SailPoint saves these at once, and works out who gets or loses access when it processes identities. */
   readonly takesEffectLater = computed(() => this.touching().some((r) => /^(ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|LIFECYCLE_STATE|TRANSFORM)::/.test(r.key)));
-  readonly whenItApplies = 'SailPoint gives and removes access when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant. To have it sooner, select Apply Changes in SailPoint, on the Roles page or for one identity profile.';
+  readonly whenItApplies = 'SailPoint gives and removes access when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant. To have it sooner, select Apply Changes on the Roles page in SailPoint. That processes every identity in the tenant.';
   readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0));
   readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
