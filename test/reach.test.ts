@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fits } from '../src/impact';
-import { reachInShort } from '../src/reach';
+import { reachInShort, riskInShort } from '../src/reach';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 
@@ -59,7 +59,12 @@ test('every kind of object says whom it touches, and how', async () => {
   says('WORKFLOW::Asleep', /It is off after the deploy, so no one is affected/, 0);
   assert.match(readFileSync('runs/R1/plan.md', 'utf8'), /People affected by each object/);
   assert.match(reachInShort(plan.analysis.reach), /^Identity profile Staff: 2 people|^Notification/);
-  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'None today. No one uses either of these objects yet, or their access stays the same.');
+  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'No one is affected by this deployment. Both objects are new. No one uses them, or access stays the same.');
+  const none = (k: string, what: string) => ({ key: k, change: 'new' as const, people: 0, what });
+  assert.equal(reachInShort([none('FORM_DEFINITION::F', 'Nothing in the target uses it yet.'), none('TRANSFORM::T', 'Nothing in the target uses it yet.'), none('TRANSFORM::U', 'Nothing in the target uses it yet.'), none('WORKFLOW::W', 'It is off after the deploy, so no one is affected.')]),
+    'No one is affected by this deployment. All 4 objects are new. Nothing in the target uses the 1 form and 2 transforms yet. The 1 workflow is switched off after the deploy.');
+  assert.equal(riskInShort({ level: 'high', reasons: ['30 workflow changes', '1 point to review'] }), 'High: 30 workflow changes, 1 point to review');
+  assert.equal(riskInShort({ level: 'low', reasons: ['x'] }), 'Low');
   assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 3, what: '3 people get it.' }, { key: 'LIFECYCLE_STATE::x', change: 'new', people: 0, what: '' }, { key: 'LIFECYCLE_STATE::y', change: 'new', people: 0, what: '' }, { key: 'ACCESS_REQUEST_CONFIG::z', change: 'new', people: 0, what: '' }]),
     'Role A: 3 people get it.\nNo effect on people: 2 lifecycle states and 1 access request settings.');
 });

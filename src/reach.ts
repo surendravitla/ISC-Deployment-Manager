@@ -265,11 +265,26 @@ function counted(keys: string[]): string {
   return all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0] ?? '';
 }
 
+/** Why a deployment affects nobody, for somebody who wants to be sure before approving. */
+function nobodyBecause(reach: Reach[]): string {
+  const off = reach.filter((r) => typeOf(r.key) === 'WORKFLOW' && /^It is off/.test(r.what)).map((r) => r.key), rest = reach.filter((r) => !off.includes(r.key));
+  const allNew = reach.every((r) => r.change === 'new'), unused = rest.every((r) => /^Nothing in the target uses it/.test(r.what));
+  return ['No one is affected by this deployment.', ...(allNew ? [`${reach.length === 2 ? 'Both' : `All ${num(reach.length)}`} objects are new.`] : []),
+    ...(rest.length && unused ? [`Nothing in the target uses the ${counted(rest.map((r) => r.key))}${allNew ? ' yet' : ''}.`] : rest.length ? ['No one uses them, or access stays the same.'] : []),
+    ...(off.length ? [`The ${counted(off)} ${off.length === 1 ? 'is' : 'are'} switched off after the deploy.`] : [])].join(' ');
+}
+
 /** For a message: the few objects that affect people, and by kind the ones that don't. */
 export function reachInShort(reach: Reach[] | undefined, few = 5): string {
   if (!reach?.length) return '';
   const say = (r: Reach): string => `${TYPE_LABELS[typeOf(r.key)] ?? typeOf(r.key)} ${nameOf(r.key)}: ${r.change === 'deleted' ? 'deleted. ' : ''}${r.what}`;
   const hit = reach.filter((r) => r.people || r.people === null), none = reach.filter((r) => r.people === 0).map((r) => r.key), more = hit.length - few;
-  if (!hit.length) return reach.length === 1 ? reach[0].what : `None today. No one uses ${reach.length === 2 ? 'either' : 'any'} of these objects yet, or their access stays the same.`;
+  if (!hit.length) return reach.length === 1 ? reach[0].what : nobodyBecause(reach);
   return [...hit.slice(0, few).map(say), ...(more > 0 ? [`${num(more)} more ${more === 1 ? 'object affects' : 'objects affect'} people. See the deployment's page.`] : []), ...(none.length ? [`No effect on people: ${counted(none)}.`] : [])].join('\n');
 }
+
+/** "High: 30 workflow changes, 1 point to review". A level alone leaves the approver guessing. */
+export const riskInShort = (r: { level?: string; reasons?: string[] } | null | undefined): string => {
+  const level = String(r?.level ?? ''), why = (Array.isArray(r?.reasons) ? r!.reasons! : []).map(String).slice(0, 4);
+  return !level ? '' : `${level.charAt(0).toUpperCase()}${level.slice(1)}${why.length && level !== 'low' ? `: ${why.join(', ')}` : ''}`;
+};
