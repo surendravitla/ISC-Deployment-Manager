@@ -440,6 +440,22 @@ On both servers, on a laptop and in Jenkins, against the two partner tenants. Th
 | D33 | The same connector, with a source made on SailPoint's own page, to compare | Pass | Connection test passed. 6 groups and 12 people aggregated, one of them disabled, as the connector gives them |
 | D34 | IDM-2: a Jira issue through a whole deployment, in the last tenant | Pass | Comments for planned, deployed and verified, the evidence file attached, and the issue closed as Done by itself |
 
+### Real objects of a tenant instead of made-up ones: December 31 (1.2.0-rc.118 to rc.120)
+
+Everything of acme-sb that is not a test object was planned against acme-qa: 377 objects.
+
+| What | Result | Note |
+|---|---|---|
+| 56 roles and access profiles | Planned in 2 minutes 12 seconds | 10 roles said that who gets them can't be known. Their rules look at accounts, or keep a list of values. Fixed: the accounts are read and counted |
+| A role whose rule fits 4 people and that 3 hold | Fixed | The plan said 4 lose it. Only who holds a role can lose it |
+| 135 identity profiles, lifecycle states and transforms | Planned in 2 minutes 56 seconds | 13 people move to a state of another spelling; two roles catch new identities |
+| A new profile on a source with 132 accounts | Fixed | Said 132 new identities. 125 people stay in their profile, 7 are new |
+| 71 sources, each connection tested | Planned in 3 minutes 56 seconds | Twelve are tested at a time now, six before |
+| 111 workflows and forms | Planned in 2 minutes 2 seconds | The ones that are off were listed as not countable. Fixed: no effect |
+| All 377 in one plan | Planned in 5 minutes 34 seconds | 171 ready, 193 wait for a source, an owner, an entitlement or a file; the page groups them |
+| 63 real objects deployed: 28 transforms, 5 forms, 30 workflows | Written in 72 seconds | The check failed: SailPoint had filled in a field in the approval step of 3 workflows. Fixed, checked again: verified |
+| 10,000 people in one identity profile, a transform changed | Planned in 78 seconds | Two such plans at the same time: 58 seconds each, the same numbers |
+
 ## Still to run
 
 | What | Why not yet |

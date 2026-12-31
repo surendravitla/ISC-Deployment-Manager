@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-346 cases. On a real tenant: 296 yes, 6 planned only, 28 not yet, 16 not needed there. A note says when only part of a case was tried.
+346 cases. On a real tenant: 306 yes, 6 planned only, 18 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -472,7 +472,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 314 | A new source on a connector in the cloud | Created in two steps and linked to the connector, so its test and aggregation work | secretroute | Yes. Both tenants, with accounts, entitlements, an access profile and a role |
 | 315 | One command: plan, ask, deploy, check | Stops where an approval is needed, also with --yes; found by its ticket from any folder | onecommand | Not yet |
 | 316 | Free up space: looked at first, then removed | Only finished deployments of that age and leftover files; never one that is open, running or can still be rolled back; who did it is noted | secondlist, buttons | Not needed there |
-| 317 | An identity profile whose attributes change | How many people get another lifecycle state, what that state does to them, who gets or loses a role by its rule | reach | Yes. 5 people of an own source: one to another state, one losing a role; the plan named both. With thousands of people: not yet |
+| 317 | An identity profile whose attributes change | How many people get another lifecycle state, what that state does to them, who gets or loses a role by its rule | reach | Yes. 5 people of an own source, then 10,000: in 78 seconds about 370 of them (200 to 650) losing a role; 300 is right |
 | 318 | A transform used by profiles, sources or other transforms | What uses it, also through another transform, and the people behind it | reach | Yes. Two transforms used by a profile |
 | 319 | A role or an access profile: rule, contents or only its description changed | How many get it, lose it, get other contents, or keep the same access | reach | Yes. 18 people keep the same access |
 | 320 | A lifecycle state | How many people are in it today and what changes for those who move into it | reach | Yes |
@@ -481,24 +481,24 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 323 | A rule, connector rule, connector, password policy, governance group | What uses it, and how many people are behind that | reach | Yes. Password policy, connector rule and group |
 | 324 | Notification templates, branding, tenant settings, identity attributes | Everybody in the tenant, with the number | reach | Yes. 886 people |
 | 325 | A deleted object of any kind | Who loses what, first in the list | reach | Not yet |
-| 326 | The approval message | Names what is created, changed and deleted, and whom it touches | reach, integrations | Not yet |
+| 326 | The approval message | Names what is created, changed and deleted, and whom it touches | reach, integrations | Yes. 63 real objects |
 | 327 | An object is changed by hand after the deployment, then verified again | The field, both values, when it was changed, and what to do; a rollback asks first | whydiffers | Yes. Changed in SailPoint by hand; named, then rolled back after a question |
 | 328 | Clean-up by itself: an age for rollback copies and one for deployment records | Only finished ones of that age; both start at never | server, buttons | Not yet |
-| 329 | 10,000 and 50,000 people: numbers in the plan | Worked out from people picked at random, from how many to how many; never "nobody" when only some were looked at; an admin can have everybody looked at | reach | Not yet. Simulated with 50,000 |
-| 330 | Workflows a deployment sets off, also ones it doesn't touch | Named with about how many times they start, and what they do then | reach | Not yet |
+| 329 | 10,000 and 50,000 people: numbers in the plan | Worked out from people picked at random, from how many to how many; never "nobody" when only some were looked at; an admin can have everybody looked at | reach | Yes. 10,000 people: 300 looked at, 78 seconds; two such plans at once, 58 seconds each. Everybody looked at: not yet |
+| 330 | Workflows a deployment sets off, also ones it doesn't touch | Named with about how many times they start, and what they do then | reach | Yes, in a plan. A real workflow that starts for every new identity was named |
 | 331 | SailPoint refuses one attribute, a changed transform or a missing source while people's new values are worked out | That one is named with the reason; the others are still worked out | reach | Yes. All three |
 | 332 | A new identity profile whose states SailPoint makes itself | Their names stay, no two get the same priority, and the deployment goes on | objectapi | Yes |
 | 333 | A planned new lifecycle state after the deployment | Counts as planned, with the access that follows; what SailPoint has not applied yet is named | offline | Not yet. Seen that SailPoint applies it later |
-| 334 | A role whose membership rule looks at accounts or groups on a source, alone or together with identity attributes | The accounts are read and compared, so the plan says how many people get or lose the role, also those without any account | reach | Not yet |
-| 335 | A role rule with a list of values, the way newer roles keep them | Any of the values counts, in the plan and for new people | reach | Not yet |
-| 336 | A transform used by a profile that was looked at already, in a plan that has used its searches | The number of people comes from what was looked at; one plan never gives two numbers for the same people | reach | Not yet |
+| 334 | A role whose membership rule looks at accounts or groups on a source, alone or together with identity attributes | The accounts are read and compared, so the plan says how many people get or lose the role, also those without any account | reach | Yes, in a plan. 10 real roles that could not be counted before, among them one that 2 people get |
+| 335 | A role rule with a list of values, the way newer roles keep them | Any of the values counts, in the plan and for new people | reach | Yes, in a plan. Real roles with one and with two values |
+| 336 | A transform used by a profile that was looked at already, in a plan that has used its searches | The number of people comes from what was looked at; one plan never gives two numbers for the same people | reach | Yes, in a plan. 135 real objects |
 | 337 | Somebody the old rule fits doesn't hold the role, or somebody has it already by request | Only people who hold a role can lose it, and nobody gets what they have | reach | Not yet |
-| 338 | A workflow that is off after the deployment | No effect on people, not "can't be counted" | reach | Not yet |
-| 339 | Many new lifecycle states that do the same and that nobody is in | One line for each thing they do, with their names | analysis | Not yet |
-| 340 | A new identity profile on a source whose people belong to other profiles already | Who stays, who moves because of the higher priority, and how many new identities there are; no longer every account counted as a new person | reach | Not yet |
+| 338 | A workflow that is off after the deployment | No effect on people, not "can't be counted" | reach | Yes. 111 real workflows and forms |
+| 339 | Many new lifecycle states that do the same and that nobody is in | One line for each thing they do, with their names | analysis | Yes. 31 real states in two lines |
+| 340 | A new identity profile on a source whose people belong to other profiles already | Who stays, who moves because of the higher priority, and how many new identities there are; no longer every account counted as a new person | reach | Yes, in a plan. 132 accounts on a real source: 125 people stay, 7 identities are new |
 | 341 | A new source that profiles, transforms or roles of the target name already | The people behind them are counted: the first aggregation can change their values | reach | Not yet |
 | 342 | A new lifecycle state whose value people have already | They are counted, with what the state does to them | reach | Not yet |
-| 343 | SailPoint fills in a field of its own after a deployment | Told on the page, no failed verification. For roles, access profiles and other access a person still looks | whydiffers | Seen with three real workflows |
+| 343 | SailPoint fills in a field of its own after a deployment | Told on the page, no failed verification. For roles, access profiles and other access a person still looks | whydiffers | Yes. Three real workflows |
 | 344 | A value of the source tenant left inside longer text | Named in the plan with object, field and the value's name | valuetable | Not yet |
 | 345 | An export that may not be saved | Every file by name, with the field and the value's name | coverage | Not yet |
 | 346 | A message about a deployment that affects nobody, or has a high risk | Says why: all objects new, nothing uses them, workflows switched off; the reasons of the risk | reach | Not yet |

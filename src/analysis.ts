@@ -977,7 +977,7 @@ async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Findin
     row.peopleInState = await s.count(inState(tech, st));
     const destructive = minus(does, before).filter((d) => /^(Delete|Disable) accounts|Remove all access/.test(d));
     if (destructive.length) {
-      const will = destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ');
+      const will = destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join(' and ');
       const finding: Finding = { level: 'high', key, message: `Lifecycle state "${tech}" will now ${will}. It applies to people who move into this state from now on (${row.peopleInState} are in it today and aren't re-processed by the change itself).` };
       // New ones nobody is in say the same again and again: one line for each thing they do.
       if (!old && !row.peopleInState) quiet.set(will, [...(quiet.get(will) ?? []), { key, finding }]); else findings.push(finding);
