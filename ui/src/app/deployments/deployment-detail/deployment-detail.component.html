@@ -609,29 +609,33 @@
 
         @if (tab() === 'people') {
           <div class="counters">
-            <div class="counter" style="--tone: var(--ok)"><span class="eyebrow">Gain access</span><strong>{{ gained() | number }}</strong><span class="sub">Total of the rows below</span></div>
-            <div class="counter" style="--tone: var(--bad)"><span class="eyebrow">Lose access</span><strong>{{ lost() | number }}</strong><span class="sub">Total of the rows below</span></div>
-            <div class="counter" style="--tone: var(--warn)"><span class="eyebrow">Attributes change</span><strong>{{ changedPeople() }}</strong><span class="sub">Of {{ canariesChecked() }} test identities</span></div>
+            <div class="counter" style="--tone: var(--ok)"><span class="eyebrow">Gain access</span><strong>{{ gained() | number }}</strong><span class="sub">People, through roles and access profiles</span></div>
+            <div class="counter" style="--tone: var(--bad)"><span class="eyebrow">Lose access</span><strong>{{ lost() | number }}</strong><span class="sub">People, through roles and access profiles</span></div>
+            <div class="counter" style="--tone: var(--warn)"><span class="eyebrow">Change lifecycle state</span><strong>{{ movedPeople() | number }}</strong><span class="sub">People, because their values change</span></div>
           </div>
-          @if (reachList.shown().length || analysis()?.reach?.length) {
+          @if (analysis()?.reach?.length) {
             <section class="panel" aria-labelledby="reach">
               <div class="panel-head"><h2 id="reach">Who each object touches</h2></div>
-              <p class="panel-note">Every object of this deployment, counted in {{ d.target }} before anything is deployed. The ones that touch most people come first.</p>
-              <app-list-types [list]="reachList" label="objects" />
-              <div class="scroll" tabindex="0" role="region" aria-label="Who each object touches">
-                <table class="table top w760">
-                  <thead><tr><th scope="col">Object</th><th scope="col" class="num">People</th><th scope="col">How they are touched</th></tr></thead>
-                  <tbody>@for (r of reachList.shown(); track r.key) { <tr><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
-                    <td class="num">@if (r.people === null) { <span class="quiet">Not known</span> } @else { <strong>{{ r.people | number }}</strong> }</td><td>{{ r.what }}</td></tr> }</tbody>
-                </table>
-              </div>
-              <app-pager [list]="reachList" label="objects" />
+              @if (touching().length) {
+                @if (touching().length > 10) { <app-list-types [list]="reachList" label="objects" /> }
+                <div class="scroll" tabindex="0" role="region" aria-label="Who each object touches">
+                  <table class="table top">
+                    <thead><tr><th scope="col">Object</th><th scope="col" class="num">People</th><th scope="col">How</th></tr></thead>
+                    <tbody>@for (r of reachList.shown(); track r.key) { <tr><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
+                      <td class="num">@if (r.people === null) { <span class="quiet">Not known</span> } @else { <strong>{{ r.people | number }}</strong> }</td><td>{{ r.what }}</td></tr> }</tbody>
+                  </table>
+                </div>
+                <app-pager [list]="reachList" label="objects" />
+              } @else { <p class="panel-note">None of the objects touches anybody today.</p> }
+              @if (untouching().length; as n) {
+                <details class="panel-foot"><summary>{{ n | number }} {{ touching().length ? 'other ' : '' }}{{ n === 1 ? 'object touches' : 'objects touch' }} nobody today</summary>
+                  <ul class="plain">@for (r of untouching().slice(0, 100); track r.key) { <li><strong>{{ objectName(r.key) }}</strong>: {{ r.what }}</li> } @if (n > 100) { <li>And {{ n - 100 | number }} more, in the change report.</li> }</ul></details>
+              }
             </section>
           }
           @if (analysis(); as a) {
             @if (a.access.length) {
-              <section class="panel" aria-labelledby="access">
-                <div class="panel-head"><h2 id="access">Who gains or loses access</h2><span class="badge" [class.warn]="lost()" [class.ok]="!lost()">{{ lost() ? 'Some people lose access' : 'Nobody loses access' }}</span></div>
+              <details class="panel fold"><summary class="panel-head"><h3 id="access">Who gains or loses access</h3><span class="badge" [class.warn]="lost()" [class.ok]="!lost()">{{ lost() ? 'Some people lose access' : 'Nobody loses access' }}</span></summary>
                 <p class="panel-note">Counted on {{ d.target }}'s identities with the same search ISC uses, before anything is deployed.</p>
                 <app-list-types [list]="accessList" label="roles and access profiles" />
                 <div class="scroll" tabindex="0" role="region" aria-label="Who gains or loses access">
@@ -653,11 +657,10 @@
                   </table>
                 </div>
                 <app-pager [list]="accessList" label="roles and access profiles" />
-              </section>
+              </details>
             }
           }
-          <section class="panel" aria-labelledby="impact">
-            <div class="panel-head"><h2 id="impact">Who is affected</h2></div>
+          @if (profiles().length || d.plan.autoTestIdentities?.length) { <details class="panel fold"><summary class="panel-head"><h3 id="impact">Whose values change</h3></summary>
             @if (profiles().length === 0) {
               <p class="panel-note">No identity profile changes in this deployment, so there are no attribute changes to preview.</p>
             } @else {
@@ -679,11 +682,10 @@
             @if (d.plan.autoTestIdentities?.length) {
               <p class="panel-foot">Test identities picked automatically: @for (x of d.plan.autoTestIdentities!; track x.id; let last = $last) { <strong>{{ x.name }}</strong> ({{ x.reason }}){{ last ? '.' : ', ' }} }</p>
             }
-          </section>
+          </details> }
           @if (analysis(); as a) {
             @if (a.sod.length || a.workflows.length || a.lifecycle.length || a.sources.length || a.sodPredictions?.length) {
-              <section class="panel" aria-labelledby="else">
-                <div class="panel-head"><h2 id="else">What else this changes</h2></div>
+              <details class="panel fold"><summary class="panel-head"><h3 id="else">What else this changes</h3></summary>
                 <ul class="lines">
                   @for (r of a.sod; track r.policy) {
                     <li><span class="mark warn"><app-icon name="scale" [size]="14" /></span><div><strong>SoD policy: {{ r.policy }}</strong>
@@ -714,7 +716,7 @@
                   }
                 @if (sourceImpactList.pages() > 1) { <li class="pages"><app-pager [list]="sourceImpactList" label="sources" /></li> }
                 </ul>
-              </section>
+              </details>
             }
           }
         }

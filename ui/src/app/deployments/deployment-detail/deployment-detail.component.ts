@@ -695,7 +695,12 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   // Lists that grow with the deployment are shown a page at a time: one can hold thousands of objects.
   private readonly named = (x: { key: string }) => splitKey(x.key).name;
   private readonly kindOf = (x: { key: string }) => splitKey(x.key).type;
-  readonly reachList = new ListView(() => this.analysis()?.reach ?? [], this.named, this.kindOf);
+  /** People who get another lifecycle state, over all identity profiles. */
+  readonly movedPeople = computed(() => (this.analysis()?.stateMoves ?? []).reduce((n, r) => n + r.people, 0));
+  /** Objects that touch people, or where nobody can say; the others are folded away. */
+  readonly touching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people !== 0));
+  readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0));
+  readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
   readonly coverageList = new ListView(() => this.analysis()?.coverage ?? [], this.named, this.kindOf);
   readonly workflowImpactList = new ListView(() => this.analysis()?.workflows ?? [], this.named, undefined, 10);

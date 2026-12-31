@@ -338,6 +338,7 @@ export interface Analysis {
   sod: { policy: string; change: string; violatorsAfter?: number; newlyViolating?: number; estimated?: boolean; sample: string[]; canaries: string[] }[];
   sodPredictions?: { identity: string; policies: string[]; skipped: string[] }[];
   workflows: { key: string; change: string; enabledBefore: boolean | null; enabledAfter: boolean; trigger: string; steps: { name: string; action: string; risky: boolean }[]; notes: string[] }[];
+  stateMoves?: { profile: string; people: number }[];
   reach?: { key: string; change: 'new' | 'changed' | 'deleted'; people: number | null; what: string }[];
   lifecycle: { key: string; change: string; state: string; peopleInState: number | null; does: string[]; changes: string[] }[];
   sources: { key: string; change: string; connectionBefore: string; detail: string; areas: string[]; notes: string[] }[];

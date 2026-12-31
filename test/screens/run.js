@@ -247,7 +247,7 @@ async function main() {
     check('the author cannot approve', await admin.locator('button:has-text("Approve")').count() === 0);
     check('step bar waits at Approve', await admin.locator('.steps .now b').innerText() === 'Approve');
     await look(admin, 'Plan', 'plan');
-    for (const [tab, pic, heading] of [['What changes', 'changes', 'What changes in acme-qa'], ['Who is affected', 'people', 'Who is affected'], ['Evidence', 'evidence', 'What happened']]) {
+    for (const [tab, pic, heading] of [['What changes', 'changes', 'What changes in acme-qa'], ['Who is affected', 'people', 'Who each object touches'], ['Evidence', 'evidence', 'What happened']]) {
       await admin.click(`.tabs button:has-text("${tab}")`);
       check(`tab ${tab}`, await admin.waitForSelector(`h2:has-text("${heading}")`, { timeout: 5000 }).then(() => true, () => false));
       await look(admin, tab, pic);
