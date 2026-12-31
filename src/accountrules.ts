@@ -82,16 +82,23 @@ export class AccountReader {
 
   /** The identity attributes of everybody with an account on the source. */
   private attributes(id: string, name: string): Promise<Map<string, Map<string, string>>> {
-    if (!this.about.has(id)) this.about.set(id, (async () => {
-      const out = new Map<string, Map<string, string>>(), api = this.client.api(SearchApi);
-      for (let last = ''; ;) {
-        const hits = ((await this.client.call('Read the people with an account', () => api.searchPostV1({ search: { indices: ['identities'], query: { query: on(name) }, sort: ['id'], ...(last ? { searchAfter: [last] } : {}) } as any, limit: PAGE } as any))) ?? []) as any[];
-        for (const h of hits) out.set(String(h.id), new Map(Object.entries(h.attributes ?? {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')])));
-        if (hits.length < PAGE || String(hits[hits.length - 1].id) === last) return out;
-        last = String(hits[hits.length - 1].id);
-      }
-    })());
+    if (!this.about.has(id)) this.about.set(id, this.everybody(on(name)));
     return this.about.get(id)!;
+  }
+
+  /** Who a search finds, all of them. */
+  async idsOf(query: string): Promise<Set<string>> {
+    return new Set((await this.everybody(query)).keys());
+  }
+
+  private async everybody(query: string): Promise<Map<string, Map<string, string>>> {
+    const out = new Map<string, Map<string, string>>(), api = this.client.api(SearchApi);
+    for (let last = ''; ;) {
+      const hits = ((await this.client.call('Read the people a search finds', () => api.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'], ...(last ? { searchAfter: [last] } : {}) } as any, limit: PAGE } as any))) ?? []) as any[];
+      for (const h of hits) out.set(String(h.id), new Map(Object.entries(h.attributes ?? {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')])));
+      if (hits.length < PAGE || String(hits[hits.length - 1].id) === last) return out;
+      last = String(hits[hits.length - 1].id);
+    }
   }
 
   /**

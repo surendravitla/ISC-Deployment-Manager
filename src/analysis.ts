@@ -707,6 +707,13 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
     row.rules = { before: before ? mB.label : null, after: mA.label };
     const byAccounts = (mA.complex || mB.complex) && counts ? await throughAccounts(inp, reader, mA.complex || mA.query ? after : null, before && (mB.complex || mB.query) ? before : null) : null;
     if (byAccounts && !('why' in byAccounts)) {
+      if (before) {
+        const has = accessQuery('ROLE', name), have = byAccounts.gained.people.size + byAccounts.lost.people.size ? await reader.idsOf(has) : new Set<string>();
+        for (const id of byAccounts.gained.people.keys()) if (have.has(id)) byAccounts.gained.people.delete(id);
+        for (const id of byAccounts.lost.people.keys()) if (!have.has(id)) byAccounts.lost.people.delete(id);
+        if (byAccounts.gained.rest) byAccounts.gained.rest = `(${byAccounts.gained.rest} AND NOT ${has})`;
+        if (byAccounts.lost.rest) byAccounts.lost.rest = `(${byAccounts.lost.rest} AND ${has})`;
+      }
       const all = async (w: Who): Promise<{ n: number; names: string[]; tests: string[] }> => ({
         n: w.people.size + (w.rest ? await s.count(w.rest) : 0),
         names: [...[...w.people.values()].slice(0, SAMPLE), ...(w.rest && w.people.size < SAMPLE ? (await s.find(w.rest)).map((x) => x.name) : [])].slice(0, SAMPLE),
@@ -723,8 +730,10 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
       row.predictable = false;
       row.note = `Who gets or loses this role was not counted: ${byAccounts?.why ?? (counts ? (mA.complex ? mA : mB).label : 'no searches were left')}. Test identities are compared after deploy instead.`;
     } else {
-      const gainedQ = mA.query ? (mB.query ? `(${mA.query} AND NOT ${mB.query})` : mA.query) : null;
-      const lostQ = mB.query ? (mA.query ? `(${mB.query} AND NOT ${mA.query})` : mB.query) : null;
+      // Only somebody who has it can lose it, and nobody gets what they have already, by request or because SailPoint is behind.
+      const has = before ? accessQuery('ROLE', name) : '';
+      const gainedQ = mA.query ? (mB.query ? `(${mA.query} AND NOT ${mB.query} AND NOT ${has})` : has ? `(${mA.query} AND NOT ${has})` : mA.query) : null;
+      const lostQ = mB.query ? (mA.query ? `(${mB.query} AND NOT ${mA.query} AND ${has})` : `(${mB.query} AND ${has})`) : null;
       const same = mA.query === mB.query;
       if (!same && gainedQ) gainers.push({ query: gainedQ, adds: [`ROLE:${name}`, ...contentsAfter] });
       if (!same && gainedQ && counts) {

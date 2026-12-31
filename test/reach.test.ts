@@ -164,6 +164,10 @@ test('a role whose rule looks at accounts: who gets and loses it, counted from t
   const both = (operation: string, ...children: any[]) => ({ operation, children, stringValue: null, values: null, key: null });
   role(sbx, 'Active staff', both('AND', who('lcs', ['active']), on(sbx, 'HR', 'status', ['Active', 'Leave'])));
   role(prd, 'Active staff', both('AND', who('lcs', ['active']), on(prd, 'HR', 'status', ['Active'])));
+  // Switched off by the deployment: whoever has it loses it, not everybody its rule would take.
+  for (const [n, c] of [['Shrinks', on(prd, 'Badges', 'zone', ['small'])], ['Plain', who('town', ['Bern'])]] as const) {
+    role(prd, n, c); role(sbx, n, c); sbx.objects[`ROLE::${n}`].object!.enabled = false;
+  }
   role(sbx, 'Lab', both('OR', who('dept', ['Lab']), on(sbx, 'Badges', 'zone', ['lab'])));
   role(sbx, 'Groups', on(sbx, 'HR', 'memberOf', ['cn=b'], 'ENTITLEMENT'));
   role(sbx, 'Odd', on(sbx, 'HR', 'status', ['x'], 'ACCOUNT', 'NOT_EQUALS'));
@@ -179,10 +183,12 @@ test('a role whose rule looks at accounts: who gets and loses it, counted from t
   prd.addIdentity('z1', 'Zoe', 'Staff', { lcs: 'active', dept: 'Lab' });
   prd.accountRows[id(prd, 'HR')] = rows;
   prd.accountCounts[id(prd, 'HR')] = 600;
-  prd.accountRows[id(prd, 'Badges')] = [{ identity: 'h001', zone: 'lab' }, { identity: 'h009', zone: 'LAB' }, { identity: 'h010', zone: 'hall' }, { zone: 'lab' }];
-  prd.accountCounts[id(prd, 'Badges')] = 4;
+  for (const n of ['b1', 'b2']) { prd.addIdentity(n, n, 'Staff', { town: 'Bern' }); prd.accountsOn.set(n, ['Badges']); }
+  for (const n of ['Shrinks', 'Plain']) { prd.identities.b1.access.push({ type: 'ROLE', name: n }); prd.identities.b2.access = prd.identities.b2.access.filter((x) => x.name !== n); }
+  prd.accountRows[id(prd, 'Badges')] = [{ identity: 'b1', zone: 'small' }, { identity: 'b2', zone: 'small' }, { identity: 'h001', zone: 'lab' }, { identity: 'h009', zone: 'LAB' }, { identity: 'h010', zone: 'hall' }, { zone: 'lab' }];
+  prd.accountCounts[id(prd, 'Badges')] = 6;
   for (const n of ['h001', 'h009', 'h010']) prd.accountsOn.set(n, ['HR', 'Badges']);
-  writeFileSync('select.txt', ['Active staff', 'Lab', 'Groups', 'Odd', 'Two towns'].map((n) => `ROLE::${n}\n`).join(''));
+  writeFileSync('select.txt', ['Active staff', 'Lab', 'Groups', 'Odd', 'Two towns', 'Shrinks', 'Plain'].map((n) => `ROLE::${n}\n`).join(''));
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   writeFileSync('canaries.txt', 'h001\n');
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R6', '--ticket', 'R6', '--author', 'a', '--canaries', 'canaries.txt');
@@ -190,6 +196,8 @@ test('a role whose rule looks at accounts: who gets and loses it, counted from t
   assert.deepEqual([of('Active staff').gained, of('Active staff').lost], [60, 0], JSON.stringify(of('Active staff')));
   assert.deepEqual(of('Active staff').canaries.gained, ['h001']);
   // Five by department, h009 by the badge, Zoe without any account; h001 fits twice and counts once.
+  // The rule took h003 and h013 today, but only one of them has the role yet.
+  assert.deepEqual([of('Shrinks').gained, of('Shrinks').lost, of('Plain').gained ?? 0, of('Plain').lost], [0, 1, 0, 1], JSON.stringify([of('Shrinks'), of('Plain')]));
   assert.equal(of('Lab').gained, 7, JSON.stringify(of('Lab')));
   assert.equal(of('Groups').gained, 6);
   assert.equal(of('Two towns').gained, 7);
