@@ -48,23 +48,25 @@ test('every kind of object says whom it touches, and how', async () => {
   assert.deepEqual(all.filter((k: string) => !by.has(k)), [], 'a line for every object');
   assert.equal(all.length, keys.length, all.join());
   const says = (k: string, re: RegExp, people?: number | null) => { assert.match(by.get(k).what, re); if (people !== undefined) assert.equal(by.get(k).people, people, k); };
-  says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets another lifecycle state: active to leaver: 1\. The state "leaver" then applies to them: disable accounts on all sources\. 1 person loses the role Sales, because/, 1);
-  says('SOURCE::New App', /nobody has an account on it until its first aggregation/, 0);
+  says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets a new lifecycle state: active to leaver: 1\. People in the state "leaver" then get this: disable accounts on all sources\. 1 person loses the role Sales, because/, 1);
+  says('SOURCE::New App', /No one has an account on it until it is aggregated for the first time/, 0);
   says('SOURCE::HR', /1 person has an account on it/, 1);
-  says('LIFECYCLE_STATE::leaver', /This deployment moves 1 person into it\. What that state does then applies to them/, 1);
+  says('LIFECYCLE_STATE::leaver', /This deployment moves 1 person into it\. The actions of that state then apply to them/, 1);
   says('ACCESS_PROFILE::CRM Users', /2 people have it today and keep the same access/, 0);
-  says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so no one is affected/);
-  says('TRANSFORM::Lonely', /Nothing in the target uses it, so no one is affected/, 0);
-  says('NOTIFICATION_TEMPLATE::Welcome', /whole tenant: 4 people/, 4);
-  says('WORKFLOW::Cleanup', /can't be counted before\. It has run 12 times so far/, null);
-  says('WORKFLOW::Asleep', /It is off after the deploy, so no one is affected/, 0);
+  says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so it affects no one/);
+  says('TRANSFORM::Lonely', /Nothing in the target uses it, so it affects no one/, 0);
+  says('NOTIFICATION_TEMPLATE::Welcome', /everyone in the tenant \(4 people\)/, 4);
+  says('WORKFLOW::Cleanup', /can't tell in advance which people it affects\. It has run 12 times so far/, null);
+  says('WORKFLOW::Asleep', /This workflow is off after the deployment, so it affects no one/, 0);
   assert.match(readFileSync('runs/R1/plan.md', 'utf8'), /People affected by each object/);
-  assert.match(reachInShort(plan.analysis.reach), /^Identity profile Staff: 2 people|^Notification/);
-  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'No one is affected by this deployment. Both objects are new. No one uses them, or access stays the same.');
+  const short = reachInShort(plan.analysis.reach);
+  assert.match(short, /Identity profile Staff: .*\d (person gets|people get) a new value for department\./);
+  assert.ok(short.split('\n').every((l) => /[.:]$/.test(l)), short);
+  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'No one is affected by this deployment. Both objects are new. No one uses them, or their access stays the same.');
   const none = (k: string, what: string) => ({ key: k, change: 'new' as const, people: 0, what });
-  assert.equal(reachInShort([none('FORM_DEFINITION::F', 'Nothing in the target uses it yet.'), none('TRANSFORM::T', 'Nothing in the target uses it yet.'), none('TRANSFORM::U', 'Nothing in the target uses it yet.'), none('WORKFLOW::W', 'It is off after the deploy, so no one is affected.')]),
-    'No one is affected by this deployment. All 4 objects are new. Nothing in the target uses the 1 form and 2 transforms yet. The 1 workflow is switched off after the deploy.');
-  assert.equal(riskInShort({ level: 'high', reasons: ['30 workflow changes', '1 point to review'] }), 'High: 30 workflow changes, 1 point to review');
+  assert.equal(reachInShort([none('FORM_DEFINITION::F', 'Nothing in the target uses it yet.'), none('TRANSFORM::T', 'Nothing in the target uses it yet.'), none('TRANSFORM::U', 'Nothing in the target uses it yet.'), none('WORKFLOW::W', 'This workflow is off after the deployment, so it affects no one.')]),
+    'No one is affected by this deployment. All 4 objects are new. Nothing in the target uses the 1 form and 2 transforms yet. The 1 workflow is off after the deployment.');
+  assert.equal(riskInShort({ level: 'high', reasons: ['30 workflow changes', '1 point to review'] }), 'High. 30 workflow changes, 1 warning to read before you approve.');
   assert.equal(riskInShort({ level: 'low', reasons: ['x'] }), 'Low');
   assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 3, what: '3 people get it.' }, { key: 'LIFECYCLE_STATE::x', change: 'new', people: 0, what: '' }, { key: 'LIFECYCLE_STATE::y', change: 'new', people: 0, what: '' }, { key: 'ACCESS_REQUEST_CONFIG::z', change: 'new', people: 0, what: '' }]),
     'Role A: 3 people get it.\nNo effect on people: 2 lifecycle states and 1 access request settings.');
@@ -89,8 +91,8 @@ test('a changed transform and what the target does not know: the rest of the peo
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R2', '--ticket', 'R2', '--author', 'a');
   const [r] = JSON.parse(readFileSync('runs/R2/plan.json', 'utf8')).analysis.reach;
   assert.equal(r.people, 1);
-  assert.match(r.what, /1 person gets another lifecycle state: active to leaver: 1/);
-  assert.match(r.what, /Not worked out: phone \(the source Phones isn't in the target yet\), costCenter \(SailPoint can't preview this attribute\)/);
+  assert.match(r.what, /1 person gets a new lifecycle state: active to leaver: 1/);
+  assert.match(r.what, /We could not work out: phone \(the source Phones isn't in the target yet\), costCenter \(SailPoint can't preview this attribute\)/);
 });
 
 test('many people: from how many to how many, never "nobody" from a few, and the workflows it sets off', async () => {
@@ -115,16 +117,16 @@ test('many people: from how many to how many, never "nobody" from a few, and the
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R3', '--ticket', 'R3', '--author', 'a');
   let a = JSON.parse(readFileSync('runs/R3/plan.json', 'utf8')).analysis;
   const what = (k: string): any => a.reach.find((r: any) => r.key === k);
-  assert.match(what('IDENTITY_PROFILE::Staff').what, /None of 40 people looked at gets another lifecycle state; up to \d+ of all 80 still could\./);
+  assert.match(what('IDENTITY_PROFILE::Staff').what, /We checked 40 people, and none of them gets a new lifecycle state\. We did not check all 80, so up to \d+ people still could\./);
   assert.match(what('IDENTITY_PROFILE::New Staff').what, /7,000 accounts/);
-  assert.match(JSON.stringify(a.findings), /None of 40 people picked at random/);
+  assert.match(JSON.stringify(a.findings), /checked 40 people picked at random/);
   const flows = a.findings.filter((f: any) => f.key.startsWith('WORKFLOW::')).map((f: any) => [f.key, /about ([\d,]+) times/.exec(f.message)?.[1]]);
   assert.deepEqual(flows, [['WORKFLOW::Joiners', '7,000'], ['WORKFLOW::Movers', '20']]);
   // Everybody looked at: the exact numbers.
   writeFileSync('policy.json', JSON.stringify({ people_looked_at: 5000 }));
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R4', '--ticket', 'R4', '--author', 'a');
   a = JSON.parse(readFileSync('runs/R4/plan.json', 'utf8')).analysis;
-  assert.match(what('IDENTITY_PROFILE::Staff').what, /^80 people are in it\. 2 people get another lifecycle state: active to leaver: 2\./);
+  assert.match(what('IDENTITY_PROFILE::Staff').what, /^80 people are in it\. 2 people get a new lifecycle state: active to leaver: 2\./);
   assert.match(what('LIFECYCLE_STATE::leaver').what, /This deployment moves 2 people into it/);
 });
 
@@ -146,8 +148,8 @@ test('a new identity profile: roles that give themselves to the people it makes,
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R5', '--ticket', 'R5', '--author', 'a');
   const a = JSON.parse(readFileSync('runs/R5/plan.json', 'utf8')).analysis, said = a.findings.filter((f: any) => f.key === 'IDENTITY_PROFILE::New Staff');
-  assert.match(said.find((f: any) => /membership rules/.test(f.message)).message, /membership rules: Everybody \(about 4,000\), By account \(about 1,000\), Sellers \(about 1,000\)\. The access/);
-  assert.match(said.find((f: any) => /also get/.test(f.message)).message, /also get Boss could not/);
+  assert.match(said.find((f: any) => /membership rules/.test(f.message)).message, /membership rules: Everybody \(about 4,000\), By account \(about 1,000\), Sellers \(about 1,000\)\. They also get the access/);
+  assert.match(said.find((f: any) => /Whether .* also get/.test(f.message)).message, /also get Boss is not known/);
   assert.match(a.reach.find((r: any) => r.key.endsWith('New Staff')).what, /4,000 people get the role Everybody/);
 });
 
@@ -236,12 +238,14 @@ test('new objects that do affect people: a profile that takes some over, a sourc
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R7', '--ticket', 'R7', '--author', 'a');
   const a = JSON.parse(readFileSync('runs/R7/plan.json', 'utf8')).analysis, of = (k: string) => a.reach.find((r: any) => r.key === k);
-  assert.match(of('IDENTITY_PROFILE::Middle').what, /has 10 accounts\. 4 people stay in the identity profile they are in today\. 3 people move into this one from another profile, because its priority is higher: .* SailPoint creates about 3 new identities\. 6 people get the role Everybody in sales/);
+  assert.match(of('IDENTITY_PROFILE::Middle').what, /has 10 accounts\. 4 people stay in the identity profile they are in today\. 3 people move into this profile from another one, because this one has a higher priority\. .* SailPoint creates about 3 new identities\. 6 people get the role Everybody in sales/);
   assert.equal(of('IDENTITY_PROFILE::Middle').people, 6);
   assert.match(JSON.stringify(a.findings), /3 people move from another identity profile into this new one/);
-  assert.match(of('SOURCE::Badges').what, /^New source, but identity profile Last in the target names it already\. 3 people are behind that/);
-  assert.match(of('LIFECYCLE_STATE::Last / frozen').what, /^New state\. 1 person has this lifecycle state value already, so what it does applies to them .*disable accounts on all sources/);
-  assert.match(reachInShort(a.reach), /3 people move into this one/);
+  assert.match(of('SOURCE::Badges').what, /^This source is new, but identity profile Last in the target already uses its name\. This can change the values of 3 people/);
+  assert.match(of('LIFECYCLE_STATE::Last / frozen').what, /^This state is new\. 1 person already has this lifecycle state value, so its actions apply to them .*disable accounts on all sources/);
+  assert.match(reachInShort(a.reach), /Middle: 3 people move into it from another identity profile\.\nSource Badges: 3 people are affected by it\./);
+  assert.equal(reachInShort([{ key: 'TRANSFORM::T', change: 'changed', people: 40, what: 'Long.', unseen: 2, who: [{ what: 'Lose the role Lab', total: 1, few: ['A'] }, { what: 'Get another firstname', total: 40, few: ['A'] }] }]),
+    'Transform T: 1 person loses the role Lab, because they no longer match its membership rule. 40 people get another firstname. 2 more people could not be checked, because SailPoint has a processing error for them.');
 });
 
 test('a role whose rule changes together with the values of the people says both, and an attribute sync says what is written from now on', async () => {
@@ -261,8 +265,8 @@ test('a role whose rule changes together with the values of the people says both
     await cli('plan', '--bundle', 'b.json', '--run', 'runs/R9', '--ticket', 'R9', '--author', 'a');
   } finally { delete process.env.ISCDM_POLICY; }
   const what = (k: string) => JSON.parse(readFileSync('runs/R9/plan.json', 'utf8')).analysis.reach.find((r: any) => r.key === k)?.what;
-  assert.match(what('ROLE::Sales'), /1 person loses it\. .*That is by the values people have now\. This deployment also changes values of people in the identity profile Staff, and because of the new ones 1 person gets it: read both together\./);
-  assert.match(what('SOURCE_ATTR_SYNC::HR'), /an account on the source HR\. SailPoint starts to write firstname \(givenName on the account\) to these accounts whenever the value of the person changes\. It no longer writes email \(mail on the account\)\./);
+  assert.match(what('ROLE::Sales'), /1 person loses this role\. .*Those numbers use the values people have today\. This deployment also changes values of people in the identity profile Staff\. After that, 1 person gets it\./);
+  assert.match(what('SOURCE_ATTR_SYNC::HR'), /an account on the source HR\. From now on, SailPoint updates firstname \(givenName on the account\) whenever the value changes for that person\. SailPoint no longer updates email \(mail on the account\)\./);
 });
 
 test('a large profile: SailPoint is asked about 300 people, the app works out the others when it comes to the same answers, and not otherwise', async () => {
@@ -285,19 +289,21 @@ test('a large profile: SailPoint is asked about 300 people, the app works out th
     const plan = JSON.parse(readFileSync(`runs/${run}/plan.json`, 'utf8'));
     return { sample: Object.values(plan.impact.profiles as Record<string, any>).find((x) => x.sample?.people === 900)!.sample, points: points(plan).filter((x) => /role/.test(x.text)), what: plan.analysis.reach[0].what, asked: prd.calls.slice(from).filter((c) => /identity-preview/.test(c)).length };
   };
+  prd.profileCounts[prd.objects['IDENTITY_PROFILE::Staff'].self!.id!] = 903;
   const own = await planned('R1');
+  assert.match(own.what, /3 more people in this profile could not be checked/);
   assert.deepEqual([own.sample.looked, own.sample.own, own.sample.roles, own.asked], [900, 600, { Lab: { gain: 2, lose: 0 } }, 300]);
-  assert.match(own.what, /2 people get the role Lab.*SailPoint was asked about 300 of them\. The app worked out the others, after its own answers were the same as SailPoint's for those\./);
+  assert.match(own.what, /2 people get the role Lab.*SailPoint confirmed 300 people\. The app worked out the others in the same way\./);
   // The role isn't in the deployment, and its people change all the same: the approver reads it at the top.
-  assert.deepEqual(own.points.map((x) => [x.weight, x.text]), [['break', 'Values of people in the identity profile "Staff" change, and roles are given by those values. Lab: 2 people get it. SailPoint applies it when it next processes these people.']]);
+  assert.deepEqual(own.points.map((x) => [x.weight, x.text]), [['break', 'This deployment changes values of people in the identity profile "Staff", and some roles depend on those values. Lab: 2 people get this role. This happens when SailPoint next processes these people.']]);
   // The accounts say something else than SailPoint makes of them: only its answers count.
   prd.accountRows[id] = rows.map((r) => ({ ...r, next: 'Lab' }));
   const theirs = await planned('R2');
   assert.deepEqual([theirs.sample.looked, theirs.sample.own ?? 0, theirs.asked], [300, 0, 300]);
-  assert.match(theirs.what, /Worked out from 300 people picked at random/);
-  assert.match(theirs.what, /The rule of the role Lab \(department\) looks at a value that changes\. None of the people looked at gets or loses it, but others can\./);
+  assert.match(theirs.what, /This is an estimate from 300 people picked at random/);
+  assert.match(theirs.what, /The rule of the role Lab \(department\) uses a value that changes\. None of the people we checked gets or loses it, but other people could\./);
   assert.deepEqual(theirs.points.map((x) => x.weight), ['look']);
-  assert.match(theirs.points[0].text, /^Some people can get or lose a role that nobody was seen to: .*the rule of the role Lab looks at department\. 300 of 900 people were looked at\./);
+  assert.match(theirs.points[0].text, /^Some people could get or lose a role\. .*the role Lab depends on department\. The app checked 300 of 900 people, and none of them is affected\./);
   // One person has two accounts on the source: SailPoint is asked.
   prd.accountRows[id] = [...rows, { ...rows[700], next: 'Office' }]; prd.accountCounts[id] = 901;
   const two = await planned('R3');

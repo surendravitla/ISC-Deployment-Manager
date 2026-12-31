@@ -281,9 +281,9 @@ function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubst
     const left = withoutValue(o, values, tenants, new Set(applied.filter((x) => x.key === key).map((x) => x.path)));
     if (!left.length) return [];
     const shown = left.slice(0, 4).map((f) => `${pathText(f.path).replace(/^connectorAttributes\./, '')} (${f.value.length > 60 ? `${f.value.slice(0, 57)}...` : f.value})`);
-    return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant} and has no value of its own there for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. ${blocks
-      ? `Fill it in ${where} ("Use everywhere" if it is the same), and plan again. Or ask for an exception, which one more approver has to agree to.`
-      : `If ${tenant} needs another one, fill it in ${where}, and plan again.`}` }];
+    return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant}. It still has the sandbox value for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. ${blocks
+      ? `Enter the value for ${tenant} ${where}, then plan again. If both tenants use the same value, select "Use everywhere". You can also ask for an exception, which one more person must approve.`
+      : `If ${tenant} needs a different value, enter it ${where}, then plan again.`}` }];
   });
 }
 
@@ -470,20 +470,20 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   pc.cautions.push(...order.cautions);
   const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects) {
-    if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and gets no members: people aren't copied between tenants. Add them there, or a request it approves reaches nobody.` });
-    if (it.self?.type === 'SOD_POLICY' && (it.object as any)?.scheduled === true) pc.cautions.push({ id: `sod-schedule:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} runs on a schedule. SailPoint doesn't export the schedule: set it in ${target.tenantName} after the deploy.` });
+    if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and has no members yet, because people are not copied between tenants. Add the members there. Until then, no one receives the requests this group approves.` });
+    if (it.self?.type === 'SOD_POLICY' && (it.object as any)?.scheduled === true) pc.cautions.push({ id: `sod-schedule:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} runs on a schedule. SailPoint does not export the schedule, so set it in ${target.tenantName} after the deployment.` });
     if (it.self?.type === 'SOURCE') {
       const cur = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase());
       const named = (o: any) => (Array.isArray(o?.passwordPolicies) ? o.passwordPolicies : []).map((x: any) => String(x?.name ?? '')).sort();
-      if (cur && named(it.object).join('|') !== named(cur.object).join('|')) pc.cautions.push({ id: `password-policies:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has ${named(it.object).length ? `the password ${named(it.object).length === 1 ? 'policy' : 'policies'} ${named(it.object).join(', ')}` : 'no password policy'}, and another choice in ${target.tenantName}. SailPoint doesn't let a deployment change that on an existing source, so it stays: choose it there by hand.` });
+      if (cur && named(it.object).join('|') !== named(cur.object).join('|')) pc.cautions.push({ id: `password-policies:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has ${named(it.object).length ? `the password ${named(it.object).length === 1 ? 'policy' : 'policies'} ${named(it.object).join(', ')}` : 'no password policy'}, and another choice in ${target.tenantName}. SailPoint does not allow a deployment to change this on an existing source. If you want the change, make it by hand in SailPoint.` });
     }
     if (it.self?.type === 'ROLE') {
       const people = (x: any): string[] => (x?.membership?.type === 'IDENTITY_LIST' ? (x.membership.identities ?? []).map((p: any) => String(p?.name ?? '').toLowerCase()) : []);
       const had = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase()), now = new Set(people(it.object)), was = new Set(people(had?.object));
       const moved = had ? [...now].filter((p) => !was.has(p)).length + [...was].filter((p) => !now.has(p)).length : 0;
-      if (moved > 500) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} adds or removes ${moved.toLocaleString('en-US')} people named one by one, and SailPoint documents a limit of 500 at a time. It may refuse this role. Deploy it in smaller steps, or give the role a rule for who gets it.` });
+      if (moved > 500) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} adds or removes ${moved.toLocaleString('en-US')} people named one by one, but SailPoint allows only 500 at a time, so it may refuse this role. Deploy it in smaller steps, or use a membership rule instead of names.` });
     }
-    if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so they aren't copied: add them in ${target.tenantName} after the deploy.` });
+    if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so the app can't copy them. Add them in ${target.tenantName} after the deployment.` });
   }
 
   // Whether a workflow is on is decided in the tenant it runs in: someone may have switched it off there for a reason, or it is
@@ -493,7 +493,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (workflowState === 'off') {
     bundle.objects = bundle.objects.map((it) => (it.self?.type === 'WORKFLOW' && it.object?.enabled ? { ...it, object: { ...it.object, enabled: false } } : it));
     const n = bundle.objects.filter((it) => it.self?.type === 'WORKFLOW').length;
-    if (n) pc.cautions.push({ id: 'workflow-state:none', key: '', text: `${n === 1 ? 'The workflow is' : `All ${n} workflows are`} left switched off in ${target.tenantName} after the deploy, as asked. Switch ${n === 1 ? 'it' : 'them'} on in SailPoint, or plan again with "On or off as here".` });
+    if (n) pc.cautions.push({ id: 'workflow-state:none', key: '', text: `${n === 1 ? 'The workflow is' : `All ${n} workflows are`} off in ${target.tenantName} after the deployment, as requested. Switch ${n === 1 ? 'it' : 'them'} on in SailPoint, or plan again with "On or off as here".` });
   }
   if (!workflowState) {
     const there = new Map(targetExport.objects.filter((o) => o.self?.type === 'WORKFLOW').map((o) => [keyOf(o), !!o.object?.enabled]));
@@ -517,7 +517,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       // Kept with the plan, so that they are said again next time, until they are gone.
       run.save('git-removed.json', left);
       const open = left.filter((k) => !goes.has(k));
-      if (open.length) pc.cautions.push({ id: 'removed-from-git', key: '', text: `${open.length === 1 ? 'An object is' : `${open.length.toLocaleString('en-US')} objects are`} no longer in Git and still in ${target.tenantName}: ${open.slice(0, 10).join(', ')}${open.length > 10 ? ` and ${open.length - 10} more` : ''}. Nothing is deleted by itself. To delete ${open.length === 1 ? 'it' : 'them'}, choose ${open.length === 1 ? 'it' : 'them'} on New deployment under "Only in ${target.tenantName}". That is a planned delete, which somebody has to approve.` });
+      if (open.length) pc.cautions.push({ id: 'removed-from-git', key: '', text: `${open.length === 1 ? 'An object is' : `${open.length.toLocaleString('en-US')} objects are`} still in ${target.tenantName}, but no longer in Git: ${open.slice(0, 10).join(', ')}${open.length > 10 ? ` and ${open.length - 10} more` : ''}. The app does not delete ${open.length === 1 ? 'it' : 'them'} automatically. If you want to delete ${open.length === 1 ? 'it' : 'them'}, open New deployment and select ${open.length === 1 ? 'it' : 'them'} under "Only in ${target.tenantName}". Someone must approve that.` });
     }
   }
   pc.cautions.push(...notThereYet(bundle, targetExport, target.tenantName));
@@ -526,7 +526,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
   // Fields that belong to a tenant are never written, so they are no change either.
   compared.objects = asWritten(compared.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run));
-  const res = compareForDeploy(normalize({ ...compared, objects: apart(compared.objects, twinNames) }), normalize({ ...targetExport, objects: apart(await withClusters(target, compared.objects, targetExport.objects), twinNames) }));
+  const res = compareForDeploy(normalize({ ...compared, objects: apart(compared.objects, twinNames) }, [...apart(compared.objects, twinNames), ...apart(targetExport.objects, twinNames)]), normalize({ ...targetExport, objects: apart(await withClusters(target, compared.objects, targetExport.objects), twinNames) }));
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
@@ -648,15 +648,15 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     const all = s.people <= s.looked;
     // Roles that aren't in the deployment as well: other values alone take or give them.
     const about = (v: number): string => { const x = scaledTo(v, s), [lo, hi] = peopleRange(v, s); return `${all ? '' : 'about '}${n(x)} ${x === 1 ? 'person' : 'people'}${all ? '' : ` (between ${n(lo)} and ${n(hi)})`}`; };
-    const byRole = Object.entries(s.roles ?? {}).sort((a, b) => b[1].lose - a[1].lose || b[1].gain - a[1].gain), few = byRole.slice(0, 5).map(([k, r]) => `${k}: ${[...(r.lose ? [`${about(r.lose)} lose${r.lose === 1 && all ? 's' : ''} it`] : []), ...(r.gain ? [`${about(r.gain)} get${r.gain === 1 && all ? 's' : ''} it`] : [])].join(' and ')}`);
-    if (byRole.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Values of people in the identity profile "${profile}" change, and roles are given by those values. ${few.join('. ')}.${byRole.length > 5 ? ` The same happens with ${n(byRole.length - 5)} more ${byRole.length === 6 ? 'role' : 'roles'}.` : ''} SailPoint applies it when it next processes these people.` });
-    if (s.mayMove?.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Some people can get or lose a role that nobody was seen to: values in the identity profile "${profile}" change, and ${s.mayMove.slice(0, 5).map((x) => `the rule of the role ${x.role} looks at ${x.by}`).join(', ')}${s.mayMove.length > 5 ? ` and ${n(s.mayMove.length - 5)} more` : ''}. ${n(s.looked)} of ${n(s.people)} people were looked at. To be sure, look at more people (Settings, Limits and links).` });
+    const byRole = Object.entries(s.roles ?? {}).sort((a, b) => b[1].lose - a[1].lose || b[1].gain - a[1].gain), few = byRole.slice(0, 5).map(([k, r]) => `${k}: ${[...(r.lose ? [`${about(r.lose)} lose${r.lose === 1 && all ? 's' : ''} this role`] : []), ...(r.gain ? [`${about(r.gain)} get${r.gain === 1 && all ? 's' : ''} this role`] : [])].join(' and ')}`);
+    if (byRole.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `This deployment changes values of people in the identity profile "${profile}", and some roles depend on those values. ${few.join('. ')}.${byRole.length > 5 ? ` The same happens with ${n(byRole.length - 5)} more ${byRole.length === 6 ? 'role' : 'roles'}.` : ''} This happens when SailPoint next processes these people.` });
+    if (s.mayMove?.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Some people could get or lose a role. Values in the identity profile "${profile}" change, and ${s.mayMove.slice(0, 5).map((x) => `the role ${x.role} depends on ${x.by}`).join(', ')}${s.mayMove.length > 5 ? ` and ${n(s.mayMove.length - 5)} more` : ''}. The app checked ${n(s.looked)} of ${n(s.people)} people, and none of them is affected. To check more people, change the number under Settings, Limits and links.` });
     if (s.stateChanges) {
       const moves = Object.entries(s.moves).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}: ${n(v)}`).join(', ');
-      const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} another lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random, so between ${n(peopleRange(s.stateChanges, s)[0])} and ${n(peopleRange(s.stateChanges, s)[1])}`}: ${moves}). What a state does to accounts and access then happens to them. SailPoint applies it when it next processes these people, which can be right after the deploy, and its API has no way to put that off.`;
+      const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} a new lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random, so between ${n(peopleRange(s.stateChanges, s)[0])} and ${n(peopleRange(s.stateChanges, s)[1])}`}: ${moves}). Their accounts and access then change as that state says. This happens when SailPoint next processes these people, which can be right after the deployment. The app can't delay it.`;
       analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
     } else if (!all && !s.notTried?.cloudLifecycleState) {
-      analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `None of ${n(s.looked)} people picked at random in the identity profile "${profile}" gets another lifecycle state. It has ${n(s.people)}, so up to ${n(peopleRange(0, s)[1])} still could. To be sure, look at more people (Settings, Limits and links) or choose the ones you worry about as test identities.` });
+      analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `The app checked ${n(s.looked)} people picked at random in the identity profile "${profile}", and none of them gets a new lifecycle state. The profile has ${n(s.people)} people, so up to ${n(peopleRange(0, s)[1])} could still get one. To check more people, change the number under Settings, Limits and links, or add test identities.` });
     }
   }
   // A value of the source tenant that would go along unseen, inside a longer text or somewhere its path doesn't name.
@@ -2184,7 +2184,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const desks = { ...idByName(before, 'SOURCE'), ...idByName(after, 'SOURCE') };
   const expected = pick(bundle, true).objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, desks) : it));
   const seen = pick(after, true);
-  const mine = compareForDeploy(normalize({ ...bundle, objects: apart(asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)), sameNames(run)) }, bundle.objects), normalize({ ...seen, objects: apart(seen.objects, sameNames(run)) }, after.objects));
+  // An address the target keeps as its own holds the target's ids: both sides know them, or the same value reads as two.
+  const mine = compareForDeploy(normalize({ ...bundle, objects: apart(asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)), sameNames(run)) }, [...bundle.objects, ...after.objects]), normalize({ ...seen, objects: apart(seen.objects, sameNames(run)) }, after.objects));
   // A workflow keeps the target's own secret where the sandbox has its own: another reference is what was meant.
   const secret = (v: unknown) => typeof v === 'string' && v.startsWith('$.secrets.');
   // One that is still to be entered by hand is listed as such, and is no difference.

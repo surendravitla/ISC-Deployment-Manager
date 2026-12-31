@@ -8,7 +8,7 @@
 #   steps.sh approve    records APPROVER (several: one on each line) and says how many approvals are still needed
 #   steps.sh wait       with APPROVE_IN=app: waits until the deployment is approved in the app, for ISCDM_APP_WAIT minutes (60)
 #   steps.sh deploy     deploys as DEPLOYER, waits when SailPoint's allowance is used up, verifies, writes the report
-#   steps.sh rollback   rolls back as DEPLOYER, with REASON; DELETE_ADDED=true also deletes what was added.
+#   steps.sh rollback   rolls back as DEPLOYER, with REASON; what it created is deleted too, unless DELETE_ADDED=false.
 #                       ROLL_BACK_ONLY="ROLE::Acme Finance, WORKFLOW::Acme Joiner" takes back only these; the rest stays deployed.
 #                       It stops when somebody changed one of its objects since; UNDO_LATER=true undoes that too
 #
@@ -148,7 +148,7 @@ case "${1:-}" in
   rollback)
     need DEPLOYER; need REASON
     set -- --run "$RUN" --actor "$DEPLOYER" --reason "$REASON"
-    [ "${DELETE_ADDED:-false}" = true ] && set -- "$@" --delete-added
+    [ "${DELETE_ADDED:-true}" = true ] && set -- "$@" --delete-added
     [ "${UNDO_LATER:-false}" = true ] && set -- "$@" --undo-later
     [ -z "${ROLL_BACK_ONLY:-}" ] || set -- "$@" --only "$ROLL_BACK_ONLY"
     tell start 'rolling back'

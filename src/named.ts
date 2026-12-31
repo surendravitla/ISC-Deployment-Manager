@@ -19,7 +19,7 @@ export interface PeopleGroup {
   people: NamedPerson[];
 }
 /** Named in the plan itself, for one line. The file has them all, up to the most. */
-export interface FewNamed { what: string; total: number; few: string[] }
+export interface FewNamed { what: string; total: number; few: string[]; /** Only some of all people were looked at. */ of?: { some: number; all: number } }
 
 export const PEOPLE_FILE = 'people.json';
 /** Names kept for one group. 0 keeps none, for a company that doesn't want people named in plans. */
@@ -64,7 +64,7 @@ export async function nameThem(client: IscClient, groups: PeopleGroup[], left: (
 
 /** The first few of each group of one object. */
 export const fewOf = (key: string, groups: PeopleGroup[]): FewNamed[] =>
-  groups.filter((g) => g.key === key && g.people.length).map((g) => ({ what: g.what, total: g.total, few: g.people.slice(0, FEW).map(personLabel) }));
+  groups.filter((g) => g.key === key && g.people.length).map((g) => ({ what: g.what, total: g.total, few: g.people.slice(0, FEW).map(personLabel), ...(g.lookedAt && g.lookedAt.some < g.lookedAt.all ? { of: g.lookedAt } : {}) }));
 
 /** "Get it: A, B and 8 more." */
 export const fewInWords = (w: FewNamed, most = FEW): string => {

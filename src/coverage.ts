@@ -39,7 +39,7 @@ import {
 import { writeRule } from './ruleapproval';
 import { ExportDoc, SpItem, keyOf, useExtraTypes } from './spconfig';
 import { SPCONFIG_IMPORTABLE } from './spimport';
-import { WorkflowPlan, formRefs, idKey, parameters, planWorkflow, secretRefs, workflowsCalled, writeWorkflow } from './workflowroute';
+import { WorkflowPlan, formRefs, idKey, parameters, planWorkflow, secretRefs, workflowsCalled, workflowsUnknown, writeWorkflow } from './workflowroute';
 
 /** Types that can hold a secret: never through Configuration Hub until it is checked for secrets. */
 export const SECRET_TYPES = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
@@ -439,7 +439,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       cautions.push({ id: `source-route:${sp.key}`, key: sp.key, text: `${sp.key} is written with partial updates only. ${sp.routeReason}` });
     }
     if (sp.keptLists.length && sp.route === 'object') notes.push(`${sp.key}: ${sp.keptLists.join(', ')} hold${sp.keptLists.length === 1 ? 's' : ''} secrets, so ${sp.keptLists.length === 1 ? 'it is' : 'they are'} kept as in the target and changed inside by path.`);
-    for (const s of sp.secrets.filter((s2) => s2.state === 'enter')) cautions.push({ id: `secret:${sp.key}:${s.field}`, key: sp.key, text: `${sp.key}: ${s.field} must be entered in SailPoint after the deploy${sp.route === 'object' ? ', or typed on the deploy screen' : ''}.` });
+    for (const s of sp.secrets.filter((s2) => s2.state === 'enter')) cautions.push({ id: `secret:${sp.key}:${s.field}`, key: sp.key, text: `${sp.key}: ${s.field} must be entered in SailPoint after the deployment${sp.route === 'object' ? ', or typed on the deploy screen' : ''}.` });
     // A user without a password beside it: SailPoint leaves passwords out of what it gives, so the file can't point at one. It has to be typed there.
     const has = new Set(userPlaces(targetFull?.connectorAttributes).map((y) => y.place));
     const open = userPlaces((sandboxFull ?? it.object as any)?.connectorAttributes).filter((y) => !has.has(y.place) && !sp.secrets.some((z) => z.field.replace(/^connectorAttributes\./, '').startsWith(y.parent) && !z.field.replace(/^connectorAttributes\./, '').slice(y.parent.length).includes('.')));
@@ -481,12 +481,12 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
           }
         }
       }
-      if (wp.switchOff) cautions.push({ id: `wf-off:${key}`, key, text: `${key} is on in ${i.target.tenantName}: it is switched off for a few seconds while it updates, then ${wp.staysOff ? 'left off' : 'switched on again'}. Anything that triggers it in those seconds is lost.${wp.hasHttpAction && pause ? ' SailPoint has paused HTTP actions on this tenant, so it is held back before anything is switched off.' : ''}` });
+      if (wp.switchOff) cautions.push({ id: `wf-off:${key}`, key, text: `${key} is on in ${i.target.tenantName}: the app switches it off for a few seconds to update it, ${wp.staysOff ? 'and it stays off' : 'then switches it on again'}. If something should start it in those seconds, it does not run.${wp.hasHttpAction && pause ? ' SailPoint has paused HTTP actions on this tenant, so it is held back before anything is switched off.' : ''}` });
       if (wp.newSecretWhileOn) {
         highRisk.push(`${key} gets a step with a new secret while it is on in ${i.target.tenantName}: it will stay off until the secret is entered in SailPoint.`);
         cov.mayLeaveOut.push(key);
-      } else if (wp.enterAfter.length && wp.staysOff) cautions.push({ id: `wf-stays-off:${key}`, key, text: `${key} needs ${wp.enterAfter.length === 1 ? 'a secret' : 'secrets'} (${wp.enterAfter.join(', ')}) the target doesn't have. It is ${wp.create ? 'created' : 'left'} switched off until someone enters ${wp.enterAfter.length === 1 ? 'it' : 'them'} in SailPoint.` });
-      if (wp.needsCredentials) cautions.push({ id: `wf-credentials:${key}`, key, text: `${key} is started from outside SailPoint, and SailPoint doesn't switch such a workflow on before its trigger has credentials in ${i.target.tenantName}. It is created switched off: open it there, generate the credentials of its external trigger, then switch it on. The system that starts it needs the new address and credentials.` });
+      } else if (wp.enterAfter.length && wp.staysOff) cautions.push({ id: `wf-stays-off:${key}`, key, text: `${key} needs ${wp.enterAfter.length === 1 ? 'a secret' : 'secrets'} (${wp.enterAfter.join(', ')}) the target doesn't have. The workflow stays off until someone enters ${wp.enterAfter.length === 1 ? 'it' : 'them'} in SailPoint.` });
+      if (wp.needsCredentials) cautions.push({ id: `wf-credentials:${key}`, key, text: `${key} is started by another system. SailPoint needs new credentials for it in ${i.target.tenantName}, so the app creates it switched off. After the deployment, open the workflow, create the credentials of its external trigger and switch it on. Then give the new address and credentials to the other system.` });
       for (const k of wp.kept) cov.secrets.push({ key, field: k, state: 'kept' });
       for (const k of wp.enterAfter) cov.secrets.push({ key, field: k, state: 'enter' });
     }
@@ -510,7 +510,11 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       for (const c of calls) callers.set(c.toLowerCase(), [...(callers.get(c.toLowerCase()) ?? []), key]);
       // Two that this deployment leaves alone are as they were.
       const off = calls.filter((c) => (mine || touched.has(c.toLowerCase())) && !after(c).on);
-      for (const c of off) cautions.push({ id: `wf-calls:${key}:${c}`, key, text: `${key} is on in ${i.target.tenantName} after the deploy and calls ${c}, which stays off${after(c).why}. The step that calls it can't start it. Switch ${c.slice(10)} on in SailPoint first, or leave ${key.slice(10)} off until then.` });
+      for (const c of off) cautions.push({ id: `wf-calls:${key}:${c}`, key, text: `${key} calls ${c}, but ${c.slice(10)} is off in ${i.target.tenantName} after the deployment${after(c).why}. The call will fail. Switch on ${c.slice(10)} in SailPoint, or keep ${key.slice(10)} off until then.` });
+    }
+    for (const o of wfItems) {
+      const lost = workflowsUnknown(o.object?.definition, new Map([...here, ...from]));
+      if (lost.length) cautions.push({ id: `wf-unknown:${keyOf(o)}`, key: keyOf(o), text: `${keyOf(o)} calls another workflow by its id (${lost.slice(0, 3).join(', ')}), and the app can't find that workflow. The id is copied as it is and will not work in ${i.target.tenantName}. Add the called workflow to this deployment, or enter the right address under Settings, Values per tenant.` });
     }
     for (const wp of cov.workflows.filter((w) => w.switchOff)) {
       const by = callers.get(wp.key.toLowerCase()), said = cautions.find((c) => c.id === `wf-off:${wp.key}`);
@@ -630,10 +634,10 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: lost?.effect || u.effect });
       if (lost?.nobody) nobodyHas.push(d);
       else if (lost?.effect) cautions.push({ id: `retire:${d}`, key: d, text: `${d} is deleted from ${i.target.tenantName}. ${lost.effect}` });
-      if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which may stop working once it is gone.` });
+      if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which may stop working after the delete.` });
       if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.slice(0, 10).join(', ')}${u.usedBy.length > 10 ? ` and ${u.usedBy.length - 10} more` : ''}. Delete ${u.usedBy.length === 1 ? 'that' : 'those'} in the same deployment, or change ${u.usedBy.length === 1 ? 'it' : 'them'} first.`);
     }
-    if (nobodyHas.length) cautions.push({ id: 'retire:nobody', key: nobodyHas[0], text: `${nobodyHas.slice(0, 10).join(', ')}${nobodyHas.length > 10 ? ` and ${nobodyHas.length - 10} more` : ''} ${nobodyHas.length === 1 ? 'is' : 'are'} deleted from ${i.target.tenantName}. Nobody has ${nobodyHas.length === 1 ? 'it' : 'any of them'}. A rollback creates ${nobodyHas.length === 1 ? 'it' : 'them'} again.` });
+    if (nobodyHas.length) cautions.push({ id: 'retire:nobody', key: nobodyHas[0], text: `${nobodyHas.slice(0, 10).join(', ')}${nobodyHas.length > 10 ? ` and ${nobodyHas.length - 10} more` : ''} ${nobodyHas.length === 1 ? 'is' : 'are'} deleted from ${i.target.tenantName}. No one has ${nobodyHas.length === 1 ? 'it' : 'any of them'}. A rollback creates ${nobodyHas.length === 1 ? 'it' : 'them'} again.` });
     if (cov.deletes.length) highRisk.push(`${cov.deletes.length.toLocaleString('en-US')} object${cov.deletes.length === 1 ? ' is' : 's are'} deleted from ${i.target.tenantName}. A copy of each is saved first, so a rollback can bring ${cov.deletes.length === 1 ? 'it' : 'them'} back${cov.deletes.some((d) => NOT_BROUGHT_BACK[d.key.split('::')[0]]) ? ', but not everything that belonged to ' + (cov.deletes.length === 1 ? 'it' : 'them') + '. What is lost is listed beside each' : ''}`);
   }
 
@@ -661,7 +665,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const [call, n] of Object.entries(calls)) {
     const l = limitOf(i.target.tenantName, `call:${call}`);
     if (!l || n <= l.per) continue;
-    cautions.push({ id: `allowance:${call}`, key: '', text: `This deployment makes ${n} calls of a kind SailPoint limits to ${l.per} per ${l.minutes} minutes on ${i.target.tenantName} (${call}). It writes what fits, waits and continues automatically: about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting, more if others use the same allowance.` });
+    cautions.push({ id: `allowance:${call}`, key: '', text: `SailPoint allows only ${l.per} of these calls in ${l.minutes} minutes on ${i.target.tenantName} (${call}), and this deployment needs ${n}. The app waits when it must and continues automatically. Expect about ${Math.floor((n - 1) / l.per) * l.minutes} minutes of waiting.` });
   }
 
   // A file or picture that isn't sent isn't a change: it stays out of the plan's list and of the order.

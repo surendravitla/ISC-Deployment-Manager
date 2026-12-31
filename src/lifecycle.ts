@@ -286,20 +286,24 @@ async function finishTicket(run: Run, policy: Policy, actor: string, passed: boo
 
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord, ofSome = false): Promise<void> {
   const stays = ofSome ? partsInWords(run)?.stays ?? [] : [], part = stays.length > 0;
-  const done = rollbackLines(r, run.load<Plan>('plan.json').adds);
+  const done = rollbackLines(r, run.load<Plan>('plan.json').adds), name = run.load<Plan>('plan.json').ticket || run.id;
+  const kept = r.deleteFailed?.length || r.deleteWaitsUntil ? [] : r.manualCleanup;
   const left = [
-    ...(r.manualCleanup.length ? [`These objects were created by the deployment and are still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` ${(r.deleteFailed ?? []).some((f) => /tasks? (is|are) in progress/i.test(f.reason)) ? 'SailPoint is still working through its identities and refuses the delete until it is done. The next try is after' : 'SailPoint accepts no more deletes of this kind before'} ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
+    ...(r.manualCleanup.length ? [`Still in ${client.tenantName}: ${some(r.manualCleanup)}.${r.deleteWaitsUntil ? ` ${(r.deleteFailed ?? []).some((f) => /tasks? (is|are) in progress/i.test(f.reason)) ? 'SailPoint is busy processing people and refuses the delete until that is done. The app tries again after' : 'SailPoint allows no more deletes of this kind before'} ${moment(r.deleteWaitsUntil)}.` : ''}`] : []),
     ...(r.notPutBack?.length ? [`These objects could not be fully restored: ${some(r.notPutBack.map((x) => x.key))}. The deployment page says why.`] : []),
-    ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there under Approvals, Connector Rules. If somebody approves them, they go live.`] : []),
-    ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until it is approved, the deployed version stays live.`] : [])];
-  const result = done.map((x) => x.text).join(' ') || `Nothing had to be changed in ${client.tenantName}.`;
+    ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there, under Approvals, Connector Rules. If someone approves them, they become active.`] : []),
+    ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until someone approves it, the deployed version stays active.`] : [])];
+  const result = done.map((x) => x.text).join(' ') || (kept.length ? `Nothing was changed. The deployment only created new objects, and deleting them was not selected.` : `Nothing had to be changed in ${client.tenantName}.`);
   const LABEL = { changed: 'Set back', 'brought back': 'Created again', deleted: 'Deleted' };
   await announce(run, policy, client, 'rolled_back', actor, `${part ? `Only some objects were rolled back: ${namesByType([...r.restored, ...r.deleted], 20)}. ${stays.length === 1 ? 'One object stays' : `${stays.length.toLocaleString('en-US')} objects stay`} deployed.` : 'Rolled back.'} ${result} Reason: ${r.reason}`, left, {
     ...(part ? { heading: 'Some objects rolled back', lead: `${run.load<Plan>('plan.json').ticket || run.id}: some objects were rolled back in ${client.tenantName}. The others stay deployed.`, todo: 'You don\'t need to do anything. Put the corrected objects into a new deployment.' } : {}),
     facts: [['What was done', result],
       ...done.map((x) => [LABEL[x.what], namesByType(x.keys, 20)] as [string, string]), ...(part ? [['Still deployed', namesByType(stays, 20)] as [string, string]] : []), ['Reason', r.reason], ['Rolled back by', actor]],
-    ...(left.length ? { lead: `${run.load<Plan>('plan.json').ticket || run.id} was rolled back in ${client.tenantName}, but not everything could be undone yet.`,
-      todo: r.deleteWaitsUntil ? 'You don\'t need to do anything while the app is running. It deletes the remaining objects by itself.' : 'Finish what is listed below.', tone: 'todo' as const, detailsTitle: 'Left to do' } : {}) });
+    ...(left.length ? { lead: `${name} was rolled back in ${client.tenantName}, but it is not finished.`,
+      todo: r.deleteWaitsUntil ? 'You do not have to do anything while the app is running. It deletes the remaining objects automatically.' : 'Do the steps listed below.', tone: 'todo' as const, detailsTitle: 'What is still open' } : {}),
+    // Deleting what the deployment made was not asked for: that is a choice, and no fault.
+    ...(kept.length && left.length === 1 ? { lead: `${name} was rolled back. ${kept.length === 1 ? '1 new object is' : `${kept.length.toLocaleString('en-US')} new objects are`} still in ${client.tenantName}.`,
+      todo: `If you do not need ${kept.length === 1 ? 'it' : 'them'}, open the deployment and select "Delete these objects". If you want to keep ${kept.length === 1 ? 'it' : 'them'}, do nothing.`, detailsTitle: 'Not deleted' } : {}) });
 }
 
 export async function rollbackRun(run: Run, target: IscClient, policy: Policy, actor: string, reason: string, draftId?: string, deleteAdded = false, say?: (s: string) => void, only?: string[]) {

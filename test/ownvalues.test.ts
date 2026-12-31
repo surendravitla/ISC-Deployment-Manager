@@ -61,9 +61,9 @@ test('addresses inside code, bodies and texts: told when the ones of the target 
   const { addressesInside } = await import('../src/ownvalues');
   const rule = (script: string): SpItem => ({ version: 1, self: { type: 'CONNECTOR_RULE', name: 'R' }, object: { sourceCode: { version: '1.0', script } } });
   const say = (mine: SpItem, theirs: SpItem[], tenant = 'acme', stage = 'production') => addressesInside([mine], { objects: theirs } as any, tenant, stage, new Set()).map((x) => x.text).join('\n');
-  assert.match(say(rule('get("https://hr2.acme.test/x"); // new'), [rule('get("https://hr.acme.com/x");')]), /other ones in acme: hr\.acme\.com there now, hr2\.acme\.test after this/);
+  assert.match(say(rule('get("https://hr2.acme.test/x"); // new'), [rule('get("https://hr.acme.com/x");')]), /changes them in acme\. Now: hr\.acme\.com\. After this: hr2\.acme\.test/);
   assert.equal(say(rule('get("https://hr.acme.com/x"); // new'), [rule('get("https://hr.acme.com/x");')]), '');
-  assert.match(say(rule('get("https://hr-dev.acme.com/x");'), []), /address of a test system to acme.*hr-dev\.acme\.com/);
+  assert.match(say(rule('get("https://hr-dev.acme.com/x");'), []), /address of a test system: hr-dev\.acme\.com/);
   assert.match(say(rule('mail("ops-uat@acme.com");'), []), /ops-uat@acme\.com/);
   assert.equal(say(rule('get("https://hr-dev.acme.com/x");'), [], 'acme-dev', 'Test'), '', 'going to a test tenant');
   assert.equal(say(rule('see https://developer.acme.com/help and https://latest.acme.com'), []), '', 'words that only begin the same');

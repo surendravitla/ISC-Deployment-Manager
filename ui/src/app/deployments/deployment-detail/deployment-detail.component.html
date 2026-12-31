@@ -38,7 +38,7 @@
                         @if (ownerResults(); as r) {
                           @if (ownerQuery().trim().length >= 2 && !r.people.length && !ownerSearching()) { <p>Nobody in {{ r.tenant }} matches "{{ ownerQuery() }}".</p> }
                           @for (p of r.people; track p.id) {
-                            <div class="person"><div><strong>{{ p.displayName }}</strong><span class="sub">{{ p.name }}@if (p.email) {, {{ p.email }} }@if (p.state) {, <span [class.bad-text]="inactive(p)">{{ p.state }}</span> }</span></div>
+                            <div class="person"><div><strong>{{ p.displayName }}</strong><span class="sub">{{ p.name }}@if (p.email) {, {{ p.email }}}@if (p.state) {, <span [class.bad-text]="inactive(p)">{{ p.state }}</span> }</span></div>
                               @if (inactive(p)) { <span class="quiet small">Inactive, can't own objects</span> } @else { <button class="btn" type="button" (click)="chooseOwner(p, false)" [disabled]="running()" [attr.aria-label]="'Use ' + p.displayName">Use</button> }</div>
                           }
                           @if (r.signedIn; as me) {
@@ -341,7 +341,7 @@
                 @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Test identities: passed.</strong> {{ expectedCount() ? expectedCount() + ' of ' + testPeople() + ' changed, as planned.' : 'None of the ' + testPeople() + ' changed.' }}</div></li> }
                 @if (verify()?.notYet; as w) { <li class="under"><div>SailPoint has not applied the planned new values of {{ w.slice(0, 5).join(', ') }}{{ w.length > 5 ? ' and ' + (w.length - 5) + ' more' : '' }} yet. It does that when it next processes these people, at the latest with its daily run. After that, press "Run the checks again".</div></li> }
                 @for (u of unexpected(); track u[0]) { <li class="under"><div><strong>{{ u[0] }}</strong>: {{ u[1].join('; ') }}</div></li> }
-                @if (takesEffectLater()) { <li><span class="mark"><app-icon name="clock" [size]="14" /></span><div><strong>People's access follows later:</strong> {{ whenItApplies }}</div></li> }
+                @if (takesEffectLater()) { <li><span class="mark"><app-icon name="clock" [size]="14" /></span><div><strong>People's access follows later:</strong> {{ whenItApplies() }}</div></li> }
                 @if (configCheck(); as cc) { @if (cc.otherChanges.length) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div><strong>For your information:</strong> {{ cc.otherChanges.length }} {{ cc.otherChanges.length === 1 ? 'object that is' : 'objects that are' }} not part of this deployment changed in {{ d.target }} since it was planned. This is not a failure: {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? ' and ' + (cc.otherChanges.length - 5) + ' more' : '' }}.</div></li> } }
                 @if (!v.passed && !d.rolledBackAt) { <li><span class="mark"><app-icon name="arrow" [size]="14" /></span><div><strong>What you can do:</strong> correct the problem in {{ d.target }} and run the checks again, or roll the deployment back.</div></li> }
                 @if (d.watch; as w) {
@@ -359,7 +359,7 @@
             @if (d.plan.risk && d.plan.risk.level !== 'low' && d.plan.risk.reasons.length) { <p class="panel-note"><strong>Risk {{ d.plan.risk.level }}:</strong> {{ d.plan.risk.reasons.join('; ') | plain }}.</p> }
             <ul class="lines">
               @if (!fixes().length && !breaks().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>The checks found nothing that could break something in {{ d.target }}.</strong></div></li> }
-              @for (x of fixes().slice(0, allFixes() ? undefined : 5); track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><div>{{ x.text | plain }}</div></li> }
+              @for (x of fixes().slice(0, allFixes() ? undefined : 5); track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><ng-container *ngTemplateOutlet="pointLine; context: { $implicit: x }" /></li> }
               @if (fixes().length > 5 && !allFixes()) { <li><button class="linklike" type="button" (click)="allFixes.set(true)">Show {{ fixes().length - 5 }} more to fix</button></li> }
               @if (mayAskException()) {
                 <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
@@ -624,17 +624,16 @@
               <div class="panel-head"><h2 id="reach">People affected by each object</h2></div>
               @if (touching().length) {
                 @if (touching().length > 10) { <app-list-types [list]="reachList" label="objects" /> }
-                <div class="scroll" tabindex="0" role="region" aria-label="People affected by each object">
-                  <table class="table top">
-                    <thead><tr><th scope="col">Object</th><th scope="col" class="num">People</th><th scope="col">How</th></tr></thead>
-                    <tbody>@for (r of reachList.shown(); track r.key) { <tr><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
-                      <td class="num">@if (r.people === null) { <span class="quiet">Not known</span> } @else { <strong>{{ r.people | number }}</strong> }</td><td>{{ r.what }}
-                        @for (w of r.who ?? []; track w.what) { <div class="who"><strong>{{ w.what }}:</strong> {{ w.few.join(', ') }}@if (w.total > w.few.length) { and {{ w.total - w.few.length | number }} more }</div> }
-                        @if (r.who?.length) { <button class="btn small show-people" type="button" aria-haspopup="dialog" (click)="showPeople(r.key)">Show people</button> }</td></tr> }</tbody>
-                  </table>
-                </div>
+                <ul class="hits">@for (r of reachList.shown(); track r.key) { <li>
+                  <div class="hit"><strong>{{ splitKey(r.key).name }}</strong><span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></div>
+                  @if (r.says?.length) {
+                    <ul>@for (x of r.says; track $index) { <li><span [class.bad-text]="loses(x.what)"><strong>{{ x.people }}</strong> {{ x.does }}</span>
+                      @if (x.what) { <button class="btn small show-people" type="button" aria-haspopup="dialog" [attr.aria-label]="'Show people: ' + x.what" (click)="showPeople(r.key, x.what)">Show</button> }</li> }</ul>
+                    <details><summary>Details</summary><p>{{ r.what }}</p></details>
+                  } @else { <p>{{ r.what }}</p> }
+                </li> }</ul>
                 <app-pager [list]="reachList" label="objects" />
-                @if (takesEffectLater()) { <p class="panel-foot quiet">{{ whenItApplies }}</p> }
+                @if (takesEffectLater()) { <p class="panel-foot quiet">{{ whenItApplies() }}</p> }
               } @else { <p class="panel-note">No one is affected today.</p> }
               @if (untouching().length; as n) {
                 <details class="panel-foot"><summary>No effect on people today: {{ n | number }} {{ n === 1 ? 'object' : 'objects' }}</summary>
@@ -892,7 +891,7 @@
                 <p class="quiet small">Objects that this deployment changed are set back to the version saved when it was planned.@if (deletedHere()) { Objects that it deleted are brought back.@if (retiring()) { Accounts, entitlements, passwords, uploaded files and who had the access can't be brought back. } }</p>
               }
               @if (addedObjects().length && !onlySome()) {
-                @if (!onlyNew()) { <label class="tick"><input type="checkbox" [ngModel]="deleteAdded()" (ngModelChange)="deleteAdded.set($event)"><span>Also delete the {{ addedObjects().length }} new {{ plural('object', addedObjects().length) }} this deployment created. This can't be undone. Without this, {{ addedObjects().length === 1 ? 'it stays' : 'they stay' }} in {{ d.target }}.</span></label> }
+                @if (!onlyNew()) { <label class="tick"><input type="checkbox" [ngModel]="deleteAdded()" (ngModelChange)="deleteAdded.set($event)"><span>Also delete the {{ addedObjects().length }} new {{ plural('object', addedObjects().length) }} this deployment created. This can't be undone. If you want to keep {{ addedObjects().length === 1 ? 'it' : 'them' }} in {{ d.target }}, clear this box.</span></label> }
                 <ul class="plain small added">@for (o of addedList.shown(); track o.key) { <li>{{ splitKey(o.key).name }} <span class="quiet">({{ splitKey(o.key).type }})</span>@if (o.warning) { <span class="warn-text"> - {{ o.warning }}</span> }</li> }
                 @if (addedList.pages() > 1) { <li class="pages"><app-pager [list]="addedList" label="added objects" /></li> }</ul>
               }

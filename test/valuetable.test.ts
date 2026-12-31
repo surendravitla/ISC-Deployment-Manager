@@ -174,7 +174,7 @@ test('a stage that asks for values: blocked, then the same on purpose, or an exc
   // One tenant alone only warns, unless Settings says otherwise.
   let r = await plan('M1'); assert.equal(r.code, 0); assert.ok(r.p.cautions.some((c: any) => c.id === 'same-values:SOURCE::CRM'));
   pol({ target: 'block' });
-  r = await plan('M2'); assert.equal(r.code, 1); assert.match(r.p.blockers.join(), /has no value of its own there for url .*ask for an exception/);
+  r = await plan('M2'); assert.equal(r.code, 1); assert.match(r.p.blockers.join(), /still has the sandbox value for url .*ask for an exception/);
   pol({ target: 'block' }, [{ name: 'CRM_URL', types: ['SOURCE::HR', 'SOURCE::CRM'], path: url, any: true, values: { target: 'https://crm.acme.test' } }]);
   r = await plan('M3B'); assert.equal(r.code, 0, 'one row for two sources counts for both');
   pol({ target: 'block' }, [{ name: 'CRM_URL', types: ['SOURCE::CRM'], path: url, any: true, values: { target: 'https://crm.acme.test' } }]);

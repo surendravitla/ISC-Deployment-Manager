@@ -114,7 +114,7 @@ test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify
   assert.equal(role.gained, 2);
   assert.equal(role.lost, 0);
   assert.equal(role.inError, 1);
-  assert.match(a.reach.find((r: any) => r.key === 'ROLE::Sales Access').what, /1 of them has a processing error in SailPoint, and a role may not reach that person before it is solved there/);
+  assert.match(a.reach.find((r: any) => r.key === 'ROLE::Sales Access').what, /1 of them has a processing error in SailPoint\. This person may not get the change until someone fixes that error/);
   // By name: in the plan the first few, in their own file everybody, with the search that finds them.
   const who = a.reach.find((r: any) => r.key === 'ROLE::Sales Access').who;
   assert.deepEqual(who.map((w: any) => [w.what, w.total, w.few]).slice(0, 2), [['Get it', 2, ['Acme Finance Approver', 'Fred Finance']], ['Have a processing error in SailPoint', 1, ['Fred Finance']]]);
@@ -137,13 +137,13 @@ test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify
 
   // SoD: The finance user already posts to the GL and would get CRM admin.
   assert.deepEqual(a.sod.map((s: any) => [s.policy, s.canaries]), [['CRM admin vs GL posting', ['Acme Finance Approver']]]);
-  assert.ok(a.findings.some((f: any) => f.level === 'high' && /newly violate/.test(f.message)));
+  assert.ok(a.findings.some((f: any) => f.level === 'high' && /would (newly )?break/.test(f.message)));
 
   // Workflow: described, switched on, risky step flagged.
   const wf = a.workflows[0];
   assert.match(wf.trigger, /attributes change/);
   assert.deepEqual(wf.steps.filter((s: any) => s.risky).map((s: any) => s.name), ['Disable AD account']);
-  assert.ok(a.findings.some((f: any) => /switched on/.test(f.message)));
+  assert.ok(a.findings.some((f: any) => /is on after the deployment\. It runs when/.test(f.message)));
 
   // Lifecycle: what it now does and who is in it.
   assert.equal(a.lifecycle[0].peopleInState, 1);
@@ -184,7 +184,7 @@ test('an entitlement whose name several sources use is no question when the sour
   assert.deepEqual(json('runs/CHG3A/plan.json').analysis.findings.filter((f: any) => /dup/.test(f.message)), []);
   writeFileSync('select.txt', 'ACCESS_PROFILE::Wrong AP\n');
   assert.equal(await plan('runs/CHG3B'), 1);
-  assert.match(json('runs/CHG3B/plan.json').blockers.join('|'), /which source "HR" in acme doesn't have/);
+  assert.match(json('runs/CHG3B/plan.json').blockers.join('|'), /which the source "HR" in acme doesn't have/);
 });
 
 test('missing, id-only and ambiguous dependencies', async () => {
@@ -200,12 +200,12 @@ test('missing, id-only and ambiguous dependencies', async () => {
   const p = json('runs/CHG3/plan.json');
   const text = p.blockers.join('\n');
   assert.match(text, /entitlement "missing-ent"/);
-  assert.match(text, /ACCESS_PROFILE "Ghost AP"/);
+  assert.match(text, /the access profile "Ghost AP"/);
   assert.match(text, /identity "Nobody Here"/);
   assert.match(text, /cluster "Missing VA"/);
   assert.equal(p.blockers.length, 4);
   const high = p.analysis.findings.filter((f: any) => f.level === 'high').map((f: any) => f.message).join('\n');
-  assert.match(high, /by id only/);
+  assert.match(high, /only by its id/);
   assert.match(high, /Source "HR" in acme has 2 entitlements named "dup"/);
   const src = p.analysis.sources[0];
   assert.equal(src.connectionBefore, 'not yet created');
@@ -298,8 +298,8 @@ test('new lifecycle states that do the same and hold nobody are one line, not on
   await plan('runs/LCS');
   const said = JSON.parse(readFileSync('runs/LCS/plan.json', 'utf8')).analysis.findings.filter((f: any) => /^LIFECYCLE/.test(f.key) && f.level === 'high').map((f: any) => f.message);
   assert.equal(said.length, 3, said.join('\n'));
-  assert.ok(said.some((m: string) => m === '3 new lifecycle states will delete accounts on all sources for everybody who moves into them. Nobody is in them today: A / archived, B / archived, C / archived.'), said.join('\n'));
-  assert.ok(said.some((m: string) => /^2 new lifecycle states will disable/.test(m)) && said.some((m: string) => /\(1 are in it today/.test(m)), said.join('\n'));
+  assert.ok(said.some((m: string) => m === '3 new lifecycle states will delete accounts on all sources for everyone who moves into them. No one is in them today: A / archived, B / archived, C / archived.'), said.join('\n'));
+  assert.ok(said.some((m: string) => /^2 new lifecycle states will disable/.test(m)) && said.some((m: string) => /1 person is in it today/.test(m)), said.join('\n'));
 });
 
 test('names of people: page by page up to the most, moves first, and a search that fails leaves the numbers alone', async () => {

@@ -242,7 +242,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly rollbackOpen = signal(false);
   readonly cleanupOpen = signal(false);
   readonly rollbackReason = signal('');
-  readonly deleteAdded = signal(false);
+  /** A rollback takes away what the deployment made, unless somebody wants to keep it. */
+  readonly deleteAdded = signal(true);
   /** Nothing was changed or deleted, only created: then deleting is all a rollback can do, and there is nothing to choose. */
   readonly onlyNew = computed(() => { const d = this.data(); return !!d && this.addedObjects().length > 0 && !Object.keys(d.plan.modifies).length && !this.deletedHere(); });
   readonly splitKey = splitKey;
@@ -723,6 +724,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   private peopleOf = '';
   /** Whether the plan holds names of people this happens to. */
   hasNames(what: string): boolean { return (this.analysis()?.reach ?? []).some((r) => r.who?.some((w) => w.what === what)); }
+  readonly loses = (what: string): boolean => /^Lose/.test(what);
   async showPeople(key: string, what = ''): Promise<void> {
     this.peopleFor.set({ key, what });
     const plan = `${this.id} ${this.data()?.plan.created}`;
@@ -734,7 +736,12 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly touching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people !== 0));
   /** SailPoint saves these at once, and works out who gets or loses access when it processes identities. */
   readonly takesEffectLater = computed(() => this.touching().some((r) => /^(ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|LIFECYCLE_STATE|TRANSFORM)::/.test(r.key)));
-  readonly whenItApplies = 'SailPoint gives and removes access when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant. To have it sooner for some people, open Identities in SailPoint, select them, and choose Actions, Process Identities. Apply Changes on the Roles page processes every identity in the tenant.';
+  /** Changed roles have a time of their own; what gives people other values goes with the two daily runs. */
+  readonly whenItApplies = computed(() => {
+    const has = (re: RegExp) => this.touching().some((r) => re.test(r.key)), roles = has(/^(ROLE|ACCESS_PROFILE)::/), values = has(/^(IDENTITY_PROFILE|LIFECYCLE_STATE|TRANSFORM)::/);
+    const at = [...(roles ? ['changed roles once a day at 6:00 PM'] : []), ...(values ? ['changed values at 8:00 AM and 8:00 PM'] : [])].join(', ');
+    return `SailPoint applies this when it processes identities: ${at}, in the time zone of the tenant. To have it sooner, select the people under Identities in SailPoint and choose Actions, Process Identities. Apply Changes on the ${roles ? 'Roles page processes every identity in the tenant' : 'identity profile processes everybody in it'}.`;
+  });
   readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0));
   readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
@@ -857,7 +864,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.rollbackOpen.set(false);
     this.cleanupOpen.set(false);
     this.rollbackReason.set('');
-    this.deleteAdded.set(false);
+    this.deleteAdded.set(true);
     this.leaveOut.set([]);
     this.confirmAddress.set(false);
     this.signInAck.set('');

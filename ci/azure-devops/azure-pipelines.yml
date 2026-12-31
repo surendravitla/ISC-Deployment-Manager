@@ -51,7 +51,7 @@ parameters:
   - { name: deploymentRun, displayName: Run id of the deployment to roll back, type: string, default: ' ' }
   - { name: rollbackOf, displayName: "Tenant to roll back: its id in the path (empty: the first)", type: string, default: ' ' }
   - { name: reason, displayName: Reason for the rollback, type: string, default: ' ' }
-  - { name: deleteAdded, displayName: Also delete what it added, type: boolean, default: false }
+  - { name: deleteAdded, displayName: Also delete what it created, type: boolean, default: true }
   - { name: undoLater, displayName: Also undo what others changed in its objects after it, type: boolean, default: false }
   - { name: rollBackOnly, displayName: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it", type: string, default: ' ' }
 

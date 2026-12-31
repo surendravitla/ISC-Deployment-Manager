@@ -10,14 +10,14 @@ test('SailPoint added something, left something out, or keeps another value: eac
   const own = { target: { type: 'IDENTITY', attributeName: 'nativeIdentity' } }, mine = { target: { attributeName: 'businessApplication', type: 'IDENTITY' } };
   const added = explainDifference([{ path: 'mappings', left: [{ target: { type: 'IDENTITY', attributeName: 'businessApplication' } }], right: [mine, own] }], { ...o, modified: '2026-12-31T00:14:03Z' });
   assert.deepEqual(added.what, ['Mappings: the list in acme-prod has an entry the plan did not have: nativeIdentity.']);
-  assert.match(added.why, /saved more than it was sent. Everything that was planned is there.*Nobody has changed the object since/);
-  assert.match(added.todo, /Usually nothing/);
+  assert.match(added.why, /All planned values are there\. SailPoint added a value of its own\. No one changed the object after the deployment/);
+  assert.match(added.todo, /Usually you do not have to do anything/);
   const lost = explainDifference([{ path: 'description', left: 'Finance', right: null }], o);
   assert.deepEqual(lost.what, ['Description: the plan had Finance, and acme-prod has nothing there.']);
   assert.match(lost.why, /did not save this value/);
   const other = explainDifference([{ path: 'a', left: 1, right: 2 }, { path: 'connectorAttributes.password', left: 'x', right: 'y' }], o);
   assert.ok(other.what[1].includes('(not shown)') && !other.what[1].includes(' x,'));
-  assert.match(other.why, /can't tell which/);
+  assert.match(other.why, /cannot tell if SailPoint saved it differently or if someone changed it/);
   assert.deepEqual(explainDifference([{ path: 'groups', left: ['a', 'b'], right: ['b', 'a'] }], o).what, ['Groups: the same entries, in another order.']);
 });
 
@@ -34,4 +34,10 @@ test('a value SailPoint filled in by itself is told apart from one that was chan
   assert.equal(explainDifference([step], { ...o, modified: '2026-12-31T00:20:00Z' }).filledIn, undefined, 'somebody changed it later');
   assert.equal(explainDifference([step, { path: 'name', left: 'a', right: 'b' }], { ...o, modified: at }).filledIn, undefined);
   assert.equal(explainDifference([{ path: 'enabled', left: undefined, right: true }], { ...o, modified: at }).filledIn, undefined, 'being on is never a detail');
+});
+
+test('an id that belongs to another tenant is said to be the app\'s mistake, not SailPoint\'s', () => {
+  const x = explainDifference([{ path: 'definition.steps.Call.attributes.url', left: 'https://acme.example/external/WORKFLOW::Acme Sub', right: 'https://acme.example/external/11111111-2222-4333-8444-555555555555' }], { ...o, modified: '2026-12-31T00:14:03Z' });
+  assert.match(x.what[0], /this should point to the workflow Acme Sub/);
+  assert.match(x.why, /^The app sent the wrong id\. SailPoint saved what it was sent\./);
 });

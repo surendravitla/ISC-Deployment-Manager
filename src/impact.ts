@@ -41,6 +41,8 @@ export interface PeopleSample {
   mayMove?: { role: string; by: string }[];
   /** Attributes whose new value could not be worked out, and why. */
   notTried?: Record<string, string>;
+  /** People SailPoint counts in the profile and its search doesn't give: with a processing error, or not indexed yet. In none of the numbers. */
+  unseen?: number;
   /** Why the numbers cover less than the whole change, when they do. */
   because?: string;
   /** Who they are, by what happens to them. Taken out before the plan is saved: the names have a file of their own. */
@@ -396,6 +398,9 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
       // An attribute left out of the question, or one taken out of the profile, is SailPoint's to answer.
       const mine = changed.length && !Object.keys(t.left).length && changed.every((c) => sourcesIn(fully(c.def, then)).every((n) => n in sourceIds)) && (was?.attributeTransforms ?? []).every((m: any) => (item.object?.identityAttributeConfig?.attributeTransforms ?? []).some((x: any) => x.identityAttributeName === m.identityAttributeName));
       entry.sample = await samplePeople(client, profile, t, roles, each, say, mine ? { changed, transforms: then, sourceIds } : null).catch(() => undefined);
+      const own = String(targetExport.objects.find((x) => keyOf(x) === key)?.self?.id ?? '');
+      const all = entry.sample && own ? Number((await client.request<{ identityCount?: number }>('Read how many people a profile has', 'GET', `/identity-profiles/v1/${own}`).catch(() => null))?.data?.identityCount ?? NaN) : NaN;
+      if (entry.sample && all > entry.sample.people) entry.sample.unseen = all - entry.sample.people;
       if (entry.sample && Object.keys(t.left).length) entry.sample.notTried = { ...t.left };
     }
     out.profiles[profile] = entry;

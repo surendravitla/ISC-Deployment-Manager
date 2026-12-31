@@ -149,7 +149,7 @@ test('an object removed from Git and still in the target is said in every plan u
   const first = await plan('GIT8', ['TRANSFORM::Acme One', 'TRANSFORM::Acme Two']);
   await ok(startDeploy(o(), first, deployer));
   put('Acme One', '2'); rmSync(join(work, 'config', 'transform', 'Acme Two.json')); push('gone');
-  assert.match(await said('GIT9', ''), /An object is no longer in Git and still in .*TRANSFORM::Acme Two\. Nothing is deleted by itself/);
+  assert.match(await said('GIT9', ''), /An object is still in .*, but no longer in Git: TRANSFORM::Acme Two\. The app does not delete it automatically/);
   assert.ok('TRANSFORM::Acme Two' in env.prd.objects);
   put('Acme One', '3'); push('three');
   assert.match(await said('GIT10', ''), /TRANSFORM::Acme Two/, 'also the next time');

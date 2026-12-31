@@ -1,5 +1,6 @@
 /** Self-contained HTML change report for the change board and auditors. */
 import { fewInWords } from './named';
+import { effectsOf } from './reach';
 import { textDiff } from './textdiff';
 import { Weight, points, said } from './priority';
 import { movedPeople } from './impact';
@@ -182,7 +183,7 @@ export function render(run: Run): string {
   }
   if (a?.reach?.length) {
     o.push('<h2>People affected by each object</h2><table><tr><th>Object</th><th>People</th><th>How</th></tr>',
-      ...a.reach.map((r) => `<tr><td><b>${e(nameOf(r.key))}</b><br><span class="meta">${e(typeLabel(r.key))} (${e(r.change)})</span></td><td>${r.people === null ? 'not known' : r.people.toLocaleString('en-US')}</td><td>${e(r.what)}${(r.who ?? []).map((w) => `<br><span class="meta">${e(fewInWords(w))}</span>`).join('')}</td></tr>`), '</table>');
+      ...a.reach.map((r) => `<tr><td><b>${e(nameOf(r.key))}</b><br><span class="meta">${e(typeLabel(r.key))} (${e(r.change)})</span></td><td>${r.people === null ? 'not known' : r.people.toLocaleString('en-US')}</td><td>${r.who?.length ? `${effectsOf(r).map((x) => `<div><b>${e(x.what)}</b>: ${e(x.people)}</div>`).join('')}${r.who.map((w) => `<div class="meta">${e(fewInWords(w))}</div>`).join('')}<div class="meta">${e(r.what)}</div>` : e(r.what)}</td></tr>`), '</table>');
   }
   if (a?.sod.length) {
     o.push('<h2>Separation of duties</h2><ul>', ...a.sod.map((r) => `<li><b>${e(r.policy)}</b> (${e(r.change)})${r.newlyViolating !== undefined ? `: ${r.estimated ? 'about ' : ''}${r.newlyViolating} newly violating in ${e(p.target)}` : ''}${r.canaries.length ? `; test identities: ${e(r.canaries.join(', '))}` : ''}</li>`), '</ul>');

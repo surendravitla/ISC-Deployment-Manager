@@ -230,11 +230,11 @@ test('a workflow that is on and calls one that stays off is said in the plan; th
   sbx.add(flow('Acme Main', 1, true, id(2))); sbx.add(flow('Acme Sub', 2, false));
   const both = ['WORKFLOW::Acme Main', 'WORKFLOW::Acme Sub'];
   let p = await plan('W1', both);
-  assert.equal(said(p).length, 1); assert.match(said(p)[0], /^WORKFLOW::Acme Main is on in .* and calls WORKFLOW::Acme Sub, which stays off\. .*Switch Acme Sub on in SailPoint first/);
+  assert.equal(said(p).length, 1); assert.match(said(p)[0], /^WORKFLOW::Acme Main calls WORKFLOW::Acme Sub, but Acme Sub is off in .* after the deployment\. The call will fail\. Switch on Acme Sub/);
   // Started from outside: on in the sandbox, and off here until its trigger has credentials.
   sbx.add(flow('Acme Sub', 2, true, undefined, { type: 'EXTERNAL', attributes: {} }));
   p = await plan('W2', both);
-  assert.match(said(p)[0], /which stays off until its trigger has credentials there/);
+  assert.match(said(p)[0], /is off in .* until its trigger has credentials there/);
   // Both on: nothing to say, and the called one is there and on before the main one is made.
   sbx.add(flow('Acme Sub', 2, true));
   p = await plan('W3', both);
@@ -251,12 +251,63 @@ test('a workflow that is on and calls one that stays off is said in the plan; th
   // It was switched off in the target by hand and is changed: it stays off, and the main one, not in this deployment, is on.
   there('Acme Sub').object.enabled = false;
   p = await plan('W5', ['WORKFLOW::Acme Sub']);
-  assert.match(said(p)[0], /^WORKFLOW::Acme Main is on in .* calls WORKFLOW::Acme Sub, which stays off/);
+  assert.match(said(p)[0], /^WORKFLOW::Acme Main calls WORKFLOW::Acme Sub, but Acme Sub is off/);
   // Neither is in the deployment: that is how the tenant was before.
   p = await plan('W6', ['WORKFLOW::Acme Sub'].slice(1).concat('TRANSFORM::Email Lower'));
   assert.deepEqual(said(p), []);
   await back('W3', '--delete-added');
   assert.deepEqual(Object.keys(prd.objects).filter((k) => /Acme (Main|Sub)/.test(k)), []);
+});
+
+test('two workflows from files that say nothing of each other but an id: the called one is made first, and an id nobody knows is said', async () => {
+  const { readFolder } = await import('../src/gitfiles'), { mkdirSync } = await import('node:fs');
+  const id = (n: number) => `${String(n).repeat(8)}-cccc-4ccc-8ccc-cccccccccccc`;
+  mkdirSync('w/workflow', { recursive: true });
+  const file = (name: string, n: number, calls?: string) => writeFileSync(`w/workflow/${name}.json`, JSON.stringify({ type: 'WORKFLOW', name, id: id(n), object: { name, enabled: true, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } },
+    definition: { start: 'A', steps: { A: { actionId: 'sp:http', attributes: calls ? { url: `https://acme.example/workflows/execute/external/${calls}` } : {} } } } } }));
+  file('Acme Main', 1, id(2)); file('Acme Sub', 2);
+  const planned = async (run: string) => {
+    writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: ALL } }));
+    writeFileSync('g.json', JSON.stringify(readFolder('w')));
+    await cli('plan', '--bundle', 'g.json', '--run', `runs/${run}`, '--ticket', run, '--title', run, '--author', 'test-author');
+    return json(`runs/${run}/plan.json`);
+  };
+  assert.ok(!(await planned('G1')).cautions.some((c: any) => /^wf-(calls|unknown):/.test(c.id)));
+  await deploy('G1');
+  assert.deepEqual(Object.keys(env.prd.objects).filter((k) => /Acme (Main|Sub)/.test(k)), ['WORKFLOW::Acme Sub', 'WORKFLOW::Acme Main']);
+  assert.ok((env.prd.objects['WORKFLOW::Acme Main'] as any).object.definition.steps.A.attributes.url.endsWith((env.prd.objects['WORKFLOW::Acme Sub'] as any).self.id));
+  assert.equal(await cli('verify', '--run', 'runs/G1', '--actor', 'test-deployer'), 0);
+  // Once there, the main one keeps the address it has in the target: planned again, nothing changes.
+  const again = await planned('G2');
+  assert.deepEqual([again.adds, again.modifies], [[], {}]);
+  file('Acme Other', 3, id(7));
+  assert.match((await planned('G3')).cautions.find((c: any) => c.id === 'wf-unknown:WORKFLOW::Acme Other').text, /calls another workflow by its id \(77777777-.*can't find that workflow/);
+});
+
+test('files that name others by an id alone: every kind gets the name, and two workflows that call each other end with the ids of the target', async () => {
+  const { readFolder } = await import('../src/gitfiles'), { mkdirSync } = await import('node:fs');
+  const id = (n: number) => `${String(n).repeat(8)}-dddd-4ddd-8ddd-dddddddddddd`, hex = (n: number) => String(n).repeat(32);
+  const file = (dir: string, type: string, name: string, own: string, object: object) => { mkdirSync(`w/${dir}`, { recursive: true }); writeFileSync(`w/${dir}/${name}.json`, JSON.stringify({ type, name, id: own, object: { name, ...object } })); };
+  const flow = (name: string, n: number, calls: string) => file('workflow', 'WORKFLOW', name, id(n), { enabled: true, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'A', steps: { A: { actionId: 'sp:http', attributes: { url: `https://acme.example/workflows/execute/external/${calls}` } } } } });
+  flow('Acme One', 1, id(2)); flow('Acme Two', 2, id(1));
+  file('governance-group', 'GOVERNANCE_GROUP', 'Acme Approvers', id(3), {});
+  file('access-profile', 'ACCESS_PROFILE', 'Acme Basic', hex(4), {});
+  file('source', 'SOURCE', 'Acme HR', hex(5), {});
+  file('role', 'ROLE', 'Acme Role', hex(6), { accessRequestConfig: { approvalSchemes: [{ approverType: 'GOVERNANCE_GROUP', approverId: id(3) }, { approverType: 'WORKFLOW', approverId: id(1) }] }, membership: { criteria: { key: { type: 'ACCOUNT', sourceId: hex(5) } } } });
+  file('lifecycle-state', 'LIFECYCLE_STATE', 'Acme Staff - leaver', hex(7), { accessProfileIds: [hex(4)], accountActions: [{ action: 'DISABLE', sourceIds: [hex(5)] }] });
+  const refs = Object.fromEntries(readFolder('w').objects.map((o: any) => [o.self.name, (o.references ?? []).map((r: any) => `${r.type}::${r.name}`).sort()]));
+  assert.deepEqual(refs['Acme Role'], ['GOVERNANCE_GROUP::Acme Approvers', 'SOURCE::Acme HR', 'WORKFLOW::Acme One']);
+  assert.deepEqual(refs['Acme Staff - leaver'], ['ACCESS_PROFILE::Acme Basic', 'SOURCE::Acme HR']);
+  assert.deepEqual([refs['Acme One'], refs['Acme Two'], refs['Acme HR']], [['WORKFLOW::Acme Two'], ['WORKFLOW::Acme One'], []]);
+  // The two that call each other: no order fits both, so the first is written again once the second is there.
+  const both = readFolder('w'); writeFileSync('g.json', JSON.stringify({ ...both, objects: both.objects.filter((o) => o.self!.type === 'WORKFLOW') }));
+  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0, config_check_after_deploy: true }, extras: { features: ALL } }));
+  await cli('plan', '--bundle', 'g.json', '--run', 'runs/G4', '--ticket', 'G4', '--title', 'G4', '--author', 'test-author');
+  await deploy('G4');
+  const there = (n: string) => env.prd.objects[`WORKFLOW::${n}`] as any;
+  assert.ok(there('Acme One').object.definition.steps.A.attributes.url.endsWith(there('Acme Two').self.id), 'one calls two');
+  assert.ok(there('Acme Two').object.definition.steps.A.attributes.url.endsWith(there('Acme One').self.id), 'two calls one');
+  assert.equal(await cli('verify', '--run', 'runs/G4', '--actor', 'test-deployer'), 0);
 });
 
 test('values per tenant in lists: one entry, a part of an entry, several in the place of one, and the whole list', async () => {

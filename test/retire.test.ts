@@ -50,7 +50,7 @@ test('role, access profile and source of an application are deleted together in 
   assert.equal(p.risk.level, 'high');
   const said = p.cautions.map((c: any) => c.text).join('\n');
   assert.match(said, /SOURCE::Acme Old App is deleted from acme\. 1,240 accounts \(.*\) and .* go with it\..*can't bring back its accounts, entitlements, passwords/);
-  assert.match(said, /ROLE::Acme Old Role.* deleted from acme.*(lose|Nobody has)/);
+  assert.match(said, /ROLE::Acme Old Role.* deleted from acme.*(lose|No one has)/);
   assert.equal(await cli('approve', '--run', 'runs/T3', '--approver', 'approver'), 0);
   assert.equal(await cli('apply', '--run', 'runs/T3', '--actor', 'deployer'), 0);
   for (const k of [SRC, AP, ROLE]) assert.ok(!(k in prd.objects), `${k} is gone`);
@@ -109,7 +109,7 @@ test('many roles and access profiles are deleted 50 at a time after one look at 
   assert.equal(code, 0, p.blockers.join(' | '));
   const about = p.cautions.filter((x: any) => /^(retire|named):/.test(x.id));
   assert.equal(about.length, 1, 'one caution for what nobody has');
-  assert.match(about[0].text, /and 230 more are deleted from acme\. Nobody has any of them/);
+  assert.match(about[0].text, /and 230 more are deleted from acme\. No one has any of them/);
   assert.equal(await cli('approve', '--run', 'runs/T8', '--approver', 'approver'), 0);
   const before = prd.callTimes.length;
   assert.equal(await cli('apply', '--run', 'runs/T8', '--actor', 'deployer'), 0);

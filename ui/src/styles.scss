@@ -144,6 +144,8 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
   .table.stacks thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .table.stacks tbody, .table.stacks tr { display: block; } .table.stacks tr { padding: 12px 0; border-bottom: 1px solid var(--line); } .table.stacks tr:last-child { border-bottom: 0; }
   .table.stacks tbody td, .table.stacks tbody td:first-child, .table.stacks tbody td:last-child { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 0 12px; padding: 4px var(--list-edge, 20px); border: 0; overflow-wrap: anywhere; }
+  // A list inside the page that scrolls by itself hides its last line there.
+  .scroll { max-height: none; }
   .table.stacks td::before { content: attr(data-label); grid-row: 1 / span 4; color: var(--quiet); font-size: 13px; line-height: 24px; } .table.stacks td > * { grid-column: 2; }
 }
 .w600 { min-width: 600px; } .w760 { min-width: 760px; } .w860 { min-width: 800px; }

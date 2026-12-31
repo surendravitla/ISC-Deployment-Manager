@@ -375,7 +375,7 @@ Everything here only reads from the tenants.
 | Workflows | Trigger and steps in plain words; steps that change production (disable, delete, change access, call external systems) and workflows the deploy switches on are flagged. ISC has no workflow dry run. |
 | Lifecycle states | What each changed state now does (account actions, access, emails) and how many people are in it today |
 | Every object, whatever its kind | "People affected by each object", under "Who is affected": one line for each object with the number of people and how they are affected. For an identity profile or a transform: how many people get another lifecycle state, what that state does to them, and who gets or loses a role because their values change (SailPoint is asked about up to 300 people of a profile, picked at random. When the app's own answers are the same for all of them, it works out everybody else; otherwise the numbers are scaled up). For a source and its settings: people with an account on it. For rules, transforms, password policies, connectors and governance groups: what uses them, and the people behind that. For notification templates, branding and tenant settings: everybody in the tenant. For a workflow: its trigger and how often it has run. What SailPoint can't count before a deploy is shown as "Not known". The approval message has the same in short. The first names stand beside each number. **Show people** opens all of them in a panel at the side, 20 on a page: by object and by what happens to them, with a search, a file for Excel, and the query that finds the same people in SailPoint |
-| When it reaches people | SailPoint saves a role, access profile, identity profile or transform at once, but gives and removes access only when it processes identities: once a day, usually at 6:00 PM in the time zone of the tenant, or after someone selects Apply Changes on the Roles page, which processes every identity in the tenant. The plan and the page of a finished deployment say so |
+| When it reaches people | SailPoint saves a role, access profile, identity profile or transform at once, but gives and removes access only when it processes identities: changed roles once a day at 6:00 PM, and changed values of people at 8:00 AM and 8:00 PM, in the time zone of the tenant, or after someone selects Apply Changes on the Roles page, which processes every identity in the tenant. The plan and the page of a finished deployment say so |
 | Sources | Connection tested before and after deploy (only sources the deployment touches or refers to; `source_checks` in the policy can make it `all` or `none`; sources ISC can't test, such as delimited files, are marked as such), what changed (correlation, schema, provisioning, credentials), and the steps needed after deploy (secrets, first aggregation) |
 | What was checked | A table of every object, the checks that ran, and what couldn't be checked before deploy |
 
@@ -806,9 +806,9 @@ launcher, switching it on), the workflow and its launcher are deleted again befo
 ## Rollback
 
 Rollback restores every object the deployment changed from the snapshot taken at planning time. Configuration
-Hub can't delete, so objects the deployment **added** are listed for deletion: in the app the deployer ticks
-"Also delete the N objects this deployment added" (with a warning for sources, which take their accounts with
-them); on the command line, `rollback --delete-added`. Automatic rollbacks delete them only when
+Hub can't delete, so the app deletes the objects the deployment **created** itself. The page lists them first, with a
+warning for sources, which take their accounts with them, and the deployer can clear the box to keep them. On the command
+line, `rollback --delete-added` deletes them. Automatic rollbacks delete them only when
 `rollback_delete_added` is true in the policy. Cloud rules can only be removed by SailPoint and stay listed.
 
 - **Only some objects.** Several people often deploy under one change request, and one faulty object is no reason to take back the

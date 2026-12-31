@@ -25,7 +25,6 @@ import { SECRET_PREFIX, secretPart } from './secretvars';
 import { ExportDoc, SpItem, isRunState, keyOf, placeStates, withoutHistory } from './spconfig';
 import { isConnectorSource } from './connectorbuild';
 import { rewrite, typedValue, valueFor, wrongKind } from './tenantvalues';
-import { formRefs } from './workflowroute';
 
 export { SECRET_PREFIX };
 const MASK = '********';
@@ -333,12 +332,25 @@ export function sameIds(objects: GitItem[]): GitItem[] {
   });
 }
 
-/** A workflow names the form a step shows by its id alone. When the form has a file here with that id, the workflow gets its name too. */
-function withForms(objects: GitItem[]): GitItem[] {
-  const forms = new Map(objects.filter((o) => o.self?.type === 'FORM_DEFINITION').map((o) => [String(o.self!.id), String(o.self!.name)]));
+/**
+ * Objects name each other by their id alone in many places: the form a workflow shows, a workflow another one starts, the group that approves a
+ * request, the access profiles of a lifecycle state. When that object has a file here with that id, its name is put beside it. Only then is it
+ * made first, and does its id in the target take the place of this one.
+ */
+function withNamesOfIds(objects: GitItem[]): GitItem[] {
+  const by = new Map(objects.filter((o) => o.self?.id && o.self.name && o.self.type && isRefType(String(o.self.type))).map((o) => [plainId(String(o.self!.id)), { type: String(o.self!.type), name: String(o.self!.name) }]));
   return objects.map((it) => {
-    const more = it.self?.type !== 'WORKFLOW' ? [] : formRefs((it.object as any)?.definition).filter((id) => forms.has(id) && !it.references?.some((r) => r.type === 'FORM_DEFINITION' && r.id === id));
-    return more.length ? { ...it, references: [...(it.references ?? []), ...more.map((id) => ({ id, type: 'FORM_DEFINITION', name: forms.get(id)! }))] } : it;
+    const own = new Set([it.self?.id, (it.object as any)?.id, ...(it.references ?? []).map((r) => r.id)].filter(Boolean).map(plainId)), found = new Map<string, { id: string; type: string; name: string }>();
+    const walk = (v: any, k: string): void => {
+      if (typeof v === 'string') {
+        if (v.length < 32 || k === 'paramID' || /\$\.secrets\./.test(v)) return;
+        for (const [id] of v.matchAll(ID_TEXT)) { const x = own.has(plainId(id)) ? undefined : by.get(plainId(id)); if (x) found.set(plainId(id), { id, ...x }); }
+      } else if (Array.isArray(v)) v.forEach((x) => walk(x, k));
+      // One with its name beside it is found by that.
+      else if (v && typeof v === 'object') for (const [n, x] of Object.entries(v)) if (!(n === 'id' && typeof v.name === 'string' && v.name) && !(n === 'sourceId' && v.sourceName)) walk(x, n);
+    };
+    walk(it.object, '');
+    return found.size ? { ...it, references: [...(it.references ?? []), ...found.values()] } : it;
   });
 }
 
@@ -364,7 +376,7 @@ export function readFolder(folder: string, extraNames?: Set<string>): ExportDoc 
     }
   }
   if (!objects.length) throw new IscError('There are no object files in that folder. Each is <type>/<name>.json, as Export to Git writes them.');
-  return { version: 1, objects: sameIds(withForms(objects)) } as unknown as ExportDoc;
+  return { version: 1, objects: sameIds(withNamesOfIds(objects)) } as unknown as ExportDoc;
 }
 
 export const originOf = (b: ExportDoc | null | undefined): GitOrigin | null => ((b as any)?.git as GitOrigin | undefined) ?? null;

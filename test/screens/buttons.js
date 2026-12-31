@@ -497,11 +497,12 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     naming('Acme Naming', 'Naming'); naming('Acme Second', 'Naming Two');
     await newPlan('BTN-N1', ['Acme Naming', 'Acme Second']);
     await admin.click('[role=tab]:has-text("Who is affected")');
-    const row = admin.locator('section[aria-labelledby=reach] tr', { hasText: 'Acme Naming' }).first(), text = await row.innerText();
-    check('the first names stand beside the number', /29 people get it/.test(text) && /Get it: Acme Namer 1, .* and 24 more/.test(text), text);
+    const row = admin.locator('section[aria-labelledby=reach] .hits > li', { hasText: 'Acme Naming' }).first(), text = await row.innerText();
+    check('one line for what happens and to how many, and the names only when somebody asks', /29 people get it/.test(text) && !/Acme Namer/.test(text), text);
     const box = admin.locator('app-people-panel dialog'), rows = box.locator('tbody tr');
     check('the list is not on the page before somebody asks', await box.count() === 0);
-    await row.locator('button:has-text("Show people")').click();
+    await look(admin, 'Whom each object touches', 'whom-each-object');
+    await row.locator('button.show-people').first().click();
     await rows.first().waitFor();
     check('all of them in the panel, 20 on a page', await rows.count() === 20 && /1 to 20 of 29/.test(await box.innerText()), await box.innerText());
     await look(admin, 'People by name', 'people-by-name');

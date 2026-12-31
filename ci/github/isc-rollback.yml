@@ -6,7 +6,7 @@ on:
       pull_request: { description: "Number of the pull request that was deployed", required: true }
       reason:       { description: "Why", required: true }
       next_stage:   { description: "Roll back the second tenant (NEXT_STAGE) instead of the first", type: boolean, default: false }
-      delete_added: { description: "Also delete what it added. This can't be undone", type: boolean, default: false }
+      delete_added: { description: "Also delete what it created. This can't be undone", type: boolean, default: true }
       undo_later:   { description: "Also undo what others changed in its objects after it", type: boolean, default: false }
       only:         { description: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it", type: string, default: "" }
 permissions:

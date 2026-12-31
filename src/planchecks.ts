@@ -31,7 +31,7 @@ export function nameProblem(it: SpItem): string | null {
 }
 export const oddNames = (items: SpItem[]): Caution[] => items.flatMap((it) => {
   const why = nameProblem(it), key = keyOf(it);
-  return why ? [{ id: `odd-name:${key}`, key, text: `${key} is likely to be refused: ${why.replace(/\.$/, '')}. It would be held back, with what needs it, and the rest deployed. Give it a plain name in both tenants and plan again.` }] : [];
+  return why ? [{ id: `odd-name:${key}`, key, text: `${key} is likely to be refused: ${why.replace(/\.$/, '')}. The app would then skip it and everything that needs it, and deploy the rest. Give it a simple name in both tenants, then plan again.` }] : [];
 });
 
 const SAME = 4;
@@ -169,11 +169,11 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       const http = httpSteps(it);
       if (http.length && off) {
         // Not a blocker: the deploy holds the workflow back if it is still refused.
-        out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). ${off.plain} (seen ${off.lastSeen.slice(0, 10)}). `
-          + 'Unless SailPoint has switched it back on, this workflow will be held back and the rest still deploys.' });
+        out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). ${off.plain} SailPoint last said so on ${off.lastSeen.slice(0, 10)}. `
+          + 'If SailPoint still refuses it, the app skips this workflow and deploys the rest.' });
       } else if (http.length) {
-        out.cautions.push({ id: `http-maybe:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint has paused creating and changing such workflows on some tenants. `
-          + `If ${tenant} refuses it, this workflow is held back and the rest still deploys; it can be deployed later with "Deploy held-back objects".` });
+        out.cautions.push({ id: `http-maybe:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint does not allow such workflows on some tenants at the moment. `
+          + `If ${tenant} refuses it, the app skips this workflow and deploys the rest. You can deploy it later with "Deploy held-back objects".` });
       }
       const all = secretFields(it.object?.definition ?? {});
       // A credential typed into a step comes out of SailPoint's export as it is (it isn't masked).
@@ -188,8 +188,8 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       if (gone) out.blockers.push(`${key}: the export to Git took a secret out of its steps, and ${SECRET_REMOVED} stands in its place. Keep the secret in a workflow parameter in SailPoint, use the parameter in the step, and export the workflow again.`);
       if (typed.length) {
         out.cautions.push({ id: `typed-credentials:${key}`, key, text: `${key} has ${typed.length === 1 ? 'a credential' : `${typed.length} credentials`} typed into its steps `
-          + `(${typed.slice(0, 4).join(', ')}${typed.length > 4 ? ', ...' : ''}). SailPoint exports these as they are, so they are copied to ${tenant} unchanged `
-          + 'and anyone who can read an export of either tenant can see them. A workflow secret keeps a credential out of exports.' });
+          + `(${typed.slice(0, 4).join(', ')}${typed.length > 4 ? ', ...' : ''}). They are copied to ${tenant} as they are, `
+          + 'and anyone who can export this workflow can read them. Use a workflow secret instead.' });
       }
       // A reference to an earlier step's output ({{$.step.body.token}}) isn't a secret to set again.
       const secrets = all.filter((p) => {
@@ -198,11 +198,11 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       });
       if (secrets.length) {
         out.cautions.push({ id: `secrets:${key}`, key, text: `${key} has ${secrets.length === 1 ? 'a field that holds a secret' : `${secrets.length} fields that hold secrets`} `
-          + `(${secrets.slice(0, 4).join(', ')}${secrets.length > 4 ? ', ...' : ''}). SailPoint doesn't export secrets, so set them again in ${tenant} after the deploy.` });
+          + `(${secrets.slice(0, 4).join(', ')}${secrets.length > 4 ? ', ...' : ''}). SailPoint does not export secrets. Enter them again in ${tenant} after the deployment.` });
       }
       const bytes = Buffer.byteLength(JSON.stringify(it.object ?? {}));
       if (bytes > sizeWarn) {
-        out.cautions.push({ id: `size:${key}`, key, text: `${key} is ${(bytes / 1_000_000).toFixed(1)} MB. Workflows this large are slow to import and may be refused.` });
+        out.cautions.push({ id: `size:${key}`, key, text: `${key} is ${(bytes / 1_000_000).toFixed(1)} MB. SailPoint may be slow with such a large workflow, or refuse it.` });
       }
     }
   }
@@ -214,7 +214,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     const found = plainSecrets(it.object, declaredSecretNames(it.object));
     if (found.length) {
       out.cautions.push({ id: `plain-secret:${key}`, key, text: `${key} holds what looks like ${found.length === 1 ? 'a password or token' : `${found.length} passwords or tokens`} in plain text (${found.slice(0, 4).join(', ')}${found.length > 4 ? ', ...' : ''}). `
-        + `It would be copied to ${tenant} as it is, and anyone who can read an export of either tenant can see it.` });
+        + `It is copied to ${tenant} as it is, and anyone who can export this object can read it.` });
     }
   }
 
@@ -247,14 +247,14 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     if (have.size) await lacking(target, matching.flatMap((it) => (it.object as any).correlationConfigDetails.attributeAssignments.map((a: any) => String(a?.property ?? ''))), have);
     for (const it of matching) {
       const gaps = correlationGaps(it.object, have);
-      if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. SailPoint refuses such a source without a reason, or its accounts are matched to nobody. Correct its correlation, or create the attribute in ${tenant} first.` });
+      if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. SailPoint then refuses the source, or its accounts are not connected to anyone. Correct the correlation, or create the attribute in ${tenant} first.` });
     }
   }
 
   // A workflow keeps its numbers the way JavaScript does: SailPoint rounds a long one, whoever writes it.
   for (const it of bundle.objects.filter((x) => x.self?.type === 'WORKFLOW')) {
     const long = longNumbers(it.object);
-    if (long.length) out.cautions.push({ id: `long-number:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: SailPoint rounds a number of more than 15 digits in a workflow: ${long.slice(0, 3).map((n) => `${n} becomes ${BigInt(Number(n)).toString() === n ? n : JSON.stringify(Number(n))}`).join(', ')}. Write it as text, in quotes, to keep every digit.` });
+    if (long.length) out.cautions.push({ id: `long-number:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: SailPoint changes numbers with more than 15 digits in a workflow: ${long.slice(0, 3).map((n) => `${n} becomes ${BigInt(Number(n)).toString() === n ? n : JSON.stringify(Number(n))}`).join(', ')}. Put the number in quotes to keep every digit.` });
   }
 
   // Owners are looked up together, 40 names a search, instead of one search each.
@@ -284,13 +284,13 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     }
     const hits = found.get(name) ?? [];
     const of = keys.length === 1 ? keys[0] : `${keys.length} objects (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})`;
-    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. SailPoint may refuse the object or leave it without an owner.` });
+    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. SailPoint may refuse the object. Choose another owner.` });
     else if (hits.length > 1) out.blockers.push(`${hits.length} people in ${tenant} are named "${name}" (owner of ${of}), and SailPoint would take any of them. Choose the owner for ${tenant} on this page.`);
     else {
       const h = hits[0];
       const state = String(h.attributes?.cloudLifecycleState ?? '').toLowerCase();
       if (h.inactive === true || ['inactive', 'terminated', 'leaver'].includes(state)) {
-        out.cautions.push({ id: `owner-inactive:${name}`, key: keys[0], text: `The owner "${name}" of ${of} is inactive in ${tenant}${state ? ` (${state})` : ''}. Choose an active owner before the deploy.` });
+        out.cautions.push({ id: `owner-inactive:${name}`, key: keys[0], text: `The owner "${name}" of ${of} is inactive in ${tenant}${state ? ` (${state})` : ''}. Choose an active owner before you deploy.` });
       }
     }
   }

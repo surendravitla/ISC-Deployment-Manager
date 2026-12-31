@@ -4,7 +4,9 @@
  * than it was sent, or the object was changed again afterwards. When SailPoint says the object was last changed tells them apart.
  */
 import { moment } from './ratelimit';
-import { fieldWords } from './words';
+import { fieldWords, TYPE_LABELS } from './words';
+
+const typeLabel = (t: string): string => TYPE_LABELS[t] ?? t;
 
 export interface FieldChange { path: string; left?: unknown; right?: unknown }
 export interface Explained {
@@ -48,20 +50,27 @@ export function explainDifference(changes: FieldChange[], o: { tenant: string; s
   if (changes.length > 20) what.push(`And ${changes.length - 20} more fields.`);
   const wrote = Date.parse(o.wroteAt ?? ''), last = Date.parse(o.modified ?? '');
   if (wrote && last && last > wrote + LATER_MS) {
-    return { what, why: `This object was changed again on ${moment(new Date(last))}, after the deployment had written it (${moment(new Date(wrote))}). A person, another tool or a process in SailPoint did that. SailPoint's audit events for this object show who.`,
-      todo: 'If the later change is wanted, bring it into the sandbox or Git as well, so the next deployment does not undo it. If not, plan and deploy this object again.' };
+    return { what, why: `This object was changed again on ${moment(new Date(last))}, after the deployment had written it (${moment(new Date(wrote))}). Someone, or another tool, changed it. SailPoint's audit events for this object show who.`,
+      todo: 'If you want to keep that change, make it in the sandbox or in Git too. Otherwise the next deployment undoes it. If you do not want it, plan and deploy this object again.' };
   }
-  const nobody = wrote && last ? ' Nobody has changed the object since.' : '';
-  const accepted = 'The deployment wrote this object and SailPoint reported no error, but ';
+  const nobody = wrote && last ? ' No one changed the object after the deployment.' : '';
+  const accepted = 'SailPoint accepted this object without an error. ';
+  // The plan names another object where the tenant has an id: that id was sent, and SailPoint changed nothing.
+  const wrongId = other === changes.length ? changes.map((c) => /\b([A-Z][A-Z_]+)::([^"'/?#&]+)/.exec(typeof c.left === 'string' ? c.left : '')).filter((m, i) => m && /[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(String(changes[i].right))) : [];
+  if (wrongId.length && wrongId.length === changes.length) {
+    const names = [...new Set(wrongId.map((m) => `${typeLabel(m![1]).toLowerCase()} ${m![2]}`))].join(', ');
+    return { what: changes.map((c) => `${plainField(c.path)}: this should point to the ${names}, but it holds an id that ${o.tenant} does not know for it.`),
+      why: `The app sent the wrong id. SailPoint saved what it was sent.${nobody}`, todo: `Plan and deploy this object again. The ${names} is there now, so the app can put in the right id.` };
+  }
   if (added && !lost && !other) {
-    return { what, why: `${accepted}saved more than it was sent. Everything that was planned is there. SailPoint fills in such values by itself.${nobody}`,
-      todo: 'Usually nothing. Check that the additional value is fine. If it is, bring it into the sandbox or Git as well, and it is not reported again.',
+    return { what, why: `${accepted}All planned values are there. SailPoint added a value of its own.${nobody}`,
+      todo: 'Usually you do not have to do anything. If the added value is fine, add it in the sandbox or in Git too. Then it is not reported again.',
       ...(nobody && changes.every((c) => empty(c.left) && c.path !== 'enabled') ? { filledIn: true } : {}) };
   }
   if (lost && !added && !other) {
-    return { what, why: `${accepted}did not save ${lost === 1 && changes.length === 1 ? 'this value' : 'these values'}. This happens when a setting needs something the tenant does not have, such as a feature or a license, or when SailPoint ignores the field.${nobody}`,
-      todo: `Open the object in SailPoint and try to enter the value there. SailPoint then usually says why it does not take it. Run the checks again afterwards, or roll back.` };
+    return { what, why: `${accepted}But it did not save ${lost === 1 && changes.length === 1 ? 'this value' : 'these values'}. This happens when the tenant does not have the feature or license for it.${nobody}`,
+      todo: 'Open the object in SailPoint and enter the value there. SailPoint then usually tells you why it refuses it. After that, run the checks again or roll back.' };
   }
-  return { what, why: `${accepted}${o.tenant} has other values than it was sent.${nobody || ' Either SailPoint saved them differently, or they were changed right after the deployment: SailPoint gives no time of the last change for this kind of object, so the app can\'t tell which.'}`,
-    todo: 'Compare the values above. Correct the object in SailPoint and run the checks again, or roll the deployment back.' };
+  return { what, why: `${accepted}But the ${changes.length === 1 ? 'value' : 'values'} in ${o.tenant} ${changes.length === 1 ? 'is' : 'are'} not the planned ${changes.length === 1 ? 'one' : 'ones'}.${nobody || ' SailPoint does not say when this kind of object was last changed. So the app cannot tell if SailPoint saved it differently or if someone changed it.'}`,
+    todo: 'Compare the two values above. Correct the object in SailPoint and run the checks again, or roll back.' };
 }

@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember } from '../src/owners';
+import { applyOwners, cleanOwnerChoices, forget, mergeChoices, readRemembered, remember, searchPeople } from '../src/owners';
 import { ExportDoc } from '../src/spconfig';
 
 const doc = (): ExportDoc => ({
@@ -196,4 +196,17 @@ test('a new interactive workflow\'s trigger filter is pointed at the new workflo
   assert.equal(out.filter.$, "$[?(@.workflowid == 'aaaabbbb-cccc-dddd-eeee-ffff00001111')]");
   assert.equal(out.formDefinitionId, 'f-1');
   assert.equal(withOwnId('https://x/wf/1a2b3c4d00004000800000000000a001', '1a2b3c4d-0000-4000-8000-00000000a001', 'aaaabbbb-cccc-dddd-eeee-ffff00001111'), 'https://x/wf/aaaabbbbccccddddeeeeffff00001111');
+});
+
+test('people are found by a name with a hyphen, by part of it, and by their email', async () => {
+  const { setup } = await import('./helpers'), env = await setup();
+  try {
+    env.prd.addIdentity('h1', 'Mary-Ann Smith-Jones', 'Staff', { name: 'mary-ann.smith-jones', email: 'mary-ann.smith-jones@acme.example' });
+    env.prd.addIdentity('h2', 'Mary Smithers', 'Staff', { name: 'mary.smithers', email: 'mary.smithers@acme.example' });
+    const { IscClient } = await import('../src/client'), prod = new IscClient({ name: 'acme', baseUrl: env.prd.baseUrl, clientId: 'x', clientSecret: 'y' });
+    const who = async (text: string) => (await searchPeople(prod, text)).map((p) => p.id).sort();
+    for (const text of ['Smith-Jones', 'mary-ann', 'Mary-Ann Smith-Jo', "smith-jones, mary"]) assert.deepEqual(await who(text), ['h1'], text);
+    assert.deepEqual(await who('mary smith'), ['h1', 'h2']);
+    assert.deepEqual(await who('--'), []);
+  } finally { await env.stop(); }
 });

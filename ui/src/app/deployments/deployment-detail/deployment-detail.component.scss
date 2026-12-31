@@ -4,7 +4,7 @@
 .lines .actions { margin-top: 8px; } li > div.actions { margin-top: 0; }
 .person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); } .person > div { flex: 1 1 200px; }
 .flush { padding: 0; } .has { display: flex; gap: 6px; } .has app-icon { margin-top: 3px; }
-.show-people { margin-top: 8px; } .counter .linklike { padding: 0; }
+.counter .linklike { padding: 0; }
 .links { gap: 0; padding-block: 8px; } .links .linklike { padding: 0; }
 .added { max-height: 220px; overflow: auto; } details.panel-foot { padding-block: 4px; } .box fieldset p { margin: 0; }
 details ul.plain, details ol.plain { padding-bottom: 12px; } details .facts { padding: 0; }
@@ -13,3 +13,9 @@ details ul.plain, details ol.plain { padding-bottom: 12px; } details .facts { pa
 .lines > li.under { padding: 8px 0 12px 40px; } .differs { margin: 6px 0 0; padding-left: 18px; } .differs li { margin-bottom: 8px; } .differs .sub { margin-top: 2px; }
 .why { margin: 10px 0 0; max-width: 760px; font-weight: 600; overflow-wrap: anywhere; }
 .explain { margin: 8px 0 0; } .under details { margin-top: 8px; } .under summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+
+// Whom each object touches: the object, then one line for each thing that happens, with its number.
+.hits, .hits ul { list-style: none; margin: 0; padding: 0; } .hits > li { padding: 14px var(--list-edge, 20px); border-bottom: 1px solid var(--line); } .hits > li:last-child { border-bottom: 0; }
+.hit strong { overflow-wrap: anywhere; } .hits p { margin: 6px 0 0; max-width: 760px; overflow-wrap: anywhere; } .hits ul { margin-top: 6px; }
+.hits ul li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--hair); } .hits ul span { overflow-wrap: anywhere; }
+.hits summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--quiet); } .hits details p { margin: 0 0 6px; }

@@ -5,7 +5,7 @@
 #                   same plan is made again on the main branch, and "approve" and "deploy" are started by hand.
 # From the sandbox  Build > Pipelines > New pipeline, and a ticket: objects named in the selection file, without files.
 # Roll back         New pipeline, with the number of the deploy job (it is in the job's address) and a reason. "delete_added"
-#                   also deletes what was added.
+#                   says whether what it created is deleted too (it is, unless you choose false).
 # More approvals    Set APPROVALS below to as many as policy.json asks for (1 to 3). Each has its own job and has to be
 #                   started by somebody else. A line "Exception: the reason" in the commit or merge message, or the input
 #                   "exception", deploys without the values the stage asks for, and adds one more approval.
@@ -41,7 +41,7 @@ spec:
     exception: { default: "", description: "Deploy without missing values: why. Needs one more approval" }
     rollback_job: { default: "", description: "Roll back: number of the deploy job" }
     reason: { default: "Rolled back from the pipeline", description: "Roll back: why" }
-    delete_added: { default: "false", options: ["false", "true"], description: "Roll back: also delete what it added" }
+    delete_added: { default: "true", options: ["true", "false"], description: "Roll back: also delete what it created" }
     undo_later: { default: "false", options: ["false", "true"], description: "Roll back: also undo what others changed in its objects after it" }
     roll_back_only: { default: "", description: "Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it" }
 ---

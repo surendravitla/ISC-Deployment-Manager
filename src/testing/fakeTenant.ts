@@ -251,6 +251,8 @@ export class FakeTenant {
     return Object.keys(this.uploads);
   }
 
+  /** People SailPoint counts in an identity profile, by its id. */
+  profileCounts: Record<string, number> = {};
   addIdentity(id: string, name: string, profile: string, raw: Record<string, string>, direct: { type: string; name: string }[] = []): void {
     this.identities[id] = { name, profile, raw, attributes: {}, direct, access: [] };
     this.compute(id);
@@ -540,6 +542,7 @@ export class FakeTenant {
       for (const id of json().identityIds ?? []) if (this.identities[id]) this.compute(id);
       return this.send(res, 202, { id: newId(), type: 'QUARTZ' });
     }
+    if (m === 'GET' && (mm = path.match(/^\/identity-profiles\/v1\/([^/]+)$/)) && this.profileCounts[mm[1]] !== undefined) return this.send(res, 200, { id: mm[1], identityCount: this.profileCounts[mm[1]] });
     if (m === 'POST' && path === '/identity-profiles/v1/identity-preview') {
       const r = json();
       const i = this.identities[r.identityId];

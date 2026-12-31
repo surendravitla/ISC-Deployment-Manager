@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-374 cases. On a real tenant: 315 yes, 6 planned only, 37 not yet, 16 not needed there. A note says when only part of a case was tried.
+378 cases. On a real tenant: 321 yes, 6 planned only, 35 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -519,14 +519,18 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 361 | An earlier version of an object no deployment has changed | It is in the list: every object the app has a copy of | versions | Not yet |
 | 362 | The rule of a role that is in use changes: other people get it, those who had it lose it; then it is rolled back | The directory follows the plan both ways, once SailPoint has processed the people | live test | Yes. Ten in and nine out, and back again |
 | 363 | A main workflow and the one it calls, both new and both on | The called one is made and switched on first; the main one calls it by its id in the target | forum | Not yet |
-| 364 | The main one is on, the called one stays off: off in the sandbox, switched off by hand, or without credentials for its trigger | The plan names both and says why, also when the main one isn't in the deployment | forum | Not yet |
+| 364 | The main one is on, the called one stays off: off in the sandbox, switched off by hand, or without credentials for its trigger | The plan names both and says why, also when the main one isn't in the deployment | forum | Yes, for the one that is off |
 | 365 | Only the called workflow changes while the main one is on | The plan says who calls it while it is off for a few seconds | forum | Not yet |
 | 366 | Rollback of a main workflow and the one it calls | Both are gone, or as they were, on or off | forum | Not yet |
-| 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Not yet with several at once |
-| 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Not yet |
+| 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Yes. Two missing owners of one role: one replaced by a person, one by a stand-in |
+| 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Yes, for a role |
 | 369 | Attribute sync of a source: an attribute switched on, one switched off, and rolled back | Only those change; the plan says what SailPoint writes to the accounts from then on, and for how many people | everyfeature, reach | Yes. First name to a real directory; switching one off only as a rollback |
 | 370 | A role's rule and the values of its people change in one deployment | Both effects are said together, so nobody reads one of them alone | reach | Not yet |
 | 371 | A changed connector rule, and its rollback | Sent as a change of the rule that is there; waits for an admin of the tenant; the old text comes back | ruleapproval, e2e | Not yet |
-| 372 | Values change for the people of a large identity profile | SailPoint is asked about 300; when the app's own answers are the same, it works out all the others in minutes, so rare cases are not missed. When one differs, only SailPoint's answers count | reach | Not yet |
-| 373 | A changed transform or identity profile gives people other values, and a role that isn't in the deployment is given by them | The plan says at the top how many get or lose that role; when only some people were looked at and none of them is one, it names the role and what its rule looks at | reach | Not yet |
+| 372 | Values change for the people of a large identity profile | SailPoint is asked about 300; when the app's own answers are the same, it works out all the others in minutes, so rare cases are not missed. When one differs, only SailPoint's answers count | reach | Yes. 9,990 people in 89 seconds; before, 39 minutes |
+| 373 | A changed transform or identity profile gives people other values, and a role that isn't in the deployment is given by them | The plan says at the top how many get or lose that role; when only some people were looked at and none of them is one, it names the role and what its rule looks at | reach | Yes. Nine people of 9,990 were named, and exactly these nine left the group in the directory |
 | 374 | Attribute sync that is on already, and more attributes are switched on | The ones that are on stay on, the new ones are added, and a rollback takes only the new ones back | everyfeature, reach | Yes. Three more on a real directory: fields changed there by hand were written back |
+| 375 | A file in Git names another object by its id alone, and that object has a file too | Its name is found, the order is right, and the id of the target is put in; two workflows that call each other work as well | forum | Not yet |
+| 376 | A workflow calls another one by an id that no file, and nothing in the target, has | The plan says before the approval that the call will not work | forum | Not yet |
+| 377 | A rollback of a deployment that created objects | They are deleted, after the page has listed them; clear the box to keep them | buttons, rollbackpart | Yes |
+| 378 | An owner is looked for by a name with a hyphen, by the user name or by email | The person is found | owners | Not yet |

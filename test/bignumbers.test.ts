@@ -65,7 +65,7 @@ test('a long number in a workflow: the plan says that SailPoint rounds it, and w
     await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/L1', '--ticket', 'L1', '--title', 'L1', '--author', 'a', '--canaries', 'canaries.txt');
   } finally { delete process.env.ISCDM_POLICY; }
   const c = JSON.parse(readFileSync('runs/L1/plan.json', 'utf8')).cautions.map((x: any) => x.text).join('\n');
-  assert.match(c, new RegExp(`${BIG} becomes 1234567890123456800\\. Write it as text, in quotes`));
+  assert.match(c, new RegExp(`${BIG} becomes 1234567890123456800\\. Put the number in quotes`));
 });
 
 test('a workflow somebody starts by hand names itself in its trigger: without an id in its file, that one is its id', () => {

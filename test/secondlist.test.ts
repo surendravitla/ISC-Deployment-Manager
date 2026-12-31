@@ -36,7 +36,7 @@ test('an identity profile that moves people to another lifecycle state: how many
   await plan('CHG80', ['IDENTITY_PROFILE::Acme People'], { min_approvals: 1, people_looked_at: 40, approval_rules: [{ name: 'Many people', when: { people_over: 30 }, require: { count: 2 } }] });
   const p = json('runs/CHG80/plan.json'), s = p.impact.profiles['Acme People'].sample;
   assert.deepEqual([s.people, s.looked, s.stateChanges, s.moves], [100, 40, 10, { 'active to inactive': 10 }]);
-  assert.match(JSON.stringify(p.analysis.findings), /About 25 of the 100 people in the identity profile \\"Acme People\\" get another lifecycle state/);
+  assert.match(JSON.stringify(p.analysis.findings), /About 25 of the 100 people in the identity profile \\"Acme People\\" get a new lifecycle state/);
   // Asked for an approval, the highest number it can be counts.
   assert.ok(p.analysis.stateMoves[0].people === 25 && peopleAffected(p.analysis) > 30, JSON.stringify(p.analysis.stateMoves));
   assert.ok(p.approvalRequirements.some((r: any) => r.name === 'Many people' && r.count === 2), JSON.stringify(p.approvalRequirements));
@@ -77,7 +77,7 @@ test('renamed objects and names that differ by accents are pointed out; unlike o
   const role = (name: string, more: object = {}) => item('ROLE', name, { name, description: `The role ${name}`, requestable: true, accessProfiles: [{ type: 'ACCESS_PROFILE', id: `${name}-1`, name: 'Acme Desk' }], membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Sales' } }, ...more }, name);
   const doc = (...objects: any[]) => ({ version: 1, tenant: 't', objects }) as any;
   const is = looksRenamed(['ROLE::Sales Staff'], doc(role('Sales Staff')), doc(role('Sales People'), role('Other', { requestable: false })));
-  assert.match(is[0].text, /looks like "Sales People" of the target under another name/);
+  assert.match(is[0].text, /is the same as "Sales People" in the target, except for the name/);
   assert.deepEqual(looksRenamed(['ROLE::Sales Staff'], doc(role('Sales Staff')), doc(role('One'), role('Two'))), [], 'two alike say nothing');
   assert.deepEqual(looksRenamed(['ROLE::A'], doc(item('ROLE', 'A', { name: 'A' }, 'a')), doc(item('ROLE', 'B', { name: 'B' }, 'b'))), []);
   assert.match(nearlyThere(['ROLE::Vert\u00e9 Team'], doc(role('Verte Team')))[0].text, /the accents differ/);

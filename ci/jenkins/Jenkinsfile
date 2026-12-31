@@ -40,7 +40,7 @@ pipeline {
     string(name: 'DEPLOYMENT', defaultValue: '', description: 'Roll back: number of the build that deployed')
     string(name: 'STAGE', defaultValue: '', description: 'Roll back: which stage of the path, or first. Empty: the last one deployed')
     string(name: 'REASON', defaultValue: '', description: 'Roll back: why')
-    booleanParam(name: 'DELETE_ADDED', defaultValue: false, description: 'Roll back: also delete what it added')
+    booleanParam(name: 'DELETE_ADDED', defaultValue: true, description: 'Roll back: also delete what it created')
     booleanParam(name: 'UNDO_LATER', defaultValue: false, description: 'Roll back: also undo what others changed in its objects after it')
     string(name: 'ROLL_BACK_ONLY', defaultValue: '', description: 'Roll back only these objects, such as ROLE::Acme Finance, WORKFLOW::Acme Joiner. Empty: all of it')
   }

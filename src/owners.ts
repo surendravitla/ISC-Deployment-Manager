@@ -126,12 +126,15 @@ function person(h: any): Person {
   };
 }
 
-/** People in the target whose name, display name or email starts with the text. Reads only. */
+/** People in the target whose name, display name, user name or email starts with the text. Reads only. */
 export async function searchPeople(target: IscClient, text: string, limit = 15): Promise<Person[]> {
   const t = text.trim().replace(/[*?]/g, '');
   if (t.length < 2) return [];
-  const words = t.split(/\s+/).filter(Boolean).slice(0, 4);
-  const one = (w: string) => { const e = escape(w.toLowerCase()); return `(name:${e}* OR displayName:${e}* OR email:${e}*)`; };
+  const words = t.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 4);
+  // SailPoint keeps "Smith-Jones" as two words, and a word with the hyphen in it finds neither: each part is asked for by itself.
+  const parts = (w: string) => w.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const holds = (field: string, w: string) => parts(w).map((x) => `${field}:${x}*`).join(' AND ');
+  const one = (w: string) => { const e = escape(w); return `(${['name', 'displayName', 'attributes.uid'].filter(() => parts(w).length).map((f) => `(${holds(f, w)}) OR `).join('')}email:${e}*)`; };
   const r = await target.request<any[]>('Find people', 'POST', '/search/v1', {
     params: { limit },
     data: { indices: ['identities'], query: { query: words.map(one).join(' AND ') }, sort: ['displayName'] },

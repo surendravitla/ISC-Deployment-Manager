@@ -49,6 +49,11 @@ export function workflowsCalled(key: string, definition: unknown, known: Map<str
   return [...new Set(ids.map((id) => known.get(plainId(id))).filter((k): k is string => !!k && k.toLowerCase() !== key.toLowerCase()))].sort();
 }
 export const idKey = plainId;
+/** Ids of workflows in the addresses a workflow calls that belong to none of `known`. */
+export function workflowsUnknown(definition: unknown, known: Map<string, string>): string[] {
+  const text = JSON.stringify((definition as { steps?: unknown } | undefined)?.steps ?? {});
+  return [...new Set([...text.matchAll(/\/workflows\/(?:execute\/(?:external|test)\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/gi)].map((m) => m[1]).filter((id) => !known.has(plainId(id))))];
+}
 
 export interface WorkflowPlan {
   key: string;

@@ -336,14 +336,14 @@ test('plan checks: an HTTP-action workflow is never a blocker; once the tenant h
   const flow = item('WORKFLOW', 'Acme joiner', { definition: { start: 'Call', steps: { Call: { actionId: 'sp:http', attributes: { url: 'https://hr.acme.example' } } } } });
   let r = await planChecks(client, { objects: [flow] } as any);
   assert.equal(r.blockers.length, 0);
-  assert.match(r.cautions[0].text, /^WORKFLOW::Acme joiner has an HTTP action \(Call\).*held back and the rest still deploys/);
+  assert.match(r.cautions[0].text, /^WORKFLOW::Acme joiner has an HTTP action \(Call\).*skips this workflow and deploys the rest/);
   await changeObservations('acme', (o) => noteFeatureOffFor(o));
   r = await planChecks(client, { objects: [flow] } as any);
   assert.equal(r.blockers.length, 0);
-  assert.match(r.cautions[0].text, /SailPoint has switched off .* on acme\..*\(seen 2026-12-15\)\. Unless SailPoint has switched it back on/);
+  assert.match(r.cautions[0].text, /SailPoint has switched off .* on acme\..*SailPoint last said so on 2026-12-15\. If SailPoint still refuses it/);
   await changeObservations('acme', (o) => markFeatureFixed(o, 'workflow-http-action', 'Test approver'));
   r = await planChecks(client, { objects: [flow] } as any);
-  assert.match(r.cautions[0].text, /SailPoint has paused creating and changing such workflows/);
+  assert.match(r.cautions[0].text, /SailPoint does not allow such workflows on some tenants/);
 });
 
 function noteFeatureOffFor(o: any): void {
