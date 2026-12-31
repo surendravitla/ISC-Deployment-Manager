@@ -15,7 +15,7 @@ permissions:
   pull-requests: write
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.114
+  APP_VERSION: v1.2.0-rc.115
 jobs:
   export:
     runs-on: ubuntu-latest
