@@ -607,6 +607,9 @@ export class FakeTenant {
         if (type === 'SOD_POLICY' && m === 'PUT' && (it.object as any)?.type === 'GENERAL' && b.policyQuery !== (it.object as any).policyQuery) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
         if (m === 'PATCH' && this.ignorePatch.delete(it.self!.name!)) return this.send(res, 200, it.object);
         if (m === 'PATCH') {
+          // The states a profile comes with: SailPoint lets nobody change these.
+          const fixed = lc && (it.object as any)?.ownOfSailPoint ? (b as any[]).map((op) => String(op.path).slice(1)).find((f) => ['name', 'priority'].includes(f)) : undefined;
+          if (fixed) return this.send(res, 400, { messages: [{ text: `Read only field "${fixed}" cannot be updated.` }] });
           if ((b as any[]).some((op) => this.refusedFields.has(String(op.path).slice(1)))) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
           for (const op of b as any[]) {
             if (op.op !== 'replace' && op.op !== 'add') return this.send(res, 400, { error: `unsupported op ${op.op}` });

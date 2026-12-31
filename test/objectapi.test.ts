@@ -349,6 +349,24 @@ test('a state SailPoint gives a new profile a moment later is updated, not creat
   }
 });
 
+test('what SailPoint lets nobody change of a profile\'s first states stays, and the deployment goes on', async () => {
+  const { env } = await world();
+  const { sbx, prd } = env;
+  try {
+    const prof = sbx.objects['IDENTITY_PROFILE::Employees'].self!;
+    sbx.add(item('LIFECYCLE_STATE', 'active', { technicalName: 'active', enabled: true, priority: 10, description: 'ours', identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
+    assert.equal(await planAndApprove('O9B', ['LIFECYCLE_STATE::active'], ['--skip-analysis']), 0);
+    prd.lateStates.push({ name: 'Active', technicalName: 'active', enabled: false, priority: 20, description: null, ownOfSailPoint: true });
+    assert.equal(await run('apply', '--run', 'runs/O9B', '--actor', 'test-deployer'), 0);
+    const [st] = Object.values(prd.objects).filter((o) => (o.object as any)?.technicalName === 'active').map((o) => o.object as any);
+    assert.deepEqual([st.name, st.priority, st.enabled, st.description], ['Active', 20, true, 'ours']);
+    const [change] = JSON.parse(readFileSync('runs/O9B/deploy.json', 'utf8')).objects;
+    assert.deepEqual(change.kept, ['name', 'priority']);
+  } finally {
+    await env.stop();
+  }
+});
+
 test('what an object names by id alone becomes the target\'s own: access profiles, segments, approval steps, forms', async () => {
   const { env, prdAd } = await world();
   const { sbx, prd } = env;

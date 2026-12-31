@@ -2279,6 +2279,13 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
     cfg = cfg ?? { mismatched: {}, missing: [], otherChanges: [] };
     cfg.mismatched[c.key] = [...new Set([...(cfg.mismatched[c.key] ?? []), ...c.notCleared])];
   }
+  // What SailPoint lets nobody change stays as it made it, and is no fault of the deployment.
+  for (const c of run.load<DeployRecord | null>('deploy.json', null)?.objects ?? []) {
+    if (!c.kept?.length || !cfg?.mismatched[c.key]) continue;
+    const left = cfg.mismatched[c.key].filter((f) => !c.kept!.includes(f));
+    if (left.length) cfg.mismatched[c.key] = left; else { delete cfg.mismatched[c.key]; delete cfg.values?.[c.key]; delete cfg.explained?.[c.key]; }
+    run.audit('fields-kept', actor, { key: c.key, fields: c.kept, reason: 'SailPoint made this object itself and lets nobody change them' });
+  }
   const cfgOk = !cfg || (cfg.missing.length === 0 && !cfg.notDeleted?.length && Object.keys(cfg.mismatched).length === 0);
   const own = await runSmoke(target, policy.smoke_checks, String(p.stage ?? ''));
   const passed = newlyFailing.length === 0 && Object.keys(cls.unexpected).length === 0 && cfgOk && own.every((x) => x.ok);

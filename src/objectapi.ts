@@ -86,6 +86,8 @@ export interface ObjectChange {
   fields?: string[];
   /** Fields that are not as planned: SailPoint kept one filled that should be empty, or doesn't take one it has added elsewhere. */
   notCleared?: string[];
+  /** Fields of an object SailPoint made itself and lets nobody change: the name of a profile's first states. They stay as they are. */
+  kept?: string[];
 }
 
 const LIVE = new Set(['IDENTITY', 'ENTITLEMENT', 'CLUSTER']);
@@ -430,7 +432,7 @@ async function createWith(client: IscClient, type: string, body: any, b: any): P
 
 const nothingIn = (v: unknown): boolean => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 
-async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<{ fields: string[]; notCleared: string[] }> {
+async function updateOne(client: IscClient, type: string, id: string, body: any, current: any): Promise<{ fields: string[]; notCleared: string[]; kept?: string[] }> {
   const fixed = (FIXED[type] ?? []).filter((f) => body[f] !== undefined && !same(body[f], current?.[f]));
   if (fixed.length) throw new IscError(`${type} "${body.name}": SailPoint doesn't let ${fixed.map(fieldWord).join(' and ')} of an existing one be changed. Give the changed one a new name, or delete it in the target and deploy it again.`);
   const fields = FIELDS[type].filter((f) => body[f] !== undefined && !(FIXED[type] ?? []).includes(f) && !same(body[f], current?.[f]));
@@ -456,7 +458,9 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
   };
   const ops = fields.map((f) => ({ op: 'replace', path: `/${f}`, value: body[f] }));
   // SailPoint often refuses a whole change without saying which part it doesn't take: then one field at a time, and the refused ones are named.
+  const kept: string[] = [], isKept = (e: unknown): boolean => type === 'LIFECYCLE_STATE' && /read.only field/i.test(String((e as Error)?.message ?? ''));
   if (ops.length) await write(ops).catch(async (e) => {
+    if (ops.length === 1 && isKept(e)) { kept.push(ops[0].path.slice(1)); return; }
     const single = ['GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'LIFECYCLE_STATE'].includes(type);
     if (!single || ops.length < 2 || !(e instanceof IscError) || e.status !== 400) throw e;
     let open = ops;
@@ -478,6 +482,11 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
       });
       open = refused;
     }
+    const own = why.filter((x) => isKept(x.e)).map((x) => x.field);
+    kept.push(...own);
+    open = open.filter((op) => !own.includes(op.path.slice(1)));
+    why = why.filter((x) => !own.includes(x.field));
+    if (!open.length) return;
     if (open.length === ops.length) throw e;
     if (open.length) throw Object.assign(new IscError(`SailPoint refused ${open.length === 1 ? 'this field' : 'these fields'} of ${body.name}: ${why.map((x) => `${x.field} = ${JSON.stringify(body[x.field]).slice(0, 200)}`).join('; ')}. The others were written. Its answer: ${(why[0].e as Error).message}`), { status: 400, partly: true });
   });
@@ -505,7 +514,7 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
     }
     left = await filled();
   }
-  return { fields, notCleared: [...left, ...notTaken] };
+  return { fields: fields.filter((f) => !kept.includes(f)), notCleared: [...left, ...notTaken], ...(kept.length ? { kept } : {}) };
 }
 
 /** One object as the target has it now; null for a type with no call of its own here. */
@@ -700,24 +709,24 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         const id = String(cur.self?.id ?? cur.object?.id);
         say(`Updating ${key}`);
         o.onWriting?.(key, 'updated');
-        const { fields, notCleared } = await updateOne(client, type, id, body, cur.object ?? {});
+        const { fields, notCleared, kept } = await updateOne(client, type, id, body, cur.object ?? {});
         if (waitsFor(it)) revisit.push({ it, id });
-        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields, ...(notCleared.length ? { notCleared } : {}) });
+        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields, ...(notCleared.length ? { notCleared } : {}), ...(kept ? { kept } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       } else {
         say(`Creating ${key}`);
         o.onWriting?.(key, 'created');
-        let id: string, notTaken: string[] = [];
+        let id: string, notTaken: string[] = [], kept: string[] | undefined;
         try { ({ id, notTaken } = await createOne(client, type, body)); } catch (e) {
           // It came between the look and the call.
           const now = type === 'LIFECYCLE_STATE' && e instanceof IscError && [400, 409].includes(e.status ?? 0) ? await stateThere(client, body) : undefined;
           if (!now) throw e;
           id = now.self!.id!;
-          await updateOne(client, type, id, body, now.object ?? {});
+          ({ kept } = await updateOne(client, type, id, body, now.object ?? {}));
         }
         if (waitsFor(it)) revisit.push({ it, id });
         r.created(key, id, it.self?.id ? String(it.self.id) : undefined);
-        changes.push({ key, action: 'created', id, ...(notTaken.length ? { notCleared: notTaken } : {}) });
+        changes.push({ key, action: 'created', id, ...(notTaken.length ? { notCleared: notTaken } : {}), ...(kept ? { kept } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       }
     } catch (e) {
