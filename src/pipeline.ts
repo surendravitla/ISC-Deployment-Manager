@@ -45,7 +45,7 @@ import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, connectorSent, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, shownValue, secretPaths } from './secrets';
 import { checkRules, checkRunRules } from './ruleapproval';
-import { SourceCheck, Snapshot, checkSources, classify, processIdentities, snapshotIdentities } from './sanity';
+import { SourceCheck, Snapshot, checkSources, classify, notYet, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
 import { Weight, points, said } from './priority';
@@ -1960,6 +1960,8 @@ export interface VerifyResult {
   waitingForSecrets?: SourceCheck[];
   expectedChanges: Record<string, string[]>;
   unexpectedChanges: Record<string, string[]>;
+  /** Test identities whose planned new values SailPoint has not applied yet. */
+  notYet?: string[];
   configCheck?: ConfigCheck;
   /** The checks of Settings, "Your own checks after a deploy". */
   ownChecks?: SmokeResult[];
@@ -2273,7 +2275,7 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
   }
   const after = ids.length ? await snapshotIdentities(target, ids) : {};
   run.save('canaries-after.json', after);
-  const cls = classify(before, after, p.impact.expected ?? {});
+  const cls = classify(before, after, p.impact.expected ?? {}), waits = notYet(before, after, p.impact.expected ?? {});
   let cfg = checks.config_check_after_deploy ? await configCheck(run, target, policy) : undefined;
   // A field this deployment empties and SailPoint kept filled is a difference, also without the full check.
   for (const c of run.load<DeployRecord | null>('deploy.json', null)?.objects ?? []) {
@@ -2297,7 +2299,7 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
   const out: VerifyResult = {
     at: now(), passed, sourcesAfter, newlyFailingSources: newlyFailing,
     ...(waitingForSecrets.length ? { waitingForSecrets } : {}),
-    expectedChanges: cls.expected, unexpectedChanges: cls.unexpected, configCheck: cfg, ...(own.length ? { ownChecks: own } : {}),
+    expectedChanges: cls.expected, unexpectedChanges: cls.unexpected, ...(waits.length ? { notYet: waits } : {}), configCheck: cfg, ...(own.length ? { ownChecks: own } : {}),
     onFailure: passed ? undefined : checks.on_verify_failure,
   };
   if (passed && checks.watch_after_hours > 0) {

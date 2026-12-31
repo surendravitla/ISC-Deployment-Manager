@@ -257,7 +257,11 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
       }
       if (Object.keys(changes).length) {
         entry.identities[id] = { name: canaries[id]?.name, changes };
-        out.expected[id] = { ...(out.expected[id] ?? {}), ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.to])) };
+        const was = new Map(Object.entries(canaries[id]?.attributes ?? {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')])), will = new Map(was);
+        for (const [k, v] of Object.entries(changes)) { was.set(k.toLowerCase(), String(v.from ?? '')); will.set(k.toLowerCase(), String(v.to ?? '')); }
+        const follows = new Set<string>('cloudLifecycleState' in changes ? ['gained', 'lost'] : []);
+        for (const r of roles) { const a = fits(r.criteria, was), b = fits(r.criteria, will); if (a !== null && b !== null && a !== b) follows.add(b ? 'gained' : 'lost'); }
+        out.expected[id] = { ...(out.expected[id] ?? {}), ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.to])), ...(follows.size ? { __follows: [...follows] } : {}) };
       }
     }
     if (people && there.has(key) && looked++ < PROFILES) {

@@ -44,6 +44,20 @@ test('regression diff of canary identities', () => {
   assert.ok(diffs.includes('access gained: ROLE:Admin'));
 });
 
+test('after a deployment: a planned new state and the access that follows are as planned; what SailPoint has not applied yet is named', async () => {
+  const { classify, notYet } = await import('../src/sanity');
+  const was = { name: 'Leo', attributes: { cloudLifecycleState: 'active', department: 'Lab' }, lifecycleState: 'Active', access: ['ROLE:Base', 'ROLE:Lab'] };
+  const plan = { 1: { cloudLifecycleState: 'leaver', __follows: ['gained', 'lost'] } };
+  const left = { ...was, attributes: { ...was.attributes, cloudLifecycleState: 'leaver' }, lifecycleState: 'Leaver', access: [] };
+  assert.deepEqual(classify({ 1: was }, { 1: left }, plan).unexpected, {});
+  assert.deepEqual(notYet({ 1: was }, { 1: left }, plan), []);
+  assert.deepEqual(notYet({ 1: was }, { 1: was }, plan), ['Leo']);
+  // Without a plan for it the same is no small thing.
+  assert.equal(classify({ 1: was }, { 1: left }, {}).unexpected['1 (Leo)'].length, 4);
+  assert.deepEqual(classify({ 1: was }, { 1: { ...was, access: ['ROLE:Base'] } }, { 1: { department: 'Office', __follows: ['lost'] } }).unexpected, {});
+  assert.equal(Object.keys(classify({ 1: was }, { 1: { ...was, access: [...was.access, 'ROLE:Admin'] } }, { 1: { department: 'Office', __follows: ['lost'] } }).unexpected).length, 1);
+});
+
 test('drift command exit codes', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'iscdm-off-'));
   const l = join(dir, 'l.json');

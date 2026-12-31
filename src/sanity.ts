@@ -179,6 +179,13 @@ export function compareSnapshots(before: Snapshot, after: Snapshot, ignore = new
 }
 
 /** Splits differences into ones the plan predicted and ones it didn't. */
+/** Test identities whose planned new values SailPoint has not applied yet: it does that when it next processes them. */
+export function notYet(before: Snapshot, after: Snapshot, expected: Record<string, Record<string, unknown>>): string[] {
+  return Object.entries(expected).filter(([id, want]) => before[id] && after[id] && !after[id].missing
+    && Object.entries(want).some(([k, v]) => !k.startsWith('__') && fmt((before[id].attributes ?? {})[k]) === fmt((after[id].attributes ?? {})[k]) && fmt(v) !== fmt((after[id].attributes ?? {})[k])))
+    .map(([id]) => String(after[id].name ?? id)).sort();
+}
+
 export function classify(before: Snapshot, after: Snapshot, expected: Record<string, Record<string, unknown>>) {
   const out: { expected: Record<string, string[]>; unexpected: Record<string, string[]> } = { expected: {}, unexpected: {} };
   for (const [label, diffs] of Object.entries(compareSnapshots(before, after))) {
@@ -193,7 +200,10 @@ export function classify(before: Snapshot, after: Snapshot, expected: Record<str
         // Access changes the plan predicted (roles and access profiles), stored as "gained:TYPE:name".
         const access = (predicted.__access as string[] | undefined) ?? [];
         const [dir, item] = d.startsWith('access gained: ') ? ['gained', d.slice(15)] : ['lost', d.slice(13)];
-        if (access.includes(`${dir}:${item}`)) bucket = 'expected';
+        // Access that follows from the planned new values: a role by its rule, or what the new lifecycle state gives and takes.
+        if (access.includes(`${dir}:${item}`) || ((predicted.__follows as string[] | undefined) ?? []).includes(dir)) bucket = 'expected';
+      } else if (d.startsWith('lifecycleState: ')) {
+        if (String(predicted.cloudLifecycleState ?? '\u0000').toLowerCase() === String(d.split(' → ').pop() ?? '').replace(/^"|"$/g, '').toLowerCase()) bucket = 'expected';
       }
       (out[bucket][label] ??= []).push(d);
     }

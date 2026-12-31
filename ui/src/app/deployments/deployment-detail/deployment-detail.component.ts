@@ -733,7 +733,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly verify = computed(() => this.data()?.verify as {
     passed: boolean; newlyFailingSources: { name: string; detail: string }[]; sourcesAfter?: { name: string; ok: boolean | null }[]
     waitingForSecrets?: { name: string; detail: string }[]; ownChecks?: { name: string; ok: boolean; detail: string }[];
-    expectedChanges: Record<string, string[]>; unexpectedChanges: Record<string, string[]>;
+    notYet?: string[]; expectedChanges: Record<string, string[]>; unexpectedChanges: Record<string, string[]>;
   } | null);
   readonly unexpected = computed(() => Object.entries(this.verify()?.unexpectedChanges ?? {}));
   /** Sources whose connection test failed before the deploy too: no fault of it, but not working either. */
