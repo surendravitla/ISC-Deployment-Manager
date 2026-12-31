@@ -51,9 +51,9 @@ test('every kind of object says whom it touches, and how', async () => {
   says('SOURCE::HR', /1 person has an account on it/, 1);
   says('LIFECYCLE_STATE::leaver', /in this state today\. What changes happens/);
   says('ACCESS_PROFILE::CRM Users', /2 people have it today and keep the same access/, 0);
-  says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it yet/);
-  says('TRANSFORM::Lonely', /nobody is touched/, 0);
-  says('NOTIFICATION_TEMPLATE::Welcome', /whole tenant: 4 people can get this notification/, 4);
+  says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so nobody is touched/);
+  says('TRANSFORM::Lonely', /Nothing in the target uses it, so nobody is touched/, 0);
+  says('NOTIFICATION_TEMPLATE::Welcome', /whole tenant: 4 people/, 4);
   says('WORKFLOW::Cleanup', /can't be counted before\. It has run 12 times so far/, null);
   assert.match(readFileSync('runs/R1/plan.md', 'utf8'), /Who each object touches/);
   assert.match(reachInShort(plan.analysis.reach), /^Identity profile Staff: 2 people|^Notification/);

@@ -20,14 +20,11 @@ export interface Reach {
 /** Settings of one source, named "<source> / <what>" or like the source itself. */
 const OF_SOURCE = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING', 'CONNECTOR_FILE', 'BRANDING_LOGO']);
 /** Settings that hold for the whole tenant. */
-const EVERYONE: Record<string, string> = {
-  IDENTITY_OBJECT_CONFIG: 'can get these identity attributes', NOTIFICATION_TEMPLATE: 'can get this notification', BRANDING_CONFIG: 'can see this branding',
-  ORG_CONFIG: 'are in the tenant these settings hold for', ACCESS_REQUEST_CONFIG: 'are in the tenant these request rules hold for', PASSWORD_INSTRUCTION: 'can see these password instructions',
-};
+const EVERYONE = new Set(['IDENTITY_OBJECT_CONFIG', 'NOTIFICATION_TEMPLATE', 'BRANDING_CONFIG', 'ORG_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION']);
 /** Kinds that reach people only through what uses them, and what can use them. */
 const THROUGH: Record<string, string[]> = {
   TRANSFORM: ['TRANSFORM', 'IDENTITY_PROFILE', 'SOURCE'], RULE: ['TRANSFORM', 'IDENTITY_PROFILE', 'SOURCE', 'ROLE'], CONNECTOR_RULE: ['SOURCE', 'TRANSFORM'],
-  PASSWORD_POLICY: ['SOURCE'], CUSTOM_CONNECTOR: ['SOURCE'], FORM_DEFINITION: ['WORKFLOW'], GOVERNANCE_GROUP: ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'WORKFLOW'], SERVICE_DESK_INTEGRATION: [],
+  PASSWORD_POLICY: ['SOURCE'], CUSTOM_CONNECTOR: ['SOURCE'], FORM_DEFINITION: ['WORKFLOW'], GOVERNANCE_GROUP: ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'WORKFLOW'],
 };
 const MOST = 20;
 
@@ -148,7 +145,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const smp = inp.samples?.[name];
       if (smp?.looked) return { people: smp.people, what: `${persons(smp.people, 'is', 'are')} in it. ${sampleWords(name, smp, inp)}` };
       const n = await count(`identityProfile.name.exact:${q(name)}`);
-      return { people: n, what: n === null ? notCounted : `${persons(n, 'is', 'are')} in it.${n ? ' Whose values change could not be previewed.' : ''}` };
+      return { people: n, what: n === null ? notCounted : `${persons(n, 'is', 'are')} in it.${n ? ` Whose values change could not be worked out${smp?.because ? `: ${smp.because}` : '.'}` : ''}` };
     }
     if (type === 'LIFECYCLE_STATE') {
       const r = a.lifecycle.find((x) => x.key === key);
@@ -168,20 +165,27 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const w = a.workflows.find((x) => x.key === key), runs = Number(now?.executionCount);
       return { people: null, what: `${w && !w.enabledAfter ? 'It is off after the deploy, so it does nothing to anybody.' : `${w?.trigger ?? 'It runs on its trigger'}. For whom can't be counted before.`}${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
     }
-    if (EVERYONE[type]) {
+    if (EVERYONE.has(type)) {
       const n = await count('*');
-      return { people: n, what: n === null ? 'It holds for the whole tenant.' : `It holds for the whole tenant: ${persons(n, EVERYONE[type].replace(/^are /, 'is '), EVERYONE[type])}.` };
+      return { people: n, what: `It holds for the whole tenant${n === null ? '' : `: ${num(n)} ${n === 1 ? 'person' : 'people'}`}.` };
+    }
+    if (type === 'SERVICE_DESK_INTEGRATION') {
+      const refs: Ref[] = [];
+      for (const o of [now, planned]) if (o) collectRefs(key, o, '', refs);
+      const on = [...new Set(refs.filter((r) => r.type === 'SOURCE' && r.name).map((r) => `SOURCE::${r.name}`))].sort(), n = await count(queryFor(on));
+      return on.length ? { people: n, what: `It opens tickets for ${inWords(on)}.${n === null ? '' : ` ${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account there.`}` } : { people: null, what: 'It opens tickets for the sources it is set for. For whom can\'t be counted before.' };
     }
     if (type in THROUGH) {
       const ends = endsOf(key, users), members = type === 'GOVERNANCE_GROUP' ? Number(now?.memberCount) : NaN;
       const own = type === 'GOVERNANCE_GROUP' ? (isNew ? 'New group. ' : Number.isFinite(members) ? `It has ${members === 0 ? 'no members' : members === 1 ? '1 member' : `${num(members)} members`}. ` : '') : '';
-      if (!ends.length) return { people: Number.isFinite(members) ? members : 0, what: `${own}Nothing in the target uses it yet${isNew ? '' : ', so nobody is touched'}.` };
+      if (!ends.length) return { people: Number.isFinite(members) ? members : 0, what: `${own}Nothing in the target uses it${isNew ? ' yet' : ', so nobody is touched'}.` };
       const used = `${own}Used by ${inWords(ends)}.`;
       if (type === 'FORM_DEFINITION') return { people: null, what: `${used} Whoever that workflow asks sees it; who that is can't be counted before.` };
       if (type === 'GOVERNANCE_GROUP') return { people: Number.isFinite(members) ? members : null, what: used };
+      const profiles = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE').length, where = profiles === ends.length ? 'in' : profiles ? 'both' : 'on';
       const n = await count(queryFor(ends)), hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
       const said = hits.slice(0, 3).map((k) => `${nameOf(k)}: ${sampleWords(nameOf(k), inp.samples![nameOf(k)]!, inp)}`);
-      return { people: n, what: [used, n === null ? notCounted : `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'} or ${n === 1 ? 'has' : 'have'} an account there.`, ...said].join(' ') };
+      return { people: n, what: [used, n === null ? notCounted : n === 0 ? 'Nobody is behind that today.' : where === 'in' ? `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'}.` : where === 'on' ? `${persons(n, 'has', 'have')} an account there.` : `${persons(n, 'is', 'are')} in these profiles or ${n === 1 ? 'has' : 'have'} an account on these sources.`, ...said].join(' ') };
     }
     if (type === 'TRIGGER_SUBSCRIPTION' || type === 'LAUNCHER') return { people: null, what: type === 'LAUNCHER' ? 'People who may start its workflow see it. Who does can\'t be counted before.' : 'It tells another system when its event happens. For whom can\'t be counted before.' };
     return { people: null, what: 'SailPoint gives no way to count whom it touches.' };

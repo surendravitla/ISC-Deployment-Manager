@@ -90,7 +90,7 @@ async function samplePeople(client: IscClient, profile: string, cfg: any, roles:
   const out: PeopleSample = { people: Number((r.headers as any)?.['x-total-count'] ?? some.length) || some.length, looked: 0, stateChanges: 0, moves: {}, attributes: {} };
   for (let i = 0; i < some.length; i += 5) {
     await Promise.all(some.slice(i, i + 5).map(async (h) => {
-      const p: any = await client.call('Identity preview', () => api.generateIdentityPreviewV1({ identityPreviewRequest: { identityId: String(h.id), identityAttributeConfig: cfg } as any })).catch(() => null);
+      const p: any = await client.call('Identity preview', () => api.generateIdentityPreviewV1({ identityPreviewRequest: { identityId: String(h.id), identityAttributeConfig: cfg } as any })).catch((e) => { out.because ??= String((e as Error).message ?? e).slice(0, 400); return null; });
       if (!p) return;
       out.looked++;
       const now = new Map<string, string>(), then = new Map<string, string>();
@@ -103,7 +103,8 @@ async function samplePeople(client: IscClient, profile: string, cfg: any, roles:
         if (will) row.gain++; else row.lose++;
       }
       for (const a of p.previewAttributes ?? []) {
-        if ((Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) || String(a.value ?? '') === String(a.previousValue ?? '')) continue;
+        if (Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) { out.because ??= `${a.name}: ${JSON.stringify(a.errorMessages).slice(0, 300)}`; continue; }
+        if (String(a.value ?? '') === String(a.previousValue ?? '')) continue;
         out.attributes[a.name] = (out.attributes[a.name] ?? 0) + 1;
         if (a.name !== 'cloudLifecycleState') continue;
         out.stateChanges++;

@@ -450,8 +450,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await unfold();
     check('workflows of a large deployment are in pages', await soon(() => admin.locator('nav[aria-label="Pages: workflows"]').first().isVisible()), (await admin.locator('main').innerText()).slice(0, 600));
     await admin.click('[role=tab]:has-text("Who is affected")');
-    await unfold();
-    check('so are roles that people gain or lose', await soon(() => admin.locator('nav[aria-label="Pages: roles and access profiles"]').isVisible()));
+    check('so are roles that people gain or lose', await soon(async () => { await unfold(); return admin.locator('nav[aria-label="Pages: roles and access profiles"]').isVisible(); }));
     await look(admin, 'Many objects, who is affected', 'many-affected');
     await admin.click('[role=tab]:has-text("Evidence")');
     check('and what was checked', await soon(() => admin.locator('nav[aria-label="Pages: checked objects"]').isVisible()));
