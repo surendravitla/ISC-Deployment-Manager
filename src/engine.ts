@@ -1822,10 +1822,11 @@ export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null
     step('Comparing');
     const l = normalize({ ...x, objects: x.objects }), r = normalize({ ...y, objects: y.objects });
     const res = compare(l, r);
+    const kind = (v: unknown) => (typeof v === 'boolean' ? 'a yes or no value' : typeof v === 'number' ? 'a number' : 'another kind of value');
     const side = (c: { path: string; left?: unknown; right?: unknown }) => {
       const a = shownValue(c.path, c.left), b = shownValue(c.path, c.right), diff = textDiff(a, b), one = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? null));
       const [left, right] = fromDifference(one(a), one(b), 500);
-      return { path: c.path, left, right, ...(diff ? { diff } : left === right ? { diff: { lines: [], note: 'The difference is in a part that is not shown, such as a password or a key.' } } : {}) };
+      return { path: c.path, left, right, ...(diff ? { diff } : left !== right ? {} : { diff: { lines: [], note: typeof a !== typeof b ? `Both say ${left}. One tenant keeps it as text, the other as ${typeof a === 'string' ? kind(b) : kind(a)}.` : 'The difference is in a part that is not shown, such as a password or a key.' } }) };
     };
     const out: TenantComparison = { at: now(), by: viewer.name, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
       same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length,

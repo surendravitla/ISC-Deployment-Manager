@@ -39,3 +39,8 @@ test('in one cell each side starts shortly before the difference', () => {
   assert.ok(a.includes('one') && b.includes('two') && a.startsWith('(the start is the same)'), a);
   assert.deepEqual(fromDifference('a', null, 100), ['a', '']);
 });
+
+test('code from deep inside starts at the left, and keeps its own steps', () => {
+  const deep = (x: string) => `start\n${'                    a();\n'.repeat(12)}\t\t\t\t\t\t\t\t\t\t  b(${x});\n${'                    c();\n'.repeat(12)}`;
+  assert.deepEqual(textDiff(deep('1'), deep('2'))!.lines.filter((l) => l.op !== '~').map((l) => l.op + l.text), [' a();', ' a();', '-  b(1);', '+  b(2);', ' c();', ' c();']);
+});

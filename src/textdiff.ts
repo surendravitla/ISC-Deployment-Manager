@@ -58,6 +58,9 @@ export function textDiff(a: unknown, b: unknown, around = 2, most = 80): TextDif
     i--;
     lines.push({ op: '~', text: `${n.toLocaleString('en-US')} equal ${n === 1 ? 'line' : 'lines'}` });
   }
+  // Code from deep inside a class starts at the left here: the space in front that every line has says nothing.
+  const said = lines.filter((d) => d.op !== '~').map((d) => ({ d, t: d.text.replace(/\t/g, '  ') })), deep = Math.min(...said.filter((x) => x.t.trim()).map((x) => x.t.search(/\S/)));
+  for (const { d, t } of said) d.text = t.slice(Number.isFinite(deep) ? deep : 0);
   return lines.length > most ? { lines: lines.slice(0, most), more: lines.length - most } : { lines };
 }
 

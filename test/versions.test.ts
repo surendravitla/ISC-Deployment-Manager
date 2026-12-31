@@ -55,7 +55,7 @@ test('one that was not there, one of another kind, and one of another tenant are
 
 test('two tenants compared: what only one has, what differs, and no secret among it', async () => {
   env.sbx.add(role('here', 'S-R')); env.prd.add(role('there', 'P-R')); env.prd.add(item('ROLE', 'Acme Only', { name: 'Acme Only' }));
-  env.sbx.add(item('SOURCE', 'AD', { connectorAttributes: { password: 'aaa-secret', host: 'a' } })); env.prd.add(item('SOURCE', 'AD', { connectorAttributes: { password: 'bbb-secret', host: 'b' } }));
+  env.sbx.add(item('SOURCE', 'AD', { connectorAttributes: { password: 'aaa-secret', host: 'a', delta: 'true' } })); env.prd.add(item('SOURCE', 'AD', { connectorAttributes: { password: 'bbb-secret', host: 'b', delta: true } }));
   assert.deepEqual(tenantsToCompare(o(), who('avery')).map((t) => t.tenant), ['acme-sb', 'acme']);
   await assert.rejects(startTenantCompare(o(), who('avery'), 'ISC_SRC', 'ISC_SRC'), /two different tenants/);
   const before = env.prd.writes.length;
@@ -66,6 +66,7 @@ test('two tenants compared: what only one has, what differs, and no secret among
   assert.deepEqual(r.changed[K], [{ path: 'description', left: 'here', right: 'there' }]);
   assert.doesNotMatch(JSON.stringify(r), /-secret/);
   assert.ok(r.changed['SOURCE::AD'].some((c) => c.left === 'a' && c.right === 'b'));
+  assert.equal(r.changed['SOURCE::AD'].find((c) => /delta$/.test(c.path))?.diff?.note, 'Both say true. One tenant keeps it as text, the other as a yes or no value.');
   assert.equal(env.prd.writes.length, before);
 });
 
