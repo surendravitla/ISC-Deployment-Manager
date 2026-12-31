@@ -63,6 +63,8 @@ export class FakeTenant {
   brokenSources = new Set<string>();
   /** What a failing source answers its connection test with; its own name when not set. */
   brokenDetail = '';
+  /** Sources whose connector in the cloud has to wake up: the first test runs out of time. */
+  readonly asleep = new Set<string>();
   identities: Record<string, Identity> = {};
   /** Lists of what the app doesn't move, by path. */
   byHand: Record<string, { name: string }[]> = {};
@@ -447,6 +449,7 @@ export class FakeTenant {
       const src = Object.values(this.objects).find((i) => i.self!.id === mm![1]);
       if (!src) return this.send(res, 404, {});
       if (this.ext.waitsForLink.has(mm[1])) return this.send(res, 400, { messages: [{ text: 'The source has no connector.' }] });
+      if (this.asleep.delete(src.self!.name!)) return this.send(res, 200, { status: 'FAILURE', details: 'command invocation expired' });
       return this.send(res, 200, { status: this.brokenSources.has(src.self!.name!) ? 'FAILURE' : 'SUCCESS', details: (this.brokenSources.has(src.self!.name!) && this.brokenDetail) || src.self!.name });
     }
 

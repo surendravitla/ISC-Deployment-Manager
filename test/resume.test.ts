@@ -262,6 +262,8 @@ test('a connection test that never reached SailPoint is sent again before the so
   undo(); undo = meddle(/check-connection/, 500, 20);
   assert.deepEqual((await checkSources(target, ['Acme Feed'])).map((x) => x.ok), [false]);
   undo();
+  env.prd.asleep.add('Acme Feed'); // a connector in the cloud that has to wake up first
+  assert.deepEqual((await checkSources(target, ['Acme Feed'])).map((x) => x.ok), [true]);
 });
 
 test('two apps make the same object at the same moment: the second one does not take it for its own', async () => {

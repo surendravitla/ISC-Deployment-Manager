@@ -2281,7 +2281,10 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
   }
   // What SailPoint lets nobody change stays as it made it, and is no fault of the deployment.
   for (const c of run.load<DeployRecord | null>('deploy.json', null)?.objects ?? []) {
-    if (!c.kept?.length || !cfg?.mismatched[c.key]) continue;
+    if (!c.kept?.length || !cfg) continue;
+    // Read back under the name SailPoint gave it, it only looks as if it weren't there.
+    if (c.kept.includes('name')) cfg.missing = cfg.missing.filter((k) => k !== c.key);
+    if (!cfg.mismatched[c.key]) continue;
     const left = cfg.mismatched[c.key].filter((f) => !c.kept!.includes(f));
     if (left.length) cfg.mismatched[c.key] = left; else { delete cfg.mismatched[c.key]; delete cfg.values?.[c.key]; delete cfg.explained?.[c.key]; }
     run.audit('fields-kept', actor, { key: c.key, fields: c.kept, reason: 'SailPoint made this object itself and lets nobody change them' });

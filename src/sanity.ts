@@ -78,8 +78,12 @@ export async function checkSources(client: IscClient, names?: string[], concurre
       const src = sources[i];
       const row: SourceCheck = { name: src.name, id: src.id, connector: src.connectorName ?? src.type ?? '', ok: false, detail: '' };
       try {
-        const body: any = (await again(() => client.call(`Check connection ${src.name}`, () => api.testSourceConnectionV1({ sourceId: src.id })))) ?? {};
-        row.ok = ['SUCCESS', 'OK'].includes(String(body.status ?? '').toUpperCase()) || body.success === true;
+        const test = async (): Promise<any> => (await again(() => client.call(`Check connection ${src.name}`, () => api.testSourceConnectionV1({ sourceId: src.id })))) ?? {};
+        const good = (b: any): boolean => ['SUCCESS', 'OK'].includes(String(b.status ?? '').toUpperCase()) || b.success === true;
+        let body = await test();
+        // A connector in the cloud that slept can take longer to wake up than SailPoint waits. That says nothing about the source.
+        if (!good(body) && /invocation expired|timed? ?out/i.test(describe(body))) { await new Promise((r) => setTimeout(r, againAfterMs)); body = await test(); }
+        row.ok = good(body);
         row.detail = row.ok ? '' : describe(body);
       } catch (e) {
         const msg = (e as Error).message;
