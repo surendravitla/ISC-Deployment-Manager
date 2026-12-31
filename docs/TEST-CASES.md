@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-354 cases. On a real tenant: 309 yes, 6 planned only, 23 not yet, 16 not needed there. A note says when only part of a case was tried.
+357 cases. On a real tenant: 312 yes, 6 planned only, 23 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -506,7 +506,10 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 348 | One tenant connected twice, as the sandbox and as a stage | Offered once in the comparison | versions, screens | Yes |
 | 349 | The object of an earlier version chosen from a list | Kind and name from what deployments changed; another name can be typed | versions, screens | Yes |
 | 350 | When a change of access reaches people | Said on the plan and after the deployment: at SailPoint's daily processing, or after Apply Changes | screens | Not yet |
-| 351 | A role whose rule says starts with, ends with or contains, with a hyphen, a space or signs in the value | The same people as in SailPoint are counted | analysis | Not yet |
+| 351 | A role whose rule says starts with, ends with or contains, with a hyphen, a space or signs in the value | The same people as in SailPoint are counted | analysis | Yes |
 | 352 | A role whose rule says department is Office, and there is a department "East Office" | Only the first are counted, in any capitals | analysis | Not yet |
 | 353 | A deployment opened before its plan is ready: a version planned again, changes brought back | The page waits, says what the plan is doing, and opens it. A plan that failed says why | versions, screens | Not yet |
 | 354 | A new source whose file names a user and no password, such as the domains and forests of Active Directory | Each is named in the plan, with where to enter it, before the deploy | secondlist | Not yet |
+| 355 | A role in the plan, the access in the directory: accounts created and put in the group for the people the plan counted | The same people in Active Directory, but for those SailPoint has a processing error for | live test | Yes |
+| 356 | People with a processing error in SailPoint among those who gain or lose a role | The plan says how many, and where to look | analysis | Not yet |
+| 357 | A source whose passwords stand in the file as tokens, one token in two places | Typed once on the deploy screen, sent with this deploy only; SailPoint's connection test passes | secretroute, buttons | Yes |

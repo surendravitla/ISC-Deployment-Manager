@@ -49,6 +49,8 @@ export interface AccessImpact {
   lost?: number;
   /** People who hold it today and get its changed contents. */
   holders?: number;
+  /** Of those who gain or lose it: people SailPoint has a processing error for. Its roles don't reach them before that is solved. */
+  inError?: number;
   sample: { gained: string[]; lost: string[] };
   canaries: { gained: string[]; lost: string[]; holders: string[] };
   accessAdded: string[];
@@ -743,6 +745,7 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
       // For the separation of duties estimate, as far as one search holds that many names.
       const ids = [...byAccounts.gained.people.keys()].slice(0, 500), who = [...(ids.length ? [canaryFilter(ids)] : []), ...(byAccounts.gained.rest ? [byAccounts.gained.rest] : [])];
       if (who.length) gainers.push({ query: who.length > 1 ? `(${who.join(' OR ')})` : who[0], adds: [`ROLE:${name}`, ...contentsAfter] });
+      if (who.length && row.gained && s.left() >= 1) row.inError = await s.count(`(${who.join(' OR ')}) AND processingState:ERROR`);
     } else if (mA.complex || mB.complex) {
       row.predictable = false;
       row.note = `Who gets or loses this role was not counted: ${byAccounts?.why ?? (counts ? (mA.complex ? mA : mB).label : 'no searches were left')}. Test identities are compared after deploy instead.`;
@@ -769,6 +772,8 @@ async function accessImpact(inp: AnalysisInput, s: Searcher, exp: Record<string,
         row.sample.lost = (await s.find(lostQ)).map((x) => x.name);
         if (canaryIds.length) for (const h of await s.find(`${lostQ} AND ${canaryFilter(canaryIds)}`, 250)) row.canaries.lost.push(h.id);
       }
+      const moving = [...(row.gained ? [gainedQ!] : []), ...(row.lost ? [lostQ!] : [])];
+      if (!same && moving.length && counts && s.left() >= 1) row.inError = await s.count(`(${moving.join(' OR ')}) AND processingState:ERROR`);
       if (same && mA.query) row.gained = row.lost = 0;
       if (!mA.query && !mB.query && !before) {
         row.gained = row.lost = 0;

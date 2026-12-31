@@ -97,6 +97,7 @@ test('role rules become identity searches; complex rules are refused', () => {
 test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify accepts predicted access', async () => {
   const { sbx, prd } = env;
   scenario(sbx, prd);
+  (prd.identities.f2 as any).processingState = 'ERROR';
   writeFileSync('policy.json', JSON.stringify({ min_approvals: 1, deploy_via: 'confighub' })); // roles and access profiles: SailPoint's import API can't import them
   assert.equal(await plan(), 0);
   const p = json('runs/CHG2/plan.json');
@@ -110,6 +111,8 @@ test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify
   const role = a.access.find((r: any) => r.key === 'ROLE::Sales Access');
   assert.equal(role.gained, 2);
   assert.equal(role.lost, 0);
+  assert.equal(role.inError, 1);
+  assert.match(a.reach.find((r: any) => r.key === 'ROLE::Sales Access').what, /1 of them has a processing error in SailPoint, and a role may not reach that person before it is solved there/);
   assert.equal(role.holders, 3); // s1, s2, l1 hold it today
   assert.deepEqual(role.canaries.gained, ['Acme Finance Approver']);
   assert.ok(role.canaries.holders.includes('Acme Sales User'));

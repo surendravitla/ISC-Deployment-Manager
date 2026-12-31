@@ -175,6 +175,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const out: string[] = [];
       if (r.gained) out.push(`${persons(r.gained, 'gets', 'get')} it.`);
       if (r.lost) out.push(`${persons(r.lost, 'loses', 'lose')} it.`);
+      if (r.inError) out.push(`${r.inError.toLocaleString('en-US')} of them ${r.inError === 1 ? 'has' : 'have'} a processing error in SailPoint, and a role may not reach ${r.inError === 1 ? 'that person' : 'them'} before it is solved there: Admin, Identities, Identities with Errors.`);
       const keep = holders === null ? null : Math.max(0, holders - (r.lost ?? 0));
       if (!isNew && r.lost && keep !== null) {
         if (keep) out.push(`${persons(keep, 'keeps', 'keep')} it${changes ? ' and ' + (keep === 1 ? 'gets' : 'get') + ' its new contents' : ''}.`);
