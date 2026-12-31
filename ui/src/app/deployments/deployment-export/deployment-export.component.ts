@@ -46,6 +46,7 @@ export class DeploymentExportComponent implements OnInit {
   readonly result = signal<GitResult | null>(null);
   readonly enabled = computed(() => !!this.caps()?.features?.['git_export']);
   readonly changedKeys = computed(() => (this.scan()?.objects ?? []).filter((o) => o.status !== 'same').map((o) => o.key));
+  readonly blockedFiles = computed(() => new Set(this.blocking().map((f) => f.file)).size);
   readonly blocking = computed(() => (this.preview()?.findings ?? []).filter((f) => f.kind === 'sandbox value'));
   readonly blanked = computed(() => (this.preview()?.findings ?? []).filter((f) => f.kind === 'secret'));
 

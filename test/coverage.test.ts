@@ -268,7 +268,7 @@ test('Git export: secrets blanked, sandbox values refused, default branch refuse
   const bad = stageExport([src], [], join(root, 'staging2'), work);
   const leftover = stageExport([item('SOURCE', 'Acme LDAP', { connectorAttributes: { host: 'ldap-sb.acme.example' } })], [{ ...values[0], path: '$.nowhere' }], join(root, 'staging3'), work);
   assert.ok(bad.findings.some((f) => f.kind === 'secret'));
-  await assert.rejects(saveExport(leftover, { push: false, branch: '', pullRequest: false, confirmRemote: '', message: 'x' }), /sandbox values/);
+  await assert.rejects(saveExport(leftover, { push: false, branch: '', pullRequest: false, confirmRemote: '', message: 'x' }), /still holds? a value of the tenant (it comes|they come) from:\n- [^\n]+\.json: \S+ \([A-Z_]+/);
   const r = await saveExport(pv, { push: true, branch: 'export/acme', pullRequest: false, confirmRemote: bare, message: 'Export' });
   assert.equal(r.pushed, true);
   assert.equal(g(bare, 'branch', '--list', 'export/acme').replace('*', '').trim(), 'export/acme');

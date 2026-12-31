@@ -195,5 +195,15 @@ export function leftoverValues(obj: unknown, values: TenantValue[], key?: string
   return out;
 }
 
+/**
+ * After the values were put in: places that still hold the source tenant's value inside longer text, or outside the path set for it.
+ * What the target's own value holds anyway, and a value both tenants share, is no mistake.
+ */
+export function stillFromSource(it: SpItem, values: TenantValue[], target: string[]): { name: string; path: string }[] {
+  const own = values.filter((v) => { const to = valueFor(v, target); return !!v.values.Sandbox && to !== undefined && !to.includes(v.values.Sandbox); });
+  const seen = new Set<string>();
+  return leftoverValues(it.object, own, keyOf(it)).filter((l) => !seen.has(`${l.name}|${l.path}`) && !!seen.add(`${l.name}|${l.path}`));
+}
+
 /** Sandbox values this short are matched whole, never inside longer text. */
 const SHORT = 3;

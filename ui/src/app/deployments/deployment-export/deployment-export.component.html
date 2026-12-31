@@ -72,7 +72,7 @@
             <div class="since"><div><strong class="ok-text">{{ s.new | number }}</strong>New</div><div><strong class="warn-text">{{ s.changed | number }}</strong>Changed</div><div><strong>{{ s.same | number }}</strong>Same</div></div>
           }
           @if (blocking().length) {
-            <p class="bad-text">{{ blocking().length }} file{{ blocking().length === 1 ? ' still holds' : 's still hold' }} sandbox values, so nothing can be saved. Add them to Values per tenant, or fix their path.</p>
+            <p class="bad-text">{{ blockedFiles() }} file{{ blockedFiles() === 1 ? ' still holds' : 's still hold' }} sandbox values, so nothing can be saved. Add them to Values per tenant, or fix their path.</p>
             <ul class="plain">@for (f of blocking(); track $index) { <li class="break"><code>{{ f.file }}</code> {{ f.path }}: {{ f.text }}</li> }</ul>
           }
           @if (blanked().length) { <p class="quiet">{{ blanked().length }} secret field{{ blanked().length === 1 ? ' was' : 's were' }} found. None is in the files: a name stands in its place where a deploy can supply it.</p> }

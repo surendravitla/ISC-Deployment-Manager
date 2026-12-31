@@ -606,7 +606,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         };
       });
   });
-  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { needed?: Record<string, string[]>; mismatched: Record<string, string[]>; explained?: Record<string, { what: string[]; why: string; todo: string }>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
+  readonly configCheck = computed(() => (this.data()?.verify as { configCheck?: { filledIn?: Record<string, string[]>; needed?: Record<string, string[]>; mismatched: Record<string, string[]>; explained?: Record<string, { what: string[]; why: string; todo: string }>; values?: Record<string, { path: string; planned: string; now: string }[]>; missing: string[]; notDeleted?: string[]; otherChanges: string[]; waiting?: string[] } } | null)?.configCheck ?? null);
   readonly fieldWords = fieldWords;
   /** The button says what is deleted too, so nobody approves that unread. */
   readonly allDeletes = signal(false);
@@ -614,6 +614,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly retiring = computed(() => !!this.data()?.plan.coverage?.deletes?.some((x) => x.effect));
   readonly approveLabel = computed(() => { const n = this.data()?.plan.coverage?.deletes?.length ?? 0; return n ? `Approve and delete ${n} ${plural('object', n)}` : 'Approve'; });
   planned(key: string, path: string) { return this.configCheck()?.values?.[key]?.find((x) => x.path === path); }
+  readonly filledIn = computed(() => Object.entries(this.configCheck()?.filledIn ?? {}));
   readonly mismatched = computed(() => Object.entries(this.configCheck()?.mismatched ?? {}));
   readonly requirements = computed(() => this.data()?.approval.requirements ?? []);
   readonly lastEvidence = computed(() => { const e = this.data()?.evidence ?? []; return e.length ? e[e.length - 1] : null; });

@@ -209,3 +209,36 @@ test('a role whose rule looks at accounts: who gets and loses it, counted from t
   assert.equal(of('Odd').predictable, false);
   assert.match(a.reach.find((r: any) => r.key === 'ROLE::Odd').what, /was not counted: its rule also takes people without an account/);
 });
+
+test('new objects that do affect people: a profile that takes some over, a source that is named already, a state people have already', async () => {
+  const { sbx, prd } = env;
+  for (const t of [sbx, prd]) t.add(item('SOURCE', 'HR', { connectorAttributes: {} }));
+  const acc = (attributeName: string, sourceName: string) => ({ type: 'accountAttribute', attributes: { attributeName, sourceName } });
+  const cfg = (source: string) => ({ attributeTransforms: [{ identityAttributeName: 'department', transformDefinition: acc('d', source) }] });
+  // The lower number is the higher priority.
+  prd.add(item('IDENTITY_PROFILE', 'First', { priority: 10, identityAttributeConfig: cfg('HR') }));
+  prd.add(item('IDENTITY_PROFILE', 'Last', { priority: 90, identityAttributeConfig: cfg('Badges') }));
+  sbx.add(item('SOURCE', 'Badges', { connectorAttributes: {} }));
+  sbx.add(item('IDENTITY_PROFILE', 'Middle', { priority: 50, authoritativeSource: ref('SOURCE', 'HR'), identityAttributeConfig: cfg('HR') }));
+  sbx.add(item('LIFECYCLE_STATE', 'Last / frozen', { name: 'frozen', technicalName: 'frozen', enabled: true, identityProfileRef: { type: 'IDENTITY_PROFILE', id: 'x', name: 'Last' }, accountActions: [{ action: 'DISABLE', allSources: true }] }));
+  prd.add(item('ROLE', 'Everybody in sales', { enabled: true, membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Sales' } }, accessProfiles: [] }));
+  const id = prd.objects['SOURCE::HR'].self!.id!, rows: any[] = [];
+  for (let i = 0; i < 10; i++) {
+    const n = `n${i}`;
+    // Four stay in First, three move from Last, three have no profile yet.
+    if (i < 7) { prd.addIdentity(n, n, i < 4 ? 'First' : 'Last', { d: 'x' }); prd.accountsOn.set(n, ['HR']); }
+    rows.push({ ...(i < 7 ? { identity: n } : {}), d: 'Sales' });
+  }
+  prd.identities.n4.attributes = { cloudLifecycleState: 'frozen' };
+  prd.accountRows[id] = rows; prd.accountCounts[id] = 10;
+  writeFileSync('select.txt', 'IDENTITY_PROFILE::Middle\nSOURCE::Badges\nLIFECYCLE_STATE::Last / frozen\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R7', '--ticket', 'R7', '--author', 'a');
+  const a = JSON.parse(readFileSync('runs/R7/plan.json', 'utf8')).analysis, of = (k: string) => a.reach.find((r: any) => r.key === k);
+  assert.match(of('IDENTITY_PROFILE::Middle').what, /has 10 accounts\. 4 people stay in the identity profile they are in today\. 3 people move into this one from another profile, because its priority is higher: .* SailPoint creates about 3 new identities\. 6 people get the role Everybody in sales/);
+  assert.equal(of('IDENTITY_PROFILE::Middle').people, 6);
+  assert.match(JSON.stringify(a.findings), /3 people move from another identity profile into this new one/);
+  assert.match(of('SOURCE::Badges').what, /^New source, but identity profile Last in the target names it already\. 3 people are behind that/);
+  assert.match(of('LIFECYCLE_STATE::Last / frozen').what, /^New state\. 1 person has this lifecycle state value already, so what it does applies to them .*disable accounts on all sources/);
+  assert.match(reachInShort(a.reach), /3 people move into this one/);
+});

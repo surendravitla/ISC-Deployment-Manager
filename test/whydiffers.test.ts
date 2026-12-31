@@ -26,3 +26,12 @@ test('changed again after the deployment: when, and that somebody else did it', 
   assert.match(x.why, /changed again on 31 Dec 2026, 00:20 UTC, after the deployment had written it \(31 Dec 2026, 00:14 UTC\)/);
   assert.match(x.todo, /plan and deploy this object again/);
 });
+
+test('a value SailPoint filled in by itself is told apart from one that was changed or lost', () => {
+  const at = '2026-12-31T00:14:03Z', step = { path: 'definition.steps.Ask.attributes.x', left: undefined, right: '$.trigger.x' };
+  assert.equal(explainDifference([step], { ...o, modified: at }).filledIn, true);
+  assert.equal(explainDifference([step], o).filledIn, undefined, 'nobody can say when it was changed');
+  assert.equal(explainDifference([step], { ...o, modified: '2026-12-31T00:20:00Z' }).filledIn, undefined, 'somebody changed it later');
+  assert.equal(explainDifference([step, { path: 'name', left: 'a', right: 'b' }], { ...o, modified: at }).filledIn, undefined);
+  assert.equal(explainDifference([{ path: 'enabled', left: undefined, right: true }], { ...o, modified: at }).filledIn, undefined, 'being on is never a detail');
+});

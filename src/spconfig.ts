@@ -388,6 +388,11 @@ export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): 
     // How many members and uses a governance group has is counted by SailPoint; the members themselves are compared.
     if (item.self?.type === 'GOVERNANCE_GROUP') { delete o.memberCount; delete o.connectionCount; }
     // SailPoint fills this in when a workflow doesn't say it.
+    // SailPoint writes this one into approval steps itself, whether it was sent or not.
+    if (item.self?.type === 'WORKFLOW') for (const st of Object.values(((o.definition as any)?.steps ?? {}) as Record<string, any>)) {
+      const at = st?.attributes;
+      if (at?.['notificationContext.$'] === '$.trigger.notificationContext') st.attributes = Object.fromEntries(Object.entries(at).filter(([k]) => k !== 'notificationContext.$'));
+    }
     if (item.self?.type === 'WORKFLOW' && (o.trigger as any)?.mode === 'advanced') { const { mode: _, ...trigger } = o.trigger as Record<string, unknown>; o.trigger = trigger; }
     if (item.self?.type === 'LIFECYCLE_STATE') {
       // Said a second time by name, and what SailPoint fills in when an action names its sources.

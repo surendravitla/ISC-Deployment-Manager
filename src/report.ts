@@ -246,6 +246,7 @@ export function render(run: Run): string {
       const c = v.configCheck;
       const bad = Object.entries(c.mismatched);
       o.push(`<h3>Configuration check after deploy</h3><p>${bad.length || c.missing.length ? '' : 'Every deployed object matches the plan. '}${c.otherChanges.length} other object${c.otherChanges.length === 1 ? '' : 's'} changed in the target since planning.</p>`);
+      if (c.filledIn) o.push('<p>SailPoint filled in values by itself. Everything planned is there:</p><ul>', ...Object.entries(c.filledIn).map(([k, w]) => `<li><code>${e(k)}</code>: ${w.map(e).join('<br>')}</li>`), '</ul>');
       if (c.missing.length) o.push('<p>Missing after deploy:</p><ul>', ...c.missing.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
       if (bad.length) o.push('<p>These do not match the plan:</p><ul>', ...bad.map(([k, f]) => `<li><code>${e(k)}</code>: ${c.explained?.[k] ? `<br>${c.explained[k].what.map(e).join('<br>')}<br><b>Why:</b> ${e(c.explained[k].why)}<br><b>What to do:</b> ${e(c.explained[k].todo)}` : e(fieldList(f, 1000))}</li>`), '</ul>');
       if (c.otherChanges.length) o.push('<p class="meta">Changed by someone else:</p><ul>', ...c.otherChanges.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');

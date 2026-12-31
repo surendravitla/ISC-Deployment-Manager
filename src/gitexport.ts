@@ -33,7 +33,7 @@ export interface ExportFile {
   since: 'new' | 'changed' | 'same' | 'gone' | null;
   replaced: { name: string; value: string; path: string }[];
 }
-export interface Finding { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string }
+export interface Finding { file: string; path: string; kind: 'secret' | 'sandbox value'; text: string; value?: string }
 export interface ExportPreview { id: string; files: ExportFile[]; findings: Finding[]; folder: string; staged: string }
 
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'unnamed';
@@ -49,7 +49,7 @@ function scan(obj: unknown, file: string, values: TenantValue[], key?: string): 
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, [...p, k]);
   };
   walk(obj, []);
-  for (const l of leftoverValues(obj, values, key)) out.push({ file, path: l.path, kind: 'sandbox value', text: `Still holds the sandbox value of ${l.name} (inside longer text or outside its path). Tick "Also inside longer text" for it, or correct its path.` });
+  for (const l of leftoverValues(obj, values, key)) out.push({ file, path: l.path, kind: 'sandbox value', value: l.name, text: `Still holds the sandbox value of ${l.name} (inside longer text or outside its path). Tick "Also inside longer text" for it, or correct its path.` });
   return out;
 }
 
@@ -99,7 +99,15 @@ export function zipExport(preview: ExportPreview): Buffer {
 
 function mustBeClean(preview: ExportPreview): void {
   const blocking = preview.findings.filter((f) => f.kind === 'sandbox value');
-  if (blocking.length) throw new IscError(`Not saved: ${blocking.length} file${blocking.length === 1 ? ' still holds' : 's still hold'} sandbox values (${blocking.slice(0, 3).map((f) => `${f.file} ${f.path}`).join(', ')}). Add the values to Values per tenant or change their path.`);
+  if (!blocking.length) return;
+  // Every file by name, with where the value stands in it and what it is called in Settings.
+  const files = [...new Set(blocking.map((f) => f.file))], most = 20;
+  const list = files.slice(0, most).map((file) => {
+    const by = new Map<string, string[]>();
+    for (const f of blocking.filter((x) => x.file === file)) by.set(f.path, [...(by.get(f.path) ?? []), ...(f.value ? [f.value] : [])]);
+    return `- ${file}: ${[...by].map(([path, names]) => `${path}${names.length ? ` (${[...new Set(names)].join(', ')})` : ''}`).join(', ')}`;
+  });
+  throw new IscError(`Not saved. ${files.length === 1 ? 'This file still holds' : `These ${files.length} files still hold`} a value of the tenant ${files.length === 1 ? 'it comes' : 'they come'} from:\n${list.join('\n')}${files.length > most ? `\n- and ${files.length - most} more` : ''}\nUnder Settings, Values per tenant, tick "Also inside longer text" for these values or correct their path.`);
 }
 
 /** What the files need besides the exported objects. */

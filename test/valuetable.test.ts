@@ -369,3 +369,12 @@ test('Excel for many places: the sandbox value is shown, one that repeats is fil
   assert.deepEqual(ids.filter((r) => r.values.QA !== 'client-qa').map((r) => [r.key, r.values.QA ?? '']), [['WORKFLOW::Acme Other', ''], ['WORKFLOW::Acme Two', 'its-own']]);
   assert.ok(back.rows.every((r) => !r.values.Prod));
 });
+
+test('a value of the source tenant left inside longer text is found after the values were put in', async () => {
+  const { applyTenantValues, stillFromSource } = await import('../src/tenantvalues');
+  const val = (name: string, sb: string, to: string, more: object = {}) => ({ name, types: [], path: '', values: { Sandbox: sb, target: to }, ...more }) as any;
+  const values = [val('HOST', 'sb.acme.example', 'acme.example'), val('SHARED', 'acme-shared', 'acme-shared'), val('LONGER', 'cluster-a', 'cluster-a-prod')];
+  const bundle = { version: 1, objects: [{ version: 1, self: { type: 'SOURCE', id: 'a', name: 'HR' }, object: { host: 'sb.acme.example', url: 'https://sb.acme.example/api', s: 'x acme-shared y', c: 'my cluster-a-prod' } }] } as any;
+  const after = applyTenantValues(bundle, values, ['target']).bundle.objects[0];
+  assert.deepEqual(stillFromSource(after, values, ['target']), [{ name: 'HOST', path: 'url' }]);
+});

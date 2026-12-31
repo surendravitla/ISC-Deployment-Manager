@@ -27,6 +27,7 @@ const THROUGH: Record<string, string[]> = {
   TRANSFORM: ['TRANSFORM', 'IDENTITY_PROFILE', 'SOURCE'], RULE: ['TRANSFORM', 'IDENTITY_PROFILE', 'SOURCE', 'ROLE'], CONNECTOR_RULE: ['SOURCE', 'TRANSFORM'],
   PASSWORD_POLICY: ['SOURCE'], CUSTOM_CONNECTOR: ['SOURCE'], FORM_DEFINITION: ['WORKFLOW'], GOVERNANCE_GROUP: ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'WORKFLOW'],
 };
+const NAMES_A_SOURCE = ['TRANSFORM', 'IDENTITY_PROFILE', 'ROLE', 'ACCESS_PROFILE'];
 const MOST = 20;
 
 const typeOf = (k: string): string => k.split('::')[0];
@@ -59,8 +60,8 @@ function usersIn(target: ExportDoc): Map<string, Set<string>> {
 }
 
 /** The sources, identity profiles, roles and so on that use the object, also through a transform inside another one. */
-function endsOf(key: string, users: Map<string, Set<string>>): string[] {
-  const may = new Set(THROUGH[typeOf(key)] ?? []), out = new Set<string>(), seen = new Set([key.toLowerCase()]), todo = [key];
+function endsOf(key: string, users: Map<string, Set<string>>, by = THROUGH[typeOf(key)]): string[] {
+  const may = new Set(by ?? []), out = new Set<string>(), seen = new Set([key.toLowerCase()]), todo = [key];
   for (let k = todo.pop(); k; k = todo.pop()) {
     for (const u of users.get(k.toLowerCase()) ?? []) {
       if (seen.has(u.toLowerCase()) || !may.has(typeOf(u))) continue;
@@ -90,6 +91,8 @@ export interface ReachInput extends AnalysisInput {
   made?: number;
   /** Roles that give themselves to those people. */
   newcomers?: Newcomers[];
+  /** Accounts of a new profile's source: whose people stay where they are, who moves, and who is new. */
+  taken?: Map<string, { accounts: number; stay: number; move: number; fresh: number }>;
 }
 
 const found = (doc: ExportDoc): Map<string, SpItem> => new Map(doc.objects.map((o) => [keyOf(o), o]));
@@ -183,8 +186,16 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     if (type === 'IDENTITY_PROFILE') {
       if (isNew) {
         const src = String(planned?.authoritativeSource?.name ?? ''), there = target.get(`SOURCE::${src}`), n = there ? await s.accounts(String(there.self?.id ?? '')) : null;
-        return { people: there ? n : 0, what: !there ? 'New profile. Identities are created with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
-          : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet. Identities are created with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}. SailPoint creates an identity for each one, unless it already belongs to another profile`}.${((c) => (c?.roles.length ? ` ${some(c.roles.map((r) => `${persons(r.people, 'gets', 'get')} the role ${r.name}`))} through ${c.roles.length === 1 ? 'its membership rule' : 'their membership rules'}.` : ''))(inp.newcomers?.find((c) => c.profile === name))}` };
+        if (!there) return { people: 0, what: 'New profile. Identities are created with the first aggregation of its source.' };
+        if (n === null) return { people: null, what: `New profile on the source ${src}. ${notCounted}` };
+        if (!n) return { people: 0, what: `New profile. Its source ${src} has no accounts yet. Identities are created with its first aggregation.` };
+        const t = inp.taken?.get(name) ?? { accounts: n, stay: 0, move: 0, fresh: n }, c = inp.newcomers?.find((x) => x.profile === name);
+        const out = [`New profile. Its source ${src} has ${num(n)} ${n === 1 ? 'account' : 'accounts'}.`];
+        if (t.stay) out.push(`${persons(t.stay, 'stays', 'stay')} in the identity profile they are in today.`);
+        if (t.move) out.push(`${persons(t.move, 'moves', 'move')} into this one from another profile, because its priority is higher: their attributes, lifecycle state and access can change.`);
+        if (t.fresh) out.push(`SailPoint creates about ${num(t.fresh)} new ${t.fresh === 1 ? 'identity' : 'identities'}.`);
+        if (c?.roles.length) out.push(`${some(c.roles.map((r) => `${persons(r.people, 'gets', 'get')} the role ${r.name}`))} through ${c.roles.length === 1 ? 'its membership rule' : 'their membership rules'}.`);
+        return { people: t.move + t.fresh, what: out.join(' ') };
       }
       const smp = inp.samples?.[name];
       // Some were looked at and none of them changes: that isn't "nobody".
@@ -197,11 +208,18 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const tech = String((planned ?? now)?.technicalName ?? '').toLowerCase(), prof = String((planned ?? now)?.identityProfileRef?.name ?? '');
       const into = Object.entries(inp.samples ?? {}).filter(([k, x]) => x?.looked && (!prof || k === prof)).reduce((n, [, x]) => n + Object.entries(x!.moves).filter(([m]) => m.toLowerCase().endsWith(` to ${tech}`)).reduce((t, [, c]) => t + scaledTo(c, x!), 0), 0);
       if (into) return { people: into, what: `This deployment moves ${Object.values(inp.samples ?? {}).some((x) => x && x.people > x.looked) ? 'about ' : ''}${persons(into, '', '').trim()} into it${r?.peopleInState ? `; ${persons(r.peopleInState, 'is', 'are')} in it today` : ''}. What that state does then applies to them.` };
+      if (isNew && r?.peopleInState) return { people: r.peopleInState, what: `New state. ${persons(r.peopleInState, 'has', 'have')} this lifecycle state value already, so what it does applies to them when SailPoint next processes them${r.does.length ? `: ${r.does.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}` : ''}.` };
       if (isNew && !r?.peopleInState) return { people: 0, what: 'New state: nobody is in it yet.' };
       return { people: r?.peopleInState ?? null, what: r?.peopleInState == null ? notCounted : `${r.peopleInState === 0 ? 'Nobody is' : persons(r.peopleInState, 'is', 'are')} in this state today. ${r.changes.length ? 'What changes happens to people who move into it from now on.' : 'What it does stays the same.'}` };
     }
     if (type === 'SOURCE' || OF_SOURCE.has(type)) {
       const src = type === 'SOURCE' || target.has(`SOURCE::${name}`) || !name.includes(' / ') ? name : name.slice(0, name.lastIndexOf(' / '));
+      // Not there yet, and named already: its first aggregation gives those objects their values.
+      const waits = type === 'SOURCE' && !target.has(key) ? endsOf(key, users, NAMES_A_SOURCE) : [];
+      if (waits.length) {
+        const n = await count(queryFor(waits));
+        return { people: n, what: `New source, but ${inWords(waits)} in the target ${waits.length === 1 ? 'names' : 'name'} it already.${n ? ` ${persons(n, 'is', 'are')} behind that: their values can change with its first aggregation.` : ' Its first aggregation can change what they do.'}` };
+      }
       if (!target.has(`SOURCE::${src}`)) return { people: 0, what: type === 'SOURCE' ? 'New source: nobody has an account on it until its first aggregation.' : `The source ${src} is new: nobody has an account on it yet.` };
       const n = await count(`@accounts(source.name.exact:${q(src)})`), all = n === 0 ? await s.accounts(String(target.get(`SOURCE::${src}`)!.self?.id ?? '')) : null;
       return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}${all ? `. It has ${num(all)} ${all === 1 ? 'account that belongs' : 'accounts that belong'} to nobody yet` : ''}.` };

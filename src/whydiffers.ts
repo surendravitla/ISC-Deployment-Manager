@@ -12,6 +12,8 @@ export interface Explained {
   what: string[];
   why: string;
   todo: string;
+  /** SailPoint filled in values nobody planned, everything planned is there, and nobody changed the object since. */
+  filledIn?: boolean;
 }
 
 /** Longer than SailPoint takes to note the time of what this app has just written. */
@@ -53,7 +55,8 @@ export function explainDifference(changes: FieldChange[], o: { tenant: string; s
   const accepted = 'The deployment wrote this object and SailPoint reported no error, but ';
   if (added && !lost && !other) {
     return { what, why: `${accepted}saved more than it was sent. Everything that was planned is there. SailPoint fills in such values by itself.${nobody}`,
-      todo: 'Usually nothing. Check that the additional value is fine. If it is, bring it into the sandbox or Git as well, and it is not reported again.' };
+      todo: 'Usually nothing. Check that the additional value is fine. If it is, bring it into the sandbox or Git as well, and it is not reported again.',
+      ...(nobody && changes.every((c) => empty(c.left) && c.path !== 'enabled') ? { filledIn: true } : {}) };
   }
   if (lost && !added && !other) {
     return { what, why: `${accepted}did not save ${lost === 1 && changes.length === 1 ? 'this value' : 'these values'}. This happens when a setting needs something the tenant does not have, such as a feature or a license, or when SailPoint ignores the field.${nobody}`,

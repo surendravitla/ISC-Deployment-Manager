@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-339 cases. On a real tenant: 296 yes, 6 planned only, 21 not yet, 16 not needed there. A note says when only part of a case was tried.
+346 cases. On a real tenant: 296 yes, 6 planned only, 28 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -495,3 +495,10 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 337 | Somebody the old rule fits doesn't hold the role, or somebody has it already by request | Only people who hold a role can lose it, and nobody gets what they have | reach | Not yet |
 | 338 | A workflow that is off after the deployment | No effect on people, not "can't be counted" | reach | Not yet |
 | 339 | Many new lifecycle states that do the same and that nobody is in | One line for each thing they do, with their names | analysis | Not yet |
+| 340 | A new identity profile on a source whose people belong to other profiles already | Who stays, who moves because of the higher priority, and how many new identities there are; no longer every account counted as a new person | reach | Not yet |
+| 341 | A new source that profiles, transforms or roles of the target name already | The people behind them are counted: the first aggregation can change their values | reach | Not yet |
+| 342 | A new lifecycle state whose value people have already | They are counted, with what the state does to them | reach | Not yet |
+| 343 | SailPoint fills in a field of its own after a deployment | Told on the page, no failed verification. For roles, access profiles and other access a person still looks | whydiffers | Seen with three real workflows |
+| 344 | A value of the source tenant left inside longer text | Named in the plan with object, field and the value's name | valuetable | Not yet |
+| 345 | An export that may not be saved | Every file by name, with the field and the value's name | coverage | Not yet |
+| 346 | A message about a deployment that affects nobody, or has a high risk | Says why: all objects new, nothing uses them, workflows switched off; the reasons of the risk | reach | Not yet |

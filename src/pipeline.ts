@@ -30,7 +30,7 @@ import { TYPE_LABELS, fieldList } from './words';
 import { Coverage, PSEUDO_TYPES, checkFilesKept, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
-import { applyTenantValues } from './tenantvalues';
+import { applyTenantValues, stillFromSource } from './tenantvalues';
 import { likelyFields, withoutValue } from './valuetable';
 import { addressesInside, leftFromSandbox, ownLines, ownValues } from './ownvalues';
 import { type TenantValue } from './extras';
@@ -648,6 +648,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
     } else if (!all && !s.notTried?.cloudLifecycleState) {
       analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `None of ${n(s.looked)} people picked at random in the identity profile "${profile}" gets another lifecycle state. It has ${n(s.people)}, so up to ${n(peopleRange(0, s)[1])} still could. To be sure, look at more people (Settings, Limits and links) or choose the ones you worry about as test identities.` });
+    }
+  }
+  // A value of the source tenant that would go along unseen, inside a longer text or somewhere its path doesn't name.
+  if (!origin && o.policy && featureOn(o.policy.extras, 'tenant_values')) for (const it of bundle.objects.filter((x) => touched.has(keyOf(x)))) {
+    for (const l of stillFromSource(it, o.policy.extras.tenant_values, tenantNames)) {
+      analysis.findings.push({ level: 'high', key: keyOf(it), message: `${l.path} still holds the value ${l.name} has in the tenant this comes from. ${target.tenantName} has another one. Under Settings, Values per tenant, tick "Also inside longer text" for ${l.name} or correct its path, then plan again. If this text is meant to stay, nothing is needed.` });
     }
   }
   for (const [id, acc] of Object.entries(analysis.expectedAccess)) impact.expected[id] = { ...(impact.expected[id] ?? {}), [ACCESS_KEY]: acc };
@@ -1925,6 +1931,8 @@ function shortValue(path: string, v: unknown): string {
 }
 
 export interface ConfigCheck {
+  /** Values SailPoint filled in by itself, in sentences: no failure. */
+  filledIn?: Record<string, string[]>;
   /** Deployed objects that don't match what was planned, with the differing fields. */
   mismatched: Record<string, string[]>;
   /** What the plan had for those fields and what the target has. Nothing that looks like a secret. */
@@ -2121,6 +2129,9 @@ export function takesBack(run: Run, tenant: string, modifies: Plan['modifies']):
   });
 }
 
+/** Kinds where a value nobody planned can give or take somebody's access: always looked at by a person. */
+const GIVES_ACCESS = new Set(['ROLE', 'ACCESS_PROFILE', 'SOD_POLICY', 'LIFECYCLE_STATE', 'IDENTITY_PROFILE', 'GOVERNANCE_GROUP', 'ACCESS_REQUEST_CONFIG']);
+
 export async function configCheck(run: Run, target: IscClient, policy?: Policy): Promise<ConfigCheck> {
   const p = planLeft(run);
   const bundle = run.load<ExportDoc>('bundle.json');
@@ -2227,10 +2238,14 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     }
   }
   const writtenAt = [...run.events()].reverse().find((e) => e.event === 'deployed')?.at ?? run.load<{ at?: string } | null>('deploy.json', null)?.at;
+  const why = new Map(Object.entries(mine.changed).map(([k, ch]) => [k, explainDifference(ch, { tenant: target.tenantName, show: shortValue, wroteAt: writtenAt, modified: lastChanged(after, k) })]));
+  // What SailPoint filled in by itself is told and is no failure, except where it could give somebody access.
+  const filled = [...why].filter(([k, x]) => x.filledIn && !GIVES_ACCESS.has(k.split('::')[0])), differ = Object.entries(mine.changed).filter(([k]) => !filled.some(([f]) => f === k));
   return {
-    mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
-    ...(Object.keys(mine.changed).length ? { values: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])),
-      explained: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, explainDifference(ch, { tenant: target.tenantName, show: shortValue, wroteAt: writtenAt, modified: lastChanged(after, k) })])) } : {}),
+    mismatched: Object.fromEntries(differ.map(([k, ch]) => [k, ch.map((c) => c.path)])),
+    ...(filled.length ? { filledIn: Object.fromEntries(filled.map(([k, x]) => [k, x.what])) } : {}),
+    ...(differ.length ? { values: Object.fromEntries(differ.map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])),
+      explained: Object.fromEntries(differ.map(([k]) => [k, why.get(k)!])) } : {}),
     // Files and logos are in no export, so they can't be missing from one.
     missing: [...mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])), ...Object.keys(needed)],
     ...(Object.keys(needed).length ? { needed } : {}),
