@@ -6,7 +6,7 @@ import type { Analysis, AnalysisInput, Searcher } from './analysis';
 import { collectRefs, lifecycleDoes, Ref } from './analysis';
 import { FewNamed, fewInWords } from './named';
 import type { Newcomers } from './newcomers';
-import { movedPeople, peopleRange, PeopleSample } from './impact';
+import { movedPeople, peopleRange, PeopleSample, scaledTo } from './impact';
 import { ExportDoc, keyOf, SpItem } from './spconfig';
 import { TYPE_LABELS } from './words';
 
@@ -120,6 +120,7 @@ export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput
   const lose = roles.filter(([, r]) => r.lose), gain = roles.filter(([, r]) => r.gain);
   if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}${span(r.lose)}`))}, because they no longer match its membership rule.`);
   if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}${span(r.gain)}`))}, because they now match its membership rule.`);
+  if (s.mayMove?.length) out.push(`The rule of ${s.mayMove.length === 1 ? 'the role' : 'the roles'} ${some(s.mayMove.map((x) => `${x.role} (${x.by})`))} looks at a value that changes. None of the people looked at gets or loses ${s.mayMove.length === 1 ? 'it' : 'them'}, but others can.`);
   const values = Object.entries(s.attributes).filter(([k]) => k !== 'cloudLifecycleState').sort((x, y) => y[1] - x[1]);
   if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} ${scaled(n) === 1 ? 'gets' : 'get'} another ${k}`))}.`);
   const not = Object.entries(s.notTried ?? {});
@@ -129,13 +130,6 @@ export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput
   if (s.own) out.push(`SailPoint was asked about ${num(s.looked - s.own)} of them. The app worked out the others, after its own answers were the same as SailPoint's for those.`);
   return out.join(' ');
 }
-
-/** For everybody, from the ones looked at: rounded to two figures, since more would promise too much. */
-const scaledTo = (n: number, s: PeopleSample): number => {
-  if (s.people <= s.looked) return n;
-  const x = (n / s.looked) * s.people, f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1);
-  return Math.round(x / f) * f;
-};
 
 /**
  * Workflows that start by themselves when people get other values, those of the target too: a deployment that never touches one can

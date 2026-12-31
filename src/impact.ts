@@ -37,6 +37,8 @@ export interface PeopleSample {
   attributes: Record<string, number>;
   /** Of those looked at: who newly fits the rule of a role, or no longer does, because of those values. */
   roles?: Record<string, { gain: number; lose: number }>;
+  /** Roles whose rule looks at a value that changes, when only some people were looked at and none of them gets or loses the role. */
+  mayMove?: { role: string; by: string }[];
   /** Attributes whose new value could not be worked out, and why. */
   notTried?: Record<string, string>;
   /** Why the numbers cover less than the whole change, when they do. */
@@ -54,7 +56,14 @@ export const PEOPLE_LOOKED_AT = 300;
 const PROFILES = 10;
 
 /** About how many people of the profile get another lifecycle state. */
-export const movedPeople = (s: PeopleSample | undefined): number => (!s?.looked ? 0 : s.people <= s.looked ? s.stateChanges : ((x: number, f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1)) => Math.round(x / f) * f)((s.stateChanges / s.looked) * s.people));
+export const movedPeople = (s: PeopleSample | undefined): number => (s?.looked ? scaledTo(s.stateChanges, s) : 0);
+
+/** For everybody, from the ones looked at: rounded to two figures, since more would promise too much, and never more than there are. */
+export function scaledTo(n: number, s: PeopleSample): number {
+  if (s.people <= s.looked) return n;
+  const x = (n / s.looked) * s.people, f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1);
+  return Math.min(s.people, Math.round(x / f) * f);
+}
 
 /** From how many to how many it can be for everybody, when only some were looked at (95 of 100 times). */
 export function peopleRange(n: number, s: PeopleSample): [number, number] {
@@ -153,6 +162,9 @@ export function fits(c: any, values: Map<string, string>, more: { unknown?: Set<
   if (more.unknown?.has(prop.toLowerCase())) return null;
   return compares(op, [values.get(prop.toLowerCase()) ?? ''], want);
 }
+
+/** The identity attributes a rule looks at, in lower case. */
+export const looksAt = (c: any): Set<string> => new Set([...(String(c?.key?.type ?? '').toUpperCase() === 'IDENTITY' ? [String(c.key.property ?? '').replace(/^attribute\./, '').toLowerCase()] : []), ...(c?.children ?? []).flatMap((x: any) => [...looksAt(x)])]);
 
 /** What a rule compares with. SailPoint keeps it as one value in older roles and as a list in newer ones; any of the list will do. */
 export const wanted = (c: any): string[] => (c?.stringValue !== undefined && c?.stringValue !== null ? [String(c.stringValue)] : Array.isArray(c?.values) ? c.values.filter((v: unknown) => v !== null && v !== undefined).map(String) : []);
@@ -294,6 +306,10 @@ async function samplePeople(client: IscClient, profile: string, t: Tried, roles:
     const left: any[] = [];
     for (const h of more) { const v = mine ? ownValues(h, own!, accounts!) : null; if (v) { take(h, v); out.own = (out.own ?? 0) + 1; } else left.push(h); }
     await askAll(left, false, all);
+  }
+  if (out.looked < out.people) {
+    const rest = roles.filter((r) => !out.roles?.[r.name]).map((r) => ({ role: r.name, by: [...new Set([...Object.keys(out.attributes), ...(own?.changed ?? []).map((c) => c.name)])].filter((k) => looksAt(r.criteria).has(k.toLowerCase())).join(', ') })).filter((x) => x.by);
+    if (rest.length) out.mayMove = rest;
   }
   return out;
 }

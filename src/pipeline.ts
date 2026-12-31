@@ -17,7 +17,7 @@ import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, requirementGroups, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
-import { Impact, movedPeople, peopleRange, preview } from './impact';
+import { Impact, movedPeople, peopleRange, preview, scaledTo } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
 import { ImportPhase, importPhaseOf, notThereYet, DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
@@ -646,6 +646,11 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (!s?.looked) continue;
     if (moved) (analysis.stateMoves ??= []).push({ profile, people: moved, ...(s.people > s.looked ? { most: peopleRange(s.stateChanges, s)[1] } : {}) });
     const all = s.people <= s.looked;
+    // Roles that aren't in the deployment as well: other values alone take or give them.
+    const about = (v: number): string => { const x = scaledTo(v, s), [lo, hi] = peopleRange(v, s); return `${all ? '' : 'about '}${n(x)} ${x === 1 ? 'person' : 'people'}${all ? '' : ` (between ${n(lo)} and ${n(hi)})`}`; };
+    const byRole = Object.entries(s.roles ?? {}).sort((a, b) => b[1].lose - a[1].lose || b[1].gain - a[1].gain), few = byRole.slice(0, 5).map(([k, r]) => `${k}: ${[...(r.lose ? [`${about(r.lose)} lose${r.lose === 1 && all ? 's' : ''} it`] : []), ...(r.gain ? [`${about(r.gain)} get${r.gain === 1 && all ? 's' : ''} it`] : [])].join(' and ')}`);
+    if (byRole.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Values of people in the identity profile "${profile}" change, and roles are given by those values. ${few.join('. ')}.${byRole.length > 5 ? ` The same happens with ${n(byRole.length - 5)} more ${byRole.length === 6 ? 'role' : 'roles'}.` : ''} SailPoint applies it when it next processes these people.` });
+    if (s.mayMove?.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Some people can get or lose a role that nobody was seen to: values in the identity profile "${profile}" change, and ${s.mayMove.slice(0, 5).map((x) => `the rule of the role ${x.role} looks at ${x.by}`).join(', ')}${s.mayMove.length > 5 ? ` and ${n(s.mayMove.length - 5)} more` : ''}. ${n(s.looked)} of ${n(s.people)} people were looked at. To be sure, look at more people (Settings, Limits and links).` });
     if (s.stateChanges) {
       const moves = Object.entries(s.moves).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}: ${n(v)}`).join(', ');
       const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} another lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random, so between ${n(peopleRange(s.stateChanges, s)[0])} and ${n(peopleRange(s.stateChanges, s)[1])}`}: ${moves}). What a state does to accounts and access then happens to them. SailPoint applies it when it next processes these people, which can be right after the deploy, and its API has no way to put that off.`;

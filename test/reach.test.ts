@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fits } from '../src/impact';
+import { points } from '../src/priority';
 import { reachInShort, riskInShort } from '../src/reach';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
@@ -282,16 +283,21 @@ test('a large profile: SailPoint is asked about 300 people, the app works out th
     assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
     await cli('plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'a');
     const plan = JSON.parse(readFileSync(`runs/${run}/plan.json`, 'utf8'));
-    return { sample: Object.values(plan.impact.profiles as Record<string, any>).find((x) => x.sample?.people === 900)!.sample, what: plan.analysis.reach[0].what, asked: prd.calls.slice(from).filter((c) => /identity-preview/.test(c)).length };
+    return { sample: Object.values(plan.impact.profiles as Record<string, any>).find((x) => x.sample?.people === 900)!.sample, points: points(plan).filter((x) => /role/.test(x.text)), what: plan.analysis.reach[0].what, asked: prd.calls.slice(from).filter((c) => /identity-preview/.test(c)).length };
   };
   const own = await planned('R1');
   assert.deepEqual([own.sample.looked, own.sample.own, own.sample.roles, own.asked], [900, 600, { Lab: { gain: 2, lose: 0 } }, 300]);
   assert.match(own.what, /2 people get the role Lab.*SailPoint was asked about 300 of them\. The app worked out the others, after its own answers were the same as SailPoint's for those\./);
+  // The role isn't in the deployment, and its people change all the same: the approver reads it at the top.
+  assert.deepEqual(own.points.map((x) => [x.weight, x.text]), [['break', 'Values of people in the identity profile "Staff" change, and roles are given by those values. Lab: 2 people get it. SailPoint applies it when it next processes these people.']]);
   // The accounts say something else than SailPoint makes of them: only its answers count.
   prd.accountRows[id] = rows.map((r) => ({ ...r, next: 'Lab' }));
   const theirs = await planned('R2');
   assert.deepEqual([theirs.sample.looked, theirs.sample.own ?? 0, theirs.asked], [300, 0, 300]);
   assert.match(theirs.what, /Worked out from 300 people picked at random/);
+  assert.match(theirs.what, /The rule of the role Lab \(department\) looks at a value that changes\. None of the people looked at gets or loses it, but others can\./);
+  assert.deepEqual(theirs.points.map((x) => x.weight), ['look']);
+  assert.match(theirs.points[0].text, /^Some people can get or lose a role that nobody was seen to: .*the rule of the role Lab looks at department\. 300 of 900 people were looked at\./);
   // One person has two accounts on the source: SailPoint is asked.
   prd.accountRows[id] = [...rows, { ...rows[700], next: 'Office' }]; prd.accountCounts[id] = 901;
   const two = await planned('R3');

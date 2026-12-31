@@ -15,7 +15,7 @@ const BREAKS = [
   'plain-secret:', 'code-password:', 'sandbox-address:', 'test-address:', 'wf-stays-off:', 'wf-calls:', 'wf-credentials:', 'owner-missing:', 'owner-inactive:', 'members:', 'not-there-yet:', 'renamed:', 'nearly-there:', 'odd-name:', 'http:', 'logo:',
 ];
 /** Points of the impact analysis that are only worth a look: a guess, or how a workflow works. */
-const SMALLER = /looks like the name of a rule|^Workflow steps that change/;
+const SMALLER = /looks like the name of a rule|^Workflow steps that change|^Some people can get or lose a role/;
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
