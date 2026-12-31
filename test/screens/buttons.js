@@ -520,6 +520,10 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     const twice = await newPlan('BTN-5T', ['Acme Twice']);
     await approve(twice);
     check('a secret used in two places has one box', await soon(async () => await admin.locator('#deploy input[type=password]').count() === 1), await admin.locator('#deploy').innerText());
+    await admin.setViewportSize({ width: 390, height: 844 });
+    const word = await admin.locator('#deploy .needed').evaluate((e) => ({ lines: e.getClientRects().length, wide: e.getBoundingClientRect().height < 40, room: parseFloat(getComputedStyle(e).marginLeft) }));
+    check('on a phone "Needed" stands apart and stays in one piece', word.lines === 1 && word.wide && word.room >= 4, JSON.stringify(word));
+    await admin.setViewportSize({ width: 1440, height: 900 });
     await admin.locator('#deploy input[type=password]').fill('typed-once');
     await admin.route('**/deploy', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Deployment X is being written' }) }), { times: 1 });
     await admin.click('button:has-text("Deploy to") >> nth=0');
