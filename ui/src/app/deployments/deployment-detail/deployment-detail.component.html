@@ -803,7 +803,9 @@
 
         <section [class]="d.actions.canDeploy ? 'box' : 'box plain'" id="deploy" aria-labelledby="deploy-h">
           <div class="eyebrow">{{ d.deploy ? 'Next step' : 'Deploy' }}</div><h2 id="deploy-h">{{ d.deploy ? d.status : 'Deploy to ' + d.target }}</h2>
-          @if (d.actions.canDeploy) {
+          @if (running()) {
+            <p role="status"><strong>Running now.</strong> {{ sentSecrets() ? 'What you typed was sent and is not kept here. ' : '' }}The page follows it by itself: nothing more to press.</p>
+          } @else if (d.actions.canDeploy) {
             <p class="quiet">{{ d.actions.paused ? 'Writes the rest of this deployment, then runs the checks chosen for it.' : 'Deploys, then runs the checks chosen for this deployment.' }}</p>
             @if (d.plan.coverage; as cv) {
               @if (typedFields().length) {

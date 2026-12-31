@@ -523,6 +523,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.setViewportSize({ width: 390, height: 844 });
     const word = await admin.locator('#deploy .needed').evaluate((e) => ({ lines: e.getClientRects().length, wide: e.getBoundingClientRect().height < 40, room: parseFloat(getComputedStyle(e).marginLeft) }));
     check('on a phone "Needed" stands apart and stays in one piece', word.lines === 1 && word.wide && word.room >= 4, JSON.stringify(word));
+    check('a box on a phone does not make it zoom', await admin.locator('#deploy input[type=password]').evaluate((e) => parseFloat(getComputedStyle(e).fontSize)) >= 16);
     await admin.setViewportSize({ width: 1440, height: 900 });
     await admin.locator('#deploy input[type=password]').fill('typed-once');
     await admin.route('**/deploy', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Deployment X is being written' }) }), { times: 1 });
@@ -530,6 +531,8 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.waitForSelector('text=Deployment X is being written');
     check('what was typed stays when the tenant is busy', await admin.locator('#deploy input[type=password]').inputValue() === 'typed-once');
     await admin.click('button:has-text("Deploy to") >> nth=0');
+    await admin.waitForSelector('#deploy:has-text("What you typed was sent and is not kept here")');
+    check('while it runs the boxes are gone and the page says so', await admin.locator('#deploy input[type=password]').count() === 0);
     await doneDeploying();
     const tw = qa.objects['SOURCE::Acme Twice']?.object.connectorAttributes ?? {};
     check('typed once, it reaches both places', tw.password === 'typed-once' && tw.iqPassword === 'typed-once', JSON.stringify(tw));

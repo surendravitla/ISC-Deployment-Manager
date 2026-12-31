@@ -342,6 +342,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       && (d.approval.planBlockers.some((b) => b.includes('has no value of its own')) || (d.plan.coverage?.secrets ?? []).some((s) => s.state === 'enter' && !!s.names?.length));
   });
   readonly secretFileNote = signal('');
+  /** Said while it runs: the boxes are empty because they were sent. */
+  readonly sentSecrets = signal(false);
 
   /** Fills the secret boxes from a file the deployer has: read in the browser, sent with this deploy only, never kept. */
   async secretsFromFile(el: HTMLInputElement): Promise<void> {
@@ -889,6 +891,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         typed, confirmAddress: this.confirmAddress(), signInAck: this.signInAck().trim() || undefined, leaveOut: this.leaveOut(),
       });
       started = true;
+      this.sentSecrets.set(Object.keys(typed).length > 0);
       await this.follow(job.id);
     } catch (e) {
       // Nothing was started: what was typed stays in its boxes for the next try.
