@@ -187,6 +187,13 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       } else if (!isNew) out.push(holders === null ? notCounted : holders === 0 ? 'Nobody has it today.' : `${persons(holders, 'has', 'have')} it today and ${changes ? `${holders === 1 ? 'gets' : 'get'} its new contents` : `${holders === 1 ? 'keeps' : 'keep'} the same access`}.`);
       if (!r.predictable) out.push(r.note?.split('. Test')[0] ? `${r.note.split('. Test')[0]}.` : 'Who gets or loses it by its rule can only be seen after the deploy.');
       if (isNew && !r.gained && r.predictable) out.push(r.gained === undefined ? notCounted : 'Nobody gets it by itself.');
+      // The numbers above go by the values people have now. A profile of this deployment gives some of them other values.
+      for (const [profile, smp] of Object.entries(inp.samples ?? {})) {
+        const by = type === 'ROLE' && smp?.looked ? smp.roles?.[name] : undefined;
+        if (!smp || !by || !(by.gain || by.lose)) continue;
+        const about = smp.people > smp.looked ? 'about ' : '', then = [...(by.gain ? [`${about}${persons(scaledTo(by.gain, smp), 'gets', 'get')} it`] : []), ...(by.lose ? [`${about}${persons(scaledTo(by.lose, smp), 'loses', 'lose')} it`] : [])];
+        out.push(`That is by the values people have now. This deployment also changes values of people in the identity profile ${profile}, and because of the new ones ${then.join(' and ')}: read both together.`);
+      }
       return { people: !r.predictable || (r.gained === undefined && r.lost === undefined && holders === null) ? null : (r.gained ?? 0) + (r.lost ?? 0) + (changes ? keep ?? 0 : 0), what: out.join(' ') };
     }
     if (type === 'IDENTITY_PROFILE') {
@@ -232,6 +239,12 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       if (!target.has(`SOURCE::${src}`)) return { people: 0, what: type === 'SOURCE' ? 'New source: nobody has an account on it until its first aggregation.' : `The source ${src} is new: nobody has an account on it yet.` };
       const n = await count(`@accounts(source.name.exact:${q(src)})`), all = n === 0 ? await s.accounts(String(target.get(`SOURCE::${src}`)!.self?.id ?? '')) : null;
       s.group(key, `Have an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}`, n, `@accounts(source.name.exact:${q(src)})`);
+      if (type === 'SOURCE_ATTR_SYNC') {
+        const on = (o: any) => new Map<string, string>((Array.isArray(o?.attributes) ? o.attributes : []).filter((x: any) => x?.enabled).map((x: any) => [String(x.name), String(x.target ?? '')]));
+        const was = on(now), will = on(planned), say = (m: Map<string, string>, not: Map<string, string>) => [...m].filter(([k]) => !not.has(k)).map(([k, t]) => (t ? `${k} (${t} on the account)` : k));
+        const start = say(will, was), stop = say(was, will);
+        return { people: n, what: [n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on the source ${src}.`, start.length ? `SailPoint starts to write ${some(start)} to these accounts whenever the value of the person changes.` : '', stop.length ? `It no longer writes ${some(stop)}.` : ''].filter(Boolean).join(' ') };
+      }
       return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}${all ? `. It has ${num(all)} ${all === 1 ? 'account that belongs' : 'accounts that belong'} to nobody yet` : ''}.` };
     }
     if (type === 'SOD_POLICY') {

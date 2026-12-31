@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-368 cases. On a real tenant: 313 yes, 6 planned only, 33 not yet, 16 not needed there. A note says when only part of a case was tried.
+371 cases. On a real tenant: 313 yes, 6 planned only, 36 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -524,3 +524,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 366 | Rollback of a main workflow and the one it calls | Both are gone, or as they were, on or off | forum | Not yet |
 | 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Not yet with several at once |
 | 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Not yet |
+| 369 | Attribute sync of a source: an attribute switched on, one switched off, and rolled back | Only those change; the plan says what SailPoint writes to the accounts from then on, and for how many people | everyfeature, reach | Not yet |
+| 370 | A role's rule and the values of its people change in one deployment | Both effects are said together, so nobody reads one of them alone | reach | Not yet |
+| 371 | A changed connector rule, and its rollback | Sent as a change of the rule that is there; waits for an admin of the tenant; the old text comes back | ruleapproval, e2e | Not yet |

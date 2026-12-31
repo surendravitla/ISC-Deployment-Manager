@@ -242,3 +242,24 @@ test('new objects that do affect people: a profile that takes some over, a sourc
   assert.match(of('LIFECYCLE_STATE::Last / frozen').what, /^New state\. 1 person has this lifecycle state value already, so what it does applies to them .*disable accounts on all sources/);
   assert.match(reachInShort(a.reach), /3 people move into this one/);
 });
+
+test('a role whose rule changes together with the values of the people says both, and an attribute sync says what is written from now on', async () => {
+  const { sbx, prd } = env;
+  for (const t of [sbx, prd] as FakeTenant[]) {
+    t.add(item('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: staff(t === sbx ? 'dept2' : 'dept') }));
+    t.add(item('ROLE', 'Sales', { enabled: true, membership: { type: 'STANDARD', criteria: rule(t === sbx ? 'Finance' : 'Sales') }, accessProfiles: [] }));
+  }
+  prd.addIdentity('s1', 'Sue Sales', 'Staff', { dept: 'Sales', dept2: 'Finance', lcs: 'active', lcs2: 'active' });
+  const sync = (firstname: boolean, email: boolean) => ({ attributes: [{ name: 'firstname', displayName: 'First name', enabled: firstname, target: 'givenName' }, { name: 'email', displayName: 'Email', enabled: email, target: 'mail' }] });
+  (sbx as any).ext.attrSync['SBX-HR'] = sync(true, false); (prd as any).ext.attrSync['PRD-HR'] = sync(false, true);
+  writeFileSync('policy.json', JSON.stringify({ extras: { features: { source_details: true } } }));
+  process.env.ISCDM_POLICY = 'policy.json';
+  try {
+    writeFileSync('select.txt', 'IDENTITY_PROFILE::Staff\nROLE::Sales\nSOURCE_ATTR_SYNC::HR\n');
+    assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+    await cli('plan', '--bundle', 'b.json', '--run', 'runs/R9', '--ticket', 'R9', '--author', 'a');
+  } finally { delete process.env.ISCDM_POLICY; }
+  const what = (k: string) => JSON.parse(readFileSync('runs/R9/plan.json', 'utf8')).analysis.reach.find((r: any) => r.key === k)?.what;
+  assert.match(what('ROLE::Sales'), /1 person loses it\. .*That is by the values people have now\. This deployment also changes values of people in the identity profile Staff, and because of the new ones 1 person gets it: read both together\./);
+  assert.match(what('SOURCE_ATTR_SYNC::HR'), /an account on the source HR\. SailPoint starts to write firstname \(givenName on the account\) to these accounts whenever the value of the person changes\. It no longer writes email \(mail on the account\)\./);
+});
