@@ -1812,17 +1812,21 @@ export function objectsWithVersions(o: EngineOptions, viewer: Viewer | null, sta
   const tenant = needStageClient(stageNamed(o, stageName)).tenantName.toLowerCase(), keys = new Set<string>();
   const runs = listDeployments(o).flatMap((d) => { const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null); return run && p?.target.toLowerCase() === tenant ? [{ run, p }] : []; });
   for (const { p } of runs) for (const k of [...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})]) if (!NEVER_VERSIONED.test(k)) keys.add(k);
+  const kindOf = (k: string) => k.split('::')[0], missing = new Set([...keys].map(kindOf));
   let read = 0;
   for (const { run, p } of runs.sort((a, b) => b.p.created.localeCompare(a.p.created))) {
-    if (read >= 3) break;
+    // Some kinds are in a copy only when the deployment is about them: the newest of those is read too.
+    if (read >= 3 && ![...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})].some((k) => missing.has(kindOf(k)))) continue;
     const at = `${run.dir} ${p.created}`;
     if (!namesInCopy.has(at)) {
-      if (namesInCopy.size >= 20) namesInCopy.delete(namesInCopy.keys().next().value!);
+      if (namesInCopy.size >= 50) namesInCopy.delete(namesInCopy.keys().next().value!);
       namesInCopy.set(at, (run.load<ExportDoc | null>('target-before.json', null)?.objects ?? []).map(keyOf).filter((k) => !NEVER_VERSIONED.test(k)));
     }
     const names = namesInCopy.get(at)!;
     if (names.length) read++;
-    for (const k of names) keys.add(k);
+    for (const k of names) { keys.add(k); missing.delete(kindOf(k)); }
+    if (read >= 3 && !missing.size) break;
+    if (read >= 12) break;
   }
   return [...keys].sort((a, b) => a.localeCompare(b));
 }

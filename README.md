@@ -1040,7 +1040,7 @@ Only the dates are read, never a secret.
 gives a file for Excel. Of rules, workflows and other long texts only the lines that differ are shown, on the plan page too. Nothing is written.
 
 The same page lists the earlier versions of one object: how it was before and after each deployment. **Plan this version** makes an ordinary plan
-from one, with the usual checks and approvals. The kind and the name are chosen from every object of the tenant that the app has a copy of: each plan keeps one. The name of an object that is gone can be typed. Not possible for sources, identity attributes and uploaded files; the page says why.
+from one, with the usual checks and approvals. The kind and the name are chosen from every object of the tenant that the app has a copy of. Each plan keeps one of the sources, roles, access profiles, identity profiles, lifecycle states, workflows, transforms, rules, forms, templates, policies and governance groups, and of any other kind, such as segments, when it deploys one. The name of an object that is gone can be typed. Not possible for sources, identity attributes and uploaded files; the page says why.
 
 ## Change request for a change board
 
