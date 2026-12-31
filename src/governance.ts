@@ -61,13 +61,13 @@ export interface RequirementState extends ApprovalRequirement {
 
 /**
  * People whose access changes: those who gain or lose a role, those who hold something whose contents change, those in a lifecycle
- * state that does something else from now on, and those who get another state. Somebody can be counted under several objects.
+ * state that does something else from now on, and those who get another state (the highest number it can be, where only some were looked at). Somebody can be counted under several objects.
  */
 export function peopleAffected(analysis: Analysis | undefined): number {
   if (!analysis) return 0;
   const access = (analysis.access ?? []).reduce((sum, r) => sum + (r.gained ?? 0) + (r.lost ?? 0) + (r.accessAdded.length || r.accessRemoved.length ? r.holders ?? 0 : 0), 0);
   const states = (analysis.lifecycle ?? []).reduce((sum, r) => sum + (r.change === 'changed' && r.changes.length ? r.peopleInState ?? 0 : 0), 0);
-  return access + states + (analysis.stateMoves ?? []).reduce((sum, r) => sum + r.people, 0);
+  return access + states + (analysis.stateMoves ?? []).reduce((sum, r) => sum + (r.most ?? r.people), 0);
 }
 
 const LEVELS = { low: 0, medium: 1, high: 2 };

@@ -663,7 +663,7 @@ export interface Settings {
   notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean }; time_zone?: string };
   ticket: { system: 'none' | 'servicenow' | 'jira'; require_approved: boolean; post_updates: boolean; approved_values: string[]; attach_evidence?: boolean; close_as?: string };
   stages: { name: string; target_prefix: string; requires_previous?: boolean }[];
-  limits: { blocked_types: string[]; max_objects: number; max_searches_per_plan?: number; keep_earlier_plans?: number; rate_limits: RateLimits; resume_after_wait?: boolean; network: NetworkSettings };
+  limits: { blocked_types: string[]; max_objects: number; max_searches_per_plan?: number; people_looked_at?: number; keep_earlier_plans?: number; rate_limits: RateLimits; resume_after_wait?: boolean; network: NetworkSettings };
   app_url: string;
   /** "Open in the app" links in notifications: on or off, the port the open app answers on, an optional link page. */
   links?: { desktop: boolean; port: number; page: string };

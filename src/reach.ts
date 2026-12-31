@@ -4,7 +4,7 @@
  */
 import type { Analysis, AnalysisInput, Searcher } from './analysis';
 import { collectRefs, lifecycleDoes, Ref } from './analysis';
-import { movedPeople, PeopleSample } from './impact';
+import { movedPeople, peopleRange, PeopleSample } from './impact';
 import { ExportDoc, keyOf, SpItem } from './spconfig';
 import { TYPE_LABELS } from './words';
 
@@ -85,34 +85,68 @@ export interface ReachInput extends AnalysisInput {
   samples?: Record<string, PeopleSample | undefined>;
   /** What is lost with each object that is deleted. */
   lost?: { key: string; effect?: string }[];
+  /** People new identity profiles make of accounts that are there already. */
+  made?: number;
 }
 
 const found = (doc: ExportDoc): Map<string, SpItem> => new Map(doc.objects.map((o) => [keyOf(o), o]));
 
 /** What happens to the people of a profile whose values change: their state, what that state does, and roles given by those values. */
 export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput): string {
-  const about = s.people > s.looked, scaled = (n: number): number => (about ? Math.round((n / s.looked) * s.people) : n), a = about ? 'About ' : '';
+  const about = s.people > s.looked, scaled = (n: number): number => scaledTo(n, s), a = about ? 'About ' : '';
+  // Only some were looked at: an approver reads from how many to how many it can be, never a bare guess.
+  const span = (n: number): string => { if (!about) return ''; const [lo, hi] = peopleRange(n, s); return ` (between ${num(lo)} and ${num(hi)})`; };
   const out: string[] = [], moved = movedPeople(s);
   if (moved) {
     const moves = Object.entries(s.moves).sort((x, y) => y[1] - x[1]).slice(0, 4);
-    out.push(`${a}${persons(moved, 'gets', 'get')} another lifecycle state (${moves.map(([k, n]) => `${k}: ${num(scaled(n))}`).join(', ')}).`);
+    out.push(`${a}${persons(moved, 'gets', 'get')} another lifecycle state${span(s.stateChanges)}: ${moves.map(([k, n]) => `${k}: ${num(scaled(n))}`).join(', ')}.`);
     for (const to of new Set(moves.map(([k]) => k.split(' to ').pop()!))) {
       const of = (doc: ExportDoc) => doc.objects.find((o) => o.self?.type === 'LIFECYCLE_STATE' && String(o.object?.technicalName ?? o.object?.name ?? '').toLowerCase() === to.toLowerCase()
         && (!o.object?.identityProfileRef?.name || o.object.identityProfileRef.name === profile));
       const does = lifecycleDoes((of(inp.bundle) ?? of(inp.target))?.object, inp);
       if (does.length) out.push(`The state "${to}" does this to them: ${does.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}.`);
     }
-  } else if (!s.notTried?.cloudLifecycleState) out.push('Nobody gets another lifecycle state.');
+  } else if (!s.notTried?.cloudLifecycleState) out.push(about ? `None of ${num(s.looked)} people looked at gets another lifecycle state; up to ${num(peopleRange(0, s)[1])} of all ${num(s.people)} still could.` : 'Nobody gets another lifecycle state.');
   const roles = Object.entries(s.roles ?? {});
   const lose = roles.filter(([, r]) => r.lose), gain = roles.filter(([, r]) => r.gain);
-  if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}`))}, because their values no longer fit its rule.`);
-  if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}`))}, because their values now fit its rule.`);
+  if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}${span(r.lose)}`))}, because their values no longer fit its rule.`);
+  if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}${span(r.gain)}`))}, because their values now fit its rule.`);
   const values = Object.entries(s.attributes).filter(([k]) => k !== 'cloudLifecycleState').sort((x, y) => y[1] - x[1]);
-  if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} get another ${k}`))}.`);
+  if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} ${scaled(n) === 1 ? 'gets' : 'get'} another ${k}`))}.`);
   const not = Object.entries(s.notTried ?? {});
   if (not.length) out.push(`Not worked out: ${some(not.map(([k, why]) => `${k} (${why.replace(/\.$/, '')})`))}.`);
+  if (s.failed) out.push(`SailPoint gave no answer for ${persons(s.failed, '', '').trim()}.`);
   if (about) out.push(`Worked out from ${num(s.looked)} people picked at random.`);
   return out.join(' ');
+}
+
+/** For everybody, from the ones looked at: rounded to two figures, since more would promise too much. */
+const scaledTo = (n: number, s: PeopleSample): number => {
+  if (s.people <= s.looked) return n;
+  const x = (n / s.looked) * s.people, f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1);
+  return Math.round(x / f) * f;
+};
+
+/**
+ * Workflows that start by themselves when people get other values, those of the target too: a deployment that never touches one can
+ * still set it off for thousands. About how many times.
+ */
+export function workflowsStarted(inp: ReachInput): { key: string; people: number; attributes: string[]; why: 'made' | 'changed' }[] {
+  const mine = new Set([...inp.adds, ...Object.keys(inp.modifies)]), all = new Map([...found(inp.target)]);
+  for (const [k, o] of found(inp.bundle)) if (mine.has(k)) all.set(k, o);
+  const samples = Object.values(inp.samples ?? {}).filter((x): x is PeopleSample => !!x?.looked);
+  const out: { key: string; people: number; attributes: string[]; why: 'made' | 'changed' }[] = [];
+  for (const [key, it] of all) {
+    const w = it.object as any;
+    if (typeOf(key) !== 'WORKFLOW' || w?.enabled === false) continue;
+    if (inp.made && /identity-created/.test(String(w?.trigger?.attributes?.id ?? ''))) { out.push({ key, people: inp.made, attributes: [], why: 'made' }); continue; }
+    if (!/identity-attributes-changed/.test(String(w?.trigger?.attributes?.id ?? ''))) continue;
+    const filter = String(w.trigger.attributes['filter.$'] ?? w.trigger.attributes.filter ?? '');
+    const named = [...filter.matchAll(/@\.attribute\s*==\s*\\?["']([^"'\\]+)/g)].map((m) => m[1]);
+    const people = samples.reduce((sum, s) => sum + (named.length ? Math.max(...named.map((n) => scaledTo(s.attributes[n] ?? 0, s))) : scaledTo(s.changed ?? 0, s)), 0);
+    if (people) out.push({ key, people, attributes: named, why: 'changed' });
+  }
+  return out.sort((x, y) => y.people - x.people);
 }
 
 export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'expectedAccess'>, s: Searcher): Promise<Reach[]> {
@@ -123,6 +157,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     if (!counted.has(query)) counted.set(query, inp.options?.counts === false || s.left() < 1 ? null : await s.count(query).catch(() => null));
     return counted.get(query)!;
   };
+  const started = workflowsStarted(inp);
   const notCounted = 'How many people that is was not counted.';
   const one = async (key: string, isNew: boolean): Promise<Omit<Reach, 'key' | 'change'>> => {
     const type = typeOf(key), name = nameOf(key), now = target.get(key)?.object as any, planned = bundle.get(key)?.object as any;
@@ -134,10 +169,13 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const out: string[] = [];
       if (r.gained) out.push(`${persons(r.gained, 'gets', 'get')} it.`);
       if (r.lost) out.push(`${persons(r.lost, 'loses', 'lose')} it.`);
-      if (!isNew) out.push(holders === null ? notCounted : holders === 0 ? 'Nobody has it today.' : `${persons(holders, 'has', 'have')} it today and ${changes ? `${holders === 1 ? 'gets' : 'get'} its new contents` : `${holders === 1 ? 'keeps' : 'keep'} the same access`}.`);
+      const keep = holders === null ? null : Math.max(0, holders - (r.lost ?? 0));
+      if (!isNew && r.lost && keep !== null) {
+        if (keep) out.push(`${persons(keep, 'keeps', 'keep')} it${changes ? ' and ' + (keep === 1 ? 'gets' : 'get') + ' its new contents' : ''}.`);
+      } else if (!isNew) out.push(holders === null ? notCounted : holders === 0 ? 'Nobody has it today.' : `${persons(holders, 'has', 'have')} it today and ${changes ? `${holders === 1 ? 'gets' : 'get'} its new contents` : `${holders === 1 ? 'keeps' : 'keep'} the same access`}.`);
       if (!r.predictable) out.push('Who gets or loses it by its rule can only be seen after the deploy.');
       if (isNew && !r.gained && r.predictable) out.push(r.gained === undefined ? notCounted : 'Nobody gets it by itself.');
-      return { people: !r.predictable || (r.gained === undefined && r.lost === undefined && holders === null) ? null : (r.gained ?? 0) + (r.lost ?? 0) + (changes ? holders ?? 0 : 0), what: out.join(' ') };
+      return { people: !r.predictable || (r.gained === undefined && r.lost === undefined && holders === null) ? null : (r.gained ?? 0) + (r.lost ?? 0) + (changes ? keep ?? 0 : 0), what: out.join(' ') };
     }
     if (type === 'IDENTITY_PROFILE') {
       if (isNew) {
@@ -146,12 +184,16 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
           : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet: people come into it with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}: SailPoint makes a person of each, unless another profile already has them`}.` };
       }
       const smp = inp.samples?.[name];
-      if (smp?.looked) return { people: smp.people, what: `${persons(smp.people, 'is', 'are')} in it. ${sampleWords(name, smp, inp)}` };
+      // Some were looked at and none of them changes: that isn't "nobody".
+      if (smp?.looked) return { people: smp.changed ? scaledTo(smp.changed, smp) : smp.people > smp.looked ? null : 0, what: `${persons(smp.people, 'is', 'are')} in it. ${sampleWords(name, smp, inp)}` };
       const n = await count(`identityProfile.name.exact:${q(name)}`);
       return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody is' : persons(n, 'is', 'are')} in it.${n ? ` Whose values change could not be worked out${smp?.because ? `: ${smp.because}` : '.'}` : ''}` };
     }
     if (type === 'LIFECYCLE_STATE') {
       const r = a.lifecycle.find((x) => x.key === key);
+      const tech = String((planned ?? now)?.technicalName ?? '').toLowerCase(), prof = String((planned ?? now)?.identityProfileRef?.name ?? '');
+      const into = Object.entries(inp.samples ?? {}).filter(([k, x]) => x?.looked && (!prof || k === prof)).reduce((n, [, x]) => n + Object.entries(x!.moves).filter(([m]) => m.toLowerCase().endsWith(` to ${tech}`)).reduce((t, [, c]) => t + scaledTo(c, x!), 0), 0);
+      if (into) return { people: into, what: `This deployment moves ${Object.values(inp.samples ?? {}).some((x) => x && x.people > x.looked) ? 'about ' : ''}${persons(into, '', '').trim()} into it${r?.peopleInState ? `; ${persons(r.peopleInState, 'is', 'are')} in it today` : ''}. What it does then happens to them.` };
       if (isNew && !r?.peopleInState) return { people: 0, what: 'New state: nobody is in it yet.' };
       return { people: r?.peopleInState ?? null, what: r?.peopleInState == null ? notCounted : `${r.peopleInState === 0 ? 'Nobody is' : persons(r.peopleInState, 'is', 'are')} in this state today. ${r.changes.length ? 'What changes happens to people who move into it from now on.' : 'What it does stays the same.'}` };
     }
@@ -166,7 +208,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       return { people: n ?? null, what: n === undefined ? notCounted : n === 0 ? 'Nobody newly breaks it.' : `${persons(n, 'newly breaks', 'newly break')} it.` };
     }
     if (type === 'WORKFLOW') {
-      const w = a.workflows.find((x) => x.key === key), runs = Number(now?.executionCount);
+      const w = a.workflows.find((x) => x.key === key), runs = Number(now?.executionCount), hit = started.find((x) => x.key === key);
+      if (hit) return { people: hit.people, what: `This deployment ${hit.why === 'made' ? 'makes new people' : 'changes values of people'}, which starts it about ${num(hit.people)} times.${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
       return { people: null, what: `${w && !w.enabledAfter ? 'It is off after the deploy, so it does nothing to anybody.' : `${w?.trigger ?? 'It runs on its trigger'}. For whom can't be counted before.`}${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
     }
     if (EVERYONE.has(type)) {
@@ -189,7 +232,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const profiles = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE').length, where = profiles === ends.length ? 'in' : profiles ? 'both' : 'on';
       const n = await count(queryFor(ends)), hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
       const said = hits.slice(0, 3).map((k) => `${nameOf(k)}: ${sampleWords(nameOf(k), inp.samples![nameOf(k)]!, inp)}`);
-      return { people: n, what: [used, n === null ? notCounted : n === 0 ? 'Nobody is behind that today.' : where === 'in' ? `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'}.` : where === 'on' ? `${persons(n, 'has', 'have')} an account there.` : `${persons(n, 'is', 'are')} in these profiles or ${n === 1 ? 'has' : 'have'} an account on these sources.`, ...said].join(' ') };
+      const known = profiles === ends.length && hits.length === ends.length ? hits.map((k) => inp.samples![nameOf(k)]!) : null, changed = known?.reduce((t, x) => t + scaledTo(x.changed ?? 0, x), 0);
+      return { people: known ? changed || (known.some((x) => x.people > x.looked) ? null : 0) : n, what: [used, n === null ? notCounted : n === 0 ? 'Nobody is behind that today.' : where === 'in' ? `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'}.` : where === 'on' ? `${persons(n, 'has', 'have')} an account there.` : `${persons(n, 'is', 'are')} in these profiles or ${n === 1 ? 'has' : 'have'} an account on these sources.`, ...said].join(' ') };
     }
     if (type === 'TRIGGER_SUBSCRIPTION' || type === 'LAUNCHER') return { people: null, what: type === 'LAUNCHER' ? 'People who may start its workflow see it. Who does can\'t be counted before.' : 'It tells another system when its event happens. For whom can\'t be counted before.' };
     return { people: null, what: 'SailPoint gives no way to count whom it touches.' };

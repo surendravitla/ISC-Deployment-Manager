@@ -46,10 +46,10 @@ test('every kind of object says whom it touches, and how', async () => {
   assert.deepEqual(all.filter((k: string) => !by.has(k)), [], 'a line for every object');
   assert.equal(all.length, keys.length, all.join());
   const says = (k: string, re: RegExp, people?: number | null) => { assert.match(by.get(k).what, re); if (people !== undefined) assert.equal(by.get(k).people, people, k); };
-  says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets another lifecycle state \(active to leaver: 1\)\. The state "leaver" does this to them: disable accounts on all sources\. 1 person loses the role Sales, because/, 2);
+  says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets another lifecycle state: active to leaver: 1\. The state "leaver" does this to them: disable accounts on all sources\. 1 person loses the role Sales, because/, 1);
   says('SOURCE::New App', /nobody has an account on it until its first aggregation/, 0);
   says('SOURCE::HR', /1 person has an account on it/, 1);
-  says('LIFECYCLE_STATE::leaver', /in this state today\. What changes happens/);
+  says('LIFECYCLE_STATE::leaver', /This deployment moves 1 person into it\. What it does then happens to them/, 1);
   says('ACCESS_PROFILE::CRM Users', /2 people have it today and keep the same access/, 0);
   says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so nobody is touched/);
   says('TRANSFORM::Lonely', /Nothing in the target uses it, so nobody is touched/, 0);
@@ -78,9 +78,44 @@ test('a changed transform and what the target does not know: the rest of the peo
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R2', '--ticket', 'R2', '--author', 'a');
   const [r] = JSON.parse(readFileSync('runs/R2/plan.json', 'utf8')).analysis.reach;
-  assert.equal(r.people, 3);
-  assert.match(r.what, /1 person gets another lifecycle state \(active to leaver: 1\)/);
+  assert.equal(r.people, 1);
+  assert.match(r.what, /1 person gets another lifecycle state: active to leaver: 1/);
   assert.match(r.what, /Not worked out: phone \(the source Phones isn't in the target yet\), costCenter \(Illegal value "costCenter" for field "attributeName"\)/);
+});
+
+test('many people: from how many to how many, never "nobody" from a few, and the workflows it sets off', async () => {
+  const { sbx, prd } = env;
+  for (const t of [sbx, prd]) {
+    t.add(item('SOURCE', 'HR', { connectorAttributes: {} }));
+    t.add(item('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: staff(t === sbx ? 'dept2' : 'dept') }));
+    t.add(item('LIFECYCLE_STATE', 'leaver', { technicalName: 'leaver', enabled: true, accountActions: [], description: t === sbx ? 'a' : 'b' }));
+  }
+  const flow = (id: string, filter?: string) => ({ enabled: true, trigger: { type: 'EVENT', attributes: { id, ...(filter ? { 'filter.$': filter } : {}) } }, definition: { start: 'mail', steps: { mail: { actionId: 'sp:send-email', type: 'action', nextStep: 'end' }, end: { type: 'success' } } } });
+  prd.add(item('WORKFLOW', 'Movers', flow('idn:identity-attributes-changed', '$.changes[?(@.attribute == "department")]')));
+  prd.add(item('WORKFLOW', 'Off', { ...flow('idn:identity-attributes-changed'), enabled: false }));
+  prd.add(item('WORKFLOW', 'Phones', flow('idn:identity-attributes-changed', '$.changes[?(@.attribute == "phone")]')));
+  prd.add(item('WORKFLOW', 'Joiners', flow('idn:identity-created')));
+  sbx.add(item('IDENTITY_PROFILE', 'New Staff', { authoritativeSource: ref('SOURCE', 'HR'), identityAttributeConfig: staff() }));
+  prd.accountCounts[prd.objects['SOURCE::HR'].self!.id!] = 7000;
+  // Of 80 people 2 leave and 20 move: with 40 looked at, the 2 are missed.
+  for (let i = 0; i < 80; i++) prd.addIdentity(`p${String(i).padStart(4, '0')}`, `P ${i}`, 'Staff', { dept: 'Sales', dept2: i % 4 ? 'Sales' : 'Finance', lcs: 'active', lcs2: i >= 78 ? 'leaver' : 'active' });
+  writeFileSync('policy.json', JSON.stringify({ people_looked_at: 40 }));
+  writeFileSync('select.txt', 'IDENTITY_PROFILE::Staff\nIDENTITY_PROFILE::New Staff\nLIFECYCLE_STATE::leaver\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R3', '--ticket', 'R3', '--author', 'a');
+  let a = JSON.parse(readFileSync('runs/R3/plan.json', 'utf8')).analysis;
+  const what = (k: string): any => a.reach.find((r: any) => r.key === k);
+  assert.match(what('IDENTITY_PROFILE::Staff').what, /None of 40 people looked at gets another lifecycle state; up to \d+ of all 80 still could\./);
+  assert.match(what('IDENTITY_PROFILE::New Staff').what, /7,000 accounts/);
+  assert.match(JSON.stringify(a.findings), /None of 40 people picked at random/);
+  const flows = a.findings.filter((f: any) => f.key.startsWith('WORKFLOW::')).map((f: any) => [f.key, /about ([\d,]+) times/.exec(f.message)?.[1]]);
+  assert.deepEqual(flows, [['WORKFLOW::Joiners', '7,000'], ['WORKFLOW::Movers', '20']]);
+  // Everybody looked at: the exact numbers.
+  writeFileSync('policy.json', JSON.stringify({ people_looked_at: 5000 }));
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R4', '--ticket', 'R4', '--author', 'a');
+  a = JSON.parse(readFileSync('runs/R4/plan.json', 'utf8')).analysis;
+  assert.match(what('IDENTITY_PROFILE::Staff').what, /^80 people are in it\. 2 people get another lifecycle state: active to leaver: 2\./);
+  assert.match(what('LIFECYCLE_STATE::leaver').what, /This deployment moves 2 people into it/);
 });
 
 test('a role rule is worked out for one person the way the search does it', () => {

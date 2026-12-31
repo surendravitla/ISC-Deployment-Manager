@@ -32,11 +32,12 @@ test('an identity profile that moves people to another lifecycle state: how many
   const { sbx, prd } = env;
   sbx.add(profile('stateB', 'S-P')); prd.add(profile('stateA', 'P-P'));
   for (let i = 0; i < 100; i++) prd.addIdentity(`p-${String(i).padStart(3, '0')}`, `person${i}`, 'Acme People', { stateA: 'active', stateB: i % 4 ? 'active' : 'inactive' });
-  await plan('CHG80', ['IDENTITY_PROFILE::Acme People'], { min_approvals: 1, approval_rules: [{ name: 'Many people', when: { people_over: 20 }, require: { count: 2 } }] });
+  await plan('CHG80', ['IDENTITY_PROFILE::Acme People'], { min_approvals: 1, people_looked_at: 40, approval_rules: [{ name: 'Many people', when: { people_over: 30 }, require: { count: 2 } }] });
   const p = json('runs/CHG80/plan.json'), s = p.impact.profiles['Acme People'].sample;
   assert.deepEqual([s.people, s.looked, s.stateChanges, s.moves], [100, 40, 10, { 'active to inactive': 10 }]);
   assert.match(JSON.stringify(p.analysis.findings), /About 25 of the 100 people in the identity profile \\"Acme People\\" get another lifecycle state/);
-  assert.equal(peopleAffected(p.analysis), 25);
+  // Asked for an approval, the highest number it can be counts.
+  assert.ok(p.analysis.stateMoves[0].people === 25 && peopleAffected(p.analysis) > 30, JSON.stringify(p.analysis.stateMoves));
   assert.ok(p.approvalRequirements.some((r: any) => r.name === 'Many people' && r.count === 2), JSON.stringify(p.approvalRequirements));
 });
 

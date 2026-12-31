@@ -484,8 +484,9 @@ export class FakeTenant {
         res.writeHead(204, { 'X-Total-Count': String(hits.length + (this.searchStillHas.get(String(b.indices?.[0])) ?? 0)) });
         return void res.end();
       }
-      const from = Number(url.searchParams.get('offset') ?? 0);
       if (url.searchParams.get('count') === 'true') res.setHeader('X-Total-Count', String(hits.length));
+      if (b.searchAfter?.length) hits = hits.filter((h) => String(h.id) > String(b.searchAfter[0]));
+      const from = Number(url.searchParams.get('offset') ?? 0);
       return this.send(res, 200, hits.slice(from, from + Math.min(250, Number(url.searchParams.get('limit') ?? 250))));
     }
     if ((mm = path.match(/^\/sources\/v1\/([^/]+)\/connector\/(test-configuration|ping-cluster)$/))) {

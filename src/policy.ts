@@ -50,6 +50,8 @@ export interface Policy {
   max_objects: number;
   /** Most searches one plan makes in the target for impact counts and owner and entitlement checks. */
   max_searches_per_plan: number;
+  /** People looked at for each identity profile whose values change: more take longer and miss less. */
+  people_looked_at: number;
   /** Earlier plans of one deployment whose tenant exports are kept; older ones keep their plan, approvals and report only. */
   keep_earlier_plans?: number;
   /**
@@ -323,6 +325,7 @@ export const DEFAULT_POLICY: Policy = {
   blocked_types: [],
   max_objects: 5000,
   max_searches_per_plan: 60,
+  people_looked_at: 300,
   keep_earlier_plans: 3,
   rate_limits: structuredClone(DEFAULT_RATE_LIMITS),
   resume_after_wait: true,

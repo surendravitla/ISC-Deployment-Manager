@@ -44,7 +44,7 @@ const FULL: Settings = {
   notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false, requester: false } },
   ticket: { system: 'jira', require_approved: true, post_updates: false, approved_values: ['Approved', 'Ready'] },
   stages: [{ name: 'target', target_prefix: 'ISC_DST' }, { name: 'prod', target_prefix: 'ISC_PRD', requires_previous: true }],
-  limits: { blocked_types: ['RULE'], max_objects: 321, max_searches_per_plan: 99, keep_earlier_plans: 6, rate_limits: { deploys: { per: 3, minutes: 11 } } as any, resume_after_wait: false, network: { proxy: 'http://proxy.acme.example:8080', no_proxy: '127.0.0.1, acme.local', ca_file: '' } },
+  limits: { blocked_types: ['RULE'], max_objects: 321, max_searches_per_plan: 99, people_looked_at: 500, keep_earlier_plans: 6, rate_limits: { deploys: { per: 3, minutes: 11 } } as any, resume_after_wait: false, network: { proxy: 'http://proxy.acme.example:8080', no_proxy: '127.0.0.1, acme.local', ca_file: '' } },
   app_url: 'https://deploy.acme.example', links: { desktop: false, port: 50000, page: 'https://acme.example/open.html' }, default_canaries: ['u1', 'u2'],
   extras: {} as any,
 };
@@ -121,6 +121,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.stages[1].target_prefix = 'ISC_SRC'; }, /can't be the sandbox's/);
   bad((s) => { s.limits.max_objects = 0; }, /Most objects/);
   bad((s) => { s.limits.max_searches_per_plan = 1; }, /Most searches/);
+  bad((s) => { s.limits.people_looked_at = 1; }, /People looked at/);
   bad((s) => { s.limits.keep_earlier_plans = 0; }, /Earlier plans/);
   bad((s) => { s.limits.network.proxy = 'nope'; }, /Proxy must look like/);
   bad((s) => { s.limits.network.proxy = 'http://u:p@proxy.acme.example'; }, /leave the user name and password out/);

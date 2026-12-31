@@ -23,6 +23,9 @@ export interface PeopleSample {
   /** Everybody in the profile, and how many of them were looked at. */
   people: number;
   looked: number;
+  /** Of those looked at: how many get any other value, and how many SailPoint gave no answer for. */
+  changed?: number;
+  failed?: number;
   /** Of those looked at: how many get another lifecycle state, and from which to which. */
   stateChanges: number;
   moves: Record<string, number>;
@@ -41,11 +44,20 @@ export interface Impact {
 }
 
 /** People looked at for each profile, and profiles for each plan. */
-const SAMPLE = Number(process.env.ISCDM_PREVIEW_SAMPLE ?? '40');
+export const PEOPLE_LOOKED_AT = 300;
 const PROFILES = 10;
 
 /** About how many people of the profile get another lifecycle state. */
-export const movedPeople = (s: PeopleSample | undefined): number => (!s?.looked ? 0 : s.people <= s.looked ? s.stateChanges : Math.round((s.stateChanges / s.looked) * s.people));
+export const movedPeople = (s: PeopleSample | undefined): number => (!s?.looked ? 0 : s.people <= s.looked ? s.stateChanges : ((x: number, f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1)) => Math.round(x / f) * f)((s.stateChanges / s.looked) * s.people));
+
+/** From how many to how many it can be for everybody, when only some were looked at (95 of 100 times). */
+export function peopleRange(n: number, s: PeopleSample): [number, number] {
+  if (!s.looked) return [0, s.people];
+  if (s.people <= s.looked) return [n, n];
+  const z = 1.96, p = n / s.looked, d = 1 + (z * z) / s.looked, mid = p + (z * z) / (2 * s.looked), off = z * Math.sqrt((p * (1 - p)) / s.looked + (z * z) / (4 * s.looked * s.looked));
+  const nice = (x: number, up: boolean): number => { const f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1); return (up ? Math.ceil(x / f) : Math.floor(x / f)) * f; };
+  return [Math.max(n, nice(((mid - off) / d) * s.people, false)), Math.min(s.people, nice(((mid + off) / d) * s.people, true))];
+}
 
 /** A transform that is named is put in place as the deployment has it: the target would use the old one, or none. */
 function withTransforms(node: any, transforms: Map<string, any>, depth = 0): any {
@@ -135,21 +147,33 @@ export function fits(c: any, values: Map<string, string>): boolean | null {
   }
 }
 
+/** People asked for at the same time. */
+const AT_ONCE = 10;
 const sameValue = (a: any, t: Tried): boolean => (t.wrapped.has(a.name) ? plainValue(a.value, t.through).trim() === plainValue(a.previousValue, t.through).trim() : String(a.value ?? '') === String(a.previousValue ?? ''));
 
-async function samplePeople(client: IscClient, profile: string, t: Tried, roles: { name: string; criteria: any }[] = []): Promise<PeopleSample | undefined> {
+async function samplePeople(client: IscClient, profile: string, t: Tried, roles: { name: string; criteria: any }[] = [], most = PEOPLE_LOOKED_AT, say: (s: string) => void = () => undefined): Promise<PeopleSample | undefined> {
   const search = client.api(SearchApi);
   const query = `identityProfile.name.exact:${JSON.stringify(profile)}`;
   // Ids are random, so the first of them are as good as any.
-  const r = await client.callResponse('Count the people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'] } as any, limit: SAMPLE, count: true } as any), 5, { read: true });
-  const some = (r.data ?? []) as any[];
+  const r = await client.callResponse('Count the people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'] } as any, limit: Math.min(250, most), count: true } as any), 5, { read: true });
+  let some = (r.data ?? []) as any[];
   const out: PeopleSample = { people: Number((r.headers as any)?.['x-total-count'] ?? some.length) || some.length, looked: 0, stateChanges: 0, moves: {}, attributes: {} };
+  const goal = Math.min(out.people, most);
   // The first person alone: what SailPoint refuses for one it refuses for all.
-  for (let i = 0; i < some.length; i += i ? 5 : 1) {
-    await Promise.all(some.slice(i, i ? i + 5 : 1).map(async (h) => {
+  for (let i = 0; i < some.length; i += i ? AT_ONCE : 1) {
+    // Page by page, each after the last id: SailPoint gives at most 10,000 results by number.
+    if (i + AT_ONCE >= some.length && some.length < goal) {
+      const more = ((await client.call('More people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'], searchAfter: [String(some[some.length - 1].id)] } as any, limit: Math.min(250, goal - some.length) } as any))) ?? []) as any[];
+      some = [...some, ...more];
+    }
+    if (i > 1 && Math.floor(i / 250) !== Math.floor((i - AT_ONCE) / 250)) say(`Looking at what changes for people of the identity profile ${profile}: ${i.toLocaleString('en-US')} of ${goal.toLocaleString('en-US')}`);
+    // Not one answer so far: the rest would get none either.
+    if (i > 1 && !out.looked) break;
+    await Promise.all(some.slice(i, i ? i + AT_ONCE : 1).map(async (h) => {
       const p: any = await askPreview(client, String(h.id), t).catch((e) => { out.because ??= (e as Error).message; return null; });
-      if (!p) return;
+      if (!p) { out.failed = (out.failed ?? 0) + 1; return; }
       out.looked++;
+      let other = false;
       const now = new Map<string, string>(), then = new Map<string, string>();
       for (const [k, v] of Object.entries(h.attributes ?? {})) for (const m of [now, then]) m.set(k.toLowerCase(), String(v ?? ''));
       for (const a of p.previewAttributes ?? []) { now.set(String(a.name).toLowerCase(), String(a.previousValue ?? '')); then.set(String(a.name).toLowerCase(), String(a.value ?? '')); }
@@ -162,12 +186,14 @@ async function samplePeople(client: IscClient, profile: string, t: Tried, roles:
       for (const a of p.previewAttributes ?? []) {
         if (Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) { out.because ??= `${a.name}: ${JSON.stringify(a.errorMessages).slice(0, 300)}`; continue; }
         if (sameValue(a, t)) continue;
+        other = true;
         out.attributes[a.name] = (out.attributes[a.name] ?? 0) + 1;
         if (a.name !== 'cloudLifecycleState') continue;
         out.stateChanges++;
         const move = `${a.previousValue || 'none'} to ${a.value || 'none'}`;
         out.moves[move] = (out.moves[move] ?? 0) + 1;
       }
+      if (other) out.changed = (out.changed ?? 0) + 1;
     }));
   }
   return out;
@@ -185,7 +211,7 @@ function remapSources(node: any, sourceIds: Record<string, string>): void {
   }
 }
 
-export async function preview(client: IscClient, bundle: ExportDoc, targetExport: ExportDoc, touched: Set<string>, canaries: Snapshot, people = false, say: (s: string) => void = () => undefined): Promise<Impact> {
+export async function preview(client: IscClient, bundle: ExportDoc, targetExport: ExportDoc, touched: Set<string>, canaries: Snapshot, people = false, say: (s: string) => void = () => undefined, most = PEOPLE_LOOKED_AT): Promise<Impact> {
   const sourceIds = idByName(targetExport, 'SOURCE');
   const out: Impact = { profiles: {}, expected: {} };
   const transforms = new Map(bundle.objects.filter((it) => it.self?.type === 'TRANSFORM' && touched.has(keyOf(it))).map((it) => [String(it.self!.name), it.object as any]));
@@ -198,6 +224,9 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
   // Roles given by a rule on identity attributes, as they are after the deploy: other values can give or take them.
   const after = new Map([...targetExport.objects, ...bundle.objects.filter((x) => touched.has(keyOf(x)))].filter((x) => x.self?.type === 'ROLE').map((x) => [keyOf(x), x]));
   const roles = [...after.values()].filter((x) => x.object?.enabled !== false && String(x.object?.membership?.type ?? '').toUpperCase() === 'STANDARD').map((x) => ({ name: String(x.self!.name), criteria: x.object?.membership?.criteria }));
+  // SailPoint takes about 95 calls in 10 seconds: many profiles share the time two take, unless an admin asked for more people.
+  const profiles = [...bundle.objects.filter((x) => touched.has(keyOf(x))), ...through].filter((x) => x.self?.type === 'IDENTITY_PROFILE' && there.has(keyOf(x))).length;
+  const each = most > PEOPLE_LOOKED_AT ? most : Math.min(most, Math.max(40, Math.floor((2 * PEOPLE_LOOKED_AT) / Math.max(1, Math.min(PROFILES, profiles)))));
   let looked = 0;
   let pass: { name: string | null } | undefined;
   for (const item of [...bundle.objects.filter((x) => touched.has(keyOf(x))), ...through]) {
@@ -233,7 +262,7 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
     }
     if (people && there.has(key) && looked++ < PROFILES) {
       say(`Looking at what changes for people of the identity profile ${profile}`);
-      entry.sample = await samplePeople(client, profile, t, roles).catch(() => undefined);
+      entry.sample = await samplePeople(client, profile, t, roles, each, say).catch(() => undefined);
       if (entry.sample && Object.keys(t.left).length) entry.sample.notTried = { ...t.left };
     }
     out.profiles[profile] = entry;

@@ -15,7 +15,7 @@ import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, requirementGroups, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
-import { Impact, movedPeople, preview } from './impact';
+import { Impact, movedPeople, peopleRange, preview } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
 import { ImportPhase, importPhaseOf, notThereYet, DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
 import { justMade, leftOut, whole, wholeStates } from './leftout';
@@ -551,7 +551,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const canaries: Snapshot = canaryIds.length ? await snapshotIdentities(target, canaryIds) : {};
   run.save('canaries-before.json', canaries);
   const impact = Object.keys(canaries).length || (checks.access_impact && o.analyze !== false)
-    ? await preview(target, bundle, targetExport, touched, canaries, checks.access_impact, say)
+    ? await preview(target, bundle, targetExport, touched, canaries, checks.access_impact, say, o.policy?.people_looked_at)
     : { profiles: {}, expected: {} };
   const scope = checks.source_checks;
   const deep = checks.source_check_depth === 'deep';
@@ -639,12 +639,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const [profile, x] of Object.entries(impact.profiles)) {
     const s = x.sample, moved = movedPeople(s), n = (v: number): string => v.toLocaleString('en-US');
     if (!s?.looked) continue;
-    if (moved) (analysis.stateMoves ??= []).push({ profile, people: moved });
+    if (moved) (analysis.stateMoves ??= []).push({ profile, people: moved, ...(s.people > s.looked ? { most: peopleRange(s.stateChanges, s)[1] } : {}) });
     const all = s.people <= s.looked;
     if (s.stateChanges) {
       const moves = Object.entries(s.moves).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}: ${n(v)}`).join(', ');
-      const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} another lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random`}: ${moves}). What a state does to accounts and access then happens to them. SailPoint applies it when it next processes these people, which can be right after the deploy, and its API has no way to put that off.`;
+      const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} another lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random, so between ${n(peopleRange(s.stateChanges, s)[0])} and ${n(peopleRange(s.stateChanges, s)[1])}`}: ${moves}). What a state does to accounts and access then happens to them. SailPoint applies it when it next processes these people, which can be right after the deploy, and its API has no way to put that off.`;
       analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
+    } else if (!all && !s.notTried?.cloudLifecycleState) {
+      analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `None of ${n(s.looked)} people picked at random in the identity profile "${profile}" gets another lifecycle state. It has ${n(s.people)}, so up to ${n(peopleRange(0, s)[1])} still could. To be sure, look at more people (Settings, Limits and links) or choose the ones you worry about as test identities.` });
     }
   }
   for (const [id, acc] of Object.entries(analysis.expectedAccess)) impact.expected[id] = { ...(impact.expected[id] ?? {}), [ACCESS_KEY]: acc };

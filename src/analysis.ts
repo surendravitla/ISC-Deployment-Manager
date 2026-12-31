@@ -16,7 +16,7 @@
  * Everything here only reads from the tenants.
  */
 import type { PeopleSample } from './impact';
-import { Reach, reachOf } from './reach';
+import { Reach, ReachInput, reachOf, workflowsStarted } from './reach';
 import { CLOUD_CLUSTER } from './connectors';
 import { ManagedClustersApi, SODViolationsApi, SearchApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
@@ -133,7 +133,7 @@ export interface Analysis {
   expectedAccess: Record<string, string[]>;
   sodPredictions?: SodPrediction[];
   /** People who get another lifecycle state because their identity profile, or a transform it uses, changes. */
-  stateMoves?: { profile: string; people: number }[];
+  stateMoves?: { profile: string; people: number; /** The highest number it can be, when only some were looked at. */ most?: number }[];
   /** Whom each object of the deployment touches, whatever its kind. */
   reach?: Reach[];
 }
@@ -246,12 +246,16 @@ export class Searcher {
 
   /** Accounts on a source, also those that belong to nobody: the search knows only people. */
   async accounts(sourceId: string): Promise<number | null> {
+    if (this.accountsOf.has(sourceId)) return this.accountsOf.get(sourceId)!;
     if (!sourceId || this.left() < 1) return null;
     this.lookups++;
     const r = await this.client.request('Count accounts', 'GET', '/accounts/v1', { params: { filters: `sourceId eq "${sourceId}"`, limit: 1, count: true } }).catch(() => null);
     const v = (r?.headers as any)?.['x-total-count'] ?? (r?.headers as any)?.['X-Total-Count'];
-    return v === undefined || v === '' ? null : Number(v);
+    const n = v === undefined || v === '' ? null : Number(v);
+    this.accountsOf.set(sourceId, n);
+    return n;
   }
+  private readonly accountsOf = new Map<string, number | null>();
 
   async find(query: string, limit = SAMPLE, index = 'identities'): Promise<{ id: string; name: string }[]> {
     if (this.left() < 1) throw new OutOfSearches();
@@ -1047,10 +1051,21 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
     const n = (r.gained ?? 0) + (r.lost ?? 0);
     if (n >= 100) findings.push({ level: 'high', key: r.key, message: `Changes who has this ${r.kind === 'ROLE' ? 'role' : 'access profile'} for ${n} people (${r.gained ?? 0} gain, ${r.lost ?? 0} lose).` });
   }
+  // People a new profile makes of the accounts its source has already.
+  let made = 0;
+  for (const k of inp.adds.filter((x) => typeOf(x) === 'IDENTITY_PROFILE')) {
+    const src = inp.bundle.objects.find((o) => keyOf(o) === k)?.object as any, there = inp.target.objects.find((o) => keyOf(o) === `SOURCE::${src?.authoritativeSource?.name}`);
+    if (there && inp.options?.counts !== false) made += (await s.accounts(String(there.self?.id ?? ''))) ?? 0;
+  }
+  const reached: ReachInput = { ...inp, made };
+  for (const w of workflowsStarted(reached).slice(0, 10)) {
+    const it = [...inp.bundle.objects, ...inp.target.objects].find((o) => keyOf(o) === w.key), risky = Object.entries((it?.object as any)?.definition?.steps ?? {}).map(([n, st]) => describeStep(n, st)).filter((x) => x.risky);
+    findings.push({ level: 'high', key: w.key, message: `This deployment ${w.why === 'made' ? 'makes new people' : `changes ${w.attributes.length ? w.attributes.join(', ') : 'values'} of people`}, and this workflow starts by itself when that happens: about ${w.people.toLocaleString('en-US')} ${w.people === 1 ? 'time' : 'times'}.${risky.length ? ` It then does this in production: ${risky.slice(0, 4).map((x) => `${x.name} (${x.action})`).join(', ')}.` : ''} Switch it off for the change if that isn't meant.` });
+  }
   const partial = { findings, dependencies, access, sod, workflows, lifecycle, sources };
   return named({
     ...partial,
-    reach: await reachOf(inp, partial, s),
+    reach: await reachOf(reached, partial, s),
     coverage: coverage(inp, partial),
     expectedAccess: Object.fromEntries(Object.entries(exp).map(([id, v]) => [id, [...v].sort()])),
     sodPredictions,
