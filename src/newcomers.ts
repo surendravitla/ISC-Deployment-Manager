@@ -9,15 +9,28 @@ export interface Newcomers { profile: string; source: string; people: number; lo
 
 const twoFigures = (x: number): number => { const f = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, x))) - 1); return Math.round(x / f) * f; };
 
+/** One person who is there already: the account on a source (undefined: none, or more than one) and the value of an identity attribute (undefined: it changes as well). */
+export interface OneOf { account: (source: string) => Record<string, unknown> | undefined; identity: (name: string) => string | undefined }
+
 /** What a mapping makes of an account. Undefined: this kind of transform only SailPoint can work out. */
-export function valueFrom(def: any, account: Record<string, unknown>, transforms: Map<string, any>, depth = 0): string | undefined {
+export function valueFrom(def: any, account: Record<string, unknown>, transforms: Map<string, any>, depth = 0, of1?: OneOf): string | undefined {
   if (!def || depth > 12) return undefined;
   if (typeof def === 'string') return def;
-  const a = def.attributes ?? {}, of = (x: any) => valueFrom(x, account, transforms, depth + 1);
+  const a = def.attributes ?? {}, of = (x: any) => valueFrom(x, account, transforms, depth + 1, of1);
   const input = (): string | undefined => (a.input === undefined ? undefined : of(a.input));
   const text = (f: (s: string) => string): string | undefined => { const v = input(); return v === undefined ? undefined : f(v); };
   switch (def.type) {
-    case 'accountAttribute': return a.accountPropertyFilter || a.accountFilter ? undefined : String(account[a.attributeName] ?? '');
+    case 'accountAttribute': {
+      if (a.accountPropertyFilter || a.accountFilter || a.accountSortAttribute) return undefined;
+      const row = of1 ? of1.account(String(a.sourceName ?? '')) : account;
+      return row && !Array.isArray(row[a.attributeName]) ? String(row[a.attributeName] ?? '') : undefined;
+    }
+    case 'identityAttribute': return of1?.identity(String(a.name ?? ''));
+    case 'replace': {
+      // Java and JavaScript read these alike, but for flags inside the pattern and possessive or named parts.
+      if (typeof a.regex !== 'string' || typeof (a.replacement ?? '') !== 'string' || /\(\?[^:=!]|[*+?}]\+|\\[pPQEGZAz]/.test(a.regex)) return undefined;
+      try { const re = new RegExp(a.regex, 'g'); return text((s) => s.replace(re, a.replacement ?? '')); } catch { return undefined; }
+    }
     case 'static': return typeof a.value === 'string' && !/[$#]/.test(a.value) ? a.value : undefined;
     case 'lower': return text((s) => s.toLowerCase());
     case 'upper': return text((s) => s.toUpperCase());

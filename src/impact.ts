@@ -10,6 +10,7 @@
 import type { NamedPerson } from './named';
 import { IdentityProfilesApi, SearchApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
+import { valueFrom } from './newcomers';
 import { ExportDoc, idByName, keyOf } from './spconfig';
 import { Snapshot } from './sanity';
 
@@ -24,6 +25,8 @@ export interface PeopleSample {
   /** Everybody in the profile, and how many of them were looked at. */
   people: number;
   looked: number;
+  /** Of those looked at: how many the app worked out by itself, after its answers were the same as SailPoint's for all the others. */
+  own?: number;
   /** Of those looked at: how many get any other value, and how many SailPoint gave no answer for. */
   changed?: number;
   failed?: number;
@@ -170,55 +173,138 @@ export function compares(op: string, have: string[], want: string[]): boolean | 
 const AT_ONCE = 10;
 const sameValue = (a: any, t: Tried): boolean => (t.wrapped.has(a.name) ? plainValue(a.value, t.through).trim() === plainValue(a.previousValue, t.through).trim() : String(a.value ?? '') === String(a.previousValue ?? ''));
 
-async function samplePeople(client: IscClient, profile: string, t: Tried, roles: { name: string; criteria: any }[] = [], most = PEOPLE_LOOKED_AT, say: (s: string) => void = () => undefined): Promise<PeopleSample | undefined> {
+/** What the app needs to work out new values by itself: the attributes whose mapping changes, the transforms as they are after the deployment, and the sources by name. */
+interface Own { changed: { name: string; def: any }[]; transforms: Map<string, any>; sourceIds: Record<string, string> }
+/** The most people and accounts the app reads for that. */
+const OWN_MOST = 100_000;
+
+/** The accounts of the sources, by person. Null: too many. One who has two on a source is left out: SailPoint picks one. */
+async function accountsFor(client: IscClient, names: string[], ids: Record<string, string>, say: (s: string) => void): Promise<Map<string, Map<string, Record<string, unknown> | null>> | null> {
+  const out = new Map<string, Map<string, Record<string, unknown> | null>>();
+  for (const name of names) {
+    const rows = new Map<string, Record<string, unknown> | null>(), params = { filters: `sourceId eq "${ids[name]}"`, sorters: 'id', detailLevel: 'FULL', limit: 250 };
+    const first = await client.request<any[]>('Read the accounts of a source', 'GET', '/accounts/v1', { params: { ...params, offset: 0, count: true } });
+    const total = Number((first.headers as any)?.['x-total-count'] ?? NaN);
+    if (!(total <= OWN_MOST)) return null;
+    say(`Reading the ${total.toLocaleString('en-US')} accounts of ${name}`);
+    const pages = [first.data ?? []];
+    for (let at = 250; at < total; at += 250 * AT_ONCE) {
+      pages.push(...(await Promise.all(Array.from({ length: AT_ONCE }, (_, i) => at + i * 250).filter((o) => o < total).map((offset) => client.request<any[]>('Read the accounts of a source', 'GET', '/accounts/v1', { params: { ...params, offset } })))).map((r) => r.data ?? []));
+    }
+    for (const x of pages.flat()) { const who = String(x?.identityId ?? x?.identity?.id ?? ''); if (who) rows.set(who, rows.has(who) ? null : x.attributes ?? {}); }
+    out.set(name, rows);
+  }
+  return out;
+}
+
+/** The new values of one person, worked out here. Null: only SailPoint can say. */
+function ownValues(h: any, own: Own, accounts: Map<string, Map<string, Record<string, unknown> | null>>): { name: string; value: string; previousValue: string }[] | null {
+  const has = new Map(Object.entries(h.attributes ?? {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')])), changing = new Set(own.changed.map((c) => c.name.toLowerCase())), out = [];
+  const one = { account: (source: string) => accounts.get(source)?.get(String(h.id)) ?? undefined, identity: (name: string) => (changing.has(name.toLowerCase()) ? undefined : has.get(name.toLowerCase())) };
+  for (const c of own.changed) {
+    const value = valueFrom(c.def, {}, own.transforms, 0, one);
+    if (value === undefined) return null;
+    out.push({ name: c.name, value, previousValue: has.get(c.name.toLowerCase()) ?? '' });
+  }
+  return out;
+}
+
+async function samplePeople(client: IscClient, profile: string, t: Tried, roles: { name: string; criteria: any }[] = [], most = PEOPLE_LOOKED_AT, say: (s: string) => void = () => undefined, own: Own | null = null): Promise<PeopleSample | undefined> {
   const search = client.api(SearchApi);
   const query = `identityProfile.name.exact:${JSON.stringify(profile)}`;
+  const page = async (last: string | null, limit: number): Promise<any[]> => ((await client.call('More people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'], ...(last ? { searchAfter: [last] } : {}) } as any, limit } as any))) ?? []) as any[];
   // Ids are random, so the first of them are as good as any.
   const r = await client.callResponse('Count the people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'] } as any, limit: Math.min(250, most), count: true } as any), 5, { read: true });
   let some = (r.data ?? []) as any[];
   const out: PeopleSample = { people: Number((r.headers as any)?.['x-total-count'] ?? some.length) || some.length, looked: 0, stateChanges: 0, moves: {}, attributes: {} };
-  const goal = Math.min(out.people, most);
-  // The first person alone: what SailPoint refuses for one it refuses for all.
-  for (let i = 0; i < some.length; i += i ? AT_ONCE : 1) {
-    // Page by page, each after the last id: SailPoint gives at most 10,000 results by number.
-    if (i + AT_ONCE >= some.length && some.length < goal) {
-      const more = ((await client.call('More people of a profile', () => search.searchPostV1({ search: { indices: ['identities'], query: { query }, sort: ['id'], searchAfter: [String(some[some.length - 1].id)] } as any, limit: Math.min(250, goal - some.length) } as any))) ?? []) as any[];
-      some = [...some, ...more];
+
+  /** Counts what one person's new values do. */
+  const take = (h: any, list: any[]): void => {
+    out.looked++;
+    let other = false;
+    const note = (what: string) => { ((out.who ??= {})[what] ??= []).push({ id: String(h.id), name: String(h.displayName ?? h.name ?? h.id), ...(h.name ? { user: String(h.name) } : {}), ...(h.email ? { email: String(h.email) } : {}) }); };
+    const now = new Map<string, string>(), then = new Map<string, string>();
+    for (const [k, v] of Object.entries(h.attributes ?? {})) for (const m of [now, then]) m.set(k.toLowerCase(), String(v ?? ''));
+    for (const a of list) { now.set(String(a.name).toLowerCase(), String(a.previousValue ?? '')); then.set(String(a.name).toLowerCase(), String(a.value ?? '')); }
+    for (const r of roles) {
+      const was = fits(r.criteria, now), will = fits(r.criteria, then);
+      if (was === null || will === null || was === will) continue;
+      const row = ((out.roles ??= {})[r.name] ??= { gain: 0, lose: 0 });
+      if (will) row.gain++; else row.lose++;
+      note(`${will ? 'Get' : 'Lose'} the role ${r.name}`);
     }
-    if (i > 1 && Math.floor(i / 250) !== Math.floor((i - AT_ONCE) / 250)) say(`Looking at what changes for people of the identity profile ${profile}: ${i.toLocaleString('en-US')} of ${goal.toLocaleString('en-US')}`);
-    // Not one answer so far: the rest would get none either.
-    if (i > 1 && !out.looked) break;
-    await Promise.all(some.slice(i, i ? i + AT_ONCE : 1).map(async (h) => {
-      const p: any = await askPreview(client, String(h.id), t).catch((e) => { out.because ??= (e as Error).message; return null; });
-      if (!p) { out.failed = (out.failed ?? 0) + 1; return; }
-      out.looked++;
-      let other = false;
-      const note = (what: string) => { ((out.who ??= {})[what] ??= []).push({ id: String(h.id), name: String(h.displayName ?? h.name ?? h.id), ...(h.name ? { user: String(h.name) } : {}), ...(h.email ? { email: String(h.email) } : {}) }); };
-      const now = new Map<string, string>(), then = new Map<string, string>();
-      for (const [k, v] of Object.entries(h.attributes ?? {})) for (const m of [now, then]) m.set(k.toLowerCase(), String(v ?? ''));
-      for (const a of p.previewAttributes ?? []) { now.set(String(a.name).toLowerCase(), String(a.previousValue ?? '')); then.set(String(a.name).toLowerCase(), String(a.value ?? '')); }
-      for (const r of roles) {
-        const was = fits(r.criteria, now), will = fits(r.criteria, then);
-        if (was === null || will === null || was === will) continue;
-        const row = ((out.roles ??= {})[r.name] ??= { gain: 0, lose: 0 });
-        if (will) row.gain++; else row.lose++;
-        note(`${will ? 'Get' : 'Lose'} the role ${r.name}`);
+    for (const a of list) {
+      if (Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) { out.because ??= `${a.name}: ${JSON.stringify(a.errorMessages).slice(0, 300)}`; continue; }
+      if (sameValue(a, t)) continue;
+      other = true;
+      out.attributes[a.name] = (out.attributes[a.name] ?? 0) + 1;
+      if (a.name !== 'cloudLifecycleState') continue;
+      out.stateChanges++;
+      const move = `${a.previousValue || 'none'} to ${a.value || 'none'}`;
+      out.moves[move] = (out.moves[move] ?? 0) + 1;
+      note(`Move from the state ${move}`);
+    }
+    if (other) { out.changed = (out.changed ?? 0) + 1; note('Get another value'); }
+  };
+
+  // With more people than SailPoint is asked about one by one, the app can work out the rest, if it comes to the same answers.
+  const accounts = own && out.people > Math.min(most, PEOPLE_LOOKED_AT) && out.people <= OWN_MOST
+    ? await accountsFor(client, [...new Set(own.changed.flatMap((c) => sourcesIn(fully(c.def, own.transforms))))], own.sourceIds, say).catch(() => null) : null;
+  let alike = !!accounts, compared = 0;
+  /** Whether the app's own answer for this person is SailPoint's: the same new values, and no others. */
+  const compare = (h: any, list: any[]): void => {
+    const mine = alike ? ownValues(h, own!, accounts!) : null;
+    if (!mine) return;
+    const by = new Map(mine.map((x) => [x.name.toLowerCase(), x])), text = (a: any, v: unknown) => (t.wrapped.has(a.name) ? plainValue(v, t.through) : String(v ?? '')).trim();
+    alike = list.every((a) => { const x = by.get(String(a.name).toLowerCase()); return x ? !(a.errorMessages?.length) && text(a, x.value) === text(a, a.value) && text(a, x.previousValue) === text(a, a.previousValue) : sameValue(a, t); }) && mine.every((x) => list.some((a) => String(a.name).toLowerCase() === x.name.toLowerCase()));
+    if (alike) compared++;
+  };
+  const ask = async (h: any, check: boolean): Promise<void> => {
+    const p: any = await askPreview(client, String(h.id), t).catch((e) => { out.because ??= (e as Error).message; return null; });
+    if (!p) { out.failed = (out.failed ?? 0) + 1; return; }
+    if (check) compare(h, p.previewAttributes ?? []);
+    take(h, p.previewAttributes ?? []);
+  };
+  /** Asks about these people, always so many at a time: a slow answer holds up nobody else. */
+  const askAll = async (people: any[], check: boolean, goal: number): Promise<void> => {
+    let next = 0;
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      while (next < people.length) {
+        const n = next++, h = people[n], done = out.looked + (out.failed ?? 0);
+        if (done && done % 250 === 0) say(`Looking at what changes for people of the identity profile ${profile}: ${done.toLocaleString('en-US')} of ${goal.toLocaleString('en-US')}`);
+        await ask(h, check);
       }
-      for (const a of p.previewAttributes ?? []) {
-        if (Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) { out.because ??= `${a.name}: ${JSON.stringify(a.errorMessages).slice(0, 300)}`; continue; }
-        if (sameValue(a, t)) continue;
-        other = true;
-        out.attributes[a.name] = (out.attributes[a.name] ?? 0) + 1;
-        if (a.name !== 'cloudLifecycleState') continue;
-        out.stateChanges++;
-        const move = `${a.previousValue || 'none'} to ${a.value || 'none'}`;
-        out.moves[move] = (out.moves[move] ?? 0) + 1;
-        note(`Move from the state ${move}`);
-      }
-      if (other) { out.changed = (out.changed ?? 0) + 1; note('Get another value'); }
     }));
+  };
+  const goal = Math.min(out.people, most), first = Math.min(goal, PEOPLE_LOOKED_AT);
+  // The first person alone: what SailPoint refuses for one it refuses for all.
+  if (some.length) await ask(some[0], true);
+  // Page by page, each after the last id: SailPoint gives at most 10,000 results by number.
+  while (some.length < first) { const more = await page(String(some[some.length - 1]?.id ?? ''), Math.min(250, first - some.length)); if (!more.length) break; some = [...some, ...more]; }
+  await askAll(some.slice(1, 1 + AT_ONCE), true, goal);
+  // Not one answer so far: the rest would get none either.
+  if (!out.looked) return out;
+  await askAll(some.slice(1 + AT_ONCE), true, goal);
+  const mine = alike && compared >= Math.min(first, 50) && !out.failed && !out.because, all = mine ? out.people : goal;
+  if (mine && all > some.length) say(`Working out what changes for the other ${(all - some.length).toLocaleString('en-US')} people of ${profile}: the app's answers were SailPoint's for ${compared.toLocaleString('en-US')}`);
+  for (let last = String(some[some.length - 1]?.id ?? ''), n = some.length; n < all;) {
+    const more = await page(last, Math.min(250, all - n));
+    if (!more.length) break;
+    n += more.length; last = String(more[more.length - 1].id);
+    const left: any[] = [];
+    for (const h of more) { const v = mine ? ownValues(h, own!, accounts!) : null; if (v) { take(h, v); out.own = (out.own ?? 0) + 1; } else left.push(h); }
+    await askAll(left, false, all);
   }
   return out;
+}
+
+/** A definition with every transform it names put in its place. */
+const fully = (def: any, transforms: Map<string, any>): any => withTransforms(structuredClone(def), transforms);
+/** The attributes whose mapping is another one after the deployment, a transform inside it included. */
+function changedMappings(now: any, was: any, transforms: Map<string, any>, before: Map<string, any>): { name: string; def: any }[] {
+  const plain = (x: any): any => (Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([k, v]) => k !== 'sourceId' && v !== null && v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, plain(v)])) : x);
+  const old = new Map((was?.attributeTransforms ?? []).map((m: any) => [String(m.identityAttributeName).toLowerCase(), JSON.stringify(plain(fully(m.transformDefinition, before)))]));
+  return (now?.attributeTransforms ?? []).filter((m: any) => old.get(String(m.identityAttributeName).toLowerCase()) !== JSON.stringify(plain(fully(m.transformDefinition, transforms)))).map((m: any) => ({ name: String(m.identityAttributeName), def: m.transformDefinition }));
 }
 
 const MAX_PER_PROFILE = Number(process.env.ISCDM_PREVIEW_MAX ?? '10');
@@ -288,7 +374,12 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
     }
     if (people && there.has(key) && looked++ < PROFILES) {
       say(`Looking at what changes for people of the identity profile ${profile}`);
-      entry.sample = await samplePeople(client, profile, t, roles, each, say).catch(() => undefined);
+      const of = (doc: ExportDoc) => doc.objects.filter((x) => x.self?.type === 'TRANSFORM').map((x) => [String(x.self!.name), x.object as any] as [string, any]);
+      const before = new Map(of(targetExport)), then = new Map([...before, ...of({ ...bundle, objects: bundle.objects.filter((x) => touched.has(keyOf(x))) } as ExportDoc)]);
+      const was = targetExport.objects.find((x) => keyOf(x) === key)?.object?.identityAttributeConfig, changed = changedMappings(item.object?.identityAttributeConfig, was, then, before);
+      // An attribute left out of the question, or one taken out of the profile, is SailPoint's to answer.
+      const mine = changed.length && !Object.keys(t.left).length && changed.every((c) => sourcesIn(fully(c.def, then)).every((n) => n in sourceIds)) && (was?.attributeTransforms ?? []).every((m: any) => (item.object?.identityAttributeConfig?.attributeTransforms ?? []).some((x: any) => x.identityAttributeName === m.identityAttributeName));
+      entry.sample = await samplePeople(client, profile, t, roles, each, say, mine ? { changed, transforms: then, sourceIds } : null).catch(() => undefined);
       if (entry.sample && Object.keys(t.left).length) entry.sample.notTried = { ...t.left };
     }
     out.profiles[profile] = entry;

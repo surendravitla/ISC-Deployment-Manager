@@ -126,6 +126,7 @@ export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput
   if (not.length) out.push(`Not worked out: ${some(not.map(([k, why]) => `${k} (${why.replace(/\.$/, '')})`))}.`);
   if (s.failed) out.push(`SailPoint gave no answer for ${persons(s.failed, '', '').trim()}.`);
   if (about) out.push(`Worked out from ${num(s.looked)} people picked at random.`);
+  if (s.own) out.push(`SailPoint was asked about ${num(s.looked - s.own)} of them. The app worked out the others, after its own answers were the same as SailPoint's for those.`);
   return out.join(' ');
 }
 

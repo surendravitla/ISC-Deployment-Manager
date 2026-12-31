@@ -263,3 +263,37 @@ test('a role whose rule changes together with the values of the people says both
   assert.match(what('ROLE::Sales'), /1 person loses it\. .*That is by the values people have now\. This deployment also changes values of people in the identity profile Staff, and because of the new ones 1 person gets it: read both together\./);
   assert.match(what('SOURCE_ATTR_SYNC::HR'), /an account on the source HR\. SailPoint starts to write firstname \(givenName on the account\) to these accounts whenever the value of the person changes\. It no longer writes email \(mail on the account\)\./);
 });
+
+test('a large profile: SailPoint is asked about 300 people, the app works out the others when it comes to the same answers, and not otherwise', async () => {
+  const { sbx, prd } = env;
+  const by = (attributeName: string) => ({ enabled: true, attributeTransforms: [{ identityAttributeName: 'department', transformDefinition: { type: 'accountAttribute', attributes: { sourceName: 'HR', attributeName } } }] });
+  for (const t of [sbx, prd] as FakeTenant[]) {
+    t.add(item('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: by(t === sbx ? 'next' : 'dept') }));
+    t.add(item('ROLE', 'Lab', { enabled: true, membership: { type: 'STANDARD', criteria: rule('Lab') }, accessProfiles: [] }));
+  }
+  // Two of 900 are the rare case, and none of them is among the first 300.
+  const rows = Array.from({ length: 900 }, (_, i) => ({ identity: `p${String(i).padStart(4, '0')}`, dept: 'Office', next: i === 700 || i === 899 ? 'Lab' : 'Office' }));
+  for (const r of rows) prd.addIdentity(r.identity, `Acme ${r.identity}`, 'Staff', { dept: r.dept, next: r.next });
+  const id = prd.objects['SOURCE::HR'].self!.id!;
+  prd.accountRows[id] = rows; prd.accountCounts[id] = 900;
+  const planned = async (run: string) => {
+    const from = prd.calls.length;
+    writeFileSync('select.txt', 'IDENTITY_PROFILE::Staff\n');
+    assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
+    await cli('plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'a');
+    const plan = JSON.parse(readFileSync(`runs/${run}/plan.json`, 'utf8'));
+    return { sample: Object.values(plan.impact.profiles as Record<string, any>).find((x) => x.sample?.people === 900)!.sample, what: plan.analysis.reach[0].what, asked: prd.calls.slice(from).filter((c) => /identity-preview/.test(c)).length };
+  };
+  const own = await planned('R1');
+  assert.deepEqual([own.sample.looked, own.sample.own, own.sample.roles, own.asked], [900, 600, { Lab: { gain: 2, lose: 0 } }, 300]);
+  assert.match(own.what, /2 people get the role Lab.*SailPoint was asked about 300 of them\. The app worked out the others, after its own answers were the same as SailPoint's for those\./);
+  // The accounts say something else than SailPoint makes of them: only its answers count.
+  prd.accountRows[id] = rows.map((r) => ({ ...r, next: 'Lab' }));
+  const theirs = await planned('R2');
+  assert.deepEqual([theirs.sample.looked, theirs.sample.own ?? 0, theirs.asked], [300, 0, 300]);
+  assert.match(theirs.what, /Worked out from 300 people picked at random/);
+  // One person has two accounts on the source: SailPoint is asked.
+  prd.accountRows[id] = [...rows, { ...rows[700], next: 'Office' }]; prd.accountCounts[id] = 901;
+  const two = await planned('R3');
+  assert.deepEqual([two.sample.looked, two.sample.own, two.asked, two.sample.roles], [900, 599, 301, { Lab: { gain: 2, lose: 0 } }]);
+});

@@ -984,7 +984,7 @@
               <input id="l-searches" type="number" min="10" max="2000" [(ngModel)]="d.limits.max_searches_per_plan" (ngModelChange)="touched()">
             </div>
             <div class="row">
-              <label for="l-people">People looked at for each identity profile<span class="sub">When people's values change, the plan asks SailPoint for the new ones of this many people picked at random, and works out the numbers for everybody from them. 300 take about half a minute. With more, fewer rare cases are missed: to look at everybody, enter the size of your largest profile; 10,000 people take 20 to 40 minutes.</span></label>
+              <label for="l-people">People looked at for each identity profile<span class="sub">When people's values change, the plan asks SailPoint for the new ones of this many people picked at random. 300 take about half a minute. When the app's own answers are the same as SailPoint's for all of them, it works out everybody else by itself, which takes about a minute for 10,000 people. Where it can't, the numbers for everybody are worked out from the ones looked at. To ask SailPoint about everybody anyway, enter the size of your largest profile: 10,000 people take 20 to 40 minutes.</span></label>
               <input id="l-people" type="number" min="40" max="100000" [(ngModel)]="d.limits.people_looked_at" (ngModelChange)="touched()">
             </div>
             <div class="row">
