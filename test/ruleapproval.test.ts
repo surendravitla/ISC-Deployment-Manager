@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { compareForDeploy } from '../src/drift';
 import { forgetCalls, sharedDir } from '../src/ratelimit';
-import { checkRequestsWaiting, rollbackOf } from '../src/pipeline';
+import { changedSinceDeploy, checkRequestsWaiting, rollbackOf } from '../src/pipeline';
 import { status } from '../src/report';
 import { RuleState } from '../src/ruleapproval';
 import { Run } from '../src/run';
@@ -244,12 +244,23 @@ test('requests an earlier version left open: "Check again" cancels them', async 
   assert.deepEqual([after.requestsWaiting, after.requestsCancelled], [[], ['CONNECTOR_RULE::Acme Rule']]);
 });
 
-test('a changed rule: only the code counts as changed, and the plan says which sources run it', async () => {
+test('a changed rule: only the code counts as changed, and the plan says which sources have it', async () => {
   env.prd.ext.holdRules = false;
   env.prd.add(item('CONNECTOR_RULE', 'Acme Rule', { name: 'Acme Rule', type: 'ConnectorAfterCreate', attributes: { sourceVersion: '1.0' }, signature: { input: [], output: null }, sourceCode: { version: '1.0', script: 'return 1;' } }));
   env.prd.add(item('SOURCE', 'Acme HR', { connectorAttributes: { customizationRule: 'Acme Rule' } }));
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R50', '--ticket', 'R50', '--author', 'test-author'), 0);
   const p = new Run('runs/R50').load<{ modifies: Record<string, { path: string }[]>; cautions: { id: string; text: string }[] }>('plan.json');
   assert.deepEqual(Object.values(p.modifies)[0].map((c) => c.path), ['sourceCode.script']);
-  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^Source Acme HR runs this rule\. The new code is used from the next time/);
+  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^Source Acme HR has this rule in its settings\. The new code can change every account the next time the source loads/);
+});
+
+test('a changed rule approved after the checks is this deployment going live, not a change by somebody else', async () => {
+  const run = await changeRule('R60'), target = IscClient.fromEnv('ISC_DST');
+  const [id, draft] = [...env.prd.ext.ruleDrafts.entries()].pop()!;
+  assert.ok(id);
+  (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script = draft.body.sourceCode.script;
+  env.prd.ext.ruleDrafts.clear();
+  assert.deepEqual(await changedSinceDeploy(run, target), []);
+  (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script = 'return 99;';
+  assert.equal((await changedSinceDeploy(run, target)).length, 1, 'other code is still said');
 });

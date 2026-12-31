@@ -472,8 +472,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
     const runs = sourcesRunning(String(it.self?.name), targetExport.objects);
     pc.cautions.push({ id: `${runs.length ? 'rule-runs' : 'rule-unused'}:${keyOf(it)}`, key: keyOf(it), text: runs.length
-      ? `${runs.length === 1 ? `Source ${runs[0]} runs this rule` : `${runs.length} sources run this rule: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. The new code is used from the next time the source loads or changes accounts, for all of its accounts. The app cannot run the code before that, so read the change.`
-      : `No source in ${target.tenantName} runs this rule at the moment.` });
+      ? `${runs.length === 1 ? `Source ${runs[0]} has this rule in its settings` : `${runs.length} sources have this rule in their settings: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. The new code can change every account the next time ${runs.length === 1 ? 'the source loads or changes' : 'these sources load or change'} accounts. The app cannot run the code before that, so read the change.`
+      : `No source in ${target.tenantName} has this rule in its settings.` });
   }
   for (const key of await alreadyWaiting(target, bundle.objects.map(keyOf), dirname(run.dir))) {
     pc.cautions.push({ id: `rule-waiting:${key}`, key, text: `${key} already has a change that waits for approval in ${target.tenantName}. SailPoint takes one change at a time, so this deployment would stop. Approve or reject that one first in SailPoint, under Approvals, Connector Rules.` });
@@ -2852,7 +2852,14 @@ export async function changedSinceDeploy(run: Run, target: IscClient, only?: str
   run.save('before-rollback.json', now);
   const both = [...after.objects, ...now.objects], was = normalize(after, both), c = compare(was, withoutAddedLater(was, normalize(now, both)));
   // Which identity profile a source feeds is written into the source by SailPoint itself, when the profile comes and goes.
-  const others = Object.entries(c.changed).map(([key, ch]) => [key, key.startsWith('SOURCE::') ? ch.filter((x) => !PROFILE_PATHS.has(x.path)) : key.startsWith('IDENTITY_OBJECT_CONFIG::') ? ch.filter((x) => !MAPPED_FROM.test(x.path)) : ch] as const).filter(([, ch]) => ch.length);
+  // A changed connector rule goes live only once it is approved in SailPoint, after the checks read the tenant: that is this deployment's own code.
+  const sent = new Map(run.load<ExportDoc>('bundle.json').objects.filter((x) => x.self?.type === 'CONNECTOR_RULE').map((x) => [keyOf(x), x]));
+  const wentLive = (key: string): boolean => {
+    const code = (x: SpItem | undefined) => String((x?.object as any)?.sourceCode?.script ?? '').replace(/\r\n/g, '\n').trim();
+    const mineIs = sent.get(key), there = now.objects.find((x) => keyOf(x) === key);
+    return !!mineIs && !!there && code(mineIs) !== '' && code(mineIs) === code(there);
+  };
+  const others = Object.entries(c.changed).filter(([key]) => !wentLive(key)).map(([key, ch]) => [key, key.startsWith('SOURCE::') ? ch.filter((x) => !PROFILE_PATHS.has(x.path)) : key.startsWith('IDENTITY_OBJECT_CONFIG::') ? ch.filter((x) => !MAPPED_FROM.test(x.path)) : ch] as const).filter(([, ch]) => ch.length);
   return [...others.map(([key, ch]) => ({ key, fields: [...new Set(ch.map((x) => x.path))] })), ...c.onlyLeft.map((key) => ({ key, fields: [], gone: true }))]
     .sort((a, b) => a.key.localeCompare(b.key));
 }
