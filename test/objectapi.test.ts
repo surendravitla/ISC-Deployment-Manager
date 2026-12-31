@@ -355,16 +355,16 @@ test('a new profile comes with states of its own: their name stays, and no two s
   try {
     const prof = sbx.objects['IDENTITY_PROFILE::Employees'].self!;
     const state = (name: string, priority: number, more = {}) => ({ name, technicalName: name.toLowerCase(), enabled: true, priority, description: 'ours', ...more });
-    for (const x of [state('active', 10), state('leaver', 20), state('inactive', 30)]) sbx.add(item('LIFECYCLE_STATE', x.name, { ...x, identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
+    for (const x of [state('active', 10, { identityState: null }), state('leaver', 20), state('inactive', 30)]) sbx.add(item('LIFECYCLE_STATE', x.name, { ...x, identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
     assert.equal(await planAndApprove('O9B', ['LIFECYCLE_STATE::active', 'LIFECYCLE_STATE::leaver', 'LIFECYCLE_STATE::inactive'], ['--skip-analysis']), 0);
     // "inactive" holds the number "active" needs and is deployed too; "guest" holds the one of "leaver" and isn't.
-    prd.lateStates.push(state('Active', 5, { ownOfSailPoint: true, description: null }), state('Inactive', 10, { ownOfSailPoint: true, description: null }), state('Guest', 20));
+    prd.lateStates.push(state('Active', 5, { ownOfSailPoint: true, description: null, identityState: 'ACTIVE' }), state('Inactive', 10, { ownOfSailPoint: true, description: null }), state('Guest', 20));
     assert.equal(await run('apply', '--run', 'runs/O9B', '--actor', 'test-deployer'), 0);
     const now = Object.fromEntries(Object.values(prd.objects).filter((o) => o.self?.type === 'LIFECYCLE_STATE').map((o) => [(o.object as any).technicalName, [(o.object as any).name, (o.object as any).priority, (o.object as any).description]]));
     assert.deepEqual([now.active, now.inactive, now.guest], [['Active', 10, 'ours'], ['Inactive', 30, 'ours'], ['Guest', 20, 'ours']]);
     assert.ok(now.leaver[1] > 30, String(now.leaver));
     const done = JSON.parse(readFileSync('runs/O9B/deploy.json', 'utf8')).objects;
-    assert.deepEqual(Object.fromEntries(done.map((x: any) => [x.key.split(' / ').pop(), x.kept])), { active: ['name'], leaver: ['priority'], inactive: ['name'] });
+    assert.deepEqual(Object.fromEntries(done.map((x: any) => [x.key.split(' / ').pop(), x.kept])), { active: ['name', 'identityState'], leaver: ['priority'], inactive: ['name'] });
   } finally {
     await env.stop();
   }

@@ -72,7 +72,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   await announce(run, policy, target, 'planned', o.author,
     `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { facts: [...whatChanges(p), ['Who it touches', reachInShort(p.analysis?.reach)], ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
+    { facts: [...whatChanges(p), ['People affected', reachInShort(p.analysis?.reach)], ['Risk', p.risk?.level ?? ''], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
   return p;
 }
 

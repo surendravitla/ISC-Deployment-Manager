@@ -66,6 +66,8 @@ export class FakeTenant {
   brokenSources = new Set<string>();
   /** What a failing source answers its connection test with; its own name when not set. */
   brokenDetail = '';
+  /** Accounts of a source with their values, by its id. */
+  accountRows: Record<string, Record<string, unknown>[]> = {};
   /** Identity attributes this tenant doesn't have. */
   readonly unknownAttributes = new Set<string>();
   /** Sources whose connector in the cloud has to wake up: the first test runs out of time. */
@@ -439,7 +441,7 @@ export class FakeTenant {
     // How many accounts a source has.
     if (m === 'GET' && path === '/accounts/v1') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'X-Total-Count': String(this.accountCounts[/sourceId eq "([^"]*)"/.exec(url.searchParams.get('filters') ?? '')?.[1] ?? ''] ?? 0) });
-      return void res.end('[]');
+      return void res.end(JSON.stringify((this.accountRows[/sourceId eq "([^"]*)"/.exec(url.searchParams.get('filters') ?? '')?.[1] ?? ''] ?? []).slice(0, Number(url.searchParams.get('limit') ?? 250)).map((attributes) => ({ attributes }))));
     }
 
     // Roles and access profiles, at most 50 to a page.
@@ -646,6 +648,8 @@ export class FakeTenant {
           if (fixed) return this.send(res, 400, { messages: [{ text: `Read only field "${fixed}" cannot be updated.` }] });
           if ((b as any[]).some((op) => this.refusedFields.has(String(op.path).slice(1)))) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
           for (const op of b as any[]) {
+            // Its own states always keep an identity state.
+            if (lc && (it.object as any)?.ownOfSailPoint && op.path === '/identityState' && !op.value) continue;
             if (op.op !== 'replace' && op.op !== 'add') return this.send(res, 400, { error: `unsupported op ${op.op}` });
             const f = String(op.path).replace(/^\//, '');
             if (f.includes('/')) return this.send(res, 400, { error: 'nested paths not supported' });

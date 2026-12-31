@@ -169,7 +169,7 @@ export function render(run: Run): string {
     o.push('</table>');
   }
   if (a?.reach?.length) {
-    o.push('<h2>Who each object touches</h2><table><tr><th>Object</th><th>People</th><th>How</th></tr>',
+    o.push('<h2>People affected by each object</h2><table><tr><th>Object</th><th>People</th><th>How</th></tr>',
       ...a.reach.map((r) => `<tr><td><b>${e(nameOf(r.key))}</b><br><span class="meta">${e(typeLabel(r.key))} (${e(r.change)})</span></td><td>${r.people === null ? 'not known' : r.people.toLocaleString('en-US')}</td><td>${e(r.what)}</td></tr>`), '</table>');
   }
   if (a?.sod.length) {

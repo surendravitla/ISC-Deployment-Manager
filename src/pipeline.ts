@@ -1,4 +1,5 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
+import { fieldWords } from './words';
 import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
@@ -873,7 +874,7 @@ export function planMarkdown(p: Plan): string {
     L.push('');
   }
   if (a?.reach?.length) {
-    L.push('## Who each object touches', '');
+    L.push('## People affected by each object', '');
     for (const r of a.reach) L.push(`- \`${r.key}\` (${r.change}): ${r.what}`);
     L.push('');
   }
@@ -2282,6 +2283,11 @@ export async function verify(run: Run, target: IscClient, policy: Policy, actor:
     if (!c.notCleared?.length) continue;
     cfg = cfg ?? { mismatched: {}, missing: [], otherChanges: [] };
     cfg.mismatched[c.key] = [...new Set([...(cfg.mismatched[c.key] ?? []), ...c.notCleared])];
+    // Said like every other difference: what, why and what to do.
+    const told = cfg.explained?.[c.key];
+    if (!told) (cfg.explained ??= {})[c.key] = { what: c.notCleared.map((f) => `${fieldWords(f).replace(/ \(.*$/, '')}: the plan leaves it empty, and ${target.tenantName} still has a value.`),
+      why: 'SailPoint accepted the change but kept its own value. It does that with fields it does not allow to be empty.',
+      todo: `Open the object in ${target.tenantName} and check the value. If it is right, set the same value in the sandbox or Git, and the next plan will match.` };
   }
   // What SailPoint lets nobody change stays as it made it, and is no fault of the deployment.
   for (const c of run.load<DeployRecord | null>('deploy.json', null)?.objects ?? []) {

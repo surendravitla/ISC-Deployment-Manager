@@ -128,14 +128,22 @@ const uses = (node: any, names: Set<string>): boolean => (Array.isArray(node) ? 
   && ((node.type === 'reference' && names.has(String(node.attributes?.id ?? ''))) || Object.values(node).some((x) => uses(x, names))));
 
 /** Whether somebody with these values fits the rule of a role. Null: the rule looks at more than identity attributes. */
-export function fits(c: any, values: Map<string, string>): boolean | null {
+export function fits(c: any, values: Map<string, string>, more: { unknown?: Set<string>; account?: { sourceId: string; values: Record<string, unknown> } } = {}): boolean | null {
   const op = String(c?.operation ?? '').toUpperCase();
   if (op === 'AND' || op === 'OR') {
-    const parts = (c.children ?? []).map((x: any) => fits(x, values));
-    if (!parts.length || parts.includes(null)) return null;
-    return op === 'AND' ? parts.every(Boolean) : parts.some(Boolean);
+    const parts: (boolean | null)[] = (c.children ?? []).map((x: any) => fits(x, values, more));
+    if (!parts.length) return null;
+    // One that settles it settles it, whatever the unknown ones are.
+    const settles = op === 'OR';
+    return parts.includes(settles) ? settles : parts.includes(null) ? null : !settles;
   }
-  if (String(c?.key?.type ?? '').toUpperCase() !== 'IDENTITY' || c?.stringValue === undefined || c.stringValue === null) return null;
+  const kind = String(c?.key?.type ?? '').toUpperCase(), prop = String(c?.key?.property ?? '').replace(/^attribute\./, '');
+  if (kind === 'ACCOUNT' && more.account && c?.stringValue != null) {
+    // Somebody new has an account on this one source and nowhere else.
+    if (String(c.key.sourceId ?? '').replace(/-/g, '') !== more.account.sourceId.replace(/-/g, '')) return op === 'NOT_EQUALS' ? null : false;
+    values = new Map([[prop.toLowerCase(), String(more.account.values[prop] ?? '')]]);
+  } else if (kind !== 'IDENTITY' || c?.stringValue === undefined || c.stringValue === null) return kind === 'ENTITLEMENT' && more.account ? false : null;
+  else if (more.unknown?.has(prop.toLowerCase())) return null;
   const have = (values.get(String(c.key.property ?? '').replace(/^attribute\./, '').toLowerCase()) ?? '').toLowerCase(), want = String(c.stringValue).toLowerCase();
   switch (op) {
     case 'EQUALS': return have === want;

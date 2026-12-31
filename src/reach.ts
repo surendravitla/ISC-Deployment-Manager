@@ -4,6 +4,7 @@
  */
 import type { Analysis, AnalysisInput, Searcher } from './analysis';
 import { collectRefs, lifecycleDoes, Ref } from './analysis';
+import type { Newcomers } from './newcomers';
 import { movedPeople, peopleRange, PeopleSample } from './impact';
 import { ExportDoc, keyOf, SpItem } from './spconfig';
 import { TYPE_LABELS } from './words';
@@ -87,6 +88,8 @@ export interface ReachInput extends AnalysisInput {
   lost?: { key: string; effect?: string }[];
   /** People new identity profiles make of accounts that are there already. */
   made?: number;
+  /** Roles that give themselves to those people. */
+  newcomers?: Newcomers[];
 }
 
 const found = (doc: ExportDoc): Map<string, SpItem> => new Map(doc.objects.map((o) => [keyOf(o), o]));
@@ -104,13 +107,13 @@ export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput
       const of = (doc: ExportDoc) => doc.objects.find((o) => o.self?.type === 'LIFECYCLE_STATE' && String(o.object?.technicalName ?? o.object?.name ?? '').toLowerCase() === to.toLowerCase()
         && (!o.object?.identityProfileRef?.name || o.object.identityProfileRef.name === profile));
       const does = lifecycleDoes((of(inp.bundle) ?? of(inp.target))?.object, inp);
-      if (does.length) out.push(`The state "${to}" does this to them: ${does.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}.`);
+      if (does.length) out.push(`The state "${to}" then applies to them: ${does.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}.`);
     }
   } else if (!s.notTried?.cloudLifecycleState) out.push(about ? `None of ${num(s.looked)} people looked at gets another lifecycle state; up to ${num(peopleRange(0, s)[1])} of all ${num(s.people)} still could.` : 'Nobody gets another lifecycle state.');
   const roles = Object.entries(s.roles ?? {});
   const lose = roles.filter(([, r]) => r.lose), gain = roles.filter(([, r]) => r.gain);
-  if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}${span(r.lose)}`))}, because their values no longer fit its rule.`);
-  if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}${span(r.gain)}`))}, because their values now fit its rule.`);
+  if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}${span(r.lose)}`))}, because they no longer match its membership rule.`);
+  if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}${span(r.gain)}`))}, because they now match its membership rule.`);
   const values = Object.entries(s.attributes).filter(([k]) => k !== 'cloudLifecycleState').sort((x, y) => y[1] - x[1]);
   if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} ${scaled(n) === 1 ? 'gets' : 'get'} another ${k}`))}.`);
   const not = Object.entries(s.notTried ?? {});
@@ -180,8 +183,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     if (type === 'IDENTITY_PROFILE') {
       if (isNew) {
         const src = String(planned?.authoritativeSource?.name ?? ''), there = target.get(`SOURCE::${src}`), n = there ? await s.accounts(String(there.self?.id ?? '')) : null;
-        return { people: n, what: !there ? 'New profile. People come into it with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
-          : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet: people come into it with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}: SailPoint makes a person of each, unless another profile already has them`}.` };
+        return { people: n, what: !there ? 'New profile. Identities are created with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
+          : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet. Identities are created with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}. SailPoint creates an identity for each one, unless it already belongs to another profile`}.${((c) => (c?.roles.length ? ` ${some(c.roles.map((r) => `${persons(r.people, 'gets', 'get')} the role ${r.name}`))} through its membership rule.` : ''))(inp.newcomers?.find((c) => c.profile === name))}` };
       }
       const smp = inp.samples?.[name];
       // Some were looked at and none of them changes: that isn't "nobody".
@@ -193,7 +196,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const r = a.lifecycle.find((x) => x.key === key);
       const tech = String((planned ?? now)?.technicalName ?? '').toLowerCase(), prof = String((planned ?? now)?.identityProfileRef?.name ?? '');
       const into = Object.entries(inp.samples ?? {}).filter(([k, x]) => x?.looked && (!prof || k === prof)).reduce((n, [, x]) => n + Object.entries(x!.moves).filter(([m]) => m.toLowerCase().endsWith(` to ${tech}`)).reduce((t, [, c]) => t + scaledTo(c, x!), 0), 0);
-      if (into) return { people: into, what: `This deployment moves ${Object.values(inp.samples ?? {}).some((x) => x && x.people > x.looked) ? 'about ' : ''}${persons(into, '', '').trim()} into it${r?.peopleInState ? `; ${persons(r.peopleInState, 'is', 'are')} in it today` : ''}. What it does then happens to them.` };
+      if (into) return { people: into, what: `This deployment moves ${Object.values(inp.samples ?? {}).some((x) => x && x.people > x.looked) ? 'about ' : ''}${persons(into, '', '').trim()} into it${r?.peopleInState ? `; ${persons(r.peopleInState, 'is', 'are')} in it today` : ''}. What that state does then applies to them.` };
       if (isNew && !r?.peopleInState) return { people: 0, what: 'New state: nobody is in it yet.' };
       return { people: r?.peopleInState ?? null, what: r?.peopleInState == null ? notCounted : `${r.peopleInState === 0 ? 'Nobody is' : persons(r.peopleInState, 'is', 'are')} in this state today. ${r.changes.length ? 'What changes happens to people who move into it from now on.' : 'What it does stays the same.'}` };
     }
@@ -209,7 +212,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     }
     if (type === 'WORKFLOW') {
       const w = a.workflows.find((x) => x.key === key), runs = Number(now?.executionCount), hit = started.find((x) => x.key === key);
-      if (hit) return { people: hit.people, what: `This deployment ${hit.why === 'made' ? 'makes new people' : 'changes values of people'}, which starts it about ${num(hit.people)} times.${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
+      if (hit) return { people: hit.people, what: `This deployment ${hit.why === 'made' ? 'creates new identities' : 'changes identity attributes'}, which starts it about ${num(hit.people)} times.${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
       return { people: null, what: `${w && !w.enabledAfter ? 'It is off after the deploy, so it does nothing to anybody.' : `${w?.trigger ?? 'It runs on its trigger'}. For whom can't be counted before.`}${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
     }
     if (EVERYONE.has(type)) {
@@ -225,7 +228,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     if (type in THROUGH) {
       const ends = endsOf(key, users), members = type === 'GOVERNANCE_GROUP' ? Number(now?.memberCount) : NaN;
       const own = type === 'GOVERNANCE_GROUP' ? (isNew ? 'New group. ' : Number.isFinite(members) ? `It has ${members === 0 ? 'no members' : members === 1 ? '1 member' : `${num(members)} members`}. ` : '') : '';
-      if (!ends.length) return { people: Number.isFinite(members) ? members : 0, what: `${own}Nothing in the target uses it${isNew ? ' yet' : ', so nobody is touched'}.` };
+      if (!ends.length) return { people: Number.isFinite(members) ? members : 0, what: `${own}Nothing in the target uses it${isNew ? ' yet' : ', so no one is affected'}.` };
       const used = `${own}Used by ${inWords(ends)}.`;
       if (type === 'FORM_DEFINITION') return { people: null, what: `${used} Whoever that workflow asks sees it; who that is can't be counted before.` };
       if (type === 'GOVERNANCE_GROUP') return { people: Number.isFinite(members) ? members : null, what: used };
@@ -249,11 +252,22 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
   return out.sort((x, y) => Number(y.change === 'deleted' && !!y.people) - Number(x.change === 'deleted' && !!x.people) || (y.people ?? -1) - (x.people ?? -1) || x.key.localeCompare(y.key));
 }
 
-/** For a message: the few that touch people, and how many others there are. */
+/** "2 lifecycle states, 1 role and 3 transforms". */
+function counted(keys: string[]): string {
+  const by = new Map<string, number>();
+  for (const k of keys) by.set(typeOf(k), (by.get(typeOf(k)) ?? 0) + 1);
+  const all = [...by].map(([t, n]) => {
+    const one = (TYPE_LABELS[t] ?? t).replace(/^[A-Z](?=[a-z])/, (c) => (/^SoD/.test(TYPE_LABELS[t] ?? '') ? c : c.toLowerCase()));
+    return `${num(n)} ${n === 1 || /s$/.test(one) ? one : /y$/.test(one) ? `${one.slice(0, -1)}ies` : `${one}s`}`;
+  });
+  return all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0] ?? '';
+}
+
+/** For a message: the few objects that affect people, and by kind the ones that don't. */
 export function reachInShort(reach: Reach[] | undefined, few = 5): string {
   if (!reach?.length) return '';
   const say = (r: Reach): string => `${TYPE_LABELS[typeOf(r.key)] ?? typeOf(r.key)} ${nameOf(r.key)}: ${r.change === 'deleted' ? 'deleted. ' : ''}${r.what}`;
-  const hit = reach.filter((r) => r.people || r.people === null), rest = reach.length - Math.min(few, hit.length);
-  if (!hit.length) return reach.length === 1 ? reach[0].what : `Nobody is touched by any of the ${num(reach.length)} objects today.`;
-  return [...hit.slice(0, few).map(say), ...(rest ? [`${hit.length <= few ? `The other ${rest === 1 ? 'object touches' : `${num(rest)} touch`} nobody today.` : `And ${num(rest)} more on the deployment's page.`}`] : [])].join('\n');
+  const hit = reach.filter((r) => r.people || r.people === null), none = reach.filter((r) => r.people === 0).map((r) => r.key), more = hit.length - few;
+  if (!hit.length) return reach.length === 1 ? reach[0].what : `None today. No one uses ${reach.length === 2 ? 'either' : 'any'} of these objects yet, or their access stays the same.`;
+  return [...hit.slice(0, few).map(say), ...(more > 0 ? [`${num(more)} more ${more === 1 ? 'object affects' : 'objects affect'} people. See the deployment's page.`] : []), ...(none.length ? [`No effect on people: ${counted(none)}.`] : [])].join('\n');
 }

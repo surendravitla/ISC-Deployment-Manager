@@ -514,6 +514,8 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
     }
     left = await filled();
   }
+  // SailPoint gives its own states an identity state and never lets it be empty: it stays, and is no fault of the deployment.
+  if (type === 'LIFECYCLE_STATE' && left.includes('identityState')) { left = left.filter((f) => f !== 'identityState'); kept.push('identityState'); }
   return { fields: fields.filter((f) => !kept.includes(f)), notCleared: [...left, ...notTaken], ...(kept.length ? { kept } : {}) };
 }
 

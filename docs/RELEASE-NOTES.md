@@ -28,7 +28,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
   and says when a source isn't linked.
 - **A connector whose file names it differently.** SailPoint lists a connector of your own under the name inside its `connector-spec.json`. A source now finds its connector by the connector's id, also when it was uploaded under another name.
 - **Machine accounts.** Account subtypes and mappings of a source are deployed beside its classification.
-- **Who each object touches.** The plan has a line for every object, whatever its kind: how many people, and how. For identity profiles and transforms also what the new lifecycle state does to people, and which
+- **People affected by each object.** The plan has a line for every object, whatever its kind: how many people, and how. For identity profiles and transforms also what the new lifecycle state does to people, and which
   roles they get or lose because their values change. The approval message names the objects that are created, changed and deleted, and has the same numbers in short.
 - **Free up space.** Under Settings, Where deployments are kept, an admin can delete old rollback copies, finished deployments and temporary files. A preview shows what will be deleted and
   how much space it frees. Deployments that can still be rolled back are kept unless the admin includes them.

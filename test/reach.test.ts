@@ -46,18 +46,20 @@ test('every kind of object says whom it touches, and how', async () => {
   assert.deepEqual(all.filter((k: string) => !by.has(k)), [], 'a line for every object');
   assert.equal(all.length, keys.length, all.join());
   const says = (k: string, re: RegExp, people?: number | null) => { assert.match(by.get(k).what, re); if (people !== undefined) assert.equal(by.get(k).people, people, k); };
-  says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets another lifecycle state: active to leaver: 1\. The state "leaver" does this to them: disable accounts on all sources\. 1 person loses the role Sales, because/, 1);
+  says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets another lifecycle state: active to leaver: 1\. The state "leaver" then applies to them: disable accounts on all sources\. 1 person loses the role Sales, because/, 1);
   says('SOURCE::New App', /nobody has an account on it until its first aggregation/, 0);
   says('SOURCE::HR', /1 person has an account on it/, 1);
-  says('LIFECYCLE_STATE::leaver', /This deployment moves 1 person into it\. What it does then happens to them/, 1);
+  says('LIFECYCLE_STATE::leaver', /This deployment moves 1 person into it\. What that state does then applies to them/, 1);
   says('ACCESS_PROFILE::CRM Users', /2 people have it today and keep the same access/, 0);
-  says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so nobody is touched/);
-  says('TRANSFORM::Lonely', /Nothing in the target uses it, so nobody is touched/, 0);
+  says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so no one is affected/);
+  says('TRANSFORM::Lonely', /Nothing in the target uses it, so no one is affected/, 0);
   says('NOTIFICATION_TEMPLATE::Welcome', /whole tenant: 4 people/, 4);
   says('WORKFLOW::Cleanup', /can't be counted before\. It has run 12 times so far/, null);
-  assert.match(readFileSync('runs/R1/plan.md', 'utf8'), /Who each object touches/);
+  assert.match(readFileSync('runs/R1/plan.md', 'utf8'), /People affected by each object/);
   assert.match(reachInShort(plan.analysis.reach), /^Identity profile Staff: 2 people|^Notification/);
-  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'Nobody is touched by any of the 2 objects today.');
+  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'None today. No one uses either of these objects yet, or their access stays the same.');
+  assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 3, what: '3 people get it.' }, { key: 'LIFECYCLE_STATE::x', change: 'new', people: 0, what: '' }, { key: 'LIFECYCLE_STATE::y', change: 'new', people: 0, what: '' }, { key: 'ACCESS_REQUEST_CONFIG::z', change: 'new', people: 0, what: '' }]),
+    'Role A: 3 people get it.\nNo effect on people: 2 lifecycle states and 1 access request settings.');
 });
 
 test('a changed transform and what the target does not know: the rest of the people\'s values is still worked out', async () => {
@@ -118,9 +120,33 @@ test('many people: from how many to how many, never "nobody" from a few, and the
   assert.match(what('LIFECYCLE_STATE::leaver').what, /This deployment moves 2 people into it/);
 });
 
+test('a new identity profile: roles that give themselves to the people it makes, though none is in the deployment', async () => {
+  const { sbx, prd } = env;
+  for (const t of [sbx, prd]) t.add(item('SOURCE', 'HR', { connectorAttributes: {} }));
+  const acc = (attributeName: string) => ({ type: 'accountAttribute', attributes: { attributeName, sourceName: 'HR' } });
+  sbx.add(item('TRANSFORM', 'Dept', { name: 'Dept', type: 'lookup', attributes: { table: { s: 'Sales', default: 'Other' } } }));
+  sbx.add(item('IDENTITY_PROFILE', 'New Staff', { authoritativeSource: ref('SOURCE', 'HR'), identityAttributeConfig: { attributeTransforms: [
+    { identityAttributeName: 'department', transformDefinition: { type: 'reference', attributes: { id: 'Dept', input: acc('d') } } }, { identityAttributeName: 'cloudLifecycleState', transformDefinition: { type: 'static', attributes: { value: 'active' } } },
+    { identityAttributeName: 'manager', transformDefinition: { type: 'rule', attributes: { name: 'x' } } } ] } }));
+  const id = prd.objects['SOURCE::HR'].self!.id!, on = (property: string, stringValue: string, type = 'IDENTITY', sourceId?: string) => ({ operation: 'EQUALS', key: { type, property: `attribute.${property}`, sourceId }, stringValue });
+  const role = (name: string, criteria: any, more = {}) => prd.add(item('ROLE', name, { enabled: true, membership: { type: 'STANDARD', criteria }, accessProfiles: [], ...more }));
+  role('Everybody', on('cloudLifecycleState', 'ACTIVE')); role('Sellers', on('department', 'Sales')); role('Boss', on('manager', 'yes')); role('Off', on('cloudLifecycleState', 'active'), { enabled: false });
+  role('Not them', { operation: 'AND', children: [on('manager', 'yes'), on('department', 'Nobody')] }); role('By account', on('d', 's', 'ACCOUNT', id)); role('Elsewhere', on('d', 's', 'ACCOUNT', 'other'));
+  prd.accountCounts[id] = 4000;
+  prd.accountRows[id] = Array.from({ length: 250 }, (_, i) => ({ d: i % 4 ? 'o' : 's' }));
+  writeFileSync('select.txt', 'IDENTITY_PROFILE::New Staff\nTRANSFORM::Dept\n');
+  assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
+  await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R5', '--ticket', 'R5', '--author', 'a');
+  const a = JSON.parse(readFileSync('runs/R5/plan.json', 'utf8')).analysis, said = a.findings.filter((f: any) => f.key === 'IDENTITY_PROFILE::New Staff');
+  assert.match(said.find((f: any) => /membership rules/.test(f.message)).message, /membership rules: Everybody \(about 4,000\), By account \(about 1,000\), Sellers \(about 1,000\)\. The access/);
+  assert.match(said.find((f: any) => /also get/.test(f.message)).message, /also get Boss could not/);
+  assert.match(a.reach.find((r: any) => r.key.endsWith('New Staff')).what, /4,000 people get the role Everybody/);
+});
+
 test('a role rule is worked out for one person the way the search does it', () => {
   const v = new Map([['department', 'Sales']]);
   assert.equal(fits(rule('sales'), v), true);
   assert.equal(fits({ operation: 'AND', children: [rule('Sales'), { ...rule('x'), operation: 'NOT_EQUALS' }] }, v), true);
-  assert.equal(fits({ operation: 'OR', children: [rule('Sales'), { ...rule('x'), key: { type: 'ACCOUNT', property: 'x' } }] }, v), null);
+  const account = { ...rule('x'), key: { type: 'ACCOUNT', property: 'x' } };
+  assert.deepEqual([fits({ operation: 'OR', children: [rule('Sales'), account] }, v), fits({ operation: 'OR', children: [rule('Ops'), account] }, v), fits({ operation: 'AND', children: [rule('Ops'), account] }, v)], [true, null, false]);
 });

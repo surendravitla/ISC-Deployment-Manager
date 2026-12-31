@@ -16,6 +16,7 @@
  * Everything here only reads from the tenants.
  */
 import type { PeopleSample } from './impact';
+import { Newcomers, rolesForNewcomers } from './newcomers';
 import { Reach, ReachInput, reachOf, workflowsStarted } from './reach';
 import { CLOUD_CLUSTER } from './connectors';
 import { ManagedClustersApi, SODViolationsApi, SearchApi } from 'sailpoint-api-client';
@@ -254,6 +255,13 @@ export class Searcher {
     const n = v === undefined || v === '' ? null : Number(v);
     this.accountsOf.set(sourceId, n);
     return n;
+  }
+  /** Some accounts of a source with their values. */
+  async someAccounts(sourceId: string, most: number): Promise<Record<string, unknown>[]> {
+    if (!sourceId || this.left() < 1) return [];
+    this.lookups++;
+    const r = await this.client.request<any[]>('Read some accounts', 'GET', '/accounts/v1', { params: { filters: `sourceId eq "${sourceId}"`, limit: most, detailLevel: 'FULL' } }).catch(() => null);
+    return (Array.isArray(r?.data) ? r!.data : []).map((x: any) => (x?.attributes ?? {}) as Record<string, unknown>);
   }
   private readonly accountsOf = new Map<string, number | null>();
 
@@ -1053,14 +1061,27 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
   }
   // People a new profile makes of the accounts its source has already.
   let made = 0;
+  const newcomers: Newcomers[] = [];
   for (const k of inp.adds.filter((x) => typeOf(x) === 'IDENTITY_PROFILE')) {
     const src = inp.bundle.objects.find((o) => keyOf(o) === k)?.object as any, there = inp.target.objects.find((o) => keyOf(o) === `SOURCE::${src?.authoritativeSource?.name}`);
-    if (there && inp.options?.counts !== false) made += (await s.accounts(String(there.self?.id ?? ''))) ?? 0;
+    if (!there || inp.options?.counts === false) continue;
+    const id = String(there.self?.id ?? ''), n = (await s.accounts(id)) ?? 0;
+    made += n;
+    if (!n) continue;
+    const mine = new Set([...inp.adds, ...Object.keys(inp.modifies)]), after = new Map([...inp.target.objects, ...inp.bundle.objects.filter((o) => mine.has(keyOf(o)))].map((o) => [keyOf(o), o]));
+    const kind = (t: string) => [...after.values()].filter((o) => o.self?.type === t);
+    const roles = kind('ROLE').filter((o) => (o.object as any)?.enabled !== false && String((o.object as any)?.membership?.type ?? '').toUpperCase() === 'STANDARD').map((o) => ({ name: String(o.self!.name), criteria: (o.object as any).membership.criteria }));
+    if (!roles.length) continue;
+    const c = rolesForNewcomers({ name: nameOf(k), config: src?.identityAttributeConfig }, { name: String(there.self?.name), id }, await s.someAccounts(id, 250), n, roles, new Map(kind('TRANSFORM').map((o) => [String(o.self!.name), o.object])));
+    newcomers.push(c);
+    const num = (x: number) => x.toLocaleString('en-US'), about = c.looked < n ? 'about ' : '';
+    if (c.roles.length) findings.push({ level: 'high', key: k, message: `SailPoint creates identities for the ${num(n)} accounts on the source ${c.source}. These existing roles then assign themselves through their membership rules: ${c.roles.slice(0, 8).map((r) => `${r.name} (${about}${num(r.people)})`).join(', ')}${c.roles.length > 8 ? ` and ${c.roles.length - 8} more` : ''}. The access in these roles is granted too, also in connected systems.` });
+    if (c.perhaps.length) findings.push({ level: 'info', key: k, message: `Whether the new people also get ${c.perhaps.slice(0, 8).join(', ')}${c.perhaps.length > 8 ? ` and ${c.perhaps.length - 8} more roles` : ''} could not be worked out: the rule looks at something only SailPoint can say.` });
   }
-  const reached: ReachInput = { ...inp, made };
+  const reached: ReachInput = { ...inp, made, newcomers };
   for (const w of workflowsStarted(reached).slice(0, 10)) {
     const it = [...inp.bundle.objects, ...inp.target.objects].find((o) => keyOf(o) === w.key), risky = Object.entries((it?.object as any)?.definition?.steps ?? {}).map(([n, st]) => describeStep(n, st)).filter((x) => x.risky);
-    findings.push({ level: 'high', key: w.key, message: `This deployment ${w.why === 'made' ? 'makes new people' : `changes ${w.attributes.length ? w.attributes.join(', ') : 'values'} of people`}, and this workflow starts by itself when that happens: about ${w.people.toLocaleString('en-US')} ${w.people === 1 ? 'time' : 'times'}.${risky.length ? ` It then does this in production: ${risky.slice(0, 4).map((x) => `${x.name} (${x.action})`).join(', ')}.` : ''} Switch it off for the change if that isn't meant.` });
+    findings.push({ level: 'high', key: w.key, message: `This deployment ${w.why === 'made' ? 'creates new identities' : `changes identity attributes${w.attributes.length ? ` (${w.attributes.join(', ')})` : ''}`}. This workflow starts automatically when that happens: about ${w.people.toLocaleString('en-US')} ${w.people === 1 ? 'time' : 'times'}.${risky.length ? ` It then does this in production: ${risky.slice(0, 4).map((x) => `${x.name} (${x.action})`).join(', ')}.` : ''} Switch it off for the change if that isn't meant.` });
   }
   const partial = { findings, dependencies, access, sod, workflows, lifecycle, sources };
   return named({

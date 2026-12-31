@@ -616,10 +616,10 @@
           </div>
           @if (analysis()?.reach?.length) {
             <section class="panel" aria-labelledby="reach">
-              <div class="panel-head"><h2 id="reach">Who each object touches</h2></div>
+              <div class="panel-head"><h2 id="reach">People affected by each object</h2></div>
               @if (touching().length) {
                 @if (touching().length > 10) { <app-list-types [list]="reachList" label="objects" /> }
-                <div class="scroll" tabindex="0" role="region" aria-label="Who each object touches">
+                <div class="scroll" tabindex="0" role="region" aria-label="People affected by each object">
                   <table class="table top">
                     <thead><tr><th scope="col">Object</th><th scope="col" class="num">People</th><th scope="col">How</th></tr></thead>
                     <tbody>@for (r of reachList.shown(); track r.key) { <tr><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
@@ -627,9 +627,9 @@
                   </table>
                 </div>
                 <app-pager [list]="reachList" label="objects" />
-              } @else { <p class="panel-note">None of the objects touches anybody today.</p> }
+              } @else { <p class="panel-note">No one is affected today.</p> }
               @if (untouching().length; as n) {
-                <details class="panel-foot"><summary>{{ n | number }} {{ touching().length ? 'other ' : '' }}{{ n === 1 ? 'object touches' : 'objects touch' }} nobody today</summary>
+                <details class="panel-foot"><summary>No effect on people today: {{ n | number }} {{ n === 1 ? 'object' : 'objects' }}</summary>
                   <ul class="plain">@for (r of untouching().slice(0, 100); track r.key) { <li><strong>{{ objectName(r.key) }}</strong>: {{ r.what }}</li> } @if (n > 100) { <li>And {{ n - 100 | number }} more, in the change report.</li> }</ul></details>
               }
             </section>
