@@ -94,7 +94,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     this.attachNote.set(kind === 'custom-connector' ? `Sending ${file.name}. A connector's source is built now, which can take a minute` : `Sending ${file.name}`);
     try {
       const r = await this.api.attach(file, kind);
-      const a: Attachment = { kind, name: r.name, bytes: r.bytes, sha256: r.sha256, ...(r.built ? { built: true, notes: r.notes } : {}), ...(r.spec ? { spec: r.spec } : {}), ...(kind === 'connector-file' ? { source: owner } : { connector: owner }) };
+      const a: Attachment = { kind, name: r.name, bytes: r.bytes, sha256: r.sha256, ...(r.built ? { built: true } : {}), ...(r.notes?.length ? { notes: r.notes } : {}), ...(r.spec ? { spec: r.spec } : {}), ...(kind === 'connector-file' ? { source: owner } : { connector: owner }) };
       this.attachments.update((l) => [...l.filter((x) => !(x.name === a.name && (x.source ?? x.connector) === owner)), a]);
       this.attachNote.set('');
     } catch (e) {

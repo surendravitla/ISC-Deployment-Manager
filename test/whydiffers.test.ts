@@ -1,0 +1,28 @@
+/** What the check after a deployment says about an object that is not as planned. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { explainDifference } from '../src/whydiffers';
+
+const show = (path: string, v: unknown) => (/password/i.test(path) ? '(not shown)' : typeof v === 'string' ? v : JSON.stringify(v));
+const o = { tenant: 'acme-prod', show, wroteAt: '2026-12-31T00:14:00Z' };
+
+test('SailPoint added something, left something out, or keeps another value: each is said, with what to do', () => {
+  const own = { target: { type: 'IDENTITY', attributeName: 'nativeIdentity' } }, mine = { target: { attributeName: 'businessApplication', type: 'IDENTITY' } };
+  const added = explainDifference([{ path: 'mappings', left: [{ target: { type: 'IDENTITY', attributeName: 'businessApplication' } }], right: [mine, own] }], { ...o, modified: '2026-12-31T00:14:03Z' });
+  assert.deepEqual(added.what, ['Mappings: the list in acme-prod has an entry the plan did not have: nativeIdentity.']);
+  assert.match(added.why, /saved more than it was sent. Everything that was planned is there.*Nobody has changed the object since/);
+  assert.match(added.todo, /Usually nothing/);
+  const lost = explainDifference([{ path: 'description', left: 'Finance', right: null }], o);
+  assert.deepEqual(lost.what, ['Description: the plan had Finance, and acme-prod has nothing there.']);
+  assert.match(lost.why, /did not save this value/);
+  const other = explainDifference([{ path: 'a', left: 1, right: 2 }, { path: 'connectorAttributes.password', left: 'x', right: 'y' }], o);
+  assert.ok(other.what[1].includes('(not shown)') && !other.what[1].includes(' x,'));
+  assert.match(other.why, /can't tell which/);
+  assert.deepEqual(explainDifference([{ path: 'groups', left: ['a', 'b'], right: ['b', 'a'] }], o).what, ['Groups: the same entries, in another order.']);
+});
+
+test('changed again after the deployment: when, and that somebody else did it', () => {
+  const x = explainDifference([{ path: 'description', left: 'Finance', right: 'Money' }], { ...o, modified: '2026-12-31T00:20:00Z' });
+  assert.match(x.why, /changed again on 31 Dec 2026, 00:20 UTC, after the deployment had written it \(31 Dec 2026, 00:14 UTC\)/);
+  assert.match(x.todo, /plan and deploy this object again/);
+});

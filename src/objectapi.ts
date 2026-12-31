@@ -411,7 +411,11 @@ async function createWith(client: IscClient, type: string, body: any, b: any): P
   let made: any;
   switch (type) {
     case 'GOVERNANCE_GROUP': made = await client.call(what, () => client.api(GovernanceGroupsApi).createWorkgroupV1({ workgroupDto: b as any })); break;
-    case 'ACCESS_PROFILE': made = await client.call(what, () => client.api(AccessProfilesApi).createAccessProfileV1({ accessProfile: b as any })); break;
+    case 'ACCESS_PROFILE': made = await client.call(what, () => client.api(AccessProfilesApi).createAccessProfileV1({ accessProfile: b as any })).catch((e) => {
+      // SailPoint says so of entitlements that are there, when no account of the source can hold them.
+      if (b.entitlements?.length && /Required field \\*"ENTITLEMENT\\*" was missing or empty/.test(String(e?.message))) e.message += ' The entitlements were sent and exist in the target. SailPoint answers this when they are not tied to the accounts of the source: in the source, open Account Schema and set the entitlement type of the field that holds them. For a connector of your own, add "schemaObjectType" to that field in its connector-spec.json.';
+      throw e;
+    }); break;
     case 'ROLE': made = await client.call(what, () => client.api(RolesApi).createRoleV1({ role: b as any })); break;
     case 'FORM_DEFINITION': made = await client.call(what, () => client.api(CustomFormsApi).createFormDefinitionV1({ body: b as any })); break;
     case 'WORKFLOW': made = await withOwnerOf(b, (x) => client.call(what, () => client.api(WorkflowsApi).createWorkflowV1({ createWorkflowV1Request: x as any }))); break;

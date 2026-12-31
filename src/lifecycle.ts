@@ -241,7 +241,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
     await announce(run, policy, target, 'verify_failed', actor,
       `Post-deployment verification failed. ${verifyFailure(v)}`,
       [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `This test identity changed unexpectedly: ${k}`),
-        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => `${k} does not match the plan. Different fields: ${fieldList(f)}`), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
+        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => { const x = v.configCheck?.explained?.[k]; return x ? `${k} is not as planned. ${x.what.slice(0, 5).join(' ')} Why: ${x.why} What to do: ${x.todo}` : `${k} does not match the plan. Different fields: ${fieldList(f)}`; }), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
         ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
       { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
         ...(v.rollback ? { todo: 'You don\'t need to do anything. The app rolled the deployment back by itself. A second message says what was undone.' } : {}) });

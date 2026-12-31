@@ -60,7 +60,7 @@ import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
 import { zip } from './zip';
-import { builtConnector, connectorInZip, nameInside } from './connectorbuild';
+import { builtConnector, connectorInZip, nameInside, problemsInside } from './connectorbuild';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
 import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
@@ -3388,7 +3388,7 @@ export async function attachFile(o: EngineOptions, viewer: Viewer | null, body: 
     const made = await builtConnector(dataDirOf(o), String(body?.name ?? '').replace(/\.zip$/i, ''), source);
     return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), made.zip), built: true, spec: nameInside(made.zip), ...(made.notes.length ? { notes: made.notes } : {}) };
   }
-  return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), bytes), ...(body?.kind === 'custom-connector' ? { spec: nameInside(bytes) } : {}) };
+  return { ...saveAttachment(dataDirOf(o), String(body?.name ?? ''), bytes), ...(body?.kind === 'custom-connector' ? { spec: nameInside(bytes), ...(problemsInside(bytes).length ? { notes: problemsInside(bytes) } : {}) } : {}) };
 }
 
 /** Runs the Secret safety check for one source on the sandbox. Admins only. */

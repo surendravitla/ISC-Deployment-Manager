@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, test } from 'node:test';
-import { SourceFiles, buildConnector, builtConnector, connectorInZip, digestOf, lockedPackages, sourceFolder, sourceInZip, unzip, untar, usePackagesFrom } from '../src/connectorbuild';
+import { SourceFiles, buildConnector, builtConnector, connectorInZip, digestOf, lockedPackages, problemsInside, sourceFolder, sourceInZip, specProblems, unzip, untar, usePackagesFrom } from '../src/connectorbuild';
 import { zip } from '../src/zip';
 import { Env, cli, setup } from './helpers';
 
@@ -120,6 +120,13 @@ test('a package that names one for another kind of place is built without it, an
   assert.ok(kept.zip.equals(b.zip) && again.zip.equals(b.zip));
   assert.deepEqual(again.notes, b.notes);
   await assert.rejects(buildConnector('x', source({ 'package-lock.json': only, 'src/people.ts': "import 'acme-phone-files'; export const people = [];" })), /uses acme-phone-files/);
+});
+
+test('an entitlement field that names no type of the connector is said, for the source and for a finished connector', async () => {
+  const spec = (more: object) => ({ name: 'x', entitlementSchemas: [{ type: 'door' }], accountSchema: { attributes: [{ name: 'doors', entitlement: true, ...more }] } });
+  assert.match(specProblems(spec({})).join(), /account field doors is an entitlement, but not tied to an entitlement type of the connector \(door\).*schemaObjectType/);
+  assert.deepEqual([specProblems(spec({ schemaObjectType: 'door' })), specProblems({ ...spec({}), entitlementSchemas: [{ type: 'group' }] }), specProblems({})], [[], [], []]);
+  assert.equal(problemsInside(zip([{ name: 'index.js', data: Buffer.from('x') }, { name: 'connector-spec.json', data: Buffer.from(JSON.stringify(spec({}))) }])).length, 1);
 });
 
 test('an attached .zip: the source is recognized, a finished connector is left as it is', () => {

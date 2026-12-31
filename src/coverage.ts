@@ -6,7 +6,7 @@
  */
 import { rememberKept } from './schemakept';
 import { CLOUD_CLUSTER, ownTags, ownConnectorIn, ConnectorMove, currentVersion, useVersion, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch, uploadedAs } from './connectors';
-import { builtConnector, connectorInZip, nameInside, sourceFolder } from './connectorbuild';
+import { builtConnector, connectorInZip, nameInside, problemsInside, sourceFolder } from './connectorbuild';
 import { makeDir } from './shared';
 import { fieldList } from './words';
 import { envFor, namesFor, secretVarName } from './secretvars';
@@ -126,7 +126,7 @@ export async function withRepoFiles(folder: string, dataDir: string, doc: Export
       catch (e) { if (!(e instanceof IscError)) throw e; return { kind: 'custom-connector', connector: f.owner, repo: true, failed: e.message, name: f.name, bytes: 0, sha256: sha256(Buffer.from(e.message)) }; }
     }
     const kept = saveAttachment(dataDir, made ? f.name.replace(/[^A-Za-z0-9 ._()-]/g, '_').slice(-120) : f.name, made ? made.zip : readFileSync(f.path));
-    if (f.kind === 'custom-connector') return { kind: f.kind, connector: f.owner, repo: true, ...(made ? { built: true, ...(made.notes.length ? { notes: made.notes } : {}) } : {}), ...(nameInside(made ? made.zip : readFileSync(f.path)) ? { spec: nameInside(made ? made.zip : readFileSync(f.path)) } : {}), ...kept };
+    if (f.kind === 'custom-connector') return { kind: f.kind, connector: f.owner, repo: true, ...(made ? { built: true } : {}), ...((made?.notes ?? problemsInside(readFileSync(f.path))).length ? { notes: made?.notes ?? problemsInside(readFileSync(f.path)) } : {}), ...(nameInside(made ? made.zip : readFileSync(f.path)) ? { spec: nameInside(made ? made.zip : readFileSync(f.path)) } : {}), ...kept };
     if (f.kind === 'logo') return { kind: f.kind, source: nameOf('BRANDING_CONFIG', f.owner), tenant: f.name.replace(/\.png$/i, ''), repo: true, ...kept };
     return { kind: f.kind, source: nameOf('SOURCE', f.owner), repo: true, ...kept };
   })());
@@ -329,7 +329,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
           ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. Its sources run on it from then on. A rollback makes the version before it the one in use again; the new one stays in the list of versions.${using}`
           : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed, so it isn't known whether "${name}" is there; it is created if missing.` });
         const own: string[] = (it.object as any)?.notes ?? [];
-        if (own.length) cautions.push({ id: `connector-build:${key}`, key, text: `${key}: built by the app from its source. ${own.join(' ')}` });
+        if (own.length) cautions.push({ id: `connector-build:${key}`, key, text: `${key}: ${(it.object as any)?.built ? 'built by the app from its source. ' : ''}${own.join(' ')}` });
       }
       highRisk.push(`${key}: a custom connector version is uploaded (${it.object?.name}, checksum ${String(it.object?.sha256).slice(0, 12)}).`);
     }

@@ -211,6 +211,18 @@ function ownSteps(files: SourceFiles): string[] {
   return out;
 }
 
+/** Entitlement fields of the accounts that name no entitlement type the connector has: SailPoint then keeps two unrelated sets, and refuses access profiles made of them. */
+export function specProblems(spec: any): string[] {
+  const types = (Array.isArray(spec?.entitlementSchemas) ? spec.entitlementSchemas : []).map((x: any) => String(x?.type ?? '')).filter(Boolean);
+  const loose = (spec?.accountSchema?.attributes ?? []).filter((a: any) => a?.entitlement === true && !types.includes(String(a.schemaObjectType ?? 'group'))).map((a: any) => String(a.name));
+  return types.length && loose.length ? [`In its ${SPEC}, the account field${loose.length === 1 ? '' : 's'} ${loose.join(', ')} ${loose.length === 1 ? 'is an entitlement' : 'are entitlements'}, but not tied to an entitlement type of the connector (${types.join(', ')}). SailPoint then keeps the entitlements of the accounts apart from those it reads on their own, and refuses access profiles that use them. Add "schemaObjectType" with the type's name to the field.`] : [];
+}
+
+/** The same for a finished connector. */
+export function problemsInside(b: Buffer): string[] {
+  try { return specProblems(JSON.parse(unzip(b, 200 * 1024 * 1024).get(SPEC)!.toString('utf8').replace(/^\uFEFF/, ''))); } catch { return []; }
+}
+
 const leftOut = (names: string[]): string[] => (names.length ? [`Some of its packages name ${names.join(', ')}, which package-lock.json doesn't bring. The code that uses ${names.length === 1 ? 'it' : 'them'} fails if the connector ever gets there.`] : []);
 
 let last: Promise<unknown> = Promise.resolve();
@@ -267,7 +279,7 @@ async function build(name: string, files: SourceFiles, say?: (s: string) => void
     }
     if (!Buffer.isBuffer(code)) throw new IscError(`Connector ${name} can't be built. Its code uses ${code.join(', ')}, which package-lock.json doesn't bring. Run "npm install" for ${code.length === 1 ? 'it' : 'them'} in the connector's folder and keep the new package-lock.json.`);
     // The same source always gives the same file, so an unchanged connector is recognized as unchanged.
-    return { name, packages: fetched, notes: [...ownSteps(files), ...leftOut(without), ...(/\bconnector:\(\)=>|\.connector=/.test(code.toString('utf8')) ? [] : ['It does not seem to export "connector", which SailPoint starts. Compare its src/index.ts with SailPoint\'s template.'])], zip: zip([{ name: 'index.js', data: code }, { name: SPEC, data: Buffer.from(JSON.stringify(spec, null, 2)) }], new Date(2020, 0, 1)) };
+    return { name, packages: fetched, notes: [...specProblems(spec), ...ownSteps(files), ...leftOut(without), ...(/\bconnector:\(\)=>|\.connector=/.test(code.toString('utf8')) ? [] : ['It does not seem to export "connector", which SailPoint starts. Compare its src/index.ts with SailPoint\'s template.'])], zip: zip([{ name: 'index.js', data: code }, { name: SPEC, data: Buffer.from(JSON.stringify(spec, null, 2)) }], new Date(2020, 0, 1)) };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 

@@ -1,4 +1,5 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
+import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
 import { groupsAtDeploy, noLongerApprovers, peopleWhoLeft } from './roles';
@@ -1900,6 +1901,12 @@ export function planCounts(p: { adds: string[]; modifies: Record<string, unknown
 }
 
 /** A value for a person to compare, cut short; anything that is or may hold a secret is only named. */
+/** When SailPoint says an object was last changed, for the kinds whose export has it. */
+const lastChanged = (doc: ExportDoc, key: string): string | undefined => {
+  const it = doc.objects.find((x) => keyOf(x).toLowerCase() === key.toLowerCase()) as any;
+  return it?.object?.modified ?? it?.api?.modified ?? undefined;
+};
+
 function shortValue(path: string, v: unknown): string {
   if (v === undefined || v === null) return 'nothing';
   const last = path.split('.').pop() ?? path;
@@ -1913,6 +1920,8 @@ export interface ConfigCheck {
   mismatched: Record<string, string[]>;
   /** What the plan had for those fields and what the target has. Nothing that looks like a secret. */
   values?: Record<string, { path: string; planned: unknown; now: unknown }[]>;
+  /** For each of them in sentences: what is different, how that came about as far as the app can tell, and what to do. */
+  explained?: Record<string, Explained>;
   /** Deployed objects missing from the target after deploy. */
   missing: string[];
   /** Objects that were held back, aren't in the target, and are used by something this deployment wrote: by what. */
@@ -2206,9 +2215,11 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
       }
     }
   }
+  const writtenAt = [...run.events()].reverse().find((e) => e.event === 'deployed')?.at ?? run.load<{ at?: string } | null>('deploy.json', null)?.at;
   return {
     mismatched: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.map((c) => c.path)])),
-    ...(Object.keys(mine.changed).length ? { values: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])) } : {}),
+    ...(Object.keys(mine.changed).length ? { values: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, ch.slice(0, 50).map((c) => ({ path: c.path, planned: shortValue(c.path, c.left), now: shortValue(c.path, c.right) }))])),
+      explained: Object.fromEntries(Object.entries(mine.changed).map(([k, ch]) => [k, explainDifference(ch, { tenant: target.tenantName, show: shortValue, wroteAt: writtenAt, modified: lastChanged(after, k) })])) } : {}),
     // Files and logos are in no export, so they can't be missing from one.
     missing: [...mine.onlyLeft.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0])), ...Object.keys(needed)],
     ...(Object.keys(needed).length ? { needed } : {}),
