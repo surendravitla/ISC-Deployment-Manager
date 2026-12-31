@@ -1585,7 +1585,10 @@ other than the one who sent it. Limit who can reach the app's server and its dat
 - A tenant with a web address of its own needs its API address too: `API_URL` in the server's settings, and the API address in each connection. The app never guesses it.
 - An earlier version of a source can't be planned from the Compare page: a copy lacks its passwords and uploaded files. Roll back the deployment instead.
 - SailPoint holds a connector rule made or changed through its API until an admin of that tenant approves it (Approvals,
-  Connector Rules). By default the person whose access the app uses can't approve it. The deployment shows that it waits.
+  Connector Rules). The deployment shows that it waits, and who has the request. Who that is follows from SailPoint's own setting (Admin, Global,
+  System Settings, Feature Settings, Approval Settings, Connector Rules): with Self Approval off, the admins and Privileged Action Approvers except
+  the person whose access the app uses; with it on, only that person. Whoever approves needs an authenticator app. A rollback cancels a request
+  that is still open.
 - Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and
   per-source settings their source. Where two objects still share a type and name, the plan is blocked and says so.
 - Machine accounts need SailPoint's machine identity license in both tenants; the plan is blocked for a tenant without it. The approval

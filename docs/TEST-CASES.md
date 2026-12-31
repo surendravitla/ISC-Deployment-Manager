@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-378 cases. On a real tenant: 321 yes, 6 planned only, 35 not yet, 16 not needed there. A note says when only part of a case was tried.
+383 cases. On a real tenant: 325 yes, 6 planned only, 36 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -518,19 +518,24 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 360 | Thousands of people lose a role | Up to 10,000 are named, the panel says how many are not, and the search finds all of them | analysis | Not yet |
 | 361 | An earlier version of an object no deployment has changed | It is in the list: every object the app has a copy of | versions | Not yet |
 | 362 | The rule of a role that is in use changes: other people get it, those who had it lose it; then it is rolled back | The directory follows the plan both ways, once SailPoint has processed the people | live test | Yes. Ten in and nine out, and back again |
-| 363 | A main workflow and the one it calls, both new and both on | The called one is made and switched on first; the main one calls it by its id in the target | forum | Not yet |
+| 363 | A main workflow and the one it calls, both new and both on | The called one is made and switched on first; the main one calls it by its id in the target | forum | Yes |
 | 364 | The main one is on, the called one stays off: off in the sandbox, switched off by hand, or without credentials for its trigger | The plan names both and says why, also when the main one isn't in the deployment | forum | Yes, for the one that is off |
 | 365 | Only the called workflow changes while the main one is on | The plan says who calls it while it is off for a few seconds | forum | Not yet |
-| 366 | Rollback of a main workflow and the one it calls | Both are gone, or as they were, on or off | forum | Not yet |
+| 366 | Rollback of a main workflow and the one it calls | Both are gone, or as they were, on or off | forum | Yes. New ones, both gone after it |
 | 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Yes. Two missing owners of one role: one replaced by a person, one by a stand-in |
 | 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Yes, for a role |
 | 369 | Attribute sync of a source: an attribute switched on, one switched off, and rolled back | Only those change; the plan says what SailPoint writes to the accounts from then on, and for how many people | everyfeature, reach | Yes. First name to a real directory; switching one off only as a rollback |
 | 370 | A role's rule and the values of its people change in one deployment | Both effects are said together, so nobody reads one of them alone | reach | Not yet |
-| 371 | A changed connector rule, and its rollback | Sent as a change of the rule that is there; waits for an admin of the tenant; the old text comes back | ruleapproval, e2e | Not yet |
+| 371 | A changed connector rule, and its rollback | Sent as a change of the rule that is there; waits for an admin of the tenant; the old text comes back | ruleapproval, e2e | Yes. New and changed, approved by a second person, live, and the old text back |
 | 372 | Values change for the people of a large identity profile | SailPoint is asked about 300; when the app's own answers are the same, it works out all the others in minutes, so rare cases are not missed. When one differs, only SailPoint's answers count | reach | Yes. 9,990 people in 89 seconds; before, 39 minutes |
 | 373 | A changed transform or identity profile gives people other values, and a role that isn't in the deployment is given by them | The plan says at the top how many get or lose that role; when only some people were looked at and none of them is one, it names the role and what its rule looks at | reach | Yes. Nine people of 9,990 were named, and exactly these nine left the group in the directory |
 | 374 | Attribute sync that is on already, and more attributes are switched on | The ones that are on stay on, the new ones are added, and a rollback takes only the new ones back | everyfeature, reach | Yes. Three more on a real directory: fields changed there by hand were written back |
-| 375 | A file in Git names another object by its id alone, and that object has a file too | Its name is found, the order is right, and the id of the target is put in; two workflows that call each other work as well | forum | Not yet |
+| 375 | A file in Git names another object by its id alone, and that object has a file too | Its name is found, the order is right, and the id of the target is put in; two workflows that call each other work as well | forum | Yes, with two workflows |
 | 376 | A workflow calls another one by an id that no file, and nothing in the target, has | The plan says before the approval that the call will not work | forum | Not yet |
 | 377 | A rollback of a deployment that created objects | They are deleted, after the page has listed them; clear the box to keep them | buttons, rollbackpart | Yes |
 | 378 | An owner is looked for by a name with a hyphen, by the user name or by email | The person is found | owners | Not yet |
+| 379 | A deployment with a connector rule that still waits for approval in SailPoint is rolled back | The app cancels its request, so nobody can approve it later. A newer request by somebody else stays. If SailPoint does not cancel it, the page says where to reject it | ruleapproval | Not yet |
+| 380 | An earlier request for the same connector rule is still open | The plan says so before anybody approves it | ruleapproval | Not yet |
+| 381 | SailPoint refuses the type or the code of a connector rule it took before | Nothing is written. The message names the type or the code and says that SailPoint Support can switch the new checks off | ruleapproval | Not yet |
+| 382 | A changed connector rule is approved in SailPoint after the checks, then rolled back | That is this deployment going live, so the app does not ask about a later change. Other code is still said | ruleapproval | Not yet |
+| 383 | A connector rule is changed that sources have in their settings | The plan names the sources, and only the code counts as changed | ruleapproval | Not yet |
