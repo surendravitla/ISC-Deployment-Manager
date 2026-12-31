@@ -248,10 +248,11 @@ test('a changed rule: only the code counts as changed, and the plan says which s
   env.prd.ext.holdRules = false;
   env.prd.add(item('CONNECTOR_RULE', 'Acme Rule', { name: 'Acme Rule', type: 'ConnectorAfterCreate', attributes: { sourceVersion: '1.0' }, signature: { input: [], output: null }, sourceCode: { version: '1.0', script: 'return 1;' } }));
   env.prd.add(item('SOURCE', 'Acme HR', { connectorAttributes: { customizationRule: 'Acme Rule' } }));
+  env.prd.add(item('SOURCE', 'Acme Directory', { connectorAttributes: { nativeRules: ['Other', 'Acme Rule'] } }));
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R50', '--ticket', 'R50', '--author', 'test-author'), 0);
   const p = new Run('runs/R50').load<{ modifies: Record<string, { path: string }[]>; cautions: { id: string; text: string }[] }>('plan.json');
   assert.deepEqual(Object.values(p.modifies)[0].map((c) => c.path), ['sourceCode.script']);
-  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^Source Acme HR has this rule in its settings\. The new code can change every account the next time the source loads/);
+  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^2 sources have this rule in their settings: Acme Directory, Acme HR\. The new code can change every account the next time these sources load/);
 });
 
 test('a changed rule approved after the checks is this deployment going live, not a change by somebody else', async () => {

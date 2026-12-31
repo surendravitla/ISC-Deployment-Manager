@@ -341,11 +341,12 @@ export interface Ref {
 /** Settings of a connection that hold the name of a connector rule: buildMapRule, jdbcProvisionRule, the before and after rule of an operation. */
 const RULE_SETTING = /rule$/i;
 const KNOWN_RULE_SETTING = /(?:map|maps|provision|create|modify|delete|enable|disable|unlock|before|after|operation|iteration|iterate|object|customi[sz]ation|response|aggregation)rule$/i;
+const NATIVE_RULES = /^nativeRules$/i;
 const ruleName = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= 128 && !/[\r\n{};]/.test(v) && !/^(?:true|false|yes|no|none|null|\d+)$/i.test(v.trim());
 
 /** Which sources run a connector rule: those that name it in their connection settings. */
 export function sourcesRunning(name: string, items: SpItem[]): string[] {
-  const has = (n: any): boolean => (Array.isArray(n) ? n.some(has) : !!n && typeof n === 'object' && Object.entries(n).some(([k, v]) => (RULE_SETTING.test(k) && v === name) || has(v)));
+  const has = (n: any): boolean => (Array.isArray(n) ? n.some(has) : !!n && typeof n === 'object' && Object.entries(n).some(([k, v]) => (RULE_SETTING.test(k) && v === name) || (NATIVE_RULES.test(k) && Array.isArray(v) && v.includes(name)) || has(v)));
   return items.filter((x) => x.self?.type === 'SOURCE' && has((x.object as any)?.connectorAttributes)).map((x) => String(x.self?.name)).sort();
 }
 
@@ -388,6 +389,8 @@ export function collectRefs(key: string, node: any, path: string, out: Ref[]): v
     // "self" is the object itself; "usedBy" lists the objects that use this one (back-references, not needs).
     if (BACK_REFS.has(k)) continue;
     if (key.startsWith('SOURCE::') && path.startsWith('connectorAttributes') && RULE_SETTING.test(k) && ruleName(v)) out.push({ from: key, path: `${path}.${k}`, type: 'RULE', name: v, ...(KNOWN_RULE_SETTING.test(k) ? {} : { perhaps: true }) });
+    // Active Directory, Entra ID and SharePoint keep the rules that run before and after a change in a list of names.
+    if (key.startsWith('SOURCE::') && path.startsWith('connectorAttributes') && NATIVE_RULES.test(k) && Array.isArray(v)) v.filter(ruleName).forEach((name, i) => out.push({ from: key, path: `${path}.${k}[${i}]`, type: 'RULE', name }));
     collectRefs(key, v, path ? `${path}.${k}` : k, out);
   }
 }

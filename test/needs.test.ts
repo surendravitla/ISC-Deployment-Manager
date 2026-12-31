@@ -107,6 +107,7 @@ test('a rule named in the connection of a source has to be there, also in an ope
   const odd = await of({ somethingRule: 'strict' });
   assert.equal(odd.blockers, '');
   assert.match(odd.said, /"strict".* looks like the name of a rule/);
+  assert.match((await of({ nativeRules: ['Nope'] })).blockers, /Needs the rule "Nope" \(connectorAttributes\.nativeRules\[0\]\)/, 'the list Active Directory keeps its rules in');
   assert.equal((await of({ buildMapRule: '', useRule: 'true', mergeMapsRule: null })).blockers, '');
 });
 
