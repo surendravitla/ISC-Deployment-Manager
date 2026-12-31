@@ -632,6 +632,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const analysis = o.analyze === false ? emptyAnalysis() : await analyze(target, {
     bundle: { ...bundle, objects: asWritten(bundle.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run)) }, target: targetExport, adds: res.onlyLeft, modifies, canaries, sourcesBefore,
     secretsPassedOn: [...new Set((cv?.coverage.secrets ?? []).map((x) => x.key))].filter((k) => cv!.coverage.secrets.every((x) => x.key !== k || x.state !== 'enter')),
+    samples: Object.fromEntries(Object.entries(impact.profiles).map(([k, x]) => [k, x.sample])), lost: cv?.coverage.deletes ?? [],
     matched: matched?.ids, previewedProfiles: Object.keys(impact.profiles).filter((k) => impact.profiles[k].canariesInProfile || impact.profiles[k].sample?.looked),
     options: { counts: checks.access_impact, sodTenant: checks.sod === 'tenant', maxSearches: o.policy?.max_searches_per_plan ?? 60 },
   });
@@ -867,6 +868,11 @@ export function planMarkdown(p: Plan): string {
       L.push(`- \`${w.key}\` (${w.change}, ${w.enabledAfter ? 'on' : 'off'}): ${w.trigger}`);
       for (const st of w.steps) L.push(`  - ${st.risky ? '⚠️ ' : ''}${st.name}: ${st.action}`);
     }
+    L.push('');
+  }
+  if (a?.reach?.length) {
+    L.push('## Who each object touches', '');
+    for (const r of a.reach) L.push(`- \`${r.key}\` (${r.change}): ${r.what}`);
     L.push('');
   }
   if (a?.lifecycle.length) {

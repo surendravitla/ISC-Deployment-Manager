@@ -15,6 +15,8 @@
  * (7, deleting objects a deployment added during rollback, is in cleanup.ts.)
  * Everything here only reads from the tenants.
  */
+import type { PeopleSample } from './impact';
+import { Reach, reachOf } from './reach';
 import { CLOUD_CLUSTER } from './connectors';
 import { ManagedClustersApi, SODViolationsApi, SearchApi } from 'sailpoint-api-client';
 import { IscClient } from './client';
@@ -132,6 +134,8 @@ export interface Analysis {
   sodPredictions?: SodPrediction[];
   /** People who get another lifecycle state because their identity profile, or a transform it uses, changes. */
   stateMoves?: { profile: string; people: number }[];
+  /** Whom each object of the deployment touches, whatever its kind. */
+  reach?: Reach[];
 }
 
 export interface AnalysisInput {
@@ -147,6 +151,10 @@ export interface AnalysisInput {
   options?: AnalysisOptions;
   /** Ids planning already matched in the target. */
   matched?: string[];
+  /** People of each identity profile whose values change, picked at random. */
+  samples?: Record<string, PeopleSample | undefined>;
+  /** What is lost with each object that is deleted. */
+  lost?: { key: string; effect?: string }[];
 }
 
 /** Who newly gets which access, as a search query (for tenant-wide SoD estimates). */
@@ -854,7 +862,7 @@ export function namesOfIds(type: string, ids: unknown, inp: AnalysisInput): stri
 }
 const sourceNames = (ids: unknown, inp: AnalysisInput): string[] => namesOfIds('SOURCE', ids, inp);
 
-function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
+export function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
   if (!s) return [];
   const out: string[] = [];
   if (s.enabled === false) out.push('State is switched off');
@@ -1033,6 +1041,7 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
   const partial = { findings, dependencies, access, sod, workflows, lifecycle, sources };
   return named({
     ...partial,
+    reach: await reachOf(inp, partial, s),
     coverage: coverage(inp, partial),
     expectedAccess: Object.fromEntries(Object.entries(exp).map(([id, v]) => [id, [...v].sort()])),
     sodPredictions,

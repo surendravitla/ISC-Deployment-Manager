@@ -28,6 +28,8 @@ export interface PeopleSample {
   moves: Record<string, number>;
   /** Of those looked at: how many get another value, by attribute. */
   attributes: Record<string, number>;
+  /** Of those looked at: who newly fits the rule of a role, or no longer does, because of those values. */
+  roles?: Record<string, { gain: number; lose: number }>;
   /** Why the numbers cover less than the whole change, when they do. */
   because?: string;
 }
@@ -59,7 +61,27 @@ function withTransforms(node: any, transforms: Map<string, any>, depth = 0): any
 const uses = (node: any, names: Set<string>): boolean => (Array.isArray(node) ? node.some((x) => uses(x, names)) : !!node && typeof node === 'object'
   && ((node.type === 'reference' && names.has(String(node.attributes?.id ?? ''))) || Object.values(node).some((x) => uses(x, names))));
 
-async function samplePeople(client: IscClient, profile: string, cfg: any): Promise<PeopleSample | undefined> {
+/** Whether somebody with these values fits the rule of a role. Null: the rule looks at more than identity attributes. */
+export function fits(c: any, values: Map<string, string>): boolean | null {
+  const op = String(c?.operation ?? '').toUpperCase();
+  if (op === 'AND' || op === 'OR') {
+    const parts = (c.children ?? []).map((x: any) => fits(x, values));
+    if (!parts.length || parts.includes(null)) return null;
+    return op === 'AND' ? parts.every(Boolean) : parts.some(Boolean);
+  }
+  if (String(c?.key?.type ?? '').toUpperCase() !== 'IDENTITY' || c?.stringValue === undefined || c.stringValue === null) return null;
+  const have = (values.get(String(c.key.property ?? '').replace(/^attribute\./, '').toLowerCase()) ?? '').toLowerCase(), want = String(c.stringValue).toLowerCase();
+  switch (op) {
+    case 'EQUALS': return have === want;
+    case 'NOT_EQUALS': return have !== want;
+    case 'CONTAINS': return have.includes(want);
+    case 'STARTS_WITH': return have.startsWith(want);
+    case 'ENDS_WITH': return have.endsWith(want);
+    default: return null;
+  }
+}
+
+async function samplePeople(client: IscClient, profile: string, cfg: any, roles: { name: string; criteria: any }[] = []): Promise<PeopleSample | undefined> {
   const api = client.api(IdentityProfilesApi), search = client.api(SearchApi);
   const query = `identityProfile.name.exact:${JSON.stringify(profile)}`;
   // Ids are random, so the first of them are as good as any.
@@ -71,6 +93,15 @@ async function samplePeople(client: IscClient, profile: string, cfg: any): Promi
       const p: any = await client.call('Identity preview', () => api.generateIdentityPreviewV1({ identityPreviewRequest: { identityId: String(h.id), identityAttributeConfig: cfg } as any })).catch(() => null);
       if (!p) return;
       out.looked++;
+      const now = new Map<string, string>(), then = new Map<string, string>();
+      for (const [k, v] of Object.entries(h.attributes ?? {})) for (const m of [now, then]) m.set(k.toLowerCase(), String(v ?? ''));
+      for (const a of p.previewAttributes ?? []) { now.set(String(a.name).toLowerCase(), String(a.previousValue ?? '')); then.set(String(a.name).toLowerCase(), String(a.value ?? '')); }
+      for (const r of roles) {
+        const was = fits(r.criteria, now), will = fits(r.criteria, then);
+        if (was === null || will === null || was === will) continue;
+        const row = ((out.roles ??= {})[r.name] ??= { gain: 0, lose: 0 });
+        if (will) row.gain++; else row.lose++;
+      }
       for (const a of p.previewAttributes ?? []) {
         if ((Array.isArray(a.errorMessages) ? a.errorMessages.length : a.errorMessages) || String(a.value ?? '') === String(a.previousValue ?? '')) continue;
         out.attributes[a.name] = (out.attributes[a.name] ?? 0) + 1;
@@ -107,6 +138,9 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
   const inBundle = new Set(bundle.objects.map(keyOf));
   const through = names.size ? targetExport.objects.filter((it) => it.self?.type === 'IDENTITY_PROFILE' && !(inBundle.has(keyOf(it)) && touched.has(keyOf(it))) && uses(it.object?.identityAttributeConfig, names)) : [];
   const there = new Set(targetExport.objects.map(keyOf));
+  // Roles given by a rule on identity attributes, as they are after the deploy: other values can give or take them.
+  const after = new Map([...targetExport.objects, ...bundle.objects.filter((x) => touched.has(keyOf(x)))].filter((x) => x.self?.type === 'ROLE').map((x) => [keyOf(x), x]));
+  const roles = [...after.values()].filter((x) => x.object?.enabled !== false && String(x.object?.membership?.type ?? '').toUpperCase() === 'STANDARD').map((x) => ({ name: String(x.self!.name), criteria: x.object?.membership?.criteria }));
   let looked = 0;
   for (const item of [...bundle.objects.filter((x) => touched.has(keyOf(x))), ...through]) {
     const key = keyOf(item);
@@ -140,7 +174,7 @@ export async function preview(client: IscClient, bundle: ExportDoc, targetExport
     }
     if (people && there.has(key) && looked++ < PROFILES) {
       say(`Looking at what changes for people of the identity profile ${profile}`);
-      entry.sample = await samplePeople(client, profile, cfg).catch(() => undefined);
+      entry.sample = await samplePeople(client, profile, cfg, roles).catch(() => undefined);
     }
     out.profiles[profile] = entry;
   }

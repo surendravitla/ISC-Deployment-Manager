@@ -613,6 +613,21 @@
             <div class="counter" style="--tone: var(--bad)"><span class="eyebrow">Lose access</span><strong>{{ lost() | number }}</strong><span class="sub">Total of the rows below</span></div>
             <div class="counter" style="--tone: var(--warn)"><span class="eyebrow">Attributes change</span><strong>{{ changedPeople() }}</strong><span class="sub">Of {{ canariesChecked() }} test identities</span></div>
           </div>
+          @if (reachList.shown().length || analysis()?.reach?.length) {
+            <section class="panel" aria-labelledby="reach">
+              <div class="panel-head"><h2 id="reach">Who each object touches</h2></div>
+              <p class="panel-note">Every object of this deployment, counted in {{ d.target }} before anything is deployed. The ones that touch most people come first.</p>
+              <app-list-types [list]="reachList" label="objects" />
+              <div class="scroll" tabindex="0" role="region" aria-label="Who each object touches">
+                <table class="table top w760">
+                  <thead><tr><th scope="col">Object</th><th scope="col" class="num">People</th><th scope="col">How they are touched</th></tr></thead>
+                  <tbody>@for (r of reachList.shown(); track r.key) { <tr><th scope="row">{{ splitKey(r.key).name }}<span class="sub">{{ splitKey(r.key).type }}, {{ r.change }}</span></th>
+                    <td class="num">@if (r.people === null) { <span class="quiet">Not known</span> } @else { <strong>{{ r.people | number }}</strong> }</td><td>{{ r.what }}</td></tr> }</tbody>
+                </table>
+              </div>
+              <app-pager [list]="reachList" label="objects" />
+            </section>
+          }
           @if (analysis(); as a) {
             @if (a.access.length) {
               <section class="panel" aria-labelledby="access">

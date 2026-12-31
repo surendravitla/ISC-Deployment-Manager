@@ -266,9 +266,12 @@ export class FakeTenant {
     return [...out.values()].sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
   }
 
+  /** Sources on which a person has an account, by the person's id. */
+  readonly accountsOn = new Map<string, string[]>();
+
   private doc(id: string): Record<string, any> {
     const i = this.identities[id];
-    return { id, name: i.name, displayName: i.name, inactive: this.inactiveIdentities.has(id), identityProfile: { name: i.profile }, attributes: { ...i.attributes }, access: i.access.map((a) => ({ ...a })) };
+    return { id, name: i.name, displayName: i.name, inactive: this.inactiveIdentities.has(id), identityProfile: { name: i.profile }, attributes: { ...i.attributes }, access: i.access.map((a) => ({ ...a })), accounts: (this.accountsOn.get(id) ?? []).map((name) => ({ source: { name } })) };
   }
 
   private search(index: string, query: string): Record<string, any>[] {

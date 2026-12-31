@@ -1,0 +1,207 @@
+/**
+ * Who each object of a deployment touches, one line for every object of any kind: how many people, and how. Only read
+ * from the target. What can't be counted before a deploy says so instead of showing nothing.
+ */
+import type { Analysis, AnalysisInput, Searcher } from './analysis';
+import { collectRefs, lifecycleDoes, Ref } from './analysis';
+import { movedPeople, PeopleSample } from './impact';
+import { ExportDoc, keyOf, SpItem } from './spconfig';
+import { TYPE_LABELS } from './words';
+
+export interface Reach {
+  key: string;
+  change: 'new' | 'changed' | 'deleted';
+  /** People it touches; null: SailPoint has no way to count them before. */
+  people: number | null;
+  /** The same in words. */
+  what: string;
+}
+
+/** Settings of one source, named "<source> / <what>" or like the source itself. */
+const OF_SOURCE = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING', 'CONNECTOR_FILE', 'BRANDING_LOGO']);
+/** Settings that hold for the whole tenant. */
+const EVERYONE: Record<string, string> = {
+  IDENTITY_OBJECT_CONFIG: 'can get these identity attributes', NOTIFICATION_TEMPLATE: 'can get this notification', BRANDING_CONFIG: 'can see this branding',
+  ORG_CONFIG: 'are in the tenant these settings hold for', ACCESS_REQUEST_CONFIG: 'are in the tenant these request rules hold for', PASSWORD_INSTRUCTION: 'can see these password instructions',
+};
+/** Kinds that reach people only through what uses them, and what can use them. */
+const THROUGH: Record<string, string[]> = {
+  TRANSFORM: ['TRANSFORM', 'IDENTITY_PROFILE', 'SOURCE'], RULE: ['TRANSFORM', 'IDENTITY_PROFILE', 'SOURCE', 'ROLE'], CONNECTOR_RULE: ['SOURCE', 'TRANSFORM'],
+  PASSWORD_POLICY: ['SOURCE'], CUSTOM_CONNECTOR: ['SOURCE'], FORM_DEFINITION: ['WORKFLOW'], GOVERNANCE_GROUP: ['ROLE', 'ACCESS_PROFILE', 'SOURCE', 'WORKFLOW'], SERVICE_DESK_INTEGRATION: [],
+};
+const MOST = 20;
+
+const typeOf = (k: string): string => k.split('::')[0];
+const nameOf = (k: string): string => k.split('::').slice(1).join('::');
+const q = (s: string): string => JSON.stringify(s);
+const num = (n: number): string => n.toLocaleString('en-US');
+const persons = (n: number, one: string, many: string): string => `${num(n)} ${n === 1 ? `person ${one}` : `people ${many}`}`;
+const some = (list: string[], few = 3): string => (list.length <= few + 1 ? list.join(', ') : `${list.slice(0, few).join(', ')} and ${num(list.length - few)} more`);
+
+/** What uses each object of the target, by TYPE::name in lower case. */
+function usersIn(target: ExportDoc): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const it of target.objects) {
+    const refs: Ref[] = [], me = keyOf(it);
+    collectRefs(me, it.object ?? {}, '', refs);
+    for (const r of refs) {
+      if (!r.name) continue;
+      for (const t of r.type === 'RULE' || r.type === 'CONNECTOR_RULE' ? ['RULE', 'CONNECTOR_RULE'] : [r.type]) {
+        const k = `${t}::${r.name}`.toLowerCase();
+        if (k !== me.toLowerCase()) out.set(k, (out.get(k) ?? new Set()).add(me));
+      }
+    }
+    // A source names the connector it runs on, the uploaded ones with their tag behind it.
+    if (it.self?.type === 'SOURCE') {
+      const runsOn = String(it.object?.connectorName ?? '').replace(/ \(tag: [^)]*\)$/, '');
+      if (runsOn) { const k = `CUSTOM_CONNECTOR::${runsOn}`.toLowerCase(); out.set(k, (out.get(k) ?? new Set()).add(me)); }
+    }
+  }
+  return out;
+}
+
+/** The sources, identity profiles, roles and so on that use the object, also through a transform inside another one. */
+function endsOf(key: string, users: Map<string, Set<string>>): string[] {
+  const may = new Set(THROUGH[typeOf(key)] ?? []), out = new Set<string>(), seen = new Set([key.toLowerCase()]), todo = [key];
+  for (let k = todo.pop(); k; k = todo.pop()) {
+    for (const u of users.get(k.toLowerCase()) ?? []) {
+      if (seen.has(u.toLowerCase()) || !may.has(typeOf(u))) continue;
+      seen.add(u.toLowerCase());
+      if (typeOf(u) === 'TRANSFORM') todo.push(u); else out.add(u);
+    }
+  }
+  return [...out].sort();
+}
+
+const label = (k: string): string => `${(TYPE_LABELS[typeOf(k)] ?? typeOf(k)).toLowerCase()} ${nameOf(k)}`;
+const inWords = (keys: string[]): string => some(keys.map(label));
+
+/** Everybody the ends reach, in one search. Null when there are too many of them for one. */
+function queryFor(ends: string[]): string | null {
+  const parts = ends.flatMap((k) => (typeOf(k) === 'SOURCE' ? [`@accounts(source.name.exact:${q(nameOf(k))})`] : typeOf(k) === 'IDENTITY_PROFILE' ? [`identityProfile.name.exact:${q(nameOf(k))}`]
+    : ['ROLE', 'ACCESS_PROFILE'].includes(typeOf(k)) ? [`@access(type:${typeOf(k)} AND name.exact:${q(nameOf(k))})`] : []));
+  return !parts.length || parts.length > MOST ? null : parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`;
+}
+
+export interface ReachInput extends AnalysisInput {
+  /** People of each identity profile whose values change, picked at random. */
+  samples?: Record<string, PeopleSample | undefined>;
+  /** What is lost with each object that is deleted. */
+  lost?: { key: string; effect?: string }[];
+}
+
+const found = (doc: ExportDoc): Map<string, SpItem> => new Map(doc.objects.map((o) => [keyOf(o), o]));
+
+/** What happens to the people of a profile whose values change: their state, what that state does, and roles given by those values. */
+export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput): string {
+  const about = s.people > s.looked, scaled = (n: number): number => (about ? Math.round((n / s.looked) * s.people) : n), a = about ? 'About ' : '';
+  const out: string[] = [], moved = movedPeople(s);
+  if (moved) {
+    const moves = Object.entries(s.moves).sort((x, y) => y[1] - x[1]).slice(0, 4);
+    out.push(`${a}${persons(moved, 'gets', 'get')} another lifecycle state (${moves.map(([k, n]) => `${k}: ${num(scaled(n))}`).join(', ')}).`);
+    for (const to of new Set(moves.map(([k]) => k.split(' to ').pop()!))) {
+      const of = (doc: ExportDoc) => doc.objects.find((o) => o.self?.type === 'LIFECYCLE_STATE' && String(o.object?.technicalName ?? o.object?.name ?? '').toLowerCase() === to.toLowerCase()
+        && (!o.object?.identityProfileRef?.name || o.object.identityProfileRef.name === profile));
+      const does = lifecycleDoes((of(inp.bundle) ?? of(inp.target))?.object, inp);
+      if (does.length) out.push(`The state "${to}" does this to them: ${does.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}.`);
+    }
+  } else out.push('Nobody gets another lifecycle state.');
+  const roles = Object.entries(s.roles ?? {});
+  const lose = roles.filter(([, r]) => r.lose), gain = roles.filter(([, r]) => r.gain);
+  if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}`))}, because their values no longer fit its rule.`);
+  if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}`))}, because their values now fit its rule.`);
+  const values = Object.entries(s.attributes).filter(([k]) => k !== 'cloudLifecycleState').sort((x, y) => y[1] - x[1]);
+  if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} get another ${k}`))}.`);
+  if (about) out.push(`Worked out from ${num(s.looked)} people picked at random.`);
+  return out.join(' ');
+}
+
+export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'expectedAccess'>, s: Searcher): Promise<Reach[]> {
+  const users = usersIn(inp.target), bundle = found(inp.bundle), target = found(inp.target), counted = new Map<string, number | null>();
+  // One search for everybody who asks the same; none left or a refused one is "not counted", never a failed plan.
+  const count = async (query: string | null): Promise<number | null> => {
+    if (!query) return null;
+    if (!counted.has(query)) counted.set(query, inp.options?.counts === false || s.left() < 1 ? null : await s.count(query).catch(() => null));
+    return counted.get(query)!;
+  };
+  const notCounted = 'How many people that is was not counted.';
+  const one = async (key: string, isNew: boolean): Promise<Omit<Reach, 'key' | 'change'>> => {
+    const type = typeOf(key), name = nameOf(key), now = target.get(key)?.object as any, planned = bundle.get(key)?.object as any;
+    if (type === 'ROLE' || type === 'ACCESS_PROFILE') {
+      const r = a.access.find((x) => x.key === key);
+      if (!r) return { people: null, what: notCounted };
+      const changes = r.accessAdded.length + r.accessRemoved.length > 0;
+      const holders = r.holders ?? (isNew ? 0 : await count(`@access(type:${type} AND name.exact:${q(name)})`));
+      const out: string[] = [];
+      if (r.gained) out.push(`${persons(r.gained, 'gets', 'get')} it.`);
+      if (r.lost) out.push(`${persons(r.lost, 'loses', 'lose')} it.`);
+      if (!isNew) out.push(holders === null ? notCounted : holders === 0 ? 'Nobody has it today.' : `${persons(holders, 'has', 'have')} it today and ${changes ? `${holders === 1 ? 'gets' : 'get'} its new contents` : `${holders === 1 ? 'keeps' : 'keep'} the same access`}.`);
+      if (!r.predictable) out.push('Who gets or loses it by its rule can only be seen after the deploy.');
+      if (isNew && !r.gained && r.predictable) out.push(r.gained === undefined ? notCounted : 'Nobody gets it by itself.');
+      return { people: !r.predictable || (r.gained === undefined && r.lost === undefined && holders === null) ? null : (r.gained ?? 0) + (r.lost ?? 0) + (changes ? holders ?? 0 : 0), what: out.join(' ') };
+    }
+    if (type === 'IDENTITY_PROFILE') {
+      if (isNew) {
+        const src = String(planned?.authoritativeSource?.name ?? ''), n = src && target.has(`SOURCE::${src}`) ? await count(`@accounts(source.name.exact:${q(src)})`) : null;
+        return { people: n, what: `New profile.${n === null ? ' People come into it with the first aggregation of its source.' : ` ${persons(n, 'has', 'have')} an account on its source ${src} and can come into it.`}` };
+      }
+      const smp = inp.samples?.[name];
+      if (smp?.looked) return { people: smp.people, what: `${persons(smp.people, 'is', 'are')} in it. ${sampleWords(name, smp, inp)}` };
+      const n = await count(`identityProfile.name.exact:${q(name)}`);
+      return { people: n, what: n === null ? notCounted : `${persons(n, 'is', 'are')} in it.${n ? ' Whose values change could not be previewed.' : ''}` };
+    }
+    if (type === 'LIFECYCLE_STATE') {
+      const r = a.lifecycle.find((x) => x.key === key);
+      return { people: r?.peopleInState ?? null, what: r?.peopleInState == null ? notCounted : `${persons(r.peopleInState, 'is', 'are')} in this state today. ${r.changes.length ? 'What changes happens to people who move into it from now on.' : 'What it does stays the same.'}` };
+    }
+    if (type === 'SOURCE' || OF_SOURCE.has(type)) {
+      const src = type === 'SOURCE' || target.has(`SOURCE::${name}`) || !name.includes(' / ') ? name : name.slice(0, name.lastIndexOf(' / '));
+      if (!target.has(`SOURCE::${src}`)) return { people: 0, what: type === 'SOURCE' ? 'New source: nobody has an account on it until its first aggregation.' : `The source ${src} is new: nobody has an account on it yet.` };
+      const n = await count(`@accounts(source.name.exact:${q(src)})`);
+      return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}.` };
+    }
+    if (type === 'SOD_POLICY') {
+      const r = a.sod.find((x) => x.policy === name), n = r?.newlyViolating;
+      return { people: n ?? null, what: n === undefined ? notCounted : n === 0 ? 'Nobody newly breaks it.' : `${persons(n, 'newly breaks', 'newly break')} it.` };
+    }
+    if (type === 'WORKFLOW') {
+      const w = a.workflows.find((x) => x.key === key), runs = Number(now?.executionCount);
+      return { people: null, what: `${w && !w.enabledAfter ? 'It is off after the deploy, so it does nothing to anybody.' : `${w?.trigger ?? 'It runs on its trigger'}. For whom can't be counted before.`}${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
+    }
+    if (EVERYONE[type]) {
+      const n = await count('*');
+      return { people: n, what: n === null ? 'It holds for the whole tenant.' : `It holds for the whole tenant: ${persons(n, EVERYONE[type].replace(/^are /, 'is '), EVERYONE[type])}.` };
+    }
+    if (type in THROUGH) {
+      const ends = endsOf(key, users), members = type === 'GOVERNANCE_GROUP' ? Number(now?.memberCount) : NaN;
+      const own = type === 'GOVERNANCE_GROUP' ? (isNew ? 'New group. ' : Number.isFinite(members) ? `It has ${members === 0 ? 'no members' : members === 1 ? '1 member' : `${num(members)} members`}. ` : '') : '';
+      if (!ends.length) return { people: Number.isFinite(members) ? members : 0, what: `${own}Nothing in the target uses it yet${isNew ? '' : ', so nobody is touched'}.` };
+      const used = `${own}Used by ${inWords(ends)}.`;
+      if (type === 'FORM_DEFINITION') return { people: null, what: `${used} Whoever that workflow asks sees it; who that is can't be counted before.` };
+      if (type === 'GOVERNANCE_GROUP') return { people: Number.isFinite(members) ? members : null, what: used };
+      const n = await count(queryFor(ends)), hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
+      const said = hits.slice(0, 3).map((k) => `${nameOf(k)}: ${sampleWords(nameOf(k), inp.samples![nameOf(k)]!, inp)}`);
+      return { people: n, what: [used, n === null ? notCounted : `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'} or ${n === 1 ? 'has' : 'have'} an account there.`, ...said].join(' ') };
+    }
+    if (type === 'TRIGGER_SUBSCRIPTION' || type === 'LAUNCHER') return { people: null, what: type === 'LAUNCHER' ? 'People who may start its workflow see it. Who does can\'t be counted before.' : 'It tells another system when its event happens. For whom can\'t be counted before.' };
+    return { people: null, what: 'SailPoint gives no way to count whom it touches.' };
+  };
+  const out: Reach[] = [];
+  for (const d of inp.lost ?? []) {
+    const n = /^([\d,]+) (?:person|people) /.exec(d.effect ?? '') ?? /\(([\d,]+) (?:person|people) /.exec(d.effect ?? '');
+    out.push({ key: d.key, change: 'deleted', people: n ? Number(n[1].replace(/,/g, '')) : /^Nobody has it|none belongs to a person/.test(d.effect ?? '') ? 0 : null, what: d.effect || 'It is deleted. Nothing in the target uses it any more.' });
+  }
+  const mine = [...inp.adds.map((k) => [k, true] as const), ...Object.keys(inp.modifies).map((k) => [k, false] as const)].filter(([k]) => typeOf(k) !== 'DELETE');
+  for (const [key, isNew] of mine) out.push({ key, change: isNew ? 'new' : 'changed', ...await one(key, isNew && !target.has(key)) });
+  // The ones that touch most people first; what can't be counted after them.
+  return out.sort((x, y) => Number(y.change === 'deleted' && !!y.people) - Number(x.change === 'deleted' && !!x.people) || (y.people ?? -1) - (x.people ?? -1) || x.key.localeCompare(y.key));
+}
+
+/** For a message: the few that touch people, and how many others there are. */
+export function reachInShort(reach: Reach[] | undefined, few = 5): string {
+  if (!reach?.length) return '';
+  const say = (r: Reach): string => `${TYPE_LABELS[typeOf(r.key)] ?? typeOf(r.key)} ${nameOf(r.key)}: ${r.change === 'deleted' ? 'deleted. ' : ''}${r.what}`;
+  const hit = reach.filter((r) => r.people || r.people === null), rest = reach.length - Math.min(few, hit.length);
+  if (!hit.length) return reach.length === 1 ? reach[0].what : `Nobody is touched by any of the ${num(reach.length)} objects today.`;
+  return [...hit.slice(0, few).map(say), ...(rest ? [`${hit.length <= few ? `The other ${rest === 1 ? 'object touches' : `${num(rest)} touch`} nobody today.` : `And ${num(rest)} more on the deployment's page.`}`] : [])].join('\n');
+}

@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-316 cases. On a real tenant: 282 yes, 6 planned only, 12 not yet, 16 not needed there. A note says when only part of a case was tried.
+328 cases. On a real tenant: 286 yes, 6 planned only, 20 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -467,8 +467,20 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 309 | A new object chosen that one which stays still uses; one that a newer deployment changed | Refused before anything is written, with both names | rollbackpart, buttons | Yes |
 | 310 | The rest rolled back later; all of it in parts; the next tenant of the path | Nothing is taken back twice; "Rolled back" at the end; the next tenant asks for a new deployment | rollbackpart | Yes. Both tenants |
 | 311 | SailPoint moves a call to a newer version | The app goes there by itself when the old one is gone; the weekly look prepares the change | apis | Not needed. No such change yet; the weekly look ran on GitHub |
-| 312 | Machine account subtypes, classification and mappings of a source | Deployed, compared, rolled back and deleted like other settings of a source; blocked where the tenant has no license | everyfeature | Not yet |
-| 313 | A SaaS connector as its source, attached or in Git | Built without running anything of it; the same source gives the same file; what can't be built says why and stops only its own deployment | connectorbuild | Not yet. 36 of 46 public connectors build; the other 10 lack a usable lock file or name a package they don't bring |
-| 314 | A new source on a connector in the cloud | Created in two steps and linked to the connector, so its test and aggregation work | secretroute | Not yet |
+| 312 | Machine account subtypes, classification and mappings of a source | Deployed, compared, rolled back and deleted like other settings of a source; blocked where the tenant has no license | everyfeature | Yes |
+| 313 | A SaaS connector as its source, attached or in Git | Built without running anything of it; the same source gives the same file; what can't be built says why and stops only its own deployment | connectorbuild | Yes. Both tenants, as raw files and as a .zip. 36 of 46 public connectors build; the other 10 lack a usable lock file or take a part from elsewhere |
+| 314 | A new source on a connector in the cloud | Created in two steps and linked to the connector, so its test and aggregation work | secretroute | Yes. Both tenants, with accounts, entitlements, an access profile and a role |
 | 315 | One command: plan, ask, deploy, check | Stops where an approval is needed, also with --yes; found by its ticket from any folder | onecommand | Not yet |
 | 316 | Free up space: looked at first, then removed | Only finished deployments of that age and leftover files; never one that is open, running or can still be rolled back; who did it is noted | secondlist, buttons | Not needed there |
+| 317 | An identity profile whose attributes change | How many people get another lifecycle state, what that state does to them, who gets or loses a role by its rule | reach | Not yet |
+| 318 | A transform used by profiles, sources or other transforms | What uses it, also through another transform, and the people behind it | reach | Not yet |
+| 319 | A role or an access profile: rule, contents or only its description changed | How many get it, lose it, get other contents, or keep the same access | reach | Not yet |
+| 320 | A lifecycle state | How many people are in it today and what changes for those who move into it | reach | Not yet |
+| 321 | A source, its schedules and other settings | How many people have an account on it; a new source: nobody yet | reach | Not yet |
+| 322 | A workflow, a form, an event trigger | Its trigger and how often it has run; for whom can't be counted before, and the plan says so | reach | Not yet |
+| 323 | A rule, connector rule, connector, password policy, governance group | What uses it, and how many people are behind that | reach | Not yet |
+| 324 | Notification templates, branding, tenant settings, identity attributes | Everybody in the tenant, with the number | reach | Not yet |
+| 325 | A deleted object of any kind | Who loses what, first in the list | reach | Not yet |
+| 326 | The approval message | Names what is created, changed and deleted, and whom it touches | reach, integrations | Not yet |
+| 327 | An object is changed by hand after the deployment, then verified again | The field, both values, when it was changed, and what to do; a rollback asks first | whydiffers | Yes. Changed in SailPoint by hand; named, then rolled back after a question |
+| 328 | Clean-up by itself: an age for rollback copies and one for deployment records | Only finished ones of that age; both start at never | server, buttons | Not yet |

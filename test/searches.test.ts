@@ -42,7 +42,7 @@ test('40 changed access profiles: owners and entitlements in a few searches, imp
     const single = prd.searches.filter((q) => /^(identities|entitlements): /.test(q) && !q.includes(' OR ') && !q.includes('@access')).length;
     assert.ok(single <= 2, `one-by-one lookups: ${single} ${JSON.stringify(kinds)}`);
     // The checks before the budget, and one search for every 40 entitlements to see which names are there twice.
-    assert.ok(searches <= 30 + 9, `searches in the target: ${searches} ${JSON.stringify(kinds)}`);
+    assert.ok(searches <= 30 + 13, `searches in the target: ${searches} ${JSON.stringify(kinds)}`);
 
     const plan = new Run('runs/BIG').load('plan.json');
     const findings = plan.analysis?.findings ?? [];

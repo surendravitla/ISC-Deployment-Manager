@@ -7,6 +7,7 @@
  *   scan/             latest sandbox-vs-target comparison used by "New deployment"
  *   jobs/             background job records
  */
+import { reachInShort } from './reach';
 import { applyRetention, bytesIn, copiesRemoved, leftovers, retentionDue } from './retention';
 import { checkRunRules, ruleStateText, rulesNotLive } from './ruleapproval';
 import { web } from './web';
@@ -2402,7 +2403,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     const asks = approvalsNeeded(policy, plan, true).some((r) => r.count > 0);
     await notify(policy, { event: 'planned', machineOnly: !asks, runId: id, ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
       summary: `Planned in ${link.tool}${asks ? ' and waiting for approval here' : ', no approval is needed'}: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
-      facts: [...whatChanges(plan), ['Planned in', link.tool], ['Requested by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
+      facts: [...whatChanges(plan), ['Who it touches', reachInShort((Array.isArray(plan.analysis?.reach) ? plan.analysis.reach : []).filter((r: any) => typeof r?.key === 'string' && typeof r.what === 'string')).split('\n').map((x) => plainText(x)).join('\n')], ['Planned in', link.tool], ['Requested by', plainText(plan.author)]] }, client(o, 'target')).catch(() => []);
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
   const held = listDeployments(o).find((s) => s.id === id)?.held ?? null;

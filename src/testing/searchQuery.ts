@@ -1,7 +1,7 @@
 /**
  * A small evaluator for the ISC search syntax the engine generates, used by the simulated tenant:
- * field.exact:"value" (the whole value, capitals included), field:"value" (every value that holds the words), field:val*ue (wildcards), AND, OR, NOT, parentheses, and @access(...) over an
- * identity's access items. Not a full Elasticsearch query-string parser.
+ * field.exact:"value" (the whole value, capitals included), field:"value" (every value that holds the words), field:val*ue (wildcards), AND, OR, NOT, parentheses, @access(...) and @accounts(...) over an
+ * identity's access items and accounts. Not a full Elasticsearch query-string parser.
  */
 type Doc = Record<string, any>;
 type Node = (d: Doc) => boolean;
@@ -13,9 +13,10 @@ function tokenize(s: string): string[] {
     const c = s[i];
     if (/\s/.test(c)) { i++; continue; }
     if (c === '(' || c === ')') { out.push(c); i++; continue; }
-    if (s.startsWith('@access(', i)) {
+    const nested = ['@access(', '@accounts('].find((x) => s.startsWith(x, i));
+    if (nested) {
       let depth = 0;
-      let j = i + 7;
+      let j = i + nested.length - 1;
       for (; j < s.length; j++) {
         if (s[j] === '"') { j++; while (j < s.length && s[j] !== '"') { if (s[j] === '\\') j++; j++; } continue; }
         if (s[j] === '(') depth++;
@@ -52,6 +53,10 @@ function term(tok: string): Node {
   if (tok.startsWith('@access(')) {
     const inner = compile(tok.slice(8, -1));
     return (d) => (d.access ?? []).some((a: Doc) => inner(a));
+  }
+  if (tok.startsWith('@accounts(')) {
+    const inner = compile(tok.slice(10, -1));
+    return (d) => (d.accounts ?? []).some((a: Doc) => inner(a));
   }
   const idx = tok.indexOf(':');
   if (idx < 0) throw new Error(`can't parse search term ${tok}`);

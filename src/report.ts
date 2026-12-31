@@ -168,6 +168,10 @@ export function render(run: Run): string {
     }
     o.push('</table>');
   }
+  if (a?.reach?.length) {
+    o.push('<h2>Who each object touches</h2><table><tr><th>Object</th><th>People</th><th>How</th></tr>',
+      ...a.reach.map((r) => `<tr><td><b>${e(nameOf(r.key))}</b><br><span class="meta">${e(typeLabel(r.key))} (${e(r.change)})</span></td><td>${r.people === null ? 'not known' : r.people.toLocaleString('en-US')}</td><td>${e(r.what)}</td></tr>`), '</table>');
+  }
   if (a?.sod.length) {
     o.push('<h2>Separation of duties</h2><ul>', ...a.sod.map((r) => `<li><b>${e(r.policy)}</b> (${e(r.change)})${r.newlyViolating !== undefined ? `: ${r.estimated ? 'about ' : ''}${r.newlyViolating} newly violating in ${e(p.target)}` : ''}${r.canaries.length ? `; test identities: ${e(r.canaries.join(', '))}` : ''}</li>`), '</ul>');
   }
