@@ -585,6 +585,7 @@ async function main() {
       check('the kind and the name are chosen from lists of what the app has', await picks.last().locator('option').count() > 1 && await admin.locator('section[aria-labelledby="back"] input[type="text"]').count() === 0);
       await look(admin, 'Earlier versions', 'versions');
       await admin.click('button:has-text("Type another name")');
+      await admin.waitForSelector('section[aria-labelledby="back"] input[type="text"]', { timeout: 5000 }).catch(() => undefined);
       check('another name can be typed', await admin.locator('section[aria-labelledby="back"] input[type="text"]').count() === 1);
     } else check('the versions of a deployed object are listed', false, 'no deployment to look at');
 
