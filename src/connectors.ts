@@ -116,6 +116,17 @@ export async function currentVersion(client: IscClient, id: string): Promise<num
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
+/** What SailPoint's list can call a connector uploaded with one of the source's names: its own id, or that of its tag "latest", which a source is made with. */
+export async function uploadedAs(client: IscClient, source: any, all: { id?: string; alias?: string }[]): Promise<{ id?: string; alias?: string }[]> {
+  const out: { id?: string; alias?: string }[] = [];
+  for (const c of all.filter((x) => x.id && x.alias && namesMatch(source, x.alias))) {
+    const r = await getNamed<any>(client, 'Read the tags of a connector', 'custom_connector_tags', { id: String(c.id) }).catch(() => null);
+    const latest = (Array.isArray(r) ? r : r?.items ?? []).find((t: any) => t?.tagName === 'latest');
+    out.push(...(latest?.id ? [{ id: String(latest.id), alias: c.alias }] : []), { id: c.id, alias: c.alias });
+  }
+  return out;
+}
+
 /** Tags the customer made for the connector, besides SailPoint's own "latest". */
 export async function ownTags(client: IscClient, id: string): Promise<string[]> {
   const r = await getNamed<any>(client, 'Read the tags of a connector', 'custom_connector_tags', { id }).catch(() => null);

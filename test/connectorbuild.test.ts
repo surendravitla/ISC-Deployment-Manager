@@ -196,7 +196,7 @@ test('SailPoint lists a connector by the name inside it: a new source finds its 
   process.env.ISCDM_POLICY = 'policy.json';
   const ext: any = env.prd.ext;
   let shown = false;
-  Object.defineProperty(ext, 'connectorList', { configurable: true, set: () => undefined, get: () => (shown ? ext.connectors.map((c: any) => ({ name: 'acme-hr (tag: latest)', scriptName: c.id, connectorMetadata: { platform: 'sp-connect' } })) : [{ name: 'Active Directory', scriptName: 'active-directory' }]) });
+  Object.defineProperty(ext, 'connectorList', { configurable: true, set: () => undefined, get: () => (shown ? ext.connectors.map((c: any) => ({ name: 'acme-hr (tag: latest)', scriptName: `tag-of-${c.id}`, connectorMetadata: { platform: 'sp-connect' } })) : [{ name: 'Active Directory', scriptName: 'active-directory' }]) });
   try {
     for (const n of ['acme-hr-one', 'acme-hr-two']) {
       write(`config/custom-connectors/${n}`, source());
@@ -207,6 +207,6 @@ test('SailPoint lists a connector by the name inside it: a new source finds its 
     assert.ok(!readFileSync('runs/N1/plan.md', 'utf8').includes("doesn't list"), 'its connector comes with this deployment');
     shown = true;
     assert.equal(await cli('apply', '--run', 'runs/N1', '--actor', 'test-deployer'), 0, readFileSync('runs/N1/audit.jsonl', 'utf8').slice(-600));
-    for (const n of ['acme-hr-one', 'acme-hr-two']) assert.equal((env.prd.objects[`SOURCE::${n}`].object as any).connector, ext.connectors.find((c: any) => c.alias === n).id, n);
+    for (const n of ['acme-hr-one', 'acme-hr-two']) assert.equal((env.prd.objects[`SOURCE::${n}`].object as any).connector, `tag-of-${ext.connectors.find((c: any) => c.alias === n).id}`, n);
   } finally { delete process.env.ISCDM_POLICY; Object.defineProperty(ext, 'connectorList', { value: [], writable: true, configurable: true }); }
 });

@@ -49,7 +49,7 @@ const detail = (where: 'attrSync' | 'ncd' | 'machineClassification', sbx: object
 
 const subtype = (sourceId: string, displayName: string) => ({ id: `${sourceId}-bot`, sourceId, technicalName: 'bot', displayName, description: 'Acme bots', type: 'MACHINE', systemManaged: false });
 const subtypes = () => (x(env.prd).machineSubtypes ?? []).map((s: any) => ({ sourceId: s.sourceId, technicalName: s.technicalName, displayName: s.displayName, description: s.description }));
-const mapping = (sourceId: string, attributeName: string) => ({ target: { type: 'IDENTITY', attributeName: 'owner', sourceId: null }, transformDefinition: { type: 'accountAttribute', attributes: { sourceName: 'HR', sourceId, attributeName } } });
+const mapping = (sourceId: string, attributeName: string) => ({ target: { type: 'IDENTITY', attributeName: 'businessApplication', sourceId }, transformDefinition: { type: 'accountAttribute', attributes: { name: sourceId, sourceName: 'HR', attributeName } } });
 const mappings = () => { const l = x(env.prd).machineMappings['PRD-HR'] ?? []; assert.ok(!JSON.stringify(l).includes('SBX-HR'), 'the source is the target\'s own'); return structuredClone(l); };
 const template = (subject: string) => ({ key: 'access_request', medium: 'EMAIL', locale: 'en', name: 'Access request', subject, body: 'Hello' });
 const CASES: Case[] = [

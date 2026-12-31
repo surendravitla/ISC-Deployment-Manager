@@ -186,7 +186,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
     }
     if (want.has('MACHINE_MAPPING')) {
       const list = await safeDetail(() => getNamed<any[]>(client, `Read machine account mappings of ${name}`, 'source_machine_mappings', { id }), []);
-      if (Array.isArray(list) && list.length) out.push(item('MACHINE_MAPPING', name, { mappings: list.map(byName), source: { type: 'SOURCE', name } }, `${id}-MACHINE_MAPPING`));
+      if (Array.isArray(list) && list.length) out.push(item('MACHINE_MAPPING', name, { mappings: list.map((m) => byName(mappingByName(m, id, sources))), source: { type: 'SOURCE', name } }, `${id}-MACHINE_MAPPING`));
     }
     for (const [type, endpoint] of [['SOURCE_ATTR_SYNC', 'source_attr_sync'], ['SOURCE_NCD', 'source_ncd'], ['MACHINE_CLASSIFICATION', 'source_machine_classification']] as const) {
       if (!want.has(type)) continue;
@@ -213,6 +213,16 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
 
 /** A mapping reads from sources by id: the name says which one it is in every tenant. */
 const byName = (v: any): any => (Array.isArray(v) ? v.map(byName) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !(k === 'sourceId' && v.sourceName)).map(([k, x]) => [k, byName(x)])) : v);
+
+/** A machine account mapping names its sources by id. The names travel instead; what it writes to is nearly always its own source, which needs none. */
+function mappingByName(m: any, own: string, sources: Iterable<[string, string]>): any {
+  const named = new Map([...sources].map(([n, id]) => [id, n]));
+  const out = structuredClone(m ?? {});
+  if (out.target?.sourceId) { if (out.target.sourceId !== own) out.target.sourceName = named.get(String(out.target.sourceId)) ?? ''; if (out.target.sourceName !== '') delete out.target.sourceId; else delete out.target.sourceName; }
+  const inside = (v: any): void => { if (!v || typeof v !== 'object') return; if (typeof v.sourceName === 'string' && typeof v.name === 'string' && (named.has(v.name) || /^[0-9a-z]{32}$/i.test(v.name))) delete v.name; Object.values(v).forEach(inside); };
+  inside(out.transformDefinition);
+  return out;
+}
 
 const stripSourceRef = (v: any) => { const c = { ...v }; delete c.source; delete c.sourceId; return c; };
 
@@ -410,11 +420,15 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
         if (typeof v.sourceName === 'string' && v.sourceName) {
           const from = await o.sourceId(v.sourceName);
           if (!from) throw new IscError(`The machine account mappings of ${srcName} read from the source ${v.sourceName}, which isn't in the target.`);
-          out.sourceId = from;
+          if ('attributeName' in v && 'type' in v) out.sourceId = from; else out.name = from;
         }
         return out;
       };
-      const list = await withIds(byName(c.body.mappings ?? []));
+      const list = [].concat(await withIds(byName(c.body.mappings ?? []))).map((m: any) => {
+        const target = { ...(m.target ?? {}), sourceId: m.target?.sourceId ?? sid };
+        delete target.sourceName;
+        return { ...m, target };
+      });
       await callNamed(c.client, `Set machine account mappings of ${srcName}`, 'PUT', 'source_machine_mappings_set', { id: sid }, { data: list }).catch(async (e) => {
         // The address SailPoint publishes for this isn't there on every tenant: then the old ones go and each is made anew.
         if (![404, 405].includes(e?.status)) throw e;

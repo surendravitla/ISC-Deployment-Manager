@@ -5,7 +5,7 @@
  * switches them on, and a plan that needs one says so.
  */
 import { rememberKept } from './schemakept';
-import { CLOUD_CLUSTER, ownTags, ownConnectorIn, ConnectorMove, currentVersion, useVersion, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch } from './connectors';
+import { CLOUD_CLUSTER, ownTags, ownConnectorIn, ConnectorMove, currentVersion, useVersion, connectorNameOf, connectorsThere, isSaas, licensed, ListedConnector, namesMatch, uploadedAs } from './connectors';
 import { builtConnector, connectorInZip, nameInside, sourceFolder } from './connectorbuild';
 import { makeDir } from './shared';
 import { fieldList } from './words';
@@ -374,7 +374,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     }
     if (sp.create) {
       connectors ??= await connectorsThere(i.target);
-      const src = sandboxFull ?? it.object, there = connectors ? ownConnectorIn(connectors, src, (targetConnectors ??= await customConnectors(i.target)) ?? [], specsFor(items, src)) : undefined, called = connectorNameOf(src);
+      const src = sandboxFull ?? it.object, there = connectors ? ownConnectorIn(connectors, src, await uploadedAs(i.target, src, (targetConnectors ??= await customConnectors(i.target)) ?? []), specsFor(items, src)) : undefined, called = connectorNameOf(src);
       if (connectors && !there && isSaas(src) && !items.some((o) => isItsConnector(o, src))) {
         blockers.push(`${sp.key} runs on the SaaS connector "${called}", which ${i.target.tenantName} doesn't have. Upload the connector there first, or add it to this deployment.`);
       } else if (connectors && !there && !isSaas(src) && !items.some((o) => isItsConnector(o, src))) {
@@ -879,7 +879,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       ...(!c.rollback && w.current && planOf?.modifies ? { changedFields: (planOf.modifies[key] ?? []).map((y) => y.path) } : {}),
       deployed: c.rollback ? c.run.load<ExportDoc>('bundle.json', { objects: [] }).objects.find((o) => keyOf(o).toLowerCase() === key.toLowerCase())?.object : undefined, sent: (n) => uploadedNow.has(`${plan.name}/${n}`), onSent: (f) => sent(plan.name, f),
       connectorJustMade: (s) => c.bundle.objects.some((y) => isItsConnector(y, s)),
-      connectorIn: async (l, s) => ownConnectorIn(l, s, (await customConnectors(c.target)) ?? [], specsFor(c.bundle.objects, s)),
+      connectorIn: async (l, s) => ownConnectorIn(l, s, await uploadedAs(c.target, s, (await customConnectors(c.target)) ?? []), specsFor(c.bundle.objects, s)),
       fileBytes: (n) => attachmentBytes(c.run, c.dataDir, { name: n, sha256: plan.files.find((f) => f.name === n)!.sha256 }),
       onSecret: (field, how) => onSecret(key, field, how),
       onAttributesKept: (schema, names) => {

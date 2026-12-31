@@ -320,7 +320,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     const c: any = x.connectors.find((y) => y.id === mm![1]);
     if (!c) { send(404, {}); return true; }
     if (m === 'PUT') c.latest = Number(body()?.activeVersion);
-    const tag = { id: 't1', tagName: 'latest', activeVersion: c.latest };
+    const tag = { id: `tag-of-${c.id}`, tagName: 'latest', activeVersion: c.latest };
     send(200, mm[2] ? tag : c.latest ? [tag] : []);
     return true;
   }
