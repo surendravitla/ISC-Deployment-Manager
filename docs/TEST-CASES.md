@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-374 cases. On a real tenant: 313 yes, 6 planned only, 39 not yet, 16 not needed there. A note says when only part of a case was tried.
+374 cases. On a real tenant: 315 yes, 6 planned only, 37 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -524,9 +524,9 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 366 | Rollback of a main workflow and the one it calls | Both are gone, or as they were, on or off | forum | Not yet |
 | 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Not yet with several at once |
 | 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Not yet |
-| 369 | Attribute sync of a source: an attribute switched on, one switched off, and rolled back | Only those change; the plan says what SailPoint writes to the accounts from then on, and for how many people | everyfeature, reach | Not yet |
+| 369 | Attribute sync of a source: an attribute switched on, one switched off, and rolled back | Only those change; the plan says what SailPoint writes to the accounts from then on, and for how many people | everyfeature, reach | Yes. First name to a real directory; switching one off only as a rollback |
 | 370 | A role's rule and the values of its people change in one deployment | Both effects are said together, so nobody reads one of them alone | reach | Not yet |
 | 371 | A changed connector rule, and its rollback | Sent as a change of the rule that is there; waits for an admin of the tenant; the old text comes back | ruleapproval, e2e | Not yet |
 | 372 | Values change for the people of a large identity profile | SailPoint is asked about 300; when the app's own answers are the same, it works out all the others in minutes, so rare cases are not missed. When one differs, only SailPoint's answers count | reach | Not yet |
 | 373 | A changed transform or identity profile gives people other values, and a role that isn't in the deployment is given by them | The plan says at the top how many get or lose that role; when only some people were looked at and none of them is one, it names the role and what its rule looks at | reach | Not yet |
-| 374 | Attribute sync that is on already, and more attributes are switched on | The ones that are on stay on, the new ones are added, and a rollback takes only the new ones back | everyfeature, reach | Not yet |
+| 374 | Attribute sync that is on already, and more attributes are switched on | The ones that are on stay on, the new ones are added, and a rollback takes only the new ones back | everyfeature, reach | Yes. Three more on a real directory: fields changed there by hand were written back |
