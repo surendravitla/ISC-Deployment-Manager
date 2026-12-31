@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { looksRenamed, nearlyThere } from '../src/analysis';
 import { approvalRequirements, peopleAffected, riskOf } from '../src/governance';
+import { userPlaces } from '../src/coverage';
 import { plainSecrets } from '../src/planchecks';
 import { loadPolicy } from '../src/policy';
 import { item } from '../src/testing/fakeTenant';
@@ -328,4 +329,21 @@ test('a custom SaaS connector is listed once for each tag: found by its name, an
   assert.deepEqual([at('Acme CRM (tag: blue)'), at('Acme CRM (tag: green)'), at('Acme CRM'), at('Acme HR'), at('Acme X'), at('Acme X', 'u-blue')], ['u-blue', 'u-latest', 'u-latest', 'hr', undefined, 'u-blue']);
   assert.equal(connectorNameOf({ connectorName: 'Acme CRM (tag: latest)' }), 'Acme CRM');
   assert.ok(namesMatch({ connectorName: 'Acme CRM (tag: latest)' }, 'Acme CRM'));
+});
+
+test('a new Active Directory source whose file names users and no passwords: each is named in the plan, with where it belongs', async () => {
+  const ad = (more: object) => ({ name: 'Acme AD', type: 'Active Directory - Direct', connector: 'active-directory-angularsc', features: [], connectorAttributes: {
+    forestSettings: [{ forestName: 'acme.example', user: 'ACME\\svc', authorizationType: 'simple' }],
+    domainSettings: [{ domainDN: 'DC=acme,DC=example', user: 'ACME\\svc', enablePasswordLessAuthenticationForDomain: false, ...more }, { domainDN: 'DC=west', user: 'ACME\\west', enablePasswordLessAuthenticationForDomain: true }] } });
+  assert.deepEqual(userPlaces(ad({}).connectorAttributes).map((x) => x.place), ['forestSettings[0].user', 'domainSettings[0].user']);
+  assert.deepEqual(userPlaces(ad({ password: '${secret:ACME_AD}' }).connectorAttributes).map((x) => x.place), ['forestSettings[0].user'], 'one with a token needs nothing');
+  env.sbx.add(item('SOURCE', 'Acme AD', ad({}), 'S-AD'));
+  await plan('CHG91', ['SOURCE::Acme AD'], { min_approvals: 0 });
+  const c = json('runs/CHG91/plan.json').cautions.filter((x: any) => x.id === 'password-missing:SOURCE::Acme AD');
+  assert.equal(c.length, 1);
+  assert.match(c[0].text, /with \$\{secret:NAME\} as its value/);
+  assert.match(c[0].text, /passwords of ACME\\svc \(forestSettings\[0\]\.user\) and ACME\\svc \(domainSettings\[0\]\.user\) aren't in the file\. Enter them in SailPoint after the deploy/);
+  env.prd.add(item('SOURCE', 'Acme AD', { ...ad({}), description: 'old' }, 'P-AD'));
+  await plan('CHG92', ['SOURCE::Acme AD'], { min_approvals: 0 });
+  assert.ok(!json('runs/CHG92/plan.json').cautions.some((x: any) => x.id.startsWith('password-missing')), 'a source that is there has its passwords already');
 });

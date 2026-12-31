@@ -144,6 +144,9 @@ test('a preview of SailPoint that finds nothing is no proof: own checks block al
     sbx.add(item('TRANSFORM', 'Acme V', { type: 'upper', attributes: {} })); prd.add(item('TRANSFORM', 'Acme V', { type: 'upper', attributes: { x: 1 } }));
     const q = await plan('P2', 'TRANSFORM::Acme V');
     assert.deepEqual([q.importCheck.status, q.importCheck.errors, q.blockers], ['COMPLETE', [], []]);
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme G', { name: 'Acme G', description: 'x' }));
+    const g = await plan('P3', 'GOVERNANCE_GROUP::Acme G\nTRANSFORM::Acme V');
+    assert.match(JSON.stringify(g), /preview doesn't look at these kinds of objects: governance groups?\. The app checked them itself/);
     prd.objects['TRANSFORM::Acme V'].object!.attributes = { x: 2 };
     assert.notEqual(await cli('apply', '--run', 'runs/P2', '--actor', 'd'), 0);
     assert.ok(!existsSync('runs/P2/deploy.json') && (prd.objects['TRANSFORM::Acme V'].object as any).attributes.x === 2, 'nothing was written');

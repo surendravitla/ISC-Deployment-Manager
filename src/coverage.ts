@@ -43,6 +43,24 @@ import { WorkflowPlan, formRefs, parameters, planWorkflow, secretRefs, writeWork
 
 /** Types that can hold a secret: never through Configuration Hub until it is checked for secrets. */
 export const SECRET_TYPES = new Set(['SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
+const USER_FIELD = /^(user|username|loginuser|adminuser|serviceaccount|iqserviceuser|clientid|client_id)$/i;
+const SECRET_FIELD = /password(?!less)|secret|token|privatekey|certificate|apikey/i;
+/** Where a source names a user or client, and nothing beside it is its password or key: domainSettings[0].user. */
+export function userPlaces(attrs: any): { place: string; parent: string; user: string }[] {
+  const out: { place: string; parent: string; user: string }[] = [];
+  const walk = (n: any, at: string): void => {
+    if (Array.isArray(n)) { n.forEach((x, i) => walk(x, `${at.replace(/\.$/, '')}[${i}].`)); return; }
+    if (!n || typeof n !== 'object') return;
+    const filled = (v: unknown) => typeof v === 'string' && !!v.trim();
+    const without = Object.entries(n).some(([k, v]) => /passwordless|gmsa/i.test(k) && String(v) === 'true');
+    if (!without && !Object.entries(n).some(([k, v]) => SECRET_FIELD.test(k) && !/passwordless/i.test(k) && filled(v))) {
+      for (const [k, v] of Object.entries(n)) if (USER_FIELD.test(k) && filled(v)) out.push({ place: `${at}${k}`, parent: at, user: String(v) });
+    }
+    for (const [k, v] of Object.entries(n)) walk(v, `${at}${k}.`);
+  };
+  walk(attrs, '');
+  return out;
+}
 /** Pseudo-objects carried in the deployment so the approval covers them (their checksums, the planned deletes). */
 export const PSEUDO_TYPES = new Set(['CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'BRANDING_LOGO', 'DELETE']);
 
@@ -422,6 +440,12 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     }
     if (sp.keptLists.length && sp.route === 'object') notes.push(`${sp.key}: ${sp.keptLists.join(', ')} hold${sp.keptLists.length === 1 ? 's' : ''} secrets, so ${sp.keptLists.length === 1 ? 'it is' : 'they are'} kept as in the target and changed inside by path.`);
     for (const s of sp.secrets.filter((s2) => s2.state === 'enter')) cautions.push({ id: `secret:${sp.key}:${s.field}`, key: sp.key, text: `${sp.key}: ${s.field} must be entered in SailPoint after the deploy${sp.route === 'object' ? ', or typed on the deploy screen' : ''}.` });
+    // A user without a password beside it: SailPoint leaves passwords out of what it gives, so the file can't point at one. It has to be typed there.
+    const has = new Set(userPlaces(targetFull?.connectorAttributes).map((y) => y.place));
+    const open = userPlaces((sandboxFull ?? it.object as any)?.connectorAttributes).filter((y) => !has.has(y.place) && !sp.secrets.some((z) => z.field.replace(/^connectorAttributes\./, '').startsWith(y.parent) && !z.field.replace(/^connectorAttributes\./, '').slice(y.parent.length).includes('.')));
+    if (open.length) {
+      cautions.push({ id: `password-missing:${sp.key}`, key: sp.key, text: `${sp.key}: the ${open.length === 1 ? 'password' : 'passwords'} of ${open.map((y) => `${y.user} (${y.place})`).join(' and ')} ${open.length === 1 ? "isn't" : "aren't"} in the file. Enter ${open.length === 1 ? 'it' : 'them'} in SailPoint after the deploy, in ${i.target.tenantName}, then test the connection. Until then this source can't connect. To have the deploy bring ${open.length === 1 ? 'it' : 'them'}, put a password field beside the user in the file, with \${secret:NAME} as its value.` });
+    }
   }
   for (const f of cov.files.filter((y) => y.files.some((z) => z.upload))) highRisk.push(`Connector files for ${f.source}: ${f.files.filter((y) => y.upload).map((y) => `${y.name} (${y.bytes} bytes, ${y.sha256.slice(0, 12)})`).join(', ')}.`);
 
