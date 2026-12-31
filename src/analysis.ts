@@ -244,6 +244,15 @@ export class Searcher {
     return Number.isFinite(n) ? n : 0;
   }
 
+  /** Accounts on a source, also those that belong to nobody: the search knows only people. */
+  async accounts(sourceId: string): Promise<number | null> {
+    if (!sourceId || this.left() < 1) return null;
+    this.lookups++;
+    const r = await this.client.request('Count accounts', 'GET', '/accounts/v1', { params: { filters: `sourceId eq "${sourceId}"`, limit: 1, count: true } }).catch(() => null);
+    const v = (r?.headers as any)?.['x-total-count'] ?? (r?.headers as any)?.['X-Total-Count'];
+    return v === undefined || v === '' ? null : Number(v);
+  }
+
   async find(query: string, limit = SAMPLE, index = 'identities'): Promise<{ id: string; name: string }[]> {
     if (this.left() < 1) throw new OutOfSearches();
     this.lookups++;

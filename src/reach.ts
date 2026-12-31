@@ -139,23 +139,25 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     }
     if (type === 'IDENTITY_PROFILE') {
       if (isNew) {
-        const src = String(planned?.authoritativeSource?.name ?? ''), n = src && target.has(`SOURCE::${src}`) ? await count(`@accounts(source.name.exact:${q(src)})`) : null;
-        return { people: n, what: `New profile.${n === null ? ' People come into it with the first aggregation of its source.' : ` ${persons(n, 'has', 'have')} an account on its source ${src} and can come into it.`}` };
+        const src = String(planned?.authoritativeSource?.name ?? ''), there = target.get(`SOURCE::${src}`), n = there ? await s.accounts(String(there.self?.id ?? '')) : null;
+        return { people: n, what: !there ? 'New profile. People come into it with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
+          : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet: people come into it with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}: SailPoint makes a person of each, unless another profile already has them`}.` };
       }
       const smp = inp.samples?.[name];
       if (smp?.looked) return { people: smp.people, what: `${persons(smp.people, 'is', 'are')} in it. ${sampleWords(name, smp, inp)}` };
       const n = await count(`identityProfile.name.exact:${q(name)}`);
-      return { people: n, what: n === null ? notCounted : `${persons(n, 'is', 'are')} in it.${n ? ` Whose values change could not be worked out${smp?.because ? `: ${smp.because}` : '.'}` : ''}` };
+      return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody is' : persons(n, 'is', 'are')} in it.${n ? ` Whose values change could not be worked out${smp?.because ? `: ${smp.because}` : '.'}` : ''}` };
     }
     if (type === 'LIFECYCLE_STATE') {
       const r = a.lifecycle.find((x) => x.key === key);
-      return { people: r?.peopleInState ?? null, what: r?.peopleInState == null ? notCounted : `${persons(r.peopleInState, 'is', 'are')} in this state today. ${r.changes.length ? 'What changes happens to people who move into it from now on.' : 'What it does stays the same.'}` };
+      if (isNew && !r?.peopleInState) return { people: 0, what: 'New state: nobody is in it yet.' };
+      return { people: r?.peopleInState ?? null, what: r?.peopleInState == null ? notCounted : `${r.peopleInState === 0 ? 'Nobody is' : persons(r.peopleInState, 'is', 'are')} in this state today. ${r.changes.length ? 'What changes happens to people who move into it from now on.' : 'What it does stays the same.'}` };
     }
     if (type === 'SOURCE' || OF_SOURCE.has(type)) {
       const src = type === 'SOURCE' || target.has(`SOURCE::${name}`) || !name.includes(' / ') ? name : name.slice(0, name.lastIndexOf(' / '));
       if (!target.has(`SOURCE::${src}`)) return { people: 0, what: type === 'SOURCE' ? 'New source: nobody has an account on it until its first aggregation.' : `The source ${src} is new: nobody has an account on it yet.` };
-      const n = await count(`@accounts(source.name.exact:${q(src)})`);
-      return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}.` };
+      const n = await count(`@accounts(source.name.exact:${q(src)})`), all = n === 0 ? await s.accounts(String(target.get(`SOURCE::${src}`)!.self?.id ?? '')) : null;
+      return { people: n, what: n === null ? notCounted : `${n === 0 ? 'Nobody has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}${all ? `. It has ${num(all)} ${all === 1 ? 'account that belongs' : 'accounts that belong'} to nobody yet` : ''}.` };
     }
     if (type === 'SOD_POLICY') {
       const r = a.sod.find((x) => x.policy === name), n = r?.newlyViolating;
