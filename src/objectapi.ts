@@ -517,6 +517,25 @@ async function updateOne(client: IscClient, type: string, id: string, body: any,
   return { fields: fields.filter((f) => !kept.includes(f)), notCleared: [...left, ...notTaken], ...(kept.length ? { kept } : {}) };
 }
 
+/**
+ * No two states of a profile may have the same priority, and SailPoint gives a new profile states of its own. One that this deployment
+ * writes too steps aside until its turn. Is it another one, the target's number stays (true), and the page says so.
+ */
+async function roomForPriority(client: IscClient, it: SpItem, body: any, cur: SpItem | undefined, items: SpItem[], current: Map<string, SpItem>): Promise<boolean> {
+  if (body.priority === undefined || body.priority === null || Number((cur?.object as any)?.priority) === Number(body.priority)) return false;
+  const list = ((await client.call(`List lifecycle states for ${body.name}`, () => client.api(LifecycleStatesApi).getLifecycleStatesV1({ identityProfileId: body.__profileId, limit: 250 } as any))) ?? []) as any[];
+  const low = (v: unknown) => String(v ?? '').toLowerCase(), profile = String(it.object?.identityProfileRef?.name ?? '');
+  const holder = list.find((s) => Number(s.priority) === Number(body.priority) && String(s.id) !== String(cur?.self?.id ?? cur?.object?.id) && low(s.technicalName) !== low(body.technicalName));
+  if (!holder) return false;
+  const ours = items.filter((x) => x.self?.type === 'LIFECYCLE_STATE' && (!profile || String((x.object as any)?.identityProfileRef?.name ?? '') === profile));
+  const free = Math.max(...list.map((s) => Number(s.priority) || 0), ...ours.map((x) => Number((x.object as any)?.priority) || 0)) + 10;
+  const comes = ours.find((x) => low((x.object as any)?.technicalName) === low(holder.technicalName) && (x.object as any)?.priority != null);
+  if (!comes) { body.priority = (cur?.object as any)?.priority ?? free; return true; }
+  await client.call(`Move ${holder.name} aside`, () => client.api(LifecycleStatesApi).updateLifecycleStatesV1({ identityProfileId: body.__profileId, lifecycleStateId: String(holder.id), jsonPatchOperation: [{ op: 'replace', path: '/priority', value: free }] } as any));
+  for (const c of current.values()) if (String(c.self?.id ?? (c.object as any)?.id) === String(holder.id) && c.object) (c.object as any).priority = free;
+  return false;
+}
+
 /** One object as the target has it now; null for a type with no call of its own here. */
 async function readOne(client: IscClient, type: string, id: string, body: any): Promise<any> {
   const what = `Read back ${type} ${body.name}`;
@@ -705,13 +724,14 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
       }
       // SailPoint gives a new profile states of its own, one after the other: one may have come since the tenant was read.
       const cur = current.get(key.toLowerCase()) ?? (type === 'LIFECYCLE_STATE' ? await stateThere(client, body) : undefined);
+      const keptAsIs: string[] = type === 'LIFECYCLE_STATE' && await roomForPriority(client, it, body, cur, items, current) ? ['priority'] : [];
       if (cur) {
         const id = String(cur.self?.id ?? cur.object?.id);
         say(`Updating ${key}`);
         o.onWriting?.(key, 'updated');
         const { fields, notCleared, kept } = await updateOne(client, type, id, body, cur.object ?? {});
         if (waitsFor(it)) revisit.push({ it, id });
-        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields, ...(notCleared.length ? { notCleared } : {}), ...(kept ? { kept } : {}) });
+        changes.push({ key, action: fields.length ? 'updated' : 'unchanged', id, fields, ...(notCleared.length ? { notCleared } : {}), ...(kept || keptAsIs.length ? { kept: [...(kept ?? []), ...keptAsIs] } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       } else {
         say(`Creating ${key}`);
@@ -726,7 +746,7 @@ export async function applyObjects(client: IscClient, items: SpItem[], target: E
         }
         if (waitsFor(it)) revisit.push({ it, id });
         r.created(key, id, it.self?.id ? String(it.self.id) : undefined);
-        changes.push({ key, action: 'created', id, ...(notTaken.length ? { notCleared: notTaken } : {}), ...(kept ? { kept } : {}) });
+        changes.push({ key, action: 'created', id, ...(notTaken.length ? { notCleared: notTaken } : {}), ...(kept || keptAsIs.length ? { kept: [...(kept ?? []), ...keptAsIs] } : {}) });
         o.onWritten?.(changes[changes.length - 1]);
       }
     } catch (e) {

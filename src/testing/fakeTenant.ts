@@ -581,6 +581,9 @@ export class FakeTenant {
           const prof = Object.values(this.objects).find((o) => o.self!.type === 'IDENTITY_PROFILE' && o.self!.id === lc[1]);
           if (!prof) return this.send(res, 404, { error: 'identity profile not found' });
           obj.identityProfileRef = { type: 'IDENTITY_PROFILE', id: prof.self!.id, name: prof.self!.name };
+          if (b.priority != null && Object.values(this.objects).some((o) => o.self!.type === type && (o.object as any)?.identityProfileRef?.id === lc[1] && Number((o.object as any)?.priority) === Number(b.priority))) {
+            return this.send(res, 400, { messages: [{ text: 'Value of priority should be unique.' }] });
+          }
         }
         store({ version: 1, self: { type, id: nid, name: b.name }, object: obj });
         this.writes.push({ op: 'create', key, body: b });
@@ -607,8 +610,12 @@ export class FakeTenant {
         if (type === 'SOD_POLICY' && m === 'PUT' && (it.object as any)?.type === 'GENERAL' && b.policyQuery !== (it.object as any).policyQuery) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
         if (m === 'PATCH' && this.ignorePatch.delete(it.self!.name!)) return this.send(res, 200, it.object);
         if (m === 'PATCH') {
+          const wants = lc ? (b as any[]).find((op) => op.path === '/priority')?.value : undefined;
+          if (wants != null && Object.values(this.objects).some((o) => o !== it && o.self!.type === type && (o.object as any)?.identityProfileRef?.id === lc![1] && Number((o.object as any)?.priority) === Number(wants))) {
+            return this.send(res, 400, { messages: [{ text: 'Value of priority should be unique.' }] });
+          }
           // The states a profile comes with: SailPoint lets nobody change these.
-          const fixed = lc && (it.object as any)?.ownOfSailPoint ? (b as any[]).map((op) => String(op.path).slice(1)).find((f) => ['name', 'priority'].includes(f)) : undefined;
+          const fixed = lc && (it.object as any)?.ownOfSailPoint ? (b as any[]).map((op) => String(op.path).slice(1)).find((f) => f === 'name') : undefined;
           if (fixed) return this.send(res, 400, { messages: [{ text: `Read only field "${fixed}" cannot be updated.` }] });
           if ((b as any[]).some((op) => this.refusedFields.has(String(op.path).slice(1)))) return this.send(res, 400, { error: 'The request was syntactically correct but its content is semantically invalid.' });
           for (const op of b as any[]) {

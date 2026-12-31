@@ -349,19 +349,22 @@ test('a state SailPoint gives a new profile a moment later is updated, not creat
   }
 });
 
-test('what SailPoint lets nobody change of a profile\'s first states stays, and the deployment goes on', async () => {
+test('a new profile comes with states of its own: their name stays, and no two states get the same priority', async () => {
   const { env } = await world();
   const { sbx, prd } = env;
   try {
     const prof = sbx.objects['IDENTITY_PROFILE::Employees'].self!;
-    sbx.add(item('LIFECYCLE_STATE', 'active', { technicalName: 'active', enabled: true, priority: 10, description: 'ours', identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
-    assert.equal(await planAndApprove('O9B', ['LIFECYCLE_STATE::active'], ['--skip-analysis']), 0);
-    prd.lateStates.push({ name: 'Active', technicalName: 'active', enabled: false, priority: 20, description: null, ownOfSailPoint: true });
+    const state = (name: string, priority: number, more = {}) => ({ name, technicalName: name.toLowerCase(), enabled: true, priority, description: 'ours', ...more });
+    for (const x of [state('active', 10), state('leaver', 20), state('inactive', 30)]) sbx.add(item('LIFECYCLE_STATE', x.name, { ...x, identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
+    assert.equal(await planAndApprove('O9B', ['LIFECYCLE_STATE::active', 'LIFECYCLE_STATE::leaver', 'LIFECYCLE_STATE::inactive'], ['--skip-analysis']), 0);
+    // "inactive" holds the number "active" needs and is deployed too; "guest" holds the one of "leaver" and isn't.
+    prd.lateStates.push(state('Active', 5, { ownOfSailPoint: true, description: null }), state('Inactive', 10, { ownOfSailPoint: true, description: null }), state('Guest', 20));
     assert.equal(await run('apply', '--run', 'runs/O9B', '--actor', 'test-deployer'), 0);
-    const [st] = Object.values(prd.objects).filter((o) => (o.object as any)?.technicalName === 'active').map((o) => o.object as any);
-    assert.deepEqual([st.name, st.priority, st.enabled, st.description], ['Active', 20, true, 'ours']);
-    const [change] = JSON.parse(readFileSync('runs/O9B/deploy.json', 'utf8')).objects;
-    assert.deepEqual(change.kept, ['name', 'priority']);
+    const now = Object.fromEntries(Object.values(prd.objects).filter((o) => o.self?.type === 'LIFECYCLE_STATE').map((o) => [(o.object as any).technicalName, [(o.object as any).name, (o.object as any).priority, (o.object as any).description]]));
+    assert.deepEqual([now.active, now.inactive, now.guest], [['Active', 10, 'ours'], ['Inactive', 30, 'ours'], ['Guest', 20, 'ours']]);
+    assert.ok(now.leaver[1] > 30, String(now.leaver));
+    const done = JSON.parse(readFileSync('runs/O9B/deploy.json', 'utf8')).objects;
+    assert.deepEqual(Object.fromEntries(done.map((x: any) => [x.key.split(' / ').pop(), x.kept])), { active: ['name'], leaver: ['priority'], inactive: ['name'] });
   } finally {
     await env.stop();
   }
