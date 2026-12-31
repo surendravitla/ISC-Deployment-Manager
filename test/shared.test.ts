@@ -149,7 +149,7 @@ test('two deployments are never written to the same tenant at once', async () =>
   const d = dir();
   let finish: () => void = () => undefined;
   const first = startJob(d, 'deploy', 'CHG7', 'test-deployer', () => new Promise<void>((r) => { finish = r; }), undefined, 'acme-prod');
-  assert.throws(() => startJob(d, 'deploy', 'CHG8', 'test-deployer', async () => 1, undefined, 'ACME-prod'), /Another deployment is being written to ACME-prod right now/);
+  assert.throws(() => startJob(d, 'deploy', 'CHG8', 'test-deployer', async () => 1, undefined, 'ACME-prod'), /^Error: Deployment CHG7 \(test-deployer\) is being written to ACME-prod or checked there right now/);
   assert.equal(isBusy('CHG8', d), false, 'the refused one holds nothing');
   // Another tenant is free, and so is this one once the first is done.
   const other = startJob(d, 'deploy', 'CHG9', 'test-deployer', async () => 1, undefined, 'acme-qa');

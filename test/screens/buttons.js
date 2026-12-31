@@ -514,6 +514,21 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await admin.click('button:has-text("Deploy to") >> nth=0');
     await doneDeploying();
     check('and the file gives it to the new source, and is kept nowhere', qa.objects['SOURCE::Acme Stock']?.object.connectorAttributes.password === 'from-a-file' && !JSON.stringify(await plan(stock)).includes('from-a-file'));
+    // One name in two places is one box, and what was typed stays when the tenant is busy.
+    await setSettings({ 'extras.secret_env': ['iqPassword', 'password'].map((f) => ({ key: 'SOURCE::Acme Twice', field: f === 'password' ? 'connectorAttributes.password' : 'connectorAttributes.iqPassword', tenant: 'Test', env: 'ISCDM_SECRET_TWICE' })) });
+    sbx.add(item('SOURCE', 'Acme Twice', { name: 'Acme Twice', connectorName: 'JDBC', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' }, connectorAttributes: { url: 'x', password: 'sandbox-pw', iqPassword: 'sandbox-pw', encrypted: 'password,iqPassword' } }));
+    const twice = await newPlan('BTN-5T', ['Acme Twice']);
+    await approve(twice);
+    check('a secret used in two places has one box', await soon(async () => await admin.locator('#deploy input[type=password]').count() === 1), await admin.locator('#deploy').innerText());
+    await admin.locator('#deploy input[type=password]').fill('typed-once');
+    await admin.route('**/deploy', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Deployment X is being written' }) }), { times: 1 });
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await admin.waitForSelector('text=Deployment X is being written');
+    check('what was typed stays when the tenant is busy', await admin.locator('#deploy input[type=password]').inputValue() === 'typed-once');
+    await admin.click('button:has-text("Deploy to") >> nth=0');
+    await doneDeploying();
+    const tw = qa.objects['SOURCE::Acme Twice']?.object.connectorAttributes ?? {};
+    check('typed once, it reaches both places', tw.password === 'typed-once' && tw.iqPassword === 'typed-once', JSON.stringify(tw));
     await setSettings({ 'extras.secret_env': [] });
   });
   await step('left out and held back', async () => {

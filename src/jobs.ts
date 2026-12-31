@@ -44,7 +44,7 @@ export interface JobRecord {
 const live = new Map<string, JobRecord>();
 const busyRuns = new Set<string>();
 /** Tenants a deploy, rollback or delete is being written to by this program right now. */
-const busyTenants = new Set<string>();
+const busyTenants = new Map<string, string>();
 const lockName = (key: string) => `job-${key}`;
 
 const file = (dataDir: string, id: string) => join(dataDir, 'jobs', `${id}.json`);
@@ -120,10 +120,11 @@ export function startJob(dataDir: string, kind: JobKind, runId: string | null, a
       tenantLock = acquire(dataDir, `writes-${writesTo.toLowerCase().replace(/[^a-z0-9-]+/g, '_')}`, `Tenant ${writesTo}`, STOPPED_AFTER_MS);
     } catch {
       lock.release();
-      throw Object.assign(new Error(`Another deployment is being written to ${writesTo} right now. Wait for it to finish, then try again.`), { status: 409, busy: true });
+      const [other, by] = (busyTenants.get(tenantKey!) ?? '').split('|');
+      throw Object.assign(new Error(`${other ? `Deployment ${other} (${by})` : 'Another deployment'} is being written to ${writesTo} or checked there right now. Two are never written to a tenant at once. Wait for it to finish, then try again.`), { status: 409, busy: true });
     }
   }
-  if (tenantKey) busyTenants.add(tenantKey);
+  if (tenantKey) busyTenants.set(tenantKey, runId && (kind === 'deploy' || kind === 'rollback' || kind === 'verify') ? `${runId}|${actor}` : '');
   const now = new Date().toISOString();
   const job: JobRecord = { id: randomUUID(), kind, runId, actor, status: 'running', step: 'Starting', startedAt: now, host: HOST, owner: OWNER, heartbeatAt: now };
   live.set(job.id, job);

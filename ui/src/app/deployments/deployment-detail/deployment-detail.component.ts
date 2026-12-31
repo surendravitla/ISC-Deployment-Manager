@@ -308,6 +308,18 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   });
 
   readonly typedFields = computed(() => (this.data()?.plan.coverage?.secrets ?? []).filter((x) => (x.state === 'enter' || this.needsSecret(x)) && this.typedAllowed(x.key)));
+  /** One box for each name: a secret used in several places is typed once. */
+  readonly typedBoxes = computed(() => {
+    const boxes: { key: string; field: string; names?: string[]; fields: { key: string; field: string }[] }[] = [];
+    for (const f of this.typedFields()) {
+      const same = f.names?.length ? boxes.find((b) => b.names?.[0] === f.names![0]) : undefined;
+      if (same) same.fields.push({ key: f.key, field: f.field });
+      else boxes.push({ key: f.key, field: f.field, names: f.names, fields: [{ key: f.key, field: f.field }] });
+    }
+    return boxes;
+  });
+  boxLabel(b: { fields: { key: string; field: string }[] }): string { return b.fields.map((f) => `${this.splitKey(f.key).name}: ${f.field}`).join(', '); }
+  typeInto(b: { fields: { key: string; field: string }[] }, value: string): void { for (const f of b.fields) this.setTyped(f.key, f.field, value); }
   /** Named in the files or in Settings, and not set where the app runs: the deploy can't start without it. */
   needsSecret(x: { key: string; field: string }): boolean { return !!this.data()?.actions.secretsNotSet?.includes(`${x.key}|${x.field}`); }
   readonly secretsNeeded = computed(() => this.typedFields().filter((x) => this.needsSecret(x) && !this.typedValue(x.key, x.field)).length);
@@ -868,15 +880,19 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
 
   async deploy(): Promise<void> {
     this.actionError.set(null);
+    const typed = this.typed;
+    this.typed = {};
+    this.typedVersion.update((n) => n + 1);
+    let started = false;
     try {
-      const typed = this.typed;
-      this.typed = {};
-      this.typedVersion.update((n) => n + 1);
       const job = await this.api.deploy(this.id, {
         typed, confirmAddress: this.confirmAddress(), signInAck: this.signInAck().trim() || undefined, leaveOut: this.leaveOut(),
       });
+      started = true;
       await this.follow(job.id);
     } catch (e) {
+      // Nothing was started: what was typed stays in its boxes for the next try.
+      if (!started) { this.typed = typed; this.typedVersion.update((n) => n + 1); }
       this.actionError.set(e instanceof Error ? e.message : 'Deploy could not start.');
     }
   }
