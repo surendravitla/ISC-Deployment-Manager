@@ -341,6 +341,7 @@
                 @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Test identities: passed.</strong> {{ expectedCount() ? expectedCount() + ' of ' + testPeople() + ' changed, as planned.' : 'None of the ' + testPeople() + ' changed.' }}</div></li> }
                 @if (verify()?.notYet; as w) { <li class="under"><div>SailPoint has not applied the planned new values of {{ w.slice(0, 5).join(', ') }}{{ w.length > 5 ? ' and ' + (w.length - 5) + ' more' : '' }} yet. It does that when it next processes these people, at the latest with its daily run. After that, press "Run the checks again".</div></li> }
                 @for (u of unexpected(); track u[0]) { <li class="under"><div><strong>{{ u[0] }}</strong>: {{ u[1].join('; ') }}</div></li> }
+                @if (takesEffectLater()) { <li><span class="mark"><app-icon name="clock" [size]="14" /></span><div><strong>People's access follows later:</strong> {{ whenItApplies }}</div></li> }
                 @if (configCheck(); as cc) { @if (cc.otherChanges.length) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div><strong>For your information:</strong> {{ cc.otherChanges.length }} {{ cc.otherChanges.length === 1 ? 'object that is' : 'objects that are' }} not part of this deployment changed in {{ d.target }} since it was planned. This is not a failure: {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? ' and ' + (cc.otherChanges.length - 5) + ' more' : '' }}.</div></li> } }
                 @if (!v.passed && !d.rolledBackAt) { <li><span class="mark"><app-icon name="arrow" [size]="14" /></span><div><strong>What you can do:</strong> correct the problem in {{ d.target }} and run the checks again, or roll the deployment back.</div></li> }
                 @if (d.watch; as w) {
@@ -630,6 +631,7 @@
                   </table>
                 </div>
                 <app-pager [list]="reachList" label="objects" />
+                @if (takesEffectLater()) { <p class="panel-foot quiet">{{ whenItApplies }}</p> }
               } @else { <p class="panel-note">No one is affected today.</p> }
               @if (untouching().length; as n) {
                 <details class="panel-foot"><summary>No effect on people today: {{ n | number }} {{ n === 1 ? 'object' : 'objects' }}</summary>
