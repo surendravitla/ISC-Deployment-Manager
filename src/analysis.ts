@@ -171,7 +171,15 @@ interface Gainer {
 // ---------------------------------------------------------------- search helpers
 
 const q = (v: string): string => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-const wild = (v: string): string => String(v).replace(/([+\-!(){}[\]^"~*?:\\/ ])/g, '\\$1');
+/**
+ * An attribute that has this value, whole and in any capitals, as SailPoint compares it in the rule of a role. The plain search finds single
+ * words: "office" would also find "idm office", and the beginning of a value with a hyphen or a space in it would find nobody.
+ */
+const pattern = (v: string): string => [...String(v)].map((c) => {
+  const [a, b] = [c.toLowerCase(), c.toUpperCase()];
+  return a !== b && a.length === 1 && b.length === 1 ? `[${a}${b}]` : c.replace(/[.?+*|{}[\]()"\\#@&<>~/^$!:=,'%`-]/, '\\$&');
+}).join('');
+const whole = (prop: string, v: string, before = '', after = ''): string => `attributes.${prop}.exact:/${before}${pattern(v)}${after}/`;
 const SAMPLE = Number(process.env.ISCDM_IMPACT_SAMPLE ?? '10');
 /** Names looked up together in one search (each query stays well under SailPoint's length limit). */
 const NAMES_PER_SEARCH = 40;
@@ -547,17 +555,26 @@ export function criteriaToQuery(c: any): string | null {
   const key = c?.key ?? {};
   if (String(key.type ?? '').toUpperCase() !== 'IDENTITY') return null;
   const prop = String(key.property ?? '').replace(/^attribute\./, '');
-  const want = wanted(c), field = `attributes.${prop}`;
+  const want = wanted(c);
   if (!prop || !want.length) return null;
   const any = (f: (v: string) => string): string => (want.length > 1 ? `(${want.map(f).join(' OR ')})` : f(want[0]));
   switch (op) {
-    case 'EQUALS': return any((v) => `${field}:${q(v)}`);
-    case 'NOT_EQUALS': return `(NOT ${any((v) => `${field}:${q(v)}`)})`;
-    case 'CONTAINS': return any((v) => `${field}:*${wild(v)}*`);
-    case 'STARTS_WITH': return any((v) => `${field}:${wild(v)}*`);
-    case 'ENDS_WITH': return any((v) => `${field}:*${wild(v)}`);
+    case 'EQUALS': return any((v) => whole(prop, v));
+    case 'NOT_EQUALS': return `(NOT ${any((v) => whole(prop, v))})`;
+    case 'CONTAINS': return any((v) => whole(prop, v, '.*', '.*'));
+    case 'STARTS_WITH': return any((v) => whole(prop, v, '', '.*'));
+    case 'ENDS_WITH': return any((v) => whole(prop, v, '.*'));
     default: return null;
   }
+}
+
+const COMPARED: Record<string, string> = { EQUALS: 'is', NOT_EQUALS: 'is not', CONTAINS: 'contains', STARTS_WITH: 'starts with', ENDS_WITH: 'ends with' };
+/** The rule of a role for people to read: department is Sales or Finance. */
+export function ruleInWords(c: any): string {
+  const op = String(c?.operation ?? '').toUpperCase();
+  if (op !== 'AND' && op !== 'OR') return `${String(c?.key?.property ?? '').replace(/^attribute\./, '')} ${COMPARED[op] ?? op} ${wanted(c).join(' or ')}`;
+  const parts = (c.children ?? []).map((x: any) => (x.children?.length > 1 ? `(${ruleInWords(x)})` : ruleInWords(x)));
+  return parts.join(` ${op.toLowerCase()} `);
 }
 
 interface Membership {
@@ -582,7 +599,7 @@ function membershipOf(role: any): Membership {
   }
   if (type === 'STANDARD') {
     const query = criteriaToQuery(m.criteria);
-    return query ? { query, complex: false, label: query } : { query: null, complex: true, label: 'rules on accounts or entitlements, or nested beyond what search can express' };
+    return query ? { query, complex: false, label: ruleInWords(m.criteria) } : { query: null, complex: true, label: 'rules on accounts or entitlements, or nested beyond what search can express' };
   }
   return { query: null, complex: true, label: `${type.toLowerCase()} membership` };
 }
@@ -957,7 +974,7 @@ export function lifecycleDoes(s: any, inp: AnalysisInput): string[] {
 /** People in a lifecycle state: those of its own identity profile, since other profiles can have a state of the same name. */
 const inState = (tech: string, st: any): string => {
   const profile = st?.identityProfileRef?.name;
-  return `attributes.cloudLifecycleState:${q(tech)}${profile ? ` AND identityProfile.name.exact:${q(String(profile))}` : ''}`;
+  return `${whole('cloudLifecycleState', tech)}${profile ? ` AND identityProfile.name.exact:${q(String(profile))}` : ''}`;
 };
 
 async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Finding[]): Promise<LifecycleImpact[]> {

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
-import { criteriaToQuery, namesOfIds } from '../src/analysis';
+import { criteriaToQuery, ruleInWords, namesOfIds } from '../src/analysis';
 import { FakeTenant, item } from '../src/testing/fakeTenant';
 import { compile } from '../src/testing/searchQuery';
 import { Env, cli, setup } from './helpers';
@@ -72,9 +72,22 @@ async function plan(run = 'runs/CHG2'): Promise<number> {
   return cli('plan', '--bundle', 'bundle.json', '--run', run, '--ticket', 'CHG2', '--author', 'test-author', '--canaries', 'canaries.txt');
 }
 
+test('the rule of a role finds the same people as SailPoint: the whole value, any capitals, and beginnings with a hyphen, a space or signs in them', () => {
+  const people = ['acme-test-1@acme.example', 'ACME-TEST-2@acme.example', 'acme office', 'Office', 'R&D (East)', 'a.b/c "d"'];
+  const found = (operation: string, stringValue: string) => { const by = compile(criteriaToQuery({ operation, key: { type: 'IDENTITY', property: 'attribute.email' }, stringValue, children: [] })!); return people.filter((email) => by({ attributes: { email } })); };
+  assert.deepEqual(found('STARTS_WITH', 'acme-test-'), people.slice(0, 2));
+  assert.deepEqual(found('EQUALS', 'office'), ['Office']);
+  assert.deepEqual(found('NOT_EQUALS', 'office').length, 5);
+  assert.deepEqual(found('ENDS_WITH', '@acme.example'), people.slice(0, 2));
+  assert.deepEqual(found('CONTAINS', 'e o'), ['acme office']);
+  assert.deepEqual(found('EQUALS', 'r&d (east)'), ['R&D (East)']);
+  assert.deepEqual(found('STARTS_WITH', 'A.B/c "'), ['a.b/c "d"']);
+  assert.equal(ruleInWords({ operation: 'AND', children: [dept('Sales'), { operation: 'STARTS_WITH', key: { type: 'IDENTITY', property: 'attribute.email' }, stringValue: 'a-' }] }), 'department is Sales and email starts with a-');
+});
+
 test('role rules become identity searches; complex rules are refused', () => {
   assert.equal(criteriaToQuery({ operation: 'OR', children: [dept('Sales'), dept('Finance')] }),
-    '(attributes.department:"Sales" OR attributes.department:"Finance")');
+    '(attributes.department.exact:/[sS][aA][lL][eE][sS]/ OR attributes.department.exact:/[fF][iI][nN][aA][nN][cC][eE]/)');
   assert.equal(criteriaToQuery({ operation: 'AND', children: [dept('Sales'), { operation: 'EQUALS', key: { type: 'ACCOUNT', property: 'x' }, stringValue: 'y' }] }), null);
   const q = compile('(attributes.department:"Sales" AND NOT attributes.department:"Finance") AND @access(type:ROLE AND name:"R 1")');
   assert.ok(q({ attributes: { department: 'Sales' }, access: [{ type: 'ROLE', name: 'R 1' }] }));

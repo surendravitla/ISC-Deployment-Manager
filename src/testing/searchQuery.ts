@@ -1,6 +1,7 @@
 /**
  * A small evaluator for the ISC search syntax the engine generates, used by the simulated tenant:
- * field.exact:"value" (the whole value, capitals included), field:"value" (every value that holds the words), field:val*ue (wildcards), AND, OR, NOT, parentheses, @access(...) and @accounts(...) over an
+ * field.exact:"value" (the whole value, capitals included), field:"value" (every value that holds the words), field:val*ue (wildcards: one word of the
+ * value, or with .exact the whole value), field.exact:/pattern/, AND, OR, NOT, parentheses, @access(...) and @accounts(...) over an
  * identity's access items and accounts. Not a full Elasticsearch query-string parser.
  */
 type Doc = Record<string, any>;
@@ -29,6 +30,13 @@ function tokenize(s: string): string[] {
     let j = i;
     let tok = '';
     while (j < s.length && !/[\s()]/.test(s[j])) {
+      if (s[j] === '/' && tok.endsWith(':')) {
+        let k = j + 1;
+        while (k < s.length && s[k] !== '/') { if (s[k] === '\\') k++; k++; }
+        tok += s.slice(j, k + 1);
+        j = k + 1;
+        continue;
+      }
       if (s[j] === '"') {
         let k = j + 1;
         while (k < s.length && s[k] !== '"') { if (s[k] === '\\') k++; k++; }
@@ -68,8 +76,12 @@ function term(tok: string): Node {
     const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
     return (d) => { const has = get(d, field); return has !== undefined && has !== null && (field === 'id' ? String(has) === want : words(String(has)).includes(words(want))); };
   }
-  const re = new RegExp(`^${v.replace(/\\(.)/g, '\u0001$1').split('*').map((p) => p.replace(/\u0001(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(".*")}$`, "i");
-  return (d) => re.test(String(get(d, field) ?? '\u0000'));
+  const exact = field.endsWith('.exact'), path = exact ? field.slice(0, -6) : field;
+  // SailPoint keeps a value as its words, in small letters, and beside it whole.
+  const parts = (d: Doc): string[] => { const has = String(get(d, path) ?? '\u0000'); return exact ? [has] : has.toLowerCase().split(/[^\p{L}\p{N}._]+/u).filter(Boolean); };
+  if (v.startsWith('/')) { const by = new RegExp(`^(?:${v.slice(1, -1)})$`); return (d) => parts(d).some((x) => by.test(x)); }
+  const re = new RegExp(`^${v.replace(/\\(.)/g, '\u0001$1').split('*').map((p) => p.replace(/\u0001(.)/g, '$1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(".*")}$`, exact ? '' : 'i');
+  return (d) => parts(d).some((x) => re.test(x));
 }
 
 export function compile(query: string): Node {
