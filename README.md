@@ -1075,7 +1075,7 @@ needs no folder and no push. With a folder set, each file is marked new, changed
 
 The files hold all a deploy needs later: names for the ids inside an object, and for a source also the copy SailPoint's
 API returns, which has fields an export leaves out. Change `object` in a file; leave `api`, `id` and `references` alone.
-A rule's code is in a `.bsh` file beside its `.json`, so a review shows its changes line by line. Objects listed
+A rule's code is in a `.bsh` file (or `.ps1`, for the PowerShell of a directory rule) beside its `.json`, so a review shows its changes line by line. Objects listed
 under Settings, Git, "Never export" are left out.
 A file is written only when it says something new. SailPoint gives fields and many lists in another order each time it is asked; that is not a change, and the file that is there stays as it
 is. There is no limit on the size of an object or the number of files.

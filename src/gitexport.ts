@@ -235,7 +235,7 @@ export function compareUrl(remote: string, base: string, branch: string): string
 function keepLineEnds(folder: string): boolean {
   const p = join(folder, '.gitattributes');
   if (existsSync(p)) return false;
-  writeFileSync(p, '# Written by ISC Deployment Manager: the same line ends on every computer.\n*.json text eol=lf\n*.bsh text eol=lf\n*.csv text eol=lf\n*.zip binary\n*.jar binary\n');
+  writeFileSync(p, '# Written by ISC Deployment Manager: the same line ends on every computer.\n*.json text eol=lf\n*.bsh text eol=lf\n*.ps1 text eol=lf\n*.csv text eol=lf\n*.zip binary\n*.jar binary\n');
   return true;
 }
 

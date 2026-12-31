@@ -439,8 +439,8 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
               continue;
             }
             // A rule's code is in a file of its own: the rule it belongs to is what changed.
-            if (f.endsWith('.bsh')) {
-              const at = f.replace(/\.bsh$/, '.json');
+            if (/\.(?:bsh|ps1)$/.test(f)) {
+              const at = f.replace(/\.(?:bsh|ps1)$/, '.json');
               if (existsSync(at)) keys.push(keyOf(fromFile(readText(at), at, undefined, () => '')));
               continue;
             }

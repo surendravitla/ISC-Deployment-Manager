@@ -260,7 +260,7 @@ export function fromFile(text: string, where: string, extraNames: Set<string> = 
 
 /** A connector rule's code, from the file beside it. */
 export function readCode(folder: string, name: string, where: string): string {
-  if (!/^[^/\\\0]+\.bsh$/.test(name)) throw new IscError(`${where}: "code" must name a .bsh file in the same folder.`);
+  if (!/^[^/\\\0]+\.(?:bsh|ps1)$/.test(name)) throw new IscError(`${where}: "code" must name a .bsh or .ps1 file in the same folder.`);
   const at = join(folder, name);
   if (!existsSync(at) || !lstatSync(at).isFile() || lstatSync(at).size > MAX_BYTES) throw new IscError(`${where}: its code file ${name} is missing or isn't an ordinary file.`);
   return readFileSync(at, 'utf8');
