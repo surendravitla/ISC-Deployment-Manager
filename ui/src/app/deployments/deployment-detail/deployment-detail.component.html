@@ -82,7 +82,7 @@
 
 @if (!data() && loading()) {
   <div class="band"><div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><a routerLink="/deployments">Deployments</a> / ...</nav><h1>Deployment</h1></div></div>
-  <main class="wrap page"><div class="loading" role="status"><span class="spin"></span> Loading this deployment</div></main>
+  <main class="wrap page"><div class="loading" role="status"><span class="spin"></span> @if (planStep()) { <span>Being planned. This page opens by itself when the plan is ready, usually after one to three minutes. {{ planStep() | plain }}</span> } @else { Loading this deployment }</div></main>
 } @else if (!data()) {
   <div class="band"><div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><a routerLink="/deployments">Deployments</a></nav><h1>Deployment</h1></div></div>
   <main class="wrap page"><div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p>

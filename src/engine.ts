@@ -1155,6 +1155,17 @@ function lastJobFor(o: EngineOptions, runId: string): JobRecord | null {
   return best;
 }
 
+/** The plan of a deployment that has no page yet: still being made, or it failed. Null: nobody ever planned it here. */
+export function planningOf(o: EngineOptions, viewer: Viewer | null, id: string): JobRecord | null {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  const dir = join(dataDirOf(o), 'jobs');
+  if (openRun(o, id) || !existsSync(dir)) return null;
+  const its = readdirSync(dir).flatMap((f) => { try { const j = JSON.parse(readText(join(dir, f))) as JobRecord; return j.kind === 'plan' && j.runId === id ? [j] : []; } catch { return []; } });
+  const last = its.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  // Through the usual reading, which notices a computer that stopped in the middle.
+  return last ? getJob(dataDirOf(o), last.id) ?? last : null;
+}
+
 export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer | null): Promise<DeploymentDetail> {
   const run = mustRun(o, id);
   const p = run.load<Plan>('plan.json');

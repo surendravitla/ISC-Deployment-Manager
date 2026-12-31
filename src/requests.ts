@@ -104,6 +104,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/:id/change-request', (o, v, p) => E.changeRequest(o, p.id, v)),
   route('GET', '/deployments/:id/evidence-zip', (o, v, p) => E.evidenceZipNow(o, p.id, v)),
   route('GET', '/deployments/:id', (o, v, p) => E.getDeployment(o, p.id, v)),
+  route('GET', '/deployments/:id/planning', (o, v, p) => E.planningOf(o, v, p.id)),
   route('GET', '/deployments/:id/progress', (o, _v, p) => E.deployProgress(o, p.id)),
   route('GET', '/deployments/:id/report', (o, _v, p) => E.reportHtml(o, p.id)),
   route('POST', '/deployments/:id/decision', (o, v, p, b) => E.decide(o, p.id, v, text(b.decision), text(b.comment), text(b.seen))),

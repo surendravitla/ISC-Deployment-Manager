@@ -584,6 +584,13 @@ async function main() {
       const picks = admin.locator('section[aria-labelledby="back"] select');
       check('the kind and the name are chosen from lists of what the app has', await picks.last().locator('option').count() > 1 && await admin.locator('section[aria-labelledby="back"] input[type="text"]').count() === 0);
       await look(admin, 'Earlier versions', 'versions');
+      // Planned from here the page opens before the plan is ready, and waits for it.
+      await admin.goto(`${w.url}/#/deployments`); await settle(admin);
+      const early = await admin.evaluate(async () => { const c = (await (await fetch('/api/auth/me')).json()).csrfToken; const l = await (await fetch('/api/deployments/scan')).json(); const key = (l.objects ?? []).find((x) => x.key.startsWith('TRANSFORM::')).key;
+        const r = await (await fetch('/api/deployments', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': c }, body: JSON.stringify({ ticket: 'CHG-EARLY', title: 'Opened early', keys: [key], canaries: [] }) })).json(); location.hash = `#/deployment?id=${encodeURIComponent(r.deploymentId)}`; return r.deploymentId ?? JSON.stringify(r); });
+      await admin.waitForSelector('h1:has-text("Opened early")', { timeout: 60_000 }).catch(() => undefined);
+      check('a deployment opened before its plan is ready waits for it and then shows it', await admin.locator('h1:has-text("Opened early")').count() === 1 && await admin.locator('text=not in this app').count() === 0, early);
+      await admin.goto(`${w.url}/#/compare?object=${encodeURIComponent(wrote)}`); await admin.reload(); await settle(admin);
       await admin.click('button:has-text("Type another name")');
       await admin.waitForSelector('section[aria-labelledby="back"] input[type="text"]', { timeout: 5000 }).catch(() => undefined);
       check('another name can be typed', await admin.locator('section[aria-labelledby="back"] input[type="text"]').count() === 1);

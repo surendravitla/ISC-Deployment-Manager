@@ -1020,10 +1020,29 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       this.frame.showTarget(d.plan.stage, d.target);
       this.watchResume();
     } catch (e) {
-      this.error.set(e instanceof Error ? e.message : 'Could not load this deployment.');
+      if (!this.data() && await this.stillPlanned()) return this.load();
+      if (!this.error()) this.error.set(e instanceof Error ? e.message : 'Could not load this deployment.');
     } finally {
       this.loading.set(false);
     }
+  }
+
+  /** What the plan is doing, while the deployment has no page yet. */
+  readonly planStep = signal('');
+  private gone = false;
+  /** Opened before its plan was ready: waits for it. True: it is there now. */
+  private async stillPlanned(): Promise<boolean> {
+    const id = this.id, view = this.view;
+    const there = () => !this.gone && view === this.view && id === this.id;
+    try {
+      const job = await this.api.planning(id).catch(() => null);
+      if (!job) return false;
+      const done = job.status === 'running' ? await this.api.waitForJob(job.id, (j) => { if (there()) this.planStep.set(j.step || 'Planning'); }) : job;
+      if (!there()) return false;
+      if (done.status === 'succeeded') return done !== job;
+      this.error.set(`The plan could not be made: ${done.error || done.wait?.message || 'it stopped before it was ready.'}`);
+      return false;
+    } finally { this.planStep.set(''); }
   }
 
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1044,6 +1063,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.gone = true;
     this.paramsSub?.unsubscribe();
     if (this.ticker) clearInterval(this.ticker);
     this.frame.showSource();

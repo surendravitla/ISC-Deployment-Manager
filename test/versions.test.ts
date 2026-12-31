@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { getDeployment, lastTenantCompare, objectVersions, objectsWithVersions, startDeploy, startPlan, startRollback, startTenantCompare, tenantsToCompare } from '../src/engine';
+import { getDeployment, lastTenantCompare, objectVersions, objectsWithVersions, planningOf, startDeploy, startPlan, startRollback, startTenantCompare, tenantsToCompare } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
@@ -100,4 +100,14 @@ test('the change request as a PDF: opens, says who, what and how it is undone, a
   if (!read.error) {
     for (const t of ['Change request CHG9', 'Access for the Cologne office', 'avery', 'Zugänge für Kölner Büro', 'How it is undone', '2 letters of another script', 'Page 1 of']) assert.ok(read.stdout.includes(t), `${t} in\n${read.stdout}`);
   }
+});
+
+test('a deployment opened before its plan is ready: the page learns that it is being planned, and why a plan failed', async () => {
+  env.sbx.add(role('one', 'S-R'));
+  const j = await startPlan(o(), who('avery'), { ticket: 'CHG9', keys: [K], canaries: [] } as any);
+  await assert.rejects(getDeployment(o(), j.deploymentId, who('avery')), /not in this app/);
+  assert.deepEqual([planningOf(o(), who('avery'), j.deploymentId)?.id, planningOf(o(), who('avery'), 'NEVER')], [j.id, null]);
+  await done(j);
+  assert.equal(planningOf(o(), who('avery'), j.deploymentId), null, 'it has its page now');
+  assert.equal((await getDeployment(o(), j.deploymentId, who('avery'))).plan.ticket, 'CHG9');
 });

@@ -188,6 +188,8 @@ export class DeploymentsApiService {
     return this.post<EvidenceRecord>(`deployments/${encodeURIComponent(id)}/evidence`, {});
   }
 
+  /** The plan of a deployment that has no page yet. */
+  planning(id: string): Promise<JobRecord | null> { return this.get<JobRecord | null>(`deployments/${encodeURIComponent(id)}/planning`); }
   job(id: string): Promise<JobRecord> {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }

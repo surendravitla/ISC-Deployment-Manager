@@ -77,6 +77,7 @@
               <div class="line">
                 <span class="what"><strong>{{ when(x.at) }}</strong>@if (first) { <span class="badge ok">Latest known</span> }
                   <span class="sub">{{ x.side === 'after' ? 'Written by' : 'As it was before' }} <a [routerLink]="['/deployment']" [queryParams]="{ id: x.run }">{{ x.ticket || x.run }}</a>{{ x.by ? ', ' + x.by : '' }}</span>
+                  @if (first && !x.absent) { <span class="sub">{{ v.tenant }} should have this version now. Planning it only changes something if it was edited by hand since.</span> }
                   @if (x.absent) { <span class="sub">It didn't exist yet, or had been deleted.</span> }
                   @if (x.fields?.length) { <span class="sub">Changed: {{ x.fields!.join(', ') }}</span> }</span>
                 @if (!x.absent && !v.cannot && frame.caps()?.canAuthor) { <button class="btn" type="button" (click)="planning.set(x); ticket.set('')">Plan this version</button> }
