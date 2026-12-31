@@ -47,7 +47,7 @@ export class CompareComponent implements OnInit {
   readonly list = new ListView<Row>(() => this.rows().filter((r) => !this.show() || r.how === this.show()), (r) => r.name, (r) => typeLabel(r.type));
 
   // Earlier versions
-  private readonly allTypes = ['ROLE', 'ACCESS_PROFILE', 'WORKFLOW', 'TRANSFORM', 'IDENTITY_PROFILE', 'LIFECYCLE_STATE', 'FORM_DEFINITION', 'GOVERNANCE_GROUP', 'SOD_POLICY', 'CONNECTOR_RULE', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION'];
+  private readonly allTypes = ['ROLE', 'ACCESS_PROFILE', 'WORKFLOW', 'TRANSFORM', 'IDENTITY_PROFILE', 'LIFECYCLE_STATE', 'FORM_DEFINITION', 'GOVERNANCE_GROUP', 'SOD_POLICY', 'CONNECTOR_RULE', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION', 'SOURCE'];
   /** The kinds the app has versions of come first, with how many objects. */
   readonly types = computed(() => {
     const n = new Map<string, number>();

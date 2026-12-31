@@ -1789,7 +1789,7 @@ export function objectsWithVersions(o: EngineOptions, viewer: Viewer | null, sta
   const tenant = needStageClient(stageNamed(o, stageName)).tenantName.toLowerCase(), keys = new Set<string>();
   for (const d of listDeployments(o)) {
     const p = openRun(o, d.id)?.load<Plan | null>('plan.json', null);
-    if (p?.target.toLowerCase() === tenant) for (const k of [...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})]) if (!NOT_RESTORED[k.split('::')[0]]) keys.add(k);
+    if (p?.target.toLowerCase() === tenant) for (const k of [...(p.adds ?? []).map((x) => x.replace(/^DELETE::/, '')), ...Object.keys(p.modifies ?? {})]) if (!/^(CONNECTOR_FILE|CUSTOM_CONNECTOR|BRANDING_LOGO)::/.test(k)) keys.add(k);
   }
   return [...keys].sort((a, b) => a.localeCompare(b));
 }
