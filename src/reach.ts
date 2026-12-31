@@ -184,7 +184,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       if (isNew) {
         const src = String(planned?.authoritativeSource?.name ?? ''), there = target.get(`SOURCE::${src}`), n = there ? await s.accounts(String(there.self?.id ?? '')) : null;
         return { people: there ? n : 0, what: !there ? 'New profile. Identities are created with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
-          : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet. Identities are created with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}. SailPoint creates an identity for each one, unless it already belongs to another profile`}.${((c) => (c?.roles.length ? ` ${some(c.roles.map((r) => `${persons(r.people, 'gets', 'get')} the role ${r.name}`))} through its membership rule.` : ''))(inp.newcomers?.find((c) => c.profile === name))}` };
+          : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet. Identities are created with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}. SailPoint creates an identity for each one, unless it already belongs to another profile`}.${((c) => (c?.roles.length ? ` ${some(c.roles.map((r) => `${persons(r.people, 'gets', 'get')} the role ${r.name}`))} through ${c.roles.length === 1 ? 'its membership rule' : 'their membership rules'}.` : ''))(inp.newcomers?.find((c) => c.profile === name))}` };
       }
       const smp = inp.samples?.[name];
       // Some were looked at and none of them changes: that isn't "nobody".

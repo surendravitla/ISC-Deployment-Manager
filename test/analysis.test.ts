@@ -262,3 +262,15 @@ test('a lifecycle state from Git names the sources and access profiles its ids m
   assert.deepEqual(namesOfIds('SOURCE', [id, 'crm-1', 'nobody'], inp), ['Acme HR', 'Acme CRM', 'nobody']);
   assert.deepEqual(namesOfIds('ACCESS_PROFILE', ['ap-1'], inp), ['Acme Basic']);
 });
+
+test('new lifecycle states that do the same and hold nobody are one line, not one each', async () => {
+  const { sbx, prd } = env;
+  for (const n of ['A', 'B', 'C']) for (const st of ['archived', 'left']) sbx.add(item('LIFECYCLE_STATE', `${n} / ${st}`, { name: st, technicalName: st, enabled: true, identityProfileRef: { type: 'IDENTITY_PROFILE', id: n, name: n }, accountActions: [{ action: st === 'left' ? 'DISABLE' : 'DELETE', allSources: true }] }));
+  prd.addIdentity('q1', 'Q', 'C', {}); prd.identities.q1.attributes = { cloudLifecycleState: 'left' };
+  writeFileSync('select.txt', ['A', 'B', 'C'].flatMap((n) => [`LIFECYCLE_STATE::${n} / archived\n`, `LIFECYCLE_STATE::${n} / left\n`]).join(''));
+  await plan('runs/LCS');
+  const said = JSON.parse(readFileSync('runs/LCS/plan.json', 'utf8')).analysis.findings.filter((f: any) => /^LIFECYCLE/.test(f.key) && f.level === 'high').map((f: any) => f.message);
+  assert.equal(said.length, 3, said.join('\n'));
+  assert.ok(said.some((m: string) => m === '3 new lifecycle states will delete accounts on all sources for everybody who moves into them. Nobody is in them today: A / archived, B / archived, C / archived.'), said.join('\n'));
+  assert.ok(said.some((m: string) => /^2 new lifecycle states will disable/.test(m)) && said.some((m: string) => /\(1 are in it today/.test(m)), said.join('\n'));
+});

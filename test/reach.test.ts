@@ -84,7 +84,7 @@ test('a changed transform and what the target does not know: the rest of the peo
   const [r] = JSON.parse(readFileSync('runs/R2/plan.json', 'utf8')).analysis.reach;
   assert.equal(r.people, 1);
   assert.match(r.what, /1 person gets another lifecycle state: active to leaver: 1/);
-  assert.match(r.what, /Not worked out: phone \(the source Phones isn't in the target yet\), costCenter \(Illegal value "costCenter" for field "attributeName"\)/);
+  assert.match(r.what, /Not worked out: phone \(the source Phones isn't in the target yet\), costCenter \(SailPoint can't preview this attribute\)/);
 });
 
 test('many people: from how many to how many, never "nobody" from a few, and the workflows it sets off', async () => {

@@ -117,7 +117,7 @@ async function askPreview(client: IscClient, id: string, t: Tried): Promise<any>
       const m = String((e as Error).message ?? e), bad = refusedAttribute(m), list = t.cfg.attributeTransforms as any[];
       const at = bad ? list.findIndex((x) => String(x.identityAttributeName).toLowerCase() === bad.toLowerCase()) : -1;
       if (at < 0) throw new Error(said(m));
-      t.left[bad!] = said(m);
+      t.left[bad!] = 'SailPoint can\'t preview this attribute';
       t.cfg = { ...t.cfg, attributeTransforms: list.filter((_, i) => i !== at) };
     }
   }

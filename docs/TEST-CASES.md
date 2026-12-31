@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-338 cases. On a real tenant: 296 yes, 6 planned only, 20 not yet, 16 not needed there. A note says when only part of a case was tried.
+339 cases. On a real tenant: 296 yes, 6 planned only, 21 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -494,3 +494,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 336 | A transform used by a profile that was looked at already, in a plan that has used its searches | The number of people comes from what was looked at; one plan never gives two numbers for the same people | reach | Not yet |
 | 337 | Somebody the old rule fits doesn't hold the role, or somebody has it already by request | Only people who hold a role can lose it, and nobody gets what they have | reach | Not yet |
 | 338 | A workflow that is off after the deployment | No effect on people, not "can't be counted" | reach | Not yet |
+| 339 | Many new lifecycle states that do the same and that nobody is in | One line for each thing they do, with their names | analysis | Not yet |

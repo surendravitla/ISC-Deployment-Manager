@@ -963,7 +963,7 @@ const inState = (tech: string, st: any): string => {
 async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Finding[]): Promise<LifecycleImpact[]> {
   const bundle = byKey(inp.bundle);
   const target = byKey(inp.target);
-  const out: LifecycleImpact[] = [];
+  const out: LifecycleImpact[] = [], quiet = new Map<string, { key: string; finding: Finding }[]>();
   for (const key of [...inp.adds, ...Object.keys(inp.modifies)].filter((k) => typeOf(k) === 'LIFECYCLE_STATE').sort()) {
     const st = bundle.get(key)?.object ?? {};
     const old = target.get(key)?.object;
@@ -977,9 +977,15 @@ async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Findin
     row.peopleInState = await s.count(inState(tech, st));
     const destructive = minus(does, before).filter((d) => /^(Delete|Disable) accounts|Remove all access/.test(d));
     if (destructive.length) {
-      findings.push({ level: 'high', key, message: `Lifecycle state "${tech}" will now ${destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ')}. It applies to people who move into this state from now on (${row.peopleInState} are in it today and aren't re-processed by the change itself).` });
+      const will = destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join('; ');
+      const finding: Finding = { level: 'high', key, message: `Lifecycle state "${tech}" will now ${will}. It applies to people who move into this state from now on (${row.peopleInState} are in it today and aren't re-processed by the change itself).` };
+      // New ones nobody is in say the same again and again: one line for each thing they do.
+      if (!old && !row.peopleInState) quiet.set(will, [...(quiet.get(will) ?? []), { key, finding }]); else findings.push(finding);
     }
     out.push(row);
+  }
+  for (const [will, of] of quiet) {
+    findings.push(of.length === 1 ? of[0].finding : { level: 'high', key: of[0].key, message: `${of.length} new lifecycle states will ${will} for everybody who moves into them. Nobody is in them today: ${of.slice(0, 12).map((x) => nameOf(x.key)).join(', ')}${of.length > 12 ? ` and ${of.length - 12} more` : ''}.` });
   }
   return out;
 }
