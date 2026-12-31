@@ -71,6 +71,6 @@ export function explainDifference(changes: FieldChange[], o: { tenant: string; s
     return { what, why: `${accepted}But it did not save ${lost === 1 && changes.length === 1 ? 'this value' : 'these values'}. This happens when the tenant does not have the feature or license for it.${nobody}`,
       todo: 'Open the object in SailPoint and enter the value there. SailPoint then usually tells you why it refuses it. After that, run the checks again or roll back.' };
   }
-  return { what, why: `${accepted}But the ${changes.length === 1 ? 'value' : 'values'} in ${o.tenant} ${changes.length === 1 ? 'is' : 'are'} not the planned ${changes.length === 1 ? 'one' : 'ones'}.${nobody || ' SailPoint does not say when this kind of object was last changed. So the app cannot tell if SailPoint saved it differently or if someone changed it.'}`,
+  return { what, why: `${accepted}But the ${changes.length === 1 ? 'value' : 'values'} in ${o.tenant} ${changes.length === 1 ? 'is' : 'are'} not the planned ${changes.length === 1 ? 'one' : 'ones'}.${nobody || ' Either SailPoint saved it differently, or someone changed it right after the deployment.'}`,
     todo: 'Compare the two values above. Correct the object in SailPoint and run the checks again, or roll back.' };
 }

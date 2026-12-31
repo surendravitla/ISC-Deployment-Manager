@@ -50,10 +50,10 @@ export function fieldWords(path: string): string {
 export const fieldList = (paths: string[], max = 10): string =>
   paths.slice(0, max).map(fieldWords).join(', ') + (paths.length > max ? ` and ${paths.length - max} more` : '');
 
-export interface RollbackLine { what: 'changed' | 'brought back' | 'deleted'; text: string; keys: string[] }
+export interface RollbackLine { what: 'changed' | 'brought back' | 'deleted' | 'cancelled'; text: string; keys: string[] }
 
 /** What a rollback did, a sentence for each kind of thing: set back, brought back, deleted. `adds` is the plan's list, with its planned deletes. */
-export function rollbackLines(r: { restored: string[]; deleted?: string[] }, adds: string[]): RollbackLine[] {
+export function rollbackLines(r: { restored: string[]; deleted?: string[]; requestsCancelled?: string[] }, adds: string[]): RollbackLine[] {
   const gone = new Set(adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length).toLowerCase()));
   const back = r.restored.filter((k) => gone.has(k.toLowerCase())), changed = r.restored.filter((k) => !gone.has(k.toLowerCase())), deleted = r.deleted ?? [];
   const n = (k: string[], what: string) => `${k.length.toLocaleString('en-US')} ${what} object${k.length === 1 ? ' was' : 's were'}`;
@@ -61,6 +61,7 @@ export function rollbackLines(r: { restored: string[]; deleted?: string[] }, add
     { what: 'changed', keys: changed, text: `${n(changed, 'changed')} set back to ${changed.length === 1 ? 'its' : 'their'} earlier version.` },
     { what: 'brought back', keys: back, text: `${n(back, 'deleted')} created again.` },
     { what: 'deleted', keys: deleted, text: `${deleted.length.toLocaleString('en-US')} object${deleted.length === 1 ? '' : 's'} that this deployment had created ${deleted.length === 1 ? 'was' : 'were'} deleted.` },
+    { what: 'cancelled', keys: r.requestsCancelled ?? [], text: `${(r.requestsCancelled ?? []).length === 1 ? '1 connector rule was still waiting for approval in SailPoint. Its request was cancelled, so nobody can approve it later.' : `${(r.requestsCancelled ?? []).length} connector rules were still waiting for approval in SailPoint. Their requests were cancelled, so nobody can approve them later.`}` },
   ] as RollbackLine[]).filter((x) => x.keys.length);
 }
 

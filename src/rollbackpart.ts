@@ -73,6 +73,7 @@ export function together(parts: RollbackPart[]): RollbackRecord {
   return {
     ...rec, restored: [...new Set(all((x) => x.restored))].sort(), deleted: [...new Set(all((x) => x.deleted))], deleteFailed: [], manualCleanup: [],
     ...(all((x) => x.notPutBack).length ? { notPutBack: all((x) => x.notPutBack) } : {}),
+    ...(all((x) => x.requestsCancelled).length ? { requestsCancelled: all((x) => x.requestsCancelled) } : {}),
     ...(all((x) => x.requestsWaiting).length ? { requestsWaiting: all((x) => x.requestsWaiting) } : {}),
     ...(all((x) => x.restoreWaiting).length ? { restoreWaiting: all((x) => x.restoreWaiting) } : {}),
   };

@@ -51,7 +51,9 @@ export interface FakeExtraState {
   /** New sources of a cloud connector that SailPoint didn't link: made with their settings in one piece, or whenever `links` is off. */
   waitsForLink: Set<string>; links: boolean;
   holdRules: boolean;
-  ruleDrafts: Map<string, { status: string; body: any; by?: string; comment?: string }>;
+  ruleDrafts: Map<string, { status: string; body: any; by?: string; comment?: string; created?: string }>;
+  /** SailPoint doesn't let the app cancel requests, or see them. */
+  noCancel?: boolean;
   /** A new source with any of these fields is refused in one piece, and says nothing about which. */
   refuseOnCreate: Set<string>;
   /** Like SailPoint: a refused new source can stay behind, empty and without a name. */
@@ -484,14 +486,25 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
   // Connector rules through their own call. With approvals on, a change waits as a draft until it is approved.
   if ((mm = path.match(/^\/connector-rules\/v1\/([^/]+)\/draft$/)) && m === 'GET') {
     const d = x.ruleDrafts.get(mm[1]);
-    send(d ? 200 : 404, d ? { id: mm[1], status: d.status, draft: { approval: { decidedBy: d.by ?? null, comments: d.comment ? [{ comment: d.comment }] : [] } } } : {});
+    send(d ? 200 : 404, d ? { id: mm[1], status: d.status, draft: { created: d.created, approval: { decidedBy: d.by ?? null, comments: d.comment ? [{ comment: d.comment }] : [] } } } : {});
+    return true;
+  }
+  if (m === 'GET' && path === '/generic-approvals/v1') {
+    if (x.noCancel) { send(403, {}); return true; }
+    send(200, [...x.ruleDrafts.entries()].filter(([, d]) => d.status === 'PENDING_APPROVAL').map(([rid, d]) => ({ approvalId: `req-${rid}`, status: 'PENDING', name: [{ value: `Create: ${d.body?.name}`, locale: 'en-US' }], referenceData: [{ id: rid, type: 'CONNECTOR_RULE' }], assignedTo: [{ name: 'Acme Admin' }] })));
+    return true;
+  }
+  if (m === 'POST' && (mm = path.match(/^\/generic-approvals\/v1\/req-([^/]+)\/cancel$/))) {
+    const d = x.ruleDrafts.get(mm[1]);
+    if (d) d.status = 'APPROVAL_CANCELLED';
+    send(d ? 202 : 404, {});
     return true;
   }
   if (m === 'GET' && path === '/connector-rules/v1') { send(200, ofType('CONNECTOR_RULE').map((i) => ({ ...i.object, id: i.self!.id, name: i.self!.name }))); return true; }
   if (x.holdRules && (mm = path.match(/^\/connector-rules\/v1(?:\/([^/]+))?$/)) && (m === 'POST' || m === 'PUT')) {
     const rid = mm[1] ?? id();
     if (/^PENDING/.test(x.ruleDrafts.get(rid)?.status ?? '')) { send(400, { detailCode: '400.1.409 Reference conflict', messages: [{ text: 'Unable to create rule because the name is already being used.' }] }); return true; }
-    x.ruleDrafts.set(rid, { status: 'PENDING_APPROVAL', body: body() });
+    x.ruleDrafts.set(rid, { status: 'PENDING_APPROVAL', body: body(), created: new Date().toISOString() });
     send(202, { id: rid, status: 'PENDING_APPROVAL' });
     return true;
   }

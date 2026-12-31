@@ -17,7 +17,7 @@ test('SailPoint added something, left something out, or keeps another value: eac
   assert.match(lost.why, /did not save this value/);
   const other = explainDifference([{ path: 'a', left: 1, right: 2 }, { path: 'connectorAttributes.password', left: 'x', right: 'y' }], o);
   assert.ok(other.what[1].includes('(not shown)') && !other.what[1].includes(' x,'));
-  assert.match(other.why, /cannot tell if SailPoint saved it differently or if someone changed it/);
+  assert.match(other.why, /Either SailPoint saved it differently, or someone changed it/);
   assert.deepEqual(explainDifference([{ path: 'groups', left: ['a', 'b'], right: ['b', 'a'] }], o).what, ['Groups: the same entries, in another order.']);
 });
 

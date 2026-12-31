@@ -47,7 +47,7 @@ import { OwnerChoice, applyOwners } from './owners';
 import { PROFILE_FIELDS, SecretLost, connectorSent, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, shownValue, secretPaths } from './secrets';
 import { TextDiff, textDiff } from './textdiff';
-import { checkRules, checkRunRules } from './ruleapproval';
+import { alreadyWaiting, cancelRequests, checkRules, checkRunRules } from './ruleapproval';
 import { SourceCheck, Snapshot, checkSources, classify, notYet, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
@@ -468,6 +468,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
   pc.cautions.push(...order.cautions);
+  for (const key of await alreadyWaiting(target, bundle.objects.map(keyOf), dirname(run.dir))) {
+    pc.cautions.push({ id: `rule-waiting:${key}`, key, text: `${key} already has a change that waits for approval in ${target.tenantName}. SailPoint takes one change at a time, so this deployment would stop. Approve or reject that one first in SailPoint, under Approvals, Connector Rules.` });
+  }
   const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects) {
     if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and has no members yet, because people are not copied between tenants. Add the members there. Until then, no one receives the requests this group approves.` });
@@ -2400,6 +2403,8 @@ export interface RollbackRecord {
   notPutBack?: { key: string; reason: string; fields?: string[] }[];
   /** Connector rules this deployment added or changed that never were live: SailPoint still holds the requests, which only an admin there can reject. */
   requestsWaiting?: string[];
+  /** Connector rules that waited for an approval, and whose request the app cancelled. */
+  requestsCancelled?: string[];
   /** Connector rules whose earlier version SailPoint holds for an approval: until then the deployed one stays live. */
   restoreWaiting?: string[];
 }
@@ -2417,8 +2422,9 @@ export function rollbackOf(run: Run): RollbackRecord | null {
 export async function checkRequestsWaiting(run: Run, target: IscClient, actor: string): Promise<RollbackRecord> {
   const rec = rollbackOf(run);
   if (!rec) throw new IscError("This deployment hasn't been rolled back.");
-  const now = new Map((await checkRunRules(run, target, actor)).map((r) => [r.key, r.state]));
-  const asked = rec.requestsWaiting ?? [];
+  const asked = rec.requestsWaiting ?? [], states = await checkRunRules(run, target, actor);
+  const cancelled = await cancelRequests(run, target, actor, states.filter((r) => asked.includes(r.key)), rec.reason);
+  const now = new Map(states.map((r) => [r.key, cancelled.includes(r.key) ? 'refused' : r.state]));
   const p = run.load<Plan>('plan.json');
   const live = asked.filter((k) => now.get(k) === 'live');
   const restoring = rec.restoreWaiting ?? [];
@@ -2432,7 +2438,7 @@ export async function checkRequestsWaiting(run: Run, target: IscClient, actor: s
     ...changedAfter.map((key) => ({ key, reason: "SailPoint's request for this change was approved after the rollback, so the change is live now. Put the earlier version back with a new deployment." })),
     ...refused.map((key) => ({ key, reason: "The earlier version was refused in SailPoint, so the deployed one is still live. Put it back with a new deployment." }))];
   const next: RollbackRecord = {
-    ...rec, requestsWaiting: asked.filter((k) => now.get(k) === 'waiting'), restoreWaiting: restoring.filter((k) => ['waiting', 'missing'].includes(now.get(k) ?? 'missing')),
+    ...rec, ...(cancelled.length ? { requestsCancelled: [...new Set([...(rec.requestsCancelled ?? []), ...cancelled])] } : {}), requestsWaiting: asked.filter((k) => now.get(k) === 'waiting'), restoreWaiting: restoring.filter((k) => ['waiting', 'missing'].includes(now.get(k) ?? 'missing')),
     manualCleanup: [...new Set([...rec.manualCleanup, ...live.filter((k) => p.adds.includes(k))])], ...(notPutBack.length ? { notPutBack } : {}),
   };
   run.save('rollback.json', next);
@@ -2500,6 +2506,8 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
   // A changed connector rule that SailPoint still holds, or refused, never went live: the earlier one is still there, and
   // SailPoint takes no second change while one waits.
   const rulesBefore = (await checkRunRules(run, target, actor).catch(() => [])).filter((r) => within(r.key));
+  const requestsCancelled = await cancelRequests(run, target, actor, rulesBefore, reason);
+  for (const r of rulesBefore) if (requestsCancelled.includes(r.key)) r.state = 'refused';
   const neverChanged = new Set(rulesBefore.filter((r) => r.key in p.modifies && ['waiting', 'refused'].includes(r.state)).map((r) => r.key));
   // Restore only what this deployment touched, so unrelated production changes made since aren't reverted.
   const all: ExportDoc = { ...snapshot, objects: snapshot.objects.filter((o) => !neverChanged.has(keyOf(o)) && (touched.has(keyOf(o)) || deletedKeys.has(keyOf(o).toLowerCase()))) };
@@ -2704,6 +2712,7 @@ async function rollbackNow(run: Run, target: IscClient, actor: string, reason: s
     manualCleanup: [...launchersLeft, ...addedHere.filter((k) => !cleanup.deleted.includes(k) && !held.has(k)), ...attributesLeft, ...connectorsLeft, ...filesLeft],
     ...(notPutBack.length ? { notPutBack } : {}),
     ...(held.size || neverChanged.size ? { requestsWaiting: [...held, ...rulesBefore.filter((r) => r.state === 'waiting' && neverChanged.has(r.key)).map((r) => r.key)].sort() } : {}),
+    ...(requestsCancelled.length ? { requestsCancelled } : {}),
     ...(restoreWaiting.length ? { restoreWaiting } : {}),
   };
   if (chosen) {

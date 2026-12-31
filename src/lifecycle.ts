@@ -254,7 +254,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
     await announce(run, policy, target, 'verify_failed', actor,
       `Post-deployment verification failed. ${verifyFailure(v)}`,
       [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `This test identity changed unexpectedly: ${k}`),
-        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => { const x = v.configCheck?.explained?.[k]; return x ? `${k} is not as planned. ${x.what.slice(0, 5).join(' ')} Why: ${x.why} What to do: ${x.todo}` : `${k} does not match the plan. Different fields: ${fieldList(f)}`; }), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
+        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => { const x = v.configCheck?.explained?.[k]; return x ? [`${k} is not as planned.`, ...x.what.slice(0, 5), `Why: ${x.why}`, `What to do: ${x.todo}`].join('\n') : `${k} does not match the plan. Different fields: ${fieldList(f)}`; }), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
         ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
       { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
         ...(v.rollback ? { todo: 'You don\'t need to do anything. The app rolled the deployment back by itself. A second message says what was undone.' } : {}) });
@@ -294,7 +294,7 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
     ...(r.requestsWaiting?.length ? [`These connector rules still wait for approval in SailPoint: ${some(r.requestsWaiting)}. Reject them there, under Approvals, Connector Rules. If someone approves them, they become active.`] : []),
     ...(r.restoreWaiting?.length ? [`The earlier version of these connector rules waits for approval in SailPoint under Approvals, Connector Rules: ${some(r.restoreWaiting)}. Until someone approves it, the deployed version stays active.`] : [])];
   const result = done.map((x) => x.text).join(' ') || (kept.length ? `Nothing was changed. The deployment only created new objects, and deleting them was not selected.` : `Nothing had to be changed in ${client.tenantName}.`);
-  const LABEL = { changed: 'Set back', 'brought back': 'Created again', deleted: 'Deleted' };
+  const LABEL = { changed: 'Set back', 'brought back': 'Created again', deleted: 'Deleted', cancelled: 'Request cancelled' };
   await announce(run, policy, client, 'rolled_back', actor, `${part ? `Only some objects were rolled back: ${namesByType([...r.restored, ...r.deleted], 20)}. ${stays.length === 1 ? 'One object stays' : `${stays.length.toLocaleString('en-US')} objects stay`} deployed.` : 'Rolled back.'} ${result} Reason: ${r.reason}`, left, {
     ...(part ? { heading: 'Some objects rolled back', lead: `${run.load<Plan>('plan.json').ticket || run.id}: some objects were rolled back in ${client.tenantName}. The others stay deployed.`, todo: 'You don\'t need to do anything. Put the corrected objects into a new deployment.' } : {}),
     facts: [['What was done', result],

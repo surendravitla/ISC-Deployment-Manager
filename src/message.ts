@@ -68,7 +68,7 @@ export function asText(m: Message, links: { label: string; url: string }[]): str
   return [
     m.lead, '', `What to do: ${m.next}`,
     ...(m.facts.length ? ['', ...m.facts.map(([k, v]) => `${`${k}:`.padEnd(wide)}${v.replace(/\n/g, `\n${' '.repeat(wide)}`)}`)] : []),
-    ...(m.lines.length ? ['', `${m.linesTitle}:`, ...m.lines.map((l) => `- ${l}`)] : []),
+    ...(m.lines.length ? ['', `${m.linesTitle}:`, ...m.lines.map((l) => `- ${l.replace(/\n/g, '\n  ')}`)] : []),
     ...(links.length ? ['', ...links.map((l) => `${l.label}: ${l.url}`)] : []),
     '', 'Sent by ISC Deployment Manager. An admin chooses who gets these messages under Settings, Notifications.',
   ].join('\n');
@@ -91,7 +91,7 @@ export function asHtml(m: Message, links: { label: string; url: string }[]): str
     + `<h1 style="${font}font-size:20px;line-height:28px;font-weight:700;color:#1b2430;margin:14px 0 0">${h(m.lead)}</h1></td></tr>`
     + `<tr><td style="padding:14px 28px 4px"><p style="${font}font-size:15px;line-height:22px;color:#1b2430;margin:0 0 16px"><strong>What to do:</strong> ${h(m.next)}</p>${links.map((l, i) => button(l, i === 0)).join('')}</td></tr>`
     + (m.facts.length ? `<tr><td style="padding:12px 28px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${m.facts.map(row).join('')}</table></td></tr>` : '')
-    + (m.lines.length ? `<tr><td style="padding:8px 28px"><p style="${font}font-size:14px;line-height:20px;font-weight:700;color:#1b2430;margin:0 0 6px">${h(m.linesTitle)}</p><ul style="${font}font-size:14px;line-height:21px;color:#1b2430;margin:0;padding-left:20px">${m.lines.map((l) => `<li style="margin:0 0 4px">${h(l)}</li>`).join('')}</ul></td></tr>` : '')
+    + (m.lines.length ? `<tr><td style="padding:8px 28px"><p style="${font}font-size:14px;line-height:20px;font-weight:700;color:#1b2430;margin:0 0 6px">${h(m.linesTitle)}</p><ul style="${font}font-size:14px;line-height:21px;color:#1b2430;margin:0;padding-left:20px">${m.lines.map((l) => `<li style="margin:0 0 ${l.includes('\n') ? 12 : 4}px">${l.split('\n').map((x, i) => (l.includes('\n') && !i ? `<strong>${h(x)}</strong>` : h(x).replace(/^(Why|What to do):/, '<strong>$1:</strong>'))).join('<br>')}</li>`).join('')}</ul></td></tr>` : '')
     + `<tr><td style="padding:16px 28px 22px"><p style="${font}font-size:12px;line-height:18px;color:#5b6675;margin:0;border-top:1px solid #e6e9ee;padding-top:14px">Sent by ISC Deployment Manager. An admin chooses who gets these messages under Settings, Notifications.</p></td></tr>`
     + `</table></td></tr></table></body></html>`;
 }

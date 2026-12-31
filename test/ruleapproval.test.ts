@@ -57,6 +57,15 @@ test('a rule whose request still waits is refused by SailPoint: the app says wha
   await assert.rejects(writeRule(target, 'Acme Rule', 'r-1', { name: 'Acme Rule' }), /Acme Rule already has a change waiting for approval in .*Connector Rules/);
 });
 
+test('a rule whose earlier request is still open: the next plan says so before anybody approves it', async () => {
+  await ship('R1b');
+  later();
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R1c', '--ticket', 'R1c', '--author', 'test-author'), 0);
+  const waits = (id: string) => (new Run(`runs/${id}`).load<{ cautions?: { id: string; text: string }[] }>('plan.json').cautions ?? []).filter((c) => c.id.startsWith('rule-waiting:'));
+  assert.equal(waits('R1b').length, 0);
+  assert.match(waits('R1c')[0]?.text ?? '', /Acme Rule already has a change that waits for approval in .*Approve or reject that one first/);
+});
+
 test('a rule refused in SailPoint is said, with who and why', async () => {
   const run = await ship('R2');
   const d = [...env.prd.ext.ruleDrafts.values()][0];
@@ -67,6 +76,7 @@ test('a rule refused in SailPoint is said, with who and why', async () => {
 });
 
 test('a rollback says when a rule still waits, since it would appear once approved', async () => {
+  env.prd.ext.noCancel = true;
   const run = await ship('R3');
   assert.equal(await cli('rollback', '--run', 'runs/R3', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 1, 'something is left to do by hand');
   const r = rollbackOf(run)!;
@@ -166,6 +176,7 @@ const changeRule = async (id: string) => {
 const script = () => (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script;
 
 test('a changed rule SailPoint still holds: the rollback leaves the live one alone and says the request is open', async () => {
+  env.prd.ext.noCancel = true;
   const run = await changeRule('R21');
   assert.equal(await cli('rollback', '--run', 'runs/R21', '--actor', 'test-deployer', '--reason', 'test'), 1);
   const r = rollbackOf(run)!;
@@ -199,4 +210,36 @@ test('a rule that SailPoint\'s new checks refuse: said in words, with who can sw
   const code = '{"text":"[{\\"line\\":2,\\"message\\":\\"Remove reference to PreparedStatement\\"},{\\"line\\":9,\\"message\\":\\"Remove reference to executeQuery\\"}]"}';
   assert.match(ruleRefused(code, 'Names', 'prd', false)!, /code that uses PreparedStatement, executeQuery in prd right now, so connector rule Names was not saved\. If it worked before/);
   assert.equal(ruleRefused('Illegal value "x" for field "name".', 'Names', 'prd', false), null);
+});
+
+test('a rollback cancels the request of a rule that still waits, so nobody can approve it later', async () => {
+  const run = await ship('R40');
+  assert.match(kept(run).assignedTo!.join(), /Acme Admin/);
+  assert.equal(await cli('rollback', '--run', 'runs/R40', '--actor', 'test-deployer', '--reason', 'test', '--delete-added'), 0);
+  const r = rollbackOf(run)!;
+  assert.deepEqual([r.requestsCancelled, r.requestsWaiting ?? [], r.manualCleanup], [['CONNECTOR_RULE::Acme Rule'], [], []]);
+  assert.equal([...env.prd.ext.ruleDrafts.values()][0].status, 'APPROVAL_CANCELLED');
+});
+
+test('a changed rule that still waits: the rollback cancels the change and the live one stays', async () => {
+  const run = await changeRule('R41');
+  assert.equal(await cli('rollback', '--run', 'runs/R41', '--actor', 'test-deployer', '--reason', 'test'), 0);
+  assert.deepEqual([rollbackOf(run)!.requestsCancelled, rollbackOf(run)!.restored, script()], [['CONNECTOR_RULE::Acme Rule'], [], 'return 1;']);
+});
+
+test('a request somebody else made since is left alone', async () => {
+  const run = await ship('R42');
+  Object.assign([...env.prd.ext.ruleDrafts.values()][0], { created: new Date(Date.now() + 60_000).toISOString() });
+  await cli('rollback', '--run', 'runs/R42', '--actor', 'test-deployer', '--reason', 'test', '--delete-added');
+  assert.deepEqual([rollbackOf(run)!.requestsCancelled, rollbackOf(run)!.requestsWaiting], [undefined, ['CONNECTOR_RULE::Acme Rule']]);
+});
+
+test('requests an earlier version left open: "Check again" cancels them', async () => {
+  const run = await ship('R43');
+  env.prd.ext.noCancel = true;
+  await cli('rollback', '--run', 'runs/R43', '--actor', 'test-deployer', '--reason', 'test', '--delete-added');
+  assert.equal(rollbackOf(run)!.requestsWaiting!.length, 1);
+  env.prd.ext.noCancel = false;
+  const after = await checkRequestsWaiting(run, IscClient.fromEnv('ISC_DST'), 'test');
+  assert.deepEqual([after.requestsWaiting, after.requestsCancelled], [[], ['CONNECTOR_RULE::Acme Rule']]);
 });

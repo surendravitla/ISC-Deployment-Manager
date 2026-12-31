@@ -717,6 +717,14 @@
     "connector_rule_draft": [
       "/connector-rules/v1/{id}/draft"
     ],
+    "approvals": [
+      "/generic-approvals/v1",
+      "/v2025/generic-approvals"
+    ],
+    "approval_cancel": [
+      "/generic-approvals/v1/{id}/cancel",
+      "/v2025/generic-approvals/{id}/cancel"
+    ],
     "connector_rule": [
       "/connector-rules/v1/{id}",
       "/beta/connector-rules/{id}"

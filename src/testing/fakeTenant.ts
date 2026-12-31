@@ -785,7 +785,7 @@ export class FakeTenant {
         const key = `${t}::${it.self!.name}`;
         // With approvals on, an imported rule waits like one written by itself, and the live one stays.
         if (t === 'CONNECTOR_RULE' && this.ext.holdRules) {
-          this.ext.ruleDrafts.set(this.objects[key]?.self?.id ?? String(it.self!.id), { status: 'PENDING_APPROVAL', body: it.object });
+          this.ext.ruleDrafts.set(this.objects[key]?.self?.id ?? String(it.self!.id), { status: 'PENDING_APPROVAL', body: it.object, created: new Date().toISOString() });
           continue;
         }
         const keep = this.objects[key]?.self?.id ?? newId(key.split('::')[0]);
