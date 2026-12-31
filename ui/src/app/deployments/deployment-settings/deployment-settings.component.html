@@ -933,6 +933,10 @@
           <div class="panel-head"><h2 tabindex="-1" id="h-schedules">Drift and daily summary</h2></div>
           <div class="rows">
             <div class="row">
+              <label for="s-compare">Compare tenants again by itself every<span class="sub">Repeats the last comparison, so New deployment and Compare open with a list that is up to date. 0 = only when someone presses "Compare again". A plan always reads the tenants itself.</span></label>
+              <span class="inline"><input id="s-compare" type="number" min="0" max="168" [(ngModel)]="d.compare.every_hours" (ngModelChange)="touched()"> hours</span>
+            </div>
+            <div class="row">
               <label for="s-drift">Check for changes made outside the app every<span class="sub">0 = only when someone presses "Check now".</span></label>
               <span class="inline"><input id="s-drift" type="number" min="0" max="168" [(ngModel)]="d.drift.every_hours" (ngModelChange)="touched()"> hours</span>
             </div>

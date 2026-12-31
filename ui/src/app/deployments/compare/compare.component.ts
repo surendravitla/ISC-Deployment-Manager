@@ -1,3 +1,4 @@
+import { keepFresh } from '../keep-fresh';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -68,6 +69,16 @@ export class CompareComponent implements OnInit {
   readonly versions = signal<{ tenant: string; key: string; versions: ObjectVersion[]; cannot: string | null } | null>(null);
   readonly planning = signal<ObjectVersion | null>(null);
   readonly ticket = signal('');
+
+  constructor() {
+    // One the app made by itself meanwhile, unless somebody is reading a difference.
+    keepFresh(async () => {
+      const was = this.result();
+      if (!was || this.busy() || this.openRow()) return;
+      const at = (await this.api.compared()).tenants;
+      if (at && at > was.at && this.result() === was && !this.busy() && !this.openRow()) this.result.set(await this.api.comparison());
+    }, 60_000);
+  }
 
   async ngOnInit(): Promise<void> {
     try {

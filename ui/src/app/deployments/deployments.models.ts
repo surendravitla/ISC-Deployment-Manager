@@ -662,6 +662,7 @@ export interface Settings {
   deploy_rights: { types: string[]; groups: string[]; users: string[] }[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: { folder?: string; azure_blob?: boolean; s3?: { bucket: string; prefix?: string; region?: string }; keep_copies_days?: number; keep_deployments_days?: number; clean_live?: boolean };
+  compare: { every_hours: number };
   drift: { every_hours: number; keep_days: number; only_deployments: string[] };
   digest: { at?: string; time_zone?: string; days?: number[]; send_when_empty?: boolean };
   notifications: { events: string[]; email: { to: string[]; approver_group: boolean; requester: boolean }; time_zone?: string };

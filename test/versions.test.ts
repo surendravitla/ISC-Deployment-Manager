@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { getDeployment, lastTenantCompare, objectVersions, objectsWithVersions, planningOf, startDeploy, startPlan, startRollback, startTenantCompare, tenantsToCompare } from '../src/engine';
+import { comparedWhen, getDeployment, getScan, lastTenantCompare, objectVersions, objectsWithVersions, planningOf, runDueCompares, startDeploy, startPlan, startRollback, startScan, startTenantCompare, tenantsToCompare } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
@@ -111,4 +111,21 @@ test('a deployment opened before its plan is ready: the page learns that it is b
   await done(j);
   assert.equal(planningOf(o(), who('avery'), j.deploymentId), null, 'it has its page now');
   assert.equal((await getDeployment(o(), j.deploymentId, who('avery'))).plan.ticket, 'CHG9');
+});
+
+test('the last comparisons are made again by themselves, once they are older than the hours in Settings', async () => {
+  const later = (h: number) => new Date(Date.now() + h * 3600_000);
+  assert.deepEqual(await runDueCompares(o(), later(5)), [], 'nobody has compared anything yet');
+  await done(await startScan(o(), who('avery')));
+  await done(await startTenantCompare(o(), who('avery'), 'ISC_SRC', 'ISC_DST'));
+  assert.deepEqual(await runDueCompares(o(), later(0.5)), [], 'not due');
+  const was = getScan(o())!.at;
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(await runDueCompares(o(), later(1.1)), ['sandbox', 'tenants']);
+  assert.ok(getScan(o())!.at > was);
+  assert.deepEqual([getScan(o())!.by, lastTenantCompare(o(), who('avery'))!.by], ['automatic', 'automatic']);
+  assert.deepEqual(comparedWhen(o(), who('avery')), { sandbox: getScan(o())!.at, git: null, tenants: lastTenantCompare(o(), who('avery'))!.at });
+  const p = JSON.parse(readFileSync(o().policyPath, 'utf8'));
+  writeFileSync(o().policyPath, JSON.stringify({ ...p, compare: { every_hours: 0 } }));
+  assert.deepEqual(await runDueCompares(o(), later(50)), [], 'switched off');
 });

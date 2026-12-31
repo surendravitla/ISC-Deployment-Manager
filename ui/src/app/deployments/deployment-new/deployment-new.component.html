@@ -39,10 +39,12 @@
             </div>
             @if (from() === 'git' && !g.repository) { <div class="callout bad off" role="status"><app-icon name="block" [size]="20" /><div><p><strong>No Git repository is set.</strong> An admin adds its address and access token under Settings, Connections.</p></div></div> }
           }
+          @if (scan(); as s) { <p class="panel-note last-compared"><strong>Last compared: {{ when(s.at) }}</strong>{{ s.by === 'automatic' ? ', automatically' : ' by ' + s.by }}</p> }
+          @if (newer(); as n) { <div class="callout info" role="status"><app-icon name="info" [size]="20" /><div><p>A newer comparison is ready ({{ when(n.at) }}). Your chosen objects stay chosen.</p><div class="actions"><button class="btn" type="button" (click)="useNewer(n)">Show the new list</button></div></div></div> }
           @if (scanning()) { <div class="panel-note busy" role="status"><span class="spin"></span>{{ scanStep() || 'Starting' }}...</div> }
           @if (scan() && otherRef() && !scanning()) { <div class="callout off" role="alert"><app-icon name="alert" [size]="20" /><div><p><strong>This list is of {{ otherRef() }}, not {{ gitRef() }}.</strong> Press "Read Git again" to compare {{ gitRef() }} before you plan.</p></div></div> }
           @if (!scanning() && scan(); as s) {
-            <p class="panel-note">Compared {{ when(s.at) }} by {{ s.by }}. {{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }} has <strong>{{ counts().new | number }} {{ counts().new === 1 ? 'object that is' : 'objects that are' }} new</strong> for {{ s.target }} and <strong>{{ counts().changed | number }} that {{ counts().changed === 1 ? 'differs' : 'differ' }}</strong> there.
+            <p class="panel-note">{{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }} has <strong>{{ counts().new | number }} {{ counts().new === 1 ? 'object that is' : 'objects that are' }} new</strong> for {{ s.target }} and <strong>{{ counts().changed | number }} that {{ counts().changed === 1 ? 'differs' : 'differ' }}</strong> there.
               {{ s.onlyInTarget | number }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>
             @if (s.notMoved?.length) {
               <div class="callout info" role="status"><app-icon name="info" [size]="20" /><div>

@@ -44,6 +44,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/owners/remembered', (o, v) => E.rememberedOwners(o, v)),
   route('POST', '/deployments/owners/forget', (o, v, _p, b) => E.forgetOwner(o, v, { tenant: text(b.tenant), from: text(b.from) })),
   route('GET', '/deployments/capabilities', (o, v) => E.capabilities(o, v)),
+  route('GET', '/deployments/compared', (o, v) => E.comparedWhen(o, v)),
   route('GET', '/deployments/scan', (o) => E.getScan(o)),
   route('GET', '/deployments/scan/git', (o) => E.getScan(o, true)),
   route('POST', '/deployments/scan', (o, v, _p, b) => E.startScan(o, v, { git: b.from === 'git', ref: text(b.ref) || undefined }), 202),

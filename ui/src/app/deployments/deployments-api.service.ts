@@ -39,6 +39,9 @@ export class DeploymentsApiService {
     return this.get<DeployProgress>(`deployments/${encodeURIComponent(id)}/progress`);
   }
 
+  /** When each comparison was made. */
+  compared(): Promise<{ sandbox: string | null; git: string | null; tenants: string | null }> { return this.get('deployments/compared'); }
+
   scan(git = false): Promise<ScanResult | null> {
     return this.get<ScanResult | null>(git ? 'deployments/scan/git' : 'deployments/scan');
   }

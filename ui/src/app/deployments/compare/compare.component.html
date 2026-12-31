@@ -20,7 +20,7 @@
       </div>
       @if (tenants().length < 2) { <p class="quiet">The app needs a connection to at least two tenants for this. An admin adds them under Settings, Connections.</p> }
       @if (result(); as r) {
-        <p class="quiet">{{ r.left }} and {{ r.right }}, compared {{ when(r.at) }} by {{ r.by }}. {{ r.same | number }} objects are the same.</p>
+        <p class="quiet"><strong>Last compared: {{ when(r.at) }}</strong>{{ r.by === 'automatic' ? ', automatically' : ' by ' + r.by }}. {{ r.left }} and {{ r.right }}: {{ r.same | number }} objects are the same.</p>
         <div class="actions" role="group" aria-label="Which differences">
           <button class="btn" type="button" [attr.aria-pressed]="!show()" [class.on]="!show()" (click)="show.set('')">All {{ rows().length | number }}</button>
           <button class="btn" type="button" [attr.aria-pressed]="show() === 'changed'" [class.on]="show() === 'changed'" (click)="show.set('changed')">Different</button>

@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-384 cases. On a real tenant: 325 yes, 6 planned only, 37 not yet, 16 not needed there. A note says when only part of a case was tried.
+385 cases. On a real tenant: 325 yes, 6 planned only, 38 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -540,3 +540,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 382 | A changed connector rule is approved in SailPoint after the checks, then rolled back | That is this deployment going live, so the app does not ask about a later change. Other code is still said | ruleapproval | Not yet |
 | 383 | A connector rule is changed that sources have in their settings | The plan names the sources, and only the code counts as changed | ruleapproval | Not yet |
 | 384 | A source of Active Directory, Entra ID or SharePoint keeps its before and after rules in a list (nativeRules) | A rule that is missing stops the plan, the rule goes in before the source, and a changed rule names the source | needs, ruleapproval | Not yet |
+| 385 | A comparison is older than the hours in Settings | It is made again by itself, and the page says when. Objects that are being chosen stay chosen, and the new list is offered | versions | Not yet |

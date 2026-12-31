@@ -10,6 +10,7 @@ import { ListView } from '../../ui/list-view';
 import { PagerComponent } from '../../ui/pager.component';
 import { Checks, DependencyResult, Estimate, JobRecord, ScanObject, ScanResult, Template, Attachment } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
+import { keepFresh } from '../keep-fresh';
 import { DraftService } from './draft.service';
 import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, timeWords, typeCounts, typeWords, when } from '../deployments.utils';
 
@@ -30,6 +31,8 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
 
   readonly caps = this.frame.caps;
   readonly scan = signal<ScanResult | null>(null);
+  /** One the app made by itself while objects were being chosen here: shown when asked for. */
+  readonly newer = signal<ScanResult | null>(null);
   /** Where the objects come from: the sandbox, or one commit of the Git repository. */
   readonly from = signal<'sandbox' | 'git'>('sandbox');
   readonly gitRef = signal('');
@@ -45,6 +48,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   async chooseFrom(from: 'sandbox' | 'git'): Promise<void> {
     if (from === this.from()) return;
     this.from.set(from);
+    this.newer.set(null);
     this.selected.set(new Set());
     this.deletes.set(new Set());
     this.error.set(null);
@@ -286,6 +290,8 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   });
   readonly allVisibleSelected = computed(() => this.visible().some((o) => !o.shared) && this.visible().every((o) => o.shared || this.selected().has(o.key)));
 
+  constructor() { keepFresh(() => this.seeNewer(), 60_000); }
+
   async ngOnInit(): Promise<void> {
     try {
       const [caps, scan] = await Promise.all([this.frame.load(), this.api.scan()]);
@@ -389,6 +395,24 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     if (plan?.status === 'running') await this.followPlan(plan).catch((e) => this.formError.set(e instanceof Error ? e.message : 'Planning failed.'));
     else if (plan) this.api.forget('plan');
   }
+  /** The app repeats a comparison by itself. Nothing chosen: the page takes it. Otherwise it offers it, so the list doesn't change under somebody's hands. */
+  private async seeNewer(): Promise<void> {
+    const git = this.from() === 'git', was = this.scan();
+    if (!was || this.scanning() || this.planning() || this.newer()) return;
+    const at = (await this.api.compared())[git ? 'git' : 'sandbox'];
+    if (!at || at <= was.at) return;
+    const s = await this.api.scan(git);
+    if (!s || this.scanning() || this.scan() !== was || (this.from() === 'git') !== git) return;
+    if (this.selected().size || this.deletes().size) this.newer.set(s); else this.scan.set(s);
+  }
+
+  useNewer(s: ScanResult): void {
+    this.newer.set(null);
+    this.scan.set(s);
+    this.selected.set(new Set([...this.selected()].filter((k) => s.objects.some((o) => o.key === k))));
+    this.refreshEstimate();
+  }
+
   /** Another deployment being written to the same tenant: looked at again while the page is open. */
   private async seeOther(): Promise<void> {
     const rows = await this.api.list().catch(() => null);
@@ -399,6 +423,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
 
   async compare(before?: JobRecord): Promise<void> {
     this.scanning.set(true);
+    this.newer.set(null);
     this.error.set(null);
     try {
       const job = before ?? this.api.keep('scan', await this.api.startScan(this.from() === 'git' ? this.gitRef().trim() : undefined));

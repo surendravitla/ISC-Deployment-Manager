@@ -1381,6 +1381,12 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     if (!featureOn(policyOf(o).extras, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
     if (from.ref) checkRef(from.ref);
   }
+  const work = scanWork(o, who.name, from);
+  return startJob(dataDirOf(o), 'scan', null, who.name, work);
+}
+
+/** What a comparison for New deployment does. The checks come at once, the reading when it is started. */
+function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: string }): (step: (s: string) => void) => Promise<object> {
   const src = from.git ? null : needClient(o, 'source');
   // What a deployment would go to: the first tenant of the path, whichever connection that is.
   const dst = needStageClient(stages(o)[0]);
@@ -1389,7 +1395,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
   const types = undefined;
   // Owners chosen for this target earlier are not differences: the compare uses them as a plan would.
   const owners = featureOn(policy.extras, 'owner_choice') ? readRemembered(dataDirOf(o))[dst.tenantName] ?? [] : [];
-  return startJob(dataDirOf(o), 'scan', null, who.name, async (step) => {
+  return async (step) => {
     step(src ? `Reading ${src.tenantName}` : 'Reading the Git repository');
     const raw = src ? await exportConfig(src, types, 'iscdm compare (sandbox)') : await fromGit(o, from.ref ?? '');
     const git = originOf(raw);
@@ -1425,7 +1431,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
       return { key, type, name: rest.join('::'), deletable: !!deleteFeature(type), ...(deleteFeature(type) ? { needs: deleteFeature(type)! } : {}), reason: deleteFeature(type) ? '' : notDeletedReason(type) };
     });
     const byHand = src ? await notMoved(src, dst) : [];
-    const result: ScanResult = { ...(byHand.length ? { notMoved: byHand } : {}), at: now(), by: who.name, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
+    const result: ScanResult = { ...(byHand.length ? { notMoved: byHand } : {}), at: now(), by: actor, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
     const dir = scanDir(o, !!git);
     makeDir(dir);
     // Kept so dependency suggestions on the New deployment page need no further tenant reads.
@@ -1433,7 +1439,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
     writeSealed(dataDirOf(o), join(dir, 'target.json'), target);
     writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2));
     return { objects: objects.length, new: objects.filter((x) => x.status === 'new').length, changed: objects.filter((x) => x.status === 'changed').length };
-  });
+  };
 }
 
 // ---------------------------------------------------------------------- new deployment: plan
@@ -1853,7 +1859,11 @@ export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null
   if (!a || !b) throw new EngineError('Choose two tenants the app has a connection to.', 400);
   if (left === right || a.tenant.baseUrl === b.tenant.baseUrl) throw new EngineError('Choose two different tenants.', 400);
   policyOf(o);
-  return startJob(dataDirOf(o), 'compare', null, viewer.name, async (step) => {
+  return startJob(dataDirOf(o), 'compare', null, viewer.name, compareWork(o, viewer.name, a, b));
+}
+
+function compareWork(o: EngineOptions, actor: string, a: IscClient, b: IscClient): (step: (s: string) => void) => Promise<object> {
+  return async (step) => {
     step(`Reading ${a.tenantName} and ${b.tenantName}`);
     const [x, y] = await Promise.all([exportConfig(a, undefined, 'iscdm compare tenants'), exportConfig(b, undefined, 'iscdm compare tenants')]);
     step('Comparing');
@@ -1865,19 +1875,58 @@ export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null
       const [left, right] = fromDifference(one(a), one(b), 500);
       return { path: c.path, left, right, ...(diff ? { diff } : left !== right ? {} : { diff: { lines: [], note: typeof a !== typeof b ? `Both say ${left}. One tenant keeps it as text, the other as ${typeof a === 'string' ? kind(b) : kind(a)}.` : 'The difference is in a part that is not shown, such as a password or a key.' } }) };
     };
-    const out: TenantComparison = { at: now(), by: viewer.name, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
+    const out: TenantComparison = { at: now(), by: actor, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
       same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length,
       changed: Object.fromEntries(Object.entries(res.changed).map(([k, cs]) => [k, cs.slice(0, 50).map(side)])),
       more: Object.fromEntries(Object.entries(res.changed).filter(([, cs]) => cs.length > 50).map(([k, cs]) => [k, cs.length - 50])) };
     makeDir(join(dataDirOf(o), 'cache'));
     writeSealed(dataDirOf(o), comparisonFile(o), out);
     return { onlyLeft: out.onlyLeft.length, onlyRight: out.onlyRight.length, changed: Object.keys(out.changed).length };
-  });
+  };
 }
+
+/** Who made a comparison that nobody asked for. */
+export const BY_ITSELF = 'automatic';
+const comparedLast = new Map<string, number>();
+
+/**
+ * Makes the last comparisons again once they are older than the hours in Settings, so a page opens with a list that is up to date. Only
+ * what somebody compared before; not while something is deployed or rolled back; and one that fails is tried again an interval later.
+ */
+export async function runDueCompares(o: EngineOptions, at = new Date()): Promise<string[]> {
+  const policy = policyOf(o), every = policy.compare.every_hours * 3600_000, done: string[] = [];
+  if (!every || listDeployments(o).some((x) => x.busy)) return done;
+  const due = (what: string, was?: string | null): boolean => {
+    const key = `${dataDirOf(o)}|${what}`, tried = comparedLast.get(key) ?? 0;
+    if (!was || at.getTime() - Date.parse(was) < every || at.getTime() - tried < every) return false;
+    comparedLast.set(key, at.getTime());
+    return true;
+  };
+  const quiet = () => undefined;
+  const one = async (what: string, work: () => (step: (s: string) => void) => Promise<object>) => {
+    try { await work()(quiet); done.push(what); } catch (e) { console.error(`The automatic comparison (${what}) failed: ${(e as Error).message}`); }
+  };
+  const box = getScan(o), git = getScan(o, true), two = readComparison(o);
+  if (box && client(o, 'source') && due('sandbox', box.at)) await one('sandbox', () => scanWork(o, BY_ITSELF, {}));
+  if (git?.git && featureOn(policy.extras, 'git_deploy') && due('git', git.at)) await one('git', () => scanWork(o, BY_ITSELF, { git: true, ref: git.git!.ref }));
+  if (two && due('tenants', two.at)) {
+    const of = (name: string) => sailpointConnections(o).find((c) => sameTenant(c.client.tenantName, name))?.client, a = of(two.left), b = of(two.right);
+    if (a && b) await one('tenants', () => compareWork(o, BY_ITSELF, a, b));
+  }
+  return done;
+}
+
+/** When each comparison was made, for a page that is open: small enough to ask for every minute. */
+export function comparedWhen(o: EngineOptions, viewer: Viewer | null): { sandbox: string | null; git: string | null; tenants: string | null } {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  return { sandbox: getScan(o)?.at ?? null, git: getScan(o, true)?.at ?? null, tenants: readComparison(o)?.at ?? null };
+}
+
+const readComparison = (o: EngineOptions): TenantComparison | null => { try { return readSealed<TenantComparison>(dataDirOf(o), comparisonFile(o)); } catch { return null; } };
 
 export function lastTenantCompare(o: EngineOptions, viewer: Viewer | null): TenantComparison | null {
   if (!viewer) throw new EngineError('Sign in first.', 401);
-  try { return readSealed<TenantComparison>(dataDirOf(o), comparisonFile(o)); } catch { return null; }
+  return readComparison(o);
 }
 
 /** Starts the plan for the next stage, reusing this deployment's verified bundle and the author's checks. */
@@ -2276,7 +2325,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCredentials(o), () => runDueApis(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
+    for (const step of [() => runPausedReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCompares(o), () => runDueCredentials(o), () => runDueApis(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
       try {
         await step();
       } catch {

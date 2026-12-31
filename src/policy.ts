@@ -132,6 +132,7 @@ export interface Policy {
   /** Copies of the evidence (plan, approvals, deploy, verification, report) kept outside the app. */
   evidence: EvidenceSettings;
   /** Regular check for changes made directly in the target tenants (not through this app). */
+  compare: CompareSettings;
   drift: DriftSettings;
   /** A regular summary for approvers and deployers of what is waiting for them. */
   digest: DigestSettings;
@@ -150,6 +151,11 @@ export interface TemplateSpec {
   checks?: Partial<Checks>;
   include_dependencies?: 'required' | 'all' | false;
   title?: string;
+}
+
+export interface CompareSettings {
+  /** Hours after which the last comparison of two tenants is made again by itself (0 = only when someone asks for it). */
+  every_hours: number;
 }
 
 export interface DriftSettings {
@@ -365,6 +371,7 @@ export const DEFAULT_POLICY: Policy = {
   deploy_rights: [],
   approval_rules: [],
   evidence: {},
+  compare: { every_hours: 1 },
   drift: { every_hours: 0, keep_days: 365 },
   digest: {},
   templates: [],
@@ -461,6 +468,7 @@ export function loadPolicy(path?: string | null): Policy {
     ticket: { ...d.ticket, ...f.ticket },
     checks: { ...(f.checks ?? {}) },
     evidence: { ...(f.evidence ?? {}) },
+    compare: { every_hours: Math.min(168, Math.max(0, Math.floor(Number(f.compare?.every_hours ?? d.compare.every_hours) || 0))) },
     drift: { ...d.drift, ...(f.drift ?? {}) },
     digest: { ...(f.digest ?? {}) },
     rate_limits: {
