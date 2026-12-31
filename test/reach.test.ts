@@ -32,11 +32,12 @@ test('every kind of object says whom it touches, and how', async () => {
     t.add(item('WORKFLOW', 'Cleanup', { enabled: true, executionCount: 12, description: t === sbx ? 'a' : 'b', trigger: { type: 'EVENT', attributes: { id: 'idn:identity-deleted' } }, definition: { start: 'end', steps: { end: { type: 'success' } } } }));
   }
   sbx.add(item('SOURCE', 'New App', { connectorAttributes: {} }));
+  sbx.add(item('WORKFLOW', 'Asleep', { enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'end', steps: { end: { type: 'success' } } } }));
   prd.entitlements = [{ id: 'e1', name: 'crm-user', source: 'HR' }];
   prd.addIdentity('s1', 'Sue Sales', 'Staff', { dept: 'Sales', dept2: 'Finance', lcs: 'active', lcs2: 'leaver' }, [{ type: 'ACCESS_PROFILE', name: 'CRM Users' }]);
   prd.addIdentity('s2', 'Sam Sales', 'Staff', { dept: 'Sales', dept2: 'Sales', lcs: 'active', lcs2: 'active' });
   prd.accountsOn.set('s1', ['HR']);
-  const keys = ['SOURCE::HR', 'SOURCE::New App', 'IDENTITY_PROFILE::Staff', 'LIFECYCLE_STATE::leaver', 'ACCESS_PROFILE::CRM Users', 'GOVERNANCE_GROUP::Approvers', 'TRANSFORM::Lonely', 'NOTIFICATION_TEMPLATE::Welcome', 'WORKFLOW::Cleanup'];
+  const keys = ['SOURCE::HR', 'SOURCE::New App', 'IDENTITY_PROFILE::Staff', 'LIFECYCLE_STATE::leaver', 'ACCESS_PROFILE::CRM Users', 'GOVERNANCE_GROUP::Approvers', 'TRANSFORM::Lonely', 'NOTIFICATION_TEMPLATE::Welcome', 'WORKFLOW::Cleanup', 'WORKFLOW::Asleep'];
   writeFileSync('select.txt', `${keys.join('\n')}\n`);
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R1', '--ticket', 'R1', '--author', 'a');
@@ -55,6 +56,7 @@ test('every kind of object says whom it touches, and how', async () => {
   says('TRANSFORM::Lonely', /Nothing in the target uses it, so no one is affected/, 0);
   says('NOTIFICATION_TEMPLATE::Welcome', /whole tenant: 4 people/, 4);
   says('WORKFLOW::Cleanup', /can't be counted before\. It has run 12 times so far/, null);
+  says('WORKFLOW::Asleep', /It is off after the deploy, so no one is affected/, 0);
   assert.match(readFileSync('runs/R1/plan.md', 'utf8'), /People affected by each object/);
   assert.match(reachInShort(plan.analysis.reach), /^Identity profile Staff: 2 people|^Notification/);
   assert.equal(reachInShort([{ key: 'ROLE::A', change: 'new', people: 0, what: 'x' }, { key: 'ROLE::B', change: 'new', people: 0, what: 'x' }]), 'None today. No one uses either of these objects yet, or their access stays the same.');

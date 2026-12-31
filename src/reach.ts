@@ -183,7 +183,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     if (type === 'IDENTITY_PROFILE') {
       if (isNew) {
         const src = String(planned?.authoritativeSource?.name ?? ''), there = target.get(`SOURCE::${src}`), n = there ? await s.accounts(String(there.self?.id ?? '')) : null;
-        return { people: n, what: !there ? 'New profile. Identities are created with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
+        return { people: there ? n : 0, what: !there ? 'New profile. Identities are created with the first aggregation of its source.' : n === null ? `New profile on the source ${src}. ${notCounted}`
           : `New profile. Its source ${src} has ${n === 0 ? 'no accounts yet. Identities are created with its first aggregation' : `${num(n)} ${n === 1 ? 'account' : 'accounts'}. SailPoint creates an identity for each one, unless it already belongs to another profile`}.${((c) => (c?.roles.length ? ` ${some(c.roles.map((r) => `${persons(r.people, 'gets', 'get')} the role ${r.name}`))} through its membership rule.` : ''))(inp.newcomers?.find((c) => c.profile === name))}` };
       }
       const smp = inp.samples?.[name];
@@ -213,7 +213,7 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
     if (type === 'WORKFLOW') {
       const w = a.workflows.find((x) => x.key === key), runs = Number(now?.executionCount), hit = started.find((x) => x.key === key);
       if (hit) return { people: hit.people, what: `This deployment ${hit.why === 'made' ? 'creates new identities' : 'changes identity attributes'}, which starts it about ${num(hit.people)} times.${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
-      return { people: null, what: `${w && !w.enabledAfter ? 'It is off after the deploy, so it does nothing to anybody.' : `${w?.trigger ?? 'It runs on its trigger'}. For whom can't be counted before.`}${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
+      return { people: w && !w.enabledAfter ? 0 : null, what: `${w && !w.enabledAfter ? 'It is off after the deploy, so no one is affected.' : `${w?.trigger ?? 'It runs on its trigger'}. For whom can't be counted before.`}${Number.isFinite(runs) && !isNew ? ` It has run ${num(runs)} ${runs === 1 ? 'time' : 'times'} so far.` : ''}` };
     }
     if (EVERYONE.has(type)) {
       const n = await count('*');
