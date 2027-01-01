@@ -398,7 +398,7 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
     if (m === 'POST' && path === '/source-apps/v1') {
       const b = body();
       if (!b.name || !b.description || !b.accountSource?.id || !byId('SOURCE', b.accountSource.id)) { send(400, { messages: [{ text: 'name, description and accountSource are required' }] }); return true; }
-      const obj = { id: id(), name: b.name, description: b.description, matchAllAccounts: b.matchAllAccounts === true, enabled: false, provisionRequestEnabled: false, appCenterEnabled: false, owner: null, accountSource: named('SOURCE', b.accountSource), accessProfiles: [] };
+      const obj = { id: id(), name: b.name, description: b.description, matchAllAccounts: b.matchAllAccounts === true, enabled: false, provisionRequestEnabled: false, appCenterEnabled: true, owner: null, accountSource: named('SOURCE', b.accountSource), accessProfiles: [] };
       store('APPLICATION', b.name, obj); f.writes.push({ op: 'create', key: `APPLICATION::${b.name}`, body: b }); send(201, shown(obj)); return true;
     }
     if ((mm = path.match(/^\/source-apps\/v1\/([^/]+)(\/access-profiles)?$/))) {

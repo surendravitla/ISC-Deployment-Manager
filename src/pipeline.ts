@@ -450,6 +450,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       if (late.some((k) => k.startsWith('SOURCE::'))) targetExport.objects = (await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf))).objects;
     }
   }
+  // What was filled in before the names is said of the object under the name it has there.
+  const nameThere = new Map(called.renamed.map((x) => [x.key, x.to]));
+  for (const a of sub.applied) { const k = nameThere.get(a.key); if (k) a.key = k; }
   if (called.renamed.length) say(`${called.renamed.length} object${called.renamed.length === 1 ? ' has' : 's have'} another name in ${target.tenantName}`);
   if (called.renamed.length || called.applied.length) {
     run.save(NAMES_FILE, { map: naming.changes(), renamed: called.renamed });
@@ -691,6 +694,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     return c ? [`${k}: SailPoint doesn't let ${word} be changed (it is "${c.target}" in ${target.tenantName}, and "${c.bundle}" here). Give the changed one a new name${k.startsWith('TRANSFORM::') ? ' and use that name where it is used' : ''}, or delete it in the target and plan again.`] : [];
   });
   const nameSaid = nameNotes(called, targetExport, target.tenantName, touched, answers);
+  if (o.rename) nameSaid.cautions = nameSaid.cautions.filter((c) => !c.id.startsWith('name-links:'));
   nameSaid.questions.push(...technical.filter((q) => touched.has(q.key)));
   nameSaid.blockers.push(...technical.filter((q) => touched.has(q.key) && !q.answer).map((q) => technicalBlocker(q, target.tenantName)));
   pc.cautions.push(...nameSaid.cautions, ...addressCautions((home?.other ?? []).map((x) => ({ ...x, key: naming.key(x.key) })).filter((x) => touched.has(x.key)), target.tenantName));

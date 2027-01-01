@@ -402,14 +402,14 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       return secretSafeWrite(none ? { ...c, body: { ...c.body, filter: had ? null : undefined } } : c, 'trigger_subscriptions', 'trigger_subscription', o);
     },
 
-    // SailPoint takes only the name, description and source of a new application. All the rest, its access profiles too, is set with a change.
+    // SailPoint takes only the name, description and source of a new application, and shows it in the Request Center unless it is told not to. All the rest, its access profiles too, is set with a change.
     APPLICATION: async (c) => {
       const key = `APPLICATION::${c.item.self?.name}`, b = c.body ?? {}, now = c.current?.object as any;
       const ids = (v: any): string[] => [...new Set((Array.isArray(v) ? v : []).map((x: any) => String(x?.id ?? '')).filter(Boolean))].sort();
       const ref = (type: string, v: any) => (v?.id ? { type, id: String(v.id), ...(v.name ? { name: String(v.name) } : {}) } : null);
       const ops: { op: string; path: string; value: unknown }[] = [], set = (field: string, value: unknown) => ops.push({ op: 'replace', path: `/${field}`, value });
       if ('description' in b && now && String(b.description ?? '') !== String(now.description ?? '')) set('description', String(b.description || b.name));
-      for (const f of APPLICATION_FLAGS) if (f in b && (b[f] === true) !== (now ? now[f] === true : f === 'matchAllAccounts' && b[f] === true)) set(f, b[f] === true);
+      for (const f of APPLICATION_FLAGS) if (f in b && (now ? (b[f] === true) !== (now[f] === true) : f !== 'matchAllAccounts')) set(f, b[f] === true);
       const owner = ref('IDENTITY', b.owner), source = ref('SOURCE', b.accountSource);
       if (owner && owner.id !== now?.owner?.id) set('owner', owner);
       if (now && source && source.id !== now.accountSource?.id) set('accountSource', source);

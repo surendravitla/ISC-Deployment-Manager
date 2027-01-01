@@ -260,6 +260,8 @@ test('a value for one object is kept under its name in the sandbox and holds und
     await plan(`V${i}`, ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
     const url = new Run(`runs/V${i}`).load<any>('bundle.json').objects.find((x: any) => x.self.type === 'SOURCE').object.connectorAttributes.url;
     assert.equal(url, i ? 'https://test.acme.example' : 'https://live.acme.example', key);
+    const said = json(`runs/V${i}/plan.json`);
+    if (!i) assert.deepEqual([said.substitutions.filter((x: any) => x.value === 'HR_URL').map((x: any) => x.key), said.cautions.filter((c: any) => /still has the sandbox value for connectorAttributes.url/.test(c.text))], [['SOURCE::HR-Prod'], []], 'said of the object there, and not as missing');
   }
 });
 

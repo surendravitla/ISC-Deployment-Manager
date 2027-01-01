@@ -161,6 +161,7 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
         else if (type === 'SOURCE' && /^nativeRules$/i.test(k) && Array.isArray(v)) out[k] = v.map((x, i) => is('CONNECTOR_RULE', x, undefined, `${p}[${i}]`));
         else if (type === 'SOURCE' && k === 'connectorName' && typeof v === 'string') { const tag = / \(tag: [^)]*\)$/.exec(v)?.[0] ?? ''; out[k] = `${is('CUSTOM_CONNECTOR', v.slice(0, v.length - tag.length), undefined, p)}${tag}`; }
         else if (type === 'SOURCE' && k === 'cloudDisplayName' && typeof v === 'string') out[k] = at(p, v, same(v, String(it.self?.name ?? '')) ? nameOf(to) : names.of('SOURCE', v)?.to ?? v);
+        else if (type === 'SOURCE' && k === 'cloudIdentityProfileName') out[k] = is('IDENTITY_PROFILE', v, undefined, p);
         else if (type === 'CONNECTOR_FILE' && k === 'source' && typeof v === 'string') out[k] = is('SOURCE', v, undefined, p);
         else if (type === 'CUSTOM_CONNECTOR' && k === 'connector' && typeof v === 'string') out[k] = is('CUSTOM_CONNECTOR', v, undefined, p);
         else out[k] = walk(v, p);
