@@ -33,7 +33,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A planned day** can be set for a deployment. The approver reads it, and who starts it.
 - **One time zone** on all pages and in all messages: the company's, from Settings.
 - **Steps after the deployment**: "add the members to the new group" can be planned with the check, with a person who is reminded. The deployment is finished when it is done.
-- **Checked again right before the deployment.** The same checks run once more before anything is written. What was solved or changed is shown and kept as evidence. Something new, or worse than in the plan, stops the deployment and sends the plan back; its developer and its approvers get the difference.
+- **Checked again right before the deployment.** The same checks run once more before anything is written. What was solved or changed is shown and kept as evidence. Something new, or worse than in the plan, stops the deployment and sends the plan back; its developer and its approvers get the difference. Members of a group never stop it, because they never come along.
 - **Steps the app can see are not taken on trust.** Everybody the step names has to be in the group before "add the members" counts as done, and the page says who is missing.
 - **Levels that can't be finished are not saved** for Production, with the level and the reason.
 - **One choice for approvals**: No approval, A second person approves, Strict or Custom. Strict is at least two levels that apply to every change for Production, a change ticket and only this copy of the app, and a change of the approval rules then needs a second admin. Every change of these rules is named in the next change reports.

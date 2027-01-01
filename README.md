@@ -1277,8 +1277,8 @@ everybody the step names is in the group, found by email address. Marked as done
 
 **Checked again before the deployment.** Days can pass between the plan and the deployment, so the same checks run once more right before anything is
 written. What was solved or changed since is shown and goes into the evidence. Something new, or worse than in the plan, stops the deployment: nothing is
-written, its developer and those who approved it get the difference, and the new plan needs a new approval. Worse is more of what is missing, more than a
-tenth more people who get or lose access, or a higher risk. Started more than 4 hours before or after the planned time, the page says so first and the change report names it.
+written, its developer and those who approved it get the difference, and the new plan needs a new approval. Worse is more than a
+tenth more people who get or lose access, or a higher risk. The members of a group never stop it, because they never come along: the change is only said. Started more than 4 hours before or after the planned time, the page says so first and the change report names it.
 
 **Levels that can't be finished** are not saved for Production: one person approves one level only, and the author of a change none. The app works out the
 worst case, where somebody listed under Authors asks and the people a later level needs approved an earlier one, and says which level is short of whom.

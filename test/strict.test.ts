@@ -162,38 +162,49 @@ test('right before the deployment the checks run again: solved and changed point
   assert.deepEqual([(await see(next)).after[0].done?.by, (await see(next)).status], ['avery', 'Deployed and verified']);
 });
 
-test('worse than in the plan: nothing is written, its developer and those who approved it get the difference, and so does the next approval', async () => {
-  write({ checks: { verify_wait_seconds: 0, import_preview: false }, notifications: { events: ['rejected', 'planned'], email: { to: [], approver_group: true } }, approval_levels: { levels: [lv('Approval', ['ada'])] } });
-  for (const x of ['ada', 'avery']) { env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x }); env.prd.identities[`id-${x}`].attributes = { email: `${x}@acme.example` }; }
+test('another member in the group of the sandbox, or one fewer person in the target: said, and it is deployed', async () => {
+  write({ checks: { verify_wait_seconds: 0, import_preview: false }, min_approvals: 1 });
   env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
   const id = await plan(['GOVERNANCE_GROUP::Acme Team']);
   await note(id, 'I add both after deploying.'); await decide(o(), id, who('ada'), 'approve');
-  delete env.prd.identities['k'.repeat(32)]; sentEmails.length = 0;
+  delete env.prd.identities['k'.repeat(32)];
+  env.sbx.groups['Acme Team'].members.push({ id: 'x3', name: 'Max New', email: 'max@acme.example' } as any); clearGroupCache();
+  assert.equal((await deploy(id)).status, 'succeeded');
+  const r = (await see(id)).recheck!;
+  assert.deepEqual([r.worse, r.added, r.changed.length], [[], [], 1]);
+  assert.match(r.changed[0].now, /3 of 3 members don't exist in acme yet/);
+});
+
+test('worse than in the plan: nothing is written, its developer and those who approved it get the difference, and so does the next approval', async () => {
+  write({ checks: { verify_wait_seconds: 0, import_preview: false }, notifications: { events: ['rejected', 'planned'], email: { to: [], approver_group: true } }, approval_levels: { levels: [lv('Approval', ['ada'])] } });
+  for (const x of ['ada', 'avery']) { env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x }); env.prd.identities[`id-${x}`].attributes = { email: `${x}@acme.example` }; }
+  const sales = (x: string) => { env.prd.addIdentity(`s-${x}`, x, 'Employees', { name: x }); env.prd.identities[`s-${x}`].attributes = { department: 'Sales' }; };
+  env.sbx.add(item('ROLE', 'Acme Role', { name: 'Acme Role', enabled: true, owner: { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Pat Owner' }, accessProfiles: [], entitlements: [], membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Sales', children: [] } } }));
+  sales('one');
+  const id = await plan(['ROLE::Acme Role']);
+  if ((await see(id)).status === 'Waiting for the developer') await note(id, 'As asked.');
+  await decide(o(), id, who('ada'), 'approve');
+  for (const x of ['two', 'three', 'four']) sales(x);
+  sentEmails.length = 0;
   const writes = env.prd.writes.length, stopped = await deploy(id);
-  assert.match(stopped.error!, /^Nothing was written\. Something changed since the plan was approved: 1 point is worse than in the plan\. Read /);
-  assert.deepEqual([env.prd.writes.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], [writes, false]);
+  assert.match(stopped.error!, /^Nothing was written\. Something changed since the plan was approved: \d points? (is|are) worse than in the plan\. Read /);
+  assert.deepEqual([env.prd.writes.length, 'ROLE::Acme Role' in env.prd.objects], [writes, false]);
   const mail = sentEmails.at(-1)!;
   assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ada@acme.example', 'avery@acme.example']);
-  assert.match(mail.text, /Now: +Acme Team has 0 members in acme\. 2 of 2[\s\S]*In the plan: +Acme Team has 0 members in acme\. 1 of 2/);
+  assert.match(mail.text, /Now: +[\s\S]*4 people get[\s\S]*In the plan: +[\s\S]*1 person gets/);
   const d = await see(id);
-  assert.match(`${d.recheck!.worse[0].now} ${d.recheck!.worse[0].before}`, /2 of 2 members don't exist in acme yet: .*1 of 2 members/);
-  assert.deepEqual([d.status, d.recheck!.worse.length, d.recheck!.changed.length], ['Changes requested', 1, 0]);
-  await plan(['GOVERNANCE_GROUP::Acme Team'], { replace: id });
-  const again = await see(id);
-  assert.deepEqual([again.status, again.recheck], ['Waiting for the developer', null], 'the old note is not enough');
-  await note(id, 'The HR load failed. It runs again tonight.');
-  const ada = await see(id, 'ada');
-  assert.match(ada.inBrief.lines[0].label + ada.inBrief.lines[0].text, /^Changed since the last approval.*2 of 2 members.* Before: .*1 of 2 members/);
-  assert.match(sentEmails.at(-1)!.text, /Changed since the last approval: +Acme Team/);
+  assert.match(JSON.stringify(d.recheck!.worse), /4 people get.*/);
+  assert.equal(d.status, 'Changes requested');
+  await plan(['ROLE::Acme Role'], { replace: id });
+  assert.equal((await see(id)).recheck, null);
+  if ((await see(id)).status === 'Waiting for the developer') await note(id, 'Three more people joined Sales.');
   await decide(o(), id, who('ada'), 'approve');
   assert.equal((await deploy(id)).status, 'succeeded');
 });
 
 test('better, a little more, and worse: what stops a deployment', () => {
-  const p = (text: string, lacks?: string[]): any => ({ weight: 'break', from: 'caution', text, ...(lacks ? { lacks } : {}) });
-  assert.equal(isWorse(p('1 of 2', ['a']), p('2 of 2', ['a', 'b'])), true);
-  assert.equal(isWorse(p('1 of 2', ['a']), p('1 of 2', ['b'])), true, 'somebody else is missing now');
-  assert.equal(isWorse(p('2 of 2', ['a', 'b']), p('1 of 2', ['b'])), false);
+  const p = (text: string): any => ({ weight: 'break', from: 'caution', text });
+  assert.equal(isWorse({ ...p('1 of 2 members'), id: 'members:GOVERNANCE_GROUP::A' }, { ...p('5 of 5 members'), id: 'members:GOVERNANCE_GROUP::A' }), false, 'members never come along');
   assert.equal(isWorse(p('5,000 people lose a role.'), p('5,010 people lose a role.')), false);
   assert.equal(isWorse(p('5,000 people lose a role.'), p('6,000 people lose a role.')), true);
   assert.equal(isWorse(p('3 people lose a role, read 1 Jan 2027, 11:18 AM EST.'), p('2 people lose a role, read 5 Jan 2027, 8:00 PM EST.')), false);

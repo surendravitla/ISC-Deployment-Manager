@@ -618,7 +618,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 460 | Two and three levels in a pipeline, approved in the app | The review is level 1, and the app asks for the others in their order | pipelineapp | Not yet |
 | 461 | Started more than 4 hours before or after the planned time | Said at the button, and in the change report | strict, screens | Not yet |
 | 462 | The email to an approver | Says why this person is asked | screens | Not yet |
-| 463 | A point is worse at the deployment than in the plan: more is missing, more people lose access, a higher risk | Nothing is written. Its developer and its approvers get both versions, the old note is not enough, and the next approver reads the difference first | strict, screens | Not yet |
+| 463 | A point is worse at the deployment than in the plan: more people get or lose access, a higher risk | Nothing is written. Its developer and its approvers get both versions, the old note is not enough, and the next approver reads the difference first | strict, screens | Not yet |
 | 464 | A few people more or less than in the plan | Shown, and the deployment goes on | strict | Not yet |
 | 465 | Strict, and a level only for riskier changes | Two levels always apply to Production. Otherwise it is Custom | screens | Not yet |
 | 466 | Nobody confirms a change of the approval rules | It lapses after the days an approval for Production is valid. Said by email, in the activity and in the next change reports | strict | Not yet |
@@ -627,3 +627,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 469 | A name with a typing mistake, or the uid of a person, in a role or a level | Settings says it. For a uid it names the user name and puts it in with one click. Saving is never refused for it | strict, screens | Not yet |
 | 470 | The owner of an object is only in the tenant where it is renamed | The checks right before the deployment find nothing new | rename | Not yet |
 | 471 | The only person of a level wrote the change, in a pipeline approved in the app | The deployment says that nobody is left for the level | pipelineapp | Not yet |
+| 472 | Somebody joins or leaves the group in the sandbox between the approval and the deployment | It is deployed. The change is said under "Checked again" and the step after the deployment names who is missing | strict | Not yet |

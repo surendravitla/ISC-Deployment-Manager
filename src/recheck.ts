@@ -41,9 +41,12 @@ export const stopsIt = (r: Recheck): boolean => r.added.length + (r.worse?.lengt
 const more = (before: number, now: number): boolean => now > before * 1.1;
 const numbers = (t: string): number[] => (same(t).match(/\d[\d,]*/g) ?? []).map((x) => Number(x.replace(/,/g, '')));
 
+/** Members never come along with a group, so who is in it, here or in the sandbox, changes nothing about what is written: said, never a stop. */
+const isMembers = (x: { id?: string }): boolean => !!x.id?.startsWith('members:');
+
 /** Whether a point that was approved says something worse now. Where that can't be told from numbers or names, it counts as worse. */
 export function isWorse(old: Point, now: Point): boolean {
-  if (old.lacks && now.lacks) return now.lacks.some((x) => !old.lacks!.includes(x));
+  if (isMembers(now)) return false;
   const a = said(old), b = said(now), between = (t: string) => /between ([\d,]+) and ([\d,]+)/.exec(t)?.slice(1).map((x) => Number(x.replace(/,/g, '')));
   // Worked out from people picked at random: another pick gives another number.
   const ra = between(a), rb = between(b);
@@ -86,7 +89,7 @@ export async function checkAgain(run: Run, target: IscClient, policy: Policy, so
       solved: [...before].filter(([r]) => !after.has(r)).map(([ref, x]) => ({ ref, text: words(x) })),
       changed: both.filter((y) => !isWorse(y.old, y.x)).map(({ ref, old, x }) => ({ ref, before: words(old), now: words(x), checked: checkedLine(x.proof) })),
       worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...moreAccess(p, now), ...moreRisk(p, now)],
-      added: [...[...after].filter(([r]) => !before.has(r) && !any.has(r)).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
+      added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x)).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
         ...(now.blockers ?? []).filter((b) => !stops.includes(b.replace(/\d+/g, '#'))).map((b) => ({ text: plainKeys(b), checked: '' }))],
     };
     run.save(RECHECK_FILE, out);
