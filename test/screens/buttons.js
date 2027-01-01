@@ -826,7 +826,7 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     check('a uid and a name nobody has are said', await soon(async () => /471100 is the uid of jules\.moore/.test((await said.allInnerTexts()).join()) && /user name no\.such/.test((await said.allInnerTexts()).join())), await said.allInnerTexts());
     await admin.locator('#s-people').screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/uid.png` });
     await admin.getByRole('button', { name: 'Use jules.moore' }).click();
-    check('the user name takes its place', /jules\.moore/.test(await admin.getByLabel('Who can open Deployments people').inputValue()) && !/471100/.test(await admin.getByLabel('Who can open Deployments people').inputValue()));
+    check('the user name takes its place', await soon(async () => /jules\.moore/.test(await admin.getByLabel('Who can open Deployments people').inputValue()) && !/471100/.test(await admin.getByLabel('Who can open Deployments people').inputValue())));
     await setSettings({ 'people.viewers': before });
   });
   await step('levels', async () => {

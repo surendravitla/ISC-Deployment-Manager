@@ -174,7 +174,7 @@ test('more approvals are asked for than people may give: the deployment says so,
   policy({ min_approvals: 2, roles: { approvers: { groups: ['Acme Approvers'], users: ['ada'] }, deployers: { users: ['dee'] }, authors: { users: ['avery'] } } });
   const id = await create();
   const few = async () => (await getDeployment(o(), id, who('dee'))).approval.tooFew;
-  assert.match((await few()) ?? '', /^"Approval" needs 2 approvals from the group Acme Approvers or ada, but only 1 of them is able to give one \(the person who asked for the deployment doesn't count\)/);
+  assert.match((await few()) ?? '', /^"Approval" needs 2 approvals from the group Acme Approvers or ada, but only 1 of them is able to give one \(whoever wrote the change or approved another level doesn't count\)/);
   policy({ min_approvals: 2, roles: { approvers: { groups: ['Acme Approvers'], users: ['ada', 'cleo'] }, deployers: { users: ['dee'] }, authors: { users: ['avery'] } } });
   assert.equal(await few(), null);
   assert.deepEqual([await atOnce(yes(id, 'cleo')), await atOnce(yes(id, 'ada'))], [['ok'], ['ok']]);

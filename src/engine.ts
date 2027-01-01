@@ -1070,7 +1070,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
     // Who approved another level can't approve this one too.
     const n = await peopleIn(r, [...wrote, ...[...valid].filter((x) => !r.have.some((h) => h.toLowerCase() === x))], client(o, 'target'));
     if (n === null || n >= r.count) continue;
-    tooFew = `"${r.name}" needs ${r.count === 1 ? '1 approval' : `${r.count} approvals`} from ${[...r.groups.map((g) => `the group ${g}`), ...r.users].join(' or ')}, but ${n ? `only ${n} of them ${n === 1 ? 'is' : 'are'}` : 'nobody there is'} able to give one (whoever wrote the change, and whoever approved another level, doesn't count). An admin adds people to it, or changes the level under Settings, People and approvals.`;
+    tooFew = `"${r.name}" needs ${r.count === 1 ? '1 approval' : `${r.count} approvals`} from ${[...r.groups.map((g) => `the group ${g}`), ...r.users].join(' or ')}, but ${n ? `only ${n} of them ${n === 1 ? 'is' : 'are'}` : 'nobody there is'} able to give one (whoever wrote the change or approved another level doesn't count). An admin adds people to it, or changes the level under Settings, People and approvals.`;
     break;
   }
   return {
