@@ -62,6 +62,9 @@ Configuration Hub approvals when they are switched on.
 | Deploy from Git, by pull request on GitHub | Tested | Export, plan, review, deploy, verification and rollback between two tenants. `ci/github/` |
 | Secrets from `ISCDM_SECRET_` variables; replacing one already set | Tested | The value is read when deploying and kept nowhere |
 | Planned deletes | Tested | Forms; other types use the same route |
+| Names per tenant: an object with another name in the target, and everything that names it | Untested | Cloud rules, tenant settings, notification templates and lifecycle states keep their names |
+| Renaming one object in a tenant, with the texts that have the old name | Untested | Not for transforms, cloud rules, connectors, lifecycle states and tenant settings |
+| Technical names of sources in code, the sandbox's own address in workflows and emails | Untested | The technical name is read from SailPoint's activity log |
 | Retiring an application: sources, roles, access profiles, identity profiles deleted | Tested | One application with 250 accounts, and one identity profile |
 | Owners chosen or matched in the target | Tested | |
 | Drift: changes made outside the app | Tested | |
