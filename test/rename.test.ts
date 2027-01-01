@@ -18,7 +18,7 @@ const owner = { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Acme User 1' };
 beforeEach(async () => {
   env = await setup(); clearGroupCache(); mkdirSync(join(env.dir, 'data'), { recursive: true }); policy();
   const p = env.prd, ref = (type: string, name: string) => ({ type, id: p.objects[`${type}::${name}`].self!.id, name });
-  p.add(item('SOURCE', 'HR_Database', { name: 'HR_Database', owner, connectorAttributes: { cloudDisplayName: 'HR_Database' } }));
+  p.add(item('SOURCE', 'HR_Database', { name: 'HR_Database', owner, connectorAttributes: { cloudDisplayName: 'HR_Database', cloudIdentityProfileName: 'Employees' } }));
   p.add(item('TRANSFORM', 'Mail', { name: 'Mail', type: 'accountAttribute', attributes: { sourceName: 'HR_Database', attributeName: 'mail' } }));
   p.add(item('IDENTITY_PROFILE', 'Employees', { name: 'Employees', priority: 30, authoritativeSource: ref('SOURCE', 'HR_Database'), identityAttributeConfig: { enabled: true, attributeTransforms: [{ identityAttributeName: 'email', transformDefinition: { type: 'reference', attributes: { id: 'Mail' } } }] } }));
   p.add(item('ACCESS_PROFILE', 'Read', { name: 'Read', description: 'Read', enabled: false, requestable: false, entitlements: [], owner, source: ref('SOURCE', 'HR_Database') }));

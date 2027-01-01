@@ -49,6 +49,8 @@ export function asRenamed(doc: ExportDoc, r: Rename): ExportDoc {
     if (!v || typeof v !== 'object') return v;
     const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
     if (v.type === r.type && typeof v.name === 'string' && is(v)) out.name = r.to;
+    // SailPoint writes the profile's name into its source by itself.
+    if (r.type === 'IDENTITY_PROFILE' && v.cloudIdentityProfileName === r.from) out.cloudIdentityProfileName = r.to;
     if (r.type === 'SOURCE' && typeof v.sourceName === 'string' && typeof v.sourceId === 'string' && is({ id: v.sourceId })) out.sourceName = r.to;
     return out;
   };

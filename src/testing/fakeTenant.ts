@@ -422,7 +422,8 @@ export class FakeTenant {
       it.self!.name = asked; (it.object as any).name = asked;
       if ((it.object as any).connectorAttributes?.cloudDisplayName) (it.object as any).connectorAttributes.cloudDisplayName = asked;
       this.add(it);
-      const shown = (v: any): void => { if (!v || typeof v !== 'object') return; if (v.type === kind && v.id === one![2] && typeof v.name === 'string') v.name = asked; Object.values(v).forEach(shown); };
+      const was = mine.split('::').slice(1).join('::');
+      const shown = (v: any): void => { if (!v || typeof v !== 'object') return; if (kind === 'IDENTITY_PROFILE' && v.cloudIdentityProfileName === was) v.cloudIdentityProfileName = asked; if (v.type === kind && v.id === one![2] && typeof v.name === 'string') v.name = asked; Object.values(v).forEach(shown); };
       Object.values(this.objects).forEach((x) => shown(x.object));
       this.writes.push({ op: 'rename', key: `${kind}::${asked}`, body: json() } as any);
       return this.send(res, 200, { ...it.object, id: one![2] });
