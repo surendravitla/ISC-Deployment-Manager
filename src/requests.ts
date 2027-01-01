@@ -30,6 +30,7 @@ const ROUTES: Route[] = [
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
     replace: text(b.replace) || undefined, restore: obj(b.restore) ? { run: text(obj(b.restore)!.run), side: obj(b.restore)!.side === 'after' ? 'after' : 'before' } : undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, nameAnswers: obj(b.nameAnswers) ? Object.fromEntries(Object.entries(obj(b.nameAnswers)!).filter(([, x]) => x === 'yes' || x === 'no')) as Record<string, 'yes' | 'no'> : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
+    rename: obj(b.rename) ? { key: text(obj(b.rename)!.key), to: text(obj(b.rename)!.to) } : undefined,
     workflowState: ['', 'follow', 'off'].includes(b.workflowState as string) ? b.workflowState as '' | 'follow' | 'off' : undefined,
     attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
     owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true, replaceOwn: b.replaceOwn === true, rememberFor: strings(b.rememberFor),

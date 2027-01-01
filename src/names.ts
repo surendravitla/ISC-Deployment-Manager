@@ -340,6 +340,13 @@ export function rememberPairs(dataDir: string, tenant: string, pairs: NamePair[]
   makeDir(dataDir);
   writeAtomic(fileOf(dataDir), JSON.stringify(all));
 }
+/** An object of a tenant has another name from now on: the pairs that hold it say so. */
+export function renameInPairs(dataDir: string, tenant: string, id: string, name: string): void {
+  const all = readPairs(dataDir);
+  if (!all[tenant]?.some((p) => plainId(p.toId) === plainId(id))) return;
+  all[tenant] = all[tenant].map((p) => (plainId(p.toId) === plainId(id) ? { ...p, to: name } : p));
+  writeAtomic(fileOf(dataDir), JSON.stringify(all));
+}
 export function forgetPairs(dataDir: string, tenant: string, toIds: string[]): void {
   const all = readPairs(dataDir), out = new Set(toIds);
   if (!all[tenant]?.some((p) => out.has(p.toId))) return;

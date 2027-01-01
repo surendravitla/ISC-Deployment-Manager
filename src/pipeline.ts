@@ -2,6 +2,7 @@
 import { fieldWords } from './words';
 import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, nameNotes, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
 import { addressCautions, ownAddress } from './tenantaddress';
+import { Rename, asRenamed, nameBack, namesOf as renameNames, renameCautions, renameNow } from './rename';
 import { askTechnical, asThere, technicalBlocker } from './technames';
 import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
@@ -76,6 +77,8 @@ export interface Plan {
   /** Objects that have another name in the target than where they come from. */
   renamed?: { key: string; to: string; why: 'rule' | 'pair'; guess?: boolean }[];
   nameQuestions?: NameQuestion[];
+  /** This deployment gives one object of the tenant another name. */
+  rename?: Rename;
   runId: string;
   /** Set on the earlier plan while the deployment is planned again; `failed` when the new plan didn't finish. */
   replanning?: { at: string; by: string; failed?: string };
@@ -235,6 +238,7 @@ export interface PlanOptions {
   namedThere?: Record<string, string[]>;
   /** What somebody answered about names, by the id of the question. */
   nameAnswers?: Record<string, NameAnswer>;
+  rename?: Rename;
   /** The sandbox, when the objects come from Git and nothing is read from it. */
   sandbox?: { name: string; baseUrl?: string } | null;
   /** A pipeline that has no memory of earlier deployments: neither the app nor a file of the repository gave it one. */
@@ -412,7 +416,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const nameRules = o.policy && featureOn(o.policy.extras, 'object_names') && !o.bringsBack && !o.fromTarget ? o.policy.extras.object_names : [];
   const keyBefore = ow.bundle;
   const cloudHere = new Set(ow.bundle.objects.filter((x) => x.self?.type === 'RULE').map((x) => String(x.self!.name).toLowerCase())), answers = { ...(o.policy?.extras.name_answers ?? {}), ...(o.nameAnswers ?? {}) };
-  let naming = new Names(nameRules, pairs, tenantNames, undefined, cloudHere), called = applyNames(ow.bundle, naming, answers);
+  const byRename = o.rename ? renameNames(o.rename, sourceBundle) : null;
+  let naming = byRename ?? new Names(nameRules, pairs, tenantNames, undefined, cloudHere), called = applyNames(ow.bundle, naming, answers);
   const sub = { bundle: called.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied, ...called.applied] };
   let bundle = sub.bundle;
   if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'}: Settings never deploy ${nd.left.length === 1 ? 'it' : 'them'} to ${target.tenantName}`);
@@ -424,9 +429,15 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
   await wholeStates(target, targetExport, bundle.objects.map(keyOf));
+  // The object gets its name first, so everything else is planned against the tenant as it is then.
+  if (o.rename) {
+    targetExport.objects = asRenamed(targetExport, o.rename).objects;
+    const known = answeredThere(called, targetExport);
+    for (const q of called.questions) if (known[q.id] === 'yes') answers[q.id] = 'yes';
+  }
   if (pairs.length || nameRules.length) {
     // The names the remembered objects have there today, and which rules are cloud rules there.
-    const today = new Names(nameRules, pairs, tenantNames, thereOf(targetExport, types), cloudHere), first = applyNames(keyBefore, today, answers), before = answeredThere(first, targetExport);
+    const today: Names = new Names(nameRules, pairs, tenantNames, thereOf(targetExport, types), cloudHere), first = applyNames(keyBefore, today, answers), before = answeredThere(first, targetExport);
     for (const [id, a] of Object.entries(before)) answers[id] = a;
     const again = Object.keys(before).length ? applyNames(keyBefore, today, answers) : first;
     const was = new Set(bundle.objects.map(keyOf)), late = again.bundle.objects.map(keyOf).filter((k) => !was.has(k));
@@ -454,7 +465,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (known.applied.length || asked.applied.length) { bundle = asked.bundle; sub.bundle = bundle; sub.applied.push(...known.applied, ...asked.applied); run.save('bundle.json', bundle); }
   }
   // A source is shown in each tenant under the name people chose there: an existing one keeps it.
-  const shownThere = new Map(targetExport.objects.filter((x) => x.self?.type === 'SOURCE').map((x) => [keyOf(x).toLowerCase(), (x.object as any)?.connectorAttributes?.cloudDisplayName]));
+  const shownThere = o.rename ? new Map<string, unknown>() : new Map(targetExport.objects.filter((x) => x.self?.type === 'SOURCE').map((x) => [keyOf(x).toLowerCase(), (x.object as any)?.connectorAttributes?.cloudDisplayName]));
   bundle.objects = bundle.objects.map((x) => {
     const shown = x.self?.type === 'SOURCE' ? shownThere.get(keyOf(x).toLowerCase()) : undefined, c = (x.object as any)?.connectorAttributes;
     return typeof shown === 'string' && shown && c && 'cloudDisplayName' in c && c.cloudDisplayName !== shown ? { ...x, object: { ...x.object, connectorAttributes: { ...c, cloudDisplayName: shown } } } : x;
@@ -624,6 +635,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
   }
+  if (o.rename) { const k = `${o.rename.type}::${o.rename.to}`; modifies[k] = [{ path: 'name', target: o.rename.from, bundle: o.rename.to }, ...(modifies[k] ?? [])]; }
   const replaceSecrets = !!(sourceBundle as { replaceSecrets?: boolean }).replaceSecrets;
   if (replaceSecrets) {
     // A secret to replace is a change of its own, also when nothing else in the source differs.
@@ -680,6 +692,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   nameSaid.questions.push(...technical.filter((q) => touched.has(q.key)));
   nameSaid.blockers.push(...technical.filter((q) => touched.has(q.key) && !q.answer).map((q) => technicalBlocker(q, target.tenantName)));
   pc.cautions.push(...nameSaid.cautions, ...addressCautions((home?.other ?? []).map((x) => ({ ...x, key: naming.key(x.key) })).filter((x) => touched.has(x.key)), target.tenantName));
+  if (o.rename) {
+    const inIt = new Set(bundle.objects.map(keyOf));
+    nameSaid.questions.push(...called.questions.filter((q) => inIt.has(q.key) && !nameSaid.questions.includes(q)));
+    for (const q of called.questions) if (q.kind === 'code' && inIt.has(q.key) && !touched.has(q.key) && q.answer !== 'yes') nameSaid.blockers.push(`${q.key} contains the name "${q.from}" in its code (${q.path}), and the app doesn't change code. Correct it after the rename, or confirm that it is right as it is.`);
+    pc.cautions.push(...renameCautions(o.rename, target.tenantName));
+  }
   if (o.noPairs && called.renamed.length) pc.cautions.push({ id: 'name-pairs', key: '', text: `This pipeline does not know what was deployed to ${target.tenantName} before, so it finds objects by the names in Settings only. An object somebody renamed since would be created a second time. Connect the pipeline to the app, or keep name-pairs.json of the last run in the repository.` });
   const routeBlockers: string[] = [...nameSaid.blockers, ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {
@@ -819,7 +837,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
-    ...(called.renamed.length ? { renamed: called.renamed } : {}), ...(nameSaid.questions.length ? { nameQuestions: nameSaid.questions } : {}), ...(o.fromTarget || o.bringsBack ? { fromTarget: true } : {}),
+    ...(called.renamed.length ? { renamed: called.renamed } : {}), ...(o.rename ? { rename: o.rename } : {}), ...(nameSaid.questions.length ? { nameQuestions: nameSaid.questions } : {}), ...(o.fromTarget || o.bringsBack ? { fromTarget: true } : {}),
     cautions: saidOnce([...(o.credential?.caution ? [{ id: 'credential', key: '', text: o.credential.caution }] : []), ...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))), ...(o.policy ? practiceCautions(o.policy, bundle, touched) : []),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
       ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
@@ -1302,11 +1320,13 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
     say(`SailPoint is running ${running.length} task${running.length === 1 ? '' : 's'} on ${target.tenantName} (${[...new Set(running)].join(', ')}). The deploy goes ahead; checks after it may see their effects.`);
     run.audit('tasks-running', actor, { tasks: running });
   }
+  if (p.rename) await renameNow(run, target, p.rename, actor, dataDirOfRun(run), say);
+  const unnamed = async (): Promise<void> => { if (p.rename && !run.has('deploy-journal.json') && !run.has('deploy.json')) await nameBack(run, target, actor, dataDirOfRun(run), say); };
   if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') {
     // Another import runs on the tenant: this deploy starts over when that is done, so it also sees what that one changed.
     for (let i = 0; ; i++) {
       try { return await applyAuto(run, target, actor, bundle, say, source, policy); } catch (e) {
-        if (!isOtherImport(e) || i >= 180) throw e;
+        if (!isOtherImport(e) || i >= 180) { if (!rl.isRateLimitWait(e)) await unnamed(); throw e; }
         await waitForOtherImport(target, say);
       }
     }
@@ -2585,6 +2605,7 @@ export const rollbackCutOff = (run: Run): { at: string; actor: string; only?: st
 export function checkPart(run: Run, wanted: string[], deleteAdded: boolean): string[] | undefined {
   const p = planLeft(run), there = new Set(keysOf(p).map((k) => k.toLowerCase())), unknown = wanted.filter((k) => !there.has(k.toLowerCase()));
   if (!wanted.length) throw new IscError('Choose at least one object to roll back.');
+  if (run.load<Plan>('plan.json').rename) throw new IscError('A new name is rolled back with everything that uses it. Roll back the whole deployment.');
   if (unknown.length) throw new IscError(`This deployment has no object ${unknown.slice(0, 5).join(', ')}, or it was rolled back already.`);
   if (run.load<DeployRecord | null>('deploy.json', null)?.deploy.status !== 'COMPLETE') throw new IscError('Only a finished deployment can be rolled back in parts. Roll back all of it, or resume it first.');
   const only = withParts(p, wanted), isNew = p.adds.filter((k) => only.includes(k) && !k.startsWith('DELETE::'));
@@ -2601,6 +2622,8 @@ export async function rollback(run: Run, target: IscClient, actor: string, reaso
   if (o.only) o = { ...o, only: checkPart(run, o.only, o.deleteAdded === true) };
   try {
     const rec = await rollbackNow(run, target, actor, reason, draftId, o, touch, () => { if (!run.load(ROLLING, null)) run.save(ROLLING, { at: now(), actor, ...(o.only ? { only: o.only } : {}) }); });
+    const why = o.only ? null : await nameBack(run, target, actor, dataDirOfRun(run), o.say);
+    if (why) { const p = run.load<Plan>('plan.json'); rec.notPutBack = [...(rec.notPutBack ?? []), { key: `${p.rename!.type}::${p.rename!.to}`, reason: why, fields: ['name'] }]; run.save('rollback.json', rec); }
     if (run.has(ROLLING)) run.save(ROLLING, null);
     return rec;
   } catch (e) {

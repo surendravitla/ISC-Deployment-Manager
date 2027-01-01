@@ -59,6 +59,7 @@ import { DriftReport, acceptDrift, baselineObjects, checkDrift, driftCount, drif
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { sameTenant, tenantWord } from './tenantname';
+import { Rename, notRenamed, usesOf } from './rename';
 import { ownAddress } from './tenantaddress';
 import { asThere } from './technames';
 import { answeredThere, NAMEABLE, NameAnswer, NamePair, rememberPairs, Names, applyNames, backNames, byRule, forgetPairs, pairsFor, readPairs, thereOf } from './names';
@@ -1491,6 +1492,8 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
 export interface NewDeployment {
   /** What the author answered about names, by the id of the question on the plan. */
   nameAnswers?: Record<string, NameAnswer>;
+  /** One object of the stage's tenant gets this name; `keys` is that object. */
+  rename?: { key: string; to: string };
   ticket: string;
   title: string;
   keys: string[];
@@ -1661,6 +1664,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
     req.workflowState = req.workflowState ?? before.workflowState;
     req.restore = req.restore ?? fixing.load<NewDeployment['restore'] | null>('restore.json', null) ?? undefined;
+    req.rename = req.rename ?? fixing.load<NewDeployment['rename'] | null>('rename.json', null) ?? undefined;
     // Planning a later stage again (another owner, say) goes on from the same verified deployment.
     if (before.previousRun && (req.stage ?? '') === (before.stage ?? '')) {
       if (req.keys?.length && (before.requested ?? []).some((k) => !req.keys.includes(k))) {
@@ -1672,7 +1676,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   const policy = policyOf(o);
   const ticket = (req.ticket || '').trim();
   if (policy.require_ticket && !ticket) throw new EngineError('Enter the change ticket.', 400);
-  const stage = req.stage || req.gitRef || req.previousRun || req.restore ? stageNamed(o, req.stage) : firstStage(o);
+  if (req.rename) { const why = featureOn(policy.extras, 'rename_objects') ? notRenamed(req.rename.key.split('::')[0]) : featureOffText('rename_objects'); if (why) throw new EngineError(why, 409); req.keys = [req.rename.key]; req.gitRef = undefined; req.restore = undefined; }
+  const stage = req.rename || req.stage || req.gitRef || req.previousRun || req.restore ? stageNamed(o, req.stage) : firstStage(o);
   const list = stages(o);
   const idx = list.findIndex((x) => x.name === stage.name);
   let previous: ReturnType<typeof previousState> | undefined;
@@ -1684,7 +1689,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (idx === 0 || previous.stage !== list[idx - 1].name) throw new EngineError(`${req.previousRun} isn't a ${idx > 0 ? list[idx - 1].name : 'previous'}-stage deployment.`, 400);
     const prev = openRun(o, String(req.previousRun))!;
     prevBundle = prev.has('bundle-source.json') ? prev.load<ExportDoc>('bundle-source.json') : prev.load<ExportDoc>('bundle.json');
-  } else if (idx > 0 && stage.requires_previous !== false && !req.restore) {
+  } else if (idx > 0 && stage.requires_previous !== false && !req.restore && !req.rename) {
     throw new EngineError(`${stage.name} only accepts deployments verified in ${list[idx - 1].name}. Open that deployment and choose "Deploy to ${stage.name}".`, 400);
   }
   const keys = prevBundle ? prevBundle.objects.map(keyOf) : [...new Set((req.keys || []).filter((k) => typeof k === 'string' && k.includes('::')))];
@@ -1704,9 +1709,9 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (!featureOn(policy.extras, 'git_deploy')) throw new EngineError(featureOffText('git_deploy'), 409);
   }
   const refused = sourceRefused(policy, prevBundle ? !!originOf(prevBundle) : !!gitRef);
-  if (refused && !again) throw new EngineError(refused, 409);
+  if (refused && !again && !req.rename) throw new EngineError(refused, 409);
   if (req.replaceSecrets && !featureOn(policy.extras, 'secret_replace')) throw new EngineError(featureOffText('secret_replace'), 409);
-  const src = prevBundle || gitRef || again ? null : needClient(o, 'source');
+  const src = prevBundle || gitRef || again || req.rename ? null : needClient(o, 'source');
   const dst = needStageClient(stage);
   const subs = policy.environments?.[stage.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? [];
   const given = cleanOwnerChoices(req.owners);
@@ -1739,7 +1744,9 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   if (given.length) run.audit('owners-chosen', who.name, { owners: given.map((c) => ({ from: c.from, to: c.to, standIn: !!c.standIn })), remembered: !!req.rememberOwners });
   if (again) { run.save('restore.json', req.restore); run.audit('earlier-version', who.name, { from: req.restore!.run, side: req.restore!.side, object: keys[0] ?? '', objects: keys.length }); }
   run.audit('requested', who.name, { objects: keys.length, stage: stage.name, previousRun: previous?.runId ?? null, checksChanged: Object.keys(cleanChecks(req.checks)) });
+  if (req.rename) { run.save('rename.json', req.rename); run.audit('rename-asked', who.name, { ...req.rename }); }
   const work = async (step: (s: string) => void) => {
+    let rename: Rename | undefined;
     const startedAt = Date.now();
     let bundle: ExportDoc;
     let removedFromGit: { commit: string; keys: string[] } | undefined;
@@ -1751,6 +1758,12 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     if (prevBundle) {
       step(`Reusing the bundle verified in ${previous!.stage} (${previous!.runId})`);
       bundle = prevBundle;
+    } else if (req.rename) {
+      step(`Reading ${dst.tenantName} to find what uses ${req.rename.key.split('::').slice(1).join('::')}`);
+      const all = await exportConfig(dst, undefined, `iscdm rename ${id}`, undefined, undefined, keys), found = await usesOf(dst, all, req.rename.key, req.rename.to);
+      rename = found.rename;
+      if (found.objects.length > policy.max_objects) throw new EngineError(`${found.objects.length.toLocaleString('en-US')} objects have that name in a text, and at most ${policy.max_objects.toLocaleString('en-US')} can be changed at once (Settings, Limits and links).`, 409);
+      bundle = { ...all, objects: found.objects };
     } else if (again) {
       step(req.restore!.run === BASELINE ? `Taking ${keys.length} object${keys.length === 1 ? '' : 's'} as ${dst.tenantName} had them before they were changed by hand` : `Taking ${keys[0]} as it was in ${req.restore!.run}`);
       bundle = { version: 1, timestamp: new Date().toISOString(), tenant: dst.tenantName, description: `iscdm bundle ${id}`, options: {}, objects: again } as unknown as ExportDoc;
@@ -1805,8 +1818,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again, sandbox: sandboxOf(o), nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
-      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again || !!rename, rename, sandbox: sandboxOf(o), nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again || rename ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
   };

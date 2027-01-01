@@ -410,6 +410,23 @@ export class FakeTenant {
 
     this.ext.lastContentType = String(req.headers['content-type'] ?? '');
     if (path.startsWith('/source-apps/') && req.headers['x-sailpoint-experimental'] !== 'true') return this.send(res, 400, { messages: [{ text: 'The X-SailPoint-Experimental header is required for this API.' }] });
+    // A new name for one object: what refers to it by its id shows the new name, a text keeps the old one.
+    const KINDS: Record<string, string> = { sources: 'SOURCE', 'identity-profiles': 'IDENTITY_PROFILE', roles: 'ROLE', 'access-profiles': 'ACCESS_PROFILE', 'source-apps': 'APPLICATION', workflows: 'WORKFLOW', 'form-definitions': 'FORM_DEFINITION', workgroups: 'GOVERNANCE_GROUP', 'sod-policies': 'SOD_POLICY', 'connector-rules': 'CONNECTOR_RULE', 'password-policies': 'PASSWORD_POLICY' };
+    const one = /^\/([a-z-]+)\/v1\/([^/]+)$/.exec(path), kind = one ? KINDS[one[1]] : undefined, mine = kind ? Object.keys(this.objects).find((k) => k.startsWith(`${kind}::`) && this.objects[k].self!.id === one![2]) : undefined;
+    if (mine && m === 'GET' && ['IDENTITY_PROFILE', 'CONNECTOR_RULE', 'PASSWORD_POLICY'].includes(kind!) && this.profileCounts[one![2]] === undefined) return this.send(res, 200, { ...this.objects[mine].object, id: one![2], name: this.objects[mine].self!.name });
+    const asked = mine && m === 'PATCH' && Array.isArray(json()) && json().length === 1 && json()[0].path === '/name' ? String(json()[0].value) : mine && m === 'PUT' && ['CONNECTOR_RULE', 'PASSWORD_POLICY'].includes(kind!) && json().name !== this.objects[mine].self!.name ? String(json().name) : undefined;
+    if (mine && asked !== undefined) {
+      if (this.failWrites.has(asked)) return this.send(res, this.failStatus, { error: 'simulated failure' });
+      const it = this.objects[mine];
+      delete this.objects[mine];
+      it.self!.name = asked; (it.object as any).name = asked;
+      if ((it.object as any).connectorAttributes?.cloudDisplayName) (it.object as any).connectorAttributes.cloudDisplayName = asked;
+      this.add(it);
+      const shown = (v: any): void => { if (!v || typeof v !== 'object') return; if (v.type === kind && v.id === one![2] && typeof v.name === 'string') v.name = asked; Object.values(v).forEach(shown); };
+      Object.values(this.objects).forEach((x) => shown(x.object));
+      this.writes.push({ op: 'rename', key: `${kind}::${asked}`, body: json() } as any);
+      return this.send(res, 200, { ...it.object, id: one![2] });
+    }
     if (m === 'GET' && path.startsWith('/source-apps/') && this.byHand[path]) return this.send(res, 200, this.byHand[path]);
     if (handleExtras(this as any, this.ext, m, path, url, json, raw, (status, b, headers) => {
       if (typeof b === 'string') { res.writeHead(status, { ...(headers ?? {}), ...this.dateHeader() }); res.end(b); } else this.send(res, status, b);

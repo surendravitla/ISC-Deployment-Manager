@@ -1,0 +1,86 @@
+// One object of a tenant gets another name: every text that has the old one changes with it, and a rollback gives it back.
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { decide, getDeployment, startDeploy, startPlan, startRollback } from '../src/engine';
+import { clearGroupCache } from '../src/roles';
+import { waitForJob } from '../src/jobs';
+import { pairsFor, rememberPairs } from '../src/names';
+import { item } from '../src/testing/fakeTenant';
+import { Env, setup } from './helpers';
+
+let env: Env;
+const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
+const who = (n: string) => ({ name: n, identityId: `id-${n}` }), one = (n: string) => ({ groups: [], users: [n] });
+const policy = (on = true) => writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: one('approver'), deployers: one('deployer') }, extras: { features: { rename_objects: on, source_details: true, applications: true, password_policies: true } } }));
+const owner = { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Acme User 1' };
+beforeEach(async () => {
+  env = await setup(); clearGroupCache(); mkdirSync(join(env.dir, 'data'), { recursive: true }); policy();
+  const p = env.prd, ref = (type: string, name: string) => ({ type, id: p.objects[`${type}::${name}`].self!.id, name });
+  p.add(item('SOURCE', 'HR_Database', { name: 'HR_Database', owner, connectorAttributes: { cloudDisplayName: 'HR_Database' } }));
+  p.add(item('TRANSFORM', 'Mail', { name: 'Mail', type: 'accountAttribute', attributes: { sourceName: 'HR_Database', attributeName: 'mail' } }));
+  p.add(item('IDENTITY_PROFILE', 'Employees', { name: 'Employees', priority: 30, authoritativeSource: ref('SOURCE', 'HR_Database'), identityAttributeConfig: { enabled: true, attributeTransforms: [{ identityAttributeName: 'email', transformDefinition: { type: 'reference', attributes: { id: 'Mail' } } }] } }));
+  p.add(item('ACCESS_PROFILE', 'Read', { name: 'Read', description: 'Read', enabled: false, requestable: false, entitlements: [], owner, source: ref('SOURCE', 'HR_Database') }));
+  p.add(item('WORKFLOW', 'Hello', { name: 'Hello', owner, enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'End', steps: { Say: { type: 'action', attributes: { text: 'New in HR_Database' } }, End: { type: 'success' } } } }));
+});
+afterEach(async () => { await env.stop(); });
+const ok = async (job: { id: string }) => { const d = await waitForJob(o().dataDir, job.id); assert.equal(d.status, 'succeeded', d.error); return d; };
+const plan = async (key: string, to: string, more: object = {}) => { const j = await startPlan(o(), who('author'), { ticket: 'R1', title: 'R1', keys: [], canaries: [], rename: { key, to }, ...more } as any); const d = await waitForJob(o().dataDir, j.id); return { id: j.deploymentId, error: d.error, d: d.status === 'succeeded' ? await getDeployment(o(), j.deploymentId, who('author')) : null }; };
+const obj = (k: string) => env.prd.objects[k]?.object as any;
+
+test('a source gets another name with every text that names it, and the old one back', async () => {
+  rememberPairs(o().dataDir, env.prd.name, [{ type: 'SOURCE', from: 'HR-Test', fromId: '1'.repeat(32), to: 'HR_Database', toId: env.prd.objects['SOURCE::HR_Database'].self!.id!, at: '' }]);
+  const a = await plan('SOURCE::HR_Database', 'SIRH'), p = a.d!.plan;
+  assert.deepEqual([p.adds, Object.keys(p.modifies).sort()], [[], ['SOURCE::SIRH', 'TRANSFORM::Mail']], a.error);
+  assert.deepEqual(p.modifies['SOURCE::SIRH'][0], { path: 'name', target: 'HR_Database', bundle: 'SIRH' });
+  assert.deepEqual([p.rename!.byId, p.rename!.feeds], [{ IDENTITY_PROFILE: 1, ACCESS_PROFILE: 1 }, [{ name: 'Employees' }]]);
+  assert.match(p.cautions!.map((c) => c.text).join('\n'), /HR_Database feeds the identity profile Employees[\s\S]*technical name of the source stays/);
+  assert.deepEqual(p.nameQuestions!.map((q) => [q.kind, q.key]), [['text', 'WORKFLOW::Hello']]);
+  assert.deepEqual(p.blockers ?? [], []);
+  assert.ok(obj('SOURCE::HR_Database'), 'a plan changes nothing');
+  const b = await plan('SOURCE::HR_Database', 'SIRH', { replace: a.id, nameAnswers: { [p.nameQuestions![0].id]: 'yes' } });
+  assert.deepEqual(Object.keys(b.d!.plan.modifies).sort(), ['SOURCE::SIRH', 'TRANSFORM::Mail', 'WORKFLOW::Hello'], b.error);
+  await decide(o(), a.id, who('approver'), 'approve');
+  await ok(await startDeploy(o(), a.id, who('deployer')));
+  assert.deepEqual([!!obj('SOURCE::HR_Database'), obj('SOURCE::SIRH').name, obj('TRANSFORM::Mail').attributes.sourceName, obj('WORKFLOW::Hello').definition.steps.Say.attributes.text, obj('IDENTITY_PROFILE::Employees').authoritativeSource.name], [false, 'SIRH', 'SIRH', 'New in SIRH', 'SIRH']);
+  assert.equal(pairsFor(o().dataDir, env.prd.name)[0].to, 'SIRH', 'still the same as the one in the sandbox');
+  await ok(await startRollback(o(), a.id, who('deployer'), 'x'));
+  assert.deepEqual([!!obj('SOURCE::SIRH'), obj('SOURCE::HR_Database').name, obj('TRANSFORM::Mail').attributes.sourceName, obj('WORKFLOW::Hello').definition.steps.Say.attributes.text], [false, 'HR_Database', 'HR_Database', 'New in HR_Database']);
+});
+
+test('what can not be renamed says why; a name that is taken; a name changed since the plan', async () => {
+  assert.match((await plan('SOURCE::HR_Database', 'HR_Database')).error!, /called HR_Database already/);
+  env.prd.add(item('SOURCE', 'Other', { name: 'Other', connectorAttributes: { cloudDisplayName: 'SIRH' } }));
+  assert.match((await plan('SOURCE::HR_Database', 'sirh')).error!, /already has SOURCE::Other, which is shown as sirh/);
+  assert.match((await plan('SOURCE::None', 'X')).error!, /SOURCE::None isn't in/);
+  await assert.rejects(plan('TRANSFORM::Mail', 'X'), /SailPoint doesn't let the name of a transform be changed/);
+  await assert.rejects(plan('RULE::X', 'Y'), /review again/);
+  policy(false);
+  await assert.rejects(plan('SOURCE::HR_Database', 'X'), /Rename an object in a tenant/);
+  policy();
+  const a = await plan('ACCESS_PROFILE::Read', 'Reader');
+  assert.deepEqual(Object.keys(a.d!.plan.modifies), ['ACCESS_PROFILE::Reader'], a.error);
+  await decide(o(), a.id, who('approver'), 'approve');
+  const it = env.prd.objects['ACCESS_PROFILE::Read']; delete env.prd.objects['ACCESS_PROFILE::Read']; it.self!.name = 'By hand'; (it.object as any).name = 'By hand'; env.prd.add(it);
+  const j = await startDeploy(o(), a.id, who('deployer')), d = await waitForJob(o().dataDir, j.id);
+  assert.match(d.error ?? '', /is called By hand in .* since the plan/);
+});
+
+test('every kind SailPoint lets be renamed', async () => {
+  const p = env.prd;
+  p.add(item('ROLE', 'A role', { name: 'A role', description: 'x', enabled: true, owner, accessProfiles: [], entitlements: [] }));
+  p.add(item('GOVERNANCE_GROUP', 'A group', { name: 'A group', description: 'x', owner }));
+  p.add(item('FORM_DEFINITION', 'A form', { name: 'A form', description: 'x', owner, formElements: [] }));
+  p.add(item('PASSWORD_POLICY', 'A policy', { name: 'A policy', minLength: 9 }));
+  p.add(item('CONNECTOR_RULE', 'A rule', { name: 'A rule', type: 'BuildMap', signature: { input: [], output: null }, sourceCode: { version: '1.0', script: 'return 1;' } }));
+  for (const key of ['ROLE::A role', 'GOVERNANCE_GROUP::A group', 'FORM_DEFINITION::A form', 'PASSWORD_POLICY::A policy', 'CONNECTOR_RULE::A rule', 'WORKFLOW::Hello', 'IDENTITY_PROFILE::Employees']) {
+    const to = `New ${key.split('::')[1]}`, type = key.split('::')[0], a = await plan(key, to);
+    assert.deepEqual([a.error ?? '', a.d?.plan.blockers ?? [], Object.keys(a.d!.plan.modifies)], ['', [], [`${type}::${to}`]], key);
+    await decide(o(), a.id, who('approver'), 'approve');
+    await ok(await startDeploy(o(), a.id, who('deployer')));
+    assert.ok(obj(`${type}::${to}`) && !obj(key), key);
+    await ok(await startRollback(o(), a.id, who('deployer'), 'x'));
+    assert.ok(!obj(`${type}::${to}`) && obj(key), key);
+  }
+});
