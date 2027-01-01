@@ -475,6 +475,21 @@ Everything of acme-sb that is not a test object was planned against acme-qa: 377
 | "19 people are affected" by a rule | Fixed | 19 people have an account on that source. Nobody changes when it is deployed |
 | Pull request 10 in GitHub, both tenants | Deployed and verified | Approved in the app for that commit |
 
+### Names per tenant, renaming, and who approves: the night before January 1 (1.2.0-rc.131 to rc.134)
+
+| What | Result | Notes |
+|---|---|---|
+| 15 objects of 15 kinds, each under another name in production | Deployed and verified | The same again: nothing to do. Rolled back: all 15 deleted, and the tenant was read again |
+| Governance group left behind by a rollback | Fixed | It was deleted before the source that uses it. Repeated with 13 objects: nothing left |
+| A group and an access profile renamed in production, then nine kinds changed | Deployed and verified | Before: a false alarm, because SailPoint went on showing the old name of the owner. Compared by id now, for every kind |
+| The records of 154 earlier deployments compared again with the new version | No new alarm | Every one that is left is a real finding of that time |
+| A source with a schedule is renamed | Fixed | The plan took its schedule and settings for new ones |
+| A source that feeds people is renamed | Deployed, verified and renamed back | With one more approval than usual |
+| The technical name of a source in code | Found in both tenants | The plan stops at the sandbox's name and shows the one of production |
+| A value per tenant on an object with another name | Deployed, verified, rolled back | |
+| Names per tenant switched off after use, and on again | As meant | The plan warns about second copies; on again, it finds everything |
+| The developer checks the technical points before anybody is asked | As meant | Approvers named one by one got no message: fixed |
+
 ## Still to run
 
 | What | Why not yet |
