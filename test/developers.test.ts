@@ -17,6 +17,8 @@ test('two people change the same role: the second is stopped, sees only their ow
       process.env.ISCDM_POLICY = 'policy.json';
       writeFileSync('select.txt', `${KEY}\n`);
       assert.equal(await cli('export', '--out', `${id}.json`, '--select', 'select.txt'), 0);
+      // B means it: on or off as in the sandbox, which the author chooses.
+      writeFileSync(`${id}.json`, JSON.stringify({ ...JSON.parse(readFileSync(`${id}.json`, 'utf8')), workflowState: 'follow' }));
       assert.equal(await cli('plan', '--bundle', `${id}.json`, '--run', `runs/${id}`, '--ticket', id, '--author', `dev-${id}`), 0);
       return JSON.parse(readFileSync(`runs/${id}/plan.json`, 'utf8'));
     };

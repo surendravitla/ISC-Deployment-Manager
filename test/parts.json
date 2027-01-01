@@ -110,8 +110,8 @@
   "Planning",
   "Plan again",
   "Make the plan",
-  "Workflows on or off",
-  "Leave all of them off, to be switched on later"
+  "Workflows and roles, on or off",
+  "Leave new roles and all workflows off, to be switched on later"
  ],
  "Deployment": [
   "Post-deployment verification",

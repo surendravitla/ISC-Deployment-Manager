@@ -601,7 +601,7 @@ async function main() {
     await admin.click('.links a:has-text("Settings")');
     await settle(admin);
     const names = (await admin.locator('.toc .sec').allTextContents()).map((t) => t.trim());
-    check('settings has 23 sections in five groups', names.length === 23 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
+    check('settings has 24 sections in five groups', names.length === 24 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
     check('one group of the menu is open at first', await admin.locator('.toc .grp[aria-expanded="true"]').count() === 1 && await admin.locator('.toc .sec:visible').count() === 4);
     await admin.locator('.toc .grp', { hasText: 'Setup' }).click();
     await admin.waitForTimeout(150);

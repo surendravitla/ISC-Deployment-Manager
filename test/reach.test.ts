@@ -201,6 +201,8 @@ test('a role whose rule looks at accounts: who gets and loses it, counted from t
   writeFileSync('select.txt', ['Active staff', 'Lab', 'Groups', 'Odd', 'Two towns', 'Shrinks', 'Plain'].map((n) => `ROLE::${n}\n`).join(''));
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   writeFileSync('canaries.txt', 'h001\n');
+  // Two are switched off: on or off as in the sandbox.
+  writeFileSync('bundle.json', JSON.stringify({ ...JSON.parse(readFileSync('bundle.json', 'utf8')), workflowState: 'follow' }));
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R6', '--ticket', 'R6', '--author', 'a', '--canaries', 'canaries.txt');
   const a = JSON.parse(readFileSync('runs/R6/plan.json', 'utf8')).analysis, of = (n: string) => a.access.find((x: any) => x.key === `ROLE::${n}`);
   assert.deepEqual([of('Active staff').gained, of('Active staff').lost], [60, 0], JSON.stringify(of('Active staff')));

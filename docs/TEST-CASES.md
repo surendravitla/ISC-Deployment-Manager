@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-421 cases. On a real tenant: 335 yes, 6 planned only, 64 not yet, 16 not needed there. A note says when only part of a case was tried.
+421 cases. On a real tenant: 336 yes, 6 planned only, 63 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -525,7 +525,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 367 | Several objects whose owners, each somebody else, are not in the target | Each is named with their objects; a person is chosen for each, or one stand-in for all | owners, needs, buttons | Yes. Two missing owners of one role: one replaced by a person, one by a stand-in |
 | 368 | An additional owner of a role or access profile, or the owner of a policy, is not in the target | Named and replaced like the owner; nobody is an additional owner twice, or beside being the owner | owners, needs | Yes, for a role |
 | 369 | Attribute sync of a source: an attribute switched on, one switched off, and rolled back | Only those change; the plan says what SailPoint writes to the accounts from then on, and for how many people | everyfeature, reach | Yes. First name to a real directory; switching one off only as a rollback |
-| 370 | A role's rule and the values of its people change in one deployment | Both effects are said together, so nobody reads one of them alone | reach | Not yet |
+| 370 | A role's rule and the values of its people change in one deployment | Both effects are said together, so nobody reads one of them alone | reach | Yes. 9,989 people: who loses one role and who gets another are both said |
 | 371 | A changed connector rule, and its rollback | Sent as a change of the rule that is there; waits for an admin of the tenant; the old text comes back | ruleapproval, e2e | Yes. New and changed, approved by a second person, live, and the old text back |
 | 372 | Values change for the people of a large identity profile | SailPoint is asked about 300; when the app's own answers are the same, it works out all the others in minutes, so rare cases are not missed. When one differs, only SailPoint's answers count | reach | Yes. 9,990 people in 89 seconds; before, 39 minutes |
 | 373 | A changed transform or identity profile gives people other values, and a role that isn't in the deployment is given by them | The plan says at the top how many get or lose that role; when only some people were looked at and none of them is one, it names the role and what its rule looks at | reach | Yes. Nine people of 9,990 were named, and exactly these nine left the group in the directory |

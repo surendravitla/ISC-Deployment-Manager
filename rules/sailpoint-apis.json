@@ -524,6 +524,17 @@
    ]
   },
   {
+   "method": "GET",
+   "path": "/identity-profiles/v1/{id}",
+   "older": [
+    "/v3/identity-profiles/{id}"
+   ],
+   "about": "Get identity profile",
+   "used": [
+    "Compare and plan"
+   ]
+  },
+  {
    "method": "DELETE",
    "path": "/identity-profiles/v1/{identity-profile-id}",
    "about": "Delete identity profile",

@@ -104,7 +104,7 @@ Operations:
 Global: --policy policy.json (or ISCDM_POLICY). Target tenant defaults to ISC_DST_*, source to ISC_SRC_*.
 Exit codes: 0 ok · 1 error/blocked · 2 drift found · 3 verification failed · 75 waiting, run it again · 76 not approved yet.`;
 
-/** --workflow-state follow | off; without it a workflow in the target stays on or off as it is there. */
+/** --workflow-state follow | off; without it a workflow or a role in the target stays on or off as it is there. */
 function workflowStateOf(a: Args): 'follow' | 'off' | undefined {
   const v = str(a, 'workflow-state');
   if (v && v !== 'follow' && v !== 'off') throw new IscError('--workflow-state is follow or off.');

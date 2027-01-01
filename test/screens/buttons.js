@@ -795,7 +795,9 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await look(admin, 'Settings, Names per tenant', 'settings-names');
     await saveAll();
     const id = await newPlan('NAMES1', ['Cost Center 01', 'Cost Center 02', 'Cost Center news'], async () => {
-      check('the object to choose says what it is called there', /In acme-qa: Area 02/.test(await admin.locator('main').innerText()));
+      await admin.getByLabel('Search by name or type').fill('Cost Center 02');
+      check('the object to choose says what it is called there', await soon(async () => /In acme-qa: Area 02/.test(await admin.locator('main').innerText())), (await admin.locator('main').innerText()).slice(0, 900));
+      await admin.getByLabel('Search by name or type').fill('');
     });
     const p = await plan(id), names = admin.locator('#names');
     check('an object that is there already stops the plan until somebody links it', /Cost Center 01 links to the existing object TRANSFORM::Area 01/.test((p.plan.blockers || []).join()), JSON.stringify(p.plan.blockers));

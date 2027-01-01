@@ -513,6 +513,7 @@ export interface Approval {
 const decidesNames = (plan: { nameQuestions?: { answer?: string; by?: string }[] }): boolean => !!plan.nameQuestions?.some((q) => q.answer && q.by !== 'target');
 
 export interface PlanLike {
+  cautions?: { id: string }[];
   nameQuestions?: { answer?: string; by?: string }[];
   ticket?: string;
   author?: string;
@@ -536,7 +537,8 @@ export function checkPlan(policy: Policy, plan: PlanLike): string[] {
     const left = plan.neverDeployed ?? [];
     problems.push(left.length
       ? `Nothing to deploy: ${left.slice(0, 5).join(', ')}${left.length > 5 ? ', ...' : ''} ${left.length === 1 ? 'is' : 'are'} listed under Never deploy to a tenant for this target, and the rest already matches.`
-      : 'Nothing to deploy: the bundle already matches the target.');
+      : plan.cautions?.some((c) => c.id.startsWith('workflow-state:')) ? 'Nothing to deploy: only "on or off" is different, and that stays as it is in the target. To change it, plan again with "On or off as here".'
+        : 'Nothing to deploy: the bundle already matches the target.');
   }
   if (n > policy.max_objects) problems.push(`${n} objects exceeds max_objects=${policy.max_objects}.`);
   const blocked = new Set(policy.blocked_types);
