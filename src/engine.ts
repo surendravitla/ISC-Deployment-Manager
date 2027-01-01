@@ -59,7 +59,9 @@ import { DriftReport, acceptDrift, baselineObjects, checkDrift, driftCount, drif
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { sameTenant, tenantWord } from './tenantname';
-import { NAMEABLE, NameAnswer, NamePair, rememberPairs, Names, applyNames, byRule, forgetPairs, pairsFor, readPairs, thereOf } from './names';
+import { ownAddress } from './tenantaddress';
+import { asThere } from './technames';
+import { answeredThere, NAMEABLE, NameAnswer, NamePair, rememberPairs, Names, applyNames, backNames, byRule, forgetPairs, pairsFor, readPairs, thereOf } from './names';
 import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
@@ -1402,17 +1404,25 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
   return startJob(dataDirOf(o), 'scan', null, who.name, work);
 }
 
+const sandboxOf = (o: EngineOptions): { name: string; baseUrl: string } | null => { const c = client(o, 'source'); return c ? { name: c.tenantName, baseUrl: c.tenant.baseUrl } : null; };
+const placeOf = (c: IscClient): { name: string; baseUrl: string } => ({ name: c.tenantName, baseUrl: c.tenant.baseUrl });
 /** What the objects are called in a tenant: the rules in Settings, and what was deployed there before. `there`: that tenant, when it has been read. */
 function namesFor(o: EngineOptions, policy: Policy, stage: string, tenant: string, there?: ExportDoc): Names {
   if (!featureOn(policy.extras, 'object_names')) return new Names([], [], []);
   return new Names(policy.extras.object_names, pairsFor(dataDirOf(o), tenant), [stage, tenant], there && thereOf(there));
 }
 /** The same objects under the names of a tenant, and the way from either name to the other. */
-function namedFor(doc: ExportDoc, names: Names): { doc: ExportDoc; to: (key: string) => string; back: (key: string) => string } {
-  if (!names.any) return { doc, to: (k) => k, back: (k) => k };
-  const out = applyNames(doc, names).bundle, to = new Map<string, string>(), back = new Map<string, string>();
-  doc.objects.forEach((it, i) => { const a = keyOf(it), b = keyOf(out.objects[i]); if (a !== b) { to.set(a, b); back.set(b, a); } });
-  return { doc: out, to: (k) => to.get(k) ?? k, back: (k) => back.get(k) ?? k };
+function namedFor(from: ExportDoc, names: Names, there?: ExportDoc): { doc: ExportDoc; to: (key: string) => string; back: (key: string) => string } {
+  const sources = there ? from.objects.filter((x) => x.self?.type === 'SOURCE').map((x) => String(x.self!.name)) : [];
+  // What somebody answered when it was deployed is no difference.
+  const technical = (d: ExportDoc): ExportDoc => (there ? asThere(d, there, names, sources).bundle : d);
+  if (!names.any) return { doc: technical(from), to: (k) => k, back: (k) => k };
+  let applied = applyNames(from, names);
+  const known = there ? answeredThere(applied, there) : {};
+  if (Object.values(known).includes('yes')) applied = applyNames(from, names, known);
+  const out = applied.bundle, to = new Map<string, string>(), back = new Map<string, string>();
+  from.objects.forEach((it, i) => { const a = keyOf(it), b = keyOf(out.objects[i]); if (a !== b) { to.set(a, b); back.set(b, a); } });
+  return { doc: technical(out), to: (k) => to.get(k) ?? k, back: (k) => back.get(k) ?? k };
 }
 /** What the chosen objects need, looked for under the names of the target. `keys` are the sandbox's; `added` has the target's. */
 function neededBy(doc: ExportDoc, target: ExportDoc, keys: string[], mode: 'required' | 'all', names: Names): { keys: string[]; added: Dependency[] } {
@@ -1444,7 +1454,7 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
     step('Comparing');
     // As a plan would write it: this tenant's own values and a free priority are no differences.
     const own = git ? sandbox : applyTenantValues(substitute(sandbox, policy.environments?.[st0.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? []).bundle, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [st0.name, dst.tenantName]).bundle;
-    const called = namedFor(owners.length ? applyOwners(own, owners).bundle : own, namesFor(o, policy, st0.name, dst.tenantName, target)), chosen = called.doc;
+    const called = namedFor(ownAddress(owners.length ? applyOwners(own, owners).bundle : own, sandboxOf(o), placeOf(dst)).bundle, namesFor(o, policy, st0.name, dst.tenantName, target), target), chosen = called.doc;
     const kept = git ? chosen : ownValues(chosen, target, { keep: true, values: featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], tenants: [st0.name, dst.tenantName], applied: [] }).bundle;
     const mine = freePriorities(kept, target, dst.tenantName).bundle;
     const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
@@ -1751,7 +1761,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       // What was here at the last deployment from Git and is gone now is said in the plan.
       const here = files.objects.map(keyOf), set = new Set(here), was = gitObjectsOf(o, dst.tenantName);
       run.save('git-objects.json', { commit: originOf(files)?.commit ?? gitRef, keys: here });
-      if (was) removedFromGit = { commit: was.commit, keys: was.keys.filter((k) => !set.has(k)).map((k) => namesFor(o, policy, stage.name, dst.tenantName).key(k)) };
+      if (was) removedFromGit = { commit: was.commit, keys: was.keys.filter((k) => !set.has(k)) };
       if (inc && keys.length) {
         const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`, undefined, undefined, keys);
         const r = neededBy(files, target, wanted, inc, namesFor(o, policy, stage.name, dst.tenantName, target));
@@ -1795,7 +1805,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again, nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again, sandbox: sandboxOf(o), nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
       startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
@@ -1915,7 +1925,7 @@ function compareWork(o: EngineOptions, actor: string, a: IscClient, b: IscClient
     const named: Record<string, { left: string; right: string }> = {};
     const other = (from: ExportDoc, to: ExportDoc, me: string, them: string): ExportDoc => {
       if (!box || !sameTenant(me, box)) return from;
-      const n = namedFor(from, namesFor(o, policy, stageOf(them), them, to));
+      const n = namedFor(ownAddress(from, sandboxOf(o), placeOf(me === a.tenantName ? b : a)).bundle, namesFor(o, policy, stageOf(them), them, to), to);
       for (const it of from.objects) { const k = keyOf(it), t = n.to(k); if (t !== k) named[t] = me === a.tenantName ? { left: k, right: t } : { left: t, right: k }; }
       return n.doc;
     };
@@ -3710,14 +3720,18 @@ export async function gitPreview(o: EngineOptions, viewer: Viewer | null, body: 
   step(`Reading ${c.tenantName}`);
   const doc = await exportConfig(c, undefined, 'iscdm git export');
   step('Writing the files');
-  const items = exportable(keys.length || body.gone?.length ? doc.objects.filter((x) => keys.includes(keyOf(x))) : doc.objects, g.never_export);
-  const extras = await exportExtras(c, doc.objects, items, dataDirOf(o));
+  // Git holds the objects under the sandbox's names. One that is called something else in this tenant goes into the file it has already.
+  const back = from.stage && featureOn(policy.extras, 'object_names') ? backNames(policy.extras.object_names, pairsFor(dataDirOf(o), c.tenantName), [from.stage, c.tenantName], doc, body.gone) : new Names([], [], []);
+  const home = from.stage ? sandboxOf(o) : null, own = applyNames(home ? ownAddress(doc, placeOf(c), home).bundle : doc, back).bundle.objects, chosen = new Set(keys);
+  const items = exportable(keys.length || body.gone?.length ? own.filter((_, i) => chosen.has(keyOf(doc.objects[i]))) : [...own], g.never_export);
+  const extras = await exportExtras(c, own, items, dataDirOf(o));
+  for (const [name, object] of extras.sources ?? []) if (back.any) extras.sources!.set(name, { ...applyNames({ objects: [{ self: { type: 'SOURCE', name: object.name, id: object.id }, object }] } as unknown as ExportDoc, back).bundle.objects[0].object as object, name });
   // The placeholders stand for what this tenant has: of a stage, its own values rather than the sandbox's.
   const values = !policy.extras.features.tenant_values ? [] : !from.stage ? policy.extras.tenant_values : policy.extras.tenant_values.flatMap((v) => {
     const own = valueFor(v, [from.stage!, c.tenantName]);
     return own === undefined ? [] : [{ ...v, values: { ...v.values, Sandbox: own } }];
   });
-  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder, { ...extras, gone: body.gone });
+  const pv = stageExport(items, values, join(dataDirOf(o), 'git-exports'), g.folder, { ...extras, gone: body.gone?.map((k) => back.key(k)) });
   const access = g.folder ? null : repoAccess();
   const info = g.folder ? await repoInfo(g.folder) : access ? { isRepo: true, remote: checkUrl(access.url), defaultBranch: g.read_branch } : { isRepo: false, remote: '', defaultBranch: '' };
   const all = { ...pv, tenant: c.tenantName, remote: info.remote, defaultBranch: info.defaultBranch, isRepo: info.isRepo, branch: branchName(g.branch), push: g.push };

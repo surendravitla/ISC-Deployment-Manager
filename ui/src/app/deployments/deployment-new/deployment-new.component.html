@@ -192,12 +192,12 @@
               </ul>
             }
             @if (hasWorkflows()) {
-              <label class="field"><span>Workflows on or off</span>
-                <span class="sub">The plan says where the two tenants differ. New workflows are made as they are here, unless you leave them all off.</span>
+              <label class="field"><span>Workflows and roles, on or off</span>
+                <span class="sub">The plan says where the two tenants differ. New ones are made as they are here.</span>
                 <select [ngModel]="workflowState()" (ngModelChange)="workflowState.set($event)">
                   <option value="">Those already in {{ targetName() }} stay as they are there</option>
                   <option value="follow">On or off as here</option>
-                  <option value="off">Leave all of them off, to be switched on later</option>
+                  <option value="off">Leave all workflows off, to be switched on later</option>
                 </select></label>
             }
             @if (features()['secret_replace'] && selectedSources().length) {

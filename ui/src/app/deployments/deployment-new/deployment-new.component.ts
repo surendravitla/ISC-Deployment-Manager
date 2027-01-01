@@ -83,7 +83,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   readonly attachNote = signal('');
   readonly selectedSources = computed(() => [...this.selected()].filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice('SOURCE::'.length)));
 
-  readonly hasWorkflows = computed(() => [...this.selected()].some((k) => k.startsWith('WORKFLOW::')));
+  readonly hasWorkflows = computed(() => [...this.selected()].some((k) => /^(WORKFLOW|ROLE)::/.test(k)));
 
   toggleDelete(key: string, on: boolean): void {
     const s = new Set(this.deletes());

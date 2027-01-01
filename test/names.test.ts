@@ -8,7 +8,10 @@ import { getDeployment, getScan, startPlan, startScan } from '../src/engine';
 import { validateExtras } from '../src/extras';
 import { waitForJob } from '../src/jobs';
 import { NamePair, Names, applyNames, byRule, pairsFor, rememberPairs, thereOf } from '../src/names';
+import { IscClient } from '../src/client';
 import { Run } from '../src/run';
+import { technicalName } from '../src/technames';
+import { ownAddress } from '../src/tenantaddress';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 
@@ -288,5 +291,86 @@ test('a pipeline without a memory says so; with the file of the repository it kn
     const b = await plan('P3', ['PASSWORD_POLICY::Strong-NonProd']);
     assert.deepEqual([b.adds, b.cautions.filter((x: any) => x.id === 'name-pairs')], [[], []]);
   } finally { delete process.env.ISCDM_NAME_PAIRS; }
+});
+
+test('the sandbox\'s own address becomes the one of the target; in code it is only said', () => {
+  const doc = { objects: [
+    item('WORKFLOW', 'Call', { name: 'Call', definition: { steps: { A: { attributes: { url: 'https://Acme-sb.api.identitynow.com/v3/accounts', note: 'see acme-sb.identitynow.com/ui, acme-sb2.identitynow.com and my.acme-sb.identitynow.com.example' } } } } }),
+    item('NOTIFICATION_TEMPLATE', 'x (EMAIL, en)', { body: '<a href="https://acme-sb.login.sailpoint.com/x">' }),
+    item('CONNECTOR_RULE', 'R', { sourceCode: { script: 'get("https://acme-sb.api.identitynow.com")' } }),
+  ] } as any;
+  const r = ownAddress(doc, { name: 'acme-sb' }, { name: 'acme', baseUrl: 'https://acme.api.identitynow-demo.com' }), t = JSON.stringify(r.bundle);
+  assert.match(t, /https:\/\/acme\.api\.identitynow-demo\.com\/v3\/accounts/);
+  assert.match(t, /see acme\.identitynow-demo\.com\/ui, acme-sb2\.identitynow\.com and my\.acme-sb\.identitynow\.com\.example/);
+  assert.match(t, /https:\/\/acme\.login\.sailpoint\.com\/x/);
+  assert.match(t, /get\(.{0,2}https:\/\/acme-sb\.api/);
+  assert.deepEqual([r.applied.length, r.other.map((x) => [x.key, x.tenant, x.code])], [3, [['WORKFLOW::Call', 'acme-sb2', false], ['CONNECTOR_RULE::R', 'acme-sb', true]]]);
+  // A value from Settings at that place counts.
+  assert.equal(ownAddress(doc, { name: 'acme-sb' }, { name: 'acme' }, [{ key: 'WORKFLOW::Call', path: 'definition.steps.A.attributes.url' }]).applied.length, 2);
+});
+
+test('the technical name of a source in code: the one of the target is looked up, and the plan waits for an answer', async () => {
+  const made = 1798759537000;
+  env.sbx.add(item('SOURCE', 'HR-NonProd', { name: 'HR-NonProd', owner, created: new Date(made).toISOString(), connectorAttributes: { cloudDisplayName: 'HR-NonProd' } }));
+  env.sbx.add(item('CONNECTOR_RULE', 'Look', { name: 'Look', type: 'BuildMap', signature: { input: [], output: null }, sourceCode: { version: '1.0', script: 'return idn.get("HR-NonProd [source-1798759537125]");' } }));
+  policy(ALL);
+  const fresh = await plan('T1', ['CONNECTOR_RULE::Look']);
+  assert.match(fresh.blockers.join(), /names the source "HR-NonProd \[source-1798759537125\]" in its code\..* HR-Prod is not in .* yet/);
+  await ship('T2', ['SOURCE::HR-NonProd']);
+  assert.equal(prd('SOURCE::HR-Prod').connectorAttributes.cloudDisplayName, 'HR-Prod', 'both names of the source');
+  prd('SOURCE::HR-Prod').created = new Date(made + 86_400_000).toISOString();
+  const silent = await plan('T3', ['CONNECTOR_RULE::Look']);
+  assert.match(silent.blockers.join(), /activity log in .* doesn't show the one of HR-Prod/);
+  const log = (name: string) => ({ created: '', action: 'SOURCE_CREATE', target: { name } });
+  // An older source of that name was deleted: its name is still in the log.
+  env.prd.events.push(log('HR-Prod [source-1700000000000]'), log(`HR-Prod [source-${made + 86_400_120}]`));
+  const p = await plan('T4', ['CONNECTOR_RULE::Look']);
+  assert.match(p.blockers.join(), new RegExp(`In .* it is "HR-Prod \\[source-${made + 86_400_120}\\]"\\. Change it, or confirm`));
+  const q = p.nameQuestions.find((x: any) => x.kind === 'technical');
+  policy(ALL, { name_answers: { [q.id]: 'yes' } });
+  await ship('T5', ['CONNECTOR_RULE::Look']);
+  assert.match(prd('CONNECTOR_RULE::Look').sourceCode.script, new RegExp(`HR-Prod \\[source-${made + 86_400_120}\\]`));
+  // Asked once: what production has now is the answer.
+  policy(ALL);
+  const again = await plan('T6', ['CONNECTOR_RULE::Look']);
+  assert.deepEqual([again.blockers ?? [], again.modifies], [[], {}]);
+  // Renamed by hand since: the technical name keeps the first name, and is found by the time the source was made.
+  assert.equal(await technicalName(IscClient.fromEnv('ISC_DST'), { id: '', name: 'People', created: new Date(made + 86_400_000).toISOString() }), `HR-Prod [source-${made + 86_400_120}]`);
+});
+
+test('two sources that would be shown under one name; a role criterion and a plain text that name a source', async () => {
+  const src = env.sbx.objects['SOURCE::HR-NonProd'];
+  assert.equal(src, undefined);
+  build(); policy(ALL);
+  env.prd.add(item('SOURCE', 'Old system', { name: 'Old system', owner, connectorAttributes: { cloudDisplayName: 'HR-Prod' } }));
+  const p = await plan('S1', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
+  assert.match(p.blockers.join(), /SOURCE::HR-Prod can't be created: .* already shows the source Old system under that name/);
+  delete env.prd.objects['SOURCE::Old system'];
+  (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).membership = { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'ACCOUNT', property: 'attribute.department', sourceId: env.sbx.objects['SOURCE::HR-NonProd'].self!.id }, stringValue: 'HR-NonProd' } };
+  const q = await plan('S2', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd']);
+  assert.deepEqual(q.nameQuestions.map((x: any) => [x.kind, x.key, x.path]), [['text', 'ROLE::Viewer-Prod', 'membership.criteria.stringValue']]);
+  await ship('S3', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd']);
+  assert.equal(prd('ROLE::Viewer-Prod').membership.criteria.key.sourceId, env.prd.objects['SOURCE::HR-Prod'].self!.id, 'the criterion reads the source of production');
+});
+
+test('an object of production is never renamed to match a rule, and a role stays on or off as it is there', async () => {
+  const keys = build().filter((k) => !k.startsWith('CONNECTOR_RULE::')); policy(ALL);
+  delete (env.sbx.objects['SOURCE::HR-NonProd'].object as any).connectorAttributes.buildMapRule;
+  await ship('K1', keys);
+  const s = env.prd.objects['SOURCE::HR-Prod'];
+  delete env.prd.objects['SOURCE::HR-Prod'];
+  env.prd.objects['SOURCE::SIRH'] = { ...s, self: { ...s.self, name: 'SIRH' }, object: { ...s.object, name: 'SIRH', connectorAttributes: { ...(s.object as any).connectorAttributes, cloudDisplayName: 'SIRH' } } } as any;
+  // SailPoint shows what an object refers to under its name of today; a transform holds the name as a text.
+  const shown = (v: any): void => { if (v && typeof v === 'object') { if (v.type === 'SOURCE' && v.name === 'HR-Prod') v.name = 'SIRH'; Object.values(v).forEach(shown); } };
+  Object.values(env.prd.objects).forEach((x) => shown(x.object));
+  policy([{ type: '', from: '*-NonProd', names: { target: '*-Live' } }]);
+  (env.sbx.objects['SOURCE::HR-NonProd'].object as any).description = 'Changed';
+  (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).enabled = false;
+  (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).description = 'Changed';
+  const p = await ship('K2', keys);
+  assert.deepEqual([p.adds, Object.keys(p.modifies).sort()], [[], ['ROLE::Viewer-Prod', 'SOURCE::SIRH', 'TRANSFORM::Mail-Prod']]);
+  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /ROLE::Viewer-Prod is switched on in .* It stays on/);
+  assert.deepEqual([prd('SOURCE::SIRH').name, prd('SOURCE::SIRH').connectorAttributes.cloudDisplayName, prd('SOURCE::SIRH').description, prd('ROLE::Viewer-Prod').enabled], ['SIRH', 'SIRH', 'Changed', true]);
+  assert.ok(!Object.keys(env.prd.objects).some((k) => /-Live$/.test(k)));
 });
 void cli;

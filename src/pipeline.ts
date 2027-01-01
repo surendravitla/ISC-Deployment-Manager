@@ -1,6 +1,8 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { fieldWords } from './words';
-import { NAMES_FILE, NameAnswer, NameQuestion, Names, applyNames, forgetPairs, nameNotes, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
+import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, nameNotes, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
+import { addressCautions, ownAddress } from './tenantaddress';
+import { askTechnical, asThere, technicalBlocker } from './technames';
 import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
@@ -64,6 +66,8 @@ export interface FieldChange {
 }
 
 /** follow: on or off as they are where they come from. off: all of them off, to be switched on later. */
+/** Kinds that are on or off in each tenant for its own reasons. */
+const HAS_STATE = new Set(['WORKFLOW', 'ROLE']);
 export type WorkflowState = 'follow' | 'off';
 
 export interface Plan {
@@ -231,6 +235,8 @@ export interface PlanOptions {
   namedThere?: Record<string, string[]>;
   /** What somebody answered about names, by the id of the question. */
   nameAnswers?: Record<string, NameAnswer>;
+  /** The sandbox, when the objects come from Git and nothing is read from it. */
+  sandbox?: { name: string; baseUrl?: string } | null;
   /** A pipeline that has no memory of earlier deployments: neither the app nor a file of the repository gave it one. */
   noPairs?: boolean;
 }
@@ -398,6 +404,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const tv = o.policy && featureOn(o.policy.extras, 'tenant_values') && o.policy.extras.tenant_values.length
     ? applyTenantValues(sub0.bundle, o.policy.extras.tenant_values, tenantNames) : { bundle: sub0.bundle, applied: [], missing: [] as string[] };
   const ow = applyOwners(tv.bundle, o.owners ?? []);
+  // The address of the sandbox itself, in a workflow or an email, becomes the one of this tenant. A value from Settings counts first.
+  const restores = !!o.bringsBack || !!o.fromTarget, home = restores ? null : ownAddress(ow.bundle, o.sandbox ?? (o.source ? { name: o.source.tenantName, baseUrl: o.source.tenant.baseUrl } : null), { name: target.tenantName, baseUrl: target.tenant.baseUrl }, [...filled.applied, ...sub0.applied, ...tv.applied]);
+  if (home) { ow.bundle = home.bundle; ow.applied.push(...home.applied); }
   // After the values of the tenant, which are kept under the sandbox's names, and before anything is looked for in the target.
   const pairs = o.policy && featureOn(o.policy.extras, 'object_names') && !o.bringsBack && !o.fromTarget ? pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName) : [];
   const nameRules = o.policy && featureOn(o.policy.extras, 'object_names') && !o.bringsBack && !o.fromTarget ? o.policy.extras.object_names : [];
@@ -417,7 +426,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   await wholeStates(target, targetExport, bundle.objects.map(keyOf));
   if (pairs.length || nameRules.length) {
     // The names the remembered objects have there today, and which rules are cloud rules there.
-    const today = new Names(nameRules, pairs, tenantNames, thereOf(targetExport, types), cloudHere), again = applyNames(keyBefore, today, answers);
+    const today = new Names(nameRules, pairs, tenantNames, thereOf(targetExport, types), cloudHere), first = applyNames(keyBefore, today, answers), before = answeredThere(first, targetExport);
+    for (const [id, a] of Object.entries(before)) answers[id] = a;
+    const again = Object.keys(before).length ? applyNames(keyBefore, today, answers) : first;
     const was = new Set(bundle.objects.map(keyOf)), late = again.bundle.objects.map(keyOf).filter((k) => !was.has(k));
     called = again; naming = today;
     if (late.length || JSON.stringify(again.bundle) !== JSON.stringify(bundle)) {
@@ -433,6 +444,21 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     run.save(NAMES_FILE, { map: naming.changes(), renamed: called.renamed });
     o = { ...o, policy: { ...o.policy!, extras: settingsNamed(o.policy!.extras, called.renamed) } };
   }
+  // Technical names of sources: the ones the target has at the same place are taken, the others are looked up and asked about.
+  const sourcesHere = [...new Set([...(o.sourceNames?.SOURCE ?? []), ...keyBefore.objects.filter((x) => x.self?.type === 'SOURCE').map((x) => String(x.self!.name)), ...pairs.filter((p) => p.type === 'SOURCE').map((p) => p.from)])];
+  let technical: NameQuestion[] = [];
+  if (!restores) {
+    const known = asThere(bundle, targetExport, naming, sourcesHere), same = compare(normalize(known.bundle), normalize(targetExport));
+    const asked = await askTechnical(known.bundle, { source: o.source ?? null, target, names: naming, known: sourcesHere, touched: (k) => same.onlyLeft.includes(k) || !!same.changed[k], answers });
+    technical = asked.questions;
+    if (known.applied.length || asked.applied.length) { bundle = asked.bundle; sub.bundle = bundle; sub.applied.push(...known.applied, ...asked.applied); run.save('bundle.json', bundle); }
+  }
+  // A source is shown in each tenant under the name people chose there: an existing one keeps it.
+  const shownThere = new Map(targetExport.objects.filter((x) => x.self?.type === 'SOURCE').map((x) => [keyOf(x).toLowerCase(), (x.object as any)?.connectorAttributes?.cloudDisplayName]));
+  bundle.objects = bundle.objects.map((x) => {
+    const shown = x.self?.type === 'SOURCE' ? shownThere.get(keyOf(x).toLowerCase()) : undefined, c = (x.object as any)?.connectorAttributes;
+    return typeof shown === 'string' && shown && c && 'cloudDisplayName' in c && c.cloudDisplayName !== shown ? { ...x, object: { ...x.object, connectorAttributes: { ...c, cloudDisplayName: shown } } } : x;
+  });
   // Counted in the sandbox under its own names: compared with what the target calls them.
   if (o.sourceNames && naming.any) o = { ...o, sourceCounts: o.sourceCounts, namedThere: Object.fromEntries(Object.entries(o.sourceNames).map(([t, l]) => [t, l.map((n) => naming.key(`${t}::${n}`).split('::').slice(1).join('::'))])) };
   say('Checking that the sign-ins can see all of each tenant');
@@ -559,9 +585,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     if (n) pc.cautions.push({ id: 'workflow-state:none', key: '', text: `${n === 1 ? 'The workflow is' : `All ${n} workflows are`} off in ${target.tenantName} after the deployment, as requested. Switch ${n === 1 ? 'it' : 'them'} on in SailPoint, or plan again with "On or off as here".` });
   }
   if (!workflowState) {
-    const there = new Map(targetExport.objects.filter((o) => o.self?.type === 'WORKFLOW').map((o) => [keyOf(o), !!o.object?.enabled]));
+    const there = new Map(targetExport.objects.filter((x) => HAS_STATE.has(String(x.self?.type)) && typeof x.object?.enabled === 'boolean').map((x) => [keyOf(x), !!x.object?.enabled]));
     bundle.objects = bundle.objects.map((it) => {
-      const on = it.self?.type === 'WORKFLOW' ? there.get(keyOf(it)) : undefined;
+      const on = HAS_STATE.has(String(it.self?.type)) && !(restores && it.self?.type === 'ROLE') ? there.get(keyOf(it)) : undefined;
       if (on === undefined || on === !!it.object?.enabled) return it;
       stateKept.push({ key: keyOf(it), on });
       return { ...it, object: { ...it.object, enabled: on } };
@@ -571,11 +597,15 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       if (them.length) pc.cautions.push({ id: `workflow-state:${on ? 'on' : 'off'}`, key: them.length === 1 ? them[0] : '', text: `${them.slice(0, 10).join(', ')}${them.length > 10 ? ` and ${them.length - 10} more` : ''} ${them.length === 1 ? 'is' : 'are'} switched ${on ? 'on' : 'off'} in ${target.tenantName} and ${on ? 'off' : 'on'} where ${them.length === 1 ? 'it comes' : 'they come'} from. ${them.length === 1 ? 'It stays' : 'They stay'} ${on ? 'on' : 'off'}. To switch ${them.length === 1 ? 'it' : 'them'} ${on ? 'off' : 'on'} as well, plan again with "On or off as here".` });
     }
   }
+  // A role that is off is given to nobody, and people who need it only notice later.
+  const offThere = new Set(targetExport.objects.filter((x) => x.self?.type === 'ROLE').map((x) => keyOf(x).toLowerCase()));
+  const newOff = restores ? [] : bundle.objects.filter((x) => x.self?.type === 'ROLE' && x.object?.enabled === false && !offThere.has(keyOf(x).toLowerCase())).map(keyOf);
+  if (newOff.length) pc.cautions.push({ id: 'role-off', key: newOff.length === 1 ? newOff[0] : '', text: `${newOff.slice(0, 10).join(', ')}${newOff.length > 10 ? ` and ${newOff.length - 10} more` : ''} ${newOff.length === 1 ? 'is' : 'are'} created switched off, as where ${newOff.length === 1 ? 'it comes' : 'they come'} from. Nobody gets ${newOff.length === 1 ? 'it' : 'them'} until somebody switches ${newOff.length === 1 ? 'it' : 'them'} on.` });
   // What is approved is what is written: the changed copy is the one that is kept.
   if (workflowState === 'off' || stateKept.length) run.save('bundle.json', bundle);
   if (o.removedFromGit?.keys.length) {
     const goes = new Set(bundle.objects.filter((x) => x.self?.type === 'DELETE').map((x) => String(x.self?.name))), there = new Set(targetExport.objects.map(keyOf));
-    const left = o.removedFromGit.keys.filter((k) => there.has(k));
+    const left = o.removedFromGit.keys.map((k) => naming.key(k)).filter((k) => there.has(k));
     if (left.length) {
       // Kept with the plan, so that they are said again next time, until they are gone.
       run.save('git-removed.json', left);
@@ -647,7 +677,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     return c ? [`${k}: SailPoint doesn't let ${word} be changed (it is "${c.target}" in ${target.tenantName}, and "${c.bundle}" here). Give the changed one a new name${k.startsWith('TRANSFORM::') ? ' and use that name where it is used' : ''}, or delete it in the target and plan again.`] : [];
   });
   const nameSaid = nameNotes(called, targetExport, target.tenantName, touched, answers);
-  pc.cautions.push(...nameSaid.cautions);
+  nameSaid.questions.push(...technical.filter((q) => touched.has(q.key)));
+  nameSaid.blockers.push(...technical.filter((q) => touched.has(q.key) && !q.answer).map((q) => technicalBlocker(q, target.tenantName)));
+  pc.cautions.push(...nameSaid.cautions, ...addressCautions((home?.other ?? []).map((x) => ({ ...x, key: naming.key(x.key) })).filter((x) => touched.has(x.key)), target.tenantName));
   if (o.noPairs && called.renamed.length) pc.cautions.push({ id: 'name-pairs', key: '', text: `This pipeline does not know what was deployed to ${target.tenantName} before, so it finds objects by the names in Settings only. An object somebody renamed since would be created a second time. Connect the pipeline to the app, or keep name-pairs.json of the last run in the repository.` });
   const routeBlockers: string[] = [...nameSaid.blockers, ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {

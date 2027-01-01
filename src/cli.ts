@@ -67,6 +67,7 @@ import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
 import { useRulesFrom } from './platform';
 import { NotApprovedYet, approvalsFromApp, pairsFromApp, sendRecords } from './applink';
+import { tenantWord } from './tenantname';
 import { NamePair, Names, applyNames, pairsFor, rememberPairs } from './names';
 import { dataDirOfRun } from './pipeline';
 import { configureRateLimits, isRateLimitWait } from './ratelimit';
@@ -321,6 +322,12 @@ function tokenOf(a: Args, policy: ReturnType<typeof loadPolicy>): IscClient | nu
   try { return targetOf(a, policy, str(a, 'run') ? new Run(str(a, 'run')) : undefined); } catch { return null; }
 }
 
+/** Which tenant the objects of Git come from, known without a sign-in to it. */
+function tenantOnly(prefix: string): { name: string; baseUrl?: string } | null {
+  const baseUrl = process.env[`${prefix}_BASE_URL`], name = tenantWord(process.env[`${prefix}_TENANT`] || baseUrl || '');
+  return name ? { name: name.replace(/^https?:\/\//, '').split('.')[0], ...(baseUrl ? { baseUrl } : {}) } : null;
+}
+
 export async function main(argv: string[], log: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
   rulesAreAFile(true);
   // A wait is said in the log, or a pipeline looks as if it hung. The same one, over and over, is said twice a minute.
@@ -537,7 +544,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
           else noPairs = !had.length;
         }
         const p = await planRun(run, bundle, target, {
-          noPairs, owners,
+          noPairs, owners, ...(process.env.ISC_SRC_TENANT || process.env.ISC_SRC_BASE_URL ? { sandbox: tenantOnly('ISC_SRC') } : {}),
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,

@@ -464,7 +464,7 @@ export class FakeTenant {
     // Sources
     if (m === 'GET' && path === '/sources/v1') {
       const all = Object.values(this.objects).filter((i) => i.self!.type === 'SOURCE')
-        .map((i) => ({ id: i.self!.id, name: i.self!.name, connectorName: 'fake', connector: i.object?.connector, cluster: i.object?.cluster ?? null, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}), connectorAttributes: masked(i.object?.connectorAttributes, this.ext.secretNames) }));
+        .map((i) => ({ id: i.self!.id, name: i.self!.name, ...(i.object?.created ? { created: i.object.created } : {}), connectorName: 'fake', connector: i.object?.connector, cluster: i.object?.cluster ?? null, owner: i.object?.owner ?? null, ...(i.object?.internal ? { internal: true } : {}), connectorAttributes: masked(i.object?.connectorAttributes, this.ext.secretNames) }));
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Math.min(Number(url.searchParams.get('limit') ?? 250), this.pageCap);
       const data = JSON.stringify(all.slice(offset, offset + limit));
@@ -485,7 +485,7 @@ export class FakeTenant {
       let hits: Record<string, any>[];
       try {
         this.searches.push(`${b.indices?.[0] ?? 'identities'}: ${b.query?.query ?? '*'}`);
-        hits = b.indices?.[0] === 'events' ? this.events.filter((e) => String(b.query?.query ?? '').includes(`"${String(e.target?.name ?? '').split(' [')[0]}"`)) : this.search(String(b.indices?.[0] ?? 'identities'), String(b.query?.query ?? '*'));
+        hits = b.indices?.[0] === 'events' ? this.events.filter((e) => (/SOURCE_CREATE\*/.test(String(b.query?.query)) && e.action === 'SOURCE_CREATE') || String(b.query?.query ?? '').includes(`"${String(e.target?.name ?? '').split(' [')[0]}"`)) : this.search(String(b.indices?.[0] ?? 'identities'), String(b.query?.query ?? '*'));
       } catch (e) {
         return this.send(res, 400, { error: String(e) });
       }
