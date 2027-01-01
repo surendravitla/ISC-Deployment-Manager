@@ -10,7 +10,7 @@ const KINDS: { type: string; label: string; many: string; path: string; name?: s
   { type: 'SEGMENT', label: 'segment', many: 'segments', path: '/segments/v1' },
   { type: 'CAMPAIGN_FILTER', label: 'campaign filter', many: 'campaign filters', path: '/campaign-filters/v1' },
   { type: 'PASSWORD_SYNC_GROUP', label: 'password sync group', many: 'password sync groups', path: '/password-sync-groups/v1' },
-  { type: 'APPLICATION', label: 'access request application', many: 'access request applications', path: '/source-apps/v1/all' },
+  { type: 'APPLICATION', label: 'application', many: 'applications', path: '/source-apps/v1/all' },
 ];
 
 async function namesIn(client: IscClient, k: (typeof KINDS)[number]): Promise<string[]> {
@@ -26,8 +26,8 @@ async function namesIn(client: IscClient, k: (typeof KINDS)[number]): Promise<st
 }
 
 /** What only the sandbox has. A kind that one of the tenants doesn't answer for is left out: the comparison never fails for it. */
-export async function notMoved(source: IscClient, target: IscClient): Promise<NotMoved[]> {
-  const found = await Promise.all(KINDS.map(async (k): Promise<NotMoved | null> => {
+export async function notMoved(source: IscClient, target: IscClient, moves: string[] = []): Promise<NotMoved[]> {
+  const found = await Promise.all(KINDS.filter((k) => !moves.includes(k.type)).map(async (k): Promise<NotMoved | null> => {
     try {
       const [here, there] = await Promise.all([namesIn(source, k), namesIn(target, k)]);
       const has = new Set(there.map((x) => x.toLowerCase()));

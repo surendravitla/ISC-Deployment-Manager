@@ -46,6 +46,8 @@ export interface FakeExtraState {
   testFails: Set<string>;
   /** Workflows answer PUT with "enabled: not allowed" while on (as the partner tenant did). */
   refuseEnabledUpdate: boolean;
+  /** A new application is made, and the change that completes it is refused. */
+  refuseApplicationChange?: boolean;
   /** Source ids whose next import or update loses list secrets (to prove the read-back catches it). */
   dropSecretsOnPatch: Set<string>;
   /** New sources of a cloud connector that SailPoint didn't link: made with their settings in one piece, or whenever `links` is off. */
@@ -385,6 +387,33 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
         return true;
       }
       if (m === 'DELETE') { delete f.objects[`${type}::${it.self!.name}`]; f.deleted.push(`${type}::${it.self!.name}`); send(204, {}); return true; }
+    }
+  }
+
+  // Applications: experimental, so refused without the header. Their access profiles are in no answer but that of their own list.
+  if (path.startsWith('/source-apps/v1')) {
+    const shown = (o: any) => { const { accessProfiles: _a, ...rest } = o; return rest; };
+    const named = (type: string, v: any) => { const it = v?.id ? byId(type, v.id) : null; return v ? { type, id: v.id, name: it?.self?.name ?? v.name } : null; };
+    if (m === 'GET' && path === '/source-apps/v1/all') { send(200, ofType('APPLICATION').map((i) => shown(i.object))); return true; }
+    if (m === 'POST' && path === '/source-apps/v1') {
+      const b = body();
+      if (!b.name || !b.description || !b.accountSource?.id || !byId('SOURCE', b.accountSource.id)) { send(400, { messages: [{ text: 'name, description and accountSource are required' }] }); return true; }
+      const obj = { id: id(), name: b.name, description: b.description, matchAllAccounts: b.matchAllAccounts === true, enabled: false, provisionRequestEnabled: false, appCenterEnabled: false, owner: null, accountSource: named('SOURCE', b.accountSource), accessProfiles: [] };
+      store('APPLICATION', b.name, obj); f.writes.push({ op: 'create', key: `APPLICATION::${b.name}`, body: b }); send(201, shown(obj)); return true;
+    }
+    if ((mm = path.match(/^\/source-apps\/v1\/([^/]+)(\/access-profiles)?$/))) {
+      const it = byId('APPLICATION', mm[1]), o = it?.object as any;
+      if (!it) { send(404, {}); return true; }
+      if (mm[2]) { send(200, (o.accessProfiles ?? []).map((v: any) => named('ACCESS_PROFILE', typeof v === 'string' ? { id: v } : v))); return true; }
+      if (m === 'GET') { send(200, shown(o)); return true; }
+      if (m === 'DELETE') { delete f.objects[`APPLICATION::${it.self!.name}`]; f.deleted.push(`APPLICATION::${it.self!.name}`); send(204, {}); return true; }
+      if (m === 'PATCH') {
+        const b = body();
+        const wrong = b.find((p: any) => p.path === '/accessProfiles' && p.value.some((v: any) => typeof v !== 'string' || !byId('ACCESS_PROFILE', v)));
+        if (wrong || x.refuseApplicationChange) { send(400, { messages: [{ text: 'accessProfiles must be a list of ids' }] }); return true; }
+        applyPatch(it.object, b); if (o.accountSource) o.accountSource = named('SOURCE', o.accountSource);
+        f.writes.push({ op: 'patch', key: `APPLICATION::${it.self!.name}`, body: b }); send(200, shown(o)); return true;
+      }
     }
   }
 

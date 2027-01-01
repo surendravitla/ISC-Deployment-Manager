@@ -629,6 +629,22 @@
       "/trigger-subscriptions/v1/{id}",
       "/beta/trigger-subscriptions/{id}"
     ],
+    "applications": [
+      "/source-apps/v1/all",
+      "/beta/source-apps/all"
+    ],
+    "applications_create": [
+      "/source-apps/v1",
+      "/beta/source-apps"
+    ],
+    "application": [
+      "/source-apps/v1/{id}",
+      "/beta/source-apps/{id}"
+    ],
+    "application_access": [
+      "/source-apps/v1/{id}/access-profiles",
+      "/beta/source-apps/{id}/access-profiles"
+    ],
     "service_desks": [
       "/service-desk-integrations/v1",
       "/v3/service-desk-integrations"
@@ -867,6 +883,18 @@
       "X-SailPoint-Experimental": "true"
     },
     "access_request_config": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "applications": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "applications_create": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "application": {
+      "X-SailPoint-Experimental": "true"
+    },
+    "application_access": {
       "X-SailPoint-Experimental": "true"
     },
     "service_desks": {

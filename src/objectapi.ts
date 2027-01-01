@@ -37,7 +37,7 @@ export const DEPLOY_ORDER: { phase: 'before' | 'sources' | 'after' | ImportPhase
   { phase: 'sources', types: ['SOURCE', 'CONNECTOR_FILE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_SUBTYPE', 'MACHINE_CLASSIFICATION', 'MACHINE_MAPPING', 'SOURCE_SCHEDULE', 'SERVICE_DESK_INTEGRATION', 'IDENTITY_OBJECT_CONFIG'] },
   { phase: 'attributes', types: ['IDENTITY_OBJECT_CONFIG'] },
   { phase: 'import2', types: ['IDENTITY_PROFILE'] },
-  { phase: 'after', types: ['ACCESS_REQUEST_CONFIG', 'NOTIFICATION_TEMPLATE', 'FORM_DEFINITION', 'WORKFLOW', 'ACCESS_PROFILE', 'ROLE', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'DELETE'] },
+  { phase: 'after', types: ['ACCESS_REQUEST_CONFIG', 'NOTIFICATION_TEMPLATE', 'FORM_DEFINITION', 'WORKFLOW', 'ACCESS_PROFILE', 'APPLICATION', 'ROLE', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'DELETE'] },
 ];
 /** Which of the imports takes an object. The last one takes every importable object the others didn't, so nothing is left out. */
 export const importPhaseOf = (key: string): ImportPhase => { const t = key.split('::')[0]; return t === 'IDENTITY_OBJECT_CONFIG' ? 'attributes' : DEPLOY_ORDER.find((x) => x.phase === 'import1')!.types.includes(t) ? 'import1' : 'import2'; };

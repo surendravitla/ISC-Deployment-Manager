@@ -282,6 +282,11 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const n = await count('*');
       return { people: n, what: `This applies to everyone in the tenant${n === null ? '' : ` (${num(n)} ${n === 1 ? 'person' : 'people'})`}.` };
     }
+    if (type === 'APPLICATION') {
+      const o = planned ?? now ?? {}, n = (o.accessProfiles ?? []).length, seen = o.enabled === true && o.appCenterEnabled === true;
+      const gone = (now?.accessProfiles ?? []).filter((x: any) => !(planned?.accessProfiles ?? []).some((y: any) => y?.name === x?.name)).map((x: any) => String(x?.name));
+      return { people: 0, what: [seen ? `People find it in the Request Center${o.provisionRequestEnabled === true ? `, with ${n === 1 ? '1 access profile' : `${num(n)} access profiles`} to ask for` : ', but can\'t ask for access in it'}.` : 'It is off, or hidden in the Request Center, so people don\'t see it.', planned && gone.length ? `They can no longer ask there for ${some(gone)}.` : '', 'Nobody gets or loses access by it.'].filter(Boolean).join(' ') };
+    }
     if (type === 'SERVICE_DESK_INTEGRATION') {
       const refs: Ref[] = [];
       for (const o of [now, planned]) if (o) collectRefs(key, o, '', refs);

@@ -458,6 +458,23 @@ Everything of acme-sb that is not a test object was planned against acme-qa: 377
 | The rule of a real role changed, with 9,990 people | Exact | The plan: 9,690 lose it, 300 get it. After SailPoint processed them nobody of the 9,690 had it and nobody of the 300 was without it. Rolled back in 79 seconds |
 | When that reached the people | Added to the page | SailPoint saves the role at once, and works out who has it once a day or after Apply Changes. The page did not say so |
 
+### Connector rules, tokens and comparisons: the evening of December 31 (1.2.0-rc.127)
+
+| What | Result | Notes |
+|---|---|---|
+| A rule of Active Directory, with the source that names it, from Git | Deployed and verified | Approved in the app and by a second admin in SailPoint |
+| The rule runs for a real account | Only with TLS | IQService without TLS: skipped twice, and SailPoint showed no error. With TLS it ran. The plan says it now |
+| The code of the rule changed, then rolled back | Exact | The new code ran after the deployment, the old code again after the rollback. No new approval was needed for the old one |
+| A rule approved while the checks ran | Fixed | The check failed, and passed a minute later. The rules are read once more now |
+| A rule that still waits for approval is rolled back | Exact | The app cancelled the request in SailPoint |
+| A deployment and a rollback with a token past its end date | Stopped before anything was written | Only the answer of SailPoint was shown. Fixed: the token is named. After a later date was set, both went through |
+| The hourly comparison | Made by itself on both servers | On one it waited for two deployments that were running |
+| A comparison of a tenant with itself | Fixed | The sandbox was also the first tenant of the path. Ten workflows were said to differ, because of owners chosen before |
+| Applications that only the sandbox has | Fixed | SailPoint refused the list without the header for experimental APIs, and they were left out without a word |
+| An owner looked for by email | Fixed | SailPoint's search takes capitals in an email literally: one of two people was found |
+| "19 people are affected" by a rule | Fixed | 19 people have an account on that source. Nobody changes when it is deployed |
+| Pull request 10 in GitHub, both tenants | Deployed and verified | Approved in the app for that commit |
+
 ## Still to run
 
 | What | Why not yet |

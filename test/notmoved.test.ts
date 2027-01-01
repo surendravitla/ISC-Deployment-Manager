@@ -23,7 +23,7 @@ test('the comparison names what only the sandbox has and the app does not move; 
   // Password sync groups are answered with 404 here.
   assert.deepEqual((await scan()).notMoved, [
     { type: 'CAMPAIGN_FILTER', label: 'campaign filter', many: 'campaign filters', names: ['Leavers'] },
-    { type: 'APPLICATION', label: 'access request application', many: 'access request applications', names: ['Acme Expenses'] },
+    { type: 'APPLICATION', label: 'application', many: 'applications', names: ['Acme Expenses'] },
   ]);
 });
 

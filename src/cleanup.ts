@@ -21,7 +21,7 @@ import { ExportDoc, SpItem, exportConfig, keyOf } from './spconfig';
 
 /** Users first, then what they use. */
 export const DELETE_ORDER = [
-  'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SOD_POLICY', 'LIFECYCLE_STATE', 'ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE',
+  'APPLICATION', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SOD_POLICY', 'LIFECYCLE_STATE', 'ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE',
   'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'TRANSFORM', 'GOVERNANCE_GROUP', 'SOURCE', 'CONNECTOR_RULE', 'RULE',
 ];
 
@@ -35,7 +35,7 @@ export function deleteWarning(key: string): string | null {
 }
 
 /** Types that can be added by a deployment but are read through their own APIs, not the export. */
-const OWN_READER = new Set(['PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SERVICE_DESK_INTEGRATION']);
+const OWN_READER = new Set(['PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SERVICE_DESK_INTEGRATION', 'APPLICATION']);
 
 /** When a delete that SailPoint refuses for the moment is tried again. */
 const LATER_MS = 10 * 60_000;
@@ -159,6 +159,7 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
     case 'PASSWORD_INSTRUCTION': await deleteObject(client, keyOf(it), it); return;
     case 'BRANDING_CONFIG': await callNamed(client, what, 'DELETE', 'branding', { name: String(o.name ?? it.self!.name) }); return;
     case 'SERVICE_DESK_INTEGRATION': await callNamed(client, what, 'DELETE', 'service_desk', { id }); return;
+    case 'APPLICATION': await callNamed(client, what, 'DELETE', 'application', { id }); return;
     case 'RULE':
       throw new Error('cloud rules can only be removed by SailPoint (support request)');
     default:

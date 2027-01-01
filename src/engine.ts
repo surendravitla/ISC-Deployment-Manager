@@ -1441,7 +1441,7 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
       const [type, ...rest] = key.split('::');
       return { key, type, name: rest.join('::'), deletable: !!deleteFeature(type), ...(deleteFeature(type) ? { needs: deleteFeature(type)! } : {}), reason: deleteFeature(type) ? '' : notDeletedReason(type) };
     });
-    const byHand = src ? await notMoved(src, dst) : [];
+    const byHand = src ? await notMoved(src, dst, featureOn(policy.extras, 'applications') ? ['APPLICATION'] : []) : [];
     const result: ScanResult = { ...(byHand.length ? { notMoved: byHand } : {}), at: now(), by: actor, source: src ? src.tenantName : short(git!), ...(git ? { git } : {}), target: dst.tenantName, objects, onlyInTarget: res.onlyRight.length, targetOnly };
     const dir = scanDir(o, !!git);
     makeDir(dir);

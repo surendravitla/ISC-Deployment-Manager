@@ -2,7 +2,7 @@
  * Object types read and written through their own APIs, outside SailPoint's SP-Config export and import: tenant
  * settings, branding, access request settings, password instructions, notification templates, password policies,
  * service desk integrations, event trigger subscriptions, and a source's schedules, attribute sync, native change
- * detection, machine classification, machine account subtypes and mappings.
+ * detection, machine classification, machine account subtypes and mappings, and the applications of the Request Center.
  *
  * Each type can be read from a tenant (as export items, so the plan compares them like any other object) and
  * written with a handler. Settings are changed field by field; types that can hold a secret are changed with
@@ -35,6 +35,7 @@ export const EXTRA_TYPES: Record<string, { feature: string; secret: boolean; lab
   MACHINE_CLASSIFICATION: { feature: 'machine_classification', secret: false, label: 'Machine classification' },
   MACHINE_SUBTYPE: { feature: 'machine_classification', secret: false, label: 'Machine account subtype' },
   MACHINE_MAPPING: { feature: 'machine_classification', secret: false, label: 'Machine account mappings' },
+  APPLICATION: { feature: 'applications', secret: false, label: 'Application' },
 };
 
 /** The six tenant-wide settings read as ORG_CONFIG objects, by name. */
@@ -177,6 +178,7 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
   if (want.has('PASSWORD_POLICY')) for (const p of await safe(() => listNamed<any>(client, 'List password policies', 'password_policies'), [])) out.push(item('PASSWORD_POLICY', String(p.name), p, p.id));
   if (want.has('SERVICE_DESK_INTEGRATION')) for (const s of await safe(() => listNamed<any>(client, 'List service desk integrations', 'service_desks'), [])) out.push(item('SERVICE_DESK_INTEGRATION', String(s.name), s, s.id));
   if (want.has('TRIGGER_SUBSCRIPTION')) for (const s of await safe(() => listNamed<any>(client, 'List event trigger subscriptions', 'trigger_subscriptions'), [])) out.push(item('TRIGGER_SUBSCRIPTION', String(s.name), s, s.id));
+  if (want.has('APPLICATION')) out.push(...await applications(client));
   // A few sources at a time: with eight, SailPoint answered some reads of schedules with an internal error.
   const todo = [...sources];
   const found: SpItem[][] = todo.map(() => []);
@@ -214,6 +216,28 @@ export async function readExtras(client: IscClient, types: string[], sources: Ma
     }
   }
   for (const f of found) out.push(...f);
+  return out;
+}
+
+/** What a person sets on an application. Whether its source is used for password management, and its password policies, stay as each tenant has them. */
+const APPLICATION_FLAGS = ['enabled', 'provisionRequestEnabled', 'appCenterEnabled', 'matchAllAccounts'] as const;
+const refOf = (type: string, v: any) => (v?.id || v?.name ? { type, id: String(v.id ?? ''), name: String(v.name ?? '') } : null);
+
+/** The applications people ask for access in, each with its access profiles. SailPoint lists those for one application at a time. */
+async function applications(client: IscClient): Promise<SpItem[]> {
+  const all = await safe(() => listNamed<any>(client, 'List applications', 'applications'), []), out: SpItem[] = new Array(all.length);
+  let next = 0;
+  const reader = async (): Promise<void> => {
+    for (let n = next++; n < all.length; n = next++) {
+      const a = all[n], access = await listNamed<any>(client, `Read access profiles of application ${a.name}`, 'application_access', { id: String(a.id) });
+      out[n] = item('APPLICATION', String(a.name), {
+        name: String(a.name), description: String(a.description ?? ''), ...Object.fromEntries(APPLICATION_FLAGS.map((f) => [f, a[f] === true])),
+        owner: refOf('IDENTITY', a.owner), accountSource: refOf('SOURCE', a.accountSource),
+        accessProfiles: access.map((x) => refOf('ACCESS_PROFILE', x)).filter(Boolean),
+      }, a.id);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, all.length) }, reader));
   return out;
 }
 
@@ -376,6 +400,33 @@ export function extraHandlers(o: ExtraWriteOptions): Record<string, ObjectHandle
       const none = !c.body?.filter && (o.rollback || (c.body && 'filter' in c.body));
       const had = !!(c.current?.object as any)?.filter;
       return secretSafeWrite(none ? { ...c, body: { ...c.body, filter: had ? null : undefined } } : c, 'trigger_subscriptions', 'trigger_subscription', o);
+    },
+
+    // SailPoint takes only the name, description and source of a new application. All the rest, its access profiles too, is set with a change.
+    APPLICATION: async (c) => {
+      const key = `APPLICATION::${c.item.self?.name}`, b = c.body ?? {}, now = c.current?.object as any;
+      const ids = (v: any): string[] => [...new Set((Array.isArray(v) ? v : []).map((x: any) => String(x?.id ?? '')).filter(Boolean))].sort();
+      const ref = (type: string, v: any) => (v?.id ? { type, id: String(v.id), ...(v.name ? { name: String(v.name) } : {}) } : null);
+      const ops: { op: string; path: string; value: unknown }[] = [], set = (field: string, value: unknown) => ops.push({ op: 'replace', path: `/${field}`, value });
+      if ('description' in b && now && String(b.description ?? '') !== String(now.description ?? '')) set('description', String(b.description || b.name));
+      for (const f of APPLICATION_FLAGS) if (f in b && (b[f] === true) !== (now ? now[f] === true : f === 'matchAllAccounts' && b[f] === true)) set(f, b[f] === true);
+      const owner = ref('IDENTITY', b.owner), source = ref('SOURCE', b.accountSource);
+      if (owner && owner.id !== now?.owner?.id) set('owner', owner);
+      if (now && source && source.id !== now.accountSource?.id) set('accountSource', source);
+      if ('accessProfiles' in b && ids(b.accessProfiles).join() !== ids(now?.accessProfiles).join()) set('accessProfiles', ids(b.accessProfiles));
+      const change = (id: string) => callNamed(c.client, `Update ${key}`, 'PATCH', 'application', { id }, { data: ops, headers: JSON_PATCH });
+      if (now) {
+        const id = String(c.current!.self?.id);
+        if (!ops.length) return { ...none, id };
+        await change(id);
+        return { action: 'updated', id, fields: ops.map((x) => x.path.slice(1)) };
+      }
+      if (!source) throw new IscError(`${key}: SailPoint creates an application only with a source (accountSource), and this one has none.`);
+      const made = (await callNamed<any>(c.client, `Create ${key}`, 'POST', 'applications_create', {}, { data: { name: b.name, description: String(b.description || b.name), matchAllAccounts: b.matchAllAccounts === true, accountSource: source } })).data;
+      const id = String(made?.id ?? '');
+      // One that was made and could not be finished is taken away again: trying once more would make a second one.
+      if (ops.length) await change(id).catch(async (e) => { await callNamed(c.client, `Delete ${key}`, 'DELETE', 'application', { id }).catch(() => undefined); throw e; });
+      return { action: 'created', id };
     },
 
     SOURCE_SCHEDULE: async (c) => {

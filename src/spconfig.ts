@@ -175,7 +175,7 @@ export const ofAWorkflow = (it: SpItem): boolean => it.self?.type === 'TRIGGER_S
 
 /** With their feature off nothing reads these types, and SP-Config refuses a whole export that names one of them. */
 const NOT_SP_CONFIG = new Set(['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO',
-  'ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION']);
+  'ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_INSTRUCTION', 'SERVICE_DESK_INTEGRATION', 'APPLICATION']);
 
 /** Per-source details: read with the sources, never asked of SP-Config. */
 const SOURCE_DETAIL_TYPES = new Set(['SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_SUBTYPE', 'MACHINE_MAPPING', 'CUSTOM_CONNECTOR']);

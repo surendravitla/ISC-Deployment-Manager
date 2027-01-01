@@ -1024,8 +1024,59 @@
    ]
   },
   {
+   "method": "POST",
+   "path": "/source-apps/v1",
+   "older": [
+    "/beta/source-apps"
+   ],
+   "about": "Create source app",
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
+  },
+  {
+   "method": "DELETE",
+   "path": "/source-apps/v1/{id}",
+   "older": [
+    "/beta/source-apps/{id}"
+   ],
+   "about": "Delete source app by id",
+   "experimental": true,
+   "used": [
+    "Roll back and planned deletes"
+   ]
+  },
+  {
+   "method": "PATCH",
+   "path": "/source-apps/v1/{id}",
+   "older": [
+    "/beta/source-apps/{id}"
+   ],
+   "about": "Patch source app by id",
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/source-apps/v1/{id}/access-profiles",
+   "older": [
+    "/beta/source-apps/{id}/access-profiles"
+   ],
+   "about": "List access profiles for the specified source app",
+   "experimental": true,
+   "used": [
+    "Compare and plan"
+   ]
+  },
+  {
    "method": "GET",
    "path": "/source-apps/v1/all",
+   "older": [
+    "/beta/source-apps/all"
+   ],
    "about": "List all source apps",
    "experimental": true,
    "used": [

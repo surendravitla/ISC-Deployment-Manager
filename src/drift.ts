@@ -111,7 +111,7 @@ export function compare(left: Normalized, right: Normalized): DriftResult {
 export const PROFILE_PATHS = new Set(['cloudAuthoritativeSourcePrecedence', 'cloudIdentityProfileName', 'cloudExternalId', 'cloudDisplayName'].map((f) => `connectorAttributes.${f}`));
 /** Written by adding the deployment's fields to what the target has. */
 /** Types written field by field: one the deployment's copy doesn't mention stays as the target has it. */
-const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG', 'GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION']);
+const MERGED = new Set(['PASSWORD_POLICY', 'BRANDING_CONFIG', 'GOVERNANCE_GROUP', 'ACCESS_PROFILE', 'ROLE', 'FORM_DEFINITION', 'WORKFLOW', 'SOD_POLICY', 'LIFECYCLE_STATE', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'APPLICATION']);
 /** Who is in a governance group belongs to each tenant: read, compared within one tenant, never written to another. */
 export const isMember = (key: string, path: string): boolean => key.startsWith('GOVERNANCE_GROUP::') && /^members\b/.test(path);
 const CONNECTOR_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

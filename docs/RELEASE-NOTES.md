@@ -22,6 +22,15 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **Applications are deployed.** The ones people find in the Request Center, with their owner, source and access profiles: compared, planned, deployed, checked, rolled back and kept in Git like the other objects.
+  Switch them on under Settings, Features, Applications. SailPoint calls this API experimental.
+- **Comparisons are made again by themselves.** Every hour (Settings, Deploying), the last comparison with the sandbox, with Git and of two tenants is made again. The page says when, and keeps what you have chosen.
+- **Connector rules, from the plan to the rollback.** The plan names the sources that run a changed rule and for which accounts it runs. It says when a change of the same rule still waits for approval, and when a script of
+  Active Directory would be skipped because IQService has no TLS. A rollback cancels a request that nobody approved yet.
+- **An account is not a person who is affected.** A change of a source or its rule changes nobody when it is deployed. The plan and the messages say that, when it applies, and how many people have an account there.
+- **An access token that reached its end date is named as the reason.** Before, the deployment stopped with the answer of SailPoint alone.
+- **Two tenants, or three.** When the sandbox is also the first tenant of the deployment path, the app compares with the next one instead of with itself.
+- **People are found by their email** whatever its capitals, and by a name with a hyphen.
 - **SaaS connectors from their source.** Attach the source folder of a connector as a .zip, or keep it in Git, and the app builds it and uploads it as a new version. Its packages are checked
   against the checksums in `package-lock.json`, and nothing of the connector is run. A finished .zip works as before.
 - **A new source on a connector in the cloud works at once.** SailPoint links a source to such a connector only when it is created in two steps; the app does that, waits for the link,
@@ -205,7 +214,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Rolling back new objects.** When a deployment only created objects, there is no box to tick: the page says that rolling back deletes them, and the button
   says how many.
 - **Signing out.** The page now says that you are still signed in to SailPoint in this browser, with a button to end that too.
-- **What the app does not move** (segments, campaign filters, password sync groups, access request applications) is named when you compare, so that somebody
+- **What the app does not move** (segments, campaign filters, password sync groups) is named when you compare, so that somebody
   creates it in SailPoint. A description longer than SailPoint takes is said in the plan.
 - **Governance groups with members.** A group whose members don't exist in the target blocked the plan, and a group with other members in the sandbox stayed
   "changed" for ever. Members belong to each tenant: the group is deployed, and the target keeps its own members.

@@ -12,12 +12,12 @@ import { SpItem, keyOf } from './spconfig';
 export const DELETABLE = new Set(['TRANSFORM', 'CONNECTOR_RULE', 'WORKFLOW', 'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_INSTRUCTION']);
 
 /** Retired with its own feature: the object can be created again from the saved copy, what hung on it can't. */
-export const RETIRABLE = new Set(['SOURCE', 'ACCESS_PROFILE', 'ROLE', 'IDENTITY_PROFILE', 'LIFECYCLE_STATE', 'GOVERNANCE_GROUP', 'SOD_POLICY', 'PASSWORD_POLICY', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'BRANDING_CONFIG']);
+export const RETIRABLE = new Set(['SOURCE', 'ACCESS_PROFILE', 'ROLE', 'IDENTITY_PROFILE', 'LIFECYCLE_STATE', 'GOVERNANCE_GROUP', 'SOD_POLICY', 'PASSWORD_POLICY', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'BRANDING_CONFIG', 'APPLICATION']);
 /** The feature that allows deleting a type, or null when the app never deletes it. */
 export const deleteFeature = (type: string): 'deletes' | 'retire' | null => (DELETABLE.has(type) ? 'deletes' : RETIRABLE.has(type) ? 'retire' : null);
 
 /** Users first, then what they use: a role before its access profiles, those before their source. */
-const RETIRE_ORDER = ['WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'SOD_POLICY', 'LIFECYCLE_STATE', 'ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE'];
+const RETIRE_ORDER = ['APPLICATION', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'SOD_POLICY', 'LIFECYCLE_STATE', 'ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE'];
 export const deletesInOrder = (keys: string[]): string[] => {
   const at = (k: string) => { const i = RETIRE_ORDER.indexOf(k.split('::')[0]); return i >= 0 ? i : k.startsWith('SOURCE::') ? 50 : k.startsWith('CONNECTOR_RULE::') || k.startsWith('PASSWORD_POLICY::') || k.startsWith('GOVERNANCE_GROUP::') ? 60 : 40; };
   return [...keys].sort((a, b) => at(a) - at(b));
@@ -110,8 +110,8 @@ export function inUse(key: string, current: SpItem, targetObjects: SpItem[], lau
     CONNECTOR_RULE: ['SOURCE', 'SERVICE_DESK_INTEGRATION'],
     WORKFLOW: ['WORKFLOW', 'TRIGGER_SUBSCRIPTION'],
     FORM_DEFINITION: ['WORKFLOW'],
-    SOURCE: ['ACCESS_PROFILE', 'IDENTITY_PROFILE', 'SERVICE_DESK_INTEGRATION', 'LIFECYCLE_STATE', 'WORKFLOW', 'TRANSFORM'],
-    ACCESS_PROFILE: ['ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'WORKFLOW'],
+    SOURCE: ['APPLICATION', 'ACCESS_PROFILE', 'IDENTITY_PROFILE', 'SERVICE_DESK_INTEGRATION', 'LIFECYCLE_STATE', 'WORKFLOW', 'TRANSFORM'],
+    ACCESS_PROFILE: ['APPLICATION', 'ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'WORKFLOW'],
     ROLE: ['SOD_POLICY', 'WORKFLOW'],
     GOVERNANCE_GROUP: ['ACCESS_PROFILE', 'ROLE', 'SOURCE', 'SOD_POLICY', 'WORKFLOW', 'ACCESS_REQUEST_CONFIG'],
     PASSWORD_POLICY: ['SOURCE'],
@@ -182,5 +182,6 @@ export async function whatIsLost(client: IscClient, key: string, current: SpItem
     const n = Number((current.object as any)?.memberCount ?? NaN);
     return { effect: `${Number.isFinite(n) ? `It has ${n === 0 ? 'no members' : many(n, 'member', 'members')}. ` : ''}Open approvals that wait for this group can't be decided any more.` };
   }
+  if (type === 'APPLICATION') { const n = ((current.object as any)?.accessProfiles ?? []).length; return { effect: `People no longer find it in the Request Center. Its ${n === 1 ? 'access profile stays' : `${n} access profiles stay`}, and nobody loses access.` }; }
   return { effect: '' };
 }

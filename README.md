@@ -515,7 +515,7 @@ Each plan shows the steps it will run, in this order:
 3. Sources through their own API, their connector files, schedules, attribute sync, native change detection and
    machine accounts (subtypes, classification, mappings); service desk integrations.
 4. SailPoint's import: identity attribute configuration, identity profiles and anything else it covers.
-5. Access request settings, notification templates, forms, workflows, access profiles, roles, SoD policies,
+5. Access request settings, notification templates, forms, workflows, access profiles, applications, roles, SoD policies,
    lifecycle states, event trigger subscriptions, and planned deletes.
 
 ### Tenant settings, files and deletes
@@ -543,7 +543,7 @@ Each plan shows the steps it will run, in this order:
   first, and rollback creates it again.
 - **Retire sources, roles and profiles** is a switch of its own, off until an admin switches it on. It adds planned
   deletes of sources, access profiles, roles, identity profiles, lifecycle states, governance groups, SoD and password
-  policies, event triggers, service desk integrations and brandings, for an application that is taken out of use.
+  policies, event triggers, service desk integrations, brandings and applications, for an application that is taken out of use.
   Choose its role, access profiles and source together: the deployment deletes them in the right order. The plan
   counts who and what is affected and shows it to the approver as a caution. It stops the plan only where SailPoint
   would refuse the delete: something that stays still uses the object, or an identity profile still has identities.
@@ -908,6 +908,20 @@ chose it (admin default, admin locked, or the author).
 
 Older settings (`source_checks`, `verify_wait_seconds`, `auto_rollback`, `rollback_delete_added` at the top
 level) still work and become the defaults.
+
+## Two tenants or three, with Git or without
+
+Most companies have two tenants: one to build in (the sandbox) and production. That is the setup the app starts with, and it needs
+no deployment path.
+
+| You have | Deployments go | What to set |
+|---|---|---|
+| **Two tenants, no Git** | Sandbox to production | Settings, Connections: the sandbox and the target. Nothing else |
+| **Two tenants and Git** | Build in the sandbox, **Export to Git**, review the pull request, then Git to production, from the app or from a pipeline | The same, and the repository. Git never deploys back into the sandbox |
+| **Three tenants** (sandbox, test, production) | Sandbox or Git to test, and the verified deployment from there to production | The same, and the deployment path below |
+
+Put the sandbox itself into the deployment path only when files from Git should go there too, for example to bring a sandbox back to
+what is in Git after it was refreshed. From the sandbox, the app then skips it and compares with the next tenant.
 
 ## Deployment path (sandbox → QA → production)
 
@@ -1544,7 +1558,7 @@ other than the one who sent it. Limit who can reach the app's server and its dat
   | Branding | `idn:branding:read`, `idn:branding:manage` |
   | Access request settings | `idn:access-request-config:read`, `idn:access-request-config:manage` |
   | Notification templates | `idn:notification-templates:read`, `idn:notification-templates:create` |
-  | Password policies, password instructions, custom connectors | a user with ORG_ADMIN (no scope names them) |
+  | Password policies, password instructions, custom connectors, applications | a user with ORG_ADMIN (no scope names them) |
 
   The plan's visibility check warns when the target's sign-in has none of a type's scopes.
 - **Export to Git** with a folder set uses the Git sign-in already on the computer (or the server's). The repository under

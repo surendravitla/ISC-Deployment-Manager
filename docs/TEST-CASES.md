@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-391 cases. On a real tenant: 335 yes, 6 planned only, 34 not yet, 16 not needed there. A note says when only part of a case was tried.
+395 cases. On a real tenant: 335 yes, 6 planned only, 38 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -546,4 +546,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 388 | A personal access token has reached its end date, and a deployment or a rollback is started | It stops before anything is written and names the token as the reason | expiry | Yes, for a deployment and a rollback |
 | 389 | A changed source or connector rule on a source with many accounts | The plan, the page and the message say that no one changes when it is deployed, when it applies, and how many people have an account there | reach, ruleapproval | Not yet |
 | 390 | The sandbox is also the first tenant of the deployment path | From the sandbox, the next tenant a deployment may start at is compared and planned for. When there is none, the page says that there is nothing to move | notmoved | Not yet |
-| 391 | Access request applications that only the sandbox has | The comparison names them, to be made by hand | notmoved | Not yet |
+| 391 | Applications that only the sandbox has, and their feature is off | The comparison names them, and says where to switch them on | notmoved | Not yet |
+| 392 | A new application with an owner, a source and access profiles | Created with those of the target. A rollback deletes it | applications | Not yet |
+| 393 | A changed application | Only what differs is sent, access profiles come and go, and a rollback puts it back | applications | Not yet |
+| 394 | An application SailPoint makes and then refuses to complete | It is taken away again, so that the next try makes no second one | applications | Not yet |
+| 395 | An access profile or a source that an application uses is to be deleted | The plan names the application | applications | Not yet |

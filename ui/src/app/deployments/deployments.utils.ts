@@ -11,7 +11,7 @@ const TYPE_LABELS: Record<string, string> = {
   ACCESS_REQUEST_CONFIG: 'Access request settings', PASSWORD_INSTRUCTION: 'Password instructions',
   SERVICE_DESK_INTEGRATION: 'Service desk integration', CONNECTOR_FILE: 'Connector file', CUSTOM_CONNECTOR: 'Custom connector', BRANDING_LOGO: 'Branding logo',
   SOURCE_SCHEDULE: 'Source schedule', SOURCE_ATTR_SYNC: 'Attribute sync', SOURCE_NCD: 'Native change detection',
-  MACHINE_CLASSIFICATION: 'Machine classification', MACHINE_SUBTYPE: 'Machine account subtype', MACHINE_MAPPING: 'Machine account mappings', DELETE: 'Delete', LAUNCHER: 'Launcher',
+  MACHINE_CLASSIFICATION: 'Machine classification', MACHINE_SUBTYPE: 'Machine account subtype', MACHINE_MAPPING: 'Machine account mappings', DELETE: 'Delete', LAUNCHER: 'Launcher', APPLICATION: 'Application',
 };
 
 /** "Transform Email Lower is used" for "TRANSFORM::Email Lower is used". Words that aren't an object type stay as they are. */
@@ -47,7 +47,7 @@ export function typeLabel(type: string): string {
 
 /** Object types grouped the way people look for them when choosing what to deploy. */
 export const TYPE_KINDS: { id: string; label: string; types: string[] }[] = [
-  { id: 'access', label: 'Identities and access', types: ['ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE', 'IDENTITY_OBJECT_CONFIG', 'LIFECYCLE_STATE', 'GOVERNANCE_GROUP', 'SOD_POLICY'] },
+  { id: 'access', label: 'Identities and access', types: ['ROLE', 'ACCESS_PROFILE', 'APPLICATION', 'IDENTITY_PROFILE', 'IDENTITY_OBJECT_CONFIG', 'LIFECYCLE_STATE', 'GOVERNANCE_GROUP', 'SOD_POLICY'] },
   { id: 'sources', label: 'Sources and connectors', types: ['SOURCE', 'SOURCE_SCHEDULE', 'SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_SUBTYPE', 'MACHINE_CLASSIFICATION', 'MACHINE_MAPPING', 'TRANSFORM', 'RULE', 'CONNECTOR_RULE', 'SERVICE_DESK_INTEGRATION'] },
   { id: 'automation', label: 'Workflows and forms', types: ['WORKFLOW', 'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'TRIGGER_SUBSCRIPTION'] },
   { id: 'tenant', label: 'Tenant settings', types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_POLICY', 'PASSWORD_INSTRUCTION'] },
