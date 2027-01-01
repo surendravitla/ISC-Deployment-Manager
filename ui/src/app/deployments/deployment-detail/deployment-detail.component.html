@@ -381,6 +381,8 @@
             }
           </details>
 
+          @if (namesFirst()) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
+
           @if (d.plan.coverage; as cv) {
             <section class="panel" aria-labelledby="order">
               <div class="panel-head"><h2 id="order">{{ d.deployedAt ? 'What was written' : 'What will be written, in order' }}</h2></div>
@@ -412,7 +414,7 @@
               </dl></section>
           }
           <ng-template #namesPanel>
-            <details class="panel fold" id="names" [open]="askedNames()"><summary class="panel-head"><h3>Names in {{ d.target }}</h3>@if (openQuestions().length; as n) { <span class="badge warn">{{ n }} to answer</span> } @else { <span class="quiet">{{ d.plan.renamed?.length ?? 0 }}</span> }</summary>
+            <details class="panel fold" id="names" [open]="namesFirst()"><summary class="panel-head"><h3>Names in {{ d.target }}</h3>@if (openQuestions().length; as n) { <span class="badge warn">{{ n }} to answer</span> } @else if (namesFirst()) { <span class="badge warn">{{ decidedNames() }} to confirm</span> } @else { <span class="quiet">{{ d.plan.renamed?.length ?? 0 }}</span> }</summary>
               @if (d.plan.nameQuestions?.length) {
                 <ul class="lines">
                   @for (q of d.plan.nameQuestions!.slice(0, allNames() ? undefined : 10); track q.id) {
@@ -445,7 +447,6 @@
               }
             </details>
           </ng-template>
-          @if (askedNames()) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
           <h2 class="more" id="more">More about this plan</h2>
           <details class="panel fold"><summary class="panel-head"><h3>Checks that ran</h3></summary>
             <ul class="lines">
@@ -527,7 +528,7 @@
             }
           }
 
-          @if (!askedNames() && !d.plan.rename && (d.plan.renamed?.length || d.plan.nameQuestions?.length)) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
+          @if (!namesFirst() && !d.plan.rename && (d.plan.renamed?.length || d.plan.nameQuestions?.length)) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
 
           @if (values().length) {
             <details class="panel fold"><summary class="panel-head"><h3 id="values">Values for {{ d.target }}</h3><span class="quiet">{{ values().length }}</span></summary>
