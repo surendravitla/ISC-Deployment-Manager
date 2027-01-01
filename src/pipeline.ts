@@ -367,7 +367,7 @@ async function newGroup(it: SpItem, name: string, source: IscClient | null, targ
   try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, fact, text: `${base}${then}` }; }
   const name2 = (m: Member) => m.name || m.email || m.id || '', gone = members.filter((m) => !m.email || !known.has(m.email.toLowerCase())), all = members.length;
   const saw = members.map((m) => `${name2(m)} (${m.email || 'no email address'}): ${m.email && known.has(m.email.toLowerCase()) ? 'found' : 'not found'}`).join('\n');
-  return { id: `members:${key}`, key, fact, saw, text: `${base} ${gone.length ? `${gone.length} of its ${all} ${all === 1 ? 'member' : 'members'} ${gone.length === 1 ? 'is' : 'are'} not in ${t} yet: ${fewPeople(gone.map(name2))}.` : `${all === 1 ? 'Its 1 member is' : `All ${all} members are`} in ${t} already.`}${then}`,
+  return { id: `members:${key}`, key, fact, saw, text: `${base} ${gone.length ? `${all === 1 ? 'Its 1 member is' : gone.length === all ? `None of its ${all} members is` : `${gone.length} of its ${all} members ${gone.length === 1 ? 'is' : 'are'} not`} ${all === 1 ? 'not ' : ''}in ${t} yet: ${fewPeople(gone.map(name2))}.` : `${all === 1 ? 'Its 1 member is' : `All ${all} members are`} in ${t} already.`}${then}`,
     ...(gone.length ? { ask: `Say how ${gone.length === 1 ? 'this person is' : 'they are'} created in ${t}, and when the members are added.` } : {}) };
 }
 
@@ -921,7 +921,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...visibility.flatMap((v) => v.problems.map((m) => `Visibility: ${m}`)),
       ...pc.blockers,
       ...named.problems,
-    ]),
+    ], new Set(res.onlyLeft)),
     visibility,
     ...(called.renamed.length ? { renamed: called.renamed } : {}), ...(o.rename ? { rename: o.rename } : {}), ...(nameSaid.questions.length ? { nameQuestions: nameSaid.questions } : {}), ...(o.fromTarget || o.bringsBack ? { fromTarget: true } : {}),
     cautions: saidOnce([...(o.credential?.caution ? [{ id: 'credential', key: '', text: o.credential.caution }] : []), ...takesBack(run, target.tenantName, modifies), ...oldTechnicalNames(targetExport, res.onlyLeft.filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice(8)), target.tenantName), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))), ...(o.policy ? practiceCautions(o.policy, bundle, touched) : []),
@@ -964,11 +964,30 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   return p;
 }
 
+/** Entitlements that come with the first aggregation of a source: one line for each object, with all it needs from that source. */
+function entitlementsTogether(list: string[], creates: Set<string>): string[] {
+  const of = (b: string): { key: string; name: string; source: string; where: string } | null => {
+    const a = /^(.+?): Needs entitlement "(.+?)" from source "(.+?)", which this deployment creates\./.exec(b), m = a ? null : /^(.+?): the entitlement "(.+?)" \([^()]+?\) wasn't matched: source "(.+?)" isn't in (\S+) yet\./.exec(b);
+    return a ? { key: a[1], name: a[2], source: a[3], where: '' } : m ? { key: m[1], name: m[2], source: m[3], where: m[4] } : null;
+  };
+  const all = new Map<string, { names: Set<string>; where: string }>(), id = (x: { key: string; source: string }) => `${x.key}|${x.source}`;
+  for (const b of list) { const x = of(b); if (!x) continue; const g = all.get(id(x)) ?? { names: new Set<string>(), where: '' }; g.names.add(x.name); g.where ||= x.where; all.set(id(x), g); }
+  const said = new Set<string>();
+  return list.flatMap((b) => {
+    const x = of(b);
+    if (!x) return [b];
+    if (said.has(id(x))) return [];
+    said.add(id(x));
+    const { names, where } = all.get(id(x))!, n = [...names], what = `${n.length === 1 ? 'the entitlement' : 'the entitlements'} ${n.slice(0, 5).map((y) => `"${y}"`).join(', ')}${n.length > 5 ? ` and ${n.length - 5} more` : ''}`;
+    return [`${x.key}: Needs ${what} from source "${x.source}", which ${creates.has(`SOURCE::${x.source}`) || !where ? 'this deployment creates' : `isn't in ${where} yet`}. Entitlements exist only after the first aggregation of their source: deploy the source first, aggregate it, then deploy this.`];
+  });
+}
 /**
  * The checks overlap: something missing at one place of an object is said once. The search by alias or value knows
  * why nothing was found, so its answer goes before "it doesn't exist".
  */
-export function sayOnce(blockers: string[]): string[] {
+export function sayOnce(given: string[], creates: Set<string> = new Set()): string[] {
+  const blockers = entitlementsTogether(given, creates);
   const about = (b: string): { sig: string; why: boolean } | null => {
     const m = /^(.+?): the (?:person|entitlement) "(.+?)" \(([^()]+?)\) wasn't matched/.exec(b);
     if (m) return { sig: JSON.stringify(m.slice(1, 4)), why: true };

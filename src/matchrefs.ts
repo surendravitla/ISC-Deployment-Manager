@@ -115,12 +115,13 @@ export async function matchReferences(bundle: ExportDoc, source: IscClient, targ
       const hit = found.get(sig)!;
       // The sandbox can't say which one it is: the plan says that the name isn't enough, as before.
       if (typeof hit === 'string' && on.only && hit.startsWith('the sandbox gives')) return node;
-      if (typeof hit === 'string') { problems.add(`${key}: ${kind === 'person' ? 'the person' : 'the entitlement'} "${node.name}" (${pathText(p)}) wasn't matched: ${hit}. ${kind === 'entitlement' ? 'Aggregate its source, or take the entitlement off' : /(^|\.)owner$/i.test(pathText(p)) ? 'Choose another owner, or create the person there first' : 'Take the person off, or create the person there first'}.`); return node; }
+      if (typeof hit === 'string') { problems.add(`${key}: ${kind === 'person' ? 'the person' : 'the entitlement'} "${node.name}" (${pathText(p)}) wasn't matched: ${hit}. ${kind === 'entitlement' ? 'Aggregate its source, or take the entitlement off' : /(^|\.)owner(Ref)?$/i.test(pathText(p)) ? 'Choose another owner, or create the person there first' : 'Take the person off, or create the person there first'}.`); return node; }
       if (hit.name !== node.name) applied.push({ key, path: pathText(p), from: node.name, to: hit.name, value: kind === 'person' ? `Matched by ${hit.by ?? 'alias'}` : 'Matched by source, attribute and value' });
       return { ...node, id: hit.id, name: hit.name };
     }
     const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(node)) out[k] = await walk(v, key, [...p, k]);
+    // Who made or changed it last is SailPoint's own note, and is never written.
+    for (const [k, v] of Object.entries(node)) out[k] = /^(creator|modifier)Ref$/.test(k) ? v : await walk(v, key, [...p, k]);
     return out;
   };
   const objects: SpItem[] = [];

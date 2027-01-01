@@ -358,7 +358,7 @@ async function main() {
     await second.getByRole('checkbox', { name: 'Select CHG-1052' }).check();
     await second.route('**/decision', late);
     await second.click('.box button:has-text("Approve 1 deployment")');
-    const told = await second.waitForSelector('.callout[role=alert]', { timeout: 10_000 }).then((x) => x.innerText(), () => '');
+    const told = await second.waitForSelector('.callout[role=alert]:has-text("CHG-1052")', { timeout: 10_000 }).then((x) => x.innerText(), () => '');
     check('who approves a moment too late is told who was first, though the row is gone', /not recorded/.test(told) && /CHG-1052.*: Already approved by kim\.roe/s.test(told) && await second.locator('.item').count() === 1, told);
     await look(second, 'Approvals, approved by somebody else first', 'approvals-too-late');
     await second.unroute('**/decision', late); await second.unroute('**/api/deployments/approvals', without);

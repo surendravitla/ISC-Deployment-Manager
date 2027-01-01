@@ -180,7 +180,7 @@ test('another member in the group of the sandbox, or one fewer person in the tar
   assert.equal((await deploy(id)).status, 'succeeded');
   const r = (await see(id)).recheck!;
   assert.deepEqual([r.worse, r.added, r.changed.length], [[], [], 1]);
-  assert.match(r.changed[0].now, /3 of its 3 members are not in acme yet/);
+  assert.match(r.changed[0].now, /None of its 3 members is in acme yet/);
 });
 
 test('worse than in the plan: nothing is written, its developer and those who approved it get the difference, and so does the next approval', async () => {

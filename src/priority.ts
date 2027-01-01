@@ -40,7 +40,7 @@ export function namesConfirmed(p: Pick<Plan, 'nameQuestions' | 'target'>): strin
 export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] {
   // A missing owner blocks each object and is named by a caution as well, which has the button to choose another: said once, there.
   const missing = new Map((p.cautions ?? []).flatMap((c) => (c.id.startsWith('owner-missing:') ? [[c.id.slice(14), c] as const] : [])));
-  const nobody = (text: string): string | undefined => { const who = /: Needs identity "(.+?)" \(([^)]*)\), who doesn't exist/.exec(text); return who && OWNER_PATH.test(who[2]) && missing.has(who[1]) ? who[1] : undefined; };
+  const nobody = (text: string): string | undefined => { const who = /: Needs identity "(.+?)" \(([^)]*)\), who doesn't exist/.exec(text) ?? /: the person "(.+?)" \(([^)]*)\) wasn't matched: nobody in /.exec(text); return who && OWNER_PATH.test(who[2]) && missing.has(who[1]) ? who[1] : undefined; };
   const fixes = new Set(blockers.map(nobody).filter((x): x is string => !!x));
   const out: Point[] = blockers.filter((b) => !nobody(b)).map((text) => ({ weight: 'fix', from: 'blocker', text }));
   for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: c.text.replace(/ SailPoint takes no object .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }

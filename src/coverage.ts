@@ -431,9 +431,9 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
           cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}, so SailPoint refuses the source's secrets and the source has no connection. Choose a working cluster.` });
         }
         if (clusters && !mine) {
-          // The ones that work first: those are the ones to choose from.
-          const list = [...clusters].sort((a, b) => Number(!!clusterTrouble(a)) - Number(!!clusterTrouble(b))).map((c) => `${c.name}${clusterTrouble(c) ? ` (${clusterTrouble(c)})` : ''}`);
-          const have = list.length ? ` Clusters there: ${list.slice(0, 8).join(', ')}${list.length > 8 ? ` and ${list.length - 8} more` : ''}.` : '';
+          // Only the ones that work are worth choosing. The others are counted.
+          const works = clusters.filter((c) => !clusterTrouble(c)).map((c) => String(c.name)), bad = clusters.length - works.length;
+          const have = !clusters.length ? '' : works.length ? ` Clusters that work there: ${works.slice(0, 8).join(', ')}${works.length > 8 ? ` and ${works.length - 8} more` : ''}.${bad ? ` ${bad} more ${bad === 1 ? "doesn't" : "don't"} work.` : ''}` : ` None of the ${bad} clusters there works: ${clusters.slice(0, 3).map((c) => `${c.name} (${clusterTrouble(c)})`).join(', ')}${bad > 3 ? ' and more' : ''}.`;
           blockers.push(`${sp.key}: needs virtual appliance cluster "${r.name}" (${r.path}), which ${i.target.tenantName} doesn't have.${have} Add a value per tenant for the cluster name (Settings, Values per tenant), or point the source at a cluster there.`);
         }
       }
@@ -447,12 +447,13 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       cautions.push({ id: `source-route:${sp.key}`, key: sp.key, text: `${sp.key} is written with partial updates only. ${sp.routeReason}` });
     }
     if (sp.keptLists.length && sp.route === 'object') notes.push(`${sp.key}: ${sp.keptLists.join(', ')} hold${sp.keptLists.length === 1 ? 's' : ''} secrets, so ${sp.keptLists.length === 1 ? 'it is' : 'they are'} kept as in the target and changed inside by path.`);
-    for (const s of sp.secrets.filter((s2) => s2.state === 'enter')) cautions.push({ id: `secret:${sp.key}:${s.field}`, key: sp.key, text: `${sp.key}: ${s.field} must be entered in SailPoint after the deployment${sp.route === 'object' ? ', or typed on the deploy screen' : ''}.` });
+    const enter = sp.secrets.filter((s2) => s2.state === 'enter').map((s) => s.field.replace(/^connectorAttributes\./, ''));
+    if (enter.length) cautions.push({ id: `secret:${sp.key}:${enter[0]}`, key: sp.key, text: `${sp.key}: ${enter.length === 1 ? `the password ${enter[0]} is` : `${enter.length} passwords are`} not copied from the sandbox${enter.length === 1 ? '' : ` (${enter.slice(0, 5).join(', ')}${enter.length > 5 ? ` and ${enter.length - 5} more` : ''})`}. ${sp.route === 'object' ? `Type ${enter.length === 1 ? 'it' : 'them'} on the deploy screen, or enter ${enter.length === 1 ? 'it' : 'them'} in SailPoint after the deployment.` : `Enter ${enter.length === 1 ? 'it' : 'them'} in SailPoint after the deployment.`}` });
     // A user without a password beside it: SailPoint leaves passwords out of what it gives, so the file can't point at one. It has to be typed there.
     const has = new Set(userPlaces(targetFull?.connectorAttributes).map((y) => y.place));
     const open = userPlaces((sandboxFull ?? it.object as any)?.connectorAttributes).filter((y) => !has.has(y.place) && !sp.secrets.some((z) => z.field.replace(/^connectorAttributes\./, '').startsWith(y.parent) && !z.field.replace(/^connectorAttributes\./, '').slice(y.parent.length).includes('.')));
     if (open.length) {
-      cautions.push({ id: `password-missing:${sp.key}`, key: sp.key, text: `${sp.key}: the ${open.length === 1 ? 'password' : 'passwords'} of ${open.map((y) => `${y.user} (${y.place})`).join(' and ')} ${open.length === 1 ? "isn't" : "aren't"} in the file. Enter ${open.length === 1 ? 'it' : 'them'} in SailPoint after the deploy, in ${i.target.tenantName}, then test the connection. Until then this source can't connect. To have the deploy bring ${open.length === 1 ? 'it' : 'them'}, put a password field beside the user in the file, with \${secret:NAME} as its value.` });
+      cautions.push({ id: `password-missing:${sp.key}`, key: sp.key, text: `${sp.key}: ${open.length === 1 ? 'a user name has no password' : `${open.length} user names have no password`} in the file: ${open.map((y) => `${y.user} (${y.place})`).join(', ')}. Enter ${open.length === 1 ? 'it' : 'the passwords'} in ${i.target.tenantName} after the deployment, then test the connection. Until then this source can't connect. To have the deploy bring ${open.length === 1 ? 'it' : 'them'}, put a password field beside the user in the file, with \${secret:NAME} as its value.` });
     }
   }
   for (const f of cov.files.filter((y) => y.files.some((z) => z.upload))) highRisk.push(`Connector files for ${f.source}: ${f.files.filter((y) => y.upload).map((y) => `${y.name} (${y.bytes} bytes, ${y.sha256.slice(0, 12)})`).join(', ')}.`);

@@ -260,6 +260,10 @@ test('who made a workflow is no reference, and a missing person is said once, wi
     'Deploy check: WORKFLOW::W: owner needs identity "Acme Owner", which wasn\'t found in the target.',
     'Something else',
   ]), [why, 'Something else']);
+  // Three checks see the same thing: one line for each object, with everything it needs from the source.
+  const ent = (e: string) => `ACCESS_PROFILE::Pay: the entitlement "${e}" (entitlements[0]) wasn't matched: source "Acme AD" isn't in acme yet. Aggregate its source, or take the entitlement off.`;
+  assert.deepEqual(sayOnce(['ACCESS_PROFILE::Pay: Needs entitlement "A" from source "Acme AD", which this deployment creates. Entitlements only exist after the source\'s first aggregation: deploy the source first, aggregate, then deploy this.', ent('A'), ent('B'), 'Something else'], new Set(['SOURCE::Acme AD'])),
+    ['ACCESS_PROFILE::Pay: Needs the entitlements "A", "B" from source "Acme AD", which this deployment creates. Entitlements exist only after the first aggregation of their source: deploy the source first, aggregate it, then deploy this.', 'Something else']);
   const at = 'SOURCE::S (cluster.name) holds the placeholder VA_CLUSTER, which has no value for acme.';
   assert.deepEqual(sayOnce(['SOURCE::S: Needs virtual appliance cluster "%%VA_CLUSTER%%", which acme doesn\'t have.', 'SOURCE::S: needs virtual appliance cluster "%%VA_CLUSTER%%" (cluster), which acme doesn\'t have.', at]), [at]);
   const there = 'SOURCE::S: needs virtual appliance cluster "Old" (cluster), which acme doesn\'t have. Clusters there: New.';

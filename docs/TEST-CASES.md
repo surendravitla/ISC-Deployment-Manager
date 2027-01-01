@@ -636,3 +636,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 478 | Strict rules, and the second admin is an admin of the app but not of the SailPoint tenant | Reads the settings without a save button and is told who can change them. Can confirm or refuse what a tenant admin asked for | strict | Not yet |
 | 479 | A manager approves for Production while points need attention | One question says how many points, and no box has to be ticked | levels, screens | Not yet |
 | 480 | Several deployments are approved together and one of them is refused | The top of the page names the ones that went through and the one that didn't, with the reason | screens | Not yet |
+| 481 | Many real objects at once, whose source, people and rules are new in the target | Each thing is said once: one line for an object and its entitlements, one for the passwords of a source, one for its rules, one for a missing owner | everyfeature | Not yet |

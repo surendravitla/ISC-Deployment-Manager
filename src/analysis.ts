@@ -437,7 +437,8 @@ function madeOf(it: SpItem): string | null {
     if (v && typeof v === 'object') {
       return Object.fromEntries(Object.entries(v).filter(([k, x]) => !own.has(path ? `${path}.${k}` : k) && k !== 'id' && x !== null && x !== undefined && x !== '' && !VOLATILE.has(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, clean(x, path ? `${path}.${k}` : k)]));
     }
-    parts++;
+    // Two groups with one owner are not one group.
+    if (!/^owner(Ref)?\b/.test(path)) parts++;
     return typeof v === 'string' && name.length > 3 ? v.split(name).join('<name>') : v;
   };
   const text = JSON.stringify(clean(it.object ?? {}, ''));
@@ -474,6 +475,8 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
   for (let i = refs.length - 1; i >= 0; i--) if (refs[i].id && matched.has(refs[i].id!)) refs.splice(i, 1);
 
   const stats = { checked: 0, missing: 0, idOnly: 0, ambiguous: 0 };
+  // Rules SailPoint leaves out of what it gives to the app: said once for each object that uses them.
+  const hidden = new Map<string, Set<string>>();
   // Owners and entitlements are looked up in production together, a few searches for all of them.
   const wanted = (type: string) => [...new Set(refs.filter((r) => r.type === type && r.name && !(type === 'IDENTITY' && targetIdentities.has(r.name))).map((r) => r.name!))];
   const people = await s.countNames(wanted('IDENTITY'), 'identities');
@@ -503,7 +506,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       }
       if (!ok && r.inTransform && r.type === 'RULE') {
         // SailPoint's own rule for generated values is in every tenant and in no export.
-        if (r.name !== 'Cloud Services Deployment Utility') findings.push({ id: 'f-hidden-rule', level: 'high', key: r.from, message: `Uses the rule "${r.name}"${at(r)}. The app can't tell whether the rule is there, because SailPoint leaves some rules out of what it gives to the app. Look in SailPoint. Without the rule, the value stays empty.` });
+        if (r.name !== 'Cloud Services Deployment Utility') hidden.set(r.from, new Set([...(hidden.get(r.from) ?? []), r.name]));
         continue;
       }
       if (!ok && r.inTransform && usedInTarget(inp.target, r.type, r.name)) {
@@ -537,7 +540,8 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       const n = ents.get(r.name.toLowerCase());
       if (n === undefined) { s.skipped.push(`entitlement "${r.name}"`); continue; }
       const owner = inp.bundle.objects.find((o) => keyOf(o) === r.from)?.object?.source?.name;
-      if (n === 0) {
+      // Its own source comes with this deployment: one of the same name on another source is not the one.
+      if (n === 0 || (owner && newSources.has(String(owner)))) {
         stats.missing++;
         findings.push({ level: 'blocker', key: r.from, message: newSources.has(String(owner))
           ? `Needs entitlement "${r.name}" from source "${owner}", which this deployment creates. Entitlements only exist after the source's first aggregation: deploy the source first, aggregate, then deploy this.`
@@ -570,6 +574,10 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
         findings.push({ level: 'blocker', key: r.from, message: `Needs virtual appliance cluster "${r.name}", which production doesn't have. Point the source at a production cluster.` });
       }
     }
+  }
+  for (const [key, rules] of hidden) {
+    const n = [...rules], one = n.length === 1;
+    findings.push({ id: 'f-hidden-rule', level: 'high', key, message: `Uses ${one ? `the rule "${n[0]}"` : `${n.length} rules (${n.slice(0, 6).map((x) => `"${x}"`).join(', ')}${n.length > 6 ? ` and ${n.length - 6} more` : ''})`}. Look in SailPoint whether ${one ? 'it is' : 'they are'} in production. Without ${one ? 'it, its value stays' : 'them, their values stay'} empty.` });
   }
   return stats;
 }
