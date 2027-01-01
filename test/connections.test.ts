@@ -18,7 +18,7 @@ beforeEach(async () => {
   env = await setup();
   clearGroupCache();
   mkdirSync(join(env.dir, 'data'), { recursive: true });
-  writeFileSync(o().policyPath, JSON.stringify({ roles: { admins: { groups: [], users: ['Acme Admin'] } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, roles: { admins: { groups: [], users: ['Acme Admin'] } } }));
 });
 afterEach(async () => {
   for (const k of ['SMTP_HOST', 'SMTP_PASSWORD', 'TEAMS_WEBHOOK_URL', 'ISCDM_SECRETS_KEY']) delete process.env[k];

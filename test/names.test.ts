@@ -93,7 +93,7 @@ test('settings: what can not work is refused, each with its reason', () => {
 let env: Env;
 beforeEach(async () => { env = await setup(); });
 afterEach(async () => { delete process.env.ISCDM_POLICY; await env.stop(); });
-const policy = (names: object[], more: object = {}) => { if (!existsSync('name-pairs.json')) writeFileSync('name-pairs.json', '{}'); writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, extras: { features: { object_names: true, applications: true, password_policies: true, source_details: true }, object_names: names, ...more } })); process.env.ISCDM_POLICY = 'policy.json'; };
+const policy = (names: object[], more: object = {}) => { if (!existsSync('name-pairs.json')) writeFileSync('name-pairs.json', '{}'); writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0, import_preview: false }, extras: { features: { object_names: true, applications: true, password_policies: true, source_details: true }, object_names: names, ...more } })); process.env.ISCDM_POLICY = 'policy.json'; };
 const ALL = [{ type: '', from: '*-NonProd', names: { target: '*-Prod' } }];
 const said: string[] = [], say = (s: string) => void said.push(s);
 const ok = async (...argv: string[]) => { said.length = 0; assert.equal(await main(argv, say, say), 0, said.join('\n').slice(-3000)); };
@@ -501,11 +501,9 @@ test('the technical name of a source that was renamed since: in production, in t
   prd('SOURCE::HR-Prod').created = at(t0 + 86_400_000);
   const there = `HR-Prod [source-${t0 + 86_400_120}]`;
   env.prd.events.push(log(there));
+  const call = (full: string) => ({ name: 'Look', type: 'BuildMap', signature: { input: [], output: null }, sourceCode: { version: '1.0', script: `return idn.get("${full}");` } });
   rule('Look', `HR-NonProd [source-${t0 + 125}]`);
-  const q = (await plan('E2', ['CONNECTOR_RULE::Look'])).nameQuestions.find((x: any) => x.kind === 'technical');
-  policy(ALL, { name_answers: { [q.id]: 'yes' } });
-  await ship('E3', ['CONNECTOR_RULE::Look']);
-  policy(ALL);
+  env.prd.add(item('CONNECTOR_RULE', 'Look', call(there)));
   // Renamed in production: the technical name keeps the first name. A new version of the code is not asked about again.
   const rename = (t: 'sbx' | 'prd', from: string, name: string) => { const x = env[t].objects[`SOURCE::${from}`]; delete env[t].objects[`SOURCE::${from}`]; env[t].objects[`SOURCE::${name}`] = { ...x, self: { ...x.self, name }, object: { ...x.object, name } } as any; };
   rename('prd', 'HR-Prod', 'People-Prod');

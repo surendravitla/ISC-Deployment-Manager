@@ -10,6 +10,20 @@ import { IscClient } from './client';
 import { AppliedSubstitution } from './governance';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
 
+/** People that these objects name by one of these names, each as the tenant calls them now. */
+export async function peopleBehind(client: IscClient, objects: SpItem[], names: Set<string>): Promise<SpItem[]> {
+  const ids = new Set<string>();
+  const walk = (v: any): void => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.type === 'IDENTITY' && v.id && typeof v.name === 'string' && names.has(v.name.toLowerCase())) ids.add(String(v.id)); Object.values(v).forEach(walk); } };
+  for (const x of objects) walk(x.object);
+  const out: SpItem[] = [];
+  for (const id of [...ids].slice(0, 50)) {
+    const [p] = (await client.request<any[]>('Look up what a person is called now', 'POST', '/search/v1', { params: { limit: 1 }, data: { indices: ['identities'], query: { query: `id:"${id.replace(/["\\]/g, '')}"` }, includeNested: false } })).data ?? [];
+    // By any of the names a person has: which one an object shows is for SailPoint to choose.
+    for (const name of new Set([p?.displayName, p?.name].filter((n): n is string => !!n))) out.push({ version: 1, self: { type: 'IDENTITY', id, name }, object: {} } as unknown as SpItem);
+  }
+  return out;
+}
+
 export interface OwnerChoice {
   /** The owner's name in the sandbox. */
   from: string;

@@ -34,11 +34,10 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   assert.equal(sentEmails.length, 1);
   assert.deepEqual(sentEmails[0].to.map((t: any) => t.address).sort(), ['iam-team@acme.test', 'test-approver@acme.test']);
   assert.match(sentEmails[0].subject, /^Approval needed: CHG1 in /);
-  assert.match(sentEmails[0].text, /asks for approval to deploy CHG1 to .*\n\nWhat to do: Open the deployment, review the changes, and approve or reject it/);
-  assert.match(sentEmails[0].text, /Changes: +\d+ objects? to create and \d+ to change/);
-  // Which objects, a line for each type; of a changed one its fields too.
-  assert.match(sentEmails[0].text, /To create: +[A-Z][a-z ]+(?: \(\d+\))?: \S/);
-  assert.match(sentEmails[0].text, /To change: +[A-Z][a-z ]+: [^\n]+ \([A-Z][^)]*\)/);
+  // A few plain sentences for somebody who decides: who wants what, people, what is there, the risk. No object or field is named.
+  assert.match(sentEmails[0].text, /^test-author wants to add 1 new object and change 2 objects in acme\.\n\nWhat to do: /);
+  for (const line of [/People: +No one gets or loses access/, /What is there: +2 objects that are there are changed/, /Risk: +Medium, because it touches an identity profile and a source\. It can be undone/]) assert.match(sentEmails[0].text, line);
+  assert.ok(!/To create|To change|Warnings|Employees|displayName/.test(sentEmails[0].text), sentEmails[0].text);
   assert.match(sentEmails[0].html, /<strong>What to do:<\/strong>/);
   assert.match(sentEmails[0].text, /https:\/\/promo\.acme\.test\/#\/deployment\?id=CHG1/);
   assert.match(svc.at('/slack')[0].body.text, /Approval needed: CHG1/);

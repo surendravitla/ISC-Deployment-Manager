@@ -1353,11 +1353,12 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
 export async function sendForApproval(o: EngineOptions, id: string, viewer: Viewer | null, seen = ''): Promise<DeploymentDetail> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const run = mustRun(o, id), policy = policyOf(o);
+  if (!(await isAuthorOrAdmin(o, run, viewer))) throw new EngineError('The person who made this change has to check it.', 403);
   const p = await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
     const plan = mustRun(o, id).load<Plan>('plan.json'), state = await approvalState(o, run, viewer);
     if (seen && plan.created !== seen) throw new EngineError('This was planned again after you opened the page. Read the new plan, then send it.', 409);
     if (!state.check?.open) throw new EngineError('There is nothing left to check here.', 409);
-    if (!state.check.mine) throw new EngineError(state.planBlockers.length ? 'This plan needs fixing first.' : 'The person who made this change has to check it.', 403);
+    if (!state.check.mine) throw new EngineError('This plan needs fixing first.', 409);
     plan.checked = { code: plan.toCheck!.code, by: viewer.name, at: now() };
     run.save('plan.json', plan);
     run.audit('checked', viewer.name, { points: plan.toCheck!.count });
@@ -1523,7 +1524,7 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
     const called = namedFor(ownAddress(owners.length ? applyOwners(own, owners).bundle : own, sandboxOf(o), placeOf(dst)).bundle, namesFor(o, policy, st0.name, dst.tenantName, target), target), chosen = called.doc;
     const kept = git ? chosen : ownValues(chosen, target, { keep: true, values: featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], tenants: [st0.name, dst.tenantName], applied: [] }).bundle;
     const mine = freePriorities(kept, target, dst.tenantName).bundle;
-    const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
+    const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }, undefined, target.objects), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }, undefined, target.objects));
     const many = new Map<string, number>();
     for (const it of sandbox.objects) many.set(keyOf(it), (many.get(keyOf(it)) ?? 0) + 1);
     const inTarget = new Map<string, number>();

@@ -33,7 +33,7 @@ const approver = { name: 'test-approver', identityId: 'b' };
 const deployer = { name: 'test-deployer', identityId: 'c' };
 const g = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=test-author', '-c', 'user.email=a@acme.example', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const features = { git_export: true, git_deploy: true, source_route: true, workflow_route: true, tenant_values: true, secret_replace: true };
-const policy = (extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({
+const policy = (extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },
   verify_wait_seconds: 0, checks: { verify_wait_seconds: 0, config_check_after_deploy: false },
   roles: { approvers: { users: ['test-approver'] }, deployers: { users: ['test-deployer'] }, authors: { users: ['test-author'] } },
   extras: { features, git: { push: true, branch: 'export/one', pull_request: false }, tenant_values: [{ name: 'HR_HOST', path: '$..host', values: { Sandbox: 'hr-sb.acme.example', acme: 'hr.acme.example' } }] }, ...extra,
@@ -200,7 +200,7 @@ test('a placeholder without a value for the target blocks the plan', async () =>
 });
 
 test('the command line makes files and a bundle from what a pull request changed', async () => {
-  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0 }, extras: { features } }));
   process.env.ISCDM_POLICY = 'policy.json';
   try {
     assert.equal(await cli('files', '--out', 'config'), 0);
@@ -276,7 +276,7 @@ test('the import preview is told of a source that goes in first, and the command
   env.sbx.add(item('IDENTITY_PROFILE', 'Acme Ledger People', { owner: { type: 'IDENTITY', name: 'Gone Person', id: 'SBX-GONE' }, authoritativeSource: { type: 'SOURCE', name: 'Acme Ledger' }, identityAttributeConfig: { enabled: true, attributeTransforms: [] } }));
   const seen: string[][] = [];
   env.prd.onImport = (doc: any, preview: boolean) => { if (preview) seen.push(doc.objects.map((x: any) => x.self.name)); };
-  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, owner_choice: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, owner_choice: true } } }));
   process.env.ISCDM_POLICY = 'policy.json';
   try {
     assert.equal(await cli('files', '--out', 'config'), 0);
@@ -300,7 +300,7 @@ test('a pipeline: plan, deploy and rollback on different machines, with the same
   const machine = (name: string, from?: string) => {
     const dir = join(env.dir, name);
     mkdirSync(dir);
-    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features } }));
+    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0 }, extras: { features } }));
     if (from) cpSync(join(env.dir, from, 'runs'), join(dir, 'runs'), { recursive: true });
     process.chdir(dir);
   };
@@ -478,7 +478,7 @@ test('a pipeline without the app: the second tenant gets the files too, each its
     assert.equal(await main(['verify', '--run', `runs/${id}`, '--actor', 'test-deployer'], (x) => said.push(String(x)), (x) => said.push(String(x))), 0, said.join(' / ').slice(-300));
   };
   try {
-    writeFileSync('policy.json', JSON.stringify({ stages: [{ name: 'first', target_prefix: 'ISC_DST' }, { name: 'production', target_prefix: 'ISC_PRD' }], checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, custom_connectors: true, branding: true }, connector_file_approval: false } }));
+    writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, stages: [{ name: 'first', target_prefix: 'ISC_DST' }, { name: 'production', target_prefix: 'ISC_PRD' }], checks: { verify_wait_seconds: 0 }, extras: { features: { ...features, custom_connectors: true, branding: true }, connector_file_approval: false } }));
     put('config/branding-config/Acme.json', JSON.stringify({ type: 'BRANDING_CONFIG', name: 'Acme', object: { name: 'Acme', productName: 'Acme Access' } }));
     put('config/custom-connectors/acme-hr/acme-hr.zip', packed('zip bytes'));
     put('config/branding-logos/Acme/default.png', png('default'));
@@ -601,7 +601,7 @@ test('files kept in Git go with their objects: connector files, finished connect
 
 test('build writes one tenant\'s files without contacting a tenant, and says what is missing', async () => {
   process.env.ISCDM_POLICY = 'policy.json';
-  const values = (v: object) => writeFileSync('policy.json', JSON.stringify({ extras: { features, never_deploy: [{ key: 'WORKFLOW::Acme Flow', tenants: ['Production'] }], tenant_values: [{ name: 'HR_HOST', path: '$..host', values: { Sandbox: 'hr-sb.acme.example', ...v } }] } }));
+  const values = (v: object) => writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, extras: { features, never_deploy: [{ key: 'WORKFLOW::Acme Flow', tenants: ['Production'] }], tenant_values: [{ name: 'HR_HOST', path: '$..host', values: { Sandbox: 'hr-sb.acme.example', ...v } }] } }));
   try {
     values({ Production: 'hr.acme.example' });
     assert.equal(await cli('files', '--out', 'config'), 0);
@@ -636,14 +636,14 @@ test('files in Git reach a deployment planned in the app, and a finished connect
 });
 
 test('files of a type whose feature is off, and a plan that could not be made: the reason is in plan.md', async () => {
-  writeFileSync('policy.json', JSON.stringify({ extras: { features } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, extras: { features } }));
   put('config/org-config/Network.json', JSON.stringify({ type: 'ORG_CONFIG', name: 'Network', object: { name: 'Network', range: [] } }));
   writeFileSync('changed.txt', 'config/org-config/Network.json');
   assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1240', '--changed', 'changed.txt', '--out', 'b.json'), 0);
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/N1', '--ticket', 'N1', '--author', 'test-author'), 1);
   assert.match(readFileSync('runs/N1/plan.md', 'utf8'), /ORG_CONFIG::Network: .*(off|on)/);
   // An object Settings never deploys to this tenant is left out, and the plan and the report say so.
-  writeFileSync('policy.json', JSON.stringify({ extras: { features, never_deploy: [{ key: 'TRANSFORM::Acme Never*', tenants: ['target'] }] } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, extras: { features, never_deploy: [{ key: 'TRANSFORM::Acme Never*', tenants: ['target'] }] } }));
   for (const n of ['Acme Never Here', 'Acme Fine']) put(`config/transform/${n}.json`, JSON.stringify({ type: 'TRANSFORM', name: n, object: { name: n, type: 'static', attributes: { value: 'x' } } }));
   writeFileSync('changed.txt', 'config/transform/Acme Never Here.json\nconfig/transform/Acme Fine.json');
   assert.equal(await cli('bundle', '--folder', 'config', '--commit', 'abc1241', '--changed', 'changed.txt', '--out', 'n.json'), 0);

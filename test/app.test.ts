@@ -25,7 +25,7 @@ beforeEach(async () => {
   env.prd.groups['Deployment Operators'] = { id: 'wg2', members: [{ id: 'id-test-deployer', name: 'Acme Deployer', email: 'test-deployer@acme.test' }] };
   const { mkdirSync } = await import('node:fs');
   mkdirSync(join(env.dir, 'data'), { recursive: true });
-  writeFileSync(o().policyPath, JSON.stringify({
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },
     verify_wait_seconds: 0,
     roles: { approvers: { groups: ['Deployment Approvers'] }, deployers: { groups: ['Deployment Operators'] }, authors: { users: ['test-author'] } },
   }));
@@ -55,7 +55,7 @@ async function createCHG1(): Promise<string> {
 test('a server with nobody listed tells its admins that everyone can open it', async () => {
   const path = o().policyPath, before = readFileSync(path, 'utf8');
   const admin = { name: 'tenant.admin', authorities: ['ORG_ADMIN'] };
-  const say = async (roles: object, who: { name: string; authorities?: string[] } = admin) => { writeFileSync(path, JSON.stringify({ ...JSON.parse(before), roles })); return (await capabilities(o(), who)).openToEveryone; };
+  const say = async (roles: object, who: { name: string; authorities?: string[] } = admin) => { writeFileSync(path, JSON.stringify({ approval_levels: { check: false }, ...JSON.parse(before), roles })); return (await capabilities(o(), who)).openToEveryone; };
   const web = process.env.ISCDM_WEB, one = { groups: [], users: ['someone'] };
   try {
     delete process.env.ISCDM_WEB;
@@ -143,7 +143,7 @@ test('a tenant that drops CREATE_DRAFT actions: the app says what to do and cont
     const { FakeTenant, item } = await import('../src/testing/fakeTenant');
     env2.sbx.add(item('TRANSFORM', 'Only In Sandbox', { type: 'lower', attributes: {} }));
     writeFileSync('select.txt', 'TRANSFORM::Only In Sandbox\n');
-    writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+    writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, deploy_via: 'confighub' }));
     assert.equal(await run('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
     assert.equal(await run('plan', '--bundle', 'bundle.json', '--run', 'runs/D1', '--ticket', 'D1', '--author', 'test-author'), 0);
     assert.equal(await run('approve', '--run', 'runs/D1', '--approver', 'test-approver'), 0);
@@ -180,7 +180,7 @@ test('a tenant not licensed for scheduled actions: the deploy says so at once an
     const { FakeTenant, item } = await import('../src/testing/fakeTenant');
     env2.sbx.add(item('TRANSFORM', 'Only In Sandbox', { type: 'lower', attributes: {} }));
     writeFileSync('select.txt', 'TRANSFORM::Only In Sandbox\n');
-    writeFileSync('policy.json', JSON.stringify({ deploy_via: 'confighub' }));
+    writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, deploy_via: 'confighub' }));
     assert.equal(await run('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
     assert.equal(await run('plan', '--bundle', 'bundle.json', '--run', 'runs/D1L', '--ticket', 'D1L', '--author', 'test-author'), 0);
     assert.equal(await run('approve', '--run', 'runs/D1L', '--approver', 'test-approver'), 0);

@@ -146,23 +146,54 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   return doc;
 }
 
+const bareId = (id: unknown): string => String(id ?? '').replace(/-/g, '').toLowerCase();
+/** Kinds that something refers to by id and name together. Parts of a form or a workflow have an id and a name as well: those are somebody's own text. */
+const REFERRED = new Set(['IDENTITY', 'GOVERNANCE_GROUP', 'SOURCE', 'ROLE', 'ACCESS_PROFILE', 'ENTITLEMENT', 'IDENTITY_PROFILE', 'RULE', 'TRANSFORM', 'WORKFLOW', 'FORM_DEFINITION', 'CLUSTER', 'SEGMENT', 'PASSWORD_POLICY', 'CONNECTOR_SCHEMA', 'APPLICATION', 'SOD_POLICY', 'USAGE_TYPE', 'DIMENSION']);
+const refKind = (t: unknown): string => { const k = String(t ?? '').toUpperCase(); return k === 'CONNECTOR_RULE' ? 'RULE' : k; };
+interface Called { ids: Map<string, string>; names: Map<string, string> }
+const calledIn = new WeakMap<SpItem[], Called>();
+
 /**
- * SailPoint keeps the name of what an object refers to beside its id, and in some kinds (the owner of an SoD policy) goes on showing the old
- * one for hours after a rename. The id is what counts, so the name is the one the object has now.
+ * What each id is called, in these readings of one tenant. SailPoint keeps the name of what an object refers to beside its id, and goes on
+ * showing the old one for hours after a rename: the owner of a policy, a source of an access profile, a person. `names` holds the other
+ * names of a thing, where no second one has that name.
  */
-export function namesAsTheyAre(objects: SpItem[]): SpItem[] {
-  const plain = (id: unknown) => String(id).replace(/-/g, '').toLowerCase(), now = new Map<string, string>();
-  for (const x of objects) if (x.self?.id && x.self.name && x.self.type) { const k = `${x.self.type === 'CONNECTOR_RULE' ? 'RULE' : x.self.type}|${plain(x.self.id)}`; now.set(k, String(x.self.name)); }
+function called(objects: SpItem[], refs: boolean): Called {
+  const had = refs ? calledIn.get(objects) : undefined;
+  if (had) return had;
+  const ids = new Map<string, string>(), aka = new Map<string, Set<string>>();
+  const say = (kind: string, id: string, name: string) => { const k = `${kind}|${name.toLowerCase()}`; aka.set(k, (aka.get(k) ?? new Set()).add(id)); if (!ids.has(id)) ids.set(id, name); };
+  for (const x of objects) if (x.self?.id && x.self.name && x.self.type !== 'LIFECYCLE_STATE' && !/^(?:SOURCE_|MACHINE_|BRANDING_LOGO)/.test(String(x.self.type)) && !ofAWorkflow(x)) say(refKind(x.self.type), bareId(x.self.id), String(x.self.name));
+  const walk = (v: any): void => {
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    if (!v || typeof v !== 'object') return;
+    if (typeof v.name === 'string' && v.name && v.id && REFERRED.has(refKind(v.type))) say(refKind(v.type), bareId(v.id), v.name);
+    if (typeof v.sourceName === 'string' && v.sourceName && v.sourceId) say('SOURCE', bareId(v.sourceId), v.sourceName);
+    Object.values(v).forEach(walk);
+  };
+  // In one reading, only what an object itself is called is sure: of a person there are just the references.
+  if (refs) for (const x of objects) walk(x.object);
+  const names = new Map<string, string>();
+  for (const [k, of] of aka) if (of.size === 1) names.set(k, ids.get([...of][0])!);
+  const out = { ids, names };
+  if (refs) calledIn.set(objects, out);
+  return out;
+}
+
+/** Every reference with the name that what it refers to has now: by its id, and where the id is another tenant's, by a name only one thing had. */
+export function namesAsTheyAre(objects: SpItem[], known: SpItem[] = objects): SpItem[] {
+  const { ids, names } = called(known, known !== objects);
+  const now = (kind: string, id: unknown, name: string): string => ids.get(bareId(id)) ?? names.get(`${kind}|${name.toLowerCase()}`) ?? name;
   const walk = (v: any): any => {
     if (Array.isArray(v)) { let same = true; const out = v.map((x) => { const y = walk(x); if (y !== x) same = false; return y; }); return same ? v : out; }
     if (!v || typeof v !== 'object') return v;
     let out = v;
     for (const [k, x] of Object.entries(v)) { const y = walk(x); if (y !== x) { if (out === v) out = { ...v }; out[k] = y; } }
-    // A lifecycle state is called by its profile here, and not in what refers to it.
-    const name = typeof v.type === 'string' && typeof v.name === 'string' && v.id && v.type !== 'LIFECYCLE_STATE' ? now.get(`${v.type === 'CONNECTOR_RULE' ? 'RULE' : v.type}|${plain(v.id)}`) : undefined;
-    return name !== undefined && name !== v.name ? { ...out, name } : out;
+    if (typeof v.name === 'string' && v.name && REFERRED.has(refKind(v.type)) && (v.id || known !== objects)) { const n = now(refKind(v.type), v.id, v.name); if (n !== v.name) out = { ...out, name: n }; }
+    if (typeof v.sourceName === 'string' && v.sourceName && v.sourceId) { const n = now('SOURCE', v.sourceId, v.sourceName); if (n !== v.sourceName) out = { ...out, sourceName: n }; }
+    return out;
   };
-  return objects.map((x) => { const object = walk(x.object); return object === x.object ? x : { ...x, object }; });
+  return objects.map((x) => { const object = x.object && typeof x.object === 'object' ? Object.fromEntries(Object.entries(x.object).map(([k, v]) => [k, walk(v)])) : x.object; return object && Object.keys(object).some((k) => (object as any)[k] !== (x.object as any)[k]) ? { ...x, object } as SpItem : x; });
 }
 
 /**
@@ -356,9 +387,11 @@ const sameLineEnds = (it: SpItem): SpItem => (hasReturns(it.object) ? { ...it, o
 /**
  * Objects in a form to compare across tenants. An id written as plain text (the form a workflow shows, the workflow a
  * trigger filters on) is another one in every tenant, so it reads as the name of what it points to. `known` holds the
- * objects whose ids are looked up, when that is more than the ones compared.
+ * objects whose ids are looked up, when that is more than the ones compared. `tenant`: the readings of the one tenant that both sides are
+ * compared for, so that something renamed between them is one thing.
  */
-export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? []): Normalized {
+export function normalize(doc: ExportDoc, known: SpItem[] = doc.objects ?? [], tenant: SpItem[] = known): Normalized {
+  if (tenant !== doc.objects && doc.objects?.length) doc = { ...doc, objects: namesAsTheyAre(doc.objects, tenant) };
   const out: Normalized = {};
   const names = new Map<string, string>();
   const plainId = (id: unknown) => String(id ?? '').replace(/-/g, '').toLowerCase();

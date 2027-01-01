@@ -147,7 +147,11 @@ jobs:
           echo "HEAD=$head" >> "$GITHUB_ENV"
       - name: Ask the app for the approval
         if: env.APPROVE_IN == 'app'
-        run: $ISCDM app-approvals --run "runs/PR-$PR" --deployer "$GITHUB_ACTOR" --wait "${{ vars.ISCDM_APP_WAIT || 60 }}"
+        run: |
+          # Who approved the last commit of the pull request. With two levels of approval in the app, that is the technical review.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq '.[]' | jq -s -r --arg head "$HEAD" '[ .[] | select(.state != "COMMENTED") ] | group_by(.user.login) | map(sort_by(.submitted_at) | last) | .[] | select(.state == "APPROVED" and .commit_id == $head) | .user.login' > runs/reviewers.txt
+          $ISCDM send --run "runs/PR-$PR" --people runs/people.txt --reviewers runs/reviewers.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in app
+          $ISCDM app-approvals --run "runs/PR-$PR" --deployer "$GITHUB_ACTOR" --wait "${{ vars.ISCDM_APP_WAIT || 60 }}"
       - name: Record who approved it
         if: env.APPROVE_IN != 'app'
         run: |

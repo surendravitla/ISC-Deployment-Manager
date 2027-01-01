@@ -30,7 +30,7 @@ const oauth = (more: object = {}) => step({ authenticationType: 'OAuth', oAuthCl
 
 beforeEach(async () => {
   env = await setup();
-  writeFileSync('policy.json', JSON.stringify({ extras: { features: { credential_replace: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, extras: { features: { credential_replace: true } } }));
   x().parameters.push({ id: 'p1', name: 'Desk token', type: '1.3', publicFields: { headerName: 'Authorization' }, secret: { headerValue: 'old' } }, { id: 'p2', name: 'Other', type: '1.1', publicFields: { username: 'other' } });
   wf('Uses parameter', { Send: step({ method: 'get', url, param_authenticationRef: 'header', param_header: { paramID: 'p1', paramType: '1.3' } }, 3) });
   wf('Header one', { Send: header() });
@@ -179,7 +179,7 @@ test('off, too short a text, a second ticket, a reject without a reason, read-on
   assert.equal((await ask('acme.desk', f.places.slice(0, 1))).status, 409);
   assert.equal((await call(approver, 'POST', '/CHG1/decision', { decision: 'reject' })).status, 400);
   await call(approver, 'POST', '/CHG1/decision', { decision: 'approve' });
-  writeFileSync('policy.json', JSON.stringify({ read_only: true, extras: { features: { credential_replace: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, read_only: true, extras: { features: { credential_replace: true } } }));
   assert.match(JSON.stringify((await call(deployer, 'POST', '/CHG1/replace', { value: NEW })).body), /Read-only mode/);
   writeFileSync('policy.json', '{}');
   assert.equal((await call(author, 'POST', '/find', { query: 'acme.desk' })).status, 409);
@@ -200,7 +200,7 @@ test('a credential is replaced in any connected tenant, the sandbox too, and a r
   // The path gets another name for the target: a request made for "target" still goes to acme.
   const g = await find('acme.desk');
   await ask('acme.desk', g.places.slice(0, 1), 'CHG8');
-  writeFileSync('policy.json', JSON.stringify({ stages: [{ name: 'production', target_prefix: 'ISC_DST' }], extras: { features: { credential_replace: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, stages: [{ name: 'production', target_prefix: 'ISC_DST' }], extras: { features: { credential_replace: true } } }));
   await call(approver, 'POST', '/CHG8/decision', { decision: 'approve' });
   const done = await call(deployer, 'POST', '/CHG8/replace', { value: NEW });
   assert.equal(done.body.status, 'succeeded', JSON.stringify(done.body));
@@ -210,7 +210,7 @@ test('a credential is replaced in any connected tenant, the sandbox too, and a r
 test('two approvers press at once: one is recorded, the other is told who', async () => {
   const f = await find('desk-client'); await ask('desk-client', f.places);
   const two = [approver, { name: 'zoe', identityId: 'id-zoe' }];
-  writeFileSync(o().policyPath, JSON.stringify({ ...JSON.parse(readFileSync(o().policyPath, 'utf8')), roles: { approvers: { users: two.map((x) => x.name) } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, ...JSON.parse(readFileSync(o().policyPath, 'utf8')), roles: { approvers: { users: two.map((x) => x.name) } } }));
   const said = await Promise.all(two.map((x) => call(x, 'POST', '/CHG1/decision', { decision: 'approve' })));
   assert.deepEqual(said.map((x) => x.status).sort(), [200, 409]);
   const r = (await call(author, 'GET', '/CHG1')).body;

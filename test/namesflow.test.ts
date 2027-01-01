@@ -15,7 +15,7 @@ let env: Env, live: FakeTenant;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (n: string) => ({ name: n, identityId: `id-${n}` }), one = (n: string) => ({ groups: [], users: [n] });
 const owner = { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Acme User 1' };
-const policy = (extras: object = {}, features: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: one('approver'), deployers: one('deployer') },
+const policy = (extras: object = {}, features: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: one('approver'), deployers: one('deployer') },
   stages: [{ name: 'test', target_prefix: 'ISC_DST' }, { name: 'live', target_prefix: 'ISC_LIVE' }],
   extras: { features: { object_names: true, deletes: true, retire: true, git_export: true, ...features }, object_names: [{ type: '', from: '*-Dev', names: { test: '*-Test', live: '*-Live' } }], ...extras } }));
 beforeEach(async () => {

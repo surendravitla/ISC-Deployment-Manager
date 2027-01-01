@@ -14,7 +14,7 @@ let env: Env;
 let n = 0;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (name: string) => ({ name, identityId: `id-${name}` });
-const policy = (extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({
+const policy = (extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },
   checks: { verify_wait_seconds: 0, import_preview: false },
   roles: { approvers: { groups: ['Acme Approvers'] }, deployers: { users: ['ada', 'ben', 'dee', 'don'] }, authors: { users: ['avery'] }, admins: { users: ['mei', 'max'] } }, ...extra,
 }));
@@ -233,13 +233,13 @@ test('one person on their own computer deploys without a second person, also a d
   const { capabilities } = await import('../src/engine');
   process.env.ISCDM_ALONE = '1';
   try {
-    writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false } }));
+    writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0, import_preview: false } }));
     const id = await create();
     const d = await getDeployment(o(), id, who('avery'));
     assert.deepEqual([d.status, d.actions.canDeploy, d.actions.cannotDeployReason], ['No approval needed, not deployed', true, null]);
     assert.equal((await capabilities(o(), who('avery'))).openToEveryone, null);
     // What is saved in Settings counts here too.
-    writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 1, forbid_self_approval: true }));
+    writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 1, forbid_self_approval: true }));
     assert.deepEqual([loadPolicy(o().policyPath).min_approvals, loadPolicy(o().policyPath).forbid_self_approval], [1, true]);
   } finally { delete process.env.ISCDM_ALONE; }
   assert.deepEqual([loadPolicy(null).min_approvals, loadPolicy(null).forbid_self_approval, loadPolicy(null).forbid_approver_as_deployer], [1, true, true]);

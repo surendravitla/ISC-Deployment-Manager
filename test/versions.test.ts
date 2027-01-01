@@ -16,7 +16,7 @@ const role = (d: string, id: string) => item('ROLE', 'Acme Role', { name: 'Acme 
 beforeEach(async () => {
   env = await setup();
   mkdirSync(join(env.dir, 'data'), { recursive: true });
-  writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false, checks: { verify_wait_seconds: 0, import_preview: false } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, forbid_self_approval: false, checks: { verify_wait_seconds: 0, import_preview: false } }));
 });
 afterEach(async () => { await env.stop(); });
 const done = async (j: { id: string; deploymentId?: string }) => { const r = await waitForJob(o().dataDir, j.id); assert.equal(r.status, 'succeeded', r.error); return j.deploymentId!; };
@@ -77,7 +77,7 @@ test('two pages of code that differ in one line: that line is shown, and one ten
   env.sbx.add(rule('select 1', 'aaa-secret', 'S-C')); env.prd.add(rule('select 2', 'aaa-secret', 'P-C'));
   for (const k of ['URL', 'BASE_URL', 'CLIENT_ID', 'CLIENT_SECRET', 'NAME']) if (process.env[`ISC_SRC_${k}`]) process.env[`ISC_STAGE2_${k}`] = process.env[`ISC_SRC_${k}`];
   const p = JSON.parse(readFileSync(o().policyPath, 'utf8'));
-  writeFileSync(o().policyPath, JSON.stringify({ ...p, stages: [{ name: 'first', target_prefix: 'ISC_STAGE2' }, { name: 'production', target_prefix: 'ISC_DST' }] }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, ...p, stages: [{ name: 'first', target_prefix: 'ISC_STAGE2' }, { name: 'production', target_prefix: 'ISC_DST' }] }));
   try { assert.deepEqual(tenantsToCompare(o(), who('avery')).map((t) => t.tenant), ['acme-sb', 'acme']); } finally { for (const k of Object.keys(process.env)) if (k.startsWith('ISC_STAGE2_')) delete process.env[k]; }
   await done(await startTenantCompare(o(), who('avery'), 'ISC_SRC', 'ISC_DST'));
   const c = lastTenantCompare(o(), who('avery'))!.changed['CONNECTOR_RULE::Acme JDBC'];
@@ -126,6 +126,6 @@ test('the last comparisons are made again by themselves, once they are older tha
   assert.deepEqual([getScan(o())!.by, lastTenantCompare(o(), who('avery'))!.by], ['automatic', 'automatic']);
   assert.deepEqual(comparedWhen(o(), who('avery')), { sandbox: getScan(o())!.at, git: null, tenants: lastTenantCompare(o(), who('avery'))!.at });
   const p = JSON.parse(readFileSync(o().policyPath, 'utf8'));
-  writeFileSync(o().policyPath, JSON.stringify({ ...p, compare: { every_hours: 0 } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, ...p, compare: { every_hours: 0 } }));
   assert.deepEqual(await runDueCompares(o(), later(50)), [], 'switched off');
 });

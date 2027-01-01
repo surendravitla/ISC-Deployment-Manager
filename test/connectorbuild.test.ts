@@ -144,7 +144,7 @@ test('an attached .zip: the source is recognized, a finished connector is left a
 
 test('from Git: a connector kept as its source is built once, planned, deployed, and unchanged the next time', async () => {
   registry();
-  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true, custom_connectors: true }, connector_file_approval: false } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true, custom_connectors: true }, connector_file_approval: false } }));
   process.env.ISCDM_POLICY = 'policy.json';
   try {
     write('config/custom-connectors/acme-hr', source());
@@ -176,7 +176,7 @@ test('in the app: a connector alone is a deployment, attached as its source or f
   registry();
   const E = await import('../src/engine'), { waitForJob } = await import('../src/jobs');
   const o = { runsDir: 'runs', dataDir: '.', policyPath: 'policy.json' } as any, admin = { name: 'Ada Admin', identityId: null, authorities: ['ORG_ADMIN'] } as any;
-  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { custom_connectors: true }, connector_file_approval: false } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { custom_connectors: true }, connector_file_approval: false } }));
   const raw = zip([...source()].map(([n, data]) => ({ name: `acme-hr/${n}`, data }))), finished = (await buildConnector('acme-hr', source())).zip;
   const go = async (ticket: string, file: Buffer) => {
     const a = await E.attachFile(o, admin, { name: 'acme-hr.zip', content: file.toString('base64'), kind: 'custom-connector' });
@@ -199,7 +199,7 @@ test('in the app: a connector alone is a deployment, attached as its source or f
 
 test('SailPoint lists a connector by the name inside it: a new source finds its own, also between two that are called the same inside', async () => {
   registry();
-  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true, custom_connectors: true, source_route: true }, connector_file_approval: false } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true, custom_connectors: true, source_route: true }, connector_file_approval: false } }));
   process.env.ISCDM_POLICY = 'policy.json';
   const ext: any = env.prd.ext;
   let shown = false;

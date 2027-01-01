@@ -23,7 +23,7 @@ const value = (name: string) => (env.prd.objects[`TRANSFORM::${name}`]?.object a
 beforeEach(async () => {
   env = await setup(); clearGroupCache();
   mkdirSync(join(env.dir, 'data'), { recursive: true });
-  writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { source_route: true, workflow_route: true } },
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { source_route: true, workflow_route: true } },
     roles: { deployers: { users: ['dee'] }, authors: { users: ['ann'] }, approvers: { users: ['ada'] } } }));
   for (const [f, v, id] of [[env.sbx, 'new', 'S'], [env.prd, 'old', 'P']] as const) for (const n of ['One', 'Two', 'Four']) f.add(t(n, v, id));
   env.sbx.add(t('Three', 'new', 'S'));
@@ -117,7 +117,7 @@ test('one that changed since the deployment is said first; one that failed the c
 
 test('the message names what went back and what stays; when all of it is rolled back, every object is named too', async () => {
   process.env.ISCDM_EMAIL_TRANSPORT = 'json';
-  writeFileSync(o().policyPath, JSON.stringify({ ...JSON.parse(readFileSync(o().policyPath, 'utf8')), notifications: { email: { to: ['iam-team@acme.test'] } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, ...JSON.parse(readFileSync(o().policyPath, 'utf8')), notifications: { email: { to: ['iam-team@acme.test'] } } }));
   try {
     const id = await deployed('CHG-6', [...T, NEW[0]]);
     sentEmails.length = 0;

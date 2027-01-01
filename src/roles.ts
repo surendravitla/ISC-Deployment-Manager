@@ -210,11 +210,14 @@ export async function peopleWhoLeft(client: IscClient, names: string[]): Promise
 }
 
 /** Of the people who approved in the app, those who are no longer approvers: taken off the list, or out of the group. What can't be read changes nothing. */
-export async function noLongerApprovers(policy: Policy, client: IscClient, approvals: { approver: string; approverId?: string; byRule?: boolean; inGroups?: string[] }[]): Promise<string[]> {
-  const out: string[] = [], rule = policy.roles.approvers;
+export async function noLongerApprovers(policy: Policy, client: IscClient, approvals: { approver: string; approverId?: string; byRule?: boolean; inGroups?: string[]; level?: number; pullRequest?: boolean }[]): Promise<string[]> {
+  const out: string[] = [], l = policy.approval_levels, all = policy.roles.approvers, peer = l.peer.groups.length || l.peer.users.length ? l.peer : all;
   // Asked of the tenant now: what was true five minutes ago isn't enough for a deploy.
   clearGroupCache();
   for (const a of approvals) {
+    if (a.pullRequest) continue;
+    // Each level has people of its own.
+    const rule = !a.level ? all : a.level === 1 ? peer : l.manager.groups.length || l.manager.users.length ? l.manager : all;
     const groups = a.byRule ? a.inGroups ?? [] : rule.groups, users = a.byRule ? [] : rule.users;
     if (!groups.length && (a.byRule || !users.length)) continue;
     // An address in the list can be anybody's of that name: not decided here.

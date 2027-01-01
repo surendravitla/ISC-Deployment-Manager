@@ -15,7 +15,7 @@ import { Env, cli, setup } from './helpers';
 let env: Env;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (n: string) => ({ name: `test-${n}`, identityId: `id-test-${n}` });
-const policy = (extra: object = {}): void => writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, min_approvals: 1,
+const policy = (extra: object = {}): void => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0, import_preview: false }, min_approvals: 1,
   roles: { admins: { users: ['boss@acme.example'] }, authors: { users: ['test-author'] }, approvers: { users: ['test-approver'] }, deployers: { users: ['test-deployer'] } }, drift: { only_deployments: ['target'], types: ['TRANSFORM', 'WORKFLOW'] }, ...extra }));
 beforeEach(async () => { process.env.ISCDM_GIT_LOCAL = 'yes'; env = await setup(); clearGroupCache(); mkdirSync(join(env.dir, 'data'), { recursive: true }); policy(); });
 afterEach(async () => { delete process.env.ISCDM_GIT_LOCAL; await env.stop(); });
@@ -132,7 +132,7 @@ test('a preview of SailPoint that finds nothing is no proof: own checks block al
   process.env.ISCDM_POLICY = 'policy.json';
   try {
     const plan = async (t: string, key: string) => {
-      writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0, import_preview: true } })); writeFileSync('select.txt', `${key}\n`);
+      writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0, import_preview: true } })); writeFileSync('select.txt', `${key}\n`);
       assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
       await cli('plan', '--bundle', 'bundle.json', '--run', `runs/${t}`, '--ticket', t, '--title', t, '--author', 'a', '--canaries', 'canaries.txt');
       return JSON.parse(readFileSync(`runs/${t}/plan.json`, 'utf8'));

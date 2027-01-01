@@ -48,7 +48,7 @@ test('everyone signed in can read the settings; only admins can save', async () 
 });
 
 test('with no admin list, only SailPoint tenant admins can change settings', async () => {
-  writeFileSync(o().policyPath, JSON.stringify({ roles: {} }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, roles: {} }));
   const v = await getSettings(o(), admin); // the admin's sign-in carries no ORG_ADMIN
   assert.equal(v.canEdit, false);
   assert.match(v.editReason!, /Only SailPoint tenant admins can change settings/);
@@ -202,7 +202,7 @@ test('only the newest records the app made are kept in Configuration Hub; other 
 });
 
 test('SailPoint tenant admins are always admins of the app; others need to be in the admin list', async () => {
-  writeFileSync(o().policyPath, JSON.stringify({}));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },}));
   const orgAdmin = { name: 'Pat Admin', identityId: 'id-pat', authorities: ['ORG_ADMIN'] };
   const helpdesk = { name: 'Hal Helpdesk', identityId: 'id-hal', authorities: ['HELPDESK'] };
 
@@ -229,7 +229,7 @@ test('SailPoint tenant admins are always admins of the app; others need to be in
 });
 
 test('when the sign-in token has no rights in it, the app asks SailPoint', async () => {
-  writeFileSync(o().policyPath, JSON.stringify({}));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },}));
   env.prd.orgAdmins.add('id-test-admin');
   const tenantAdmin = { name: 'Test admin', identityId: 'id-test-admin' }; // no authorities in the token
   const v = await getSettings(o(), tenantAdmin);
@@ -266,10 +266,10 @@ test('who can open Deployments: empty lets anyone in; filled keeps others out bu
   const o = { runsDir, dataDir, policyPath };
   const person = (name: string, admin = false) => ({ name, identityId: null, authorities: admin ? ['ORG_ADMIN'] : [] });
 
-  writeFileSync(policyPath, JSON.stringify({}));
+  writeFileSync(policyPath, JSON.stringify({ approval_levels: { check: false },}));
   assert.equal((await handleRequest(o, person('Casey Acme'), 'GET', '/deployments', {})).status, 200);
 
-  writeFileSync(policyPath, JSON.stringify({ roles: { viewers: { groups: [], users: ['Avery Acme'] }, deployers: { groups: [], users: ['Devon Acme'] } } }));
+  writeFileSync(policyPath, JSON.stringify({ approval_levels: { check: false }, roles: { viewers: { groups: [], users: ['Avery Acme'] }, deployers: { groups: [], users: ['Devon Acme'] } } }));
   assert.equal((await handleRequest(o, person('Avery Acme'), 'GET', '/deployments', {})).status, 200);
   assert.equal((await handleRequest(o, person('Devon Acme'), 'GET', '/deployments', {})).status, 200, 'named in another role');
   assert.equal((await handleRequest(o, person('Morgan Acme', true), 'GET', '/deployments', {})).status, 200, 'a tenant admin is never shut out');
@@ -279,13 +279,13 @@ test('who can open Deployments: empty lets anyone in; filled keeps others out bu
   assert.equal((await handleRequest(o, person('Casey Acme'), 'GET', '/deployments/settings', {})).status, 403, 'every request is covered');
 
   // Tenant admins need to be listed too.
-  writeFileSync(policyPath, JSON.stringify({ open_listed_only: true, roles: { viewers: { groups: [], users: ['Avery Acme'] }, admins: { groups: [], users: ['Riley Acme'] } } }));
+  writeFileSync(policyPath, JSON.stringify({ approval_levels: { check: false }, open_listed_only: true, roles: { viewers: { groups: [], users: ['Avery Acme'] }, admins: { groups: [], users: ['Riley Acme'] } } }));
   assert.equal((await handleRequest(o, person('Morgan Acme', true), 'GET', '/deployments', {})).status, 403, 'an unlisted tenant admin is kept out');
   assert.equal((await handleRequest(o, person('Avery Acme', true), 'GET', '/deployments', {})).status, 200, 'a listed one is let in');
   assert.equal((await handleRequest(o, person('Riley Acme'), 'GET', '/deployments', {})).status, 200, 'the admin list still counts');
 
   // An admin can't save settings that would shut them out.
-  writeFileSync(policyPath, JSON.stringify({}));
+  writeFileSync(policyPath, JSON.stringify({ approval_levels: { check: false },}));
   const view = (await handleRequest(o, person('Morgan Acme', true), 'GET', '/deployments/settings', {})).body as any;
   const next = structuredClone(view.settings);
   next.people.viewers = { groups: [], users: ['Avery Acme'] };
@@ -328,9 +328,9 @@ test('a settings file edited outside the app is noticed, recorded once, and acce
   const admin = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
   const caps = async () => ((await handleRequest(o, admin, 'GET', '/deployments/capabilities', {})).body as any).settingsChangedOutside;
 
-  writeFileSync(policyPath, JSON.stringify({ min_approvals: 1 }));
+  writeFileSync(policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 1 }));
   assert.equal(await caps(), null, 'the file as first seen is the starting point');
-  writeFileSync(policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false }));
+  writeFileSync(policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, forbid_self_approval: false }));
   assert.match(await caps(), /^\d{4}-/);
   assert.match(await caps(), /^\d{4}-/);
   const history = () => readFileSync(join(dataDir, 'settings-audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -357,7 +357,7 @@ test('settings lock: kept in the target tenant, a file edited outside the app st
   const { IscClient } = await import('../src/client');
   const tenantAdmin = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
   const appAdmin = { name: 'Riley Acme', identityId: null, authorities: [] as string[] };
-  writeFileSync(o().policyPath, JSON.stringify({ roles: { admins: { groups: [], users: ['Riley Acme'] } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, roles: { admins: { groups: [], users: ['Riley Acme'] } } }));
   const view = async (who: typeof appAdmin) => (await handleRequest(o(), who, 'GET', '/deployments/settings', {})).body as any;
   const save = async (who: typeof appAdmin, change: (s: any) => void) => {
     const v = await view(who);
@@ -386,7 +386,7 @@ test('settings lock: kept in the target tenant, a file edited outside the app st
 
   // The file is edited outside the app: reading still works, every action is refused.
   const raw = JSON.parse(readFileSync(o().policyPath, 'utf8'));
-  writeFileSync(o().policyPath, JSON.stringify({ ...raw, min_approvals: 0, forbid_self_approval: false }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, ...raw, min_approvals: 0, forbid_self_approval: false }));
   assert.equal((await handleRequest(o(), tenantAdmin, 'GET', '/deployments', {})).status, 200);
   const stopped = await handleRequest(o(), tenantAdmin, 'POST', '/deployments/estimate', { objects: 1 });
   assert.equal(stopped.status, 409);
@@ -406,7 +406,7 @@ test('read-only mode: plans are made, the two checks that need write rights are 
   const { handleRequest } = await import('../src/requests');
   const { waitForJob } = await import('../src/jobs');
   const person = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
-  writeFileSync(o().policyPath, JSON.stringify({ read_only: true, min_approvals: 0, forbid_self_approval: false, forbid_approver_as_deployer: false }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, read_only: true, min_approvals: 0, forbid_self_approval: false, forbid_approver_as_deployer: false }));
   const caps = (await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any;
   assert.equal(caps.readOnly, true);
   const started = await handleRequest(o(), person, 'POST', '/deployments', { ticket: 'ACME-RO1', title: 'Read-only plan', keys: ['TRANSFORM::New Transform'] });
@@ -436,7 +436,7 @@ test('evidence zip, problem report, newer release and the rollback point', async
   const { useReleaseLookup } = await import('../src/engine');
   const { inflateRawSync } = await import('node:zlib');
   const person = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
-  writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, forbid_self_approval: false }));
   const started = await handleRequest(o(), person, 'POST', '/deployments', { ticket: 'ACME-EV1', title: 'Evidence', keys: ['TRANSFORM::New Transform'] });
   await waitForJob(o().dataDir, (started.body as any).id);
   const d = (await handleRequest(o(), person, 'GET', '/deployments/ACME-EV1', {})).body as any;
@@ -453,7 +453,7 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.ok(bytes.includes(Buffer.from('evidence-manifest.json')));
 
   // Problem report: versions, counts and scrubbed errors; no tenant, person, object or stage name, not even inside an error.
-  writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, forbid_self_approval: false, stages: [{ name: 'Acme Quality', target_prefix: 'ISC_DST' }], environments: { 'Acme Quality': { substitutions: [] } }, roles: { approvers: { users: ['Blake Boss'] } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, forbid_self_approval: false, stages: [{ name: 'Acme Quality', target_prefix: 'ISC_DST' }], environments: { 'Acme Quality': { substitutions: [] } }, roles: { approvers: { users: ['Blake Boss'] } } }));
   writeFileSync(join(o().dataDir, 'jobs', 'odd.json'), JSON.stringify({ id: 'odd', kind: 'deploy', runId: 'ACME-EV1', actor: 'Avery Acme', status: 'failed', step: 'Deploying New Transform to Acme Quality', startedAt: '2026-01-01T00:00:00.000Z',
     error: 'SOURCE::HR Payroll: refused by Blake Boss at https://hr.acme.example/x (HTTP 400: bad). TRANSFORM::New Transform was written.' }));
   const sb = (await handleRequest(o(), person, 'GET', '/deployments/ACME-EV1/support-bundle', {})).body as any;
@@ -479,7 +479,7 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.match((await ask('\u4e00'.repeat(2500))).error, /too long for GitHub/);
   const page = async () => ((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).discussions;
   assert.match(await page(), /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/discussions$/);
-  writeFileSync(o().policyPath, JSON.stringify({ public_reports: false }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, public_reports: false }));
   assert.equal((await ask('Nothing happened after I pressed it')).url, null, 'switched off');
   assert.equal(await page(), null, 'no link either');
 
@@ -487,9 +487,9 @@ test('evidence zip, problem report, newer release and the rollback point', async
   useReleaseLookup(async () => ({ tag: 'v99.0.0', url: 'https://example.invalid/releases/v99.0.0' }));
   const up = ((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update;
   assert.equal(up.latest, '99.0.0');
-  writeFileSync(o().policyPath, JSON.stringify({ check_updates: false }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, check_updates: false }));
   assert.equal(((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update, null, 'switched off');
-  writeFileSync(o().policyPath, JSON.stringify({}));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },}));
   const rulesCopy = join(o().dataDir, 'platform-rules.json');
   writeFileSync(rulesCopy, JSON.stringify({ rules: [], product: { repository: '' } }));
   assert.equal(((await handleRequest(o(), person, 'GET', '/deployments/capabilities', {})).body as any).update, null, 'no repository named: no check');

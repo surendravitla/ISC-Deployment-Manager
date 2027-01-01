@@ -28,7 +28,7 @@ const deployer = { name: 'test-deployer', identityId: 'id-test-deployer' };
 const dave = { name: 'dave', identityId: 'id-dave' };
 
 function policy(extra: object): void {
-  writeFileSync(o().policyPath, JSON.stringify({
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },
     verify_wait_seconds: 0, checks: { verify_wait_seconds: 0, import_preview: false },
     roles: { approvers: { groups: ['Deployment Approvers'] }, deployers: { groups: ['Deployment Operators'] }, authors: { users: ['test-author'] } },
     ...extra,

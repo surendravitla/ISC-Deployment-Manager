@@ -111,6 +111,10 @@ stages:
                         fi
                         export BASE MERGED="$([ "$BUILD_REASON" = PullRequest ] || echo yes)" HEAD="$BUILD_SOURCEVERSION" TITLE="$BUILD_SOURCEVERSIONMESSAGE" REPOSITORY="$BUILD_REPOSITORY_URI"
                       fi
+                      # One pull request since the last deployment: whoever approved it did the technical review (two levels, in the app).
+                      if [ "${APPROVE_IN:-}" = app ] && [ "$BUILD_REASON" != PullRequest ] && [ -n "${BASE:-}" ] && [ "$(git rev-parse "$BASE")" = "$(git rev-parse "$BUILD_SOURCEVERSION^1")" ]; then
+                        export REVIEWERS="$(node .iscdm/ci/azure-devops/reviewers.js "$BUILD_SOURCEVERSION")"
+                      fi
                       # A pull request is only checked: it is no deployment yet.
                       if [ "$BUILD_REASON" = PullRequest ]; then unset ISCDM_APP_URL APPROVE_IN; fi
                       sh .iscdm/ci/steps.sh plan

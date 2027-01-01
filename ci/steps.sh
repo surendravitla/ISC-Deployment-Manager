@@ -21,6 +21,8 @@
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
 # ISCDM_APP_URL and ISCDM_APP_KEY show the deployment in the app too. With APPROVE_IN=app it is approved there, and
 # deploy asks the app once more before it writes anything.
+# REVIEWERS: who approved the pull request, one on each line, for two levels of approval in the app. Left out, a colleague is
+# asked there, unless the app is told under Settings, Pipelines, that every change of this pipeline is reviewed.
 # Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
 set -eu
 
@@ -34,7 +36,7 @@ need() { eval "v=\${$1:-}"; [ -n "$v" ] || stop "$1 is not set."; }
 # The run's records to the app, where one is named. Only a deployment that is approved there can't go on without it.
 tell() {
   [ -n "${ISCDM_APP_URL:-}" ] || { [ "${APPROVE_IN:-}" != app ] || stop "APPROVE_IN is app, but ISCDM_APP_URL is not set."; return 0; }
-  iscdm send --run "$RUN" --people "$RUNS/people.txt" --repository "${REPOSITORY:-}" --approve-in "${APPROVE_IN:-pipeline}" ${2:+--doing "$2"} && return 0
+  iscdm send --run "$RUN" --people "$RUNS/people.txt" --reviewers "$RUNS/reviewers.txt" --repository "${REPOSITORY:-}" --approve-in "${APPROVE_IN:-pipeline}" ${2:+--doing "$2"} && return 0
   [ "${APPROVE_IN:-}" = app ] && [ "$1" = plan ] && stop "The app doesn't have the plan, so nobody can approve it there. Run this again once the app answers."
   echo "WARNING: this is missing in the app. The pipeline goes on without it."
 }
@@ -51,6 +53,9 @@ case "${1:-}" in
     # What the check on a pull request shows must open in the deploy, which may run on another machine.
     need ISCDM_SECRETS_KEY
     mkdir -p "$RUNS"
+    # Who approved the pull request: with two levels of approval in the app, that is the technical review. The next tenant keeps it.
+    [ -n "${PREVIOUS:-}" ] || rm -f "$RUNS/reviewers.txt"
+    [ -z "${REVIEWERS:-}" ] || printf '%s\n' "$REVIEWERS" > "$RUNS/reviewers.txt"
     if [ -n "${PREVIOUS:-}" ]; then
       need STAGE
       [ -f "$RUNS/$PREVIOUS/plan.json" ] || { echo "Nothing was planned before, so there is nothing to take on."; exit 0; }

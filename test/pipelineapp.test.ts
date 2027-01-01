@@ -20,7 +20,7 @@ const o = () => ({ runsDir: join(env.dir, 'app/runs'), dataDir: join(env.dir, 'a
 const person = (name: string, authorities: string[] = []) => ({ name, identityId: `id-${name}`, authorities });
 const admin = person('admin', ['ORG_ADMIN']);
 const call = async (viewer: any, method: string, path: string, body: object = {}) => { const r = await handleRequest(o(), viewer, method, `/deployments${path}`, body, (e) => console.error(e)); return { status: r.status, body: r.body as any }; };
-const settings = (more: object = {}, extras: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ app_url: 'https://app.acme.example', extras: { features: { pipeline_records: true }, ...extras }, ...more }));
+const settings = (more: object = {}, extras: object = {}) => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, app_url: 'https://app.acme.example', extras: { features: { pipeline_records: true }, ...extras }, ...more }));
 const git = (...a: string[]) => execFileSync('git', a, { cwd: env.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const commit = (who: string, value: string) => {
   mkdirSync('config/transform', { recursive: true });
@@ -44,7 +44,7 @@ beforeEach(async () => {
   settings();
   for (const n of ['avery', 'blake', 'casey']) env.prd.addIdentity(`id-${n}`, n, 'Employees', { name: n, email: `${n}@acme.example` });
   git('init', '--quiet', '-b', 'main');
-  writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
   writeFileSync('.gitignore', 'runs/\napp/\n');
   git('add', 'policy.json', '.gitignore'); git('-c', 'user.name=x', '-c', 'user.email=x@acme.example', 'commit', '-qm', 'start');
   commit('avery', 'one');
@@ -145,7 +145,7 @@ test('where neither the app nor policy.json asks for an approval, the pipeline g
   vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body.key, APPROVE_IN: 'app' };
   assert.equal((await step('plan')).code, 0);
   assert.equal((await step('wait', { DEPLOYER: 'casey.git', ISCDM_APP_WAIT: '0' })).code, 76, 'policy.json asks for one');
-  writeFileSync('policy.json', JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
   git('add', '.'); git('-c', 'user.name=avery', '-c', 'user.email=avery@acme.example', 'commit', '-qm', 'rules');
   commit('avery', 'two');
   assert.equal((await step('plan')).code, 0);
@@ -197,4 +197,34 @@ test('what a pipeline sends is checked, and its key opens nothing else', { skip 
   assert.equal((await send({}, { 'plan.json': { ...plan, created: '2020-01-01T00:00:00Z' } })).status, 409, 'an older plan never replaces a newer one');
   settings({ extras: { features: {} } });
   assert.equal((await send({})).status, 409);
+});
+
+test('two levels: the review of the pull request is the technical review, and only the manager is asked in the app', { skip }, async () => {
+  const two = { two: true, peer: { groups: [], users: ['blake', 'casey'] }, manager: { groups: [], users: ['moe', 'blake'] }, manager_when: 'always' };
+  env.prd.addIdentity('id-moe', 'moe', 'Employees', { name: 'moe', email: 'moe@acme.example' });
+  settings({ approval_levels: two }, { pipeline_people: people }); forgetPeople();
+  const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;
+  vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: made.key, APPROVE_IN: 'app' };
+  const at = '/Git-GL-1', see = async (n: string) => (await call(person(n), 'GET', at)).body.approval;
+  // Nobody reviewed it, or only somebody who wrote it: a colleague is asked here, and nothing skips the review.
+  assert.equal((await step('plan', { REVIEWERS: 'avery@acme.example' })).code, 0);
+  assert.deepEqual([(await see('blake')).level, /technical review comes first/.test((await see('moe')).cannotDecideReason)], [1, true]);
+  // Reviewed: the manager, and not the one who reviewed it.
+  const p = await step('plan', { REVIEWERS: 'blake.git' });
+  assert.equal(p.code, 0, p.out);
+  assert.match((await see('blake')).cannotDecideReason, /You reviewed the pull request/);
+  const moe = (await call(person('moe'), 'GET', at)).body;
+  assert.deepEqual([moe.approval.level, moe.inBrief.lines.find((l: any) => l.label === 'Technical review')?.text], [2, 'Pull request approved by blake.git.']);
+  assert.match((await step('deploy', { DEPLOYER: 'blake.git' })).out, /Manager approval 0 of 1/);
+  assert.equal((await call(person('moe'), 'POST', `${at}/decision`, { decision: 'approve' })).body.status, 'Approved, not deployed');
+  // Whoever reviewed and merged it may deploy it: only an approval given here keeps somebody from that.
+  const done = await step('deploy', { DEPLOYER: 'blake.git' });
+  assert.equal(done.code, 0, done.out);
+  // A tool that can't name its reviewers: the box under Settings, Pipelines.
+  commit('avery', 'two');
+  assert.equal((await step('plan', { TICKET: 'GL-2' })).code, 0);
+  const level = async () => (await call(person('moe'), 'GET', '/Git-GL-2')).body.approval.level;
+  assert.equal(await level(), 0);
+  await call(admin, 'POST', `/pipeline-keys/${made.keys[0].id}`, { reviewed: true });
+  assert.equal(await level(), 2);
 });

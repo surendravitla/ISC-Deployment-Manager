@@ -32,7 +32,7 @@ test('nothing to say when the target has them all', async () => {
 });
 
 test('the members of a governance group belong to each tenant: nobody has to be matched, none are copied, and the group is not changed for ever', async () => {
-  writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, checks: { verify_wait_seconds: 0, import_preview: false }, extras: { features: { owner_alias: true } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { verify_wait_seconds: 0, import_preview: false }, extras: { features: { owner_alias: true } } }));
   const group = (members: string[], description = 'v1') => item('GOVERNANCE_GROUP', 'Acme Reviewers', { description, members: members.map((name) => ({ type: 'IDENTITY', id: `sbx-${name}`, name })) });
   env.sbx.add(group(['ada', 'ben']));
   const plan = async (ticket: string) => { const j = await startPlan(o(), who, { ticket, title: ticket, keys: ['GOVERNANCE_GROUP::Acme Reviewers'], canaries: [] } as any); await waitForJob(o().dataDir, j.id); return getDeployment(o(), j.deploymentId, who); };
@@ -48,7 +48,7 @@ test('the members of a governance group belong to each tenant: nobody has to be 
 });
 
 test('the sandbox is also the first tenant of the path, where files of Git go: from the sandbox the next tenant is compared and planned for, never itself', async () => {
-  const path = (requires_previous: boolean) => writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, checks: { import_preview: false }, stages: [{ name: 'first', target_prefix: 'ISC_SRC' }, { name: 'production', target_prefix: 'ISC_DST', requires_previous }] }));
+  const path = (requires_previous: boolean) => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, checks: { import_preview: false }, stages: [{ name: 'first', target_prefix: 'ISC_SRC' }, { name: 'production', target_prefix: 'ISC_DST', requires_previous }] }));
   path(false);
   const s = await scan();
   assert.deepEqual([s.source, s.target], [env.sbx.name, env.prd.name]);

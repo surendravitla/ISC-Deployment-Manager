@@ -7,14 +7,15 @@ import { decide, getDeployment, startDeploy, startPlan, startRollback } from '..
 import { clearGroupCache } from '../src/roles';
 import { waitForJob } from '../src/jobs';
 import { Names, pairsFor, rememberPairs, renameInPairs } from '../src/names';
-import { namesAsTheyAre } from '../src/spconfig';
+import { compare, compareForDeploy } from '../src/drift';
+import { namesAsTheyAre, normalize } from '../src/spconfig';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
 
 let env: Env;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (n: string) => ({ name: n, identityId: `id-${n}` }), one = (n: string) => ({ groups: [], users: [n] });
-const policy = (on = true) => writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: { groups: [], users: ['approver', 'approver2'] }, deployers: one('deployer') }, extras: { features: { rename_objects: on, source_details: true, applications: true, password_policies: true } } }));
+const policy = (on = true) => writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: { groups: [], users: ['approver', 'approver2'] }, deployers: one('deployer') }, extras: { features: { rename_objects: on, source_details: true, applications: true, password_policies: true } } }));
 const owner = { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Acme User 1' };
 beforeEach(async () => {
   env = await setup(); clearGroupCache(); mkdirSync(join(env.dir, 'data'), { recursive: true }); policy();
@@ -85,6 +86,38 @@ test('the old name of an owner that SailPoint goes on showing is no difference: 
   const group = item('GOVERNANCE_GROUP', 'Team live', { name: 'Team live' }, '11111111-2222-4333-8444-555555555555'), policy = item('SOD_POLICY', 'Two', { name: 'Two', ownerRef: { type: 'GOVERNANCE_GROUP', id: '11111111222243338444555555555555', name: 'Team' } });
   const out = namesAsTheyAre([group, policy]);
   assert.deepEqual([(out[1].object as any).ownerRef.name, (policy.object as any).ownerRef.name, out[0] === group], ['Team live', 'Team', true]);
+});
+
+test('no false alarm for any kind: an owner, a source, a role or a person shown under the name it had; a different one is still a difference', () => {
+  const id = (n: number) => `${String(n).repeat(8)}-2222-4333-8444-555555555555`, G = id(1), S = id(2), A = id(3), R = id(4), P = id(5), C = id(6), W = id(7), X = id(8);
+  // The tenant before and after: everything got another name, and only the objects themselves say so.
+  const build = (v: 'old' | 'new' | 'mixed', sandbox = false) => {
+    const own = v === 'old' ? 'old' : 'new', ref = v === 'new' ? 'new' : 'old', of = (type: string, n: string, i: string) => ({ type, id: sandbox ? i.replace(/^./, '9') : i, name: `${n} ${ref}` });
+    const team = of('GOVERNANCE_GROUP', 'Team', G), hr = of('SOURCE', 'HR', S), read = of('ACCESS_PROFILE', 'Read', A), pat = of('IDENTITY', 'Pat', P), map = of('RULE', 'Map', C);
+    return [
+      item('GOVERNANCE_GROUP', `Team ${own}`, { owner: pat }, G), item('ROLE', `Viewer ${own}`, { owner: pat, accessProfiles: [read] }, R), item('CONNECTOR_RULE', `Map ${own}`, { sourceCode: { script: 'x' } }, C),
+      item('SOURCE', `HR ${own}`, { owner: pat, managementWorkgroup: team, managerCorrelationRule: map, beforeProvisioningRule: null }, S), item('ACCESS_PROFILE', `Read ${own}`, { owner: pat, source: hr, accessRequestConfig: { approvalSchemes: [{ approverType: 'GOVERNANCE_GROUP', approverId: G }] } }, A),
+      item('SOD_POLICY', 'Two', { ownerRef: team, violationOwnerAssignmentConfig: { ownerRef: team } }, id(9)), item('IDENTITY_PROFILE', 'Staff', { owner: pat, authoritativeSource: hr, identityAttributeConfig: { attributeTransforms: [{ identityAttributeName: 'mail', transformDefinition: { type: 'accountAttribute', attributes: { sourceId: S, sourceName: `HR ${ref}`, attributeName: 'mail' } } }] } }, X),
+      item('WORKFLOW', 'Flow', { owner: pat, definition: { start: 'a', steps: { a: { actionId: 'sp:x', attributes: { owner: pat } } } } }, W), item('APPLICATION', 'Shop', { owner: pat, accountSource: hr, accessProfiles: [read] }, id(0)), item('TRIGGER_SUBSCRIPTION', 'Hook', { name: 'Hook', owner: pat }, '0a000000-2222-4333-8444-555555555555'),
+      item('PASSWORD_POLICY', 'Strong', { sourceIds: [S] }, '0b000000-2222-4333-8444-555555555555'), item('LIFECYCLE_STATE', 'Staff / away', { name: 'away', identityProfileRef: { type: 'IDENTITY_PROFILE', id: X, name: 'Staff' }, accessProfileIds: [A] }, '0c000000-2222-4333-8444-555555555555'),
+    ] as any[];
+  };
+  const before = build('old'), stale = build('mixed'), now = build('new'), tenant = [...now, ...before];
+  // A person is in no export: the tenant was asked who it is.
+  const pat = { self: { type: 'IDENTITY', id: P, name: 'Pat new' }, object: {} } as any;
+  const check = (left: any[], right: any[]) => compareForDeploy(normalize({ objects: left } as any, [...left, ...right], [pat, ...right, ...before]), normalize({ objects: right } as any, right, [pat, ...right, ...before]));
+  // Written with the new names, and shown with the old ones; planned with the sandbox's ids as well; and the other way round.
+  for (const [what, l, r] of [['stale', now, stale], ['ids of the sandbox', build('new', true), stale], ['planned before the rename', stale, now]] as const) assert.deepEqual(check(l, r).changed, {}, what);
+  const both = compare(normalize({ objects: stale } as any, tenant), normalize({ objects: now } as any, tenant));
+  assert.deepEqual(both.changed, {}, 'drift, and changed since the deployment');
+  // Another owner, another source: seen, also when its name is one that something else had.
+  const other = structuredClone(stale), by = (t: string) => other.find((x: any) => x.self.type === t).object;
+  other.push(item('GOVERNANCE_GROUP', 'Team old', { owner: null }, 'aa000000-2222-4333-8444-555555555555'));
+  by('SOD_POLICY').ownerRef = { type: 'GOVERNANCE_GROUP', id: 'aa000000-2222-4333-8444-555555555555', name: 'Team old' };
+  by('ACCESS_PROFILE').source = { type: 'SOURCE', id: 'bb000000-2222-4333-8444-555555555555', name: 'Payroll' };
+  by('WORKFLOW').owner = { type: 'IDENTITY', id: 'cc000000-2222-4333-8444-555555555555', name: 'Kim' };
+  const seen = check(now, other).changed;
+  assert.deepEqual(Object.fromEntries(Object.entries(seen).map(([k, c]) => [k, c.map((x: any) => x.path)])), { 'ACCESS_PROFILE::Read new': ['source.name'], 'SOD_POLICY::Two': ['ownerRef.name'], 'WORKFLOW::Flow': ['owner.name'] });
 });
 
 test('what belongs to a renamed object is not taken for a change of somebody else', async () => {

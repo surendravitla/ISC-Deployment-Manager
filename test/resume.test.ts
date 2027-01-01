@@ -21,7 +21,7 @@ const deployer = { name: 'test-deployer', identityId: 'id-test-deployer' };
 const QUICK = { confighub_deploys: { per: 1, minutes: 0.05 } };
 
 function policy(extra: object = {}): void {
-  writeFileSync(o().policyPath, JSON.stringify({
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false },
     deploy_via: 'confighub', confighub_approval: 'ignore', rate_limits: QUICK,
     checks: { verify_wait_seconds: 0, import_preview: false, config_check_after_deploy: false },
     roles: { approvers: { groups: ['Deployment Approvers'] }, deployers: { groups: ['Deployment Operators'] }, authors: { users: ['test-author'] } },

@@ -62,7 +62,7 @@ test('a planned delete is approved like any other plan, and names what it delete
   const { withPseudoItems } = await import('../src/coverage');
   const { item } = await import('../src/testing/fakeTenant');
   env.prd.add(item('TRANSFORM', 'Acme Unused', { type: 'lower' }));
-  writeFileSync('policy.json', JSON.stringify({ extras: { features: { deletes: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, extras: { features: { deletes: true } } }));
   writeFileSync('select.txt', 'TRANSFORM::Email Lower\n');
   assert.equal(await cli('export', '--out', 'bundle.json', '--select', 'select.txt'), 0);
   writeFileSync('bundle.json', JSON.stringify(withPseudoItems(JSON.parse(readFileSync('bundle.json', 'utf8')), [], ['TRANSFORM::Acme Unused'])));
@@ -78,7 +78,7 @@ test('every chosen delete is planned, too many are refused, and a deploy that ru
   const { item } = await import('../src/testing/fakeTenant');
   const keys = Array.from({ length: 120 }, (_, n) => `TRANSFORM::Acme Unused ${n + 1}`);
   for (const k of keys) env.prd.add(item('TRANSFORM', k.split('::')[1], { type: 'lower' }));
-  const policy = (more: object = {}) => writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { deletes: true } }, ...more }));
+  const policy = (more: object = {}) => writeFileSync('policy.json', JSON.stringify({ approval_levels: { check: false }, checks: { verify_wait_seconds: 0 }, extras: { features: { deletes: true } }, ...more }));
   env.prd.keepsOnce.add(keys[7]);
   policy({ max_objects: 100 });
   const own = { ...o, policyPath: 'policy.json' };

@@ -47,7 +47,7 @@ import { keepSourceParts } from './sourcekeeps';
 import { withKeptAttributes } from './schemakept';
 import { INSIDE_TYPES, nameInside } from './plainids';
 import { practiceCautions } from './practices';
-import { OwnerChoice, applyOwners } from './owners';
+import { OwnerChoice, applyOwners, peopleBehind } from './owners';
 import { PROFILE_FIELDS, SecretLost, connectorSent, detachFiles, prepareImportItem, readSource, secretNames, patchKeptLists, withClusters } from './sourceroute';
 import { looksSecret, shownValue, secretPaths } from './secrets';
 import { TextDiff, textDiff } from './textdiff';
@@ -647,7 +647,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const compared = { ...bundle, objects: bundle.objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, targetSourceIds) : it)) };
   // Fields that belong to a tenant are never written, so they are no change either.
   compared.objects = asWritten(compared.objects, targetExport.objects, o.policy?.extras.never_copy ?? {}, o.dataDir ?? dataDirOfRun(run));
-  const res = compareForDeploy(normalize({ ...compared, objects: apart(compared.objects, twinNames) }, [...apart(compared.objects, twinNames), ...apart(targetExport.objects, twinNames)]), normalize({ ...targetExport, objects: apart(await withClusters(target, compared.objects, targetExport.objects), twinNames) }));
+  const res = compareForDeploy(normalize({ ...compared, objects: apart(compared.objects, twinNames) }, [...apart(compared.objects, twinNames), ...apart(targetExport.objects, twinNames)], targetExport.objects), normalize({ ...targetExport, objects: apart(await withClusters(target, compared.objects, targetExport.objects), twinNames) }, undefined, targetExport.objects));
   const modifies: Record<string, FieldChange[]> = {};
   for (const [k, changes] of Object.entries(res.changed)) {
     modifies[k] = changes.map((c: Change) => ({ path: c.path, target: c.right, bundle: c.left }));
@@ -1168,7 +1168,7 @@ async function importInParts(target: IscClient, bundle: ExportDoc, file: SpItem[
   const same = (it: SpItem): boolean => {
     const t = there.get(keyOf(it).toLowerCase());
     if (!t) return false;
-    const a = normalize({ ...bundle, objects: [it] }, bundle.objects);
+    const a = normalize({ ...bundle, objects: [it] }, bundle.objects, after.objects);
     const b = normalize({ ...after, objects: [t] }, after.objects);
     return canonicalHash(Object.values(a)[0]) === canonicalHash(Object.values(b)[0]);
   };
@@ -1304,7 +1304,7 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
   if (!problems.length && given.length) {
     // An approval counts as long as the person does: whoever has left meanwhile is taken out, and what is left has to be enough.
     // So does the right to approve: somebody taken off the list or out of the group since is no approver any more.
-    const gone = await peopleWhoLeft(target, given.filter((x) => x.decision === 'approve').map((x) => x.approver));
+    const gone = await peopleWhoLeft(target, given.filter((x) => x.decision === 'approve' && !x.pullRequest).map((x) => x.approver));
     const noRight = (await noLongerApprovers(policy, groupsClient(target), given.filter((x) => x.decision === 'approve' && x.approverId && !gone.includes(x.approver)))), left = [...gone, ...noRight];
     const without = left.length ? checkApply(policy, p, given.filter((x) => !left.includes(x.approver)), actor, canonicalHash(bundle)) : [];
     if (without.length) {
@@ -1814,7 +1814,7 @@ async function applyAuto(run: Run, target: IscClient, actor: string, bundle: Exp
     const list = new Set([...planned.adds, ...Object.keys(planned.modifies)].filter((k) => !writtenKeys.has(k.toLowerCase()) && !PSEUDO_TYPES.has(k.split('::')[0]) && !k.startsWith('DELETE::')));
     const pickKeys = (d: ExportDoc): ExportDoc => ({ ...d, objects: d.objects.filter((x) => list.has(keyOf(x))) });
     const mine = pickKeys({ ...bundle, objects: asWritten(bundle.objects, now0.objects, policy.extras.never_copy, dataDirOfRun(run)) }), there = pickKeys(now0);
-    const same = compareForDeploy(normalize({ ...mine, objects: apart(mine.objects, sameNames(run)) }, bundle.objects), normalize({ ...there, objects: apart(there.objects, sameNames(run)) }, now0.objects));
+    const same = compareForDeploy(normalize({ ...mine, objects: apart(mine.objects, sameNames(run)) }, bundle.objects, now0.objects), normalize({ ...there, objects: apart(there.objects, sameNames(run)) }, now0.objects));
     for (const x of there.objects) {
       const key = keyOf(x), isNew = planned.adds.includes(key);
       if (same.changed[key] || (isNew && madeBefore(x.object?.created, j.startedAt, j.startedTenantAt))) continue;
@@ -2190,7 +2190,7 @@ export async function deployHeldBack(run: Run, target: IscClient, source: IscCli
     say(`Checking that the held-back objects are unchanged in ${source.tenantName}`);
     const planned = run.has('bundle-source.json') ? run.load<ExportDoc>('bundle-source.json') : bundle;
     const now0 = await exportConfig(source, types, `iscdm held-back check ${run.id}`, undefined, undefined, keys);
-    const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) }, planned.objects);
+    const a = normalize({ ...planned, objects: planned.objects.filter((it) => keys.includes(keyOf(it))) }, planned.objects, now0.objects);
     const b = normalize({ ...now0, objects: now0.objects.filter((it) => keys.includes(keyOf(it))) }, now0.objects);
     for (const k of keys) {
       const x = Object.entries(a).find(([kk]) => kk.toLowerCase() === k.toLowerCase())?.[1];
@@ -2367,7 +2367,13 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   const expected = pick(bundle, true).objects.map((it) => (keyOf(it).startsWith('SERVICE_DESK_INTEGRATION::') ? withSourceIdsOf(it, desks) : it));
   const seen = pick(after, true);
   // An address the target keeps as its own holds the target's ids: both sides know them, or the same value reads as two.
-  const mine = compareForDeploy(normalize({ ...bundle, objects: apart(asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)), sameNames(run)) }, [...bundle.objects, ...after.objects]), normalize({ ...seen, objects: apart(seen.objects, sameNames(run)) }, after.objects));
+  // What was renamed meanwhile, or is shown under its old name for a while, is the same thing: the names are those of both readings of the tenant.
+  const all = [...bundle.objects, ...after.objects], ofTenant = [...after.objects, ...before.objects];
+  const against = (tenant: SpItem[]) => compareForDeploy(normalize({ ...bundle, objects: apart(asWritten(expected, after.objects, policy?.extras.never_copy ?? {}, dataDirOfRun(run)), sameNames(run)) }, all, tenant), normalize({ ...seen, objects: apart(seen.objects, sameNames(run)) }, after.objects, tenant));
+  let mine = against(ofTenant);
+  // A person whose name changed: SailPoint shows the old one beside the id for a while, and people are in no export. The tenant is asked who it is.
+  const names = new Set(Object.values(mine.changed).flat().filter((c) => /(?:^|[.])name$/i.test(c.path) && typeof c.right === 'string').map((c) => String(c.right).toLowerCase()));
+  if (names.size) { const people = await peopleBehind(target, after.objects, names).catch(() => []); if (people.length) mine = against([...people, ...ofTenant]); }
   // A workflow keeps the target's own secret where the sandbox has its own: another reference is what was meant.
   const secret = (v: unknown) => typeof v === 'string' && v.startsWith('$.secrets.');
   // One that is still to be entered by hand is listed as such, and is no difference.
