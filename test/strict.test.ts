@@ -128,7 +128,7 @@ test('right before the deployment the checks run again: solved and changed point
   env.prd.add(item('TRANSFORM', 'acme t', { type: 'static', attributes: { value: '9' } }));
   const stopped = await deploy(id);
   assert.equal(stopped.status, 'failed');
-  assert.match(stopped.error!, /^Nothing was written\. acme changed since the plan was approved: New: .*Plan again, write a note about it, and have it approved again\.$/);
+  assert.match(stopped.error!, /^Nothing was written\. acme changed since the plan was approved: 1 new point\. Read .*, plan again, write a note about it, and have it approved again\.$/);
   let d = await see(id);
   assert.deepEqual([d.status, d.recheck!.added.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], ['Changes requested', 1, false]);
   assert.match(sentEmails.at(-1)!.text, /was not deployed to acme\. Nothing was written\. The tenant changed since the plan was approved/);
@@ -163,12 +163,13 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   await note(id, 'I add both after deploying.'); await decide(o(), id, who('ada'), 'approve');
   delete env.prd.identities['k'.repeat(32)]; sentEmails.length = 0;
   const writes = env.prd.writes.length, stopped = await deploy(id);
-  assert.match(stopped.error!, /^Nothing was written\. acme changed since the plan was approved: Worse than in the plan: .*2 of 2 members don't exist in acme yet: .* Before: .*1 of 2 members/);
+  assert.match(stopped.error!, /^Nothing was written\. acme changed since the plan was approved: 1 point is worse than in the plan\. Read /);
   assert.deepEqual([env.prd.writes.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], [writes, false]);
   const mail = sentEmails.at(-1)!;
   assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ada@acme.example', 'avery@acme.example']);
   assert.match(mail.text, /Now: +Acme Team has 0 members in acme\. 2 of 2[\s\S]*In the plan: +Acme Team has 0 members in acme\. 1 of 2/);
   const d = await see(id);
+  assert.match(`${d.recheck!.worse[0].now} ${d.recheck!.worse[0].before}`, /2 of 2 members don't exist in acme yet: .*1 of 2 members/);
   assert.deepEqual([d.status, d.recheck!.worse.length, d.recheck!.changed.length], ['Changes requested', 1, 0]);
   await plan(['GOVERNANCE_GROUP::Acme Team'], { replace: id });
   const again = await see(id);

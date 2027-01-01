@@ -191,13 +191,16 @@ async function lookAgain(run: Run, target: IscClient, policy: Policy, actor: str
   say(`Checked again: ${recheckLine(r)}`);
   if (!stopsIt(r)) return;
   const lines = [...r.worse.map((x) => `Worse than in the plan: ${x.now} Before: ${x.before}`), ...r.added.map((x) => `New: ${x.text}`)], what = lines.join(' ');
+  // The page shows each point once, under "Checked again". A pipeline has only its log.
+  for (const l of lines) say(l);
+  const short = recheckLine(r);
   const p = run.load<Plan>('plan.json'), gave = [...new Set(run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.pullRequest).map((a) => a.approver))];
-  decisionOn(run, policy, target, 'The app', 'reject', `Found right before the deployment, and not in the plan that was approved: ${what}`.slice(0, 2000), [], true);
+  decisionOn(run, policy, target, 'The app', 'reject', `${target.tenantName} changed since the plan was approved: ${short} Nothing was written`, [], true);
   // Its developer, and those who approved it: what they approved is not how it is any more.
   await announce(run, policy, target, 'rejected', actor, `Nothing was written: the tenant changed since the plan was approved. ${what}`.slice(0, 1500), [], { heading: 'Deployment stopped, plan sent back', tone: 'todo', askedOf: { groups: [], users: gave }, tellAsked: true,
     lead: `${p.ticket || run.id} was not deployed to ${target.tenantName}. Nothing was written. The tenant changed since the plan was approved.`, todo: 'If this is your deployment, open it, plan it again and write a note about the difference. Everybody else: nothing, until the new plan asks for your approval.',
     attention: [], facts: [...r.worse.flatMap((x): [string, string][] => [['Now', x.now], ['In the plan', x.before]]), ...r.added.map((x): [string, string] => ['New', x.text]), ['Started by', actor]] });
-  throw Object.assign(new IscError(`Nothing was written. ${target.tenantName} changed since the plan was approved: ${what} Plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
+  throw Object.assign(new IscError(`Nothing was written. ${target.tenantName} changed since the plan was approved: ${short} Read "Checked again right before the deployment", plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
 }
 
 export interface DeployOutcome {

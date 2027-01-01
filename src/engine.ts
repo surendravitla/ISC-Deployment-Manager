@@ -1043,7 +1043,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   else if (bundleHash !== p.bundleHash) reason = 'The bundle changed after planning. Re-run the plan.';
   else if (approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash)) {
     const no = approvals.filter((a) => a.decision === 'reject' && a.bundleHash === bundleHash).pop()!;
-    reason = `${full(no.approver)} ${no.sendBack ? 'sent this back for changes' : 'rejected this'}: "${no.comment}". It can be approved only after the author has changed it and planned it again.`;
+    reason = `${full(no.approver)} ${no.sendBack ? 'sent this back for changes' : 'rejected this'}: "${no.comment.replace(/\.$/, '')}". It can be approved only after the author has changed it and planned it again.`;
   }
   else if (!viewer) reason = 'Sign in to approve.';
   else if (!requirementsNow(policy, p).length) reason = 'No approval is needed.';

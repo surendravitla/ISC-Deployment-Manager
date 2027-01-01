@@ -443,7 +443,7 @@
           <details class="panel fold" [open]="!d.deploy">
             <summary class="panel-head"><h2 id="checks">{{ d.deploy ? 'What needed attention' : 'Needs attention' }}</h2>
               <span class="badge" [class]="'badge ' + (fixes().length ? 'bad' : breaks().length ? 'warn' : 'ok')">{{ fixes().length ? fixes().length + ' to fix' : breaks().length ? breaks().length + (breaks().length === 1 ? ' needs attention' : ' need attention') : 'Nothing needs attention' }}</span></summary>
-            @if (d.plan.suggest && !d.deploy) { <p class="panel-note"><app-icon name="info" [size]="16" /> <strong>Recommended:</strong> {{ d.plan.suggest }}</p> }
+            @if (d.plan.suggest && !d.deploy) { <p class="panel-note"><strong>Recommended:</strong> {{ d.plan.suggest }}</p> }
             @if (d.plan.risk && d.plan.risk.level !== 'low' && d.plan.risk.reasons.length) { <p class="panel-note"><strong>Risk {{ d.plan.risk.level }}:</strong> {{ d.plan.risk.reasons.join('; ') | plain }}.</p> }
             <ul class="lines">
               @if (!fixes().length && !breaks().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>The checks found nothing that needs attention in {{ d.target }}.</strong></div></li> }
