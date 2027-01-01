@@ -211,6 +211,17 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   const told = (await see(id, 'ada')).inBrief.lines[0];
   assert.equal(told.label, 'Changed since the last approval');
   assert.match(told.text, /^Approved before: .*\b1 person gets.*\nNow: .*\b4 people get.*\nWhy: This deployment didn't change/);
+  // Planned once more after two of them left again: today's number. After all three left, nothing is different any more.
+  const gone = ['two', 'three', 'four'].map((x) => [`s-${x}`, env.prd.identities[`s-${x}`]] as const);
+  delete env.prd.identities['s-two']; delete env.prd.identities['s-three'];
+  await plan(['ROLE::Acme Role'], { replace: id });
+  assert.equal((await see(id)).plan.sinceApproved?.lines[0].replace(/^.*\n/, '').split('\n').length, 1);
+  assert.match((await see(id)).plan.sinceApproved!.lines[0], /^Approved before: 1 person gets .*\nNow: 2 people get .*$/);
+  delete env.prd.identities['s-four'];
+  await plan(['ROLE::Acme Role'], { replace: id });
+  assert.equal((await see(id)).plan.sinceApproved, undefined);
+  for (const [k, x] of gone) env.prd.identities[k] = x;
+  await plan(['ROLE::Acme Role'], { replace: id });
   if ((await see(id)).status === 'Waiting for the developer') await note(id, 'Three more people joined Sales.');
   await decide(o(), id, who('ada'), 'approve');
   assert.equal((await deploy(id)).status, 'succeeded');

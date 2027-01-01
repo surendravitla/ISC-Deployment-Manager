@@ -36,11 +36,6 @@ export function optionsKept(o: PlanOptions): object {
 const TIME = /\b\d{1,2} [A-Z][a-z]{2} \d{4}, \d{1,2}:\d{2}(?: [AP]M)?(?: [A-Z]{2,5})?/g, same = (t: string): string => t.replace(TIME, '');
 /** How the difference starts for whoever approves it again: what was approved, what it is now, and why, a line each. */
 export const WAS = 'Approved before: ';
-/** Of what was new when it stopped, what the new plan still says: something solved since then is no difference any more. */
-export const stillSo = (p: Plan, lines: string[]): string[] => {
-  const now = new Set([...points(p, []).map((x) => plainKeys(said(x))), ...(p.blockers ?? []).map(plainKeys)].map(same));
-  return lines.filter((l) => l.startsWith(WAS) || now.has(same(l)));
-};
 const AGAIN_MS = 10 * 60_000;
 /** It stopped the deployment: what was approved is not how it is any more. */
 export const stopsIt = (r: Recheck): boolean => r.added.length + (r.worse?.length ?? 0) > 0;
@@ -70,10 +65,28 @@ function moreAccess(p: Plan, now: Plan): (Recheck['worse'][number] & { key: stri
   return [...rows(now)].flatMap(([key, r]) => (['gained', 'lost'] as const).flatMap((k) => {
     const a = was.get(key)?.[k], b = r[k];
     if (b === undefined || (a === undefined && was.get(key)?.predictable === false) || !more(a ?? 0, b)) return [];
-    const word = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'} ${k === 'gained' ? (n === 1 ? 'gets' : 'get') : n === 1 ? 'loses' : 'lose'} ${plainKeys(key)}`;
-    return [{ before: `${word(a ?? 0)}.`, now: `${word(b)}.`, checked: now.counted?.checked ?? '', key, kind: k, more: b - (a ?? 0), rule: r.rules?.after ?? '' }];
+    return [{ before: accessWords(key, k, a ?? 0), now: accessWords(key, k, b), checked: now.counted?.checked ?? '', key, kind: k, more: b - (a ?? 0), rule: r.rules?.after ?? '' }];
   }));
 }
+/**
+ * Of what stopped it, what the new plan still says, with its numbers: whoever approves it again never reads something that is solved or
+ * counted otherwise by now.
+ */
+export function stillSo(p: Plan, lines: string[]): string[] {
+  const now = new Set([...points(p, []).map((x) => plainKeys(said(x))), ...(p.blockers ?? []).map(plainKeys)].map(same));
+  const count = (t: string) => { const m = /^([\d,]+) (?:person|people) (get|lose)s? (.+)\.$/.exec(t); return m ? { n: Number(m[1].replace(/,/g, '')), what: `${m[2]} ${m[3]}`.replace(/^loses /, 'lose ') } : null; };
+  const today = new Map(peopleRows(p).map((t) => [count(t)?.what, t]));
+  return lines.flatMap((l) => {
+    if (!l.startsWith(WAS)) return now.has(same(l)) ? [l] : [];
+    const [was, is, ...why] = l.split('\n'), before = count(was.slice(WAS.length)), then = is.replace(/^Now: /, '');
+    if (!before) return now.has(same(then)) || then.startsWith(`The risk is ${p.risk?.level}:`) ? [l] : [];
+    const t = today.get(before.what), n = t ? count(t)!.n : 0;
+    return !t || !more(before.n, n) ? [] : [t === then ? l : [was, `Now: ${t}`].join('\n')];
+  });
+}
+/** "12 people get the role A", for everything whose people were counted. */
+const accessWords = (key: string, k: 'gained' | 'lost', n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'} ${k === 'gained' ? (n === 1 ? 'gets' : 'get') : n === 1 ? 'loses' : 'lose'} ${plainKeys(key)}.`;
+const peopleRows = (p: Plan): string[] => (Array.isArray(p.analysis?.access) ? p.analysis!.access : []).flatMap((r) => (['gained', 'lost'] as const).flatMap((k) => (r[k] === undefined ? [] : [accessWords(r.key, k, r[k]!)])));
 /** What was approved didn't change, so the people did: who of them is new in the tenant since the plan, and what that means for the rest. */
 async function whyMore(x: { key: string; kind: 'gained' | 'lost'; more: number; rule: string }, groups: PeopleGroup[], planned: string, target: IscClient): Promise<string> {
   const n = (v: number, one: string, many: string) => `${v.toLocaleString('en-US')} ${v === 1 ? one : many}`, t = target.tenantName, role = x.key.startsWith('ROLE::') ? 'role' : 'access profile';
