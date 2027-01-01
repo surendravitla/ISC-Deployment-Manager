@@ -206,7 +206,9 @@ export interface Plan {
   stage?: string;
   previousRun?: string;
   sourceBundleHash?: string;
-  renamed?: { key: string; to: string; why: 'rule' | 'pair' }[];
+  renamed?: { key: string; to: string; why: 'rule' | 'pair'; guess?: boolean }[];
+  /** What only a person can answer about names; see src/names.ts. */
+  nameQuestions?: NameQuestion[];
   substitutions?: { key: string; path: string; from: string; to: string; value?: string }[];
   /** Owners chosen in the target in place of sandbox owners it doesn't have. */
   ownerChoices?: OwnerChoice[];
@@ -297,8 +299,9 @@ export interface GitResult { saved: number; branch?: string; commit?: string; pu
 
 export interface TenantValue { name: string; types: string[]; path: string; inside?: boolean; any?: boolean; values: Record<string, string> }
 export interface NameRule { type: string; from: string; names: Record<string, string> }
-export interface NamePreview { comparedAt: string | null; count: number; examples: { type: string; from: string; to: string }[]; problems: string[] }
-export interface NamePairs { tenant: string; count: number; list: { type: string; from: string; to: string; toId: string; at: string }[] }
+export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code'; key: string; path?: string; from: string; to: string; answer?: 'yes' | 'no' }
+export interface NamePreview { comparedAt: string | null; target: string; count: number; there: number; examples: { type: string; from: string; to: string; there: boolean }[]; problems: string[] }
+export interface NamePairs { tenant: string; count: number; gone: number; list: { type: string; from: string; to: string; toId: string; at: string; gone?: boolean }[] }
 export interface Extras {
   features: Record<string, boolean>;
   tenant_values: TenantValue[];
@@ -499,6 +502,8 @@ export interface ScanObject {
   key: string;
   type: string;
   name: string;
+  /** Its name in the target, when that is another one. */
+  as?: string;
   status: 'new' | 'changed' | 'same';
   changedFields: number;
   /** This many objects share the type and name, so none can be chosen. */
@@ -685,7 +690,10 @@ export interface Settings {
 export interface ConnectionField { key: string; label: string; secret: boolean; hint?: string; choices?: string[]; }
 export interface ConnectionGroup { id: string; label: string; hint?: string; fields: ConnectionField[]; }
 export interface ConnectionState { key: string; set: boolean; source: 'screen' | 'server' | null; value?: string; setAt?: string; setBy?: string; }
-export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string; diff?: TextDiff }[]>; more?: Record<string, number>; same: number }
+export interface TenantComparison {
+  /** Objects with another name on the two sides. */
+  named?: Record<string, { left: string; right: string }>;
+ at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string; diff?: TextDiff }[]>; more?: Record<string, number>; same: number }
 /** An object as a deployment found it or wrote it. */
 export interface ObjectVersion { at: string; run: string; side: 'before' | 'after'; ticket: string; by: string; absent?: boolean; fields?: string[] }
 

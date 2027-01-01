@@ -213,7 +213,7 @@ test('in the app: the comparison shows both names, what is needed comes along, a
   assert.equal((await waitForJob(o.dataDir, p.id)).status, 'succeeded');
   // A pattern found an object that is there already: a person says that it is the same one.
   const first = await getDeployment(o, p.deploymentId, who), ask = first.plan.nameQuestions!;
-  assert.match((first.plan.blockers ?? []).join(), /Viewer-NonProd links to the existing object ROLE::Viewer-Prod in .* and would change it\. Confirm/);
+  assert.match((first.plan.blockers ?? []).join(), /Viewer-NonProd links to the existing object ROLE::Viewer-Prod in .* and would change it\. It was never deployed from here\. Link it/);
   assert.deepEqual(ask.map((q) => [q.kind, q.from, q.to]), [['link', 'Viewer-NonProd', 'Viewer-Prod']]);
   const again = await startPlan(o, who, { ticket: 'A1', title: 'A1', keys: ['ROLE::Viewer-NonProd'], canaries: [], includeDependencies: 'required', replace: p.deploymentId, nameAnswers: { [ask[0].id]: 'yes' } } as any);
   assert.equal((await waitForJob(o.dataDir, again.id)).status, 'succeeded');

@@ -34,7 +34,7 @@
           <ul class="rows-list">
             @for (x of list.shown(); track x.key + x.how) {
               <li>
-                <div class="line"><span class="what"><strong>{{ x.name }}</strong><span class="sub">{{ typeLabel(x.type) }}</span></span>
+                <div class="line"><span class="what"><strong>{{ x.name }}</strong><span class="sub">{{ typeLabel(x.type) }}@if (r.named?.[x.key]; as n) {. {{ n.left.split('::').slice(1).join('::') }} in {{ r.left }}, {{ n.right.split('::').slice(1).join('::') }} in {{ r.right }}}</span></span>
                   @if (x.how === 'changed') {
                     <button class="btn" type="button" (click)="openRow.set(openRow() === x.key ? '' : x.key)" [attr.aria-expanded]="openRow() === x.key">{{ r.changed[x.key].length + (r.more?.[x.key] ?? 0) === 1 ? '1 field' : r.changed[x.key].length + (r.more?.[x.key] ?? 0) + ' fields' }}<app-icon [name]="openRow() === x.key ? 'up' : 'down'" /></button>
                   } @else { <span class="badge">Only in {{ x.how === 'left' ? r.left : r.right }}</span> }</div>

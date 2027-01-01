@@ -248,8 +248,8 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, tou
     questions,
     blockers: [
       ...clashes(n.bundle).map((c) => `${c.from.join(' and ')} would both become ${c.key} in ${tenant}. Change one of the names under Settings, Names per tenant, then plan again.`),
-      ...open('link').map((q) => (q.answer === 'no' ? `${q.key} is another object, so ${q.from} can't be deployed under that name. Give it a name of its own under Settings, Names per tenant.`
-        : `${q.from} links to the existing object ${q.key} in ${tenant} and would change it. Confirm that it is the same object.`)),
+      ...open('link').map((q) => (q.answer === 'no' ? `${q.key} is another object, so ${q.from} can't be deployed under that name. Choose another name for it under Settings, Names per tenant.`
+        : `${q.from} links to the existing object ${q.key} in ${tenant} and would change it. It was never deployed from here. Link it, or choose another name.`)),
       ...open('code').map((q) => `${q.key} contains the name "${q.from}" in its code (${q.path}). In ${tenant} that object is "${q.to}", and the app doesn't change code. Correct the code, or confirm that it is right as it is.`),
     ],
     cautions: [

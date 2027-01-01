@@ -403,6 +403,39 @@
             </section>
           }
 
+          <ng-template #namesPanel>
+            <details class="panel fold" id="names" [open]="askedNames()"><summary class="panel-head"><h3>Names in {{ d.target }}</h3>@if (openQuestions().length; as n) { <span class="badge warn">{{ n }} to answer</span> } @else { <span class="quiet">{{ d.plan.renamed?.length ?? 0 }}</span> }</summary>
+              @if (d.plan.nameQuestions?.length) {
+                <ul class="lines">
+                  @for (q of d.plan.nameQuestions!.slice(0, allNames() ? undefined : 10); track q.id) {
+                    <li><span class="mark" [class.warn]="!answerOf(q)" [class.ok]="!!answerOf(q)"><app-icon [name]="answerOf(q) ? 'check' : 'alert'" [size]="14" /></span><div>
+                      @if (q.kind === 'link') { <strong class="break">{{ q.from }} links to an existing object: {{ q.to }}</strong><span class="sub">{{ splitKey(q.key).type }}. It was never deployed from here, and this deployment would change it. Link it, or choose another name.</span> }
+                      @else if (q.kind === 'code') { <strong class="break">The code of {{ splitKey(q.key).name }} contains "{{ q.from }}"</strong><span class="sub break">{{ splitKey(q.key).type }}, {{ q.path }}. In {{ d.target }} it is called "{{ q.to }}". The app does not change code.</span> }
+                      @else { <strong class="break">{{ splitKey(q.key).name }} contains the text "{{ q.from }}"</strong><span class="sub break">{{ splitKey(q.key).type }}, {{ q.path }}. Does it mean the object that is called "{{ q.to }}" in {{ d.target }}?</span> }
+                      @if (!viewOnly()) {
+                        <div class="actions" role="group" [attr.aria-label]="'Answer for ' + q.from">
+                          <button class="btn" type="button" [attr.aria-pressed]="answerOf(q) === 'yes'" [disabled]="running() || working()" (click)="answerName(q.id, 'yes')">{{ q.kind === 'link' ? 'Link it' : q.kind === 'code' ? 'It is right as it is' : 'Change it' }}</button>
+                          @if (q.kind !== 'code') { <button class="btn" type="button" [attr.aria-pressed]="answerOf(q) === 'no'" [disabled]="running() || working()" (click)="answerName(q.id, 'no')">{{ q.kind === 'link' ? 'Another name' : 'Leave it' }}</button> }
+                        </div>
+                      }
+                    </div></li>
+                  }
+                  @if (d.plan.nameQuestions!.length > 10 && !allNames()) { <li><button class="linklike" type="button" (click)="allNames.set(true)">Show {{ d.plan.nameQuestions!.length - 10 }} more</button></li> }
+                </ul>
+                @if (namesAnswered()) { <div class="panel-body"><button class="btn primary" type="button" [disabled]="running() || working()" (click)="planAgainNow()">Plan again with these answers</button></div> }
+              }
+              @if (d.plan.renamed?.length) {
+                <div class="panel-body"><ul class="plain pick">@for (x of renamedList.shown(); track x.key) { <li class="break"><strong>{{ splitKey(x.key).name }}</strong>&ngsp;<app-icon name="arrow" [size]="14" /><span class="sr">becomes</span>&ngsp;<strong>{{ splitKey(x.to).name }}</strong><span class="sub">{{ splitKey(x.to).type }}. {{ x.why === 'pair' ? 'Known by ID' : 'By a name in Settings' }}</span></li> }</ul></div>
+                <app-pager [list]="renamedList" label="names" />
+                @if (linksList.foundCount() || linksList.query()) {
+                  <details class="panel-foot"><summary>{{ links().length }} {{ links().length === 1 ? 'link inside these objects follows' : 'links inside these objects follow' }}</summary>
+                    <ul class="plain">@for (x of linksList.shown(); track $index) { <li class="break">{{ splitKey(x.key).name }}<span class="sub break">{{ splitKey(x.key).type }}, {{ x.path }}: {{ x.from }} <app-icon name="arrow" [size]="14" /><span class="sr">becomes</span> {{ x.to }}</span></li> }</ul>
+                    <app-pager [list]="linksList" label="links" /></details>
+                }
+              }
+            </details>
+          </ng-template>
+          @if (askedNames()) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
           <h2 class="more" id="more">More about this plan</h2>
           <details class="panel fold"><summary class="panel-head"><h3>Checks that ran</h3></summary>
             <ul class="lines">
@@ -484,8 +517,10 @@
             }
           }
 
-          @if (d.plan.substitutions?.length) {
-            <details class="panel fold"><summary class="panel-head"><h3 id="values">Values for {{ d.target }}</h3><span class="quiet">{{ d.plan.substitutions!.length }}</span></summary>
+          @if (!askedNames() && (d.plan.renamed?.length || d.plan.nameQuestions?.length)) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
+
+          @if (values().length) {
+            <details class="panel fold"><summary class="panel-head"><h3 id="values">Values for {{ d.target }}</h3><span class="quiet">{{ values().length }}</span></summary>
               <p class="panel-note">Filled in for {{ d.target }} from Settings before anything is deployed. The approval covers the values shown here.@if (!viewOnly()) { <a routerLink="/deployment-settings" fragment="env">Values per tenant</a> }</p>
               @if (valueList.foundCount() > 25 || valueList.query()) { <div class="panel-body"><label class="field"><span>Search values</span><input type="search" [ngModel]="valueList.query()" (ngModelChange)="valueList.search($event)"></label></div> }
               <app-list-types [list]="valueList" label="values" />

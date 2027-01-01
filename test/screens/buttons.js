@@ -772,5 +772,41 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('and downloads for Excel', /^\ufeffTenant,Stage,Type,Object,Change/.test(readFileSync(await csv.path(), 'utf8')));
     await look(admin, 'History of changes outside the app', 'outside-history');
   });
+
+  // ------------------------------------------------------------------ names per tenant
+  await step('names', async () => {
+    qa.add(item('TRANSFORM', 'Area 01', { type: 'static', attributes: { value: 'old' } }));
+    sbx.add(item('WORKFLOW', 'Cost Center news', { name: 'Cost Center news', enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'End', steps: { End: { type: 'success' }, Say: { type: 'action', attributes: { text: 'Cost Center 01' } } } } }));
+    await page('deployment-new'); await compare();
+    await go('names');
+    const box = admin.locator('#s-names');
+    check('names are off until somebody switches them on', !await box.getByLabel('Use names per tenant').isChecked());
+    await box.getByLabel('Use names per tenant').check();
+    await box.locator('button:has-text("Add a name")').first().click();
+    const selects = box.locator('.card select');
+    check('a new name is for one kind', await selects.inputValue() === 'SOURCE');
+    await selects.selectOption('TRANSFORM');
+    await box.getByLabel('Name in the sandbox').fill('Cost Center *');
+    const there = box.locator('.card input[placeholder="*-Prod"]').first();
+    await there.fill('Area');
+    check('a name that can not work says why', await soon(async () => /needs a \* too/.test(await box.innerText())));
+    await there.fill('Area *');
+    check('it says how many objects match, and how many are there already', await soon(async () => /Matches 30 objects/.test(await box.innerText()) && /1 of these names is in acme-qa already/.test(await box.innerText())), await box.innerText());
+    await look(admin, 'Settings, Names per tenant', 'settings-names');
+    await saveAll();
+    const id = await newPlan('NAMES1', ['Cost Center 01', 'Cost Center 02', 'Cost Center news'], async () => {
+      check('the object to choose says what it is called there', /In acme-qa: Area 02/.test(await admin.locator('main').innerText()));
+    });
+    const p = await plan(id), names = admin.locator('#names');
+    check('an object that is there already stops the plan until somebody links it', /Cost Center 01 links to the existing object TRANSFORM::Area 01/.test((p.plan.blockers || []).join()), JSON.stringify(p.plan.blockers));
+    check('the plan names both', /Cost Center 02\s+becomes\s+Area 02|Cost Center 02[\s\S]{0,20}Area 02/.test(await names.innerText()), await names.innerText());
+    await look(admin, 'A plan with other names', 'plan-names');
+    await names.getByRole('button', { name: 'Link it' }).click();
+    await names.getByRole('button', { name: 'Change it' }).click();
+    await replan(id, () => names.getByRole('button', { name: 'Plan again with these answers' }).click());
+    const q = await plan(id);
+    check('answered, it can be approved, and the text is changed', !(q.plan.blockers || []).length && q.plan.nameQuestions.every((x) => x.answer === 'yes') && q.plan.substitutions.some((x) => x.to === 'Area 01'), JSON.stringify([q.plan.blockers, q.plan.nameQuestions]));
+    check('nothing is made twice', q.plan.adds.join() === 'TRANSFORM::Area 02,WORKFLOW::Cost Center news' && Object.keys(q.plan.modifies).join() === 'TRANSFORM::Area 01', JSON.stringify([q.plan.adds, Object.keys(q.plan.modifies)]));
+  });
   await approver.context().close();
 };

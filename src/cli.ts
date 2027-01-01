@@ -67,7 +67,7 @@ import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
 import { useRulesFrom } from './platform';
 import { NotApprovedYet, approvalsFromApp, pairsFromApp, sendRecords } from './applink';
-import { NamePair, pairsFor, rememberPairs } from './names';
+import { NamePair, Names, applyNames, pairsFor, rememberPairs } from './names';
 import { dataDirOfRun } from './pipeline';
 import { configureRateLimits, isRateLimitWait } from './ratelimit';
 import { exportConfig, keyOf, normalize, select } from './spconfig';
@@ -478,8 +478,9 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         const filled = fillPlaceholders(nd.bundle, values, names);
         const done = applyTenantValues(filled.bundle, values, names);
         const missing = [...filled.missing, ...done.missing];
+        const named = applyNames(done.bundle, new Names(policy.extras.features.object_names ? policy.extras.object_names : [], [], names, undefined, new Set(done.bundle.objects.filter((x) => x.self?.type === 'RULE').map((x) => String(x.self!.name).toLowerCase()))), policy.extras.name_answers);
         const out = need(a, 'out');
-        for (const it of done.bundle.objects as GitItem[]) {
+        for (const it of named.bundle.objects as GitItem[]) {
           const [type, ...rest] = keyOf(it).split('::');
           write(join(out, type.toLowerCase().replace(/_/g, '-'), `${fileFolder(rest.join('::'))}.json`), {
             type, name: rest.join('::'), object: it.object, ...(it.api ? { api: it.api } : {}),
@@ -488,6 +489,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         }
         nd.left.forEach((k) => log(`Left out: ${k} is never deployed to ${names[0]}`));
         missing.forEach((m) => log(`MISSING: ${m}`));
+        named.renamed.forEach((x) => log(`${x.key} is called ${x.to.split('::').slice(1).join('::')} for ${names[0]}`));
         log(`${done.bundle.objects.length} objects for ${names[0]} -> ${out} (${filled.applied.length + done.applied.length} values filled in)`);
         return missing.length ? 1 : 0;
       }

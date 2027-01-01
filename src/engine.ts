@@ -1644,6 +1644,9 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     req.stage = req.stage ?? fixing.load<Plan>('plan.json').stage;
     const before = fixing.load<Plan>('plan.json');
     req.gitRef = req.gitRef ?? before.git?.commit;
+    // The plan's page names objects as the target does.
+    const back = new Map((before.renamed ?? []).map((x) => [x.to, x.key]));
+    req.keys = [...new Set((req.keys ?? []).map((k) => back.get(k) ?? k))];
     req.nameAnswers = { ...Object.fromEntries((before.nameQuestions ?? []).flatMap((q) => (q.answer ? [[q.id, q.answer]] : []))), ...(req.nameAnswers ?? {}) };
     req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
     req.workflowState = req.workflowState ?? before.workflowState;
@@ -1877,7 +1880,9 @@ export function objectsWithVersions(o: EngineOptions, viewer: Viewer | null, sta
 
 // ------------------------------------------------------------------------------- compare two tenants
 
-export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string; diff?: TextDiff }[]>; more?: Record<string, number>; same: number }
+export interface TenantComparison { at: string; by: string; left: string; right: string; onlyLeft: string[]; onlyRight: string[]; changed: Record<string, { path: string; left: string; right: string; diff?: TextDiff }[]>; more?: Record<string, number>; same: number;
+  /** Objects with another name on the two sides, by the key they are listed under. */
+  named?: Record<string, { left: string; right: string }> }
 const comparisonFile = (o: EngineOptions) => join(dataDirOf(o), 'cache', 'comparison.json');
 
 /** The tenants the app has a connection to, for the choice on the page. */
@@ -1907,7 +1912,13 @@ function compareWork(o: EngineOptions, actor: string, a: IscClient, b: IscClient
     step('Comparing');
     // The sandbox on either side is compared under the names of the other tenant.
     const box = client(o, 'source')?.tenantName ?? '', policy = policyOf(o), stageOf = (t: string) => stages(o).find((s) => { const c = stageClient(s); return !!c && sameTenant(c.tenantName, t); })?.name ?? t;
-    const other = (from: ExportDoc, to: ExportDoc, me: string, them: string): ExportDoc => (box && sameTenant(me, box) ? namedFor(from, namesFor(o, policy, stageOf(them), them, to)).doc : from);
+    const named: Record<string, { left: string; right: string }> = {};
+    const other = (from: ExportDoc, to: ExportDoc, me: string, them: string): ExportDoc => {
+      if (!box || !sameTenant(me, box)) return from;
+      const n = namedFor(from, namesFor(o, policy, stageOf(them), them, to));
+      for (const it of from.objects) { const k = keyOf(it), t = n.to(k); if (t !== k) named[t] = me === a.tenantName ? { left: k, right: t } : { left: t, right: k }; }
+      return n.doc;
+    };
     const l = normalize({ ...x, objects: other(x, y, a.tenantName, b.tenantName).objects }), r = normalize({ ...y, objects: other(y, x, b.tenantName, a.tenantName).objects });
     const res = compare(l, r);
     const kind = (v: unknown) => (typeof v === 'boolean' ? 'a yes or no value' : typeof v === 'number' ? 'a number' : 'another kind of value');
@@ -1917,7 +1928,7 @@ function compareWork(o: EngineOptions, actor: string, a: IscClient, b: IscClient
       return { path: c.path, left, right, ...(diff ? { diff } : left !== right ? {} : { diff: { lines: [], note: typeof a !== typeof b ? `Both say ${left}. One tenant keeps it as text, the other as ${typeof a === 'string' ? kind(b) : kind(a)}.` : 'The difference is in a part that is not shown, such as a password or a key.' } }) };
     };
     const out: TenantComparison = { at: now(), by: actor, left: a.tenantName, right: b.tenantName, onlyLeft: res.onlyLeft, onlyRight: res.onlyRight,
-      same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length,
+      same: Object.keys(l).filter((k) => k in r && !res.changed[k]).length, ...(Object.keys(named).length ? { named } : {}),
       changed: Object.fromEntries(Object.entries(res.changed).map(([k, cs]) => [k, cs.slice(0, 50).map(side)])),
       more: Object.fromEntries(Object.entries(res.changed).filter(([, cs]) => cs.length > 50).map(([k, cs]) => [k, cs.length - 50])) };
     makeDir(join(dataDirOf(o), 'cache'));
@@ -3646,7 +3657,11 @@ export async function startFindValues(o: EngineOptions, viewer: Viewer | null, k
     const want = new Set(keys.map((k) => k.toLowerCase()));
     const sandbox = (await read(src)).filter((i) => !want.size || want.has(keyOf(i).toLowerCase()));
     const there: { name: string; items: SpItem[] }[] = [];
-    for (const x of list) there.push({ name: x.st.name, items: await read(x.client) });
+    for (const x of list) {
+      const items = await read(x.client), named = namedFor({ objects: sandbox }, namesFor(o, policy, x.st.name, x.client.tenantName, { objects: items }));
+      // A value is kept under the name its object has in the sandbox, whatever it is called there.
+      there.push({ name: x.st.name, items: items.map((it) => { const k = named.back(keyOf(it)); return k === keyOf(it) ? it : { ...it, self: { ...it.self, name: k.split('::').slice(1).join('::') } }; }) });
+    }
     const rows = findRows(sandbox, there, rowsOf(policy.extras), secretNames(dataDirOf(o)));
     const names = automaticNames(rows, there.map((s) => s.name));
     return { rows, names, objects: new Set(rows.map((r) => r.key)).size } as unknown as Record<string, unknown>;
@@ -3767,23 +3782,29 @@ export async function findOwners(o: EngineOptions, viewer: Viewer | null, body: 
   return { people, signedIn, tenant: t.tenantName };
 }
 
-/** What a name in Settings does to the objects of the last comparison, before it is saved. `names`: for each stage. */
-export async function previewName(o: EngineOptions, viewer: Viewer | null, body: { type?: string; from?: string; names?: Record<string, string> }): Promise<{ comparedAt: string | null; count: number; examples: { type: string; from: string; to: string }[]; problems: string[] }> {
+/** What a name in Settings does to the objects of the last comparison, before it is saved. `there`: how many of the new names a tenant has already. */
+export async function previewName(o: EngineOptions, viewer: Viewer | null, body: { type?: string; from?: string; names?: Record<string, string> }): Promise<{ comparedAt: string | null; target: string; count: number; there: number; examples: { type: string; from: string; to: string; there: boolean }[]; problems: string[] }> {
   await mustHaveRole(o, 'authors', viewer);
-  const checked = validateExtras({ object_names: [body] }), rule = checked.extras.object_names[0], scan = getScan(o) ?? getScan(o, true);
-  if (!rule || checked.problems.length) return { comparedAt: scan?.at ?? null, count: 0, examples: [], problems: checked.problems };
-  const tenants = Object.keys(rule.names), hits = (scan?.objects ?? []).flatMap((x) => { const to = tenants.length ? byRule(rule, x.type, x.name, tenants) : null; return NAMEABLE.has(x.type) && to && to !== x.name ? [{ type: x.type, from: x.name, to }] : []; });
-  return { comparedAt: scan?.at ?? null, count: hits.length, examples: hits.slice(0, 5), problems: [] };
+  const checked = validateExtras({ object_names: [body] }), rule = checked.extras.object_names[0], scan = getScan(o) ?? getScan(o, true), none = { comparedAt: scan?.at ?? null, target: scan?.target ?? '', count: 0, there: 0, examples: [] };
+  if (!rule || checked.problems.length) return { ...none, problems: checked.problems };
+  const has = new Set([...(scan?.targetOnly ?? []).map((x) => x.key), ...(scan?.objects ?? []).filter((x) => x.status !== 'new').map((x) => `${x.type}::${x.as ?? x.name}`)].map((k) => k.toLowerCase()));
+  const tenants = Object.keys(rule.names), hits = (scan?.objects ?? []).flatMap((x) => { const to = tenants.length ? byRule(rule, x.type, x.name, tenants) : null; return NAMEABLE.has(x.type) && to && to !== x.name ? [{ type: x.type, from: x.name, to, there: has.has(`${x.type}::${to}`.toLowerCase()) }] : []; });
+  return { ...none, count: hits.length, there: hits.filter((x) => x.there).length, examples: [...hits.filter((x) => x.there), ...hits.filter((x) => !x.there)].slice(0, 6), problems: [] };
 }
 
-/** Objects deployed before, known by their ids, for each tenant: how many, and the ones that match a search. */
-export async function namePairs(o: EngineOptions, viewer: Viewer | null, q = ''): Promise<{ tenant: string; count: number; list: NamePair[] }[]> {
+/** Objects deployed before, known by their ids, for each tenant: how many, and the ones that match a search. `gone`: not in that tenant at the last comparison. */
+export async function namePairs(o: EngineOptions, viewer: Viewer | null, q = ''): Promise<{ tenant: string; count: number; gone: number; list: (NamePair & { gone?: boolean })[] }[]> {
   await mustHaveRole(o, 'authors', viewer);
-  const low = q.trim().toLowerCase(), other = (p: NamePair) => p.from !== p.to;
-  return Object.entries(readPairs(dataDirOf(o))).map(([tenant, all]) => ({ tenant, count: all.length,
-    list: all.filter((p) => (low ? `${p.type} ${p.from} ${p.to}`.toLowerCase().includes(low) : true)).sort((a, b) => Number(other(b)) - Number(other(a)) || a.from.localeCompare(b.from)).slice(0, 50) }));
+  const low = q.trim().toLowerCase(), scan = getScan(o), file = join(scanDir(o), 'target.json');
+  const there = scan && existsSync(file) ? thereOf(readSealed<ExportDoc>(dataDirOf(o), file)) : null;
+  return Object.entries(readPairs(dataDirOf(o))).map(([tenant, all]) => {
+    const look = !!there && !!scan && sameTenant(scan.target, tenant), gone = (p: NamePair) => look && p.at < scan!.at && there!.types.has(p.type) && !there!.ids.has(p.toId.replace(/-/g, '').toLowerCase());
+    const weight = (p: NamePair & { gone?: boolean }) => (p.gone ? 2 : p.from !== p.to ? 1 : 0), marked = all.map((p) => ({ ...p, ...(gone(p) ? { gone: true } : {}) }));
+    return { tenant, count: all.length, gone: marked.filter((p) => p.gone).length,
+      list: marked.filter((p) => !low || `${p.type} ${p.from} ${p.to}`.toLowerCase().includes(low)).sort((a, b) => weight(b) - weight(a) || a.from.localeCompare(b.from)).slice(0, 50) };
+  });
 }
-export async function forgetNamePair(o: EngineOptions, viewer: Viewer | null, body: { tenant?: string; toId?: string }): Promise<{ tenant: string; count: number; list: NamePair[] }[]> {
+export async function forgetNamePair(o: EngineOptions, viewer: Viewer | null, body: { tenant?: string; toId?: string }): ReturnType<typeof namePairs> {
   const who = await mustHaveRole(o, 'admins', viewer), tenant = String(body.tenant ?? ''), toId = String(body.toId ?? '');
   if (!tenant || !toId) throw new EngineError('Say which tenant and object to forget.', 400);
   forgetPairs(dataDirOf(o), tenant, [toId]);

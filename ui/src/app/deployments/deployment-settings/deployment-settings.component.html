@@ -726,6 +726,12 @@
           </div>
         </section>
 
+        <section class="panel" id="s-names" [hidden]="current() !== 'names'" aria-labelledby="h-names">
+          <div class="panel-head"><h2 tabindex="-1" id="h-names">Names per tenant</h2></div>
+          <p class="panel-note">For objects that have another name in a tenant, such as Workday-NonProd and Workday-Prod. A * stands for the part that stays. Whatever names such an object follows it. Values per tenant keep using the name in the sandbox.</p>
+          @if (current() === 'names') { <app-names-settings [settings]="d" [stages]="view()?.stages ?? []" [canEdit]="canEdit()" (changed)="touched()" /> }
+        </section>
+
         <section class="panel" id="s-owners" [hidden]="current() !== 'owners'" aria-labelledby="h-owners">
           <div class="panel-head"><h2 tabindex="-1" id="h-owners">Owners in each tenant</h2></div>
           <p class="panel-note">When a sandbox owner isn't in a target, the plan lets the author pick someone there. Choices remembered by an admin are used by every later deployment to that tenant and shown on its plan. Needs "Choose owners in the target" under Features.</p>

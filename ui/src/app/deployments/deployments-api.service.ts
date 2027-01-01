@@ -3,7 +3,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { SessionService } from '../session.service';
-import { ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, RollbackObject, SecretEnv, TenantValue, ValueRow, ValueTable, PeopleGroup } from './deployments.models';
+import { NamePairs, NamePreview, NameRule, ObjectVersion, TenantComparison, Credential, PipelineKey, CredentialRequest, Capabilities, Checks, DependencyResult, Digest, DriftStage, OutsideChange, Estimate, EvidenceRecord, JobRecord, ApprovalItem, DeployProgress, DeploymentDetail, DeploymentSummary, ObjectHit, ScanResult, PlatformView, Settings, SettingsView, Template, Attachment, DeployInputs, SafetyView, GitPreview, GitResult, OwnerChoice, OwnerSearch, RollbackObject, SecretEnv, TenantValue, ValueRow, ValueTable, PeopleGroup } from './deployments.models';
 
 /** Talks to the deployment engine through the app's own server. */
 /** The browser's time zone: the times in messages about this person's deployments are written in it. */
@@ -50,7 +50,7 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/scan', gitRef === undefined ? {} : { from: 'git', ref: gitRef });
   }
 
-  create(req: { restore?: { run: string; side: 'before' | 'after' }; exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off'; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
+  create(req: { nameAnswers?: Record<string, 'yes' | 'no'>; restore?: { run: string; side: 'before' | 'after' }; exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off'; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
     return this.post<JobRecord>('deployments', req);
   }
 
@@ -253,9 +253,9 @@ export class DeploymentsApiService {
     return this.post<OwnerSearch>('deployments/owners/find', { q, stage });
   }
 
-  previewName(rule: NameRule): Promise<NamePreview> { return this.post('/names/preview', rule); }
-  namePairs(q = ''): Promise<NamePairs[]> { return this.post('/names/pairs', { q }); }
-  forgetNamePair(tenant: string, toId: string): Promise<NamePairs[]> { return this.post('/names/forget', { tenant, toId }); }
+  previewName(rule: NameRule): Promise<NamePreview> { return this.post<NamePreview>('deployments/names/preview', rule); }
+  namePairs(q = ''): Promise<NamePairs[]> { return this.post<NamePairs[]>('deployments/names/pairs', { q }); }
+  forgetNamePair(tenant: string, toId: string): Promise<NamePairs[]> { return this.post<NamePairs[]>('deployments/names/forget', { tenant, toId }); }
   rememberedOwners(): Promise<Record<string, OwnerChoice[]>> {
     return this.get<Record<string, OwnerChoice[]>>('deployments/owners/remembered');
   }

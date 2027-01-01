@@ -181,6 +181,7 @@ export function render(run: Run): string {
     }
     o.push('</table>');
   }
+  if (p.renamed?.length) o.push(`<h2>Objects with another name in ${e(p.target)}</h2><table><tr><th>Where it comes from</th><th>In ${e(p.target)}</th></tr>`, ...p.renamed.map((x) => `<tr><td><b>${e(nameOf(x.key))}</b><br><span class="meta">${e(typeLabel(x.key))}</span></td><td><b>${e(nameOf(x.to))}</b><br><span class="meta">${x.why === 'pair' ? 'Known by its id' : 'By a name in Settings'}</span></td></tr>`), '</table>');
   if (a?.reach?.length) {
     o.push('<h2>People affected by each object</h2><table><tr><th>Object</th><th>People</th><th>How</th></tr>',
       ...a.reach.map((r) => `<tr><td><b>${e(nameOf(r.key))}</b><br><span class="meta">${e(typeLabel(r.key))} (${e(r.change)})</span></td><td>${r.people === null ? 'not known' : r.people.toLocaleString('en-US')}</td><td>${r.who?.length ? `${effectsOf(r).map((x) => `<div><b>${e(x.what)}</b>: ${e(x.people)}</div>`).join('')}${r.who.map((w) => `<div class="meta">${e(fewInWords(w))}</div>`).join('')}<div class="meta">${e(r.what)}</div>` : e(r.what)}</td></tr>`), '</table>');

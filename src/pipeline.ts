@@ -955,6 +955,16 @@ export function planMarkdown(p: Plan): string {
     }
     L.push('');
   }
+  if (p.renamed?.length) {
+    L.push(`## Objects with another name in ${p.target}`, '');
+    for (const x of p.renamed) L.push(`- \`${x.key}\` is deployed as \`${x.to}\` (${x.why === 'pair' ? 'known by its id' : 'by a name in Settings'})`);
+    L.push('');
+  }
+  if (p.nameQuestions?.length) {
+    L.push('## Questions about names', '', 'Answered on the page of the plan in the app. A pipeline finds the answers under `extras.name_answers` in policy.json: the text in front, with "yes" or "no".', '');
+    for (const q of p.nameQuestions) L.push(`- \`${q.id}\`: ${q.answer ?? 'not answered'}`);
+    L.push('');
+  }
   if (a?.reach?.length) {
     L.push('## People affected by each object', '');
     for (const r of a.reach) L.push(`- \`${r.key}\` (${r.change}): ${[r.what, ...(r.who ?? []).map((w) => fewInWords(w))].join(' ')}`);

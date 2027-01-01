@@ -51,7 +51,8 @@ export function whatChanges(p: Plan): [string, string][] {
     return `${names([k])}${f.length ? ` (${f.slice(0, 4).join(', ')}${f.length > 4 ? ` and ${f.length - 4} more` : ''})` : k.startsWith('CUSTOM_CONNECTOR::') ? ' (new version)' : ''}`;
   }).join('\n');
   return [['Changes', list(parts.map(([n, w], i) => `${i ? n.toLocaleString('en-US') : objects(n)} to ${w}`)) || 'none'],
-    ['To create', names(t.create)], ['To change', changed], ['To delete', names(t.remove)]];
+    ['To create', names(t.create)], ['To change', changed], ['To delete', names(t.remove)],
+    ...(p.renamed?.length ? [['Other names', p.renamed.slice(0, 5).map((x) => `${x.key.split('::').slice(1).join('::')} is ${x.to.split('::').slice(1).join('::')} there`).join('\n') + (p.renamed.length > 5 ? `\nand ${(p.renamed.length - 5).toLocaleString('en-US')} more` : '')] as [string, string]] : [])];
 }
 const deployed = (run: Run): string => whatWasDeployed(run.load<Plan>('plan.json'), run.load<pipeline.DeployRecord>('deploy.json'));
 /** Names for a message: all of a few, the first ten of many. */

@@ -8,6 +8,7 @@ import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, C
 import { DeploymentsApiService } from '../deployments-api.service';
 import { typeLabel, when } from '../deployments.utils';
 import { PipelineKeysComponent } from '../pipeline-keys/pipeline-keys.component';
+import { NamesSettingsComponent } from '../names-settings/names-settings.component';
 import { ValueTableComponent, inTable } from '../value-table/value-table.component';
 
 /** One environment's values, as rows the screen can edit (saved as { name: { substitutions } }). */
@@ -21,7 +22,7 @@ export const SETTINGS_GROUPS: { id: string; label: string; sections: { id: strin
     { id: 'checks', label: 'Checks' }, { id: 'practice', label: 'Good practice' }, { id: 'own', label: 'Your own checks after a deploy' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
     { id: 'rules', label: 'Risky-change approvals' }, { id: 'rights', label: 'Deploy rights' }, { id: 'when', label: 'Deploy windows' }] },
   { id: 'tenant', label: 'Per tenant', sections: [
-    { id: 'env', label: 'Values per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
+    { id: 'env', label: 'Values per tenant' }, { id: 'names', label: 'Names per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
   { id: 'tools', label: 'Connected tools', sections: [
     { id: 'git', label: 'Git' }, { id: 'pipelines', label: 'Pipelines' }, { id: 'notify', label: 'Notifications' }, { id: 'tickets', label: 'Change tickets' }, { id: 'evidence', label: 'Evidence' }] },
   { id: 'upkeep', label: 'Upkeep', sections: [
@@ -32,7 +33,7 @@ export const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((g) => g.sections);
 /** Which section of the page a part of the settings belongs to, for the "Unsaved" marks. The longest match wins. */
 const SECTION_OF: [string, string][] = [
   ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
-  ['extras.tenant_values', 'env'], ['extras.never_deploy', 'env'], ['extras.source_keeps', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
+  ['extras.tenant_values', 'env'], ['extras.object_names', 'names'], ['extras.never_deploy', 'env'], ['extras.source_keeps', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
   ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
   ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['practices', 'practice'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence.keep_copies_days', 'storage'], ['evidence.keep_deployments_days', 'storage'], ['evidence.clean_live', 'storage'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
@@ -78,7 +79,7 @@ const CHANGE_LABELS: Record<string, string> = {
 };
 
 const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
-  { label: 'Most teams need these', about: 'For moving roles, sources and workflows between tenants that are not exactly alike.', ids: ['owner_choice', 'tenant_values', 'source_route', 'workflow_route'] },
+  { label: 'Most teams need these', about: 'For moving roles, sources and workflows between tenants that are not exactly alike.', ids: ['owner_choice', 'tenant_values', 'object_names', 'source_route', 'workflow_route'] },
   { label: 'Git and pipelines', about: 'Keep the configuration as files, deploy from them, and see here what pipelines deploy.', ids: ['git_export', 'git_deploy', 'pipeline_records'] },
   { label: 'More kinds of objects', about: 'Switch one on when you deploy that kind.', ids: ['source_details', 'identity_attributes', 'machine_classification', 'connector_files', 'custom_connectors', 'workflow_launchers', 'workflow_parameters', 'trigger_subscriptions', 'service_desk', 'applications', 'password_policies', 'password_instructions', 'notification_templates', 'branding'] },
   { label: 'Settings of the whole tenant', about: 'These change things for everyone in the target tenant.', ids: ['org_settings', 'org_network', 'org_sign_in', 'access_request_settings'] },
@@ -119,7 +120,7 @@ const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 @Component({
   selector: 'app-deployment-settings',
-  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PipelineKeysComponent, ValueTableComponent],
+  imports: [CommonModule, FormsModule, RouterModule, IconComponent, PipelineKeysComponent, ValueTableComponent, NamesSettingsComponent],
   templateUrl: './deployment-settings.component.html',
   styleUrl: './deployment-settings.component.scss',
 })
@@ -441,7 +442,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly featureList = computed(() => this.features());
   /** The feature the open section depends on, while that feature is off. */
   offHere(): FeatureInfo | null {
-    const id = ({ env: 'tenant_values', owners: 'owner_choice', git: 'git_export' } as Record<string, string>)[this.current()];
+    const id = ({ env: 'tenant_values', names: 'object_names', owners: 'owner_choice', git: 'git_export' } as Record<string, string>)[this.current()];
     if (id === 'git_export' && this.draft()?.extras.features['git_deploy']) return null;
     return id && !this.draft()?.extras.features[id] ? this.features().find((f) => f.id === id) ?? null : null;
   }

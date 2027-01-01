@@ -13,7 +13,7 @@ import { TextDiff, textDiff } from '../../../../../src/textdiff';
 import { TextDiffComponent } from '../../ui/text-diff.component';
 import { PeoplePanelComponent } from '../../ui/people-panel.component';
 import { PagerComponent } from '../../ui/pager.component';
-import { Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, PeopleGroup, Person, RollbackObject } from '../deployments.models';
+import { NameQuestion, Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, PeopleGroup, Person, RollbackObject } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
 import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
@@ -413,7 +413,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   async fixAndPlanAgain(): Promise<void> {
     const d = this.data();
     if (!d) return;
-    const keys = [...new Set([...d.plan.adds, ...Object.keys(d.plan.modifies)])];
+    const keys = [...new Set([...d.plan.adds, ...Object.keys(d.plan.modifies)].map((k) => this.sandboxKey(k)))];
     await this.router.navigate(['/deployment-new'], { state: { replan: {
       replace: this.id, keys, ticket: d.plan.ticket, title: d.plan.title ?? '', canaries: d.plan.requestedTestIdentities ?? [], checks: d.plan.checks,
       git: d.plan.git ? d.plan.git.ref : undefined, replaceSecrets: d.plan.replaceSecrets, workflowState: d.plan.workflowState,
@@ -463,7 +463,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const d = this.data();
     const keys = (d?.leftForLater ?? []).map((x) => x.key);
     if (!d || !keys.length) return;
-    await this.router.navigate(['/deployment-new'], { state: { replan: { keys, ticket: '', title: `${d.plan.title ?? d.plan.ticket}: next wave` } } });
+    await this.router.navigate(['/deployment-new'], { state: { replan: { keys: keys.map((k) => this.sandboxKey(k)), ticket: '', title: `${d.plan.title ?? d.plan.ticket}: next wave` } } });
   }
 
   /** First deployment: the person the app signs in as stands in for every owner the target doesn't have yet. */
@@ -480,6 +480,19 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Answers about names given here and not planned with yet. */
+  readonly nameAnswers = signal<Record<string, 'yes' | 'no'>>({});
+  readonly allNames = signal(false);
+  readonly renamedList = new ListView(() => this.data()?.plan.renamed ?? [], (x) => `${x.key} ${x.to}`, undefined, 20);
+  answerOf(q: NameQuestion): 'yes' | 'no' | undefined { return this.nameAnswers()[q.id] ?? q.answer; }
+  answerName(id: string, answer: 'yes' | 'no'): void { this.nameAnswers.update((a) => ({ ...a, [id]: answer })); }
+  readonly openQuestions = computed(() => (this.data()?.plan.nameQuestions ?? []).filter((q) => !(this.nameAnswers()[q.id] ?? q.answer)));
+  /** Questions nobody has answered when the plan was made: the panel stays open at the top until it is planned again. */
+  readonly askedNames = computed(() => (this.data()?.plan.nameQuestions ?? []).some((q) => !q.answer));
+  readonly namesAnswered = computed(() => (this.data()?.plan.nameQuestions ?? []).some((q) => this.nameAnswers()[q.id] && this.nameAnswers()[q.id] !== q.answer));
+  /** The plan names objects as the target does; the sandbox is asked for them under its own names. */
+  private sandboxKey(key: string): string { return this.data()?.plan.renamed?.find((x) => x.to === key)?.key ?? key; }
+
   /** Plans the same objects again under the same ticket, without leaving this page. */
   async planAgainNow(owners: OwnerChoice[] = [], rememberOwners = false, onlyKeys?: string[], leftForLater?: { key: string; why: string }[], exception?: string, replaceOwn?: boolean): Promise<void> {
     const d = this.data();
@@ -488,7 +501,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.actionError.set(null);
     const keys = (onlyKeys ?? [...new Set([...(d.plan.requested ?? []), ...d.plan.adds, ...Object.keys(d.plan.modifies)])]).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO)::/.test(k)
       // A finished connector from Git was chosen like any object; one attached by hand is kept with the deployment.
-      && (!k.startsWith('CUSTOM_CONNECTOR::') || !!d.plan.git));
+      && (!k.startsWith('CUSTOM_CONNECTOR::') || !!d.plan.git)).map((k) => this.sandboxKey(k)).filter((k, i, l) => l.indexOf(k) === i);
     const deletes = d.plan.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length));
     try {
       this.working.set(true);
@@ -498,9 +511,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
         ...(kept.length || owners.length ? { owners: [...kept, ...owners], rememberOwners, rememberFor: owners.map((x) => x.from) } : {}),
         ...(leftForLater ? { leftForLater } : {}), ...(exception ? { exception } : {}),
         ...(replaceOwn ?? d.plan.replaceOwn ? { replaceOwn: true } : {}),
+        ...(Object.keys(this.nameAnswers()).length ? { nameAnswers: this.nameAnswers() } : {}),
       });
       const done = await this.api.waitForJob(job.id, (j) => this.jobStep.set(j.step));
       if (done.status === 'failed') { this.actionError.set(done.error || 'Planning failed.'); return; }
+      this.nameAnswers.set({});
       const next = job.deploymentId ?? done.runId ?? this.id;
       if (next !== this.id) await this.router.navigate(['/deployment'], { queryParams: { id: next } });
     } catch (e) {
@@ -709,7 +724,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   readonly scope = computed(() => (this.data() ? scopeRows(this.data()!.plan) : []));
-  readonly valueList = new ListView(() => this.data()?.plan.substitutions ?? [], (x) => `${splitKey(x.key).name} ${x.value ?? ''} ${x.path} ${x.from} ${x.to}`, (x) => splitKey(x.key).type);
+  /** Names that follow a renamed object have a place of their own; the rest are values per tenant. */
+  readonly links = computed(() => (this.data()?.plan.substitutions ?? []).filter((x) => x.value === 'Name in the target'));
+  readonly values = computed(() => (this.data()?.plan.substitutions ?? []).filter((x) => x.value !== 'Name in the target'));
+  readonly linksList = new ListView(() => this.links(), (x) => `${x.key} ${x.path} ${x.from} ${x.to}`, undefined, 20);
+  readonly valueList = new ListView(() => this.values(), (x) => `${splitKey(x.key).name} ${x.value ?? ''} ${x.path} ${x.from} ${x.to}`, (x) => splitKey(x.key).type);
   readonly secretList = new ListView(() => this.data()?.plan.coverage?.secrets ?? [], (x) => `${splitKey(x.key).name} ${x.field}`, (x) => splitKey(x.key).type);
   readonly scopeList = new ListView(() => this.scope(), (r) => `${r.objectName} ${r.field}`, (r) => r.objectType);
   // Lists that grow with the deployment are shown a page at a time: one can hold thousands of objects.

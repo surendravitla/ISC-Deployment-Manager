@@ -1,0 +1,60 @@
+<div class="rows">
+  <div class="row"><span class="row-label">Use names per tenant<span class="sub">Off: every object keeps the name it has in the sandbox. Names and known objects stay saved for when you switch it on.</span></span>
+    <label class="check"><input type="checkbox" aria-label="Use names per tenant" [disabled]="!canEdit()" [(ngModel)]="on"><span class="badge" [class.ok]="on" [class.bad]="!on">{{ on ? 'On' : 'Off' }}</span></label></div>
+  @for (r of rules(); track $index; let i = $index) {
+    @if (editing() === i) {
+      <div class="card">
+        <div class="value-form">
+          <label class="field"><span>Kind</span><select [disabled]="!canEdit()" [ngModel]="r.type" (ngModelChange)="r.type = $event; touched(r)">@for (k of kinds; track k) { <option [value]="k">{{ typeLabel(k) }}</option> }<option value="">Every kind</option></select></label>
+          <label class="field"><span>Name in the sandbox</span><input type="text" placeholder="*-NonProd" [disabled]="!canEdit()" [ngModel]="r.from" (ngModelChange)="r.from = $event; touched(r)"></label>
+          @for (s of stages(); track s) {
+            <label class="field"><span>Name in {{ s }}</span><input type="text" placeholder="*-Prod" [disabled]="!canEdit()" [ngModel]="r.names[s]" (ngModelChange)="r.names[s] = $event; touched(r)"></label>
+          }
+        </div>
+        <div aria-live="polite">
+          @if (preview(); as p) {
+            @if (p.problems.length) { <p class="bad-text small">{{ p.problems[0] }}</p> }
+            @else if (!p.comparedAt) { <p class="quiet small">Compare once under New deployment to see here which objects it matches.</p> }
+            @else if (!p.count) { <p class="warn-text small">It matches no object of the last comparison.</p> }
+            @else {
+              <p class="small"><strong>Matches {{ p.count }} {{ p.count === 1 ? 'object' : 'objects' }}</strong>{{ p.count > p.examples.length ? ', for example:' : ':' }}</p>
+              @if (p.there) { <p class="warn-text small">{{ p.there }} of these names {{ p.there === 1 ? 'is' : 'are' }} in {{ p.target }} already. {{ p.there === 1 ? 'That object' : 'Those objects' }} would be linked, and the first plan asks about each.</p> }
+              <ul class="plain">@for (x of p.examples; track x.type + x.from) { <li class="break">{{ x.from }} <app-icon name="arrow" [size]="14" /><span class="sr">becomes</span> {{ x.to }} @if (x.there) { <span class="badge warn">Exists</span> }</li> }</ul>
+            }
+          }
+        </div>
+        <div class="actions"><button class="btn" type="button" (click)="editing.set(null)"><app-icon name="check" />Done</button>
+          <button class="btn" type="button" [disabled]="!canEdit()" (click)="remove(i)"><app-icon name="trash" [size]="18" />Remove</button></div>
+      </div>
+    } @else {
+      <div class="row"><span class="row-label break">{{ r.from || 'No name yet' }} <app-icon name="arrow" [size]="14" /><span class="sr">becomes</span> {{ named(r) }}<span class="sub">{{ r.type ? typeLabel(r.type) : 'Every kind' }}</span></span>
+        <button class="btn btn-icon" type="button" [attr.aria-label]="'Edit ' + r.from" (click)="edit(i)"><app-icon name="edit" /></button></div>
+    }
+  } @empty { <p class="panel-note">No names yet. Objects have the same name in every tenant.</p> }
+</div>
+<div class="panel-body"><button class="btn" type="button" [disabled]="!canEdit()" (click)="add()"><app-icon name="plus" />Add a name</button></div>
+<details class="help"><summary>Known by ID: {{ known() }} {{ known() === 1 ? 'object' : 'objects' }}{{ gone() ? ', ' + gone() + ' deleted since' : '' }}</summary>
+  <p class="panel-note">Deployed before. They are still the same objects when somebody renames one, in either tenant. Unlink one to treat the two as different objects.</p>
+  <div class="panel-body"><label class="field"><span>Search</span><input type="search" [ngModel]="search()" (ngModelChange)="load($event)"></label></div>
+  @if (error()) { <p class="bad-text" role="alert">{{ error() }}</p> }
+  @for (t of pairs(); track t.tenant) {
+    @if (t.list.length) {
+      <div class="scroll" tabindex="0" role="region" [attr.aria-label]="'Known in ' + t.tenant"><table class="table w600 edit">
+        <thead><tr><th scope="col">In the sandbox</th><th scope="col">In {{ t.tenant }}</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+        <tbody>@for (p of t.list; track p.toId) { <tr><th scope="row" class="break">{{ p.from }}<span class="sub">{{ typeLabel(p.type) }}</span></th><td class="break">{{ p.to }}@if (p.gone) { <span class="sub bad-text">Deleted in {{ t.tenant }}. The next deployment creates it again.</span> }</td><td>@if (canEdit()) { <button class="btn" type="button" [attr.aria-label]="'Unlink ' + p.from" (click)="forget(t.tenant, p.toId)">Unlink</button> }</td></tr> }</tbody></table></div>
+      @if (t.count > t.list.length) { <p class="panel-note">{{ t.list.length }} of {{ t.count }} are shown. Search to find another one.</p> }
+    }
+  }
+</details>
+<details class="help"><summary>How it works, with examples</summary>
+  <dl class="facts wide">
+    <div><dt>One object</dt><dd><code>HR Sandbox</code> becomes <code>Workday</code>. Both names in full: nothing is asked.</dd></div>
+    <div><dt>Many objects</dt><dd><code>*-NonProd</code> becomes <code>*-Prod</code>. The * is the part that stays. Use one * in each name.</dd></div>
+    <div><dt>Which one counts</dt><dd>A full name before one with a *, and a name for one kind before one for every kind.</dd></div>
+    <div><dt>What follows by itself</dt><dd>Every link: the source of an access profile, the access profiles of a role, the transforms of a profile, the rules of a source, a source in a search.</dd></div>
+    <div><dt>What the plan asks</dt><dd>Texts in a workflow or form that are only the same words, names in the code of a rule, and an object in production that was never deployed from here.</dd></div>
+    <div><dt>What is never renamed</dt><dd>Cloud rules, because SailPoint would have to review them again. Tenant settings, notification templates and lifecycle states, because SailPoint finds them by their name.</dd></div>
+    <div><dt>After the first deployment</dt><dd>The app knows the two objects by their IDs. Renamed in either tenant, they are still the same.</dd></div>
+    <div><dt>Compare, drift and deletes</dt><dd>An object with another name counts as the same object. It is never shown as missing, as new or as one to delete.</dd></div>
+    <div><dt>Pipelines</dt><dd>A pipeline connected to the app gets the known objects from it. Without the app, keep <code>name-pairs.json</code> of the last run in the repository.</dd></div>
+  </dl></details>
