@@ -1309,6 +1309,7 @@
    ],
    "about": "Lists provisioningpolicies",
    "used": [
+    "Clean-up page",
     "Compare and plan"
    ]
   },
@@ -1320,6 +1321,7 @@
    ],
    "about": "Create provisioning policy",
    "used": [
+    "Clean-up page",
     "Deploy and roll back"
    ]
   },
@@ -1331,6 +1333,7 @@
    ],
    "about": "Delete provisioning policy by usagetype",
    "used": [
+    "Clean-up page",
     "Roll back and planned deletes"
    ]
   },
