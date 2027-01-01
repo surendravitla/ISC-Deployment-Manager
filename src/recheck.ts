@@ -2,8 +2,8 @@
  * Days can pass between the plan and the deployment. Right before anything is written the same checks run once more against the tenant as
  * it is then: what was solved or changed is said and kept, and something new stops the deployment and sends the plan back.
  */
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { IscClient } from './client';
 import type { ExportDoc } from './spconfig';
 import type { Plan, PlanOptions } from './pipeline';
@@ -85,8 +85,21 @@ export function stillSo(p: Plan, lines: string[]): string[] {
   });
 }
 /** "12 people get the role A", for everything whose people were counted. */
-const accessWords = (key: string, k: 'gained' | 'lost', n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'} ${k === 'gained' ? (n === 1 ? 'gets' : 'get') : n === 1 ? 'loses' : 'lose'} ${plainKeys(key)}.`;
+const accessWords = (key: string, k: 'gained' | 'lost', n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'} ${k === 'gained' ? (n === 1 ? 'gets' : 'get') : n === 1 ? 'loses' : 'lose'} the ${key.startsWith('ROLE::') ? 'role' : 'access profile'} ${key.split('::').slice(1).join('::')}.`;
+/** A point that only says how many people get or lose access: the numbers and the reason are said once, with the role. */
+const isAccess = (x: Point): boolean => (x.from === 'fact' && / a role or access profile\.$/.test(x.text)) || /(?:get|gets|lose|loses) this (?:role|access profile)\.$/.test(x.text);
 const peopleRows = (p: Plan): string[] => (Array.isArray(p.analysis?.access) ? p.analysis!.access : []).flatMap((r) => (['gained', 'lost'] as const).flatMap((k) => (r[k] === undefined ? [] : [accessWords(r.key, k, r[k]!)])));
+/** Other deployments of this app that went to the tenant since the plan was made: often the reason itself. */
+function inBetween(run: Run, planned: string): string {
+  const since = Date.parse(planned), home = dirname(run.dir), mine = run.load<Plan>('plan.json'), out: string[] = [];
+  for (const id of readdirSync(home)) try {
+    const at = join(home, id, 'deploy.json');
+    if (join(home, id) === run.dir || statSync(at).mtimeMs < since) continue;
+    const p = JSON.parse(readFileSync(join(home, id, 'plan.json'), 'utf8')) as Plan;
+    if (p.target === mine.target && Date.parse(JSON.parse(readFileSync(at, 'utf8')).at) > since) out.push(p.title && p.title !== p.ticket ? `${p.ticket || id} (${p.title})` : p.ticket || id);
+  } catch { /* no deployment of this kind */ }
+  return out.length ? ` Between the plan and now, this app also deployed to ${mine.target}: ${out.slice(0, 3).join(', ')}${out.length > 3 ? ` and ${out.length - 3} more` : ''}.` : '';
+}
 /** What was approved didn't change, so the people did: who of them is new in the tenant since the plan, and what that means for the rest. */
 async function whyMore(x: { key: string; kind: 'gained' | 'lost'; more: number; rule: string }, groups: PeopleGroup[], planned: string, target: IscClient): Promise<string> {
   const n = (v: number, one: string, many: string) => `${v.toLocaleString('en-US')} ${v === 1 ? one : many}`, t = target.tenantName, role = x.key.startsWith('ROLE::') ? 'role' : 'access profile';
@@ -120,15 +133,16 @@ export async function checkAgain(run: Run, target: IscClient, policy: Policy, so
     const { withSource, ...o } = run.load<PlanOptions & { withSource?: boolean }>(OPTIONS_FILE), now = await plan(scratch, run.load<ExportDoc>('bundle-source.json'), target, { ...o, dataDir: o.dataDir ?? dataDir, policy, source: withSource === false ? null : source });
     const open = (x: Plan) => new Map(points(x, []).filter((y) => y.weight === 'break' && y.proof?.kind !== 'cant' && y.id !== 'credential').map((y) => [y.ref!, y]));
     const before = open(p), after = open(now), words = (x: Parameters<typeof said>[0]) => plainKeys(said(x));
-    const access = await Promise.all(moreAccess(p, now).map(async ({ key, kind, more: many, rule, ...x }) => ({ ...x, why: await whyMore({ key, kind, more: many, rule }, scratch.load<PeopleGroup[]>(PEOPLE_FILE, []), p.created, target) })));
+    const between = inBetween(run, p.created);
+    const access = await Promise.all(moreAccess(p, now).map(async ({ key, kind, more: many, rule, ...x }) => ({ ...x, why: await whyMore({ key, kind, more: many, rule }, scratch.load<PeopleGroup[]>(PEOPLE_FILE, []), p.created, target) + between })));
     const any = new Set(points(p, []).map((y) => y.ref)), stops = (p.blockers ?? []).map((b) => b.replace(/\d+/g, '#'));
-    const both = [...after].filter(([r, x]) => before.has(r) && same(words(before.get(r)!)) !== same(words(x))).map(([ref, x]) => ({ ref, old: before.get(ref)!, x }));
+    const both = [...after].filter(([r, x]) => before.has(r) && same(words(before.get(r)!)) !== same(words(x))).map(([ref, x]) => ({ ref, old: before.get(ref)!, x })).filter((y) => !access.length || !isAccess(y.x));
     const out: Recheck = {
       at: new Date().toISOString(), planned: p.created, bundleHash: p.bundleHash,
       solved: [...before].filter(([r]) => !after.has(r)).map(([ref, x]) => ({ ref, text: words(x) })),
       changed: both.filter((y) => !isWorse(y.old, y.x)).map(({ ref, old, x }) => ({ ref, before: words(old), now: words(x), checked: checkedLine(x.proof) })),
-      worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...access, ...moreRisk(p, now)],
-      added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x)).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
+      worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...access, ...(access.length ? [] : moreRisk(p, now))],
+      added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x) && (!access.length || !isAccess(x))).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
         // Something that somebody else just made and that the export doesn't have yet says nothing about what was approved.
         ...(now.blockers ?? []).filter((b) => !b.startsWith('Visibility: ') && !stops.includes(b.replace(/\d+/g, '#'))).map((b) => ({ text: plainKeys(b), checked: '' }))],
     };

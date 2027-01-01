@@ -47,7 +47,9 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   const facts: string[] = [], dels = deletedKeys(p).length, access = p.analysis?.access ?? [];
   if (dels) facts.push(`${count(dels, 'object')} ${dels === 1 ? 'is' : 'are'} deleted from ${p.target}.`);
   facts.push(...namesConfirmed(p));
-  const lost = access.reduce((n, r) => n + (r.lost ?? 0), 0), gained = access.reduce((n, r) => n + (r.gained ?? 0), 0);
+  // A role with many people has a point of its own, with its name: they are not counted a second time here.
+  const named = new Set((p.analysis?.findings ?? []).filter((f) => f.id === 'f-access').map((f) => f.key)), rest0 = access.filter((r) => !named.has(r.key));
+  const lost = rest0.reduce((n, r) => n + (r.lost ?? 0), 0), gained = rest0.reduce((n, r) => n + (r.gained ?? 0), 0);
   if (lost) facts.push(`${count(lost, 'person loses', 'people lose')} a role or access profile.`);
   for (const [name, v] of Object.entries(p.impact?.profiles ?? {})) {
     const n = movedPeople(v.sample), about = v.sample && v.sample.people > v.sample.looked ? 'About ' : '';

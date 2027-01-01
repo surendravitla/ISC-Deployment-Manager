@@ -1177,7 +1177,7 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
   for (const r of access) {
     if (!r.predictable) findings.push({ level: 'info', key: r.key, message: r.note ?? 'Access impact not predicted.' });
     const n = (r.gained ?? 0) + (r.lost ?? 0);
-    if (n >= 100) findings.push({ id: 'f-access', level: 'high', key: r.key, message: `Changes who has this ${r.kind === 'ROLE' ? 'role' : 'access profile'} for ${n} people (${r.gained ?? 0} gain, ${r.lost ?? 0} lose).` });
+    if (n >= 100) findings.push({ id: 'f-access', level: 'high', key: r.key, message: `${[r.gained ? `${r.gained.toLocaleString('en-US')} ${r.gained === 1 ? 'person gets' : 'people get'}` : '', r.lost ? `${r.lost.toLocaleString('en-US')} ${r.lost === 1 ? 'person loses' : 'people lose'}` : ''].filter(Boolean).join(' and ')} this ${r.kind === 'ROLE' ? 'role' : 'access profile'}.` });
   }
   // People a new profile makes of the accounts its source has already.
   let made = 0;
