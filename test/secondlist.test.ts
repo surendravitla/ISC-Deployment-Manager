@@ -340,7 +340,7 @@ test('a new Active Directory source whose file names users and no passwords: eac
   const c = json('runs/CHG91/plan.json').cautions.filter((x: any) => x.id === 'password-missing:SOURCE::Acme AD');
   assert.equal(c.length, 1);
   assert.match(c[0].text, /with \$\{secret:NAME\} as its value/);
-  assert.match(c[0].text, /passwords of ACME\\svc \(forestSettings\[0\]\.user\) and ACME\\svc \(domainSettings\[0\]\.user\) aren't in the file\. Enter them in SailPoint after the deploy/);
+  assert.match(c[0].text, /2 user names have no password in the file: ACME\\svc \(forestSettings\[0\]\.user\), ACME\\svc \(domainSettings\[0\]\.user\)\. Enter the passwords in acme after the deployment/);
   env.prd.add(item('SOURCE', 'Acme AD', { ...ad({}), description: 'old' }, 'P-AD'));
   await plan('CHG92', ['SOURCE::Acme AD'], { min_approvals: 0 });
   assert.ok(!json('runs/CHG92/plan.json').cautions.some((x: any) => x.id.startsWith('password-missing')), 'a source that is there has its passwords already');

@@ -993,7 +993,7 @@ check('the step has a person, the developer at first', await soon(async () => aw
     await boss.setViewportSize({ width: 1360, height: 900 });
     await boss.click('button:has-text("Technical details")');
     check('one click away is the whole plan', await soon(() => boss.locator('#checks').isVisible()));
-    check('the last approver ticks that they read it, before Approve works', await boss.locator('button:text-is("Approve")').isDisabled());
+    check('there is no box to tick before Approve works', await boss.locator('button:text-is("Approve")').isEnabled() && !(await boss.getByLabel('I read the points that need attention').count()));
     await boss.click('button:text-is("Approve")'); await boss.click('button:has-text("Yes, approve for Production")'); await boss.waitForSelector('button:text-is("Approve")', { state: 'detached' });
     await boss.context().close();
     await page('deployments'); await page(`deployment?id=${id}`);
