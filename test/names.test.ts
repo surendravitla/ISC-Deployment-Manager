@@ -434,6 +434,20 @@ test('a deployment that stopped: what it made is known already, and no longer on
   assert.deepEqual(known(), []);
 });
 
+test('a text that names an object which is not part of the deployment is asked about too', async () => {
+  const s = env.sbx;
+  s.add(item('SOURCE', 'HR-NonProd', { name: 'HR-NonProd', owner, connectorAttributes: {} }));
+  s.add(item('WORKFLOW', 'Alone', { name: 'Alone', description: 'x', owner, enabled: false, trigger: { type: 'EVENT', attributes: { id: 'idn:identity-created' } }, definition: { start: 'End', steps: { Say: { actionId: 'sp:http', attributes: { url: 'https://acme.example/?q=name eq "HR-NonProd"' } }, End: { type: 'success' } } } }));
+  policy(ALL);
+  const p = await plan('W1', ['WORKFLOW::Alone']);
+  assert.deepEqual(p.nameQuestions.map((q: any) => [q.kind, q.key, q.from, q.to, q.part]), [['text', 'WORKFLOW::Alone', 'HR-NonProd', 'HR-Prod', true]]);
+  assert.match(p.blockers.join(), /WORKFLOW::Alone has the name "HR-NonProd" in a text/);
+  // With a list of the sources only real ones count, also names with a blank.
+  const names = new Names([rule('*-NonProd', '*-Prod')], [], T), doc = { objects: [item('WORKFLOW', 'W', { name: 'W', a: 'the HR System-NonProd and nothing-NonProd' })] } as any;
+  names.all = { SOURCE: ['HR System-NonProd'] };
+  assert.deepEqual(applyNames(doc, names).questions.map((q) => q.from), ['HR System-NonProd']);
+});
+
 test('what an approval confirms is said at the top of the plan, the worst first', () => {
   const q = (kind: string, key: string, path: string, answer: string, more = {}) => ({ id: path, kind, key, path, from: 'HR-NonProd', to: 'HR-Prod', answer, by: 'a', ...more });
   const p = { target: 'acme', adds: [], modifies: {}, cautions: [{ id: 'name-links:SOURCE::People', key: 'SOURCE::People', text: 'linked' }, { id: 'practice-old_api:x', key: 'x', text: 'old' }],

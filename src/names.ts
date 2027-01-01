@@ -61,6 +61,22 @@ export class Names {
     this.rules = [...rules].sort((a, b) => weight(b) - weight(a));
   }
 
+  /** Every object of the place the deployment comes from, by kind. A text can name one that is not part of the deployment. Without a list of the sources, words that fit a name in Settings are looked at too. */
+  all: Record<string, string[]> | null = null;
+  /** Objects a text can name: the remembered ones, the ones named in full in Settings, and all others that get another name. `texts`: where to look when nobody knows the names. */
+  nameable(texts: () => Iterable<string>): { type: string; name: string }[] {
+    const out = this.pairs.map((p) => ({ type: p.type, name: p.from }));
+    for (const r of this.rules) if (!r.from.includes('*')) for (const type of r.type ? [r.type] : ['SOURCE']) out.push({ type, name: r.from });
+    const wild = this.rules.filter((r) => r.from.includes('*') && this.tenants.some((t) => r.names[t]));
+    if (!wild.length) return out;
+    if (this.all) { for (const [type, l] of Object.entries(this.all)) if (NAMEABLE.has(type)) for (const name of l) if (wild.some((r) => byRule(r, type, name, this.tenants))) out.push({ type, name }); if (this.all.SOURCE?.length) return out; }
+    const plain = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const find = wild.map((r) => { const [head, tail] = r.from.split('*'); return { type: r.type || 'SOURCE', re: new RegExp(`(?<![\\p{L}\\p{N}_-])${plain(head)}[^\\s"'<>,;:(){}=&/]+?${plain(tail)}(?![\\p{L}\\p{N}_-])`, 'giu') }; });
+    const seen = new Set<string>();
+    for (const t of texts()) if (t.length > 2) for (const f of find) for (const m of t.matchAll(f.re)) if (!seen.has(`${f.type}|${m[0]}`)) { seen.add(`${f.type}|${m[0]}`); out.push({ type: f.type, name: m[0] }); }
+    return out;
+  }
+
   get any(): boolean { return this.rules.length > 0 || this.pairs.length > 0; }
 
   /** What an object of the sandbox is called in the target. `id`: its id in the sandbox. */
@@ -139,6 +155,7 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
     loose.set(name, had !== undefined && had !== to ? null : to);
   });
   for (const it of doc.objects) { const n = String(it.self?.name ?? ''), t = String(it.self?.type); if (NAMEABLE.has(t)) { const to = names.of(t, n, it.self?.id)?.to ?? n, had = loose.get(n); loose.set(n, had !== undefined && had !== to ? null : to); } }
+  for (const { type, name } of names.nameable(function* () { for (const it of doc.objects) yield* textsOf(it.object).values(); })) if (!loose.has(name)) loose.set(name, names.of(type, name)?.to ?? name);
   const changing = new Map([...loose].filter((x): x is [string, string] => x[1] !== null && x[1] !== x[0] && x[0].trim().length > 2));
 
   const objects = doc.objects.map((it: SpItem): SpItem => {

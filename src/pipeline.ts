@@ -234,6 +234,8 @@ export interface PlanOptions {
   sourceCounts?: Record<string, number> | null;
   /** Names of each type in that export, to compare with SailPoint's lists when the counts differ. */
   sourceNames?: Record<string, string[]> | null;
+  /** Names of all objects there, also of kinds this deployment has none of: from the last comparison, or from Git. A text can name one of them. */
+  allNames?: Record<string, string[]> | null;
   /** The same as the target calls them (names.ts). */
   namedThere?: Record<string, string[]>;
   /** What somebody answered about names, by the id of the question. */
@@ -418,7 +420,9 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const keyBefore = ow.bundle;
   const cloudHere = new Set(ow.bundle.objects.filter((x) => x.self?.type === 'RULE').map((x) => String(x.self!.name).toLowerCase())), answers = { ...(o.policy?.extras.name_answers ?? {}), ...(o.nameAnswers ?? {}) };
   const byRename = o.rename ? renameNames(o.rename, sourceBundle) : null;
-  let naming = byRename ?? new Names(nameRules, pairs, tenantNames, undefined, cloudHere), called = applyNames(ow.bundle, naming, answers);
+  let naming = byRename ?? new Names(nameRules, pairs, tenantNames, undefined, cloudHere);
+  if (!byRename) naming.all = o.allNames ?? o.sourceNames ?? null;
+  let called = applyNames(ow.bundle, naming, answers);
   const sub = { bundle: called.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied, ...called.applied] };
   let bundle = sub.bundle;
   if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'}: Settings never deploy ${nd.left.length === 1 ? 'it' : 'them'} to ${target.tenantName}`);
@@ -438,7 +442,8 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   }
   if (pairs.length || nameRules.length) {
     // The names the remembered objects have there today, and which rules are cloud rules there.
-    const today: Names = new Names(nameRules, pairs, tenantNames, thereOf(targetExport, types), cloudHere), first = applyNames(keyBefore, today, answers), before = answeredThere(first, targetExport);
+    const today: Names = new Names(nameRules, pairs, tenantNames, thereOf(targetExport, types), cloudHere); today.all = o.allNames ?? o.sourceNames ?? null;
+    const first = applyNames(keyBefore, today, answers), before = answeredThere(first, targetExport);
     for (const [id, a] of Object.entries(before)) answers[id] = a;
     const again = Object.keys(before).length ? applyNames(keyBefore, today, answers) : first;
     const was = new Set(bundle.objects.map(keyOf)), late = again.bundle.objects.map(keyOf).filter((k) => !was.has(k));

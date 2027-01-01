@@ -1755,7 +1755,8 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     let removedFromGit: { commit: string; keys: string[] } | undefined;
     let included: Dependency[] = [];
     let sourceCounts: Record<string, number> | null = null;
-    let sourceNames: Record<string, string[]> | null = null;
+    let sourceNames: Record<string, string[]> | null = null, allNames: Record<string, string[]> = {};
+    for (const x of getScan(o)?.objects ?? []) (allNames[x.type] ??= []).push(x.name);
     // The kinds that are always read, and those of the chosen objects: a schedule or a branding is of a kind an admin switched on.
     const withDeps = [...new Set([...DEFAULT_TYPES, ...keys.map((k) => k.split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
     if (prevBundle) {
@@ -1773,6 +1774,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     } else if (gitRef) {
       step('Reading the chosen objects from Git');
       const files = await fromGit(o, gitRef);
+      allNames = namesByType(files);
       const wanted = keys;
       // What was here at the last deployment from Git and is gone now is said in the plan.
       const here = files.objects.map(keyOf), set = new Set(here), was = gitObjectsOf(o, dst.tenantName);
@@ -1822,7 +1824,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again || !!rename, rename, sandbox: sandboxOf(o), nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
-      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again || rename ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
+      startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again || rename ? null : src ?? client(o, 'source'), sourceCounts, sourceNames, allNames: { ...allNames, ...(sourceNames ?? {}) },
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
   };
