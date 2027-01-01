@@ -33,6 +33,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **A planned day** can be set for a deployment. The approver reads it, and who starts it.
 - **One time zone** on all pages and in all messages: the company's, from Settings.
 - **Steps after the deployment**: "add the members to the new group" can be planned with the check, with a person who is reminded. The deployment is finished when it is done.
+- **Checked again right before the deployment.** The same checks run once more before anything is written. What was solved or changed is shown and kept as evidence. Something new stops the deployment and sends the plan back.
+- **Steps the app can see are not taken on trust.** The group has to have members before "add the members" counts as done.
+- **Levels that can't be finished are not saved** for Production, with the level and the reason.
+- **One choice for approvals**: No approval, A second person approves, Strict or Custom. Strict is at least two levels, a change ticket and only this copy of the app, and a change of the approval rules then needs a second admin. Every change of these rules is named in the next change reports.
+- **Levels in pipelines**: level 1 is the review of the pull request, and README says for each tool where levels 2 and 3 are approved and by whom.
 - **No false alarm after a rename.** SailPoint goes on showing the old name of a renamed owner, source, role or person for a while. The plan, the verification, drift and the rollback compare such references by their id.
 - **Objects can have another name in each tenant.** `Workday-NonProd` in the sandbox is `Workday-Prod` in production: once the name is given in Settings, everything that names the object follows,
   and after the first deployment the app knows the two by their ids, whoever renames one. What only a person can know is asked, and an answer needs somebody other than the author. Off at first.
