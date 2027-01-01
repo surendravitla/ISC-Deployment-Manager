@@ -491,3 +491,35 @@ test('a role that compares with the name of a source: by a field for it it follo
   assert.deepEqual(c.map((x: any) => x.stringValue), ['HR-Prod', 'HR-NonProd']);
 });
 void cli;
+
+test('the technical name of a source that was renamed since: in production, in the sandbox, and when another source took the name', async () => {
+  const t0 = 1798759537000, at = (ms: number) => new Date(ms).toISOString(), log = (name: string) => ({ created: '', action: 'SOURCE_CREATE', target: { name } });
+  const rule = (name: string, full: string) => env.sbx.add(item('CONNECTOR_RULE', name, { name, type: 'BuildMap', signature: { input: [], output: null }, sourceCode: { version: '1.0', script: `return idn.get("${full}");` } }));
+  env.sbx.add(item('SOURCE', 'HR-NonProd', { name: 'HR-NonProd', owner, created: at(t0), connectorAttributes: {} }));
+  policy(ALL);
+  await ship('E1', ['SOURCE::HR-NonProd']);
+  prd('SOURCE::HR-Prod').created = at(t0 + 86_400_000);
+  const there = `HR-Prod [source-${t0 + 86_400_120}]`;
+  env.prd.events.push(log(there));
+  rule('Look', `HR-NonProd [source-${t0 + 125}]`);
+  const q = (await plan('E2', ['CONNECTOR_RULE::Look'])).nameQuestions.find((x: any) => x.kind === 'technical');
+  policy(ALL, { name_answers: { [q.id]: 'yes' } });
+  await ship('E3', ['CONNECTOR_RULE::Look']);
+  policy(ALL);
+  // Renamed in production: the technical name keeps the first name. A new version of the code is not asked about again.
+  const rename = (t: 'sbx' | 'prd', from: string, name: string) => { const x = env[t].objects[`SOURCE::${from}`]; delete env[t].objects[`SOURCE::${from}`]; env[t].objects[`SOURCE::${name}`] = { ...x, self: { ...x.self, name }, object: { ...x.object, name } } as any; };
+  rename('prd', 'HR-Prod', 'People-Prod');
+  const code = env.sbx.objects['CONNECTOR_RULE::Look']; (code.object as any).sourceCode.script = `// 2\nreturn idn.get("HR-NonProd [source-${t0 + 125}]");`;
+  const p = await plan('E4', ['CONNECTOR_RULE::Look']);
+  assert.deepEqual([p.blockers ?? [], (p.nameQuestions ?? []).length], [[], 0]);
+  assert.ok(JSON.stringify(p.modifies).includes(there), 'the first name stays in the code');
+  // Renamed in the sandbox, and a new source took the old name: the number says which one is meant.
+  rename('sbx', 'HR-NonProd', 'Staff-NonProd');
+  env.sbx.add(item('SOURCE', 'HR-NonProd', { name: 'HR-NonProd', owner, created: at(t0 + 7_200_000), connectorAttributes: {} }));
+  env.sbx.events.push(log(`HR-NonProd [source-${t0 + 7_200_050}]`));
+  const r = await plan('E5', ['CONNECTOR_RULE::Look']);
+  assert.ok(JSON.stringify(r.modifies).includes(there) && !(r.blockers ?? []).length, 'still the renamed source');
+  // Without a number nothing tells them apart: said, and never guessed.
+  rule('Old', 'HR-NonProd [source]');
+  assert.match((await plan('E6', ['CONNECTOR_RULE::Old'])).blockers.join(), /another source is called HR-NonProd now, so the app can't tell which source is meant/);
+});

@@ -19,11 +19,12 @@
   @if (keys().length) {
     <div class="scroll" tabindex="0" role="region" aria-label="Pipelines">
       <table class="table w600 edit">
-        <thead><tr><th scope="col">Pipeline</th><th scope="col">Approved in the app</th><th scope="col">Last used</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+        <thead><tr><th scope="col">Pipeline</th><th scope="col">Approved in the app</th>@if (levels()) { <th scope="col">Technical review</th> }<th scope="col">Last used</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
         <tbody>
           @for (k of keys(); track k.id) {
             <tr><th scope="row">{{ k.name }}<span class="sub">Made by {{ k.by }}, {{ when(k.createdAt) }}</span></th>
               <td><label class="check"><input type="checkbox" [attr.aria-label]="'Approve deployments of ' + k.name + ' in the app'" [checked]="k.approve" [disabled]="busy()" (change)="setApprove(k, $any($event.target).checked)"> {{ k.approve ? 'Yes' : 'No' }}</label></td>
+              @if (levels()) { <td>@if (k.approve) { <label class="check"><input type="checkbox" [attr.aria-label]="'Changes of ' + k.name + ' are always reviewed in a pull request'" [checked]="!!k.reviewed" [disabled]="busy()" (change)="setReviewed(k, $any($event.target).checked)"> Always done in the pull request</label> }</td> }
               <td>{{ k.lastUsed ? when(k.lastUsed) : 'Never' }}</td>
               <td><div class="actions">
                 @if (removing() === k.id) { <button class="btn btn-danger" type="button" (click)="remove(k)" [disabled]="busy()">Remove the key</button><button class="btn" type="button" (click)="removing.set('')">Cancel</button> }
@@ -33,6 +34,7 @@
         </tbody>
       </table>
     </div>
+    @if (levels()) { <p class="panel-note">A pull request that somebody else approved counts as the technical review when the pipeline says who it was; then only the manager is asked here. A tool that can't say it: tick the box if its settings let nobody merge without a review.</p> }
     @if (removing()) { <p class="panel-note">The pipeline can then send nothing more, and a deployment waiting for approval here can't be deployed. What it sent stays in the list.</p> }
   } @else if (!busy()) { <p class="panel-note">No pipeline yet.</p> }
   @if (on()) {

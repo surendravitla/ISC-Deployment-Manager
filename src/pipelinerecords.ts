@@ -21,6 +21,8 @@ export interface PipelineKey {
   by: string;
   /** Approvals of this pipeline are given in the app. */
   approve: boolean;
+  /** With two levels: every change of this pipeline is reviewed in a pull request, so only the manager is asked in the app. */
+  reviewed?: boolean;
   lastUsed?: string;
 }
 
@@ -38,6 +40,8 @@ export interface PipelineMeta {
   goesAround?: boolean;
   /** Everyone who wrote part of it: for each person the names the pipeline knows them by. */
   writers: string[][];
+  /** Who approved its pull request: for each person the names the pipeline knows them by. */
+  reviewers?: string[][];
   /** Why the pipeline's own rules stop this plan. */
   problems: string[];
   receivedAt: string;

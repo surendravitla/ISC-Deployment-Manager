@@ -98,8 +98,6 @@ export interface Extras {
   object_names: NameRule[];
   /** Answers about names that hold for every deployment, by the id of the question: for pipelines, which have no page to ask on. */
   name_answers: Record<string, 'yes' | 'no'>;
-  /** For pipelines: the codes of plans whose technical points the developer has checked. The plan says its code. */
-  points_checked: string[];
   never_deploy: NeverDeploy[];
   secret_env: SecretEnv[];
   /** Per stage: a new object without a value or password of its own there stops the plan, or is only said. Not listed: the last stage blocks. */
@@ -125,7 +123,6 @@ export const DEFAULT_EXTRAS: Extras = {
   tenant_values: [],
   object_names: [],
   name_answers: {},
-  points_checked: [],
   never_deploy: [],
   secret_env: [],
   missing_values: {},
@@ -229,8 +226,7 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
   source_keeps.parts = source_keeps.parts.filter((id) => SOURCE_PARTS.some((p) => p.id === id));
   return {
     extras: {
-      features, tenant_values, object_names, name_answers: Object.fromEntries(Object.entries((r.name_answers ?? {}) as Record<string, unknown>).filter(([, x]) => x === 'yes' || x === 'no')) as Record<string, 'yes' | 'no'>,
-      points_checked: (Array.isArray(r.points_checked) ? r.points_checked : []).filter((x: unknown): x is string => typeof x === 'string' && /^[0-9a-f]{10}$/.test(x)).slice(0, 500), never_deploy, secret_env, missing_values, tenant_names, git, network_address,
+      features, tenant_values, object_names, name_answers: Object.fromEntries(Object.entries((r.name_answers ?? {}) as Record<string, unknown>).filter(([, x]) => x === 'yes' || x === 'no')) as Record<string, 'yes' | 'no'>, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
       never_copy, source_keeps,

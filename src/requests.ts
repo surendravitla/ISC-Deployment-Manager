@@ -86,7 +86,7 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/evidence-zip', (o, v, _p, b) => E.evidenceOfDeployments(o, v, strings(b.ids))),
   route('GET', '/deployments/pipeline-keys', (o, v) => E.pipelineKeys(o, v)),
   route('POST', '/deployments/pipeline-keys', (o, v, _p, b) => E.addPipelineKey(o, v, text(b.name), b.approve === true)),
-  route('POST', '/deployments/pipeline-keys/:id', (o, v, p, b) => E.changePipelineKey(o, v, p.id, { approve: typeof b.approve === 'boolean' ? b.approve : undefined, remove: b.remove === true })),
+  route('POST', '/deployments/pipeline-keys/:id', (o, v, p, b) => E.changePipelineKey(o, v, p.id, { approve: typeof b.approve === 'boolean' ? b.approve : undefined, reviewed: typeof b.reviewed === 'boolean' ? b.reviewed : undefined, remove: b.remove === true })),
   route('GET', '/deployments/safety', (o, v) => E.safetyResults(o, v)),
   route('POST', '/deployments/safety-check', (o, v, _p, b) => E.safetyCheck(o, v, text(b.source)), 202),
   route('POST', '/deployments/git/preview', (o, v, _p, b) => E.startGitPreview(o, v, { keys: strings(b.keys), side: text(b.side) }), 202),

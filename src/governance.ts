@@ -49,6 +49,8 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
 
 export interface ApprovalRequirement {
   name: string;
+  /** With two levels: 1 is asked first, 2 after it. */
+  level?: number;
   count: number;
   groups: string[];
   users: string[];
@@ -104,7 +106,8 @@ export function approvalRequirements(policy: Policy, keys: string[], risk: Risk,
 
 /** Groups named by any approval requirement, so approvals can record membership when they're made. */
 export function requirementGroups(policy: Policy): string[] {
-  return [...new Set([...policy.roles.approvers.groups, ...(policy.approval_rules ?? []).flatMap((r) => r.require.groups ?? [])])];
+  const l = policy.approval_levels;
+  return [...new Set([...(l.two ? [...l.peer.groups, ...l.manager.groups] : []), ...policy.roles.approvers.groups, ...(policy.approval_rules ?? []).flatMap((r) => r.require.groups ?? [])])];
 }
 
 /** Which requirements the valid approvers meet. Group membership is what was recorded at approval time. */
@@ -112,12 +115,15 @@ export function requirementStates(reqs: ApprovalRequirement[], valid: Set<string
   return reqs.map((r) => {
     const have = [...valid].filter((name) => {
       const a = approvals.filter((x) => x.approver.toLowerCase() === name && x.decision === 'approve').pop();
+      // A level is filled by who approved at that level: nobody fills both.
+      if (r.level) { if ((a?.level ?? 1) !== r.level) return false; if (a?.pullRequest || (!r.groups.length && !r.users.length)) return true; }
       // Somebody only a rule names is no approver of every deployment.
       if (!r.groups.length && !r.users.length) return !a?.byRule;
       if (r.users.some((u) => u.toLowerCase() === name)) return true;
       return (a?.inGroups ?? []).some((g) => r.groups.includes(g));
     });
-    return { ...r, have, met: have.length >= r.count };
+    // The pull request was reviewed as its own tool asks for: that is the whole technical review.
+    return { ...r, have, met: have.length >= r.count || (r.level === 1 && have.some((n) => approvals.some((a) => a.pullRequest && a.approver.toLowerCase() === n))) };
   });
 }
 

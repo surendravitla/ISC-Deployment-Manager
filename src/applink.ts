@@ -83,12 +83,14 @@ export async function pairsFromApp(tenant: string): Promise<NamePair[] | null> {
 export interface Sent { id: string; url: string; approveIn: 'app' | 'pipeline'; note: string | null }
 
 /** `people`: a line for each person who wrote part of it, their names separated by tabs. */
-export async function sendRecords(run: Run, policy: Policy, o: { people?: string; repository?: string; approveIn?: string; doing?: string; pairs?: NamePair[] }): Promise<Sent | null> {
+export async function sendRecords(run: Run, policy: Policy, o: { people?: string; reviewers?: string; repository?: string; approveIn?: string; doing?: string; pairs?: NamePair[] }): Promise<Sent | null> {
   const link = appLink();
   if (!link) return null;
   const p = run.load<Plan>('plan.json');
-  const writers = [...(p.author ? [[p.author]] : []), ...(o.people && existsSync(o.people) ? readText(o.people).split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split('\t').map((x) => x.trim()).filter(Boolean)) : [])];
+  const lines = (f?: string) => (f && existsSync(f) ? readText(f).split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split('\t').map((x) => x.trim()).filter(Boolean)) : []);
+  const writers = [...(p.author ? [[p.author]] : []), ...lines(o.people)];
   return ask(link, 'POST', '/deployments', {
+    reviewers: lines(o.reviewers),
     ticket: run.id, ...whereRun(), repository: o.repository ?? '', approveIn: o.approveIn === 'app' ? 'app' : 'pipeline', ...(o.doing ? { doing: o.doing } : {}),
     writers: [...new Map(writers.map((w) => [w.join('\t').toLowerCase(), w])).values()], problems: checkPlan(policy, p), files: recordsOf(run), pairs: (o.pairs ?? []).filter((x) => x.at >= p.created),
   });

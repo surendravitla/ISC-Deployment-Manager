@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, input, output, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IconComponent } from '../../ui/icon.component';
 import { DeploymentsApiService } from '../deployments-api.service';
@@ -21,6 +21,7 @@ export class PipelineKeysComponent implements OnInit {
   readonly on = input(false);
   readonly changed = output<void>();
 
+  readonly levels = computed(() => this.settings().people.levels.two);
   readonly when = when;
   readonly keys = signal<PipelineKey[]>([]);
   readonly name = signal('');
@@ -47,6 +48,7 @@ export class PipelineKeysComponent implements OnInit {
     });
   }
   setApprove(k: PipelineKey, approve: boolean): void { void this.run(async () => this.keys.set(await this.api.changePipelineKey(k.id, { approve }))); }
+  setReviewed(k: PipelineKey, reviewed: boolean): void { void this.run(async () => this.keys.set(await this.api.changePipelineKey(k.id, { reviewed }))); }
   remove(k: PipelineKey): void { void this.run(async () => { this.keys.set(await this.api.changePipelineKey(k.id, { remove: true })); this.removing.set(''); }); }
   async copy(): Promise<void> {
     try { await navigator.clipboard.writeText(this.made()!.key); this.copied.set(true); } catch { this.error.set('The browser did not allow copying. Select the key and copy it.'); }

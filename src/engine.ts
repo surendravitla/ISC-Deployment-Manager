@@ -38,8 +38,8 @@ import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } fro
 import { readLock, removeLock, writeLock } from './settingslock';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
-import { InBrief, inBrief } from './approver';
-import { announce, askForApproval, asksFor, deployRun, planRun, decisionOn, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun, whatChanges } from './lifecycle';
+import { InBrief, inBrief, reviewed } from './approver';
+import { announce, askForApproval, askedOf, asksFor, nextLevel, deployRun, planRun, decisionOn, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun, whatChanges } from './lifecycle';
 import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
 import { PIPELINE_AUDIT, PIPELINE_FILE, PipelineKey, PipelineMeta, RECORD_JSON, RECORD_TEXT, keyFor, makeKey, namesOf, personFinder, pipelineOf, readKeys, recordId, saveKeys, wroteIt } from './pipelinerecords';
@@ -413,6 +413,18 @@ export interface DeploymentSummary {
 
 const PIPELINE_BUSY_MS = 6 * 3_600_000;
 
+/** The approvals of a deployment. With two levels, the review of its pull request is the technical review: nobody is asked for it again. */
+function approvalsOf(run: Run, policy: Policy, dataDir?: string): Approval[] {
+  const l = run.load<Approval[]>('approvals.json', []), link = pipelineOf(run);
+  if (!policy.approval_levels.two || link?.approveIn !== 'app') return l;
+  const p = run.load<Plan>('plan.json');
+  if (l.some((a) => a.level === 1 && a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash)) return l;
+  // Whoever wrote part of it can't have reviewed it.
+  const wrote = new Set(link.writers.flatMap((w) => namesOf(w))), who = (link.reviewers ?? []).filter((r) => r.length && !namesOf(r).some((n) => wrote.has(n))).map((r) => r[0]);
+  const word = who.length ? who.join(' and ') : dataDir && readKeys(dataDir).find((k) => k.id === link.keyId)?.reviewed ? 'the pull request' : '';
+  return word ? [...l, { approver: word, decision: 'approve', level: 1, pullRequest: true, at: link.receivedAt, bundleHash: p.bundleHash, comment: who.length ? `Pull request approved by ${who.join(' and ')}.` : `Done in the pull request, as ${link.keyName} asks for.` }] : l;
+}
+
 function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary {
   const p = run.load<Plan>('plan.json');
   const busy = isBusy(run.id, dataDir);
@@ -421,7 +433,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
   const link = pipelineOf(run);
   if (policy && link?.approveIn !== 'pipeline' && OPEN_LABELS.has(label)) {
     // As Settings ask for it now, which can be more than when it was approved, or none at all.
-    const approvals = run.load<Approval[]>('approvals.json', []);
+    const approvals = approvalsOf(run, policy, dataDir);
     const reqs = requirementStates(approvalsNeeded(policy, p, !!link), validApprovers(policy, p, approvals, p.bundleHash), approvals);
     if (reqs.some((r) => !r.met)) [label, tone] = ['Waiting for approval', 'warn'];
     else if (!approvals.some((a) => a.decision === 'approve' && !a.lapsed)) [label, tone] = ['No approval needed, not deployed', 'info'];
@@ -767,6 +779,9 @@ export interface ApprovalState {
   check: { count: number; open: boolean; by: string | null; mine: boolean } | null;
   /** The person who looks made the change. */
   wrote: boolean;
+  /** With two levels: the one this person's approval would fill, and what the technical review said. */
+  level: number;
+  review: string;
   needed: number;
   have: number;
   approvers: string[];
@@ -957,10 +972,26 @@ async function pipelineApprover(o: EngineOptions, policy: Policy, link: Pipeline
 
 /** Whether somebody who approved already gives something new by approving again: a group that is asked for, and that they came into since. */
 async function addsAGroup(o: EngineOptions, policy: Policy, p: Plan, link: boolean, viewer: Viewer, valid: Set<string>, approvals: Approval[]): Promise<boolean> {
-  const name = viewer.name.toLowerCase(), open = requirementStates(approvalsNeeded(policy, p, link), valid, approvals).filter((r) => !r.met && r.groups.length && !r.have.includes(name));
+  const name = viewer.name.toLowerCase(), open = requirementStates(approvalsNeeded(policy, p, link), valid, approvals).filter((r) => !r.met && !r.level && r.groups.length && !r.have.includes(name));
   if (!open.length) return false;
   const mine = await viewerGroups([...new Set(open.flatMap((r) => r.groups))], viewer, client(o, 'target'));
   return open.some((r) => r.groups.some((g) => mine.includes(g)));
+}
+
+/** With two levels: whether it is this person's turn. No reason at all: the usual rules decide, as for an approval that a rule asks for on top. */
+async function levelFor(o: EngineOptions, policy: Policy, p: Plan, pipeline: boolean, approvals: Approval[], valid: Set<string>, viewer: Viewer, link: PipelineMeta | null): Promise<{ reason?: string | null; level?: number; byRule?: boolean }> {
+  const c = client(o, 'target'), states = requirementStates(approvalsNeeded(policy, p, pipeline), valid, approvals), turn = states.find((r) => r.level && !r.met);
+  const isIn = async (r: { groups: string[]; users: string[] }) => (!r.groups.length && !r.users.length) || (await checkRole({ ...policy, roles: { ...policy.roles, approvers: r } }, 'approvers', viewer, c)).allowed;
+  if (!turn) return {};
+  if (await isIn(turn)) {
+    const by = (link?.reviewers ?? []);
+    if (turn.level === 2 && by.length && (await wroteIt(by, viewer, personFinder(c, policy.extras.pipeline_people))).wrote) return { reason: 'You reviewed the pull request of this change, so somebody else gives the manager approval.' };
+    return { reason: null, level: turn.level };
+  }
+  const later = states.find((r) => r.level && r !== turn && !r.met);
+  if (later && await isIn(later)) return { reason: 'The technical review comes first. You are asked after it.' };
+  for (const r of states.filter((x) => !x.level && !x.met && (x.groups.length || x.users.length))) if (await isIn(r)) return { reason: null, byRule: true };
+  return { reason: `Waiting for the ${turn.name.toLowerCase()}, from ${[...turn.groups.map((g) => `the group ${g}`), ...turn.users].join(' or ')}.` };
 }
 
 async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null): Promise<ApprovalState> {
@@ -968,10 +999,10 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   const p = run.load<Plan>('plan.json');
   const link = pipelineOf(run);
   const bundleHash = bundleHashOf(run);
-  const approvals = run.load<Approval[]>('approvals.json', []);
+  const approvals = approvalsOf(run, policy, dataDirOf(o));
   const valid = validApprovers(policy, p, approvals, bundleHash);
   const writers = writersOf(p);
-  let reason: string | null = null, byRule = false;
+  let reason: string | null = null, byRule = false, level: { reason?: string | null; level?: number; byRule?: boolean } = {};
   const open = stillToCheck(policy, p, approvalsNeeded(policy, p, !!link).some((r) => r.count > 0)), problems = planProblems(policy, run, p);
   if (run.has('deploy.json')) reason = 'Already deployed.';
   else if (run.has('withdrawn.json')) reason = 'This deployment was withdrawn. Plan it again as a new one.';
@@ -989,6 +1020,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   else if (valid.has(viewer.name.toLowerCase()) && !(await addsAGroup(o, policy, p, !!link, viewer, valid, approvals))) reason = "You've already approved this change.";
   else if (link && link.approveIn !== 'app') reason = `Approved in ${link.tool}, not here.`;
   else if (link && (reason = await pipelineApprover(o, policy, link, viewer))) { /* said */ }
+  else if (policy.approval_levels.two && (level = await levelFor(o, policy, p, !!link, approvals, valid, viewer, link)).reason !== undefined) { reason = level.reason; byRule = !!level.byRule; }
   else {
     const r = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
     if (!r.allowed) {
@@ -1006,7 +1038,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   if (viewer && reason === null) {
     // One more than needed would only keep that person from deploying.
     const name = viewer.name.toLowerCase(), inGroups = await viewerGroups([...new Set(reqs.flatMap((r) => r.groups))], viewer, client(o, 'target'));
-    const then = requirementStates(reqs, new Set([...valid, name]), [...approvals, { approver: viewer.name, decision: 'approve', inGroups, ...(byRule ? { byRule } : {}) } as Approval]);
+    const then = requirementStates(reqs, new Set([...valid, name]), [...approvals, { approver: viewer.name, decision: 'approve', inGroups, ...(level.level ? { level: level.level } : {}), ...(byRule ? { byRule } : {}) } as Approval]);
     const unmet = states.filter((r) => !r.met);
     if (!unmet.length) notNeeded = valid.size ? `Already approved by ${[...valid].map(named).join(' and ')}. No further approval is needed.` : 'No approval is needed.';
     else if (!states.some((r, i) => !r.met && then[i].have.length > r.have.length)) {
@@ -1033,9 +1065,9 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
     forbidSelfApproval: policy.forbid_self_approval, forbidApproverAsDeployer: policy.forbid_approver_as_deployer,
     confighubApproval: policy.confighub_approval, approverRule: describeRole(policy, 'approvers'),
     canDecide: reason === null, cannotDecideReason: reason,
-    approvalNotNeeded: notNeeded, tooFew, byRule, requirements: states,
+    approvalNotNeeded: notNeeded, tooFew, byRule, level: level.level ?? 0, review: reviewed(approvals, bundleHash), requirements: states,
     wrote: !!viewer && writers.has(viewer.name.toLowerCase()),
-    check: p.toCheck ? { count: p.toCheck.count, open: open > 0, by: open ? null : p.checked?.by ?? null, mine: open > 0 && !problems.length && !run.has('deploy.json') && !run.has('withdrawn.json') && !replanningReason(p) && !!viewer && await mayCheck(o, run, viewer) } : null,
+    check: p.toCheck ? { count: p.toCheck.count, open: open > 0, by: open ? null : p.checked?.by ?? null, mine: open > 0 && !problems.length && !run.has('deploy.json') && !run.has('withdrawn.json') && !replanningReason(p) && !!viewer && await isAuthorOrAdmin(o, run, viewer) } : null,
   };
 }
 
@@ -1218,7 +1250,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     ...summary(run, dataDirOf(o), policyOf(o)),
     plan: p,
     points: points(p, approval.planBlockers),
-    inBrief: inBrief(p),
+    inBrief: inBrief(p, p.author, tenantWord(p.target), approvalsOf(run, policyOf(o), dataDirOf(o))),
     approvals: run.load<Approval[]>('approvals.json', []),
     approval,
     actions: await actionState(o, run, viewer),
@@ -1306,7 +1338,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       risk: p.risk ?? null, adds: p.adds.filter((k) => !k.startsWith('DELETE::')), deletes,
       modifies: Object.entries(p.modifies).map(([key, changes]) => ({ key, fields: [...new Set(changes.map((c) => c.path))] })),
       gained: access.reduce((n, r) => n + (r.gained ?? 0), 0), lost: access.reduce((n, r) => n + (r.lost ?? 0), 0),
-      points: points(p, []).map((x) => ({ weight: x.weight, text: said(x) })), inBrief: inBrief(p, p.author, tenantWord(p.target)),
+      points: points(p, []).map((x) => ({ weight: x.weight, text: said(x) })), inBrief: inBrief(p, p.author, tenantWord(p.target), approvalsOf(run, policyOf(o), dataDirOf(o))),
       requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
       held: s.held,
       tool: s.pipeline?.tool ?? null,
@@ -1315,14 +1347,6 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
     });
   }
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));
-}
-
-/** The people who made the change check its technical points, or an admin where a pipeline made it and nobody else can. */
-async function mayCheck(o: EngineOptions, run: Run, viewer: Viewer): Promise<boolean> {
-  const link = pipelineOf(run);
-  if (link && link.approveIn !== 'app') return false;
-  if (await isAuthorOrAdmin(o, run, viewer)) return true;
-  return !!link && (await wroteIt(link.writers, viewer, personFinder(client(o, 'target'), policyOf(o).extras.pipeline_people))).wrote;
 }
 
 /** "I checked these, send for approval": only now do the approvers hear of it. */
@@ -1339,8 +1363,7 @@ export async function sendForApproval(o: EngineOptions, id: string, viewer: View
     run.audit('checked', viewer.name, { points: plan.toCheck!.count });
     return plan;
   });
-  const link = pipelineOf(run);
-  await (link ? tellApprovers(policy, run, p, link, client(o, 'target')) : askForApproval(run, policy, client(o, 'target'), p));
+  await askForApproval(run, policy, client(o, 'target'), p);
   return getDeployment(o, id, viewer);
 }
 
@@ -1366,7 +1389,7 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
     const fresh = await approvalState(o, mustRun(o, id), viewer);
     if (!fresh.canDecide) throw new EngineError(fresh.cannotDecideReason ?? 'Not allowed.', 409);
     if (decision === 'approve' && fresh.approvalNotNeeded) throw new EngineError(fresh.approvalNotNeeded, 409);
-    return decisionOn(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes', fresh.byRule, viewer.identityId ?? '').tell;
+    return decisionOn(run, policy, client(o, 'target'), viewer.name, decision === 'approve' ? 'approve' : 'reject', comment.slice(0, 2000), inGroups, decision === 'changes', fresh.byRule, viewer.identityId ?? '', fresh.level, approvalsOf(run, policy, dataDirOf(o))).tell;
   });
   // Only what is written to the activity takes a turn again, never the sending.
   await tell((entry) => alone(entry).catch(() => entry()));
@@ -1858,7 +1881,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     keepAttachmentsWithRun(run, dataDirOf(o), bundle, req.previousRun ? openRun(o, String(req.previousRun)) : null);
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
-      dataDir: dataDirOf(o), bringsBack: req.restore?.run === BASELINE,
+      developerChecks: true,      dataDir: dataDirOf(o), bringsBack: req.restore?.run === BASELINE,
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
@@ -2545,14 +2568,14 @@ export async function addPipelineKey(o: EngineOptions, viewer: Viewer | null, na
 }
 
 /** Changes where a pipeline's approvals are given, or removes its key. Its deployments stay in the list. */
-export async function changePipelineKey(o: EngineOptions, viewer: Viewer | null, id: string, change: { approve?: boolean; remove?: boolean }): Promise<PipelineKeyView[]> {
+export async function changePipelineKey(o: EngineOptions, viewer: Viewer | null, id: string, change: { approve?: boolean; reviewed?: boolean; remove?: boolean }): Promise<PipelineKeyView[]> {
   const who = await mustHaveRole(o, 'admins', viewer);
   return withLock(dataDirOf(o), 'pipeline-keys', 'The pipeline keys', () => {
     const keys = readKeys(dataDirOf(o));
     const k = keys.find((x) => x.id === id);
     if (!k) throw new EngineError('This key is no longer there.', 404);
-    saveKeys(dataDirOf(o), change.remove ? keys.filter((x) => x !== k) : keys.map((x) => (x === k ? { ...x, approve: change.approve ?? x.approve } : x)));
-    noteKeys(o, who.name, change.remove ? 'key-removed' : 'key-changed', k.name, change.remove ? {} : { approve: change.approve });
+    saveKeys(dataDirOf(o), change.remove ? keys.filter((x) => x !== k) : keys.map((x) => (x === k ? { ...x, approve: change.approve ?? x.approve, reviewed: change.reviewed ?? x.reviewed ?? false } : x)));
+    noteKeys(o, who.name, change.remove ? 'key-removed' : 'key-changed', k.name, change.remove ? {} : { approve: change.approve, reviewed: change.reviewed });
     return shownKeys(o);
   });
 }
@@ -2587,10 +2610,12 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
   const link: PipelineMeta = {
     tool: plainText(b.tool, 40) || 'Pipeline', url: /^https?:\/\/[^\s"'<>\\]+$/i.test(String(b.url ?? '')) ? String(b.url).slice(0, 500) : '', repository: plainText(b.repository),
     keyId: key.id, keyName: key.name, ticket, approveIn: b.approveIn === 'app' ? 'app' : 'pipeline', ...(key.approve && b.approveIn !== 'app' ? { goesAround: true } : {}),
+    reviewers: (Array.isArray(b.reviewers) ? b.reviewers : []).filter(texts).slice(0, 50).map((w: string[]) => w.map((x) => plainText(x, 200)).filter(Boolean).slice(0, 6)),
     writers: (Array.isArray(b.writers) ? b.writers : []).filter(texts).slice(0, 200).map((w: string[]) => w.map((x) => plainText(x, 200)).filter(Boolean).slice(0, 6)),
     problems: (texts(b.problems) ? (b.problems as string[]) : []).slice(0, 100).map((x) => plainText(x, 1000)), receivedAt: new Date().toISOString(),
     ...(b.doing === 'deploying' || b.doing === 'rolling back' ? { doing: b.doing } : {}),
   };
+  let reviewedNow = false;
   const isNew = await withLock(dataDirOf(o), `pipeline-${id}`, `Deployment ${id}`, async () => {
     const had = openRun(o, id);
     if (had && pipelineOf(had)?.keyId !== key.id) throw new EngineError(`There is another deployment named ${id}. Remove or rename one of the two pipelines' keys.`, 409);
@@ -2605,7 +2630,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     const run = new Run(join(o.runsDir, id));
     const first = had && !fresh ? pipelineOf(had) : null;
     // Who wrote a plan is said once, with the plan: a later message can't leave somebody out.
-    if (first) Object.assign(link, { writers: first.writers, problems: first.problems, approveIn: first.approveIn, repository: link.repository || first.repository });
+    if (first) Object.assign(link, { writers: first.writers, reviewers: link.reviewers?.length ? link.reviewers : first.reviewers, problems: first.problems, approveIn: first.approveIn, repository: link.repository || first.repository });
     run.save(PIPELINE_FILE, link);
     // Which objects became which, so that every later deployment knows them, whoever makes it.
     const word = (v: unknown, most: number): boolean => typeof v === 'string' && !!v && v.length <= most;
@@ -2617,8 +2642,7 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
       if (files[f] === undefined || (f === 'approvals.json' && link.approveIn === 'app')) continue;
       run.save(f, files[f]);
     }
-    // Checked here: a later message of the pipeline about the same plan doesn't know of it.
-    if (had && !fresh && before?.checked && !plan.checked) { plan.checked = before.checked; run.save('plan.json', plan); }
+    reviewedNow = !fresh && !first?.reviewers?.length && !!link.reviewers?.length;
     if (typeof files['plan.md'] === 'string') run.save('plan.md', files['plan.md']);
     if (typeof files['audit.jsonl'] === 'string') run.save(PIPELINE_AUDIT, files['audit.jsonl']);
     try { run.save('report.html', render(run)); summary(run, dataDirOf(o), policy); } catch {
@@ -2632,22 +2656,23 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
   const stage = stages(o).find((s) => sameTenant(stageClient(s)?.tenantName ?? '', plan.target));
   const wrote = !!(files['deploy.json'] || files['deploy-journal.json'] || files['rollback.json']);
   if (wrote && stage) markDeployed(dataDirOf(o), stage.name, [...plan.adds, ...Object.keys(plan.modifies)]);
-  if (isNew && link.approveIn === 'app' && !link.problems.length && !wrote) {
-    if (!stillToCheck(policy, plan, approvalsNeeded(policy, plan, true).some((r) => r.count > 0))) await tellApprovers(policy, run, plan, link, client(o, 'target'));
+  // A review that came after the plan: now it is the manager's turn.
+  if ((isNew || (reviewedNow && policy.approval_levels.two)) && link.approveIn === 'app' && !link.problems.length && !wrote) {
+    await tellApprovers(policy, run, plan, link, client(o, 'target'), approvalsOf(run, policy, dataDirOf(o)));
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);
   const held = listDeployments(o).find((s) => s.id === id)?.held ?? null;
-  return { id, url: pageAddress(policy, id), approveIn: link.approveIn, note: held ?? (link.approveIn === 'app' && !wrote && !link.problems.length && stillToCheck(policy, run.load<Plan>('plan.json'), approvalsNeeded(policy, plan, true).some((r) => r.count > 0)) ? 'Nobody is asked to approve yet. Open the plan in the app, read its technical points, and press "I checked these, send for approval".' : null) };
+  return { id, url: pageAddress(policy, id), approveIn: link.approveIn, note: held };
 }
 
 /** A plan of a pipeline, said to its approvers. What another computer sent is plain text here. */
-async function tellApprovers(policy: Policy, run: Run, plan: Plan, link: PipelineMeta, c: IscClient | null): Promise<void> {
+async function tellApprovers(policy: Policy, run: Run, plan: Plan, link: PipelineMeta, c: IscClient | null, approvals: Approval[] = []): Promise<void> {
   const asks = approvalsNeeded(policy, plan, true).some((r) => r.count > 0);
-  const ask = asksFor({ ...plan, analysis: { ...(plan.analysis ?? {}), reach: (Array.isArray(plan.analysis?.reach) ? plan.analysis.reach : []).filter((r: any) => typeof r?.key === 'string' && typeof r.what === 'string') } } as Plan, `${plainText(plan.author)}, in ${link.tool},`, tenantWord(plan.target));
+  const ask = asksFor({ ...plan, analysis: { ...(plan.analysis ?? {}), reach: (Array.isArray(plan.analysis?.reach) ? plan.analysis.reach : []).filter((r: any) => typeof r?.key === 'string' && typeof r.what === 'string') } } as Plan, `${plainText(plan.author)}, in ${link.tool},`, tenantWord(plan.target), approvals);
   ask.lead = plainText(ask.lead); ask.facts = ask.facts.map(([a, b]) => [a, b.split('\n').map((x) => plainText(x)).join('\n')]);
   await notify(policy, { event: 'planned', machineOnly: !asks, runId: run.id, ticket: plan.ticket, title: plainText(plan.title), target: tenantWord(plan.target), actor: plainText(plan.author),
     summary: `Planned in ${link.tool}${asks ? ' and waiting for approval here' : ', no approval is needed'}: ${plan.adds.length} new, ${Object.keys(plan.modifies).length} changed.`, details: plan.warnings.slice(0, 20).map((w: string) => `Warning: ${w}`), detailsTitle: 'Warnings',
-    ...ask }, c).catch(() => []);
+    ...ask, ...askedOf(nextLevel(policy, plan, approvals)) }, c).catch(() => []);
 }
 
 const pageAddress = (policy: Policy, id: string): string => {
@@ -2669,7 +2694,7 @@ async function pipelineApprovals(o: EngineOptions, key: PipelineKey, ticket: str
   if (p.created !== q.planned || p.bundleHash !== q.bundle) return no('refused', 'The plan in the app is another one than the one to be deployed. Plan it again.');
   if (run.has('withdrawn.json')) return no('refused', `Withdrawn in the app by ${run.load<Withdrawal>('withdrawn.json').by}.`);
   if (link.problems.length) return no('refused', `This plan needs fixing: ${link.problems[0]}`);
-  const approvals = run.load<Approval[]>('approvals.json', []);
+  const approvals = approvalsOf(run, policy, dataDirOf(o));
   const rejected = approvals.find((a) => a.decision === 'reject' && a.bundleHash === p.bundleHash);
   if (rejected) return no('refused', `${rejected.sendBack ? 'Sent back for changes' : 'Rejected'} in the app by ${rejected.approver}: ${rejected.comment}`);
   const yes = approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash);
@@ -2680,10 +2705,10 @@ async function pipelineApprovals(o: EngineOptions, key: PipelineKey, ticket: str
   // Who deploys, under the name SailPoint has: an approver may go by another one in the pipeline.
   const deployer = plainText(q.deployer, 200);
   const find = personFinder(client(o, 'target'), policy.extras.pipeline_people);
-  if (policy.forbid_approver_as_deployer && yes.length) {
+  if (policy.forbid_approver_as_deployer && yes.some((a) => !a.pullRequest)) {
     const names = namesOf([deployer]);
     const who = names.length ? await find([deployer]) : null;
-    const same = yes.find((a) => names.includes(a.approver.toLowerCase()) || (who && a.approver.toLowerCase() === who.name.toLowerCase()));
+    const same = yes.filter((a) => !a.pullRequest).find((a) => names.includes(a.approver.toLowerCase()) || (who && a.approver.toLowerCase() === who.name.toLowerCase()));
     if (same) return no('refused', `${same.approver} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
     if (!who) return no('refused', `Nobody in SailPoint was found for ${deployer || 'the person who deploys'}, so the app can't tell whether they approved it. An admin adds the person under Settings, Pipelines.`);
   }
@@ -3070,7 +3095,7 @@ export function buildDigest(o: EngineOptions, at = new Date()): Digest {
     const run = openRun(o, s.id);
     if (!run) continue;
     const p = run.load<Plan>('plan.json');
-    const approvals = run.load<Approval[]>('approvals.json', []);
+    const approvals = approvalsOf(run, policy, dataDirOf(o));
     const target = `${s.target}${s.stage && s.stage !== 'target' ? ` (${s.stage})` : ''}`;
     if (OPEN_LABELS.has(s.status)) {
       const valid = validApprovers(policy, p, approvals, bundleHashOf(run));

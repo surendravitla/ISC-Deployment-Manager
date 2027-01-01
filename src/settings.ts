@@ -53,6 +53,7 @@ export interface Settings {
     min_approvals: number;
     forbid_self_approval: boolean;
     forbid_approver_as_deployer: boolean;
+    levels: Policy['approval_levels'];
     guard_identity_profiles: boolean;
     /** Tenant admins also need to be listed to open Deployments. */
     open_listed_only: boolean;
@@ -202,6 +203,7 @@ export function readSettings(path: string | null): Settings {
       min_approvals: p.min_approvals,
       forbid_self_approval: p.forbid_self_approval,
       forbid_approver_as_deployer: p.forbid_approver_as_deployer,
+      levels: structuredClone(p.approval_levels),
       guard_identity_profiles: !!p.guard_identity_profiles,
       open_listed_only: !!p.open_listed_only,
       require_ticket: p.require_ticket,
@@ -319,10 +321,12 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     min_approvals: num(pe.min_approvals, 'Approvals needed', 0, 10),
     forbid_self_approval: !!pe.forbid_self_approval,
     forbid_approver_as_deployer: !!pe.forbid_approver_as_deployer,
+    levels: { check: pe.levels?.check !== false, two: !!pe.levels?.two, peer: role(pe.levels?.peer), manager: role(pe.levels?.manager), manager_when: oneOf(pe.levels?.manager_when, ['always', 'medium', 'high'] as const, 'Two levels: when a manager approves', 'medium') },
     guard_identity_profiles: !!pe.guard_identity_profiles,
     open_listed_only: !!pe.open_listed_only,
     require_ticket: !!pe.require_ticket,
   };
+  if (people.levels.two && !people.levels.manager.groups.length && !people.levels.manager.users.length) problems.push('Two levels of approval: name the group or the people who give the manager approval.');
 
   const approval_rules: ApprovalRule[] = (Array.isArray(s.approval_rules) ? s.approval_rules : []).map((r: any, i: number) => {
     const label = `Approval rule ${i + 1}`;
@@ -564,7 +568,7 @@ const SECTION_KEYS: Record<string, (s: Settings) => Record<string, unknown>> = {
   deploy: (s) => ({ ...s.deploy }),
   people: (s) => ({
     min_approvals: s.people.min_approvals, forbid_self_approval: s.people.forbid_self_approval,
-    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
+    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, approval_levels: s.people.levels, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
   }),
   approval_rules: (s) => ({ approval_rules: s.approval_rules }),
   change_windows: (s) => ({ change_windows: s.change_windows }),

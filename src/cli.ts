@@ -354,6 +354,8 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
   }
   if (cmd !== 'plan' && cmd !== 'deploy' && str(a, 'run')) a.run = runFolder(str(a, 'run'));
   let policy = loadPolicy(str(a, 'policy', process.env.ISCDM_POLICY || 'policy.json'));
+  // The app asks level by level. Here whoever runs the pipeline does, and its approvals are counted.
+  policy.approval_levels = { ...policy.approval_levels, check: false, two: false };
   // ISCDM_DATA_DIR shares the per-tenant rate-limit record with the app (and other runs) on this machine or share.
   configureRateLimits({ dir: process.env.ISCDM_DATA_DIR || null, limits: policy.rate_limits });
   useRulesFrom(process.env.ISCDM_DATA_DIR || null);
@@ -579,7 +581,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
       }
       case 'send': {
         // Pipelines: this run's records to the app, where ISCDM_APP_URL names one.
-        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in'), doing: str(a, 'doing'), pairs: pairsFor(dataDirOfRun(new Run(need(a, 'run'))), new Run(need(a, 'run')).load<Plan>('plan.json').target) });
+        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), reviewers: str(a, 'reviewers'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in'), doing: str(a, 'doing'), pairs: pairsFor(dataDirOfRun(new Run(need(a, 'run'))), new Run(need(a, 'run')).load<Plan>('plan.json').target) });
         if (sent) log(`In the app: ${sent.url || sent.id}${sent.approveIn === 'app' && !['deploy.json', 'deploy-journal.json', 'approvals.json'].some((f) => new Run(need(a, 'run')).has(f)) ? '\nIt has to be approved there.' : ''}`);
         if (sent?.note) log(`NOTE from the app: ${sent.note}`);
         return 0;
@@ -588,9 +590,6 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         const run = new Run(need(a, 'run'));
         const list = await approvalsFromApp(run, need(a, 'deployer'), Number(str(a, 'wait', '0')) || 0, log);
         run.save('approvals.json', list);
-        // The app lets nobody approve before the developer checked the technical points there.
-        const plan = run.load<Plan>('plan.json');
-        if (list.length && plan.toCheck && !plan.checked) { plan.checked = { code: plan.toCheck.code, by: 'the app', at: new Date().toISOString() }; run.save('plan.json', plan); }
         run.audit('approved-in-app', str(a, 'deployer'), { approvers: list.map((x) => x.approver) });
         log(list.length ? `Approved in the app by ${list.map((x) => x.approver).join(', ')}.` : 'No approval is needed.');
         return 0;

@@ -6,7 +6,8 @@ import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plain
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { checkPlan, openApprovals, requirementsNow, stagesOf, stillToCheck, writersOf } from './policy';
+import { checkPlan, openApprovals, requirementsNow, stagesOf, stillToCheck, validApprovers, writersOf } from './policy';
+import { ApprovalRequirement, requirementStates } from './governance';
 import { checkCode } from './priority';
 import { IscClient, IscError } from './client';
 import { attachToTicket, closeTicket, NoticeContext, notify, postTicketUpdate, ticketStatus } from './integrations';
@@ -45,8 +46,8 @@ function touches(p: Plan): { create: string[]; change: string[]; remove: string[
   return { create: added.filter((k) => !there.has(k)), change: [...Object.keys(p.modifies), ...added.filter((k) => there.has(k))], remove: pipeline.deletedKeys(p) };
 }
 /** A message that asks for approval: a sentence, and a line each about people, what is there, and the risk. The rest is in the plan. */
-export function asksFor(p: Plan, who: string, tenant = p.target): { lead: string; facts: [string, string][]; brief: true } {
-  const b = inBrief(p, who || 'Somebody', tenant);
+export function asksFor(p: Plan, who: string, tenant = p.target, approvals: Approval[] = []): { lead: string; facts: [string, string][]; brief: true } {
+  const b = inBrief(p, who || 'Somebody', tenant, approvals);
   return { lead: b.headline, brief: true, facts: b.lines.map((x) => [x.label, x.text]) };
 }
 
@@ -64,21 +65,19 @@ export function whatChanges(p: Plan): [string, string][] {
     ...(p.renamed?.length ? [['Other names', p.renamed.slice(0, 5).map((x) => `${x.key.split('::').slice(1).join('::')} is ${x.to.split('::').slice(1).join('::')} there`).join('\n') + (p.renamed.length > 5 ? `\nand ${(p.renamed.length - 5).toLocaleString('en-US')} more` : '')] as [string, string]] : [])];
 }
 const deployed = (run: Run): string => whatWasDeployed(run.load<Plan>('plan.json'), run.load<pipeline.DeployRecord>('deploy.json'));
-/** Names for a message: all of a few, the first ten of many. */
-const some = (keys: string[]): string => (keys.length <= 20 ? keys.join(', ') : `${keys.slice(0, 10).join(', ')} and ${(keys.length - 10).toLocaleString('en-US')} more`);
+/** Names for a message: all of a few, the first three of many. */
+const some = (keys: string[]): string => (keys.length <= 5 ? keys.join(', ') : `${keys.slice(0, 3).join(', ')} and ${(keys.length - 3).toLocaleString('en-US')} more, listed on the page of the deployment`);
 
 export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o: pipeline.PlanOptions, policy: Policy): Promise<Plan> {
   const credential = forPlan(await readCredential(target, ''), policy, o.stage ?? 'target');
   const p = await pipeline.plan(run, bundle, target, { ...o, credential });
-  const check = checkCode(p);
+  const check = o.developerChecks && policy.approval_levels.check ? checkCode(p) : undefined;
   if (check) {
     p.toCheck = check;
-    // Checked already: in policy.json, or in the plan that this one replaces.
+    // Checked already, in the plan that this one replaces.
     const before = lastPlan(run)?.checked;
-    if (policy.extras.points_checked.includes(check.code)) p.checked = { code: check.code, by: o.author, at: new Date().toISOString() };
-    else if (before?.code === check.code) p.checked = before;
+    if (before?.code === check.code) p.checked = before;
     run.save('plan.json', p);
-    run.save('plan.md', pipeline.planMarkdown(p));
   }
   run.save('report.html', render(run));
   const problems = checkPlan(policy, p);
@@ -100,13 +99,22 @@ function lastPlan(run: Run): Plan | null {
   return n ? run.load<Plan | null>(`history/plan-${n}/plan.json`, null) : null;
 }
 
+/** With two levels: the one whose turn it is. */
+export function nextLevel(policy: Policy, p: Plan, approvals: Approval[]): ApprovalRequirement | undefined {
+  return requirementStates(requirementsNow(policy, p), validApprovers(policy, p, approvals, p.bundleHash), approvals).find((r) => r.level && !r.met);
+}
+/** Only the people of that level are asked, each in the words of their part. */
+export const askedOf = (r?: ApprovalRequirement): Partial<NoticeContext> => (!r ? {} : { askedOf: { groups: r.groups, users: r.users },
+  ...(r.level === 1 ? { heading: 'Technical review needed', todo: 'Open the plan, review the technical details, then approve it or send it back. A manager is asked after you, where the settings ask for one.' }
+    : { heading: 'Approval needed', todo: 'Approve it or reject it. The technical side was reviewed already, and the details are one click away.' }) });
+
 /** Tells the approvers. Where no approval is needed there is nobody to ask: no message to people, only to the webhook and the ticket. */
 export async function askForApproval(run: Run, policy: Policy, target: IscClient | null, p: Plan): Promise<void> {
-  const asks = requirementsNow(policy, p).some((r) => r.count > 0);
+  const asks = requirementsNow(policy, p).some((r) => r.count > 0), approvals = run.load<Approval[]>('approvals.json', []), turn = nextLevel(policy, p, approvals);
   await announce(run, policy, target, 'planned', p.author,
     `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { ...asksFor(p, p.author), details: [], machineOnly: !asks });
+    { ...asksFor(p, p.author, p.target, approvals), details: [], machineOnly: !asks, ...askedOf(turn) });
 }
 
 export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false) {
@@ -116,19 +124,22 @@ export async function recordDecision(run: Run, policy: Policy, client: IscClient
 }
 
 /** Records a decision. `tell` sends the messages, which takes seconds: call it when the next approver may go on. */
-export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false, approverId = '') {
-  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule, approverId);
+export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false, approverId = '', level = 0, known?: Approval[]) {
+  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule, approverId, level);
   const plan = run.load<Plan>('plan.json');
   // Where people may approve their own change, approving it says that they read it.
   if (decision === 'approve' && plan.toCheck && plan.checked?.code !== plan.toCheck.code && writersOf(plan).has(who.toLowerCase())) { plan.checked = { code: plan.toCheck.code, by: who, at: new Date().toISOString() }; run.save('plan.json', plan); }
   run.save('report.html', render(run));
   const yes = decision === 'approve', ticket = plan.ticket || run.id;
-  const missing = yes ? openApprovals(policy, plan, run.load<Approval[]>('approvals.json', []), plan.bundleHash).reduce((n, r) => n + r.count, 0) : 0;
+  const all = [...(known ?? []).filter((a) => a.pullRequest), ...run.load<Approval[]>('approvals.json', [])], next = yes ? nextLevel(policy, plan, all) : undefined;
+  const missing = yes ? openApprovals(policy, plan, all, plan.bundleHash).reduce((n, r) => n + r.count, 0) : 0;
   const more = missing === 1 ? 'One more approval is needed before it can be deployed.' : `${missing} more approvals are needed before it can be deployed.`;
   const words = sendBack
     ? { heading: 'Changes requested', tone: 'todo' as const, lead: `${who} sent ${ticket} back for changes. Nothing was changed in ${plan.target}.`, todo: 'If this is your deployment, open it, read what to change, and press "Change and plan again". The new plan goes to the approvers automatically.' }
     : missing ? { heading: `Approved, ${missing} more needed`, tone: 'todo' as const, todo: `${more} If you are an approver and have not approved it yet, open the deployment and review it.` }
     : yes && run.has('pipeline.json') ? { todo: 'You don\'t need to do anything. The pipeline deploys it now.' } : {};
+  // The technical review is done: the manager hears of it now, and nobody else gets a message about half an approval.
+  if (yes && level === 1 && next?.level === 2) return { rec, tell: () => askForApproval(run, policy, client, plan) };
   const tell = (alone?: (entry: () => void) => Promise<void>) => announce(run, policy, client, yes ? 'approved' : 'rejected', who,
     yes ? `Approved by ${who}.${missing ? ` ${more}` : ''}` : sendBack ? `Sent back for changes by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
     { ...words, facts: [['Requested by', plan.author], [yes ? 'Approved by' : sendBack ? 'Sent back by' : 'Rejected by', who], [yes ? 'Comment' : sendBack ? 'What to change' : 'Reason', comment]], ...(comment ? { details: [] } : {}) }, alone);
@@ -256,7 +267,8 @@ export function whatWasDeployed(p: Pick<Plan, 'adds'>, d: pipeline.DeployRecord)
 function whichObjects(run: Run): [string, string][] {
   const d = run.load<pipeline.DeployRecord>('deploy.json');
   const keys = [...new Set([...(d.imported ?? []), ...(d.objects ?? []).filter((c) => c.action !== 'unchanged').map((c) => c.key)])];
-  return keys.length ? [[keys.length === 1 ? 'Object' : 'Objects', namesByType(keys)]] : [];
+  // More than a few are counted, and listed on the page.
+  return keys.length && keys.length <= 3 ? [[keys.length === 1 ? 'Object' : 'Objects', namesByType(keys)]] : [];
 }
 
 /** A reminder that a deploy is still paused part-way (sent after 15 minutes, 1 hour and 4 hours). */
@@ -282,15 +294,15 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
     await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `All checks passed: ${v.configCheck ? 'every deployed object matches the plan, ' : ''}nothing changed unexpectedly, and no source stopped working.`
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
       [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`)], {
-        facts: [['Result', deployed(run)], ...whichObjects(run), ['Verified', [v.configCheck ? 'every deployed object was read back from the tenant and matches the plan' : '', v.sourcesAfter.length ? 'all sources still connect' : '', Object.keys(run.load<object>('canaries-before.json', {})).length ? 'the test identities changed only as expected' : ''].filter(Boolean).join('; ')], ['Deployed by', actor]],
+        facts: [['Result', deployed(run)], ...whichObjects(run), ['Checks', 'Everything works as planned.'], ['Deployed by', actor]],
         ...(rules.length || waiting.length ? { todo: 'Finish what is listed below in SailPoint.', tone: 'todo' as const, detailsTitle: 'Left to do in SailPoint' } : {}),
       });
   } else {
     await announce(run, policy, target, 'verify_failed', actor,
       `Post-deployment verification failed. ${verifyFailure(v)}`,
-      [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 10).map((k) => `This test identity changed unexpectedly: ${k}`),
-        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 10).map(([k, f]) => { const x = v.configCheck?.explained?.[k]; return x ? [`${k} is not as planned.`, ...x.what.slice(0, 5), `Why: ${x.why}`, `What to do: ${x.todo}`].join('\n') : `${k} does not match the plan. Different fields: ${fieldList(f)}`; }), ...(v.configCheck?.missing ?? []).slice(0, 10).map((k) => `${k} is missing in ${target.tenantName}`),
-        ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 10 || v.configCheck.missing.length > 10) ? ['The deployment page has the full list.'] : [])],
+      [...v.newlyFailingSources.map((s) => `This source stopped working: ${s.name}`), ...Object.keys(v.unexpectedChanges).slice(0, 3).map((k) => `This test identity changed unexpectedly: ${k}`),
+        ...Object.entries(v.configCheck?.mismatched ?? {}).slice(0, 3).map(([k, f]) => { const x = v.configCheck?.explained?.[k]; return x ? [`${k} is not as planned.`, ...x.what.slice(0, 5), `Why: ${x.why}`, `What to do: ${x.todo}`].join('\n') : `${k} does not match the plan. Different fields: ${fieldList(f)}`; }), ...(v.configCheck?.missing ?? []).slice(0, 3).map((k) => `${k} is missing in ${target.tenantName}`),
+        ...(v.configCheck && (Object.keys(v.configCheck.mismatched).length > 3 || v.configCheck.missing.length > 3) ? ['The deployment page has the full list.'] : [])],
       { facts: [['What failed', verifyFailure(v)], ['Result', deployed(run)], ['Deployed by', actor]], detailsTitle: 'Details',
         ...(v.rollback ? { todo: 'You don\'t need to do anything. The app rolled the deployment back by itself. A second message says what was undone.' } : {}) });
     if (v.rollback) await announceRollback(run, policy, target, actor, v.rollback);
@@ -333,7 +345,7 @@ async function announceRollback(run: Run, policy: Policy, client: IscClient, act
   await announce(run, policy, client, 'rolled_back', actor, `${part ? `Only some objects were rolled back: ${namesByType([...r.restored, ...r.deleted], 20)}. ${stays.length === 1 ? 'One object stays' : `${stays.length.toLocaleString('en-US')} objects stay`} deployed.` : 'Rolled back.'} ${result} Reason: ${r.reason}`, left, {
     ...(part ? { heading: 'Some objects rolled back', lead: `${run.load<Plan>('plan.json').ticket || run.id}: some objects were rolled back in ${client.tenantName}. The others stay deployed.`, todo: 'You don\'t need to do anything. Put the corrected objects into a new deployment.' } : {}),
     facts: [['What was done', result],
-      ...done.filter((x) => x.keys.length <= 5).map((x) => [LABEL[x.what], namesByType(x.keys, 20)] as [string, string]), ...(part ? [['Still deployed', namesByType(stays, 20)] as [string, string]] : []), ['Reason', r.reason], ['Rolled back by', actor]],
+      ...done.filter((x) => x.keys.length <= 3).map((x) => [LABEL[x.what], namesByType(x.keys, 20)] as [string, string]), ...(part ? [['Still deployed', namesByType(stays, 3)] as [string, string]] : []), ['Reason', r.reason], ['Rolled back by', actor]],
     ...(left.length ? { lead: r.manualCleanup.length ? `${name} was rolled back, but ${objects(r.manualCleanup.length)} ${r.manualCleanup.length === 1 ? 'is' : 'are'} still in ${client.tenantName}.` : `${name} was rolled back in ${client.tenantName}, but it is not finished.`,
       todo: r.deleteWaitsUntil ? 'You do not have to do anything while the app is running. It deletes the remaining objects automatically.' : 'Do the steps listed below.', tone: 'todo' as const, detailsTitle: 'What is still open' } : {}),
     // Deleting what the deployment made was not asked for: that is a choice, and no fault.

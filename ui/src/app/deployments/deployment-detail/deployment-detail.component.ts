@@ -59,7 +59,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly source = computed(() => (this.data()?.plan.git ? 'Git' : this.frame.caps()?.tenants.source ?? 'the sandbox'));
   /** Somebody who only decides gets the plan in a few sentences; the technical part is one click away. The people who made the change see all of it. */
   readonly technical = signal(false);
-  readonly simple = computed(() => { const a = this.data()?.approval; return !!a?.canDecide && !a.approvalNotNeeded && !this.data()!.deploy && !this.running() && !a.wrote; });
+  readonly simple = computed(() => { const a = this.data()?.approval; return !!a?.canDecide && !a.approvalNotNeeded && !this.data()!.deploy && !this.running() && !a.wrote && a.level !== 1; });
   readonly brief = computed(() => this.simple() && !this.technical());
   /** Planned again here: never a pipeline's own. */
   readonly canReplan = computed(() => !!this.data()?.actions.canChange && !this.data()?.pipeline);
@@ -207,6 +207,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (d.approval.check?.open) return d.approval.check.mine ? 'Check before you send it' : 'Waiting for the developer';
     const missing = this.requirements().length ? this.requirements().reduce((n, r) => n + Math.max(0, r.count - (r.have?.length ?? 0)), 0) : d.approval.needed - d.approval.have;
     if (missing <= 0) return d.approval.approvers.length ? 'Approved' : 'No approval needed';
+    const turn = this.requirements().find((r) => r.level && !r.met);
+    if (turn) return `Waiting for the ${turn.name.toLowerCase()}`;
     return `Waiting for ${missing === 1 ? 'one approver' : `${missing} approvers`}`;
   });
 

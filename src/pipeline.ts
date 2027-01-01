@@ -244,6 +244,8 @@ export interface PlanOptions {
   namedThere?: Record<string, string[]>;
   /** What somebody answered about names, by the id of the question. */
   nameAnswers?: Record<string, NameAnswer>;
+  /** A plan made in the app: its developer checks the technical points before anybody is asked to approve. */
+  developerChecks?: boolean;
   rename?: Rename;
   /** The sandbox, when the objects come from Git and nothing is read from it. */
   sandbox?: { name: string; baseUrl?: string } | null;
@@ -473,7 +475,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   let technical: NameQuestion[] = [];
   if (!restores) {
     const known = asThere(bundle, targetExport, naming, sourcesHere), same = compare(normalize(known.bundle), normalize(targetExport));
-    const asked = await askTechnical(known.bundle, { source: o.source ?? null, target, names: naming, known: sourcesHere, touched: (k) => same.onlyLeft.includes(k) || !!same.changed[k], answers });
+    const asked = await askTechnical(known.bundle, { source: o.source ?? null, target, names: naming, known: sourcesHere, now: targetExport, touched: (k) => same.onlyLeft.includes(k) || !!same.changed[k], answers });
     technical = asked.questions;
     if (known.applied.length || asked.applied.length) { bundle = asked.bundle; sub.bundle = bundle; sub.applied.push(...known.applied, ...asked.applied); run.save('bundle.json', bundle); }
   }
@@ -1040,9 +1042,6 @@ export function planMarkdown(p: Plan): string {
     for (const x of p.renamed) L.push(`- \`${x.key}\` is deployed as \`${x.to}\` (${x.why === 'pair' ? 'known by its id' : 'by a name in Settings'})`);
     L.push('');
   }
-  if (p.toCheck && !p.checked) {
-    L.push('## For the developer: check these before you ask for approval', '', `${p.toCheck.count === 1 ? 'One technical point needs' : `${p.toCheck.count} technical points need`} a check. In the app, read ${p.toCheck.count === 1 ? 'it' : 'them'} on the page of the plan and press "I checked these, send for approval". In a pipeline that does not ask for approval in the app, add \`"${p.toCheck.code}"\` to \`extras.points_checked\` in policy.json. Nothing is deployed before that.`, '');
-  }
   if (p.nameQuestions?.length) {
     L.push('## Questions about names', '', 'Answered on the page of the plan in the app. A pipeline finds the answers under `extras.name_answers` in policy.json: the text in front, with "yes" or "no".', '');
     for (const q of p.nameQuestions) L.push(`- \`${q.id}\`: ${q.answer ? `${q.answer}${q.by ? `, by ${q.by === 'target' ? `${p.target}, which has it that way already` : q.by}` : ''}` : 'not answered'}`);
@@ -1076,7 +1075,7 @@ export function planMarkdown(p: Plan): string {
   return `${L.join('\n')}\n`;
 }
 
-export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, byRule = false, approverId = ''): Approval {
+export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, byRule = false, approverId = '', level = 0): Approval {
   const p = run.load<Plan>('plan.json');
   if (decision === 'approve' && p.blockers?.length) {
     throw new IscError(`This plan needs fixing before anyone can approve it:\n  - ${p.blockers.join('\n  - ')}`);
@@ -1084,7 +1083,7 @@ export function approve(run: Run, approver: string, decision: 'approve' | 'rejec
   if (decision === 'approve' && run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
   const approvals = run.load<Approval[]>('approvals.json', []);
   const acknowledged = decision === 'approve' ? (p.cautions ?? []).map((c) => c.id) : [];
-  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(inGroups.length ? { inGroups } : {}), ...(approverId ? { approverId } : {}), ...(byRule ? { byRule } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
+  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(level ? { level } : {}), ...(inGroups.length ? { inGroups } : {}), ...(approverId ? { approverId } : {}), ...(byRule ? { byRule } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
   approvals.push(rec);
   run.save('approvals.json', approvals);
   run.audit(rec.sendBack ? 'sent-back' : decision, approver, { comment });

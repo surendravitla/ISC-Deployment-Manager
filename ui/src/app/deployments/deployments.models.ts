@@ -46,7 +46,7 @@ export interface DeploymentSummary {
 }
 
 /** A key for one pipeline, as an admin sees it. */
-export interface PipelineKey { id: string; name: string; createdAt: string; by: string; approve: boolean; lastUsed?: string }
+export interface PipelineKey { id: string; name: string; createdAt: string; by: string; approve: boolean; reviewed?: boolean; lastUsed?: string }
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
 export interface InBrief { headline: string; lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[] }
@@ -141,6 +141,8 @@ export interface Risk {
 
 export interface ApprovalRequirement {
   name: string;
+  /** With two levels: 1 is asked first, 2 after it. */
+  level?: number;
   count: number;
   groups: string[];
   users: string[];
@@ -304,7 +306,7 @@ export interface GitResult { saved: number; branch?: string; commit?: string; pu
 
 export interface TenantValue { name: string; types: string[]; path: string; inside?: boolean; any?: boolean; values: Record<string, string> }
 export interface NameRule { type: string; from: string; names: Record<string, string> }
-export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; by?: string; why?: 'other' | 'new' | 'not-in-log'; mayChange?: boolean; answer?: 'yes' | 'no' }
+export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; by?: string; why?: 'other' | 'new' | 'not-in-log' | 'taken'; mayChange?: boolean; answer?: 'yes' | 'no' }
 export interface NamePreview { comparedAt: string | null; target: string; count: number; there: number; examples: { type: string; from: string; to: string; there: boolean }[]; problems: string[] }
 export interface NamePairs { tenant: string; count: number; gone: number; list: { type: string; from: string; to: string; toId: string; at: string; gone?: boolean }[] }
 export interface Extras {
@@ -389,6 +391,9 @@ export interface ApprovalState {
   check?: { count: number; open: boolean; by: string | null; mine: boolean } | null;
   /** The person who looks made the change. */
   wrote?: boolean;
+  /** With two levels: the one this person's approval would fill (1 technical, 2 manager), and what the technical review said. */
+  level?: number;
+  review?: string;
   tooFew?: string | null;
   requirements?: ApprovalRequirement[];
 }
@@ -675,7 +680,7 @@ export interface Settings {
     confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
     admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
-    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
+    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; levels: { check: boolean; two: boolean; peer: RoleRule; manager: RoleRule; manager_when: 'always' | 'medium' | 'high' }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
   };
   approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];

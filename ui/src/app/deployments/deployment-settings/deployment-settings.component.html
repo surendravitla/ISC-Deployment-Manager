@@ -398,6 +398,29 @@
               <input id="p-min" type="number" min="0" max="10" [(ngModel)]="d.people.min_approvals" (ngModelChange)="touched()">
             </div>
             <div class="row">
+              <span class="row-label">The developer checks the technical points first<span class="sub">After planning, the developer reads what could break something and presses "I checked these, send for approval". Only then are the approvers asked. Not for pipelines: there the pull request is reviewed.</span></span>
+              <label class="check"><input type="checkbox" [(ngModel)]="d.people.levels.check" (ngModelChange)="touched()"> On</label>
+            </div>
+            <div class="row">
+              <span class="row-label">Two levels of approval<span class="sub">A colleague reviews the technical details first. Then a manager approves, with a short summary and the name of the colleague. One person can't do both.</span></span>
+              <label class="check"><input type="checkbox" [(ngModel)]="d.people.levels.two" (ngModelChange)="touched()"> On</label>
+            </div>
+            @if (d.people.levels.two) {
+              @for (x of [{ key: 'peer', label: '1. Technical review', hint: 'Sees all technical details. Empty: the approvers above. ' + (d.people.min_approvals > 1 ? d.people.min_approvals + ' of them are needed, as Approvals needed says.' : '') }, { key: 'manager', label: '2. Manager approval', hint: 'Sees the short summary, and is asked after the technical review.' }]; track x.key) {
+                <div class="row">
+                  <span class="row-label">{{ x.label }}<span class="sub">{{ x.hint }}</span></span>
+                  <div class="fields">
+                    <label>Governance groups<input type="text" [attr.aria-label]="x.label + ' groups'" [ngModel]="listText($any(d.people.levels)[x.key].groups)" (ngModelChange)="$any(d.people.levels)[x.key].groups = textList($event); touched()"></label>
+                    <label>Or these people<input type="text" [attr.aria-label]="x.label + ' people'" [ngModel]="listText($any(d.people.levels)[x.key].users)" (ngModelChange)="$any(d.people.levels)[x.key].users = textList($event); touched()"></label>
+                  </div>
+                </div>
+              }
+              <div class="row">
+                <label for="p-when">When a manager approves<span class="sub">For the other deployments, the technical review is enough.</span></label>
+                <select id="p-when" [(ngModel)]="d.people.levels.manager_when" (ngModelChange)="touched()"><option value="always">Always</option><option value="medium">Medium and high risk</option><option value="high">High risk only</option></select>
+              </div>
+            }
+            <div class="row">
               <span class="row-label">Authors can't approve their own deployments</span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.forbid_self_approval" (ngModelChange)="touched()"> On</label>
             </div>

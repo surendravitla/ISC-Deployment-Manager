@@ -135,7 +135,7 @@ const NAMED_IN_SEARCH: [RegExp, string][] = [[/((?:\bsource\.name|\bsourceName)(
 const SPEAKS = new Set(['WORKFLOW', 'FORM_DEFINITION', 'SOD_POLICY', 'TRIGGER_SUBSCRIPTION']);
 
 /** Something only a person can answer. link: an object that is there already is taken for this one. text: a text in a workflow or form. code: a name in code, which stays. */
-export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; /** The name stands in a longer text: nobody else can tell, so it has to be answered. */ part?: boolean; answer?: NameAnswer; /** Who answered: a person, policy.json, or the target, which has it that way already. */ by?: string; /** Of a technical name: what is known of the target's. */ why?: 'other' | 'new' | 'not-in-log'; mayChange?: boolean }
+export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; /** The name stands in a longer text: nobody else can tell, so it has to be answered. */ part?: boolean; answer?: NameAnswer; /** Who answered: a person, policy.json, or the target, which has it that way already. */ by?: string; /** Of a technical name: what is known of the target's. */ why?: 'other' | 'new' | 'not-in-log' | 'taken'; mayChange?: boolean }
 export type NameAnswer = 'yes' | 'no';
 export const questionId = (kind: string, key: string, path: string, name: string): string => [kind, key, path, name].join('|');
 

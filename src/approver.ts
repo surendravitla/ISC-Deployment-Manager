@@ -3,6 +3,7 @@
  * risky it is. No field names, no lists, nothing to check: the developer does that, and reads the whole plan.
  */
 import type { Plan } from './pipeline';
+import type { Approval } from './policy';
 import { points } from './priority';
 import { TYPE_LABELS } from './words';
 
@@ -13,7 +14,15 @@ const some = (x: number, one: string, many = `${one}s`): string => `${n(x)} ${x 
 const and = (l: string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
 const kind = (k: string): string => { const t = TYPE_LABELS[k.split('::')[0]] ?? k.split('::')[0].toLowerCase().replace(/_/g, ' '); return /^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t; };
 
-export function inBrief(p: Plan, who = p.author, tenant = p.target): InBrief {
+/** Who gave the technical review, for the manager who approves after it. */
+export function reviewed(approvals: Approval[], bundleHash: string): string {
+  const a = approvals.filter((x) => x.decision === 'approve' && !x.lapsed && x.level === 1 && x.bundleHash === bundleHash);
+  if (!a.length) return '';
+  if (a[0].pullRequest) return a[0].comment;
+  return `Approved by ${and(a.map((x) => x.approver))}.${a[0].comment.trim() ? ` "${a[0].comment.trim().slice(0, 300)}"` : ''}`;
+}
+
+export function inBrief(p: Plan, who = p.author, tenant = p.target, approvals: Approval[] = []): InBrief {
   const there = new Set((p.coverage?.connectors ?? []).filter((c) => c.inTarget).map((c) => `CUSTOM_CONNECTOR::${c.name}`));
   const added = p.adds.filter((k) => !k.startsWith('DELETE::')), gone = p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice(8));
   const create = added.filter((k) => !there.has(k)), change = [...Object.keys(p.modifies), ...added.filter((k) => there.has(k))], all = [...create, ...change, ...gone];
@@ -36,6 +45,8 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target): InBrief {
   lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${level.charAt(0).toUpperCase()}${level.slice(1)}${level !== 'low' && heavy.length ? `, because ${heavy.length === 1 ? `it touches ${/^[aeiou]/.test(heavy[0]) ? 'an' : 'a'} ${heavy[0]}` : `it touches ${heavy.map((h) => `${/^[aeiou]/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}`}` : ''}. ${undo}` });
 
   const told = points(p, []).filter((x) => x.weight === 'break').length;
-  if (told) lines.push({ kind: p.checked || !p.toCheck ? 'ok' : 'warn', label: 'Technical points', text: p.checked ? `${p.checked.by} checked ${told === 1 ? 'it' : `all ${n(told)}`}.` : `${n(told)}, not checked yet.` });
+  const review = reviewed(approvals, p.bundleHash);
+  if (review) lines.push({ kind: 'ok', label: 'Technical review', text: review });
+  else if (told && p.toCheck) lines.push({ kind: p.checked || !p.toCheck ? 'ok' : 'warn', label: 'Technical points', text: p.checked ? `${p.checked.by} checked ${told === 1 ? 'it' : `all ${n(told)}`}.` : `${n(told)}, not checked yet.` });
   return { headline, lines };
 }

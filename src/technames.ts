@@ -93,7 +93,7 @@ export async function technicalName(client: IscClient, source: Listed): Promise<
  * Technical names of the sandbox's sources in these objects, each with the one the target has. What is asked is answered under its id:
  * "yes" writes the target's name, "no" leaves the text as it is.
  */
-export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | null; target: IscClient; names: Names; known: string[]; touched: (key: string) => boolean; answers: Record<string, 'yes' | 'no'> }): Promise<{ bundle: ExportDoc; applied: AppliedSubstitution[]; questions: NameQuestion[] }> {
+export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | null; target: IscClient; names: Names; known: string[]; touched: (key: string) => boolean; answers: Record<string, 'yes' | 'no'>; now?: ExportDoc }): Promise<{ bundle: ExportDoc; applied: AppliedSubstitution[]; questions: NameQuestion[] }> {
   const found: { key: string; path: string; full: string }[] = [];
   for (const it of bundle.objects) {
     if (!o.touched(keyOf(it)) || !JSON.stringify(it.object ?? {}).toLowerCase().includes('[source')) continue;
@@ -104,15 +104,23 @@ export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | n
   const inTarget = new Map<string, { to: string; why: NonNullable<NameQuestion['why']> | 'right' }>();
   for (const full of new Set(found.map((f) => f.full))) {
     // By the time in it, when the source was renamed after it was made.
-    const own = here.find((s) => near(full, s.created) < 5000)?.name ?? nameOf(full), called = o.names.of('SOURCE', own)?.to ?? own;
+    const byTime = here.find((s) => near(full, s.created) < 5000), byName = byTime ? undefined : here.find((s) => same(s.name, nameOf(full)));
+    // Without a time in it: another source can have taken that name since. Which one is meant is asked of the sandbox's log, and never guessed.
+    const its = byName && o.source ? await technicalName(o.source, byName).catch(() => null) : null;
+    if (its && !same(its, full)) { inTarget.set(full, { to: nameOf(full), why: 'taken' }); continue; }
+    const own = byTime?.name ?? nameOf(full), called = o.names.of('SOURCE', own)?.to ?? own;
     const s = there.find((x) => same(x.name, called));
     const tech = s ? await technicalName(o.target, s) : null;
     inTarget.set(full, tech ? { to: tech, why: same(tech, full) ? 'right' : 'other' } : { to: called, why: s ? 'not-in-log' : 'new' });
   }
   const applied: AppliedSubstitution[] = [], questions: NameQuestion[] = [], swap = new Map<string, [string, string][]>();
+  const has = new Map((o.now?.objects ?? []).map((x) => [keyOf(x).toLowerCase(), textsOf(x.object)]));
   for (const f of found) {
     const t = inTarget.get(f.full)!;
     if (t.why === 'right') continue;
+    // The right one stands there already, also when the source was renamed since: somebody answered this before.
+    const cur = t.why === 'other' ? has.get(f.key.toLowerCase())?.get(f.path) : undefined;
+    if (cur?.includes(t.to) && !cur.includes(f.full)) { const k = `${f.key}|${f.path}`; swap.set(k, [...(swap.get(k) ?? []), [f.full, t.to]]); applied.push({ key: f.key, path: f.path, from: f.full, to: t.to, value: VALUE }); continue; }
     const id = questionId('technical', f.key, f.path, f.full), mayChange = t.why === 'other' && f.key.split('::')[0] !== 'RULE', answer = o.answers[id] === 'yes' && !mayChange ? undefined : o.answers[id];
     questions.push({ id, kind: 'technical', key: f.key, path: f.path, from: f.full, to: t.to, why: t.why, ...(mayChange ? { mayChange } : {}), ...(answer ? { answer } : {}) });
     if (answer === 'yes') { const k = `${f.key}|${f.path}`; swap.set(k, [...(swap.get(k) ?? []), [f.full, t.to]]); applied.push({ key: f.key, path: f.path, from: f.full, to: t.to, value: VALUE }); }
@@ -125,6 +133,7 @@ export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | n
 export function technicalBlocker(q: NameQuestion, tenant: string): string {
   const where = `${q.key} uses the source name "${q.from}" ${CODE.has(q.key.split('::')[0]) ? 'in its code' : `in ${q.path}`}. SailPoint makes such a name by itself, and it is different in every tenant.`;
   if (q.why === 'new') return `${where} The source ${q.to} is not in ${tenant} yet, so it has no such name there. Deploy the source first and plan this again, or confirm that it is right as it is.`;
+  if (q.why === 'taken') return `${where} In the sandbox, another source is called ${q.to} now, so the app can't tell which source is meant. Look it up in SailPoint and correct the text, or confirm that it is right as it is.`;
   if (q.why === 'not-in-log') return `${where} The app could not find the one of ${q.to}: the activity log in ${tenant} doesn't show it. Look it up in SailPoint, or confirm that it is right as it is.`;
   return `${where} In ${tenant} it is "${q.to}". ${q.mayChange ? 'Change it, or' : 'The app does not change the code of a cloud rule. Correct the code, or'} confirm that it is right as it is.`;
 }

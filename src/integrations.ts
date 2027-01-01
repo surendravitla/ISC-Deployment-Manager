@@ -31,6 +31,8 @@ export interface NoticeContext {
   actor: string;
   summary: string;
   details?: string[];
+  /** With two levels: the people whose turn it is. */
+  askedOf?: { groups: string[]; users: string[] };
   /** Instead of the usual words for the event, e.g. a deploy that paused and didn't fail. */
   heading?: string;
   /** Sent whatever is chosen under Notifications, and to the admins as well. */
@@ -187,7 +189,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
   if (people && (env.SMTP_HOST || env.ISCDM_EMAIL_TRANSPORT === 'json')) {
     tasks.push(['Email', async () => {
       const to = new Set(policy.notifications.email.to);
-      if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(policy, client)).forEach((e) => to.add(e));
+      if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(ctx.askedOf ? { ...policy, roles: { ...policy.roles, approvers: ctx.askedOf } } : policy, client)).forEach((e) => to.add(e));
       if (ctx.alarm) (await adminEmails(policy, client).catch(() => [])).forEach((e) => to.add(e));
       if (ctx.requester && ctx.event !== 'planned' && policy.notifications.email.requester !== false) for (const e of await emailOf(ctx.requester, client)) to.add(e);
       await sendEmail([...to], title, asText(m, links), asHtml(m, links), env);
