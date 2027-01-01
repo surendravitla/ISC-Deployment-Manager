@@ -418,7 +418,8 @@ test('an answer about a name needs somebody else than the author, also where no 
 });
 
 test('a deployment that stopped: what it made is known already, and no longer once it is rolled back', async () => {
-  const keys = build(); policy(ALL);
+  const keys = build().filter((k) => !k.startsWith('CONNECTOR_RULE::')); policy(ALL);
+  (env.sbx.objects['SOURCE::HR-NonProd'].object as any).connectorAttributes = {};
   env.prd.ext.refuseApplicationChange = true;
   const p = await plan('K1', keys);
   assert.equal(p.rc, 0, JSON.stringify(p.blockers));

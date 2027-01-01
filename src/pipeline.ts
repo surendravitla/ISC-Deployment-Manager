@@ -2006,7 +2006,7 @@ ${message}`, reason, until, folderTrouble(e));
     const part = objs.filter((it) => phase.types.includes(keyOf(it).split('::')[0]));
     if (!part.length) continue;
     say(`Writing ${part.length} object${part.length === 1 ? '' : 's'} through SailPoint's APIs`);
-    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', ...typesNeeded(part), ...part.map((it) => keyOf(it).split('::')[0]).filter((t) => !PSEUDO_TYPES.has(t))])];
+    const types = [...new Set(['SOURCE', 'IDENTITY_PROFILE', 'RULE', 'GOVERNANCE_GROUP', 'PASSWORD_POLICY', ...typesNeeded(part), ...[...part.map(keyOf), ...importedNow()].map((k) => k.split('::')[0].toUpperCase()).filter((t) => !PSEUDO_TYPES.has(t))])];
     let current: ExportDoc;
     try {
       current = await exportConfig(target, types, `iscdm deploy ${run.id}`, undefined, undefined, part.map(keyOf));
