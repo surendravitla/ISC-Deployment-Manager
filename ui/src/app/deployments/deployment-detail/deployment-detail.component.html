@@ -1108,7 +1108,7 @@
           <div class="panel-head"><h2 id="take">Downloads</h2></div>
           <div class="panel-body links">
             <button class="linklike" type="button" (click)="evidenceZip()" [disabled]="evidenceBusy()"><app-icon name="download" />Evidence zip</button>
-            <button class="linklike" type="button" (click)="changeRequest()" [disabled]="evidenceBusy()"><app-icon name="file" />Change request for the board (PDF)</button>
+            <button class="linklike" type="button" (click)="changeRequest()" [disabled]="evidenceBusy()"><app-icon name="file" />Change request (PDF)</button>
             <button class="linklike" type="button" (click)="goTo('evidence', 'activity')"><app-icon name="list" />Activity for this deployment</button>
             <button class="linklike" type="button" (click)="reportProblem()"><app-icon name="bug" />Report a problem</button>
             @if (!templateOpen()) { @if (!viewOnly() && !d.pipeline) { <button class="linklike" type="button" (click)="templateOpen.set(true); templateName.set(d.title)"><app-icon name="bookmark" />Save as a template</button> } }

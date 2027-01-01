@@ -702,7 +702,8 @@ export function openApprovals(policy: Policy, plan: PlanLike, approvals: Approva
 export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[], actor: string, bundleHash: string, at = new Date()): string[] {
   const problems = checkPlan(policy, plan);
   if (plan.bundleHash !== bundleHash) problems.push('The bundle changed after it was planned. Re-run plan and get it approved again.');
-  if (approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash)) problems.push('The change was rejected.');
+  const no = approvals.filter((a) => a.decision === 'reject' && a.bundleHash === bundleHash).pop();
+  if (no) problems.push(no.sendBack ? 'It was sent back for changes: plan it again first.' : 'The change was rejected.');
   const approvers = validApprovers(policy, plan, approvals, bundleHash);
   const me = actor.toLowerCase();
   if (policy.forbid_approver_as_deployer && ((approvers.has(me) && !approvals.some((a) => a.pullRequest && a.approver.toLowerCase() === me)) || approvals.some((a) => !a.pullRequest && approvers.has(a.approver.toLowerCase()) && a.alsoKnownAs?.some((n) => n.toLowerCase() === me)))) {
