@@ -65,9 +65,9 @@ function touches(p: Plan): { create: string[]; change: string[]; remove: string[
 const NAMES_FILE = 'names.json';
 export const AFTER_FILE = 'after.json';
 /** A message that asks for approval: who wants what, what could break something, who is touched, where and when it goes. The rest is in the plan. */
-export function asksFor(p: Plan, who: string, tenant = p.target, o: BriefOptions = {}): Pick<NoticeContext, 'lead' | 'todo' | 'facts' | 'attention' | 'production'> & { lead: string; facts: [string, string][]; brief: true } {
+export function asksFor(p: Plan, who: string, tenant = p.target, o: BriefOptions & { /** Why this level is asked. */ why?: string } = {}): Pick<NoticeContext, 'lead' | 'todo' | 'facts' | 'attention' | 'production'> & { lead: string; facts: [string, string][]; brief: true } {
   const b = inBrief(p, who || 'Somebody', tenant, o);
-  return { lead: b.headline, todo: DECIDE, brief: true, production: b.production, attention: b.attention, facts: [...b.lines.map((x): [string, string] => [x.label, x.text]), ...b.facts] };
+  return { lead: b.headline, todo: DECIDE, brief: true, production: b.production, attention: b.attention, facts: [...b.lines.map((x): [string, string] => [x.label, x.text]), ...b.facts, ...(o.why ? [['Why you are asked', o.why] as [string, string]] : [])] };
 }
 const DECIDE = 'Open the plan and sign in. There you approve it, send it back or reject it. Nothing is deployed before that.';
 
@@ -139,7 +139,7 @@ export async function askForApproval(run: Run, policy: Policy, target: IscClient
   await announce(run, policy, target, 'planned', p.author,
     `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { ...asksFor(p, p.author, p.target, { approvals, names, policy, steps: stepsAfter(run) }), details: [], machineOnly: !asks, ...askedOf(turn, turnsOf(policy, p, approvals), reminder) });
+    { ...asksFor(p, p.author, p.target, { approvals, names, policy, steps: stepsAfter(run), why: turn?.why }), details: [], machineOnly: !asks, ...askedOf(turn, turnsOf(policy, p, approvals), reminder) });
 }
 
 export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false) {

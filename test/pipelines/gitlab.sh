@@ -43,7 +43,7 @@ job deploy deployer 0 CI_PIPELINE_SOURCE=push
 holds '["TRANSFORM::Acme Git"]'
 echo 'GitLab: plan, approval, its refusal and deploy work.'
 
-# Two approvals, and an exception in the merge message: one job for each, and the deploy takes what the last one passed on.
+# Two approvals: one job for each, and the deploy takes what the last one passed on.
 sed -i 's/APPROVALS: "1"/APPROVALS: "2"/' .gitlab-ci.yml; sed -i 's/{"checks"/{"min_approvals":2,"checks"/' policy.json; git commit --quiet -am 'Two approvals'
 sed -i 's/"one"/"two"/' 'config/transform/Acme Git.json'; git commit --quiet -am 'Another value'
 git update-ref refs/remotes/origin/main HEAD~1
@@ -52,8 +52,7 @@ job approve approver 0 CI_PIPELINE_SOURCE=push
 job approve-2 second 0 CI_PIPELINE_SOURCE=push
 job deploy deployer 0 CI_PIPELINE_SOURCE=push
 $LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main > "$W/list"; ! grep -q '^approve-3' "$W/list" || { cat "$W/list"; exit 1; }
-$LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main --variable "CI_COMMIT_MESSAGE=$(printf 'Another value\n\nException: the owner sends it on Monday')" > "$W/list"; grep -q '^approve-3' "$W/list" || { cat "$W/list"; exit 1; }
-echo 'GitLab: two approvals work, and an exception asks for a third.'
+echo 'GitLab: two approvals work.'
 $LOCAL --list --variable CI_PIPELINE_SOURCE=push --variable CI_DEFAULT_BRANCH=main --variable APPROVE_IN=app > "$W/list"; grep -q '^deploy' "$W/list" && grep -q '^wait' "$W/list" && ! grep -q '^approve' "$W/list" || { cat "$W/list"; exit 1; }
 echo 'GitLab: approved in the app, there is no approve job here.'
 

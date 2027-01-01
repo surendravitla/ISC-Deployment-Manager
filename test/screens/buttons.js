@@ -951,6 +951,7 @@ check('the step has a person, the developer at first', await soon(async () => aw
     await page('deployments'); await page(`deployment?id=${id}`);
     check('both approved, it can be deployed', await soon(() => admin.locator('button:has-text("Deploy to")').first().isEnabled()));
     check('when it goes live and who starts it is said', /Planned for 5 Jan 2027, 8:00 PM EST, by Alex Morgan/.test(mail.text), mail.text);
+    check('the email says why this person is asked', /Why you are asked: Manager approval is needed, because the access of 3 people changes and the risk is medium\./.test(mail.text.replace(/\s+/g, ' ')), mail.text);
     check('until when the approval counts is said', /Until \d+ \w+/.test(await admin.locator('section[aria-labelledby=approval]').innerText()), await admin.locator('section[aria-labelledby=approval]').innerText());
     await admin.locator('button:has-text("Deploy to")').first().click(); await doneDeploying();
     check('the step is there after the deployment, and it is not finished before it', await soon(() => admin.locator('#after-h').isVisible()) && /Deployed, 1 step still to do/.test(await found(admin)), (await found(admin)).slice(0, 700));
