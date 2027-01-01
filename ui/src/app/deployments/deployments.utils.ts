@@ -176,6 +176,7 @@ export function saveBase64(name: string, base64: string, type = 'application/zip
 }
 
 const STATUS_TEXT: Record<string, string> = {
+  'Waiting for the developer': 'The plan is ready. The developer reads its technical points and sends it for approval; nobody is asked to approve before that.',
   'Waiting for approval': 'The plan is ready and waits for an approver, who finds it under Approvals. Nothing has been written to the tenant yet.',
   'Nothing to deploy': 'The target already matches this plan, so there is nothing to approve or deploy. Withdraw it, or plan again with other objects.',
   'Needs fixing': 'The plan has problems that must be fixed before it can be approved. Open it to see each problem and what to do.',

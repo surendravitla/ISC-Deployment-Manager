@@ -57,6 +57,10 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly tab = signal<'plan' | 'changes' | 'people' | 'evidence'>('plan');
   readonly plural = plural;
   readonly source = computed(() => (this.data()?.plan.git ? 'Git' : this.frame.caps()?.tenants.source ?? 'the sandbox'));
+  /** Somebody who only decides gets the plan in a few sentences; the technical part is one click away. The people who made the change see all of it. */
+  readonly technical = signal(false);
+  readonly simple = computed(() => { const a = this.data()?.approval; return !!a?.canDecide && !a.approvalNotNeeded && !this.data()!.deploy && !this.running() && !a.wrote; });
+  readonly brief = computed(() => this.simple() && !this.technical());
   /** Planned again here: never a pipeline's own. */
   readonly canReplan = computed(() => !!this.data()?.actions.canChange && !this.data()?.pipeline);
   readonly viewOnly = computed(() => !!this.frame.caps()?.viewOnly);
@@ -136,7 +140,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   });
 
   /** The one blue button of the page: the step this person can take next. */
-  readonly primary = computed<'resume' | 'held' | 'ready' | 'replan' | 'deploy' | 'approve' | 'next' | ''>(() => {
+  readonly primary = computed<'resume' | 'held' | 'ready' | 'replan' | 'deploy' | 'check' | 'approve' | 'next' | ''>(() => {
     const d = this.data();
     if (!d || this.running()) return '';
     const a = d.actions;
@@ -146,7 +150,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       const bs = d.approval.blockerSummary;
       return !a.canChange ? '' : bs && bs.blocked.length > 1 && bs.ready.length ? 'ready' : 'replan';
     }
-    return a.canDeploy ? 'deploy' : d.approval.canDecide && !d.approval.approvalNotNeeded ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
+    return a.canDeploy ? 'deploy' : d.approval.check?.mine ? 'check' : d.approval.canDecide && !d.approval.approvalNotNeeded ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
   });
 
   readonly blockedCount = computed(() => {
@@ -200,6 +204,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (d.actions.withdrawn) return 'Withdrawn';
     if (d.approval.rejected) return d.approval.sentBack ? 'Changes requested' : 'Rejected';
     if (d.approval.planBlockers.length && !d.deploy) return 'Not sent for approval yet';
+    if (d.approval.check?.open) return d.approval.check.mine ? 'Check before you send it' : 'Waiting for the developer';
     const missing = this.requirements().length ? this.requirements().reduce((n, r) => n + Math.max(0, r.count - (r.have?.length ?? 0)), 0) : d.approval.needed - d.approval.have;
     if (missing <= 0) return d.approval.approvers.length ? 'Approved' : 'No approval needed';
     return `Waiting for ${missing === 1 ? 'one approver' : `${missing} approvers`}`;
@@ -1140,6 +1145,16 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     if (this.ticker) clearInterval(this.ticker);
     this.frame.showSource();
     if (this.resumeTimer) clearTimeout(this.resumeTimer);
+  }
+
+  /** The technical points are read: now the approvers are asked. */
+  async sendForApproval(): Promise<void> {
+    this.saving.set(true); this.decisionError.set(null);
+    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created)); } catch (e) {
+      const said = e instanceof Error ? e.message : 'That did not work. Try again.';
+      await this.load().catch(() => undefined);
+      this.decisionError.set(said);
+    } finally { this.saving.set(false); }
   }
 
   async decide(decision: 'approve' | 'reject' | 'changes'): Promise<void> {

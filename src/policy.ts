@@ -527,6 +527,13 @@ export interface PlanLike {
   stage?: string;
   /** Objects left out because Settings says never to deploy them to this tenant. */
   neverDeployed?: string[];
+  toCheck?: { code: string; count: number };
+  checked?: { code: string; by: string; at: string };
+}
+
+/** How many technical points the developer still has to check before anybody is asked to approve. 0 where nobody has to approve. */
+export function stillToCheck(policy: Policy, plan: PlanLike & Pick<PlanLike, 'approvalRequirements' | 'nameQuestions'>, asks = requirementsNow(policy, plan).some((r) => r.count > 0)): number {
+  return plan.toCheck && plan.checked?.code !== plan.toCheck.code && asks ? plan.toCheck.count : 0;
 }
 
 export function checkPlan(policy: Policy, plan: PlanLike): string[] {
@@ -603,6 +610,8 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   } else if (approvers.size < policy.min_approvals) {
     problems.push(`Needs ${policy.min_approvals} independent approval${policy.min_approvals === 1 ? '' : 's'}; has ${approvers.size}.`);
   }
+  const open = stillToCheck(policy, plan);
+  if (open) problems.unshift(`${open} technical point${open === 1 ? '' : 's'} of this plan ${open === 1 ? 'is' : 'are'} not checked yet. The developer reads ${open === 1 ? 'it' : 'them'}, then presses "I checked these, send for approval" in the app. In a pipeline, the developer adds "${plan.toCheck!.code}" to extras.points_checked in policy.json.`);
   const win = windowProblem(policy, plan.stage ?? 'target', at);
   if (win) problems.push(win);
   else { const none = needsWindow(policy, [...plan.adds, ...Object.keys(plan.modifies)], plan.stage ?? 'target'); if (none) problems.push(none); }

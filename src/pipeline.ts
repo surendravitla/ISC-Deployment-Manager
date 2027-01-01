@@ -77,6 +77,10 @@ export interface Plan {
   /** Objects that have another name in the target than where they come from. */
   renamed?: { key: string; to: string; why: 'rule' | 'pair'; guess?: boolean }[];
   nameQuestions?: NameQuestion[];
+  /** Technical points the developer checks before somebody is asked to approve. The code changes when the points do. */
+  toCheck?: { code: string; count: number };
+  /** Who checked them. */
+  checked?: { code: string; by: string; at: string };
   /** This deployment gives one object of the tenant another name. */
   rename?: Rename;
   runId: string;
@@ -1035,6 +1039,9 @@ export function planMarkdown(p: Plan): string {
     L.push(`## Objects with another name in ${p.target}`, '');
     for (const x of p.renamed) L.push(`- \`${x.key}\` is deployed as \`${x.to}\` (${x.why === 'pair' ? 'known by its id' : 'by a name in Settings'})`);
     L.push('');
+  }
+  if (p.toCheck && !p.checked) {
+    L.push('## For the developer: check these before you ask for approval', '', `${p.toCheck.count === 1 ? 'One technical point needs' : `${p.toCheck.count} technical points need`} a check. In the app, read ${p.toCheck.count === 1 ? 'it' : 'them'} on the page of the plan and press "I checked these, send for approval". In a pipeline that does not ask for approval in the app, add \`"${p.toCheck.code}"\` to \`extras.points_checked\` in policy.json. Nothing is deployed before that.`, '');
   }
   if (p.nameQuestions?.length) {
     L.push('## Questions about names', '', 'Answered on the page of the plan in the app. A pipeline finds the answers under `extras.name_answers` in policy.json: the text in front, with "yes" or "no".', '');

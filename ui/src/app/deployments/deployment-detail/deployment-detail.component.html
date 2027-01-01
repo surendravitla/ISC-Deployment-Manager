@@ -217,11 +217,24 @@
         </div></div></div>
     }
 
+    @if (!brief()) {
     <div class="tabs" role="tablist" aria-label="Parts of this deployment" (keydown)="moveTab($event)">
       @for (t of tabs; track t.id) { <button type="button" role="tab" [id]="'tab-' + t.id" [attr.aria-selected]="tab() === t.id" [attr.aria-controls]="'part-' + t.id" [tabIndex]="tab() === t.id ? 0 : -1" (click)="tab.set(t.id)">{{ t.label }}</button> }
     </div>
+    }
 
     <div class="cols act-first">
+      @if (brief()) {
+        <div>
+          <section class="panel" aria-labelledby="short">
+            <div class="panel-head"><h2 id="short">{{ d.inBrief?.headline }}</h2></div>
+            <ul class="lines">
+              @for (x of d.inBrief?.lines ?? []; track x.label) { <li><span class="mark" [class.ok]="x.kind === 'ok'" [class.warn]="x.kind === 'warn'" [class.bad]="x.kind === 'bad'"><app-icon [name]="x.kind === 'ok' ? 'check' : 'alert'" [size]="14" /></span><div><strong>{{ x.label }}</strong><span class="sub">{{ x.text }}</span></div></li> }
+            </ul>
+            <div class="panel-foot"><button class="btn" type="button" (click)="technical.set(true)">Technical details</button></div>
+          </section>
+        </div>
+      } @else {
       <div role="tabpanel" [id]="'part-' + tab()" [attr.aria-labelledby]="'tab-' + tab()">
 
         @if (tab() === 'plan') {
@@ -809,6 +822,7 @@
           <ng-container *ngTemplateOutlet="whatHappened" />
         }
       </div>
+      }
 
       <aside>
         @if (running()) {
@@ -824,13 +838,22 @@
         @if (!d.deploy && !d.actions.withdrawn) {
           <section [class]="d.approval.canDecide ? 'box' : 'box plain'" aria-labelledby="approval">
             <div class="eyebrow">Approval</div><h2 id="approval">{{ approvalTitle() }}</h2>
-            <ng-container *ngTemplateOutlet="approvalFacts" />
+            @if (d.approval.check; as c) {
+              @if (c.open && c.mine) {
+                <p>Read {{ c.count === 1 ? 'the technical point' : 'the ' + c.count + ' technical points' }} under Needs your attention. The approver is often a manager and sees only a short summary, so this check is yours.</p>
+                <button class="btn" [class.btn-primary]="primary() === 'check'" type="button" (click)="sendForApproval()" [disabled]="saving() || running()"><app-icon name="check" />I checked {{ c.count === 1 ? 'it' : 'these' }}, send for approval</button>
+              } @else if (!c.open && c.by && !brief()) { <p class="quiet">{{ c.by }} checked the technical points.</p> }
+            }
+            @if (!brief() && !(d.approval.check?.open && d.approval.check?.mine)) { <ng-container *ngTemplateOutlet="approvalFacts" /> }
+            @if (brief() && d.approval.needed > 1) { <p class="quiet">{{ d.approval.have }} of {{ d.approval.needed }} approvals so far.</p> }
             @if (d.approval.tooFew) { <p class="bad-text" role="status">{{ d.approval.tooFew }}</p> }
             @if (d.approval.canDecide) {
               @if (madeAgain()) { <p class="bad-text" role="status"><strong>This plan was made again while you had it open.</strong> Read it again before you decide.</p> }
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
+              @if (!brief()) {
               @if (decidedNames(); as n) { <p class="quiet small">Approving confirms {{ n === 1 ? 'the answer' : 'the ' + n + ' answers' }} under Names in {{ d.target }}. Somebody other than the author has to do that.</p> }
               @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the points under Needs your attention, the smaller ones too.</p> }
+              }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
                   <ul class="names">@for (x of allDeletes() ? d.plan.coverage!.deletes : d.plan.coverage!.deletes.slice(0, 25); track x.key) { <li>{{ typeLabel(x.key) }}: <strong>{{ splitKey(x.key).name }}</strong>@if (x.effect) { <span class="sub">{{ x.effect }}</span> }</li> }</ul>
@@ -844,12 +867,13 @@
               <button class="btn" type="button" (click)="decide('changes')" [disabled]="saving() || running()"><app-icon name="undo" />Send back for changes</button>
               <button class="btn btn-bad" type="button" (click)="decide('reject')" [disabled]="saving() || running()">Reject</button>
             } @else {
-              @if (d.approval.cannotDecideReason) { <p class="quiet"><app-icon name="lock" /> {{ d.approval.cannotDecideReason }}</p> }
+              @if (d.approval.cannotDecideReason && !d.approval.check?.mine) { <p class="quiet"><app-icon name="lock" /> {{ d.approval.cannotDecideReason }}</p> }
               @if (decisionError()) { <p class="error" role="alert">{{ decisionError() }}</p> }
             }
           </section>
         }
 
+        @if (!brief()) {
         <section [class]="d.actions.canDeploy ? 'box' : 'box plain'" id="deploy" aria-labelledby="deploy-h">
           <div class="eyebrow">{{ d.deploy ? 'Next step' : 'Deploy' }}</div><h2 id="deploy-h">{{ d.deploy ? d.status : 'Deploy to ' + d.target }}</h2>
           @if (running()) {
@@ -1009,6 +1033,7 @@
             @if (evidenceNote() && tab() !== 'evidence') { <p class="quiet small" role="status">{{ evidenceNote() }}</p> }
           </div>
         </section>
+        }
       </aside>
     </div>
   </main>

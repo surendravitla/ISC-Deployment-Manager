@@ -2,6 +2,7 @@
  * What somebody who reads a plan has to know first. Everything the checks said is still there; this decides the order: what has to be fixed,
  * what could break something in the target or take something away from people, and the smaller points.
  */
+import { createHash } from 'crypto';
 import type { Plan } from './pipeline';
 import { deletedKeys } from './pipeline';
 import { movedPeople } from './impact';
@@ -74,3 +75,11 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
 
 /** The key in front only where the text doesn't name the object itself. */
 export const said = (x: Point): string => (x.from === 'review' && x.key ? `${x.key}: ${x.text}` : x.text);
+
+/** What the developer has to check, as one short code: it stays the same while the points do, whatever the numbers in them. */
+export function checkCode(p: Plan): { code: string; count: number } | undefined {
+  const l = points(p, []).filter((x) => x.weight === 'break');
+  if (!l.length) return undefined;
+  const said = l.map((x) => `${x.key ?? ''}|${x.id ?? x.text.replace(/\d[\d.,]*/g, '#')}`).sort();
+  return { count: l.length, code: createHash('sha256').update(said.join('\n')).digest('hex').slice(0, 10) };
+}

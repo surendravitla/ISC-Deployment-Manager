@@ -46,6 +46,8 @@ export interface NoticeContext {
   tone?: Tone;
   /** What stands in the small table, besides the deployment and the tenant. */
   facts?: [string, string][];
+  /** The sentence at the top says the tenant already. */
+  brief?: boolean;
   detailsTitle?: string;
   /** Email, Slack and Teams leave it out: another message says the same moments later. A webhook still gets it. */
   machineOnly?: boolean;

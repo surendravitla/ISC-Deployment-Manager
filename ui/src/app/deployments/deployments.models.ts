@@ -49,6 +49,8 @@ export interface DeploymentSummary {
 export interface PipelineKey { id: string; name: string; createdAt: string; by: string; approve: boolean; lastUsed?: string }
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
+export interface InBrief { headline: string; lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[] }
+
 export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */
   tool?: string | null;
@@ -62,6 +64,8 @@ export interface ApprovalItem {
   gained: number;
   lost: number;
   points: Point[];
+  /** The plan in a few plain sentences, for somebody who decides and need not be technical. */
+  inBrief?: InBrief;
   requirements: { name: string; have: number; count: number }[];
   /** Null when this person may decide it now; otherwise why not. */
   notYours: string | null;
@@ -381,6 +385,10 @@ export interface ApprovalState {
   canDecide: boolean;
   cannotDecideReason: string | null;
   approvalNotNeeded?: string | null;
+  /** The technical points the developer checks before anybody is asked to approve. */
+  check?: { count: number; open: boolean; by: string | null; mine: boolean } | null;
+  /** The person who looks made the change. */
+  wrote?: boolean;
   tooFew?: string | null;
   requirements?: ApprovalRequirement[];
 }
@@ -407,6 +415,8 @@ export interface AuditEvent {
 
 export interface DeploymentDetail extends DeploymentSummary {
   points: Point[];
+  /** The plan in a few plain sentences, for somebody who decides and need not be technical. */
+  inBrief?: InBrief;
   plan: Plan;
   /** Where evidence is copied; empty when no storage is set up. */
   evidenceStores?: string[];

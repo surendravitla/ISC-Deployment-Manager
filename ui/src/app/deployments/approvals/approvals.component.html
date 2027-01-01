@@ -36,19 +36,8 @@
                   <a class="btn btn-primary open" routerLink="/deployment" [queryParams]="{ id: a.id }" [attr.aria-label]="'Open to approve ' + (a.ticket || a.id)">Open to approve</a>
                 }
                 <p class="quiet">Planned by {{ a.author }}, {{ when(a.planned) }}, for <span class="tenant" [class]="'tenant ' + kindOf(a)"><span class="mono">{{ a.target }}</span></span>@if (a.stage && a.stage !== 'target') {&ngsp;({{ a.stage }})}.</p>
-                <ul class="sums">
-                  @if (a.adds.length) { <li><span class="badge ok">{{ a.adds.length | number }} new</span> {{ typeWords(a.adds) }}</li> }
-                  @if (a.modifies.length) { <li><span class="badge warn">{{ a.modifies.length | number }} changed</span> {{ typeWords(keys(a)) }}</li> }
-                  @if (a.deletes.length) { <li><span class="badge bad">{{ a.deletes.length | number }} deleted</span> {{ typeWords(a.deletes) }}</li> }
-                  @if (a.gained || a.lost) { <li><span class="badge" [class.bad]="a.lost">Access</span> {{ a.gained | number }} gained, {{ a.lost | number }} lost</li> }
-                </ul>
-                @if (a.risk?.reasons?.length) { <p class="quiet small">Why this risk: {{ a.risk!.reasons.join('; ') | plain }}.</p> }
-                @if (breaks(a).length) {
-                  <p class="warn-text"><strong>{{ breaks(a).length }} {{ breaks(a).length === 1 ? 'point' : 'points' }} could break something in {{ a.target }}:</strong></p>
-                  <ul class="warned">@for (x of breaks(a).slice(0, 5); track $index) { <li>{{ x.text | plain }}</li> }</ul>
-                  @if (breaks(a).length > 5) { <details><summary>Show {{ breaks(a).length - 5 }} more</summary><ul class="warned">@for (x of breaks(a).slice(5); track $index) { <li>{{ x.text | plain }}</li> }</ul></details> }
-                } @else { <p class="quiet">The checks found nothing that could break something in {{ a.target }}.</p> }
-                @if (smaller(a).length) { <details><summary>{{ smaller(a).length }} smaller {{ plural('point', smaller(a).length) }}</summary><ul class="warned">@for (x of smaller(a); track $index) { <li>{{ x.text | plain }}</li> }</ul></details> }
+                <p class="said"><strong>{{ a.inBrief?.headline }}</strong></p>
+                <ul class="brief">@for (x of a.inBrief?.lines ?? []; track x.label) { <li [class.warn-text]="x.kind === 'warn'" [class.bad-text]="x.kind === 'bad'"><strong>{{ x.label }}:</strong> {{ x.text }}</li> }</ul>
                 @for (r of a.requirements; track r.name) { @if (r.count > 1 || a.requirements.length > 1) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
                 @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held | plain }}</p> }
                 @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why | plain }}</p> }

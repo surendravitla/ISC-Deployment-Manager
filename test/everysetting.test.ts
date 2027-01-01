@@ -51,7 +51,7 @@ const FULL: Settings = {
 };
 const EXTRAS = {
   tenant_values: [{ name: 'HOST', types: ['SOURCE::HR'], path: '$..host', values: { Sandbox: 'hr-sb.acme.example', target: 'hr.acme.example' }, inside: true }, { name: 'CRON', types: [], path: '$..cron', values: { target: '1' }, any: true }],
-  object_names: [{ type: 'SOURCE', from: '*-NonProd', names: { target: '*-Prod' } }], name_answers: { 'link|ROLE::A||B': 'yes' },
+  object_names: [{ type: 'SOURCE', from: '*-NonProd', names: { target: '*-Prod' } }], name_answers: { 'link|ROLE::A||B': 'yes' }, points_checked: ['0123456789'],
   never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }], missing_values: { target: 'block' }, tenant_names: { uat: 'target' },
   git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'], copy_every_hours: 12, copy_of: ['sandbox', 'target'] },
   network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, source_keeps: { parts: ['correlation', 'schedules'], sources: ['Acme HR'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
@@ -161,7 +161,7 @@ const ALLOWED: Record<string, string[]> = {
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x/change-request': ALL, 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/planning': ALL, 'GET /deployments/:x/people': ALL, 'GET /deployments/:x/report': ALL,
-  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
+  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/checked': [A, U], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };
 

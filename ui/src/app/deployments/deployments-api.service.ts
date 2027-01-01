@@ -200,6 +200,7 @@ export class DeploymentsApiService {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }
 
+  sendForApproval(id: string, seen: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen }); }
   decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = ''): Promise<DeploymentDetail> {
     return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen });
   }

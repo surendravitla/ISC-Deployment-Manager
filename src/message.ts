@@ -31,7 +31,7 @@ const NO_ACTION = 'You don\'t need to do anything. This message is for your info
 
 /** The sentence and the next step of each event about a deployment; `x` is its ticket, `at` the tenant with its stage. */
 const WORDS: Partial<Record<NotifyEvent, (c: NoticeContext, x: string, at: string) => [string, string]>> = {
-  planned: (c, x, at) => [`${c.actor || 'Somebody'} asks for approval to deploy ${x} to ${at}.`, 'Open the deployment, review the changes, and approve or reject it. Nothing is deployed until it is approved.'],
+  planned: (c, x, at) => [`${c.actor || 'Somebody'} asks for approval to deploy ${x} to ${at}.`, 'Read the plan, then approve or reject it. Nothing is deployed before that.'],
   approved: (c, x, at) => [`${c.actor || 'An approver'} approved ${x} for ${at}.`, 'If you are the person who deploys it, open the deployment and press Deploy. Nobody else needs to do anything.'],
   rejected: (c, x, at) => [`${c.actor || 'An approver'} rejected ${x}. Nothing was changed in ${at}.`, 'If this is your deployment, read the reason, correct the deployment and plan it again.'],
   deployed: (_c, x, at) => [`${x} was deployed to ${at}.`, 'You don\'t need to do anything. The app is verifying the result, and tells you if it finds a problem.'],
@@ -50,7 +50,7 @@ export function messageOf(c: NoticeContext, times: (t: string) => string = (t) =
   const words = c.lead ? null : WORDS[c.event]?.(c, x, at);
   const say = (t: string) => times(plainKeys(t));
   const facts: [string, string][] = ([
-    ['Deployment', x && c.title && c.title !== x ? `${x}: ${c.title}` : c.title || x], ['Tenant', c.target ? at : ''],
+    ['Deployment', x && c.title && c.title !== x ? `${x}: ${c.title}` : c.title || x], ['Tenant', c.target && !c.brief ? at : ''],
     ...(c.facts ?? []),
   ] as [string, string][]).filter(([, v]) => v).map(([k, v]) => [k, ['Verified', 'Risk'].includes(k) ? say(v).replace(/^[a-z]/, (x) => x.toUpperCase()) : say(v)]);
   // Facts written for this event say it better than the one-line summary; without them the summary is shown.

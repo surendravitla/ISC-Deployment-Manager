@@ -114,6 +114,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/:id/people', (o, v, p) => E.peopleOf(o, v, p.id)),
   route('GET', '/deployments/:id/progress', (o, _v, p) => E.deployProgress(o, p.id)),
   route('GET', '/deployments/:id/report', (o, _v, p) => E.reportHtml(o, p.id)),
+  route('POST', '/deployments/:id/checked', (o, v, p, b) => E.sendForApproval(o, p.id, v, text(b.seen))),
   route('POST', '/deployments/:id/decision', (o, v, p, b) => E.decide(o, p.id, v, text(b.decision), text(b.comment), text(b.seen))),
   route('POST', '/deployments/:id/deploy', (o, v, p, b) => E.startDeploy(o, p.id, v, obj(b) as any), 202),
   route('POST', '/deployments/:id/verify', (o, v, p) => E.startVerify(o, p.id, v), 202),

@@ -588,6 +588,9 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         const run = new Run(need(a, 'run'));
         const list = await approvalsFromApp(run, need(a, 'deployer'), Number(str(a, 'wait', '0')) || 0, log);
         run.save('approvals.json', list);
+        // The app lets nobody approve before the developer checked the technical points there.
+        const plan = run.load<Plan>('plan.json');
+        if (list.length && plan.toCheck && !plan.checked) { plan.checked = { code: plan.toCheck.code, by: 'the app', at: new Date().toISOString() }; run.save('plan.json', plan); }
         run.audit('approved-in-app', str(a, 'deployer'), { approvers: list.map((x) => x.approver) });
         log(list.length ? `Approved in the app by ${list.map((x) => x.approver).join(', ')}.` : 'No approval is needed.');
         return 0;
