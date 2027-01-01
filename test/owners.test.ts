@@ -207,6 +207,9 @@ test('people are found by a name with a hyphen, by part of it, and by their emai
     const who = async (text: string) => (await searchPeople(prod, text)).map((p) => p.id).sort();
     for (const text of ['Smith-Jones', 'mary-ann', 'Mary-Ann Smith-Jo', "smith-jones, mary"]) assert.deepEqual(await who(text), ['h1'], text);
     assert.deepEqual(await who('mary smith'), ['h1', 'h2']);
+    env.prd.addIdentity('h3', 'J. D.', 'Staff', { name: 'jd' });
+    env.prd.identities.h3.attributes.email = 'Jane.Doe@Acme.example';
+    for (const text of ['jane.doe@acme.example', 'Jane.Doe@acme', 'jane.d']) assert.deepEqual(await who(text), ['h3'], text);
     assert.deepEqual(await who('--'), []);
   } finally { await env.stop(); }
 });

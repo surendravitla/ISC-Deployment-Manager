@@ -72,11 +72,13 @@ function term(tok: string): Node {
   let v = tok.slice(idx + 1);
   if (v.startsWith('"')) {
     const want = v.slice(1, -1).replace(/\\(.)/g, '$1');
-    if (field.endsWith('.exact')) return (d) => String(get(d, field.slice(0, -6)) ?? '\u0000') === want;
+    if (field.endsWith('.exact') || field === 'email') return (d) => String(get(d, field.replace(/\.exact$/, '')) ?? '\u0000') === want;
     const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
     return (d) => { const has = get(d, field); return has !== undefined && has !== null && (field === 'id' ? String(has) === want : words(String(has)).includes(words(want))); };
   }
-  const exact = field.endsWith('.exact'), path = exact ? field.slice(0, -6) : field;
+  const whole = field.endsWith('.exact'), path = whole ? field.slice(0, -6) : field;
+  // The address of a person is kept whole only, with its capitals. attributes.email has its words.
+  const exact = whole || field === 'email';
   // SailPoint keeps a value as its words, in small letters, and beside it whole.
   const parts = (d: Doc): string[] => { const has = String(get(d, path) ?? '\u0000'); return exact ? [has] : has.toLowerCase().split(/[^\p{L}\p{N}._]+/u).filter(Boolean); };
   if (v.startsWith('/')) { const by = new RegExp(`^(?:${v.slice(1, -1)})$`); return (d) => parts(d).some((x) => by.test(x)); }

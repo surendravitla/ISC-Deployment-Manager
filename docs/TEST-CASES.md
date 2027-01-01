@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-391 cases. On a real tenant: 332 yes, 6 planned only, 37 not yet, 16 not needed there. A note says when only part of a case was tried.
+391 cases. On a real tenant: 335 yes, 6 planned only, 34 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -509,7 +509,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 351 | A role whose rule says starts with, ends with or contains, with a hyphen, a space or signs in the value | The same people as in SailPoint are counted | analysis | Yes |
 | 352 | A role whose rule says department is Office, and there is a department "East Office" | Only the first are counted, in any capitals | analysis | Not yet |
 | 353 | A deployment opened before its plan is ready: a version planned again, changes brought back | The page waits, says what the plan is doing, and opens it. A plan that failed says why | versions, screens | Not yet |
-| 354 | A new source whose file names a user and no password, such as the domains and forests of Active Directory | Each is named in the plan, with where to enter it, before the deploy | secondlist | Not yet |
+| 354 | A new source whose file names a user and no password, such as the domains and forests of Active Directory | Each is named in the plan, with where to enter it, before the deploy | secondlist | Yes. Both users of a new directory source were named |
 | 355 | A role in the plan, the access in the directory: accounts created and put in the group for the people the plan counted | The same people in Active Directory, but for those SailPoint has a processing error for | live test | Yes |
 | 356 | People with a processing error in SailPoint among those who gain or lose a role | The plan says how many, and where to look | analysis | Not yet |
 | 357 | A source whose passwords stand in the file as tokens, one token in two places | Typed once on the deploy screen, sent with this deploy only; SailPoint's connection test passes | secretroute, buttons | Yes |
@@ -531,13 +531,13 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 373 | A changed transform or identity profile gives people other values, and a role that isn't in the deployment is given by them | The plan says at the top how many get or lose that role; when only some people were looked at and none of them is one, it names the role and what its rule looks at | reach | Yes. Nine people of 9,990 were named, and exactly these nine left the group in the directory |
 | 374 | Attribute sync that is on already, and more attributes are switched on | The ones that are on stay on, the new ones are added, and a rollback takes only the new ones back | everyfeature, reach | Yes. Three more on a real directory: fields changed there by hand were written back |
 | 375 | A file in Git names another object by its id alone, and that object has a file too | Its name is found, the order is right, and the id of the target is put in; two workflows that call each other work as well | forum | Yes, with two workflows |
-| 376 | A workflow calls another one by an id that no file, and nothing in the target, has | The plan says before the approval that the call will not work | forum | Not yet |
+| 376 | A workflow calls another one by an id that no file, and nothing in the target, has | The plan says before the approval that the call will not work | forum | Yes. The plan named the id |
 | 377 | A rollback of a deployment that created objects | They are deleted, after the page has listed them; clear the box to keep them | buttons, rollbackpart | Yes |
 | 378 | An owner is looked for by a name with a hyphen, by the user name or by email | The person is found | owners | Not yet |
 | 379 | A deployment with a connector rule that still waits for approval in SailPoint is rolled back | The app cancels its request, so nobody can approve it later. A newer request by somebody else stays. If SailPoint does not cancel it, the page says where to reject it | ruleapproval | Yes. The open request was cancelled in SailPoint by the app |
 | 380 | An earlier request for the same connector rule is still open | The plan says so before anybody approves it | ruleapproval | Yes. The plan said it before the approval |
 | 381 | SailPoint refuses the type or the code of a connector rule it took before | Nothing is written. The message names the type or the code and says that SailPoint Support can switch the new checks off | ruleapproval | Not yet |
-| 382 | A changed connector rule is approved in SailPoint after the checks, then rolled back | That is this deployment going live, so the app does not ask about a later change. Other code is still said | ruleapproval | Not yet |
+| 382 | A changed connector rule is approved in SailPoint after the checks, then rolled back | That is this deployment going live, so the app does not ask about a later change. Other code is still said | ruleapproval | Yes |
 | 383 | A connector rule is changed that sources have in their settings | The plan names the sources, and only the code counts as changed | ruleapproval | Yes. The plan named the source, and only the code counted as changed |
 | 384 | A source of Active Directory, Entra ID or SharePoint keeps its before and after rules in a list (nativeRules) | A rule that is missing stops the plan, the rule goes in before the source, and a changed rule names the source | needs, ruleapproval | Yes. On a real directory: the rule went in before the source, ran with the old and the new code, and the old code ran again after the rollback |
 | 385 | A comparison is older than the hours in Settings | It is made again by itself, and the page says when. Objects that are being chosen stay chosen, and the new list is offered | versions | Yes, on both servers, for the sandbox, Git and two tenants |

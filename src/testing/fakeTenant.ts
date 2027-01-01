@@ -282,7 +282,7 @@ export class FakeTenant {
 
   private doc(id: string): Record<string, any> {
     const i = this.identities[id];
-    return { id, name: i.name, displayName: i.name, inactive: this.inactiveIdentities.has(id), processingState: (i as any).processingState ?? 'OK', identityProfile: { name: i.profile }, attributes: { ...i.attributes }, access: i.access.map((a) => ({ ...a })), accounts: (this.accountsOn.get(id) ?? []).map((name) => ({ source: { name } })) };
+    return { id, name: i.name, displayName: i.name, ...(i.attributes.email ? { email: i.attributes.email } : {}), inactive: this.inactiveIdentities.has(id), processingState: (i as any).processingState ?? 'OK', identityProfile: { name: i.profile }, attributes: { ...i.attributes }, access: i.access.map((a) => ({ ...a })), accounts: (this.accountsOn.get(id) ?? []).map((name) => ({ source: { name } })) };
   }
 
   private search(index: string, query: string): Record<string, any>[] {

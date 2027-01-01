@@ -125,8 +125,9 @@ export function personFinder(client: IscClient | null, listed: PipelinePerson[])
     let person: KnownPerson | null = null;
     if (client) {
       const quote = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+      // "email" alone misses an address that is kept with capitals, and so a second person with the same one.
       const r = await client.request<any[]>('Find a person of a pipeline', 'POST', '/search/v1', {
-        params: { limit: 250 }, data: { indices: ['identities'], query: { query: want.map((n) => (n.includes('@') ? `email:${quote(n)} OR name:${quote(n)}` : `name:${quote(n)}`)).join(' OR ') } },
+        params: { limit: 250 }, data: { indices: ['identities'], query: { query: want.map((n) => (n.includes('@') ? `email:${quote(n)} OR attributes.email:${quote(n)} OR name:${quote(n)}` : `name:${quote(n)}`)).join(' OR ') } },
       });
       const hits = (r.data ?? []).filter((h) => want.includes(low(h?.name)) || want.includes(low(h?.email)));
       const ids = new Set(hits.map((h) => String(h.id)));

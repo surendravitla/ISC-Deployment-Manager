@@ -134,7 +134,9 @@ export async function searchPeople(target: IscClient, text: string, limit = 15):
   // SailPoint keeps "Smith-Jones" as two words, and a word with the hyphen in it finds neither: each part is asked for by itself.
   const parts = (w: string) => w.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const holds = (field: string, w: string) => parts(w).map((x) => `${field}:${x}*`).join(' AND ');
-  const one = (w: string) => { const e = escape(w); return `(${['name', 'displayName', 'attributes.uid'].filter(() => parts(w).length).map((f) => `(${holds(f, w)}) OR `).join('')}email:${e}*)`; };
+  // "email" is kept with its capitals: jane.doe@ doesn't find Jane.Doe@. Its words, before and after the @, are kept in small letters.
+  const mail = (w: string) => w.split('@').filter((x) => /[\p{L}\p{N}]/u.test(x)).map((x) => `attributes.email:${escape(x)}*`).join(' AND ');
+  const one = (w: string) => `(${['name', 'displayName', 'attributes.uid'].filter(() => parts(w).length).map((f) => `(${holds(f, w)}) OR `).join('')}${mail(w) ? `(${mail(w)}) OR ` : ''}email:${escape(w)}*)`;
   const r = await target.request<any[]>('Find people', 'POST', '/search/v1', {
     params: { limit },
     data: { indices: ['identities'], query: { query: words.map(one).join(' AND ') }, sort: ['displayName'] },
