@@ -35,10 +35,12 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
     ...(p.git ? [['Source', `${p.git.repository}, commit ${p.git.commit.slice(0, 12)}`]] : []),
   ], [1, 4]);
 
-  const notes = notesOf(p), every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => `${x.weight === 'break' ? `${kindOf(x.proof)}: ` : ''}${plainKeys(said(x))}${x.weight === 'break' && x.proof?.checked ? ` ${x.proof.checked}` : ''}${x.ref && notes.get(x.ref) ? ` Note from ${who(notes.get(x.ref)!.by)}: ${notes.get(x.ref)!.text}` : ''}`), breaks = told('break'), smaller = told('look');
+  const rules = (p.rulesChanged ?? []).map((c) => `Approval rules changed by ${who(c.by)} on ${moment(c.at)}${c.confirmedBy ? `, confirmed by ${who(c.confirmedBy)}` : ''}.`);
+  const notes = notesOf(p), every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => `${x.weight === 'break' ? `${kindOf(x.proof)}: ` : ''}${plainKeys(said(x))}${x.weight === 'break' && x.proof?.checked ? ` ${x.proof.checked}` : ''}${x.ref && notes.get(x.ref) ? ` Note from ${who(notes.get(x.ref)!.by)}: ${notes.get(x.ref)!.text}` : ''}${x.fact ? ` When this deploys: ${x.fact}` : ''}`), breaks = told('break'), smaller = told('look');
   if (p.blockers?.length) { d.heading('To be fixed before approval'); d.list(p.blockers.map(plainKeys)); }
   d.heading(`Needs attention in ${p.target}`);
   if (breaks.length) d.list(breaks.slice(0, 30)); else d.text(`Nothing in ${p.target} needs attention.`);
+  if (rules.length) d.list(rules);
   if (breaks.length > 30) d.text(`And ${breaks.length - 30} more, on the deployment's page.`);
   if (smaller.length) d.text(`${count(smaller.length, 'more point')} that ${smaller.length === 1 ? 'is' : 'are'} good to know ${smaller.length === 1 ? 'is' : 'are'} listed at the end.`);
 

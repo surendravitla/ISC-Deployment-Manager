@@ -1,0 +1,62 @@
+/**
+ * Who approves decides what reaches Production. With strict rules, one admin alone can't loosen them: a change waits for a second admin.
+ * Every change of these rules is named in the change reports that come after it.
+ */
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { ApprovalLevels } from './policy';
+import type { Settings } from './settings';
+import { writeAtomic } from './shared';
+
+export type Rules = { people: Settings['people']; stages: Settings['stages'] };
+export interface PendingRules { id: string; at: string; by: string; byId: string; base: string; rules: Rules; lines: [what: string, before: string, after: string][] }
+export interface RulesChange { at: string; by: string; confirmedBy?: string; lines?: [string, string, string][] }
+
+const file = (path: string): string => join(dirname(path), 'rules-pending.json');
+const history = (path: string): string => join(dirname(path), 'rules-history.jsonl');
+const plain = (r: Rules): Rules => ({ people: { ...r.people, lock_in_tenant: !!r.people.lock_in_tenant }, stages: r.stages });
+const sorted = (x: unknown): unknown => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sorted(v)])) : x);
+export const rulesHash = (r: Rules): string => createHash('sha256').update(JSON.stringify(sorted(plain(r)))).digest('hex').slice(0, 16);
+
+/** At least two levels, a change ticket, and only this copy of the app deploys. */
+export const isStrict = (p: { levels: Pick<ApprovalLevels, 'levels'>; require_ticket: boolean; lock_in_tenant?: boolean }): boolean => p.levels.levels.length >= 2 && p.require_ticket && !!p.lock_in_tenant;
+
+const WHEN = { always: 'always', production: 'Production only', risk: 'riskier changes' };
+const whoIs = (r: { groups: string[]; users: string[] }): string => [...r.groups.map((g) => `group ${g}`), ...r.users].join(', ') || 'anyone signed in';
+const flat = (r: Rules): Map<string, string> => {
+  const p = r.people, out = new Map<string, string>(), on = (x: unknown) => (x ? 'On' : 'Off');
+  const level = (where: string, l: ApprovalLevels['levels'] | null) => (l ?? []).forEach((x, i) => out.set(`${where}level ${i + 1}`, `${x.name}: ${x.count} from ${whoIs(x)}, ${WHEN[x.when]}`));
+  out.set('Levels of approval', String(p.levels.levels.length));
+  level('Approval ', p.levels.levels);
+  out.set('Other targets have their own levels', p.levels.other_levels ? `${p.levels.other_levels.length}` : 'No');
+  level('Other targets, ', p.levels.other_levels);
+  out.set('The developer writes notes first', on(p.levels.check));
+  for (const [k, n] of [['admins', 'Admins'], ['authors', 'Authors'], ['deployers', 'Deployers'], ['viewers', 'Who can open Deployments']] as const) out.set(n, k === 'admins' && !p[k].groups.length && !p[k].users.length ? 'SailPoint tenant admins' : whoIs(p[k]));
+  out.set("Approvers can't deploy what they approved", on(p.forbid_approver_as_deployer));
+  out.set('A change ticket is required', on(p.require_ticket));
+  out.set('Only this copy of the app may deploy', on(p.lock_in_tenant));
+  out.set('Tenant admins need to be listed too', on(p.open_listed_only));
+  out.set('Identity profiles need more care', on(p.guard_identity_profiles));
+  out.set('Remind after (hours)', String(p.reminder_hours));
+  out.set('An approval for Production is valid for (days)', String(p.valid_days_production));
+  out.set('An approval for other targets is valid for (days)', String(p.valid_days));
+  out.set('Deployment path', r.stages.map((s) => `${s.name}${s.requires_previous ? ' (after the one before)' : ''}`).join(', ') || 'one target');
+  return out;
+};
+/** What changes, in the words of the Settings page. */
+export function rulesDiff(before: Rules, after: Rules): PendingRules['lines'] {
+  const a = flat(before), b = flat(after), out = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).map((k): [string, string, string] => [k, a.get(k) ?? 'not there', b.get(k) ?? 'not there']);
+  return out.length || rulesHash(before) === rulesHash(after) ? out : [['Deployment path', 'as it was', 'other connections or settings of a target']];
+}
+
+export const pendingRules = (path: string | null | undefined): PendingRules | null => { try { return path && existsSync(file(path)) ? JSON.parse(readFileSync(file(path), 'utf8')) as PendingRules : null; } catch { return null; } };
+export const keepPending = (path: string, p: PendingRules): void => writeAtomic(file(path), JSON.stringify(p, null, 2) + '\n');
+export const dropPending = (path: string): void => rmSync(file(path), { force: true });
+
+export const noteRules = (path: string, c: RulesChange): void => appendFileSync(history(path), JSON.stringify(c) + '\n');
+/** The changes after this moment, the newest last. */
+export function rulesChangedSince(path: string | null | undefined, since: string): RulesChange[] {
+  if (!path || !existsSync(history(path))) return [];
+  return readFileSync(history(path), 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as RulesChange]; } catch { return []; } }).filter((c) => c.at > since).slice(-20);
+}

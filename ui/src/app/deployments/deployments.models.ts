@@ -5,7 +5,7 @@ import type { TextDiff } from '../../../../src/textdiff';
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
 /** What a check said: to fix, needs attention (found, or can't be checked), or good to know. */
-export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; proof?: { kind: 'found' | 'cant'; checked: string; call?: string; answer?: string }; ask?: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
+export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; proof?: { kind: 'found' | 'cant'; checked: string; call?: string; answer?: string }; ask?: string; fact?: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
 
 export interface DeploymentSummary {
   /** Who asked for it first, when somebody else planned it again. */
@@ -55,14 +55,16 @@ export interface PipelineKey { id: string; name: string; createdAt: string; by: 
 export interface InBrief {
   headline: string;
   /** What needs attention, in plain words, with what was read, the developer's note and the step planned for it. */
-  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; step: string | null }[];
+  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; fact?: string | null; step: string | null }[];
   lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
   people: { what: string; total: number; names: string[] }[];
   facts: [string, string][];
   production: boolean;
 }
 /** A step somebody does in SailPoint after the deployment. */
-export interface AfterStep { ref: string; text: string; by: string; person?: string; at: string; done?: { by: string; at: string } }
+export interface AfterStep { ref: string; text: string; by: string; person?: string; at: string; /** Said to be done, and the tenant says it isn't. */ claimed?: { by: string; at: string }; seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }
+/** The checks once more right before the deployment. */
+export interface Recheck { at: string; line: string; solved: { ref: string; text: string }[]; changed: { ref: string; before: string; now: string; checked: string }[]; added: { text: string; checked: string }[] }
 
 export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */
@@ -449,6 +451,7 @@ export interface DeploymentDetail extends DeploymentSummary {
   /** Full names, by user name in small letters. */
   names?: Record<string, string>;
   after?: AfterStep[];
+  recheck?: Recheck | null;
   points: Point[];
   /** The plan in a few plain sentences, for somebody who decides and need not be technical. */
   inBrief?: InBrief;
@@ -594,6 +597,7 @@ export interface RollbackObject { key: string; does: 'new' | 'changed' | 'delete
 export interface ActionState {
   /** Other deployments that change the same objects in the same tenant. */
   overlaps?: { id: string; ticket: string; kind: 'first' | 'newer' | 'later'; keys: string[] }[];
+  offPlan?: string | null;
   canDeploy: boolean;
   cannotDeployReason: string | null;
   canRollback: boolean;
@@ -754,6 +758,9 @@ export interface SettingsView {
   levelPeople?: { levels: (number | null)[]; other_levels: (number | null)[] };
   /** Approval rules of an older version that became levels. */
   carriedRules?: string[];
+  levelProblems?: { production: string | null; others: string | null };
+  strictRules?: boolean;
+  pendingRules?: { id: string; at: string; by: string; lines: [string, string, string][]; mine: boolean } | null;
   /** The settings lock kept in the target tenant. */
   lock?: SettingsLock;
   settings: Settings;

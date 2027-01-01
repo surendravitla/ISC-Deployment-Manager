@@ -292,8 +292,8 @@ test('while a deploy runs the app says how far it is, what it said, and when the
   assert.equal(p.done, 3);
   assert.equal(p.job?.slow, null);
   assert.ok(p.job!.log.some((l) => /asked the app to slow down: waiting 2 seconds/.test(l.text)));
-  // The deploy sends two imports (sources and transforms, then identity profiles); the wait added none.
-  assert.equal(env.prd.calls.filter((c) => c === 'POST /sp-config/v1/import').length, 2);
+  // The preview of the checks right before it, and two imports (sources and transforms, then identity profiles); the wait added none.
+  assert.equal(env.prd.calls.filter((c) => c === 'POST /sp-config/v1/import').length, 3);
   const s = listDeployments(o())[0];
   assert.equal(s.deployedBy, 'test-deployer');
   assert.deepEqual(s.approvedBy, ['test-approver']);

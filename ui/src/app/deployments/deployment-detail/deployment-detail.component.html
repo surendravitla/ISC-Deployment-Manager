@@ -64,10 +64,12 @@
             <div class="actions"><button class="btn" type="button" [attr.aria-pressed]="stepsAfter().has(x.ref)" (click)="toggleStep(x.ref)"><app-icon [name]="stepsAfter().has(x.ref) ? 'check' : 'plus'" />{{ stepsAfter().has(x.ref) ? 'Step added: add the members after the deployment' : 'Add "add the members" as a step after the deployment' }}</button></div>
             @if (stepsAfter().has(x.ref)) { <label class="field note"><span>Who does this step? (user name)</span><input type="text" maxlength="200" [ngModel]="personOf(x.ref)" (ngModelChange)="setPerson(x.ref, $event)"></label> }
           }
+          @if (x.fact) { <p class="answer"><strong>When this deploys:</strong> {{ x.fact }}</p> }
           @if (x.ask) { <p class="ask"><strong>Your note has to answer this:</strong> {{ x.ask }}</p> }
           <label class="field note"><span>Your note for the approvers</span><textarea rows="2" maxlength="500" placeholder="What you did about it, or why it is fine" [ngModel]="note(x.ref)" (ngModelChange)="setNote(x.ref, $event)"></textarea></label>
         } @else if (answers().get(x.ref); as a) {
           @if (a.note) { <p class="answer"><strong>{{ a.by }}:</strong> "{{ a.note }}"</p> }
+          @if (x.fact) { <p class="answer"><strong>When this deploys:</strong> {{ x.fact }}</p> }
           @if (a.step) { <p class="answer"><strong>After the deployment:</strong> {{ a.step }}</p> }
         }
       }</div>
@@ -84,6 +86,8 @@
         <p class="quiet small">For reference. People are found in {{ m.target }} by their email address. The app adds nobody to the group.</p> }</div>
   }
 </ng-template>
+
+<ng-template #plannedBox><label class="field"><span>Planned for (optional, {{ zoneNow() }})</span><input type="datetime-local" [ngModel]="plannedLocal()" (change)="setPlanned($any($event.target).value)" [disabled]="saving()"></label></ng-template>
 
 <ng-template #approvalFacts>
   @if (data(); as d) {
@@ -265,6 +269,7 @@
               <div class="breaks"><h3>Needs attention ({{ d.inBrief!.attention.length }})</h3>
                 @for (x of d.inBrief!.attention; track x.ref) { <div class="point"><p><strong>{{ x.kind }}:</strong> {{ inMyTime(x.text) | plain }}</p><ng-container *ngTemplateOutlet="proofOf; context: { $implicit: x }" />
                   @if (x.note) { <p class="answer"><strong>{{ x.by }}:</strong> "{{ x.note }}"</p> } @else { <p class="answer">The developer wrote no note about this.</p> }
+                  @if (x.fact) { <p class="answer"><strong>When this deploys:</strong> {{ x.fact }}</p> }
                   @if (x.step) { <p class="answer"><strong>After the deployment:</strong> {{ x.step }}</p> }</div> }
               </div>
             }
@@ -413,9 +418,22 @@
               <div class="panel-head"><h2 id="after-h">To do after the deployment</h2></div>
               <ul class="lines">@for (s of d.after; track s.ref) { <li><span class="mark" [class.ok]="s.done" [class.warn]="!s.done"><app-icon [name]="s.done ? 'check' : 'clock'" [size]="14" /></span><div><strong>{{ s.text }}</strong>
                 @if (!s.done) { <span class="sub">{{ full(s.person || s.by) }} does it. The deployment is finished when this is done.</span> }
-                @if (s.done) { <span class="sub">Done by {{ full(s.done.by) }}, {{ when(s.done.at) }}</span> } @else {
+                @if (!s.done && s.claimed) { <span class="sub warn-text">Marked done by {{ full(s.claimed.by) }}, {{ when(s.claimed.at) }}, but it isn't: {{ inMyTime(s.seen?.text ?? '') }}</span> } @else if (!s.done && s.seen) { <span class="sub">{{ inMyTime(s.seen.text) }}</span> }
+                @if (s.done) { <span class="sub">Done by {{ full(s.done.by) }}, {{ when(s.done.at) }}@if (s.done.checked) { . {{ inMyTime(s.done.checked) }} }</span> } @else {
                   <div class="actions"><button class="btn" type="button" (click)="showMembers(s.ref)" [attr.aria-expanded]="!!members()[s.ref]">{{ members()[s.ref] ? 'Hide the members' : 'Show the members in ' + source() }}</button><button class="btn" type="button" (click)="markDone(s.ref)" [disabled]="saving()"><app-icon name="check" />Mark as done</button></div>
                   <ng-container *ngTemplateOutlet="groupMembers; context: { $implicit: s.ref }" /> }</div></li> }</ul>
+            </section>
+          }
+
+          @if (d.recheck; as r) {
+            <section class="panel" aria-labelledby="again-h">
+              <div class="panel-head"><h2 id="again-h">Checked again right before the deployment</h2></div>
+              <p class="panel-note">{{ when(r.at) }}. {{ r.line }}@if (r.added.length) { Nothing was written. Plan again, write a note about it, and have it approved again. }</p>
+              @if (r.added.length + r.solved.length + r.changed.length) { <ul class="lines">
+                @for (x of r.added; track $index) { <li><span class="mark bad"><app-icon name="alert" [size]="14" /></span><div><strong>New:</strong> {{ inMyTime(x.text) | plain }}@if (x.checked) { <span class="sub">{{ inMyTime(x.checked) }}</span> }</div></li> }
+                @for (x of r.solved; track x.ref) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Solved:</strong> {{ inMyTime(x.text) | plain }}</div></li> }
+                @for (x of r.changed; track x.ref) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Changed:</strong> {{ inMyTime(x.now) | plain }}<span class="sub">In the plan: {{ inMyTime(x.before) | plain }}</span></div></li> }
+              </ul> }
             </section>
           }
 
@@ -895,15 +913,14 @@
               @if (c.open && c.mine) {
                 <p>Read {{ c.count === 1 ? 'the point' : 'the ' + c.count + ' points' }} that {{ c.count === 1 ? 'needs' : 'need' }} attention, and write a short note {{ c.count === 1 ? 'about it' : 'about each' }}. The approvers see {{ c.count === 1 ? 'the point and your note' : 'the points and your notes' }}.</p>
                 <p class="quiet" role="status">{{ noted() }} of {{ breaks().length }} {{ plural('note', breaks().length) }} written.@if (mayCopyNote()) { <button class="linklike" type="button" (click)="copyNote()">Use the first note for the empty ones</button> }</p>
+ @if (!d.deploy && (d.actions.canChange || d.actions.canDeploy)) { <ng-container *ngTemplateOutlet="plannedBox" /> }
                 <button class="btn" [class.btn-primary]="primary() === 'check'" type="button" (click)="sendForApproval()" [disabled]="saving() || running() || noted() < breaks().length"><app-icon name="check" />I checked {{ c.count === 1 ? 'it' : 'these' }}, send for approval</button>
               } @else if (!c.open && c.by && !brief()) { <p class="quiet">{{ full(c.by) }} wrote a note about everything that needs attention.</p> }
             }
             @if (d.approval.technical) { <p class="quiet">You are the first to approve. Read the plan and the changes: whoever approves after you relies on it, and sees your comment.</p> }
             @if (!brief()) { @for (x of d.approval.review ?? []; track x.name) { <p class="quiet"><app-icon name="check" /> {{ x.name }}: {{ x.text | plain }}</p> } }
             @if (!brief() && !(d.approval.check?.open && d.approval.check?.mine)) { <ng-container *ngTemplateOutlet="approvalFacts" /> }
-            @if (!d.deploy && (d.actions.canChange || d.actions.canDeploy)) {
-              <label class="field"><span>Planned for (optional, {{ zoneNow() }})</span><input type="datetime-local" [ngModel]="plannedLocal()" (change)="setPlanned($any($event.target).value)" [disabled]="saving()"></label>
-            }
+            @if (!(d.approval.check?.open && d.approval.check?.mine) && !d.deploy && (d.actions.canChange || d.actions.canDeploy)) { <ng-container *ngTemplateOutlet="plannedBox" /> }
             @if (brief() && d.approval.needed > 1) { <p class="quiet">{{ d.approval.have }} of {{ d.approval.needed }} approvals so far.</p> }
             @if (d.approval.tooFew) { <p class="bad-text" role="status">{{ d.approval.tooFew }}</p> }
             @if (d.approval.canDecide) {
@@ -962,6 +979,7 @@
               @if (cv.network) { <label class="tick"><input type="checkbox" [checked]="confirmAddress()" (change)="confirmAddress.set(!confirmAddress())"><span>{{ cv.network.address }} is still this computer's address, as SailPoint sees it</span></label> }
               @if (cv.signIn) { <label class="field"><span>Type {{ d.target }} to confirm the sign-in provider change</span><input type="text" autocomplete="off" [ngModel]="signInAck()" (ngModelChange)="signInAck.set($event)"></label> }
             }
+            @if (d.actions.offPlan) { <p class="warn-text" role="status"><app-icon name="clock" [size]="16" /> You would start this {{ inMyTime(d.actions.offPlan) }}. It goes into the change report.</p> }
             <button class="btn" [class.btn-primary]="primary() === 'deploy'" type="button" (click)="deploy()" [disabled]="running()"><app-icon name="arrow" />{{ d.actions.paused ? 'Resume deploy to ' : 'Deploy to ' }}{{ d.target }}</button>
           } @else if (d.actions.cannotDeployReason && !running()) { <p class="quiet">{{ d.actions.cannotDeployReason | plain }}</p> }
 

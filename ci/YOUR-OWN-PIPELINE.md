@@ -189,7 +189,7 @@ To take back only some objects, name them: `ROLL_BACK_ONLY="ROLE::Acme Finance, 
    | `ISCDM_APP_URL` | `https://deployments.acme.example`, the address of your app |
    | `ISCDM_APP_KEY` | The key, as a secret |
    | `APPROVE_IN` | `app` |
-   | `REVIEWERS` | With more than one level of approval: who approved the pull request, one on each line |
+   | `REVIEWERS` | With more than one level of approval: who approved the pull request, one on each line. That is level 1; levels 2 and 3 are approved in the app |
    | `NOTES` | The developer's notes about what needs attention, each on a line `Note 1a2b3c4d: the note`. Lines like that in commit messages are found without it |
 
 3. Replace the `approve` line, and your tool's own approval, with `wait`:

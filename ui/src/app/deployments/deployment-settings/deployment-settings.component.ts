@@ -50,7 +50,7 @@ export function differences(a: unknown, b: unknown, path = ''): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => differences(a[k], b[k], path ? `${path}.${k}` : k));
 }
 
-type Strictness = 'none' | 'second' | 'strict';
+type Strictness = 'none' | 'second' | 'strict' | 'custom';
 
 const at = (o: unknown, path: string): unknown => path.split('.').reduce((x: any, k) => x?.[k], o);
 
@@ -110,6 +110,7 @@ const SECTION_NAMES: Record<string, string> = {
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
   extras: 'features, values per tenant, secrets and Git',
   'changed-outside': 'the settings file was changed outside the app', 'accepted-outside-change': 'accepted a change made outside the app',
+  'rules-asked': 'asked to change the approval rules', 'rules-confirmed': 'confirmed a change of the approval rules', 'rules-refused': 'refused a change of the approval rules', 'rules-taken-back': 'took back a change of the approval rules',
   'settings-lock-on': 'locked the settings', 'settings-lock-off': 'removed the settings lock',
 };
 
@@ -393,11 +394,12 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
       void this.table()?.load(true);
       const changed = (r.changed ?? []).map((k) => SECTION_NAMES[k] ?? k);
       void this.frame.load().catch(() => undefined);
-      this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.` : 'Nothing had changed.');
+      const waits = r.pendingRules?.mine && r.pendingRules.id !== v.pendingRules?.id ? ' The change of the approval rules waits until a second admin confirms it.' : '';
+      this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.${waits}` : waits.trim() || 'Nothing had changed.');
     } catch (e) {
       const msg = (e as Error).message;
       const lines = msg.split('\n- ');
-      this.problems.set(lines.length > 1 ? lines.slice(1) : [msg]);
+      this.problems.set(lines.length > 1 ? lines.slice(1) : [msg.replace(/^Not saved[.:] /, '')]);
       window.scrollTo({ top: 0 });
     } finally {
       this.saving.set(false);
@@ -453,9 +455,10 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
 
   /** How strict approvals are, in one choice. It fills in the rules below it, and touches no feature. */
   readonly strictness: { id: Strictness; label: string; detail: string }[] = [
-    { id: 'none', label: 'No approval', detail: 'One person can plan and deploy alone. For trying the app out, or a tenant that only you use.' },
-    { id: 'second', label: 'A second person approves', detail: "Someone other than the author has to approve, and whoever approves can't be the one who deploys. Right for most teams." },
-    { id: 'strict', label: 'Strict, for audited companies', detail: 'A second person approves, and every deployment also needs a change ticket. After each deploy, every object is read back and compared with the plan.' },
+    { id: 'none', label: 'No approval', detail: 'No level. One person can plan and deploy alone. For trying the app out, or a tenant that only you use.' },
+    { id: 'second', label: 'A second person approves', detail: "1 level. Someone other than the author has to approve, and whoever approves can't be the one who deploys. Right for most teams." },
+    { id: 'strict', label: 'Strict, for audited companies', detail: 'At least 2 levels and a change ticket. Only this copy of the app may deploy. After each deploy, every object is read back and compared with the plan. Once saved, a change of these rules waits until a second admin confirms it, so you need two admins.' },
+    { id: 'custom', label: 'Custom', detail: 'The rules below are a mix of your own. Choosing one of the others changes them.' },
   ];
 
   /** How many levels there are. What is there already stays; a new one gets the usual name. */
@@ -483,21 +486,41 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   strictnessNow(): Strictness | null {
     const d = this.draft();
     if (!d) return null;
-    const p = d.people;
-    if (!p.levels.levels.length) return p.require_ticket ? null : 'none';
-    if (!p.forbid_approver_as_deployer) return null;
-    return p.require_ticket && d.checks.config_check_after_deploy ? 'strict' : 'second';
+    const p = d.people, l = p.levels.levels, others = p.levels.other_levels, lock = !!p.lock_in_tenant;
+    if (!l.length && !others?.length && !p.require_ticket && !lock) return 'none';
+    if (!p.forbid_approver_as_deployer || l[0]?.when !== 'always') return 'custom';
+    if (l.length === 1 && !others && !p.require_ticket && !lock) return 'second';
+    return l.length >= 2 && others?.length !== 0 && p.require_ticket && lock && d.checks.config_check_after_deploy ? 'strict' : 'custom';
   }
 
+  /** One choice for all of it: the levels follow it, and a level that is changed later shows it as Custom. */
   setStrictness(to: Strictness): void {
     const d = this.draft();
-    if (!d) return;
-    const second = to !== 'none';
-    if (!second) Object.assign(d.people.levels, { levels: [], other_levels: null }); else if (!d.people.levels.levels.length) this.setLevels(false, 1);
-    d.people.forbid_approver_as_deployer = second;
-    d.people.require_ticket = to === 'strict';
-    if (to === 'strict') d.checks.config_check_after_deploy = true;
+    if (!d || to === 'custom') return;
+    const l = d.people.levels, strict = to === 'strict';
+    if (to === 'none') this.setLevels(false, 0);
+    else if (to === 'second') this.setLevels(false, 1);
+    else if (l.levels.length < 2) this.setLevels(false, 2);
+    if (to !== 'none') l.levels[0].when = 'always';
+    if (!strict || !l.other_levels?.length) l.other_levels = null;
+    d.people.forbid_approver_as_deployer = to !== 'none';
+    d.people.require_ticket = strict;
+    d.people.lock_in_tenant = strict;
+    if (strict) d.checks.config_check_after_deploy = true;
     this.touched();
+  }
+
+  /** What is said about the saved levels says nothing about changed ones. */
+  levelsChanged(): boolean { const a = this.view()?.settings.people, b = this.draft()?.people; return JSON.stringify([a?.levels, a?.authors, a?.deployers, a?.forbid_approver_as_deployer]) !== JSON.stringify([b?.levels, b?.authors, b?.deployers, b?.forbid_approver_as_deployer]); }
+  /** A change of the approval rules that waits for a second admin. */
+  async answerRules(yes: boolean): Promise<void> {
+    const p = this.view()?.pendingRules;
+    if (!p) return;
+    this.saving.set(true); this.problems.set([]); this.savedNote.set(null);
+    try {
+      this.take(await this.api.answerRules(p.id, yes));
+      this.savedNote.set(yes ? 'Confirmed. New deployments use these rules from now on.' : p.mine ? 'Taken back. The rules stay as they were.' : 'Refused. The rules stay as they were.');
+    } catch (e) { this.problems.set([(e as Error).message]); } finally { this.saving.set(false); }
   }
 
   readonly featureGroups = computed(() => {

@@ -51,7 +51,7 @@ import { IscClient, IscError } from './client';
 import { compare, hasDrift, toMarkdown } from './drift';
 import { configuredChannels, notify, ticketStatus } from './integrations';
 import { deployRun, planRun, recordDecision, rollbackRun, verifyRun, watchRun } from './lifecycle';
-import { Approval, CHECK_KEYS, Checks, Policy, asLevels, checkPlan, loadPolicy, openApprovals, resolveChecks, stagesOf } from './policy';
+import { Approval, CHECK_KEYS, Checks, Policy, asLevels, checkPlan, loadPolicy, openApprovals, requirementsNow, resolveChecks, stagesOf, writersOf } from './policy';
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
@@ -110,7 +110,7 @@ function workflowStateOf(a: Args): 'follow' | 'off' | undefined {
   if (v && v !== 'follow' && v !== 'off') throw new IscError('--workflow-state is follow or off.');
   return (v || undefined) as 'follow' | 'off' | undefined;
 }
-const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'replace-own', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'yes', 'help']);
+const BOOLEAN_FLAGS = new Set(['all-sources', 'delete-added', 'undo-later', 'replace-own', 'pull-request', 'skip-analysis', 'normalized', 'reject', 'skip-sources', 'replace-secrets', 'yes', 'help']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { _: [] };
@@ -559,6 +559,15 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         return problems.length ? 1 : 0;
       }
       case 'approve': {
+        if (a['pull-request']) {
+          // Who approved the pull request did the first of several levels. Where there is one level only, the tool asks for it.
+          const r = new Run(need(a, 'run')), p = r.load<Plan>('plan.json'), who = actor(a, 'approver'), all = r.load<Approval[]>('approvals.json', []), first = requirementsNow(policy, p).find((x) => x.level === 1);
+          if (!first || requirementsNow(policy, p).length < 2 || writersOf(p).has(who.toLowerCase()) || all.some((x) => x.approver.toLowerCase() === who.toLowerCase())) return 0;
+          r.save('approvals.json', [...all, { approver: who, decision: 'approve', level: 1, levelName: first.name, pullRequest: true, at: new Date().toISOString(), bundleHash: p.bundleHash, comment: `Pull request approved by ${who}.` }]);
+          r.audit('approve', who, { comment: 'Pull request' });
+          log(`${first.name}: the pull request was approved by ${who}`);
+          return 0;
+        }
         const rec = await recordDecision(new Run(need(a, 'run')), policy, null, actor(a, 'approver'), a.reject ? 'reject' : 'approve', str(a, 'comment'));
         log(`${rec.decision}d by ${rec.approver} for bundle ${rec.bundleHash.slice(0, 12)}`);
         const left = (() => { const r = new Run(need(a, 'run')); const p = r.load<Plan>('plan.json'); return openApprovals(policy, p, r.load<Approval[]>('approvals.json', []), p.bundleHash); })();

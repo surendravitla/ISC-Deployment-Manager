@@ -152,7 +152,7 @@ test('people sign in with the sandbox tenant and the group is in the target, whe
 
 test('a group that does not exist is not saved, since nobody could approve or deploy then', async () => {
   policy();
-  env.prd.groups['Acme Approvers'] = { id: 'wg-1', members: [{ id: 'prd-0042', name: 'Ada of Acme' }] } as any;
+  env.prd.groups['Acme Approvers'] = { id: 'wg-1', members: [{ id: 'prd-0042', name: 'Ada of Acme' }, { id: 'prd-0043', name: 'Ben of Acme' }] } as any;
   clearGroupCache();
   const admin = { name: 'Avery Acme', identityId: null, authorities: ['ORG_ADMIN'] };
   const { handleRequest } = await import('../src/requests');

@@ -36,9 +36,12 @@ import { fromDifference, TextDiff, textDiff } from './textdiff';
 import { compare, compareForDeploy } from './drift';
 import { configuredChannels, ticketStatus, ticketSystemReady, TicketStatus } from './integrations';
 import { readLock, removeLock, writeLock } from './settingslock';
+import { RECHECK_FILE, Recheck, recheckLine } from './recheck';
+import { levelProblems } from './levelcheck';
+import { PendingRules, Rules, dropPending, isStrict, keepPending, noteRules, pendingRules, rulesChangedSince, rulesDiff, rulesHash } from './ruleschange';
 import { JobRecord, getJob, isBusy, startJob, stepsRunningHere } from './jobs';
 import { deleteWarning } from './cleanup';
-import { AfterStep, InBrief, inBrief, reviewed } from './approver';
+import { AfterStep, InBrief, inBrief, offPlan, reviewed } from './approver';
 import { AFTER_FILE, announce, askForApproval, namesInRun, stepsAfter, finishTicket, remindStep, askedOf, asksFor, nextLevel, deployRun, planRun, decisionOn, remindPaused, rollbackRun, verifyAfterDeploy, verifyRun, watchRun, whatChanges } from './lifecycle';
 import { plainError, plainKeys, rollbackLines, verifyFailure } from './words';
 import { applyTenantValues, valueFor } from './tenantvalues';
@@ -72,7 +75,7 @@ import { zip } from './zip';
 import { builtConnector, connectorInZip, nameInside, problemsInside } from './connectorbuild';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
-import { Member, Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
+import { Member, Viewer, checkRole, clearGroupCache, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock, writeAtomic, makeDir, mustBeThere } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
@@ -298,6 +301,8 @@ export interface LockState {
   tenants?: string[];
   /** Set by another copy of the app: its address, or empty when it didn't say. */
   elsewhere?: string;
+  /** Set with strict rules: changing them takes a second admin. */
+  strict?: boolean;
 }
 
 const lockSeen = new Map<string, { until: number; state: LockState }>();
@@ -334,7 +339,7 @@ export async function lockState(o: EngineOptions, fresh = false): Promise<LockSt
       const rec = await readLock(c);
       if (rec) {
         const other = !!rec.home && rec.home !== home;
-        state = { ...none, on: true, matches: !other && rec.hash === hash, by: rec.by, at: rec.at, tenant: c.tenantName, ...(other ? { elsewhere: rec.address ?? '' } : {}) };
+        state = { ...none, on: true, matches: !other && rec.hash === hash, by: rec.by, at: rec.at, tenant: c.tenantName, ...(rec.strict && !other ? { strict: true } : {}), ...(other ? { elsewhere: rec.address ?? '' } : {}) };
       }
     } catch {
       // The tenant can't be asked (no connection, or this sign-in may not read transforms): nothing to compare with.
@@ -835,6 +840,8 @@ export interface ApprovalState {
 }
 
 export interface ActionState {
+  /** It would start well before or after the planned time: said before the button is pressed. */
+  offPlan: string | null;
   /** Other deployments that change the same objects in the same tenant. */
   overlaps: Overlap[];
   canDeploy: boolean;
@@ -943,6 +950,8 @@ export interface DeploymentDetail extends DeploymentSummary {
   names: Record<string, string>;
   /** What somebody does in SailPoint after the deployment, as the developer wrote it down. */
   after: AfterStep[];
+  /** The checks once more right before the deployment, and what was different. */
+  recheck: (Recheck & { line: string }) | null;
   /** The same plan for somebody who decides and need not be technical. */
   inBrief: InBrief;
   approvals: Approval[];
@@ -1199,6 +1208,7 @@ async function actionState(o: EngineOptions, run: Run, viewer: Viewer | null): P
     heldReason = READ_ONLY;
   }
   return {
+    offPlan: deployReason === null && !run.has('deploy.json') && !run.has('deploy-journal.json') ? offPlan(run.load<Plan>('plan.json').plannedFor, new Date()) : null,
     canDeploy: deployReason === null, cannotDeployReason: deployReason, canRollback: rollbackReason === null, canRollbackSome: some && !run.has(PIPELINE_FILE), canVerify: !cannotVerify(o, run) && !run.has(PIPELINE_FILE) && !!viewer && (await checkRole(policy, 'deployers', viewer, client(o, 'target'))).allowed, cannotRollbackReason: rollbackReason, busy, addedObjects, paused, overlaps,
     leftToDelete, goesOnDeleting: resumeTimers.has(`${run.id}:cleanup`), canRetryCleanup: cleanupReason === null, cannotRetryCleanupReason: leftToDelete.length ? cleanupReason : null,
     secretsNotSet: pipelineOf(run) || run.has('deploy.json') && !pausedJournal(run) ? [] : ((q) => secretsNotSet(q.coverage, q.target, q.stage ?? ''))(run.load<Plan>('plan.json')), heldBack: held, canDeployHeldBack: heldReason === null, cannotDeployHeldBackReason: held.length ? heldReason : null,
@@ -1255,7 +1265,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     ...levelsOf(policy, p).flatMap((l) => l.users), ...policy.roles.deployers.users.slice(0, 5)]);
   const approval = await approvalState(o, run, viewer);
   return {
-    names, after: stepsNow(run, p),
+    names, after: stepsNow(run, p), recheck: ((r) => (r && r.bundleHash === p.bundleHash ? { ...r, line: recheckLine(r) } : null))(run.load<Recheck | null>(RECHECK_FILE, null)),
     ...summary(run, dataDirOf(o), policyOf(o)),
     plan: p,
     points: points(p, approval.planBlockers),
@@ -1362,6 +1372,46 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));
 }
 
+/** When the last deployment to this target was made. */
+const lastDeployedAt = (o: EngineOptions, stage: string): string | null => listDeployments(o).filter((x) => x.deployedAt && (x.stage || 'target') === stage).map((x) => x.deployedAt!).sort().at(-1) ?? null;
+
+/** What the tenant says about a step: done, or not yet. Null: the app can't read it, so whoever did it is believed. */
+async function stepSeen(o: EngineOptions, run: Run, ref: string): Promise<{ done: boolean | null; text: string }> {
+  const p = run.load<Plan>('plan.json'), x = points(p, []).find((y) => y.ref === ref && GROUP.test(y.id ?? '')), c = runTarget(o, p);
+  if (!x) return { done: null, text: '' };
+  const name = x.key!.split('::').slice(1).join('::'), at = () => moment(now());
+  clearGroupCache();
+  try {
+    const n = (await groupMembers(c, name)).length;
+    return { done: n > 0, text: `${name} has ${n} ${n === 1 ? 'member' : 'members'} in ${c.tenantName}. Read ${at()}.` };
+  } catch (e) {
+    if (/^Governance group .* not found in /.test((e as Error).message)) return { done: false, text: `${name} is not in ${c.tenantName}. Read ${at()}.` };
+    return { done: null, text: `The app could not read ${name} in ${c.tenantName}: ${(e as Error).message.slice(0, 200)}` };
+  }
+}
+
+/** Steps the app can see for itself are looked at every quarter of an hour, and closed when the tenant says so. */
+async function lookAtSteps(o: EngineOptions, run: Run, at: Date): Promise<void> {
+  for (const s of stepsAfter(run).filter((x) => !x.done && (!x.seen || at.getTime() - Date.parse(x.seen.at) >= 15 * 60_000))) await keepStep(o, run, s.ref, null, await stepSeen(o, run, s.ref));
+}
+
+async function keepStep(o: EngineOptions, run: Run, ref: string, who: string | null, seen: { done: boolean | null; text: string }): Promise<void> {
+  let last = false;
+  await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
+    const l = stepsAfter(run), x = l.find((y) => y.ref === ref);
+    if (!x) throw new EngineError('This step is no longer there.', 404);
+    if (x.done) return;
+    if (seen.text) x.seen = { at: now(), text: seen.text };
+    if (who) x.claimed = { by: who, at: now() };
+    if (seen.done || (who && seen.done === null)) { x.done = { by: x.claimed?.by ?? 'The app', at: now(), ...(seen.text ? { checked: seen.text } : {}) }; run.audit('step-done', x.done.by, { step: x.text, ...(seen.text ? { checked: seen.text } : {}) }); }
+    else if (who) run.audit('step-not-done', who, { step: x.text, checked: seen.text });
+    run.save(AFTER_FILE, l);
+    last = l.every((y) => y.done);
+    run.save('report.html', render(run));
+  });
+  if (last && run.load<VerifyResult | null>('verify.json', null)?.passed && !run.has('rollback.json')) await finishTicket(run, policyOf(o), who ?? 'The app', true);
+}
+
 /** Steps whose point is gone from a plan made again are left out; once deployed they all stay. */
 function stepsNow(run: Run, p: Plan): AfterStep[] {
   const l = stepsAfter(run);
@@ -1442,19 +1492,9 @@ export async function stepDone(o: EngineOptions, id: string, viewer: Viewer | nu
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const run = mustRun(o, id);
   if (!(await isAuthorOrAdmin(o, run, viewer)) && !(await checkRole(policyOf(o), 'deployers', viewer, client(o, 'target'))).allowed) throw new EngineError('The person who made this change or a deployer marks a step as done.', 403);
-  let last = false;
-  await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
-    const l = stepsAfter(run), x = l.find((y) => y.ref === ref);
-    if (!x) throw new EngineError('This step is no longer there.', 404);
-    if (!run.has('deploy.json')) throw new EngineError('This step comes after the deployment.', 409);
-    if (x.done) return;
-    x.done = { by: viewer.name, at: now() };
-    run.save(AFTER_FILE, l);
-    run.audit('step-done', viewer.name, { step: x.text });
-    last = l.every((y) => y.done);
-    run.save('report.html', render(run));
-  });
-  if (last && run.load<VerifyResult | null>('verify.json', null)?.passed && !run.has('rollback.json')) await finishTicket(run, policyOf(o), viewer.name, true);
+  if (!run.has('deploy.json')) throw new EngineError('This step comes after the deployment.', 409);
+  if (!stepsAfter(run).some((x) => x.ref === ref)) throw new EngineError('This step is no longer there.', 404);
+  await keepStep(o, run, ref, viewer.name, await stepSeen(o, run, ref));
   return getDeployment(o, id, viewer);
 }
 
@@ -1977,7 +2017,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
       developerChecks: true,      dataDir: dataDirOf(o), bringsBack: req.restore?.run === BASELINE,
-      ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, plannedFor: dayOf(req.plannedFor ?? dayBefore), canaryIds: canaries,
+      ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, plannedFor: dayOf(req.plannedFor ?? dayBefore), rulesChanged: rulesChangedSince(o.policyPath, lastDeployedAt(o, stage.name) ?? new Date(Date.now() - 30 * 86_400_000).toISOString()), canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again || !!rename, rename, sandbox: sandboxOf(o), nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
@@ -2219,6 +2259,7 @@ async function beginDeploy(o: EngineOptions, id: string, viewer: Viewer | null, 
   if (confirm.length) throw new EngineError(confirm.join(' '), 400);
   setDeployInputs(run.id, inputs);
   if (Object.keys(inputs.typed ?? {}).length) run.audit('secrets-typed', who.name, { objects: Object.keys(inputs.typed ?? {}), fields: Object.values(inputs.typed ?? {}).reduce((n: number, f) => n + Object.keys(f as object).length, 0) });
+  if (a.offPlan) run.audit('started-off-plan', who.name, { when: a.offPlan });
   const dst = runTarget(o, run.load<Plan>('plan.json'));
   const policy = policyOf(o);
   return startJob(dataDirOf(o), 'deploy', run.id, who.name, async (step) => {
@@ -2530,14 +2571,18 @@ export async function runApprovalReminders(o: EngineOptions, at = new Date()): P
 /** Reminds whoever does a step after a deployment, as often as approvers are reminded. */
 export async function runStepReminders(o: EngineOptions, at = new Date()): Promise<string[]> {
   const policy = policyOf(o), every = policy.approval_reminder_hours * 3600_000, out: string[] = [];
-  if (!every || !existsSync(o.runsDir)) return out;
+  if (!existsSync(o.runsDir)) return out;
   for (const d of readdirSync(o.runsDir)) {
     const run = openRun(o, d), left = run?.has('deploy.json') && !run.has('rollback.json') ? stepsAfter(run).filter((x) => !x.done) : [];
     if (!run || !left.length) continue;
+    await lookAtSteps(o, run, at).catch(() => undefined);
+    const open = stepsAfter(run).filter((x) => !x.done);
+    if (!every || !open.length) continue;
     const ev = run.events(), sent = ev.filter((e) => e.event === 'step-reminder'), from = Date.parse(sent.at(-1)?.at ?? run.load<{ at: string }>('deploy.json').at);
-    if (sent.length >= MOST_REMINDERS || at.getTime() - from < every) continue;
+    // Until it is done: nothing else says that the deployment is not finished.
+    if (at.getTime() - from < every) continue;
     run.audit('step-reminder', 'reminder', { number: sent.length + 1 });
-    for (const s of left) await remindStep(run, policy, client(o, 'target'), s);
+    for (const s of open) await remindStep(run, policy, client(o, 'target'), s);
     out.push(run.id);
   }
   return out;
@@ -3396,6 +3441,9 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
   const current = readSettings(o.policyPath ?? null);
   const counted = (l: { groups: string[]; users: string[] }[] | null) => Promise.all((l ?? []).map((x) => peopleIn(x, [], target)));
   return {
+    levelProblems: await levelProblems(current.people, target).catch(() => ({ production: null, others: null })),
+    strictRules: !!lock.strict || isStrict({ ...current.people, lock_in_tenant: lock.on }),
+    pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer) } : null))(r.allowed ? pendingRules(o.policyPath) : null),
     approvalPath: stages(o).map((s) => { const tenant = stageClient(s)?.tenantName ?? ''; return { stage: s.name, tenant, production: isProduction(policy, { stage: s.name, target: tenant }) }; }),
     levelPeople: { levels: await counted(policy.approval_levels.levels), other_levels: await counted(policy.approval_levels.other_levels) },
     carriedRules: policy.carried ?? [],
@@ -3567,7 +3615,42 @@ export async function proxyProblem(net: { proxy: string; no_proxy: string; ca_fi
   }
 }
 
-export async function saveSettings(o: EngineOptions, viewer: Viewer | null, input: unknown, version: string): Promise<SettingsView & { changed: string[] }> {
+/** The rules for approvals as they stand: the people, the levels, the path, and whether only this copy deploys. */
+const rulesNow = (o: EngineOptions, lockOn: boolean): Rules => { const s = readSettings(o.policyPath ?? null); return { people: { ...s.people, lock_in_tenant: lockOn }, stages: s.stages }; };
+
+/** Every approver and admin hears of it at once, whatever is chosen under Notifications. */
+async function tellRules(o: EngineOptions, heading: string, lead: string, todo: string, lines: PendingRules['lines']): Promise<void> {
+  const policy = policyOf(o), c = client(o, 'target');
+  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead, todo, facts: lines.slice(0, 25).map(([k, a, b]) => [k, `${a}, now ${b}`]) }, c).catch(() => []);
+}
+
+/** A second admin confirms what another one asked for. */
+export async function confirmRules(o: EngineOptions, viewer: Viewer | null, id: string): Promise<SettingsView & { changed: string[] }> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  await mustHaveRole(o, 'admins', viewer);
+  const p = pendingRules(o.policyPath);
+  if (!p || p.id !== id) throw new EngineError('This change is no longer waiting. Load the page again.', 409);
+  if (samePerson(p, viewer)) throw new EngineError('You asked for this change, so another admin confirms it.', 403);
+  const lock = await lockState(o, true), now = rulesNow(o, lock.on);
+  if (rulesHash(now) !== p.base) { dropPending(o.policyPath!); throw new EngineError('The rules changed since this was asked for, so it no longer fits. Ask for it again.', 409); }
+  return saveSettings(o, viewer, { ...readSettings(o.policyPath!), ...p.rules }, versionOf(o.policyPath!), p);
+}
+
+/** Another admin refuses it, or the one who asked takes it back. */
+export async function refuseRules(o: EngineOptions, viewer: Viewer | null, id: string): Promise<SettingsView> {
+  if (!viewer) throw new EngineError('Sign in first.', 401);
+  await mustHaveRole(o, 'admins', viewer);
+  const p = pendingRules(o.policyPath);
+  if (!p || p.id !== id) throw new EngineError('This change is no longer waiting. Load the page again.', 409);
+  dropPending(o.policyPath!);
+  const own = samePerson(p, viewer);
+  noteSettings(o.policyPath!, viewer.name, own ? 'rules-taken-back' : 'rules-refused');
+  await tellRules(o, 'The approval rules stay as they are', `${viewer.name} ${own ? 'took back the change' : `refused the change that ${p.by} asked for`}.`, 'Nothing. The rules stay as they were.', []);
+  return getSettings(o, viewer);
+}
+const samePerson = (p: PendingRules, v: Viewer): boolean => p.by.toLowerCase() === v.name.toLowerCase() || (!!p.byId && p.byId === v.identityId);
+
+export async function saveSettings(o: EngineOptions, viewer: Viewer | null, input: unknown, version: string, confirms?: PendingRules): Promise<SettingsView & { changed: string[] }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   if (!o.policyPath) throw new EngineError('This server has no policy file to save to (set ISCDM_POLICY).', 400);
   await mustHaveRole(o, 'admins', viewer);
@@ -3609,6 +3692,12 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   const target = client(o, 'target');
   // A lock of another copy of the app is not this one's to change, whoever asks: that would take the company's rules away.
   const ours = lock.elsewhere === undefined;
+  const was0 = rulesNow(o, lock.on), next: Rules = { people: { ...settings.people, lock_in_tenant: ours ? wantLock : lock.on }, stages: settings.stages }, rulesChange = rulesHash(was0) !== rulesHash(next);
+  // Levels that can't be finished would only show when a deployment waits for good.
+  if (rulesChange) {
+    const wrong = await levelProblems(settings.people, signIn);
+    if (wrong.production) throw new EngineError(`Not saved. For Production: ${wrong.production}`, 400);
+  }
   if (ours && (lock.on || wantLock)) {
     if (!target) throw new EngineError('Not saved: the settings lock needs the target tenant connection.', 400);
     if (!(await tenantAdminStatus(viewer, target)).isTenantAdmin) {
@@ -3630,8 +3719,19 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
       }
     }
   };
-  if (wanted) await mark(true);
   const policyPath = o.policyPath;
+  // With strict rules one admin alone doesn't change them: the rest is saved, and this waits for another admin.
+  if (rulesChange && !confirms && (lock.strict || isStrict(was0.people))) {
+    const lines = rulesDiff(was0, next), rest = { ...settings, people: { ...settings.people, ...was0.people }, stages: was0.stages };
+    // A file that was edited outside the app is not taken over by one admin either.
+    if (!lock.matches) throw new EngineError(`Not saved: the settings file was changed outside the app, and the rules are strict. Put the file back as it was (policy.previous.json beside it is the one before the last save), then make your change here.`, 409);
+    const saved = JSON.stringify(rest) === JSON.stringify(readSettings(policyPath)) ? [] : (await saveSettings(o, viewer, rest, version)).changed;
+    keepPending(policyPath, { id: randomUUID(), at: new Date().toISOString(), by: viewer.name, byId: viewer.identityId ?? '', base: rulesHash(was0), rules: next, lines });
+    noteSettings(policyPath, viewer.name, 'rules-asked');
+    await tellRules(o, 'The approval rules are about to change', `${viewer.name} wants to change the approval rules. Nothing changes before a second admin confirms it.`, 'An admin other than this person opens Settings, People and approvals, and confirms or refuses it.', lines);
+    return { ...(await getSettings(o, viewer)), changed: saved };
+  }
+  if (wanted) await mark(true);
   const changed = await withLock(dataDirOf(o), 'settings', 'Settings', () => {
     // Checked again under the lock: another computer may have saved in between.
     if (version !== versionOf(policyPath)) {
@@ -3648,7 +3748,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     const site = process.env.WEBSITE_URL ?? '';
     for (const c of lockTenants(o)) {
       try {
-        if (wantLock) await writeLock(c, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name, home: homeOf(o, true), ...(site && !/\/\/(localhost|127\.)/.test(site) ? { address: site } : {}) });
+        if (wantLock) await writeLock(c, { hash: versionOf(policyPath), at: new Date().toISOString(), by: viewer.name, home: homeOf(o, true), ...(site && !/\/\/(localhost|127\.)/.test(site) ? { address: site } : {}), ...(isStrict({ ...settings.people, lock_in_tenant: true }) ? { strict: true } : {}) });
         else await removeLock(c);
       } catch (e) {
         lockSeen.clear();
@@ -3657,6 +3757,15 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     }
     lockSeen.clear();
     if (wantLock !== lock.on) noteSettings(policyPath, viewer.name, wantLock ? 'settings-lock-on' : 'settings-lock-off');
+  }
+  if (rulesChange) {
+    const lines = rulesDiff(was0, next);
+    noteRules(policyPath, { at: new Date().toISOString(), by: confirms?.by ?? viewer.name, ...(confirms ? { confirmedBy: viewer.name } : {}), lines });
+    dropPending(policyPath);
+    if (confirms) {
+      noteSettings(policyPath, viewer.name, 'rules-confirmed');
+      await tellRules(o, 'The approval rules changed', `${confirms.by} changed the approval rules, and ${viewer.name} confirmed it.`, 'Nothing, if you know about it. If not, ask one of them.', lines);
+    }
   }
   return { ...(await getSettings(o, viewer)), changed };
 }

@@ -41,6 +41,12 @@
     @if (problems().length) {
       <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><strong>Not saved. Please fix:</strong><ul>@for (p of problems(); track $index) { <li>{{ p }}</li> }</ul></div></div>
     }
+    @if (view()?.pendingRules; as w) {
+      <div class="callout warn" role="status" id="rules-wait"><app-icon name="lock" [size]="20" /><div>
+        <p><strong>{{ w.mine ? 'Your change of the approval rules waits for a second admin.' : w.by + ' wants to change the approval rules.' }}</strong> Asked {{ when(w.at) }}. The rules stay as they are until {{ w.mine ? 'another admin confirms it' : 'you confirm it' }}.</p>
+        <ul class="plain small">@for (l of w.lines; track $index) { <li><strong>{{ l[0] }}:</strong> {{ l[1] }}, would be {{ l[2] }}</li> }</ul>
+        <div class="actions">@if (!w.mine) { <button class="btn btn-primary" type="button" [disabled]="saving()" (click)="answerRules(true)"><app-icon name="check" />Confirm the change</button> }<button class="btn" type="button" [disabled]="saving()" (click)="answerRules(false)">{{ w.mine ? 'Take it back' : 'Refuse' }}</button></div></div></div>
+    }
     @if (savedNote()) { <div class="callout info" role="status"><app-icon name="check-circle" [size]="20" /><div><p>{{ savedNote() }}</p></div></div> }
 
     <div class="settings">
@@ -383,9 +389,9 @@
           <fieldset class="choices">
             <legend>How strict should approvals be?</legend>
             @for (x of strictness; track x.id) {
-              <label class="tick"><input type="radio" name="strictness" [value]="x.id" [checked]="strictnessNow() === x.id" (change)="setStrictness(x.id)"><span><strong>{{ x.label }}</strong><span class="sub">{{ x.detail }}</span></span></label>
+              <label class="tick"><input type="radio" name="strictness" [value]="x.id" [checked]="strictnessNow() === x.id" [disabled]="x.id === 'custom' && strictnessNow() !== 'custom'" (change)="setStrictness(x.id)"><span><strong>{{ x.label }}</strong><span class="sub">{{ x.detail }}</span></span></label>
             }
-            <p class="quiet small">{{ strictnessNow() ? 'This fills in the rules further down, which you can still change one by one.' : 'The rules further down are a mix of your own. Choosing one of these fills them in.' }}</p>
+            <p class="quiet small">This fills in the levels and rules further down. Change one of them, and this shows Custom.</p>
           </fieldset>
           <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in; for admins, empty means SailPoint tenant admins only. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
@@ -410,10 +416,11 @@
           <div class="rows">
             @if (view()?.carriedRules?.length) { <div class="callout"><app-icon name="info" [size]="20" /><div><p><strong>Your approval rules are levels now.</strong> Who approves comes only from the levels below. Look through {{ view()!.carriedRules!.join(', ') }}, and save.</p></div></div> }
             <div class="row">
-              <label for="p-levels">Levels of approval<span class="sub">{{ tenantsOf(true) ? 'For Production: ' + tenantsOf(true) + '.' : '' }} Asked one after the other. One person can approve only one level, and the author never approves. Nothing else asks for an approval. In a pipeline, the review of the pull request is the first level.</span></label>
+              <label for="p-levels">Levels of approval<span class="sub">{{ tenantsOf(true) ? 'For Production: ' + tenantsOf(true) + '.' : '' }} Asked one after the other. One person can approve only one level, and the author never approves. Nothing else asks for an approval. In a pipeline, level 1 is the review of the pull request, and levels 2 and 3 are approved in the app, or in the tool: see Pipelines.</span></label>
               <select id="p-levels" [ngModel]="d.people.levels.levels.length" (ngModelChange)="setLevels(false, $event)">@if (!d.people.levels.levels.length) { <option [ngValue]="0">None</option> }<option [ngValue]="1">1 level</option><option [ngValue]="2">2 levels</option><option [ngValue]="3">3 levels</option></select>
             </div>
             <ng-container *ngTemplateOutlet="levelList; context: { $implicit: d.people.levels.levels, other: false }" />
+            @if (!levelsChanged() && view()?.levelProblems?.production; as why) { <p class="alone warn-text row" role="status"><span><app-icon name="alert" [size]="16" /> For Production: {{ why }}</span></p> }
             <div class="row">
               <span class="row-label">Other targets have their own levels<span class="sub">{{ tenantsOf(false) ? 'For ' + tenantsOf(false) + '.' : 'There is no other target yet.' }} Off: the same levels as above, each where it applies.</span></span>
               <label class="check"><input type="checkbox" [ngModel]="!!d.people.levels.other_levels" (ngModelChange)="setOther($event)"> On</label>
@@ -425,12 +432,13 @@
               </div>
               <ng-container *ngTemplateOutlet="levelList; context: { $implicit: others, other: true }" />
             }
+            @if (!levelsChanged() && !view()?.levelProblems?.production && view()?.levelProblems?.others; as why) { <p class="alone warn-text row" role="status"><span><app-icon name="alert" [size]="16" /> For other targets: {{ why }}</span></p> }
             <div class="row">
               <span class="row-label">The developer writes notes first<span class="sub">Before anybody is asked, the developer writes a short note about each point that needs attention. In a pipeline the note is a line in the commit message, on GitHub also in the pull request. Without it the pipeline stops before the approval and names the point.</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.levels.check" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
-              <label for="p-remind">Remind after (hours)<span class="sub">Approvers who haven't answered, and whoever still has a step to do after a deployment. Three times at most. 0 = none.</span></label>
+              <label for="p-remind">Remind after (hours)<span class="sub">Approvers who haven't answered, three times at most. Whoever still has a step to do after a deployment, until it is done. 0 = none.</span></label>
               <input id="p-remind" type="number" min="0" max="720" [(ngModel)]="d.people.reminder_hours" (ngModelChange)="touched()">
             </div>
             <div class="row">

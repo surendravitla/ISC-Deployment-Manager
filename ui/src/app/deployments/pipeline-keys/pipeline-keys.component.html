@@ -19,7 +19,7 @@
   @if (keys().length) {
     <div class="scroll" tabindex="0" role="region" aria-label="Pipelines">
       <table class="table w600 edit">
-        <thead><tr><th scope="col">Pipeline</th><th scope="col">Approved in the app</th>@if (levels()) { <th scope="col">First level</th> }<th scope="col">Last used</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+        <thead><tr><th scope="col">Pipeline</th><th scope="col">Approved in the app</th>@if (levels()) { <th scope="col">Level 1</th> }<th scope="col">Last used</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
         <tbody>
           @for (k of keys(); track k.id) {
             <tr><th scope="row">{{ k.name }}<span class="sub">Made by {{ k.by }}, {{ when(k.createdAt) }}</span></th>
@@ -35,7 +35,7 @@
       </table>
     </div>
     <p class="panel-note">What needs attention is in the comment on the pull request and in the email to the approver, each with the developer's note. The note is a line in the commit message, on GitHub also in the description: <code>Note 1a2b3c4d: the note</code>. The comment shows the code of each point. Without a note the pipeline stops before it asks for the approval, and names the point.</p>
-    @if (levels()) { <p class="panel-note">A pull request that somebody else approved counts as the first level when the pipeline says who it was; then only the later levels are asked here. A tool that can't say it: tick the box if its settings let nobody merge without a review.</p> }
+    @if (levels()) { <p class="panel-note">Level 1 is the review of the pull request. Levels 2 and 3 are approved here in the app, by the people under People and approvals. GitHub and Azure DevOps say who reviewed. GitLab and Jenkins can't: tick the box if nobody can merge there without a review, or a colleague is asked here for level 1 as well. Approved in the tool and not here: levels 2 and 3 are more reviews in GitHub, the jobs approve-2 and approve-3 in GitLab, the environments deployment-approval and exception-approval in Azure DevOps, and the question "Approve" again in Jenkins. Each level in policy.json names who may approve it.</p> }
     @if (removing()) { <p class="panel-note">The pipeline can then send nothing more, and a deployment waiting for approval here can't be deployed. What it sent stays in the list.</p> }
   } @else if (!busy()) { <p class="panel-note">No pipeline yet.</p> }
   @if (on()) {

@@ -93,6 +93,12 @@ export interface SettingsView {
   approvalPath: { stage: string; tenant: string; production: boolean }[];
   /** How many people can answer at each level. Null: anyone, or it can't be read. */
   levelPeople: { levels: (number | null)[]; other_levels: (number | null)[] };
+  /** Levels that can't be finished, in words: for Production and for the other targets. */
+  levelProblems: { production: string | null; others: string | null };
+  /** A change of the approval rules takes a second admin. */
+  strictRules: boolean;
+  /** A change of these rules that waits for a second admin. */
+  pendingRules: { id: string; at: string; by: string; lines: [string, string, string][]; mine: boolean } | null;
   /** Approval rules of an older version that became levels: said until the levels are saved. */
   carriedRules: string[];
   settings: Settings;

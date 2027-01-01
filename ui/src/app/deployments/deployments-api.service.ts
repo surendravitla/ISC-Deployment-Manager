@@ -134,6 +134,9 @@ export class DeploymentsApiService {
     return this.get<SettingsView>('deployments/settings');
   }
 
+  /** The second admin's answer to a change of the approval rules. */
+  answerRules(id: string, yes: boolean): Promise<SettingsView> { return this.post(`deployments/settings/rules/${encodeURIComponent(id)}/${yes ? 'confirm' : 'refuse'}`, {}); }
+
   saveSettings(settings: Settings, version: string): Promise<SettingsView> {
     return this.send<SettingsView>('PUT', 'deployments/settings', { settings, version });
   }

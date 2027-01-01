@@ -195,6 +195,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
     tasks.push(['Email', async () => {
       const to = new Set(policy.notifications.email.to);
       if ((ctx.event === 'planned' || ctx.event === 'digest') && policy.notifications.email.approver_group) (await approverEmails(ctx.askedOf ? { ...policy, roles: { ...policy.roles, approvers: ctx.askedOf } } : policy, client)).forEach((e) => to.add(e));
+      if (ctx.alarm && ctx.askedOf) (await approverEmails({ ...policy, roles: { ...policy.roles, approvers: ctx.askedOf } }, client).catch(() => [])).forEach((e) => to.add(e));
       if (ctx.alarm) (await adminEmails(policy, client).catch(() => [])).forEach((e) => to.add(e));
       if (ctx.requester && ctx.event !== 'planned' && policy.notifications.email.requester !== false) for (const e of await emailOf(ctx.requester, client)) to.add(e);
       await sendEmail([...to], title, asText(m, links), asHtml(m, links), env);

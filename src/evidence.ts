@@ -52,7 +52,7 @@ export interface EvidenceRecord {
 
 const MANIFEST = 'evidence-manifest.json';
 /** Files that are working state rather than evidence. */
-const SKIP = new Set([MANIFEST, 'evidence.json']);
+const SKIP = new Set([MANIFEST, 'evidence.json', 'plan-options.json']);
 
 const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
 

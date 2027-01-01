@@ -1269,23 +1269,37 @@ deployment shows "Deployed, connector rule waits for approval in SailPoint" unti
 Production, where it always has an end, and for 30 days for other targets.
 
 **Steps after the deployment.** "Add the members" to a new group can be planned as a step, with the person who does it. It stands on the list and in the
-report, its person is reminded, and the deployment is finished when somebody marks it as done.
+report, and its person is reminded until it is done. The app looks in the tenant by itself: the deployment is finished when the group has members. Marked as
+done before that, it says "Marked done by X, but it isn't" and how many members the group has.
+
+**Checked again before the deployment.** Days can pass between the plan and the deployment, so the same checks run once more right before anything is
+written. What was solved or changed since is shown and goes into the evidence. Something new stops the deployment: nothing is written, and the plan goes
+back to its developer, for a note and a new approval. Started more than 4 hours before or after the planned time, the page says so first and the change report names it.
+
+**Levels that can't be finished** are not saved for Production: one person approves one level only, and the author of a change none. The app works out the
+worst case, where somebody listed under Authors asks and the people a later level needs approved an earlier one, and says which level is short of whom.
+
+**How strict.** "No approval" is no level, "A second person approves" is one, and "Strict" is at least two levels, a change ticket, and only this copy of the
+app deploys. Any other mix shows as "Custom". Once Strict is saved, one admin alone can't change the approval rules (levels, people, ticket, path, "Only this
+copy of the app may deploy"): the change waits until a second admin confirms it, and every approver and every admin named in Settings gets an email at once. So
+Strict needs two admins. Each change is in the activity, and the next change reports say "Approval rules changed by X on" and the date.
 
 **The developer's notes in a pipeline.** The plan in the comment on the pull request shows each point that needs attention with a short code.
 Write `Note 1a2b3c4d: your note` on a line of its own in a commit message, on GitHub also in the description of the pull request. The next plan shows
 the note under its point, and the approver in the app gets both, in the email too. Without a note the pipeline stops before the approval and names the point.
 
-**In a pipeline** the pull request was reviewed already, so the app doesn't ask for a second review:
+**Levels of approval in a pipeline.** Level 1 is the review of the pull request. Where levels 2 and 3 are approved depends on `APPROVE_IN`:
 
-| Approved in | First level | Later levels |
-|---|---|---|
-| The app (`APPROVE_IN` is `app`) | The review of the pull request | In the app |
-| The pipeline's own tool | The review of the pull request | Also in that tool, as the levels in `policy.json` ask for; the app asks nobody |
+| | Level 1 | Levels 2 and 3 | Who may approve each level |
+|---|---|---|---|
+| `APPROVE_IN` is `app`, every tool | The review of the pull request. GitHub and Azure DevOps say who gave it. For GitLab and Jenkins tick "Always done in the pull request" (Settings, Pipelines), or a colleague is asked in the app | In the app | Settings, People and approvals: groups and people |
+| GitHub | An approving review | More approving reviews of the same pull request | `users` of each level in `policy.json`. The rules of the branch say how many reviews a merge needs |
+| GitLab | The job `approve`, because GitLab doesn't tell a pipeline who reviewed | The jobs `approve-2` and `approve-3` | `users` of each level in `policy.json`. The protected environment `deployment-approval` says who may start the jobs |
+| Azure DevOps | The review of the pull request | The environments `deployment-approval`, then `exception-approval` | `users` of each level in `policy.json`. The check on each environment says who may press Approve |
+| Jenkins | The first answer to "Approve", because Jenkins doesn't know who reviewed | "Approve" is asked again for each | `users` of each level in `policy.json`. The submitters of that step say who may answer |
 
-The templates for GitHub and Azure DevOps tell the app who approved the pull request. A review by somebody who wrote part of the change
-doesn't count. Where the tool can't say who it was (GitLab, Jenkins, your own), set `REVIEWERS` in your pipeline, or tick "Always done in the
-pull request" under Settings, Pipelines, if nobody can merge there without a review. Otherwise a colleague is asked in the app, so the
-first level is never skipped.
+People in `policy.json` are written as the tool calls them: the user name in GitHub, GitLab and Jenkins, the email address in Azure DevOps. Nobody fills
+two levels, and nobody who wrote part of the change fills any.
 
 ## Risk
 

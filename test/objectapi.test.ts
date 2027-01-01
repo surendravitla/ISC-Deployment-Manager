@@ -1,5 +1,6 @@
 /** The per-object deploy route: objects SailPoint's import API skips are written through their own APIs. */
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -340,6 +341,7 @@ test('a state SailPoint gives a new profile a moment later is updated, not creat
     sbx.add(item('LIFECYCLE_STATE', 'Leave of Absence', { technicalName: 'leaveOfAbsence', enabled: true, description: 'ours', identityProfileRef: { type: 'IDENTITY_PROFILE', id: prof.id, name: prof.name } }));
     assert.equal(await planAndApprove('O9', ['LIFECYCLE_STATE::Leave of Absence'], ['--skip-analysis']), 0);
     prd.lateStates.push({ name: 'Leave of Absence', technicalName: 'leaveOfAbsence', enabled: false, description: null });
+    rmSync('runs/O9/plan-options.json'); // they come while it is written, and not to the checks right before it
     assert.equal(await run('apply', '--run', 'runs/O9', '--actor', 'test-deployer'), 0);
     const states = Object.values(prd.objects).filter((o) => (o.object as any)?.technicalName === 'leaveOfAbsence');
     assert.deepEqual(states.map((o) => [(o.object as any).description, (o.object as any).enabled]), [['ours', true]]);
@@ -359,6 +361,7 @@ test('a new profile comes with states of its own: their name stays, and no two s
     assert.equal(await planAndApprove('O9B', ['LIFECYCLE_STATE::active', 'LIFECYCLE_STATE::leaver', 'LIFECYCLE_STATE::inactive'], ['--skip-analysis']), 0);
     // "inactive" holds the number "active" needs and is deployed too; "guest" holds the one of "leaver" and isn't.
     prd.lateStates.push(state('Active', 5, { ownOfSailPoint: true, description: null, identityState: 'ACTIVE' }), state('Inactive', 10, { ownOfSailPoint: true, description: null }), state('Guest', 20));
+    rmSync('runs/O9B/plan-options.json'); // they come while it is written, and not to the checks right before it
     assert.equal(await run('apply', '--run', 'runs/O9B', '--actor', 'test-deployer'), 0);
     const now = Object.fromEntries(Object.values(prd.objects).filter((o) => o.self?.type === 'LIFECYCLE_STATE').map((o) => [(o.object as any).technicalName, [(o.object as any).name, (o.object as any).priority, (o.object as any).description]]));
     assert.deepEqual([now.active, now.inactive, now.guest], [['Active', 10, 'ours'], ['Inactive', 30, 'ours'], ['Guest', 20, 'ours']]);

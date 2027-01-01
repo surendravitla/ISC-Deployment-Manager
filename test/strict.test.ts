@@ -1,0 +1,156 @@
+/** Rules that can't contradict each other or be loosened by one person, and the checks once more right before a deployment. */
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { offPlan } from '../src/approver';
+import { decide, getDeployment, runStepReminders, sendForApproval, setPlannedFor, startDeploy, startPlan } from '../src/engine';
+import { forgetNames } from '../src/fullnames';
+import { sentEmails } from '../src/integrations';
+import { waitForJob } from '../src/jobs';
+import { LevelPeople, neverFinished, nobodyDeploys } from '../src/levelcheck';
+import { handleRequest } from '../src/requests';
+import { clearGroupCache } from '../src/roles';
+import { item } from '../src/testing/fakeTenant';
+import { Env, setup } from './helpers';
+
+let env: Env, n = 0;
+const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
+const who = (name: string) => ({ name, identityId: `id-${name}` }), boss = (name: string) => ({ ...who(name), authorities: ['ORG_ADMIN'] });
+const write = (x: object) => writeFileSync(o().policyPath, JSON.stringify(x));
+const view = async (v: object) => (await handleRequest(o(), v as any, 'GET', '/deployments/settings', {})).body as any;
+const save = async (v: object, change: (s: any) => void) => { const now = await view(v), next = structuredClone(now.settings); change(next); return await handleRequest(o(), v as any, 'PUT', '/deployments/settings', { settings: next, version: now.version }) as { status: number; body: any }; };
+const answer = async (v: object, id: string, yes: boolean) => await handleRequest(o(), v as any, 'POST', `/deployments/settings/rules/${id}/${yes ? 'confirm' : 'refuse'}`, {}) as { status: number; body: any };
+const lv = (name: string, users: string[], count = 1, when = 'always') => ({ name, groups: [] as string[], users, count, when });
+const group = (name: string, names: string[]) => { env.prd.groups[name] = { id: `wg-${name.replace(/ /g, '-')}`, members: names.map((x) => ({ id: `id-${x}`, name: `Acme ${x}`, email: `${x}@acme.example` })) } as any; clearGroupCache(); };
+const plan = async (keys: string[], more: object = {}): Promise<string> => {
+  const j = await startPlan(o(), who('avery'), { ticket: `CHG${++n}`, title: 'A change', keys, canaries: [], ...more } as any), r = await waitForJob(o().dataDir, j.id);
+  assert.equal(r.status, 'succeeded', r.error);
+  return j.deploymentId;
+};
+const see = (id: string, name = 'avery') => getDeployment(o(), id, who(name));
+const note = async (id: string, text = 'Agreed.') => { const refs = (await see(id)).points.filter((x) => x.weight === 'break').map((x) => x.ref!); return sendForApproval(o(), id, who('avery'), { notes: Object.fromEntries(refs.map((r) => [r, text])), steps: refs } as any); };
+const deploy = async (id: string) => waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id);
+
+beforeEach(async () => {
+  env = await setup(); sentEmails.length = 0; forgetNames(); process.env.ISCDM_EMAIL_TRANSPORT = 'json';
+  mkdirSync(join(env.dir, 'data'), { recursive: true });
+  env.sbx.add(item('TRANSFORM', 'Acme T', { type: 'static', attributes: { value: '1' } }));
+  env.sbx.add(item('GOVERNANCE_GROUP', 'Acme Team', { name: 'Acme Team', owner: { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Pat Owner' } }));
+  env.sbx.groups['Acme Team'] = { id: 'wg-team', members: [{ id: 'x1', name: 'Kim Able', email: 'kim@acme.example' }, { id: 'x2', name: 'Lou Away', email: 'lou@acme.example' }] } as any;
+  for (const t of ['sbx', 'prd'] as const) env[t].addIdentity('a'.repeat(32), 'Pat Owner', 'Employees', { name: 'pat' });
+  clearGroupCache();
+});
+afterEach(async () => { delete process.env.ISCDM_EMAIL_TRANSPORT; await env.stop(); });
+
+test('levels that can be left short: the level and the reason are named, and what can be finished is fine', () => {
+  const l = (name: string, count: number, ...people: string[]): LevelPeople => ({ name, count, people: people.length ? new Map(people.map((p) => [p, p])) : null }), by = (...p: string[]) => new Map(p.map((x) => [x, x]));
+  const picture = [l('Technical review', 1, 'jordan', 'sam'), l('Manager approval', 1, 'casey'), l('Change board', 2, 'sam', 'mei')];
+  assert.match(neverFinished(picture, by('alex', 'sam'))!, /^Level 3, "Change board", needs 2 approvals, and can be left with 1: sam is also an author, and nobody approves their own change\. sam can have approved "Technical review" already, and one person approves only one level\. Add people/);
+  assert.equal(neverFinished([picture[0], picture[1], l('Change board', 2, 'mei', 'noor', 'kim')], by('alex', 'sam')), null);
+  assert.match(neverFinished([l('A', 1, 'x')], by('x'))!, /can be left with 0: x is also an author/);
+  assert.match(neverFinished([l('A', 3, 'x', 'y')], null)!, /needs 3 approvals, and only 2 people can give one/);
+  // The same three people at both levels: one is the author, one reviews, one is left.
+  const team = [l('A', 1, 'x', 'y', 'z'), l('B', 1, 'x', 'y', 'z')];
+  assert.equal(neverFinished(team, by('x', 'y', 'z')), null);
+  assert.match(neverFinished([...team, l('C', 1, 'x', 'y', 'z')], by('x', 'y', 'z'))!, /^Level 3/);
+  // Anyone can approve a level: nobody is missing there, and it can take the one a later level needs.
+  assert.match(neverFinished([l('A', 1), l('B', 1, 'x')], null)!, /x can have approved "A" already/);
+  assert.equal(neverFinished([l('A', 1, 'x', 'y'), l('B', 2)], by('x')), null);
+  assert.match(nobodyDeploys([l('A', 1, 'x')], by('x'))!, /Everybody who may deploy is needed for an approval/);
+  assert.equal(nobodyDeploys([l('A', 1, 'x', 'y')], by('x')), null);
+});
+
+test('levels that can not be finished are not saved for Production; for other targets the page says it', async () => {
+  write({});
+  for (const x of ['sam', 'mei']) env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x });
+  group('Acme Board', ['sam', 'mei']);
+  const bad = await save(boss('ann'), (s) => { s.people.authors.users = ['alex', 'sam']; s.people.levels = { check: true, levels: [lv('Technical review', ['jordan', 'sam']), { ...lv('Change board', [], 2), groups: ['Acme Board'] }], other_levels: null }; });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /^Not saved\. For Production: Level 2, "Change board", needs 2 approvals, and can be left with 1: /);
+  assert.equal((await save(boss('ann'), (s) => { s.people.levels = { check: true, levels: [lv('Technical review', ['jordan', 'sam'])], other_levels: [lv('Approval', ['sam'], 2)] }; })).status, 200);
+  const v = await view(boss('ann'));
+  assert.deepEqual([v.levelProblems.production, /needs 2 approvals, and only 1 person can give one/.test(v.levelProblems.others), v.strictRules], [null, true, false]);
+});
+
+test('strict rules: one admin alone changes nothing, every approver and admin hears of it, a second admin confirms, and the next report names it', async () => {
+  write({ roles: { admins: { users: ['ann', 'bob'] } }, notifications: { events: [], email: { to: [] } } });
+  for (const x of ['ann', 'bob', 'jordan', 'casey', 'mei']) { env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x }); env.prd.identities[`id-${x}`].attributes = { email: `${x}@acme.example` }; }
+  const levels = { check: false, levels: [lv('Technical review', ['jordan', 'mei']), lv('Manager approval', ['casey', 'noor'])], other_levels: null };
+  const on = await save(boss('ann'), (s) => { Object.assign(s.people, { levels, require_ticket: true, lock_in_tenant: true }); });
+  assert.deepEqual([on.status, on.body.pendingRules, on.body.strictRules], [200, null, true], JSON.stringify(on.body.error));
+  sentEmails.length = 0;
+  // No approval at all, and a limit: the limit is saved, the rules wait.
+  const asked = await save(boss('ann'), (s) => { s.people.levels.levels = []; s.people.lock_in_tenant = false; s.limits.max_objects = 77; });
+  assert.equal(asked.status, 200, asked.body.error);
+  assert.deepEqual([asked.body.settings.limits.max_objects, asked.body.settings.people.levels.levels.length, asked.body.settings.people.lock_in_tenant, asked.body.pendingRules.mine], [77, 2, true, true]);
+  const mail = sentEmails.at(-1)!;
+  assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ann', 'bob', 'casey', 'jordan', 'mei'].map((x) => `${x}@acme.example`));
+  assert.match(mail.text, /ann wants to change the approval rules\. Nothing changes before a second admin confirms it\./);
+  assert.match(mail.text, /Levels of approval: +2, now 0/);
+  const id = asked.body.pendingRules.id;
+  const own = await answer(boss('ann'), id, true);
+  assert.deepEqual([own.status, /another admin confirms it/.test(own.body.error)], [403, true]);
+  assert.equal((await answer(who('jordan'), id, true)).status, 403);
+  assert.equal((await answer(boss('bob'), 'other', true)).status, 409);
+  const no = await answer(boss('bob'), id, false);
+  assert.deepEqual([no.status, no.body.pendingRules, no.body.settings.people.levels.levels.length], [200, null, 2]);
+  const again = await save(boss('ann'), (s) => { s.people.levels.levels[1].users = ['casey']; });
+  const yes = await answer(boss('bob'), again.body.pendingRules.id, true);
+  assert.deepEqual([yes.status, yes.body.settings.people.levels.levels[1].users, yes.body.pendingRules], [200, ['casey'], null], yes.body.error);
+  assert.match(sentEmails.at(-1)!.text, /ann changed the approval rules, and bob confirmed it\./);
+  const d = await plan(['TRANSFORM::Acme T']), report = readFileSync(join(o().runsDir, d, 'report.html'), 'utf8');
+  assert.match(report, /Approval rules changed by ann on .*, confirmed by bob\./);
+  const history = readFileSync(join(o().dataDir, 'settings-audit.jsonl'), 'utf8');
+  for (const w of ['rules-asked', 'rules-refused', 'rules-confirmed']) assert.ok(history.includes(w), w);
+  // A file edited by hand to look less strict changes nothing: the tenant still says that the rules are strict.
+  const file = JSON.parse(readFileSync(o().policyPath, 'utf8')); file.require_ticket = false; file.approval_levels.levels = []; write(file);
+  const sly = await save(boss('ann'), (s) => { s.people.lock_in_tenant = false; });
+  assert.deepEqual([sly.status, /changed outside the app, and the rules are strict/.test(sly.body.error)], [409, true]);
+});
+
+test('right before the deployment the checks run again: solved and changed points are kept, and a new one stops it and sends the plan back', async () => {
+  write({ checks: { verify_wait_seconds: 0, import_preview: false }, notifications: { events: ['rejected'], email: { to: ['lead@acme.example'] } }, min_approvals: 1 });
+  env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
+  const id = await plan(['GOVERNANCE_GROUP::Acme Team', 'TRANSFORM::Acme T']);
+  assert.match((await see(id)).points.find((x) => x.weight === 'break')!.text, /1 of 2 members don't exist/);
+  await note(id); await decide(o(), id, who('ada'), 'approve');
+  // Somebody made a transform of that name in the meantime, with a small difference in its name: new, and not in the plan.
+  env.prd.add(item('TRANSFORM', 'acme t', { type: 'static', attributes: { value: '9' } }));
+  const stopped = await deploy(id);
+  assert.equal(stopped.status, 'failed');
+  assert.match(stopped.error!, /^Nothing was written\. .* since the plan was approved: .*Plan again, write a note about it, and have it approved again\.$/);
+  let d = await see(id);
+  assert.deepEqual([d.status, d.recheck!.added.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], ['Changes requested', 1, false]);
+  assert.match(sentEmails.at(-1)!.text, /The app sent .* back for changes/);
+  assert.match(readFileSync(join(o().runsDir, id, 'report.html'), 'utf8'), /Checked again right before the deployment[\s\S]*New, so nothing was written/);
+  await assert.rejects(startDeploy(o(), id, who('dee')), /./);
+  delete env.prd.objects['TRANSFORM::acme t'];
+  // Planned again. This time the missing person is there when it deploys: the point changed, and it goes on.
+  const next = await plan(['GOVERNANCE_GROUP::Acme Team', 'TRANSFORM::Acme T']);
+  await note(next); await decide(o(), next, who('ada'), 'approve');
+  env.prd.addIdentity('l'.repeat(32), 'Lou Away', 'Employees', { name: 'lou' }); env.prd.identities['l'.repeat(32)].attributes = { email: 'lou@acme.example' };
+  assert.equal((await deploy(next)).status, 'succeeded');
+  d = await see(next);
+  assert.deepEqual([d.recheck!.added.length, d.recheck!.solved.length, d.recheck!.changed.length], [0, 0, 1]);
+  assert.match(d.recheck!.changed[0].now, /All 2 members/);
+  assert.ok('GOVERNANCE_GROUP::Acme Team' in env.prd.objects);
+  // The app closes the step by itself once the group has members.
+  group('Acme Team', ['kim', 'lou']);
+  await runStepReminders(o(), new Date());
+  assert.deepEqual([(await see(next)).after[0].done?.by, (await see(next)).status], ['The app', 'Deployed and verified']);
+});
+
+test('started well before or after the planned time: said before, and in the change report', async () => {
+  const at = '2027-01-05T20:00:00.000Z';
+  assert.equal(offPlan(at, '2027-01-05T17:00:00Z'), null);
+  assert.match(offPlan(at, '2027-01-02T11:00:00Z')!, /^3 days and 9 hours before the planned time, /);
+  assert.match(offPlan(at, '2027-01-06T01:30:00Z')!, /^5 hours after the planned time, /);
+  write({ checks: { verify_wait_seconds: 0, import_preview: false }, min_approvals: 1 });
+  const id = await plan(['TRANSFORM::Acme T']);
+  await setPlannedFor(o(), id, who('avery'), new Date(Date.now() + 3 * 86_400_000).toISOString());
+  await decide(o(), id, who('ada'), 'approve');
+  assert.match((await see(id, 'dee')).actions.offPlan!, /^2 days and 23 hours before|^3 days before/);
+  assert.equal((await deploy(id)).status, 'succeeded');
+  assert.match(readFileSync(join(o().runsDir, id, 'report.html'), 'utf8'), /Not at the planned time:<\/b> dee started the deployment (2 days and 23 hours|3 days) before the planned time/);
+});

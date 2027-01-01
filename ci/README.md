@@ -40,9 +40,21 @@ point that needs attention. It asks for no approval of its own.
 ```
 
 `when` is `always`, `production` (the last tenant of the path) or `risk` (something is deleted, people's access changes, or the risk is medium or
-high). `other_levels` beside `levels` is for the other tenants. An approving review fills the first level its author may give. GitLab has a job for each
-approval (`APPROVALS`), Azure DevOps asks on a third environment, `exception-approval`, when its first check gave too few, and Jenkins asks again until
-there are enough.
+high). `other_levels` beside `levels` is for the other tenants. GitLab needs `APPROVALS` set to the number of
+approvals all levels ask for together.
+
+**Levels of approval in a pipeline.** Level 1 is the review of the pull request. Where levels 2 and 3 are approved depends on `APPROVE_IN`:
+
+| | Level 1 | Levels 2 and 3 | Who may approve each level |
+|---|---|---|---|
+| `APPROVE_IN` is `app`, every tool | The review of the pull request. GitHub and Azure DevOps say who gave it. For GitLab and Jenkins tick "Always done in the pull request" (Settings, Pipelines), or a colleague is asked in the app | In the app | Settings, People and approvals: groups and people |
+| GitHub | An approving review | More approving reviews of the same pull request | `users` of each level in `policy.json`. The rules of the branch say how many reviews a merge needs |
+| GitLab | The job `approve`, because GitLab doesn't tell a pipeline who reviewed | The jobs `approve-2` and `approve-3` | `users` of each level in `policy.json`. The protected environment `deployment-approval` says who may start the jobs |
+| Azure DevOps | The review of the pull request | The environments `deployment-approval`, then `exception-approval` | `users` of each level in `policy.json`. The check on each environment says who may press Approve |
+| Jenkins | The first answer to "Approve", because Jenkins doesn't know who reviewed | "Approve" is asked again for each | `users` of each level in `policy.json`. The submitters of that step say who may answer |
+
+People in `policy.json` are written as the tool calls them: the user name in GitHub, GitLab and Jenkins, the email address in Azure DevOps. Nobody fills
+two levels, and nobody who wrote part of the change fills any.
 
 **Notes.** The plan names each point that needs attention with a code. Write `Note 1a2b3c4d: your note` on a line of a commit message (GitHub: also of
 the pull request). Without it the pipeline stops before the approval and says which point has no note. `"check": false` in `approval_levels` switches

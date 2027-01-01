@@ -72,7 +72,7 @@ test('the developer checks the technical points before anybody is asked; the app
   assert.match(mail.subject, /\(Production\)$/);
   assert.match(mail.text, /What to do: Open the plan and sign in\. There you approve it, send it back or reject it/);
   // Whoever decides never sees less risk than the developer, and reads what the developer says about it.
-  assert.match(mail.text, /Needs attention \(1\):\n- Found: Acme Team has 0 members in acme\. It has none in acme-sb either\. Until members are added, nobody receives the requests this group approves\.\n  Looked up in acme with SailPoint's search, .*\n  avery: "Members are added after the deployment\."\n  After the deployment: Add the members to the governance group Acme Team in acme\. avery does it\./);
+  assert.match(mail.text, /Needs attention \(1\):\n- Found: Acme Team has 0 members in acme\. It has none in acme-sb either\. Until members are added, nobody receives the requests this group approves\.\n  Looked up in acme with SailPoint's search, .*\n  avery: "Members are added after the deployment\."\n  When this deploys: The group has 0 members\. Nobody can approve for it until somebody adds them\.\n  After the deployment: Add the members to the governance group Acme Team in acme\. avery does it\./);
   assert.match(mail.text, /Risk: +Medium, because one point needs attention/);
   assert.match(mail.text, /Approval valid: +7 days, until /);
   assert.match(mail.text, /When: +No date is set\. A deployer starts it after the approval/);
@@ -263,13 +263,14 @@ test('an approval counts for the days in Settings, and the page says until when'
 });
 
 test('help with a new group: its members in the source, and "add the members" as a step that is ticked off after the deployment', async () => {
-  policy({}, { min_approvals: 1 });
+  policy({}, { min_approvals: 1, notifications: { events: ['planned', 'deployed'], email: { to: ['lead@acme.example'] } } });
   env.sbx.groups['Acme Team'] = { id: 'wg-team', members: [{ id: 'x1', name: 'Kim Able', email: 'kim@acme.example' }, { id: 'x2', name: 'Lou Away', email: 'lou@acme.example' }] } as any;
   env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
   clearGroupCache();
   const id = await plan(RISKY), point = (await see(id, 'avery')).points.find((x) => x.weight === 'break')!, ref = point.ref!;
   assert.match(point.text, /1 of 2 members don't exist in acme yet: Lou Away was looked up by email address at .* and not found\. Until members are added/);
-  assert.match(point.ask!, /Say how this person is created in acme, or who approves until then/);
+  assert.match(point.ask!, /Say how this person is created in acme, and when the members are added/);
+  assert.match(point.fact!, /The group has 0 members\. Nobody can approve for it/);
   const got = await groupInSource(o(), id, who('avery'), ref);
   assert.deepEqual([got.total, got.members.map((m) => m.name)], [2, ['Kim Able', 'Lou Away']]);
   assert.deepEqual(got.members.map((m) => m.there), [true, false]);
@@ -283,7 +284,15 @@ test('help with a new group: its members in the source, and "add the members" as
   const soon = (h: number) => new Date(Date.now() + h * 3600_000);
   assert.deepEqual([await runStepReminders(o(), soon(1)), await runStepReminders(o(), soon(30))], [[], [id]]);
   assert.deepEqual(open.after.map((x) => [/^Add the members to the governance group Acme Team in /.test(x.text), x.by, !!x.done]), [[true, 'avery', false]]);
+  // A tick is not enough: the app reads the group, and goes on reminding, as often as it takes.
+  const said = await stepDone(o(), id, who('avery'), ref);
+  assert.deepEqual([said.status, said.after[0].claimed?.by, !!said.after[0].done], ['Deployed, 1 step still to do', 'avery', false]);
+  assert.match(said.after[0].seen!.text, /^Acme Team (has 0 members|is not) in acme\. Read /);
+  for (const h of [60, 90, 120, 150]) assert.deepEqual(await runStepReminders(o(), soon(h)), [id]);
+  assert.match(sentEmails.at(-1)!.text, /In the tenant: +Acme Team /);
+  group('Acme Team', ['kim']);
   const finished = await stepDone(o(), id, who('avery'), ref);
+  assert.match(finished.after[0].done!.checked!, /^Acme Team has 1 member in acme\. Read /);
   assert.deepEqual([finished.after[0].done?.by, finished.status], ['avery', 'Deployed and verified']);
   const report = readFileSync(join(o().runsDir, id, 'report.html'), 'utf8');
   assert.match(report, /How this was checked[\s\S]*Lou Away \(lou@acme\.example\): not found/);

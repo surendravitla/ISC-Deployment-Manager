@@ -23,6 +23,8 @@ export interface LockRecord {
   /** Which copy of the app set it (its data folder), and where people open that one. */
   home?: string;
   address?: string;
+  /** The rules were strict when it was set: a second admin confirms what changes them, whatever the file here says by now. */
+  strict?: boolean;
 }
 
 interface Found { id: string; record: LockRecord | null }
@@ -33,7 +35,7 @@ async function find(client: IscClient): Promise<Found | null> {
   if (!t) return null;
   try {
     const r = JSON.parse(String(t.attributes?.value ?? ''));
-    return { id: String(t.id), record: typeof r?.hash === 'string' ? { hash: r.hash, at: String(r.at ?? ''), by: String(r.by ?? ''), ...(r.home ? { home: String(r.home) } : {}), ...(/^https?:\/\//.test(String(r.address ?? '')) ? { address: String(r.address) } : {}) } : null };
+    return { id: String(t.id), record: typeof r?.hash === 'string' ? { hash: r.hash, at: String(r.at ?? ''), by: String(r.by ?? ''), ...(r.home ? { home: String(r.home) } : {}), ...(/^https?:\/\//.test(String(r.address ?? '')) ? { address: String(r.address) } : {}), ...(r.strict === true ? { strict: true } : {}) } : null };
   } catch {
     return { id: String(t.id), record: null };
   }

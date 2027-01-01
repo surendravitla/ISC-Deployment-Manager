@@ -16,7 +16,7 @@ export interface Message {
   /** The target is Production: said in red above everything. */
   production?: boolean;
   /** What needs attention, each with what was read and what the developer says about it. */
-  attention?: { kind: string; text: string; checked: string; note: string | null; by: string | null; step: string | null }[];
+  attention?: { kind: string; text: string; checked: string; note: string | null; by: string | null; fact?: string | null; step: string | null }[];
   lead: string;
   /** What the reader does now. */
   next: string;
@@ -85,7 +85,7 @@ const MOST_POINTS = 15;
 const attentionTitle = (n: number): string => `Needs attention (${n.toLocaleString('en-US')})`;
 const moreOf = (n: number): string => `And ${(n - MOST_POINTS).toLocaleString('en-US')} more, on the page of the deployment.`;
 /** What the developer says about a point, and the step that follows the deployment. */
-export const answerTo = (a: { note: string | null; by: string | null; step: string | null }): string[] => [a.note ? `${a.by}: "${a.note}"` : 'The developer wrote no note about this.', ...(a.step ? [`After the deployment: ${a.step}`] : [])];
+export const answerTo = (a: { note: string | null; by: string | null; fact?: string | null; step: string | null }): string[] => [a.note ? `${a.by}: "${a.note}"` : 'The developer wrote no note about this.', ...(a.fact ? [`When this deploys: ${a.fact}`] : []), ...(a.step ? [`After the deployment: ${a.step}`] : [])];
 
 const TONES: Record<Tone, [string, string]> = { todo: ['#8a5a00', '#fdf3dc'], good: ['#1b6b3c', '#e4f3ea'], bad: ['#a02116', '#fbe9e7'], plain: ['#3d4a5c', '#eceff3'] };
 const h = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

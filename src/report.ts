@@ -15,6 +15,9 @@ import { EvidenceRecord } from './evidence';
 import { recordNote, Approval } from './policy';
 import { requirementStates } from './governance';
 import { Run } from './run';
+import { moment } from './ratelimit';
+import { offPlan } from './approver';
+import { RECHECK_FILE, Recheck, recheckLine } from './recheck';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
@@ -41,7 +44,7 @@ function changeCells(now: unknown, after: unknown): string {
 /** Audit events in plain words (the same as on the deployment page). */
 const EVENTS: Record<string, string> = {
   'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
-  requested: 'Plan requested', 'waits-for-check': 'Waits for the developer\'s check', checked: 'Checked and sent for approval', 'approval-reminder': 'Approvers reminded', 'step-done': 'Step after the deployment done', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
+  requested: 'Plan requested', 'checked-again': 'Checked again before the deployment', 'started-off-plan': 'Not started at the planned time', 'step-not-done': 'Step marked done, but not done in the tenant', 'waits-for-check': 'Waits for the developer\'s check', checked: 'Checked and sent for approval', 'approval-reminder': 'Approvers reminded', 'step-done': 'Step after the deployment done', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
   're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', 'sent-back': 'Sent back for changes', withdrawn: 'Withdrawn',
   'apply-blocked': 'Deploy stopped by a check', 'tasks-running': 'SailPoint tasks were running', imported: 'Imported',
   deployed: 'Deployed', 'deploy-failed': 'Deploy failed', 'deploy-waiting': 'Deploy waiting for ISC rate limit',
@@ -104,7 +107,7 @@ export function render(run: Run): string {
   const p = run.load<Plan>('plan.json');
   const [label, tone] = status(run);
   const names = run.load<Record<string, string>>('names.json', {}), who = (u: string): string => (names[u.toLowerCase()] ? `${names[u.toLowerCase()]} (${u})` : u), notes = notesOf(p);
-  const after = run.load<{ ref: string; text: string; by: string; person?: string; done?: { by: string; at: string } }[]>('after.json', []);
+  const after = run.load<{ ref: string; text: string; by: string; person?: string; claimed?: { by: string; at: string }; seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }[]>('after.json', []);
   const shownProof = (q?: Proof): string => (q?.checked ? `<br><span class="meta">${e(q.checked)}</span>${q.call || q.answer ? `<details><summary>How this was checked</summary>${q.call ? `<p><code>${e(q.call)}</code></p>` : ''}${q.answer ? `<pre>${e(q.answer)}</pre>` : ''}</details>` : ''}` : '');
   const noted = (ref?: string): string => { const n = ref ? notes.get(ref) : undefined; return n ? `<br>Note from ${e(who(n.by))}: ${e(n.text)}` : ''; };
   const o: string[] = [
@@ -117,9 +120,15 @@ export function render(run: Run): string {
     '<h2>Scope</h2>',
     `<p>${addedKeys(p).length} added · ${Object.keys(p.modifies).length} modified · ${deletedKeys(p).length ? `${deletedKeys(p).length} deleted · ` : ''}${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
   ];
-  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${w === 'break' ? `<b>${e(kindOf(x.proof))}:</b> ` : ''}${e(said(x))}${w === 'break' ? shownProof(x.proof) : ''}${noted(x.ref)}</li>`);
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${w === 'break' ? `<b>${e(kindOf(x.proof))}:</b> ` : ''}${e(said(x))}${w === 'break' ? shownProof(x.proof) : ''}${noted(x.ref)}${x.fact ? `<br>When this deploys: ${e(x.fact)}` : ''}</li>`);
   if (of('fix').length) o.push('<h2>Had to be fixed first</h2><ul>', ...of('fix'), '</ul>');
   o.push(`<h2>Needs attention in ${e(p.target)}</h2><ul>`, ...(of('break').length ? of('break') : ['<li>Nothing needs attention.</li>']), '</ul>');
+  const again = run.load<Recheck | null>(RECHECK_FILE, null);
+  if (again) o.push('<h2>Checked again right before the deployment</h2>', `<p>At ${e(moment(again.at))}. ${e(recheckLine(again))}</p>`, ...(again.added.length + again.solved.length + again.changed.length ? ['<ul>', ...again.added.map((x) => `<li class="bad"><b>New, so nothing was written:</b> ${e(x.text)}${x.checked ? `<br><span class="meta">${e(x.checked)}</span>` : ''}</li>`),
+    ...again.solved.map((x) => `<li><b>Solved:</b> ${e(x.text)}</li>`), ...again.changed.map((x) => `<li><b>Changed:</b> ${e(x.now)}<br><span class="meta">In the plan: ${e(x.before)}${x.checked ? `<br>${e(x.checked)}` : ''}</span></li>`), '</ul>'] : []));
+  const started = run.load<{ at?: string; actor?: string } | null>('deploy.json', null), off = started?.at ? offPlan(p.plannedFor, run.events().find((x) => x.event === 'started-off-plan')?.at ?? started.at) : null;
+  if (off) o.push(`<p><b>Not at the planned time:</b> ${e(who(started!.actor ?? ''))} started the deployment ${e(off)}.</p>`);
+  if (p.rulesChanged?.length) o.push('<h2>Approval rules changed</h2><ul>', ...p.rulesChanged.map((c) => `<li>Approval rules changed by ${e(who(c.by))} on ${e(moment(c.at))}${c.confirmedBy ? `, confirmed by ${e(who(c.confirmedBy))}` : ''}.${c.lines?.length ? `<br><span class="meta">${c.lines.slice(0, 10).map(([k, a, b]) => `${e(k)}: ${e(a)}, now ${e(b)}`).join('<br>')}</span>` : ''}</li>`), '</ul>');
   if (p.checks) {
     const by = (k: string) => {
       const c = p.checksChosen?.[k as keyof typeof p.checks] ?? 'default';
@@ -155,7 +164,7 @@ export function render(run: Run): string {
   if (p.kept?.length) o.push('<h2>Good to know</h2><ul>', ...p.kept.map((w) => `<li>${e(w)}</li>`), '</ul>');
   const realAdds = p.adds.filter((k) => !['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR'].includes(k.split('::')[0]));
   if (realAdds.length) o.push('<h3>Added</h3><ul>', ...realAdds.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
-  if (after.length) o.push('<h2>To do after the deployment</h2><ul>', ...after.map((x) => `<li>${e(x.text)} ${x.done ? `Done by ${e(who(x.done.by))}, ${e(x.done.at)}.` : `Not done yet. ${e(who(x.person || x.by))} does it.`}</li>`), '</ul>');
+  if (after.length) o.push('<h2>To do after the deployment</h2><ul>', ...after.map((x) => `<li>${e(x.text)} ${x.done ? `Done by ${e(who(x.done.by))}, ${e(x.done.at)}.${x.done.checked ? ` ${e(x.done.checked)}` : ''}` : `Not done yet. ${e(who(x.person || x.by))} does it.${x.claimed ? ` Marked done by ${e(who(x.claimed.by))}, but it isn't: ${e(x.seen?.text ?? '')}` : x.seen ? ` ${e(x.seen.text)}` : ''}`}</li>`), '</ul>');
   const mods = Object.entries(p.modifies);
   if (mods.length) {
     o.push('<h3>Modified</h3><table><tr><th>Object</th><th>Field</th><th>Production now</th><th>After deploy</th></tr>');

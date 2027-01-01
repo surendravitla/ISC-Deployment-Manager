@@ -13,12 +13,12 @@ import { checkedLine, kindOf } from './proof';
 import { plainKeys, TYPE_LABELS } from './words';
 
 /** A step somebody does in SailPoint after the deployment, written down by the developer. */
-export interface AfterStep { ref: string; text: string; by: string; /** Who does it, by user name. */ person?: string; at: string; done?: { by: string; at: string } }
+export interface AfterStep { ref: string; text: string; by: string; /** Who does it, by user name. */ person?: string; at: string; /** Somebody said it is done, and the tenant says it isn't. */ claimed?: { by: string; at: string }; /** What the app read in the tenant the last time. */ seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }
 
 export interface InBrief {
   headline: string;
   /** What needs attention: found in a tenant with what was read, or what can't be checked and why. Each with the developer's note and the step planned for it. */
-  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; step: string | null }[];
+  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; fact: string | null; step: string | null }[];
   lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
   /** Who gets or loses access, the first ones by name. */
   people: { what: string; total: number; names: string[] }[];
@@ -58,6 +58,13 @@ export function whenDeployed(policy: Policy, p: Pick<Plan, 'stage' | 'plannedFor
   return [tool ? `As soon as it is approved, by ${tool}.` : p.plannedFor ? `Planned for ${moment(p.plannedFor)}, by ${by}.` : `No date is set. ${upper(by)} starts it after the approval.`,
     windows.length ? `Only in the deploy window: ${windows.map((w) => `${w.days?.length ? `${w.days.map((d) => DAYS[d - 1]).join(', ')}, ` : 'every day, '}${w.start} to ${w.end} (${w.time_zone || 'UTC'})`).join('; ')}.` : '',
     frozen ? `Not before ${frozen.to} is over, because deployments are stopped until then.` : ''].filter(Boolean).join(' ');
+}
+/** A deployment that starts more than 4 hours before or after the planned time. */
+export function offPlan(planned: string | undefined, at: Date | string): string | null {
+  const t = Date.parse(planned ?? ''), h = (new Date(at).getTime() - t) / 3_600_000, x = Math.abs(h);
+  if (!Number.isFinite(h) || x <= 4) return null;
+  const d = Math.floor(x / 24), r = Math.floor(x % 24);
+  return `${[d ? some(d, 'day') : '', r ? some(r, 'hour') : ''].filter(Boolean).join(' and ')} ${h < 0 ? 'before' : 'after'} the planned time, ${moment(planned!)}`;
 }
 export function approvalCounts(policy: Policy, p: Plan): string {
   const t = validUntil(policy, new Date(), p), days = validDays(policy, p);
@@ -102,7 +109,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   if (rules.length) lines.push({ kind: 'ok', label: 'In SailPoint', text: `SailPoint will also ask for approval of ${rules.length === 1 ? 'this rule' : 'these rules'} in the tenant.` });
 
   const notes = notesOf(p), breaks = points(p, []).filter((x) => x.weight === 'break');
-  const attention = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
+  const attention = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, fact: x.fact ?? null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
 
   const level = riskNow(p)?.level ?? 'low', heavy = [...new Set(all.filter((k) => /^(IDENTITY_PROFILE|SOURCE|LIFECYCLE_STATE|ROLE|ACCESS_PROFILE|SOD_POLICY|ORG_CONFIG|AUTH_ORG)::/.test(k)).map(kind))].slice(0, 2);
   const undo = gone.some((k) => /^(SOURCE|ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|GOVERNANCE_GROUP)::/.test(k)) ? 'Not everything can be brought back.' : 'It can be undone.';

@@ -12,7 +12,7 @@ const root = join(__dirname, '..', '..');
 const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
 
 /** Who can sign in on the simulated sign-in page, and with which SailPoint rights. */
-const PEOPLE = { 'alex.morgan': ['ORG_ADMIN'], 'jordan.lee': [], 'sam.rivera': [], 'casey.jones': [] };
+const PEOPLE = { 'alex.morgan': ['ORG_ADMIN'], 'jordan.lee': [], 'sam.rivera': [], 'casey.jones': [], 'riley.stone': ['ORG_ADMIN'] };
 
 async function tenants() {
   const profile = (kind) => ({ attributeTransforms: [{ identityAttributeName: 'displayName', transformDefinition: { type: kind, attributes: { attributeName: 'name', sourceName: 'Acme HR', sourceId: 'SBX-HR' } } },

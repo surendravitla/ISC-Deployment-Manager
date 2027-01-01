@@ -2,7 +2,13 @@
 #
 #   Pull request that changes config/   makes the plan and shows it on the pull request. Writes nothing to a tenant.
 #   Review                              an approving review of the last commit is the approval.
+#                                       Levels: see below.
 #   Merge                               deploys exactly the plan that was reviewed, verifies it and keeps the evidence.
+#
+# Levels of approval: level 1 is the review of the pull request. Levels 2 and 3 are approved in the app when APPROVE_IN is app; the app
+# knows who may approve each level from Settings, People and approvals. Otherwise they are approved here, with more approving
+# reviews of the same pull request: "users" of each level in policy.json says whose review counts for it, and the rules of the
+# branch say how many reviews a merge needs.
 #
 # One-time setup (see ci/github/README.md): copy this folder's .yml files to .github/workflows/ in the repository that
 # holds the configuration, add policy.json, and add these Actions secrets:

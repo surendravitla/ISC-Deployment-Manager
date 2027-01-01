@@ -6,6 +6,7 @@ import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plain
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
+import { checkAgain, optionsKept, recheckLine } from './recheck';
 import { checkPlan, isProduction, levelToFill, openApprovals, requirementsNow, stagesOf, stillToCheck, validApprovers, writersOf } from './policy';
 import { ApprovalRequirement, requirementStates } from './governance';
 import { checkCode } from './priority';
@@ -43,7 +44,7 @@ export async function announce(run: Run, policy: Policy, client: IscClient | nul
 export async function remindStep(run: Run, policy: Policy, client: IscClient | null, s: AfterStep): Promise<void> {
   const p = run.load<Plan>('plan.json'), x = p.ticket || run.id;
   await announce(run, policy, client, 'deployed', 'reminder', `A step of ${x} is still to do: ${s.text}`, [], { heading: 'Reminder: a step is still to do', tone: 'todo', requester: s.person || s.by,
-    lead: s.text, todo: 'Do it in SailPoint. Then open the deployment and press "Mark as done". Until then the deployment is not finished.', facts: [['To be done by', s.person || s.by], ['Deployed', moment(run.load<pipeline.DeployRecord>('deploy.json').at)]] });
+    lead: s.text, todo: 'Do it in SailPoint. Then open the deployment and press "Mark as done". The app looks whether it is so. Until then the deployment is not finished.', facts: [['To be done by', s.person || s.by], ...(s.seen ? [['In the tenant', s.seen.text] as [string, string]] : []), ['Deployed', moment(run.load<pipeline.DeployRecord>('deploy.json').at)]] });
 }
 
 /** The full names of everybody in a deployment. Kept with it, so that its report can say them without asking a tenant. */
@@ -90,7 +91,7 @@ const some = (keys: string[]): string => (keys.length <= 5 ? keys.join(', ') : `
 
 export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o: pipeline.PlanOptions, policy: Policy): Promise<Plan> {
   const credential = forPlan(await readCredential(target, ''), policy, o.stage ?? 'target');
-  const p = await pipeline.plan(run, bundle, target, { ...o, credential });
+  const p = await pipeline.plan(run, bundle, target, { ...o, credential, keepOptions: optionsKept(o) });
   const check = o.developerChecks && policy.approval_levels.check ? checkCode(p) : undefined;
   if (check) {
     p.toCheck = check;
@@ -171,6 +172,18 @@ export function decisionOn(run: Run, policy: Policy, client: IscClient | null, w
   return { rec, tell };
 }
 
+/** The checks of the plan once more, right before the first write. Something new sends the plan back. */
+async function lookAgain(run: Run, target: IscClient, policy: Policy, actor: string, source: IscClient | null, say: (s: string) => void): Promise<void> {
+  const r = await checkAgain(run, target, policy, source, say);
+  if (!r) return;
+  run.audit('checked-again', actor, { result: recheckLine(r), ...(r.added.length ? { added: r.added.map((x) => x.text) } : {}), ...(r.solved.length ? { solved: r.solved.map((x) => x.text) } : {}), ...(r.changed.length ? { changed: r.changed.map((x) => x.now) } : {}) });
+  say(`Checked again: ${recheckLine(r)}`);
+  if (!r.added.length) return;
+  const what = r.added.map((x) => x.text).join(' ');
+  await recordDecision(run, policy, target, 'The app', 'reject', `Found right before the deployment, and not in the plan that was approved: ${what}`.slice(0, 2000), [], true);
+  throw Object.assign(new IscError(`Nothing was written. ${r.added.length === 1 ? 'Something new was' : `${r.added.length} new points were`} found in ${target.tenantName} since the plan was approved: ${what} Plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
+}
+
 export interface DeployOutcome {
   deploy: pipeline.DeployRecord;
   verify?: pipeline.VerifyResult;
@@ -204,7 +217,7 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
   }
   let deploy: pipeline.DeployRecord;
   try {
-    deploy = await pipeline.apply(run, target, policy, actor, o.draftId, o.progress, o.source ?? null);
+    deploy = await pipeline.apply(run, target, policy, actor, o.draftId, o.progress, o.source ?? null, () => lookAgain(run, target, policy, actor, o.source ?? null, o.progress ?? (() => undefined)));
   } catch (e) {
     if (isRateLimitWait(e)) {
       // Not an error: nothing was deployed, and the deploy can start again from the time given.
@@ -218,6 +231,8 @@ export async function deployRun(run: Run, target: IscClient, policy: Policy, act
         heading: itself ? 'Deploy waits for SailPoint' : 'Deploy paused', tone: itself ? 'plain' : 'todo', lead: itself ? `The deployment of ${p.ticket || run.id} to ${p.target} waits for SailPoint's limit and goes on by itself.` : `The deployment of ${p.ticket || run.id} to ${p.target} is paused.`,
         todo: itself ? `You don't need to do anything while the app is running. It continues at ${moment(e.until!)}, and waits again when the limit asks for it. The next message is the result.` : 'Open the deployment and press Resume, or roll back what was already written.',
         facts: [['Why', plainKeys((e as Error).message.split('\n').slice(1).join(' ')).slice(0, 600)], ['So far', soFar((e as Error).message)], ['Deployed by', actor]] });
+    } else if ((e as Error).name === 'PlanSentBack') {
+      // Its author has the message already.
     } else if (!(e as Error).message.startsWith('Apply blocked by policy')) {
       await announce(run, policy, target, 'failed', actor, `Deploy failed: ${(e as Error).message.slice(0, 300)}`, [], { facts: [['What went wrong', plainError((e as Error).message).slice(0, 400)], ['Started by', actor]] });
     }

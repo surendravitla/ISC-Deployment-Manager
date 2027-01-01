@@ -11,6 +11,11 @@
 // approver who deploys. It is asked again until there are as many approvals as the levels in policy.json ask for. A Jenkins
 // administrator can answer any input step: keep that right to few people. A line "Exception: the reason" in the commit or merge
 // message, or the parameter EXCEPTION, deploys without the values the stage asks for; the plan shows the reason.
+// Levels of approval: level 1 is the review of the pull request. Jenkins doesn't know who gave it, so the first answer to "Approve" is level
+// 1 here, and with APPROVE_IN "app" a colleague is asked in the app, unless "Always done in the pull request" is ticked there
+// (Settings, Pipelines). Levels 2 and 3 are approved in the app when APPROVE_IN is app; the app knows who may approve each level from
+// Settings, People and approvals. Otherwise they are approved here: "Approve" is asked again for each. The submitters of that step
+// say who may answer, and "users" of each level in policy.json says whose approval counts for it.
 // Each point that needs attention needs a line "Note 1a2b3c4d: your note" in a commit message. Without it the pipeline stops
 // before the approval and names the point.
 //

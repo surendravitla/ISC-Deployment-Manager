@@ -8,6 +8,12 @@
 #                   says whether what it created is deleted too (it is, unless you choose false).
 # More approvals    Set APPROVALS below to as many as the levels in policy.json ask for together (1 to 3). Each has its own job
 #                   and has to be started by somebody else. Nothing else adds an approval.
+# Levels            Level 1 is the review of the merge request. GitLab doesn't tell a pipeline who gave it, so here the job "approve" is
+#                   level 1, and with APPROVE_IN "app" a colleague is asked in the app, unless "Always done in the pull request" is
+#                   ticked there (Settings, Pipelines). Levels 2 and 3 are approved in the app when APPROVE_IN is app; the app
+#                   knows who may approve each level from Settings, People and approvals. Otherwise they are approved here, with
+#                   the jobs "approve-2" and "approve-3": the protected environment "deployment-approval" says who may start them, and
+#                   "users" of each level in policy.json says whose approval counts for it.
 # Missing values    A line "Exception: the reason" in the commit or merge message, or the input "exception", deploys without the
 #                   values the stage asks for. The plan shows the reason as a point that needs attention.
 # Notes             Each point that needs attention needs a line "Note 1a2b3c4d: your note" in a commit message. Without it the

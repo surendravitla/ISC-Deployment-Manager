@@ -24,8 +24,9 @@
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
 # ISCDM_APP_URL and ISCDM_APP_KEY show the deployment in the app too. With APPROVE_IN=app it is approved there, and
 # deploy asks the app once more before it writes anything.
-# REVIEWERS: who approved the pull request, one on each line, for the first level of approval in the app. Left out, a colleague is
-# asked there, unless the app is told under Settings, Pipelines, that every change of this pipeline is reviewed.
+# REVIEWERS: who approved the pull request, one on each line: that is level 1, where there is more than one level of approval. Left out,
+# level 1 is asked for like the others. With APPROVE_IN=app that is in the app, unless it is told under Settings, Pipelines, that every
+# change of this pipeline is reviewed.
 # Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
 set -eu
 
@@ -44,6 +45,16 @@ tell() {
   echo "WARNING: this is missing in the app. The pipeline goes on without it."
 }
 
+# Level 1 of several is the review of the pull request, where the tool says who gave it. In the app, the app does this.
+reviewed() {
+  [ "${APPROVE_IN:-}" != app ] && [ -s "$RUNS/reviewers.txt" ] && [ -f "$RUN/plan.json" ] || return 0
+  while IFS= read -r one; do
+    [ -n "$one" ] || continue
+    ! grep -qixF "$one" "$RUNS/wrote.txt" 2>/dev/null || continue
+    iscdm approve --run "$RUN" --approver "$one" --pull-request < /dev/null
+  done < "$RUNS/reviewers.txt"
+}
+
 need TICKET
 case "$TICKET" in *[!A-Za-z0-9._-]*) stop "TICKET may hold letters, digits, dots, dashes and underscores only.";; esac
 RUN="$RUNS/$TICKET"
@@ -56,7 +67,7 @@ case "${1:-}" in
     # What the check on a pull request shows must open in the deploy, which may run on another machine.
     need ISCDM_SECRETS_KEY
     mkdir -p "$RUNS"
-    # Who approved the pull request: that is the first level of approval in the app. The next tenant keeps it.
+    # Who approved the pull request: that is level 1. The next tenant keeps it.
     [ -n "${PREVIOUS:-}" ] || { rm -f "$RUNS/reviewers.txt"; printf '%s\n' "${NOTES:-}" > "$RUNS/notes.txt"; }
     [ -f "$RUNS/notes.txt" ] || : > "$RUNS/notes.txt"
     [ -z "${REVIEWERS:-}" ] || printf '%s\n' "$REVIEWERS" > "$RUNS/reviewers.txt"
@@ -68,6 +79,7 @@ case "${1:-}" in
       [ -z "$EXCEPTION" ] || set -- "$@" --exception "$EXCEPTION"
       [ -f "$RUNS/owners.json" ] && set -- "$@" --owners "$RUNS/owners.json"
       rc=0; iscdm plan "$@" || rc=$?
+      [ "$rc" -ne 0 ] || reviewed
       [ ! -f "$RUN/plan.json" ] || tell plan
       exit "$rc"
     fi
@@ -107,6 +119,7 @@ case "${1:-}" in
     [ -f owners.json ] && cp owners.json "$RUNS/owners.json" && set -- "$@" --owners owners.json
     [ -n "${CANARIES:-}" ] && [ -f "$CANARIES" ] && set -- "$@" --canaries "$CANARIES"
     rc=0; iscdm plan "$@" || rc=$?
+    [ "$rc" -ne 0 ] || reviewed
     # The bundle is in the run folder too, sealed. This copy is not, and it must not be kept.
     rm -f "$RUNS/bundle.json"
     [ ! -f "$RUN/plan.json" ] || tell plan

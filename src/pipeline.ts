@@ -24,6 +24,7 @@ import type { Dependency } from './dependencies';
 import { AppliedSubstitution, ApprovalRequirement, Risk, needsWindow, requirementGroups, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
+import type { RulesChange } from './ruleschange';
 import { Impact, movedPeople, peopleRange, preview, scaledTo } from './impact';
 import { ImportOutcome, SPCONFIG_IMPORTABLE, importConfig, isOtherImport, waitForOtherImport } from './spimport';
 import { ImportPhase, importPhaseOf, notThereYet, DEPLOY_ORDER, HeldBack, OBJECT_ROUTE_ORDER, OBJECT_ROUTE_TYPES, ObjectChange, applyObjects, needing, preflightObjects, preflightPeople, refsTo, typesNeeded } from './objectapi';
@@ -94,6 +95,7 @@ export interface Plan {
   counted?: Proof;
   readAt?: { object: Proof };
   /** When it is to be deployed, as its author said. Nothing starts by itself. */
+  rulesChanged?: RulesChange[];
   plannedFor?: string;
   /** Where it comes from: the source tenant, or the repository. */
   from?: string;
@@ -200,6 +202,10 @@ export function bundleWarnings(bundle: ExportDoc): string[] {
 
 export interface PlanOptions {
   plannedFor?: string;
+  /** Changes of the approval rules since the last deployment to this target. */
+  rulesChanged?: RulesChange[];
+  /** The same, as it is kept for the checks right before the deployment. */
+  keepOptions?: object;
   /** A pipeline: what the pull request and the commits say, with the developer's notes in it. */
   notes?: string;
   /** A point without a note stops the plan: nobody is asked to approve it. */
@@ -349,16 +355,16 @@ const fewPeople = (l: string[]): string => (l.length < 2 ? l.join('') : l.length
 
 /** A new group has nobody in it. Who is in it where it comes from, and which of them the target has, by email address. */
 async function newGroup(it: SpItem, name: string, source: IscClient | null, target: IscClient): Promise<Caution> {
-  const key = keyOf(it), here = String(it.self?.name), t = target.tenantName, base = `${here} has 0 members in ${t}.`, then = ' Until members are added, nobody receives the requests this group approves.';
+  const key = keyOf(it), fact = 'The group has 0 members. Nobody can approve for it until somebody adds them.', here = String(it.self?.name), t = target.tenantName, base = `${here} has 0 members in ${t}.`, then = ' Until members are added, nobody receives the requests this group approves.';
   const members = source ? await groupMembers(source, name).catch(() => null) : null;
-  if (!members) return { id: `members:${key}`, key, text: `${base} People are not copied between tenants.${then}`, saw: `${here} is not there yet, so it has no members.` };
-  if (!members.length) return { id: `members:${key}`, key, text: `${base} It has none in ${source!.tenantName} either.${then}`, saw: `${here} is not there yet, so it has no members.` };
+  if (!members) return { id: `members:${key}`, key, fact, text: `${base} People are not copied between tenants.${then}`, saw: `${here} is not there yet, so it has no members.` };
+  if (!members.length) return { id: `members:${key}`, key, fact, text: `${base} It has none in ${source!.tenantName} either.${then}`, saw: `${here} is not there yet, so it has no members.` };
   let known: Set<string>;
-  try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, text: `${base} People are not copied between tenants.${then}` }; }
+  try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, fact, text: `${base} People are not copied between tenants.${then}` }; }
   const at = moment(new Date()), name2 = (m: Member) => m.name || m.email || m.id || '', gone = members.filter((m) => !m.email || !known.has(m.email.toLowerCase())), all = members.length;
   const saw = members.map((m) => `${name2(m)} (${m.email || 'no email address'}): ${m.email && known.has(m.email.toLowerCase()) ? 'found' : 'not found'}`).join('\n');
-  return { id: `members:${key}`, key, saw, text: `${base} ${gone.length ? `${gone.length} of ${all} members don't exist in ${t} yet: ${fewPeople(gone.map(name2))} ${gone.length === 1 ? 'was' : 'were'} looked up by email address at ${at} and not found.` : `${all === 1 ? 'Its member' : `All ${all} members`} in ${source!.tenantName} ${all === 1 ? 'exists' : 'exist'} in ${t} too, looked up by email address at ${at}.`}${then}`,
-    ...(gone.length ? { ask: `Say how ${gone.length === 1 ? 'this person is' : 'they are'} created in ${t}, or who approves until then.` } : {}) };
+  return { id: `members:${key}`, key, fact, saw, text: `${base} ${gone.length ? `${gone.length} of ${all} members don't exist in ${t} yet: ${fewPeople(gone.map(name2))} ${gone.length === 1 ? 'was' : 'were'} looked up by email address at ${at} and not found.` : `${all === 1 ? 'Its member' : `All ${all} members`} in ${source!.tenantName} ${all === 1 ? 'exists' : 'exist'} in ${t} too, looked up by email address at ${at}.`}${then}`,
+    ...(gone.length ? { ask: `Say how ${gone.length === 1 ? 'this person is' : 'they are'} created in ${t}, and when the members are added.` } : {}) };
 }
 
 function standInCautions(used: OwnerChoice[], tenant: string): { id: string; key: string; text: string }[] {
@@ -430,6 +436,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const readOnly = !!o.policy?.read_only;
   const checks: Checks = readOnly ? { ...asked, source_checks: 'none', import_preview: false } : asked;
   run.save('bundle-source.json', sourceBundle);
+  if (o.keepOptions) run.save('plan-options.json', o.keepOptions);
   const tenantNames = [o.stage ?? '', target.tenantName].filter(Boolean);
   const nd = o.policy ? neverDeployFilter(sourceBundle, o.policy.extras, tenantNames) : { bundle: sourceBundle, left: [] as string[] };
   nd.bundle = logosFor(nd.bundle, tenantNames);
@@ -924,7 +931,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     substitutions: sub.applied, ownerChoices: ow.used, requested: sourceBundle.objects.map(keyOf).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k)), autoTestIdentities: autoPicked, requestedTestIdentities: o.canaryIds, risk, includedDependencies: o.includedDependencies ?? [],
     coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(workflowState ? { workflowState } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(keepsOwn && mineThere.own.length ? { keptOwn: mineThere.own.length } : {}), ...(o.replaceOwn ? { replaceOwn: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     tookSeconds: Math.max(1, Math.round((Date.now() - began) / 1000)),
-    ...(o.plannedFor ? { plannedFor: o.plannedFor } : {}),
+    ...(o.plannedFor ? { plannedFor: o.plannedFor } : {}), ...(o.rulesChanged?.length ? { rulesChanged: o.rulesChanged } : {}),
     ...(origin ? { from: `${origin.repository.replace(/^https?:\/\//, '')} (Git)` } : o.source && !o.rename && !o.fromTarget && !o.bringsBack ? { from: o.source.tenantName } : {}),
   };
   const ctx: ProofContext = { target, source: o.source?.tenantName ?? (origin ? 'Git' : target.tenantName), there: targetExport, bundle, at: p.created };
@@ -997,7 +1004,7 @@ export function planMarkdown(p: Plan): string {
   if (p.risk) L.push(`Risk **${p.risk.level}** (score ${p.risk.score})${p.risk.reasons.length ? `: ${p.risk.reasons.join('; ')}` : ''}`, '');
   const wrote = notesOf(p), note = (x: Point): string => {
     const n = x.ref ? wrote.get(x.ref) : undefined;
-    return x.weight !== 'break' ? '' : n ? `\n  - Note from ${n.by}: ${n.text.replace(/[<>`|\[\]*_\\]/g, (c) => `\\${c}`)}` : p.notes ? `\n  - No note yet. Say what you do about it on a line of its own in a commit message, on GitHub also in the description: \`Note ${x.ref}: your note\`` : '';
+    return x.weight !== 'break' ? '' : (x.fact ? `\n  - When this deploys: ${x.fact}` : '') + (n ? `\n  - Note from ${n.by}: ${n.text.replace(/[<>`|\[\]*_\\]/g, (c) => `\\${c}`)}` : p.notes ? `\n  - No note yet. Say what you do about it on a line of its own in a commit message, on GitHub also in the description: \`Note ${x.ref}: your note\`` : '');
   };
   const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `- ${w === 'break' ? `**${kindOf(x.proof)}:** ` : ''}${said(x)}${w === 'break' && x.proof?.checked ? `\n  - ${x.proof.checked}` : ''}${note(x)}`), smaller = of('look');
   if (of('fix').length) L.push('## Has to be fixed first', '', ...of('fix'), '');
@@ -1338,10 +1345,10 @@ function importStoppedPartWay(run: Run, actor: string, res: ImportOutcome, recor
 const ENDED = new Set(['deployed', 'deploy-failed', 'deploy-paused', 'apply-blocked', 'resume-refused']);
 
 export async function apply(run: Run, target: IscClient, policy: Policy, actor: string, draftId?: string,
-  progress?: (step: string) => void, source: IscClient | null = null): Promise<DeployRecord> {
+  progress?: (step: string) => void, source: IscClient | null = null, first?: () => Promise<void>): Promise<DeployRecord> {
   const ends = () => run.events().filter((x) => ENDED.has(x.event)).length;
   const before = ends();
-  try { return await applyNow(run, target, policy, actor, draftId, progress, source); } catch (e) {
+  try { return await applyNow(run, target, policy, actor, draftId, progress, source, first); } catch (e) {
     // The record says why, also when SailPoint refused the first call and nothing was written: the app shows it for a pipeline's deployment.
     if (ends() === before && !rl.isRateLimitWait(e) && !isStillRunning(e)) run.audit('deploy-failed', actor, { written: [], error: (e as Error).message.slice(0, 1000) });
     throw e;
@@ -1352,7 +1359,7 @@ export async function apply(run: Run, target: IscClient, policy: Policy, actor: 
 const groupsClient = (target: IscClient): IscClient => { try { return IscClient.fromEnv('ISC_DST'); } catch { return target; } };
 
 async function applyNow(run: Run, target: IscClient, policy: Policy, actor: string, draftId?: string,
-  progress?: (step: string) => void, source: IscClient | null = null): Promise<DeployRecord> {
+  progress?: (step: string) => void, source: IscClient | null = null, first?: () => Promise<void>): Promise<DeployRecord> {
   const say = progress ?? (() => undefined);
   const p = run.load<Plan>('plan.json');
   const bundle = run.load<ExportDoc>('bundle.json');
@@ -1396,6 +1403,8 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
     say('This deployment is in the tenant already: nothing is written again');
     return done;
   }
+  // Nothing is written yet: what the plan found is looked at once more.
+  if (first && !draftId && !run.has('deploy-journal.json') && !run.has('deploy.json')) await first();
   if (policy.backup_before_deploy && !run.has('deploy-journal.json') && !run.has('hub-backup-before.json')) {
     say(`Taking a Configuration Hub backup of ${target.tenantName} first`);
     const name = `Before deployment ${p.ticket || run.id}`.slice(0, 120);
@@ -1787,7 +1796,7 @@ const MAPPED_FROM = /^objectAttributeDetails\[[^\]]+\]\.attributeSources/;
 /** The app's data folder a deployment folder sits in (<data>/runs/<id>), for attachments and safety results. */
 export function dataDirOfRun(run: Run): string {
   const parent = dirname(run.dir);
-  return basename(parent) === 'runs' ? dirname(parent) : parent;
+  return basename(parent) === 'runs' || basename(parent) === 'recheck' ? dirname(parent) : parent;
 }
 
 async function applyAuto(run: Run, target: IscClient, actor: string, bundle: ExportDoc, say: (s: string) => void, source: IscClient | null, policy: Policy): Promise<DeployRecord> {
