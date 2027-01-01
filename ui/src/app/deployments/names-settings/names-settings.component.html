@@ -34,7 +34,7 @@
 </div>
 <div class="panel-body"><button class="btn" type="button" [disabled]="!canEdit()" (click)="add()"><app-icon name="plus" />Add a name</button></div>
 <details class="help"><summary>Known by ID: {{ known() }} {{ known() === 1 ? 'object' : 'objects' }}{{ gone() ? ', ' + gone() + ' deleted since' : '' }}</summary>
-  <p class="panel-note">Deployed before. They are still the same objects when somebody renames one, in either tenant. Unlink one to treat the two as different objects.</p>
+  <p class="panel-note">Deployed before. The app knows these pairs, even when somebody renames one of the two. "Unlink" makes the app treat them as two different objects.</p>
   <div class="panel-body"><label class="field"><span>Search</span><input type="search" [ngModel]="search()" (ngModelChange)="load($event)"></label></div>
   @if (error()) { <p class="bad-text" role="alert">{{ error() }}</p> }
   @for (t of pairs(); track t.tenant) {
@@ -52,10 +52,10 @@
     <div><dt>Many objects</dt><dd><code>*-NonProd</code> becomes <code>*-Prod</code>. The * is the part that stays. Use one * in each name.</dd></div>
     <div><dt>Which one counts</dt><dd>A full name before one with a *, and a name for one kind before one for every kind.</dd></div>
     <div><dt>What follows by itself</dt><dd>Every link: the source of an access profile, the access profiles of a role, the transforms of a profile, the rules of a source, a source in a search.</dd></div>
-    <div><dt>What the plan asks</dt><dd>Texts in a workflow or form that are only the same words or have the name inside, names in the code of a rule, and an object in production that was never deployed from here.</dd></div>
+    <div><dt>What the plan asks</dt><dd>Three things: should a text in a workflow or form change too, is the code of a rule right, and is an object that already exists in production the same one.</dd></div>
     <div><dt>What is never renamed</dt><dd>Cloud rules, because SailPoint would have to review them again. Tenant settings, notification templates and lifecycle states, because SailPoint finds them by their name.</dd></div>
     <div><dt>After the first deployment</dt><dd>The app knows the two objects by their IDs. Renamed in either tenant, they are still the same.</dd></div>
     <div><dt>Values for one object</dt><dd>A value per tenant, a secret or "never deploy" names the object as the sandbox does, and holds under its other name too.</dd></div>
-    <div><dt>Compare, drift and deletes</dt><dd>An object with another name counts as the same object. It is never shown as missing, as new or as one to delete.</dd></div>
+    <div><dt>Compare, drift and deletes</dt><dd>The two names count as one object, so it is never shown as missing, new or to be deleted.</dd></div>
     <div><dt>Pipelines</dt><dd>A pipeline connected to the app gets the known objects from it. Without the app, keep <code>name-pairs.json</code> of the last run in the repository.</dd></div>
   </dl></details>

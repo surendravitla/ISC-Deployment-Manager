@@ -35,9 +35,9 @@ test('a source gets another name with every text that names it, and the old one 
   assert.deepEqual([p.adds, Object.keys(p.modifies).sort()], [[], ['SOURCE::SIRH', 'TRANSFORM::Mail']], a.error);
   assert.deepEqual(p.modifies['SOURCE::SIRH'][0], { path: 'name', target: 'HR_Database', bundle: 'SIRH' });
   assert.deepEqual([p.rename!.byId, p.rename!.feeds], [{ IDENTITY_PROFILE: 1, ACCESS_PROFILE: 1 }, [{ name: 'Employees' }]]);
-  assert.match(p.cautions!.map((c) => c.text).join('\n'), /HR_Database feeds the identity profile Employees[\s\S]*technical name of the source stays/);
+  assert.match(p.cautions!.map((c) => c.text).join('\n'), /come from the source HR_Database, through the identity profile Employees[\s\S]*hidden name for this source/);
   assert.deepEqual(p.nameQuestions!.map((q) => [q.kind, q.key]), [['text', 'WORKFLOW::Hello']]);
-  assert.match((p.blockers ?? []).join('|'), /^WORKFLOW::Hello contains the name "HR_Database" in a longer text \(definition\.steps\.Say\.attributes\.text\)\. In .* the object of that name is "SIRH"[^|]*$/);
+  assert.match((p.blockers ?? []).join('|'), /^WORKFLOW::Hello has the name "HR_Database" in a text \(definition\.steps\.Say\.attributes\.text\)\. In .* the name is "SIRH"[^|]*$/);
   assert.match(JSON.stringify(p.approvalRequirements), /Rename of a source that feeds people","count":2/);
   assert.ok(obj('SOURCE::HR_Database'), 'a plan changes nothing');
   const b = await plan('SOURCE::HR_Database', 'SIRH', { replace: a.id, nameAnswers: { [p.nameQuestions![0].id]: 'yes' } });

@@ -184,15 +184,15 @@ test('two that would get one name stop the plan; a name that is there from befor
   policy([...ALL, { type: 'ROLE', from: 'Other', names: { target: 'Viewer-Prod' } }]);
   const p = await plan('C1', ['ROLE::Other', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd', 'SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
   assert.notEqual(p.rc, 0);
-  assert.match(p.blockers.join(), /ROLE::Other and ROLE::Viewer-NonProd would both become ROLE::Viewer-Prod/);
+  assert.match(p.blockers.join(), /ROLE::Other and ROLE::Viewer-NonProd would both be called ROLE::Viewer-Prod/);
   policy(ALL);
   env.prd.add(item('CONNECTOR_RULE', 'Map-NonProd', { name: 'Map-NonProd', type: 'BuildMap', sourceCode: { version: '1.0', script: 'old' } }));
   (env.sbx.objects['CONNECTOR_RULE::Map-NonProd'].object as any).sourceCode.script = 'return lookup("HR-NonProd");';
   const q = await plan('C2', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
   const texts = q.cautions.map((x: any) => x.text).join('\n');
-  assert.match(texts, /CONNECTOR_RULE::Map-NonProd is deployed as CONNECTOR_RULE::Map-Prod, and .* also has an object with the name Map-NonProd\. .*there will be two/);
+  assert.match(texts, /already has an object with the sandbox name, Map-NonProd\. .*uses CONNECTOR_RULE::Map-Prod\. .*there will be two/);
   assert.notEqual(q.rc, 0);
-  assert.match(q.blockers.join(), /CONNECTOR_RULE::Map-Prod contains the name "HR-NonProd" in its code \(sourceCode\.script\)\. .*confirm/);
+  assert.match(q.blockers.join(), /The code of CONNECTOR_RULE::Map-Prod uses the name "HR-NonProd" \(sourceCode\.script\)\. .*confirm/);
 });
 
 test('switched off: names stay, and nothing is looked up', async () => {
@@ -206,7 +206,7 @@ test('switched off: names stay, and nothing is looked up', async () => {
   await ship('O2', ['PASSWORD_POLICY::Strong-NonProd']);
   const off = json('policy.json'); off.extras.features.object_names = false; writeFileSync('policy.json', JSON.stringify(off));
   const r = await plan('O3', ['PASSWORD_POLICY::Strong-NonProd']);
-  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd is called Strong-Prod in .*: it was deployed or renamed there before\. Names per tenant is switched off, so this deployment creates a second one/);
+  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd is already in .* under the name Strong-Prod\. Names per tenant is switched off, so this deployment would create it a second time/);
   policy(ALL);
   assert.deepEqual((await plan('O4', ['PASSWORD_POLICY::Strong-NonProd'])).adds, []);
 });
@@ -226,7 +226,7 @@ test('in the app: the comparison shows both names, what is needed comes along, a
   assert.equal((await waitForJob(o.dataDir, p.id)).status, 'succeeded');
   // A pattern found an object that is there already: a person says that it is the same one.
   const first = await getDeployment(o, p.deploymentId, who), ask = first.plan.nameQuestions!;
-  assert.match((first.plan.blockers ?? []).join(), /Viewer-NonProd links to the existing object ROLE::Viewer-Prod in .* and would change it\. It was never deployed from here\. Link it/);
+  assert.match((first.plan.blockers ?? []).join(), /ROLE::Viewer-Prod already exists in .*, and this app did not create it\. Is it the same object as Viewer-NonProd in the sandbox\? If yes, choose "Link it"/);
   assert.deepEqual(ask.map((q) => [q.kind, q.from, q.to]), [['link', 'Viewer-NonProd', 'Viewer-Prod']]);
   const again = await startPlan(o, who, { ticket: 'A1', title: 'A1', keys: ['ROLE::Viewer-NonProd'], canaries: [], includeDependencies: 'required', replace: p.deploymentId, nameAnswers: { [ask[0].id]: 'yes' } } as any);
   assert.equal((await waitForJob(o.dataDir, again.id)).status, 'succeeded');
@@ -240,7 +240,7 @@ test('an object that was paired and is gone is said before it is made again; one
   await ship('G1', ['PASSWORD_POLICY::Strong-NonProd']);
   delete env.prd.objects['PASSWORD_POLICY::Strong-Prod'];
   const p = await plan('G2', ['PASSWORD_POLICY::Strong-NonProd']);
-  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /Strong-NonProd was deployed as PASSWORD_POLICY::Strong-Prod on \d{4}-\d\d-\d\d\. That object no longer exists in .*This deployment creates it again\./);
+  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /PASSWORD_POLICY::Strong-Prod was deployed to .* on \d{4}-\d\d-\d\d, but somebody has deleted it there since\. This deployment creates it again\./);
   await ship('G3', ['PASSWORD_POLICY::Strong-NonProd']);
   await ok('rollback', '--run', 'runs/G3', '--actor', 'd', '--reason', 'x', '--delete-added');
   assert.doesNotMatch((await plan('G4', ['PASSWORD_POLICY::Strong-NonProd'])).cautions.map((x: any) => x.text).join('\n'), /no longer exists/);
@@ -256,7 +256,7 @@ test('a cloud rule keeps its name, and so does everything that names it', async 
   const b = new Run('runs/CR').load<any>('bundle.json');
   assert.ok(b.objects.some((x: any) => x.self.type === 'RULE' && x.self.name === 'Corr-NonProd'));
   assert.equal(b.objects.find((x: any) => x.self.type === 'IDENTITY_PROFILE').object.identityAttributeConfig.attributeTransforms[1].transformDefinition.attributes.name, 'Corr-NonProd');
-  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /RULE::Corr-NonProd keeps its name\. .*SailPoint has to review it again/);
+  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /RULE::Corr-NonProd keeps its name\. SailPoint .*would have to review it again/);
 });
 
 test('a value for one object is kept under its name in the sandbox and holds under the other one', async () => {
@@ -327,12 +327,12 @@ test('the technical name of a source in code: the one of the target is looked up
   env.sbx.add(item('CONNECTOR_RULE', 'Look', { name: 'Look', type: 'BuildMap', signature: { input: [], output: null }, sourceCode: { version: '1.0', script: 'return idn.get("HR-NonProd [source-1798759537125]");' } }));
   policy(ALL);
   const fresh = await plan('T1', ['CONNECTOR_RULE::Look']);
-  assert.match(fresh.blockers.join(), /names the source "HR-NonProd \[source-1798759537125\]" in its code\..* HR-Prod is not in .* yet/);
+  assert.match(fresh.blockers.join(), /uses the source name "HR-NonProd \[source-1798759537125\]" in its code\..* HR-Prod is not in .* yet/);
   await ship('T2', ['SOURCE::HR-NonProd']);
   assert.equal(prd('SOURCE::HR-Prod').connectorAttributes.cloudDisplayName, 'HR-Prod', 'both names of the source');
   prd('SOURCE::HR-Prod').created = new Date(made + 86_400_000).toISOString();
   const silent = await plan('T3', ['CONNECTOR_RULE::Look']);
-  assert.match(silent.blockers.join(), /activity log in .* doesn't show the one of HR-Prod/);
+  assert.match(silent.blockers.join(), /could not find the one of HR-Prod: the activity log in .* doesn't show it/);
   const log = (name: string) => ({ created: '', action: 'SOURCE_CREATE', target: { name } });
   // An older source of that name was deleted: its name is still in the log.
   env.prd.events.push(log('HR-Prod [source-1700000000000]'), log(`HR-Prod [source-${made + 86_400_120}]`));
@@ -356,7 +356,7 @@ test('two sources that would be shown under one name; a role criterion and a pla
   build(); policy(ALL);
   env.prd.add(item('SOURCE', 'Old system', { name: 'Old system', owner, connectorAttributes: { cloudDisplayName: 'HR-Prod' } }));
   const p = await plan('S1', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
-  assert.match(p.blockers.join(), /SOURCE::HR-Prod can't be created: .* already shows the source Old system under that name/);
+  assert.match(p.blockers.join(), /SOURCE::HR-Prod can't be created\. In .* the source Old system is already shown to people under that name/);
   delete env.prd.objects['SOURCE::Old system'];
   (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).membership = { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'ACCOUNT', property: 'attribute.department', sourceId: env.sbx.objects['SOURCE::HR-NonProd'].self!.id }, stringValue: 'HR-NonProd' } };
   const q = await plan('S2', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd']);
@@ -394,7 +394,7 @@ test('an answer about a name needs somebody else than the author, also where no 
   (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).accessProfiles = [];
   free();
   const a = await plan('W1', ['ROLE::Viewer-NonProd']);
-  assert.match(a.blockers.join(), /Link it, or choose another name/);
+  assert.match(a.blockers.join(), /choose "Link it"/);
   free({ name_answers: { [a.nameQuestions[0].id]: 'yes' } });
   const b = await plan('W2', ['ROLE::Viewer-NonProd']);
   assert.deepEqual([b.blockers ?? [], b.nameQuestions[0].by], [[], 'policy.json']);
@@ -414,7 +414,7 @@ test('an answer about a name needs somebody else than the author, also where no 
   env.prd.add(item('ROLE', 'Guest', { name: 'Guest', description: 'Old', enabled: true, owner: { ...owner, id: 'u1' }, accessProfiles: [], entitlements: [] }));
   writeFileSync('name-pairs.json', '{}');
   const c = await plan('W3', ['ROLE::Viewer-NonProd']);
-  assert.match(c.cautions.map((x: any) => x.text).join(), /links to the existing object ROLE::Guest in .*, as the full name in Settings says/);
+  assert.match(c.cautions.map((x: any) => x.text).join(), /Links to existing object ROLE::Guest in .*Settings says that it is the same object/);
 });
 
 test('what an approval confirms is said at the top of the plan, the worst first', () => {
@@ -423,7 +423,7 @@ test('what an approval confirms is said at the top of the plan, the worst first'
     nameQuestions: [q('text', 'WORKFLOW::W', 'a', 'yes'), q('text', 'SOURCE::S', 'b', 'no'), q('code', 'RULE::R', 'sourceCode.script', 'yes'), q('text', 'ROLE::V', 'membership.criteria.stringValue', 'yes'), q('link', 'ROLE::G', '', 'yes'), q('text', 'FORM_DEFINITION::F', 'c', 'yes', { by: 'target' })] } as any;
   const l = points(p).filter((x) => x.weight === 'break').map((x) => x.text);
   assert.deepEqual([l.length, points(p).filter((x) => x.weight === 'look').length], [6, 1]);
-  assert.match(l.join('\n'), /^To confirm: ROLE::G is there already[\s\S]*rule of ROLE::V compares with "HR-Prod"[\s\S]*decides who gets the role[\s\S]*code of RULE::R keeps[\s\S]*1 other text gets the name that acme uses, in WORKFLOW::W[\s\S]*1 text keeps a name of the sandbox, in SOURCE::S[\s\S]*linked$/);
+  assert.match(l.join('\n'), /^ROLE::G already exists in acme[\s\S]*rule that gives people ROLE::V changes: "HR-NonProd" becomes "HR-Prod"[\s\S]*decides who gets the role[\s\S]*code of RULE::R still uses[\s\S]*1 text changes to the name used in acme, in WORKFLOW::W[\s\S]*1 text keeps the sandbox name, in SOURCE::S[\s\S]*linked$/);
 });
 
 test('a role off or on, with each of the three choices; a workflow that calls an API that is ending', async () => {
@@ -455,7 +455,7 @@ test('a role that compares with the name of a source: by a field for it it follo
   role.membership = { type: 'STANDARD', criteria: { operation: 'OR', children: [{ operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.sourceName' }, stringValue: 'HR-NonProd' }, { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'HR-NonProd' }] } };
   env.sbx.add(item('TRANSFORM', 'Uses', { name: 'Uses', type: 'accountAttribute', attributes: { sourceName: 'HR-NonProd', attributeName: 'x' } }));
   const p = await plan('C1', ['ROLE::Viewer-NonProd', 'SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
-  assert.match(p.blockers.join(), /ROLE::Viewer-Prod compares with "HR-NonProd" in its membership rule .*people can lose the role/);
+  assert.match(p.blockers.join(), /ROLE::Viewer-Prod is given to people by a rule that has the name "HR-NonProd" in it .*people can lose the role/);
   const c = new Run('runs/C1').load<any>('bundle.json').objects.find((x: any) => x.self.type === 'ROLE').object.membership.criteria.children;
   assert.deepEqual(c.map((x: any) => x.stringValue), ['HR-Prod', 'HR-NonProd']);
 });

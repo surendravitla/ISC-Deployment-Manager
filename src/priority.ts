@@ -26,12 +26,12 @@ export function namesConfirmed(p: Pick<Plan, 'nameQuestions' | 'target'>): strin
   const rule = all.filter((q) => q.kind === 'text' && q.key.startsWith('ROLE::') && /^membership\b/.test(q.path ?? '')), texts = all.filter((q) => q.kind === 'text' && !rule.includes(q)), changed = texts.filter(yes), left = texts.filter((q) => !yes(q));
   const few = (l: typeof all) => [...new Set(l.map((q) => q.key))].slice(0, 3).join(', ') + (new Set(l.map((q) => q.key)).size > 3 ? ' and more' : '');
   return [
-    ...all.filter((q) => q.kind === 'link' && yes(q)).map((q) => `To confirm: ${q.key} is there already and was never deployed from here. It is taken for "${q.from}", and this deployment changes it.`),
-    ...rule.map((q) => (yes(q) ? `To confirm: the membership rule of ${q.key} compares with "${q.to}" in ${p.target} instead of "${q.from}". That decides who gets the role.` : `To confirm: the membership rule of ${q.key} still compares with "${q.from}", which is called "${q.to}" in ${p.target}. People can lose the role.`)),
-    ...all.filter((q) => q.kind === 'technical').map((q) => (yes(q) ? `To confirm: ${q.key} names the source "${q.to}" in ${p.target} instead of "${q.from}".` : `To confirm: ${q.key} still names the source "${q.from}"${q.to && q.why === 'other' ? `, and in ${p.target} it is "${q.to}"` : ''}. The author says that it is right as it is.`)),
-    ...all.filter((q) => q.kind === 'code' && yes(q)).map((q) => `To confirm: the code of ${q.key} keeps the name "${q.from}", and in ${p.target} that object is "${q.to}". The author says that it is right as it is.`),
-    ...(changed.length ? [`To confirm: ${count(changed.length, 'other text')} ${changed.length === 1 ? 'gets' : 'get'} the name that ${p.target} uses, in ${few(changed)}.`] : []),
-    ...(left.length ? [`To confirm: ${count(left.length, 'text')} ${left.length === 1 ? 'keeps' : 'keep'} a name of the sandbox, in ${few(left)}.`] : []),
+    ...all.filter((q) => q.kind === 'link' && yes(q)).map((q) => `${q.key} already exists in ${p.target}, and this app did not create it. The developer says that it is the same object as "${q.from}" in the sandbox. If you approve, it will be changed.`),
+    ...rule.map((q) => (yes(q) ? `The rule that gives people ${q.key} changes: "${q.from}" becomes "${q.to}" in ${p.target}. This decides who gets the role.` : `The rule that gives people ${q.key} keeps the sandbox name "${q.from}". In ${p.target} the name is "${q.to}", so people can lose the role.`)),
+    ...all.filter((q) => q.kind === 'technical').map((q) => (yes(q) ? `${q.key} will use the source "${q.to}" in ${p.target} instead of "${q.from}".` : `${q.key} still uses the source name "${q.from}".${q.to && q.why === 'other' ? ` In ${p.target} it is "${q.to}".` : ''} The developer says that this is right.`)),
+    ...all.filter((q) => q.kind === 'code' && yes(q)).map((q) => `The code of ${q.key} still uses the sandbox name "${q.from}". In ${p.target} the name is "${q.to}". The developer says that the code is right as it is.`),
+    ...(changed.length ? [`${count(changed.length, 'text')} ${changed.length === 1 ? 'changes' : 'change'} to the name used in ${p.target}, in ${few(changed)}.`] : []),
+    ...(left.length ? [`${count(left.length, 'text')} ${left.length === 1 ? 'keeps' : 'keep'} the sandbox name, in ${few(left)}. The developer says that this is right.`] : []),
   ];
 }
 

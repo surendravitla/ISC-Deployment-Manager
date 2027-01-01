@@ -1,6 +1,6 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { fieldWords } from './words';
-import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, nameNotes, textBlocker, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
+import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, codeBlocker, nameNotes, textBlocker, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
 import { addressCautions, ownAddress } from './tenantaddress';
 import { Rename, asRenamed, nameBack, namesOf as renameNames, renameCautions, renameNow } from './rename';
 import { askTechnical, asThere, technicalBlocker } from './technames';
@@ -701,7 +701,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (o.rename) {
     const inIt = new Set(bundle.objects.map(keyOf));
     nameSaid.questions.push(...called.questions.filter((q) => inIt.has(q.key) && !nameSaid.questions.includes(q)));
-    for (const q of called.questions) if (q.kind === 'code' && inIt.has(q.key) && !touched.has(q.key) && q.answer !== 'yes') nameSaid.blockers.push(`${q.key} contains the name "${q.from}" in its code (${q.path}), and the app doesn't change code. Correct it after the rename, or confirm that it is right as it is.`);
+    for (const q of called.questions) if (q.kind === 'code' && inIt.has(q.key) && !touched.has(q.key) && q.answer !== 'yes') nameSaid.blockers.push(codeBlocker(q, target.tenantName));
     for (const q of called.questions) if (q.kind === 'text' && !q.answer && inIt.has(q.key) && !touched.has(q.key)) nameSaid.blockers.push(textBlocker(q, target.tenantName));
     pc.cautions.push(...renameCautions(o.rename, target.tenantName, o.policy?.extras.object_names ?? []));
   }
@@ -711,7 +711,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       const pair = pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName).find((q) => q.type === x.self?.type && (!q.fromId ? q.from === x.self?.name : !!x.self?.id && q.fromId.replace(/-/g, '').toLowerCase() === x.self.id.replace(/-/g, '').toLowerCase())), now = pair && ids.get(pair.toId.replace(/-/g, '').toLowerCase());
       return now && now !== x.self!.name ? [{ key: keyOf(x), now }] : [];
     });
-    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} is called ${t.now} in ${target.tenantName}: it was deployed or renamed there before. Names per tenant is switched off, so this deployment creates a second one. Switch it on under Settings, Names per tenant, and plan again.` });
+    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} is already in ${target.tenantName} under the name ${t.now}. Names per tenant is switched off, so this deployment would create it a second time. Switch it on under Settings, Names per tenant, and plan again.` });
   }
   // Who answered is kept with the plan, and what was answered is part of what is approved.
   const given = o.nameAnswers ?? {}, fromFile = o.policy?.extras.name_answers ?? {};

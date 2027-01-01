@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-425 cases. On a real tenant: 336 yes, 6 planned only, 67 not yet, 16 not needed there. A note says when only part of a case was tried.
+426 cases. On a real tenant: 336 yes, 6 planned only, 68 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -581,3 +581,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 423 | Names per tenant is switched off and was never used | Names stay as they are; no question, no line and no extra approval about names | names | Not yet |
 | 424 | Names per tenant is switched off after it was used | The plan says at the top which objects would be created a second time; switched on again, they are found | names | Not yet |
 | 425 | SailPoint doesn't yet find an object that the same deployment created a moment ago | The change is sent again for about a minute, and nothing is made twice | applications | Not yet |
+| 426 | A rollback deletes a governance group that a new source uses, and a source whose create profile reads its own values | The source goes first, then the group; nothing is left behind. Refused for another reason, the source keeps its create profile | coverage | Not yet |

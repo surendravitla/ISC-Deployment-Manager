@@ -1299,7 +1299,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       tool: s.pipeline?.tool ?? null,
       notYours: state.cannotDecideReason ?? state.approvalNotNeeded,
       openFirst: deletes.length ? `This deployment deletes ${deletes.length} object${deletes.length === 1 ? '' : 's'}, so it can't be approved together with others. Open it to see what is deleted, and approve it there.`
-        : named ? `The author gave ${named === 1 ? 'an answer' : `${named} answers`} about names, and your approval confirms ${named === 1 ? 'it' : 'them'}. Open it, read "Names in ${tenantWord(p.target)}" at the top, and approve it there.` : null,
+        : named ? `The developer answered ${named === 1 ? 'a question' : `${named} questions`} about names, and your approval confirms ${named === 1 ? 'the answer' : 'the answers'}. Open the plan, read the list at the top, and approve it there.` : null,
     });
   }
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));

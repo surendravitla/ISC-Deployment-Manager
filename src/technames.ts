@@ -123,8 +123,8 @@ export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | n
 
 /** What a question about a technical name says in the plan, until somebody answers it. */
 export function technicalBlocker(q: NameQuestion, tenant: string): string {
-  const where = `${q.key} names the source "${q.from}" ${CODE.has(q.key.split('::')[0]) ? 'in its code' : `in ${q.path}`}. That is a technical name, and it is another one in every tenant.`;
-  if (q.why === 'new') return `${where} The source ${q.to} is not in ${tenant} yet, so it has no technical name there. Deploy the source first and plan this again, or confirm that it is right as it is.`;
-  if (q.why === 'not-in-log') return `${where} SailPoint's activity log in ${tenant} doesn't show the one of ${q.to}. Look it up, or confirm that it is right as it is.`;
+  const where = `${q.key} uses the source name "${q.from}" ${CODE.has(q.key.split('::')[0]) ? 'in its code' : `in ${q.path}`}. SailPoint makes such a name by itself, and it is different in every tenant.`;
+  if (q.why === 'new') return `${where} The source ${q.to} is not in ${tenant} yet, so it has no such name there. Deploy the source first and plan this again, or confirm that it is right as it is.`;
+  if (q.why === 'not-in-log') return `${where} The app could not find the one of ${q.to}: the activity log in ${tenant} doesn't show it. Look it up in SailPoint, or confirm that it is right as it is.`;
   return `${where} In ${tenant} it is "${q.to}". ${q.mayChange ? 'Change it, or' : 'The app does not change the code of a cloud rule. Correct the code, or'} confirm that it is right as it is.`;
 }

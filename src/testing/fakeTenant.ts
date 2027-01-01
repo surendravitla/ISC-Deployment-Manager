@@ -109,6 +109,8 @@ export class FakeTenant {
   deleted: string[] = [];
   /** How many times a source delete is refused as still in use by an identity profile. */
   sourceBusy = 0;
+  /** As SailPoint: a source whose create profile names it, and a governance group a source has, count as used. */
+  realUse = false;
   /** How many times an identity profile delete is refused while identity tasks run. */
   profileBusy = 0;
   /** Writes through the per-object APIs: what was created, patched or replaced, with the body sent. */
@@ -739,6 +741,8 @@ export class FakeTenant {
           this.sourceBusy--;
           return this.send(res, 400, { detailCode: '400.2.0.3 Object in use by activity', messages: [{ text: `Unable to delete Source because it is in use by [identityProfiles].` }] });
         }
+        if (this.realUse && type === 'SOURCE' && JSON.stringify((this.objects[key].object as any)?.provisioningPolicies ?? '').includes(`"${this.objects[key].self!.name}"`)) return this.send(res, 400, { messages: [{ text: `Unable to delete Source "${this.objects[key].self!.name}" because it is in use by [provisioningPolicies].` }] });
+        if (this.realUse && type === 'GOVERNANCE_GROUP' && Object.values(this.objects).some((x) => x.self?.type === 'SOURCE' && (x.object as any)?.managementWorkgroup?.id === hit[1])) return this.send(res, 400, { messages: [{ text: `Unable to delete GOVERNANCE_GROUP "${this.objects[key].self!.name}" because it is in use.` }] });
         if (type === 'WORKFLOW' && this.objects[key].object?.enabled) return this.send(res, 400, { messages: [{ text: 'not allowed: cannot delete a workflow when it is enabled' }] });
         if (this.keepsOnce.delete(key)) { res.writeHead(204); return void res.end(); }
         delete this.objects[key];

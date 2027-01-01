@@ -478,6 +478,25 @@ test('a new workflow started from outside is created switched off, and says what
   assert.equal(await cli('verify', '--run', 'runs/CHG65', '--actor', 'test-deployer'), 0);
 });
 
+test('a rollback deletes a source that its own create profile names, and then the group that manages it', async () => {
+  const { deleteAdded, useSourceRetrySeconds } = await import('../src/cleanup');
+  const { IscClient } = await import('../src/client');
+  const { prd } = env, policies = () => (prd.objects['SOURCE::Acme Self']?.object as any)?.provisioningPolicies;
+  prd.add(item('GOVERNANCE_GROUP', 'Acme Team', { name: 'Acme Team' }));
+  const id = prd.objects['GOVERNANCE_GROUP::Acme Team'].self!.id, own = { name: 'Account', usageType: 'CREATE', fields: [{ name: 'login', transform: { type: 'accountAttribute', attributes: { sourceName: 'Acme Self', attributeName: 'login' } } }] };
+  prd.add(item('SOURCE', 'Acme Self', { name: 'Acme Self', managementWorkgroup: { type: 'GOVERNANCE_GROUP', id, name: 'Acme Team' }, provisioningPolicies: [own, { name: 'Other', usageType: 'UPDATE', fields: [] }] }));
+  prd.realUse = true; useSourceRetrySeconds(0);
+  try {
+    // Something else uses it too: refused, and its create profile is back.
+    prd.sourceBusy = 0; const client = IscClient.fromEnv('ISC_DST'), call = client.call.bind(client); let n = 0;
+    (client as any).call = (what: string, ...a: any[]) => { if (what === 'Delete SOURCE::Acme Self' && ++n === 2) return Promise.reject(new Error('in use by [identityProfiles]')); return (call as any)(what, ...a); };
+    const no = await deleteAdded(client, ['SOURCE::Acme Self']);
+    assert.deepEqual([no.deleted, no.failed.length, policies().map((p: any) => p.usageType).sort()], [[], 1, ['CREATE', 'UPDATE']]);
+    const r = await deleteAdded(IscClient.fromEnv('ISC_DST'), ['GOVERNANCE_GROUP::Acme Team', 'SOURCE::Acme Self']);
+    assert.deepEqual([r.deleted, r.failed], [['SOURCE::Acme Self', 'GOVERNANCE_GROUP::Acme Team'], []]);
+  } finally { useSourceRetrySeconds(10); prd.realUse = false; }
+});
+
 test('rollback deletes a lifecycle state named only by its profile, and waits out a busy identity profile and its source', async () => {
   const { deleteAdded, useSourceRetrySeconds } = await import('../src/cleanup');
   const { IscClient } = await import('../src/client');

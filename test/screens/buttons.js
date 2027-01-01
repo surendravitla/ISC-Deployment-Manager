@@ -800,7 +800,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
       await admin.getByLabel('Search by name or type').fill('');
     });
     const p = await plan(id), names = admin.locator('#names');
-    check('an object that is there already stops the plan until somebody links it', /Cost Center 01 links to the existing object TRANSFORM::Area 01/.test((p.plan.blockers || []).join()), JSON.stringify(p.plan.blockers));
+    check('an object that is there already stops the plan until somebody links it', /TRANSFORM::Area 01 already exists in/.test((p.plan.blockers || []).join()), JSON.stringify(p.plan.blockers));
     check('the plan names both', /Cost Center 02\s+becomes\s+Area 02|Cost Center 02[\s\S]{0,20}Area 02/.test(await names.innerText()), await names.innerText());
     await look(admin, 'A plan with other names', 'plan-names');
     await names.getByRole('button', { name: 'Link it' }).click();
@@ -810,7 +810,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('answered, it can be approved, and the text is changed', !(q.plan.blockers || []).length && q.plan.nameQuestions.every((x) => x.answer === 'yes') && q.plan.substitutions.some((x) => x.to === 'Area 01'), JSON.stringify([q.plan.blockers, q.plan.nameQuestions]));
     check('the one who approves sees the answers open, above what will be written', await admin.evaluate(() => { const n = document.getElementById('names'), o = document.getElementById('order'); return n.open && n.getBoundingClientRect().top < o.getBoundingClientRect().top && /2 to confirm/.test(n.innerText); }));
     const top = await admin.locator('details', { has: admin.locator('#checks') }).first().innerText();
-    check('and what the approval confirms is in the list at the top', /To confirm: Transform Area 01 is there already/.test(top) && /To confirm: 1 other text gets the name/.test(top), top.slice(0, 700));
+    check('and what the approval confirms is in the list at the top', /Transform Area 01 already exists in/.test(top) && /1 text changes to the name used in/.test(top), top.slice(0, 700));
     check('nothing is made twice', q.plan.adds.join() === 'TRANSFORM::Area 02,WORKFLOW::Cost Center news' && Object.keys(q.plan.modifies).join() === 'TRANSFORM::Area 01', JSON.stringify([q.plan.adds, Object.keys(q.plan.modifies)]));
   });
 

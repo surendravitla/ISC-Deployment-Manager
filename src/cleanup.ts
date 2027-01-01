@@ -22,7 +22,7 @@ import { ExportDoc, SpItem, exportConfig, keyOf } from './spconfig';
 /** Users first, then what they use. */
 export const DELETE_ORDER = [
   'APPLICATION', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION', 'PASSWORD_INSTRUCTION', 'BRANDING_CONFIG', 'SOD_POLICY', 'LIFECYCLE_STATE', 'ROLE', 'ACCESS_PROFILE', 'IDENTITY_PROFILE',
-  'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'TRANSFORM', 'GOVERNANCE_GROUP', 'SOURCE', 'CONNECTOR_RULE', 'RULE',
+  'FORM_DEFINITION', 'NOTIFICATION_TEMPLATE', 'PASSWORD_POLICY', 'TRANSFORM', 'SOURCE', 'GOVERNANCE_GROUP', 'CONNECTOR_RULE', 'RULE',
 ];
 
 /** Short, plain notes shown before someone confirms deleting. */
@@ -112,6 +112,24 @@ export async function deleteForSure(client: IscClient, it: SpItem, del: () => Pr
   }
 }
 
+/**
+ * A create profile that reads a value of its own source makes SailPoint say that the source is in use, by itself. That profile goes first.
+ * Refused even then, the source gets it back.
+ */
+async function deleteSource(client: IscClient, it: SpItem, id: string, what: string): Promise<void> {
+  const del = () => client.call(what, () => client.api(SourcesApi).deleteSourceV1({ id }));
+  try { await del(); return; } catch (e) { if (!/in use by \[\s*provisioningPolicies\s*\]/i.test((e as Error).message)) throw e; }
+  const name = String(it.self!.name).toLowerCase(), own = (v: any): boolean => (typeof v === 'string' ? v.toLowerCase() === name || v.replace(/-/g, '') === id.replace(/-/g, '') : !!v && typeof v === 'object' && Object.values(v).some(own));
+  const policies = (await callNamed<any[]>(client, `Create profiles of ${it.self!.name}`, 'GET', 'source_policies', { id })).data ?? [], taken: any[] = [];
+  try {
+    for (const p of policies.filter((x) => x?.usageType && own(x.fields))) { await callNamed(client, `Remove a create profile of ${it.self!.name}`, 'DELETE', 'source_policy', { id, usageType: String(p.usageType) }); taken.push(p); }
+    await del();
+  } catch (e) {
+    for (const p of taken) await callNamed(client, `Put back a create profile of ${it.self!.name}`, 'POST', 'source_policies', { id }, { data: p });
+    throw e;
+  }
+}
+
 async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
   const type = it.self!.type!;
   const id = String(it.self!.id ?? it.object?.id ?? '');
@@ -143,7 +161,7 @@ async function deleteOne(client: IscClient, it: SpItem): Promise<void> {
     case 'PASSWORD_POLICY': await client.call(what, () => client.api(PasswordPoliciesApi).deletePasswordPolicyV1({ id })); return;
     case 'IDENTITY_PROFILE': await client.call(what, () => client.api(IdentityProfilesApi).deleteIdentityProfileV1({ identityProfileId: id })); return;
     case 'GOVERNANCE_GROUP': await client.call(what, () => client.api(GovernanceGroupsApi).deleteWorkgroupV1({ id })); return;
-    case 'SOURCE': await client.call(what, () => client.api(SourcesApi).deleteSourceV1({ id })); return;
+    case 'SOURCE': await deleteSource(client, it, id, what); return;
     case 'TRIGGER_SUBSCRIPTION': await client.call(what, () => client.api(TriggersApi).deleteSubscriptionV1({ id })); return;
     case 'NOTIFICATION_TEMPLATE':
       await client.call(what, () => client.api(NotificationsApi).deleteNotificationTemplatesInBulkV1({
@@ -226,7 +244,9 @@ export async function deleteAdded(client: IscClient, keys: string[], say?: (s: s
       const profileJustDeleted = key.startsWith('SOURCE::') && out.deleted.some((k) => k.startsWith('IDENTITY_PROFILE::'));
       // An access profile goes on counting as used for a moment after the lifecycle state or role that had it is gone.
       const userJustDeleted = key.startsWith('ACCESS_PROFILE::') && out.deleted.some((k) => /^(LIFECYCLE_STATE|ROLE)::/.test(k));
-      const passes = (m: string) => (userJustDeleted && /referenced by|in use by/i.test(m)) || (key.startsWith('IDENTITY_PROFILE::') && /tasks? (is|are) in progress/i.test(m)) || (profileJustDeleted && /in use by/i.test(m));
+      // SailPoint removes a source in the background, and its governance group counts as used until then.
+      const sourceJustDeleted = key.startsWith('GOVERNANCE_GROUP::') && out.deleted.some((k) => k.startsWith('SOURCE::'));
+      const passes = (m: string) => (sourceJustDeleted && /in use/i.test(m)) || (userJustDeleted && /referenced by|in use by/i.test(m)) || (key.startsWith('IDENTITY_PROFILE::') && /tasks? (is|are) in progress/i.test(m)) || (profileJustDeleted && /in use by/i.test(m) && !/in use by \[\s*provisioningPolicies\s*\]/i.test(m));
       for (let attempt = 0; ; attempt++) {
         try {
           await deleteForSure(client, it, () => deleteOne(client, it));

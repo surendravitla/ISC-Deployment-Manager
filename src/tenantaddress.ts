@@ -42,4 +42,4 @@ export function ownAddress(bundle: ExportDoc, from: Tenant | null, to: Tenant, s
 }
 
 export const addressCautions = (other: ReturnType<typeof ownAddress>['other'], target: string): { id: string; key: string; text: string }[] => other.map((x) => ({ id: `tenant-address:${x.key}:${x.tenant}`, key: x.key,
-  text: `${x.key} has the address of the tenant ${x.tenant} in it (${x.path}). ${x.code ? `The app does not change code, so in ${target} it still calls ${x.tenant}. Correct the code if that is not meant.` : `It stays, so in ${target} it still points to ${x.tenant}.`}` }));
+  text: `${x.key} has the web address of another tenant in it, ${x.tenant} (${x.path}). ${x.code ? `The app does not change code, so in ${target} it will still call ${x.tenant}. Correct the code if that is wrong.` : `It is not changed, so in ${target} it will still go to ${x.tenant}. Correct it if that is wrong.`}` }));

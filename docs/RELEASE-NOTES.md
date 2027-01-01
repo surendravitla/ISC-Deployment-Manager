@@ -28,6 +28,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Rename an object in a tenant**, with every text there that still has the old name, as a deployment with its approval and rollback. Off at first.
 - **The sandbox's own address becomes the target's** in workflows, emails and forms, without a value per tenant.
 - **A role stays on or off as it is in the target**, with the same choices as a workflow, and the plan says when a new one is created switched off.
+- **Fixed: objects left behind by a rollback.** A governance group was deleted before the source that uses it, and a source whose create profile reads its own values counted as used by itself. SailPoint refused both.
 - **Good practice: workflows that call an API SailPoint is switching off.**
 - **A deploy window until 23:59 is open to the end of the day.** Before, it was closed for the last minute.
 - **Applications are deployed.** The ones people find in the Request Center, with their owner, source and access profiles: compared, planned, deployed, checked, rolled back and kept in Git like the other objects.

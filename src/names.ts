@@ -301,7 +301,9 @@ export function shownAlready(bundle: ExportDoc, there: ExportDoc): { key: string
   });
 }
 
-export const textBlocker = (q: NameQuestion, tenant: string): string => `${q.key} contains the name "${q.from}" in ${q.part ? 'a longer text' : 'a text'} (${q.path}). In ${tenant} the object of that name is "${q.to}". Choose "Change it" or "Leave it".`;
+export const textBlocker = (q: NameQuestion, tenant: string): string => `${q.key} has the name "${q.from}" in a text (${q.path}). In ${tenant} the name is "${q.to}". Should this text change too? Choose "Change it" or "Leave it".`;
+
+export const codeBlocker = (q: NameQuestion, tenant: string): string => `The code of ${q.key} uses the name "${q.from}" (${q.path}). In ${tenant} the name is "${q.to}", so the code may stop working there. The app does not change code. Correct the code, or confirm that it is right as it is.`;
 
 /** What somebody has to know or answer about the names before the deploy. `touched`: what is created or changed. */
 export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, touched: Set<string>, answers: Record<string, NameAnswer> = {}, /** Every text has to be answered: one object gets another name in its own tenant. */ every = false): { blockers: string[]; cautions: { id: string; key: string; text: string }[]; questions: NameQuestion[] } {
@@ -312,21 +314,21 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, tou
   return {
     questions,
     blockers: [
-      ...clashes(n.bundle).map((c) => `${c.from.join(' and ')} would both become ${c.key} in ${tenant}. Change one of the names under Settings, Names per tenant, then plan again.`),
-      ...open('link').map((q) => (q.answer === 'no' ? `${q.key} is another object, so ${q.from} can't be deployed under that name. Choose another name for it under Settings, Names per tenant.`
-        : `${q.from} links to the existing object ${q.key} in ${tenant} and would change it. It was never deployed from here. Link it, or choose another name.`)),
-      ...shown.filter((s) => s.renamed).map((s) => `${s.key} can't be created: ${tenant} already shows the source ${s.other} under that name. Choose another name under Settings, Names per tenant, or change the one that is shown in SailPoint.`),
-      ...open('text').filter((q) => q.answer !== 'no' && inCriteria(q)).map((q) => `${q.key} compares with "${q.from}" in its membership rule (${q.path}). In ${tenant} the object of that name is "${q.to}". Left as it is, people can lose the role. Choose "Change it" or "Leave it".`),
+      ...clashes(n.bundle).map((c) => `${c.from.join(' and ')} would both be called ${c.key} in ${tenant}. Give one of them another name under Settings, Names per tenant, then plan again.`),
+      ...open('link').map((q) => (q.answer === 'no' ? `You said that ${q.key} is a different object, so ${q.from} needs another name in ${tenant}. Choose one under Settings, Names per tenant, then plan again.`
+        : `${q.key} already exists in ${tenant}, and this app did not create it. Is it the same object as ${q.from} in the sandbox? If yes, choose "Link it", and this deployment will change it. If no, choose another name under Settings, Names per tenant.`)),
+      ...shown.filter((s) => s.renamed).map((s) => `${s.key} can't be created. In ${tenant} the source ${s.other} is already shown to people under that name. Choose another name under Settings, Names per tenant, or change the shown name of ${s.other} in SailPoint.`),
+      ...open('text').filter((q) => q.answer !== 'no' && inCriteria(q)).map((q) => `${q.key} is given to people by a rule that has the name "${q.from}" in it (${q.path}). In ${tenant} the name is "${q.to}". If the rule keeps the old name, people can lose the role. Choose "Change it" or "Leave it".`),
       ...open('text').filter(must).map((q) => textBlocker(q, tenant)),
-      ...open('code').map((q) => `${q.key} contains the name "${q.from}" in its code (${q.path}). In ${tenant} that object is "${q.to}", and the app doesn't change code. Correct the code, or confirm that it is right as it is.`),
+      ...open('code').map((q) => codeBlocker(q, tenant)),
     ],
     cautions: [
-      ...n.renamed.filter((r) => r.why === 'rule' && !r.guess && has.has(r.to.toLowerCase())).map((r) => ({ id: `name-links:${r.to}`, key: r.to, text: `${r.key} links to the existing object ${r.to} in ${tenant}, as the full name in Settings says. It was never deployed from here.` })),
-      ...shown.filter((s) => !s.renamed).map((s) => ({ id: `source-shown:${s.key}`, key: s.key, text: `${s.key} is created, and ${tenant} already shows another source, ${s.other}, under that name. People will see two sources with one name.` })),
-      ...n.renamed.filter((r) => has.has(r.key.toLowerCase())).map((r) => ({ id: `name-twice:${r.to}`, key: r.to, text: `${r.key} is deployed as ${r.to}, and ${tenant} also has an object with the name ${nameOf(r.key)}. ${has.has(r.to.toLowerCase()) ? 'That one is left as it is.' : `${r.to} isn't there yet, so there will be two. If the one that is there is meant, rename it in ${tenant} first.`}` })),
-      ...n.gone.map((g) => ({ id: `name-gone:${g.key}`, key: g.key, text: `${g.pair.from} was deployed as ${g.pair.type}::${g.pair.to} on ${g.pair.at.slice(0, 10)}. That object no longer exists in ${tenant}. ${has.has(g.key.toLowerCase()) ? `The app uses ${g.key}, which has the name now.` : 'This deployment creates it again.'}` })),
-      ...n.cloudKept.map((k) => ({ id: `name-cloud:${k}`, key: k, text: `${k} keeps its name. A cloud rule with another name is a new rule, and SailPoint has to review it again.` })),
-      ...[...new Set(open('text').filter((q) => q.answer !== 'no' && !inCriteria(q) && !must(q)).map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no' && !must(q)); return { id: `name-text:${key}`, key, text: `${key} has ${l.length === 1 ? 'a text' : `${l.length} texts`} with the name of an object that is called something else in ${tenant}: ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')}. ${l.length === 1 ? 'It stays' : 'They stay'} as ${l.length === 1 ? 'it is' : 'they are'} unless you choose "Change it".` }; }),
+      ...n.renamed.filter((r) => r.why === 'rule' && !r.guess && has.has(r.to.toLowerCase())).map((r) => ({ id: `name-links:${r.to}`, key: r.to, text: `Links to existing object ${r.to} in ${tenant}. This app did not create it. Settings says that it is the same object as ${nameOf(r.key)} in the sandbox, so this deployment changes it.` })),
+      ...shown.filter((s) => !s.renamed).map((s) => ({ id: `source-shown:${s.key}`, key: s.key, text: `In ${tenant} the source ${s.other} is already shown to people under the name ${nameOf(s.key)}. After this deployment they will see two sources with the same name.` })),
+      ...n.renamed.filter((r) => has.has(r.key.toLowerCase())).map((r) => ({ id: `name-twice:${r.to}`, key: r.to, text: `${tenant} already has an object with the sandbox name, ${nameOf(r.key)}. This deployment does not touch it and uses ${r.to}. ${has.has(r.to.toLowerCase()) ? '' : `${nameOf(r.to)} doesn't exist yet, so there will be two objects. If they should be one, rename ${nameOf(r.key)} in ${tenant} first.`}`.trim() })),
+      ...n.gone.map((g) => ({ id: `name-gone:${g.key}`, key: g.key, text: `${g.pair.type}::${g.pair.to} was deployed to ${tenant} on ${g.pair.at.slice(0, 10)}, but somebody has deleted it there since. ${has.has(g.key.toLowerCase()) ? `Another object has that name now, and this deployment uses it: ${g.key}.` : 'This deployment creates it again.'}` })),
+      ...n.cloudKept.map((k) => ({ id: `name-cloud:${k}`, key: k, text: `${k} keeps its name. SailPoint treats a cloud rule with a new name as a new rule and would have to review it again.` })),
+      ...[...new Set(open('text').filter((q) => q.answer !== 'no' && !inCriteria(q) && !must(q)).map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no' && !must(q)); return { id: `name-text:${key}`, key, text: `${key} has the name ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')} in ${l.length === 1 ? 'a text' : `${l.length} texts`}. In ${tenant} the name is another one. ${l.length === 1 ? 'The text stays' : 'The texts stay'} as in the sandbox unless you choose "Change it".` }; }),
     ],
   };
 }
