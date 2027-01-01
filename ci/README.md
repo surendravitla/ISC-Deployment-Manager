@@ -27,8 +27,26 @@ SailPoint: in a pipeline, name people in `policy.json` or leave it empty, and li
 
 **Deploying without a missing value.** The last tenant of a path is not deployed to while a value or password it needs is
 missing. To deploy all the same, add a line `Exception: the reason` to the commit or merge message (GitHub: to the pull
-request's text), or fill in the field "exception" when starting by hand. The plan shows the reason and asks for one more
-approval: GitLab adds a job, Azure DevOps a check on a third environment, `exception-approval`, and Jenkins asks once more.
+request's text), or fill in the field "exception" when starting by hand. The plan shows the reason as a
+point that needs attention. It asks for no approval of its own.
+
+**Who approves.** Only the levels in `policy.json` ask for approvals, one to three of them:
+
+```json
+"approval_levels": { "levels": [
+  { "name": "Technical review", "count": 1, "when": "always" },
+  { "name": "Manager approval", "users": ["casey.jones"], "count": 1, "when": "risk" }
+] }
+```
+
+`when` is `always`, `production` (the last tenant of the path) or `risk` (something is deleted, people's access changes, or the risk is medium or
+high). `other_levels` beside `levels` is for the other tenants. An approving review fills the first level its author may give. GitLab has a job for each
+approval (`APPROVALS`), Azure DevOps asks on a third environment, `exception-approval`, when its first check gave too few, and Jenkins asks again until
+there are enough.
+
+**Notes.** The plan names each point that needs attention with a code. Write `Note 1a2b3c4d: your note` on a line of a commit message (GitHub: also of
+the pull request). Without it the pipeline stops before the approval and says which point has no note. `"check": false` in `approval_levels` switches
+that off.
 
 **In the app too.** Where a team also runs the app, a pipeline can send it the records of every deployment: the plan, who
 approved, what the deploy and the check after it said, and the rollback. They are listed under Deployments beside the

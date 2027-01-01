@@ -108,8 +108,6 @@ export interface Extras {
   /** This computer's or server's public address, as SailPoint sees it, for the network allow list check. */
   network_address: string;
   owner_match: 'name' | 'alias';
-  /** Connector files need their own approval (on by default). */
-  connector_file_approval: boolean;
   /** Tenant setting fields never copied, per setting (adds to the rules file's list). */
   never_copy: Record<string, string[]>;
   /** Parts of a source the target keeps as it has them; `sources` limits it to those by name (none: every source). */
@@ -130,7 +128,6 @@ export const DEFAULT_EXTRAS: Extras = {
   git: { folder: '', push: false, branch: 'export/{date}', pull_request: true, read_branch: 'main', subfolder: 'config', deploy_from: 'either', never_export: [], copy_every_hours: 0, copy_of: ['sandbox'] },
   network_address: '',
   owner_match: 'name',
-  connector_file_approval: true,
   never_copy: {},
   source_keeps: { parts: [], sources: [] },
   pipeline_people: [],
@@ -228,7 +225,6 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     extras: {
       features, tenant_values, object_names, name_answers: Object.fromEntries(Object.entries((r.name_answers ?? {}) as Record<string, unknown>).filter(([, x]) => x === 'yes' || x === 'no')) as Record<string, 'yes' | 'no'>, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
-      connector_file_approval: r.connector_file_approval !== false,
       never_copy, source_keeps,
       pipeline_people: (Array.isArray(r.pipeline_people) ? r.pipeline_people : [])
         .map((x: any) => ({ pipeline: String(x?.pipeline ?? '').trim().slice(0, 200), person: String(x?.person ?? '').trim().slice(0, 200) }))

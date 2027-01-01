@@ -104,7 +104,7 @@ export async function checkVisibility(client: IscClient, side: 'source' | 'targe
       // Writing implies reading: a write scope counts on the sandbox too.
       const accepted = need === 'write' ? r?.write ?? [] : [...(r?.read ?? []), ...(r?.write ?? [])];
       if (accepted.length && !accepted.some((x) => out.scopes!.includes(x))) {
-        out.warnings.push(`The ${named.source} used for ${tenant} may not be able to ${need === 'write' ? 'change' : 'read'} ${words(t)} objects: `
+        out.warnings.push(`The ${named.source} used for ${tenant} has no right of its own to ${need === 'write' ? 'change' : 'read'} ${words(t)} objects: `
           + `it has none of the scopes ${accepted.join(', ')}. Its scopes are ${out.scopes.join(', ')}.`);
       }
     }

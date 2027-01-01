@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
 import { IconComponent } from '../../ui/icon.component';
-import { ApprovalRule, ChangeWindow, Checks, ConnectionGroup, ConnectionState, Credential, FeatureInfo, FreezePeriod, JobRecord, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
+import { ApprovalLevel, ChangeWindow, Checks, ConnectionGroup, ConnectionState, Credential, FeatureInfo, FreezePeriod, JobRecord, OwnerChoice, PlatformView, SafetyView, Settings, SettingsView, Substitution } from '../deployments.models';
 import { DeploymentsApiService } from '../deployments-api.service';
 import { typeLabel, when } from '../deployments.utils';
 import { PipelineKeysComponent } from '../pipeline-keys/pipeline-keys.component';
@@ -20,7 +20,7 @@ export const SETTINGS_GROUPS: { id: string; label: string; sections: { id: strin
     { id: 'stages', label: 'Deployment path' }, { id: 'features', label: 'Features' }] },
   { id: 'rules', label: 'Rules', sections: [
     { id: 'checks', label: 'Checks' }, { id: 'practice', label: 'Good practice' }, { id: 'own', label: 'Your own checks after a deploy' }, { id: 'deploy', label: 'Deploying' }, { id: 'people', label: 'People and approvals' },
-    { id: 'rules', label: 'Risky-change approvals' }, { id: 'rights', label: 'Deploy rights' }, { id: 'when', label: 'Deploy windows' }] },
+    { id: 'rights', label: 'Deploy rights' }, { id: 'when', label: 'Deploy windows' }] },
   { id: 'tenant', label: 'Per tenant', sections: [
     { id: 'env', label: 'Values per tenant' }, { id: 'names', label: 'Names per tenant' }, { id: 'owners', label: 'Owners in each tenant' }, { id: 'secrets', label: 'Secrets' }] },
   { id: 'tools', label: 'Connected tools', sections: [
@@ -32,9 +32,9 @@ export const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((g) => g.sections);
 
 /** Which section of the page a part of the settings belongs to, for the "Unsaved" marks. The longest match wins. */
 const SECTION_OF: [string, string][] = [
-  ['extras.features', 'features'], ['extras.network_address', 'features'], ['extras.connector_file_approval', 'features'],
+  ['extras.features', 'features'], ['extras.network_address', 'features'],
   ['extras.tenant_values', 'env'], ['extras.object_names', 'names'], ['extras.never_deploy', 'env'], ['extras.source_keeps', 'env'], ['extras.secret_env', 'secrets'], ['extras.git', 'git'], ['extras.pipeline_people', 'pipelines'],
-  ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'], ['approval_rules', 'rules'],
+  ['checks', 'checks'], ['locked_checks', 'checks'], ['deploy', 'deploy'], ['people', 'people'],
   ['change_windows', 'when'], ['freeze_periods', 'when'], ['smoke_checks', 'own'], ['practices', 'practice'], ['deploy_rights', 'rights'], ['environments', 'env'], ['evidence.keep_copies_days', 'storage'], ['evidence.keep_deployments_days', 'storage'], ['evidence.clean_live', 'storage'], ['evidence', 'evidence'], ['drift', 'schedules'],
   ['digest', 'schedules'], ['notifications', 'notify'], ['ticket', 'tickets'], ['stages', 'stages'],
   ['limits', 'limits'], ['app_url', 'limits'], ['links', 'limits'], ['default_canaries', 'limits'],
@@ -67,16 +67,16 @@ export function said(v: unknown): string {
 
 /** What the page calls the settings whose own name says too little. */
 const CHANGE_LABELS: Record<string, string> = {
-  'people.min_approvals': 'Approvals needed', 'people.forbid_self_approval': "Authors can't approve their own deployments",
+  'people.levels.levels': 'Levels of approval', 'people.levels.other_levels': 'Levels of approval, other targets', 'people.levels.check': 'The developer writes notes first', 'people.valid_days_production': 'An approval for Production is valid for (days)',
   'people.forbid_approver_as_deployer': "Approvers can't deploy what they approved", 'people.guard_identity_profiles': 'Identity profiles need more care', 'people.require_ticket': 'A change ticket is needed',
-  'people.reminder_hours': 'Remind approvers after (hours)', 'people.valid_days': 'An approval counts for (days)',
+  'people.reminder_hours': 'Remind approvers after (hours)', 'people.valid_days': 'An approval is valid for (days), other targets',
   'people.open_listed_only': 'Tenant admins need to be listed too',
   'deploy.respect_confighub_approvals': 'Respect Configuration Hub approvals', 'deploy.read_only': 'Read-only mode',
   'checks.config_check_after_deploy': 'Full configuration check after deploy', 'checks.import_preview': 'SailPoint import preview',
   'checks.verify_wait_seconds': 'Wait before verifying (seconds)', 'checks.on_verify_failure': 'If verification fails',
   'checks.access_impact': 'Who gains or loses access', 'checks.sod': 'Separation of duties',
   'extras.git.deploy_from': 'Deployments may come from', 'extras.git.read_branch': 'Branch to deploy from', 'extras.git.subfolder': 'Folder in the repository',
-  'extras.source_keeps': 'Parts of a source each tenant looks after', 'extras.network_address': "This computer's address", 'extras.connector_file_approval': 'Connector files and custom SaaS connectors need their own approval',
+  'extras.source_keeps': 'Parts of a source each tenant looks after', 'extras.network_address': "This computer's address",
 };
 
 const FEATURE_GROUPS: { label: string; about: string; ids: string[] }[] = [
@@ -104,7 +104,7 @@ export const EVENT_LABELS: { id: string; label: string }[] = [
 ];
 
 const SECTION_NAMES: Record<string, string> = {
-  checks: 'checks', deploy: 'deploying', people: 'people and approvals', approval_rules: 'extra approvals',
+  checks: 'checks', deploy: 'deploying', people: 'people and approvals',
   change_windows: 'change windows', freeze_periods: 'freeze periods', smoke_checks: 'your own checks', practices: 'good practice', deploy_rights: 'deploy rights', environments: 'environment values',
   evidence: 'evidence', schedules: 'drift check and daily summary', notifications: 'notifications',
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
@@ -161,8 +161,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly showPeople = computed(() => {
     const v = this.view();
     if (!v?.alone) return true;
-    const p = v.settings.people, roles = [p.admins, p.authors, p.approvers, p.deployers, p.viewers];
-    return p.min_approvals > 0 || !!p.lock_in_tenant || v.settings.approval_rules.length > 0 || roles.some((r) => r.groups.length + r.users.length > 0);
+    const p = v.settings.people, roles = [p.admins, p.authors, p.deployers, p.viewers, ...p.levels.levels, ...(p.levels.other_levels ?? [])];
+    return p.levels.levels.length > 0 || !!p.lock_in_tenant || roles.some((r) => r.groups.length + r.users.length > 0);
   });
   get groups() { return this.showPeople() ? SETTINGS_GROUPS : SETTINGS_GROUPS.map((g) => ({ ...g, sections: g.sections.filter((s) => s.id !== 'rules') })); }
   lockTenants(): string { const t = this.view()?.lock?.tenants ?? []; return t.length > 1 ? `${t.slice(0, -1).join(', ')} and ${t[t.length - 1]}` : t[0] ?? 'the target tenant'; }
@@ -458,25 +458,24 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     { id: 'strict', label: 'Strict, for audited companies', detail: 'A second person approves, and every deployment also needs a change ticket. After each deploy, every object is read back and compared with the plan.' },
   ];
 
-  readonly levelRows = [
-    { key: 'peer', label: '1. Technical review', hint: 'Sees all technical details. Empty: the approvers above.' },
-    { key: 'manager', label: '2. Manager approval', hint: 'Sees the short plan, with everything that could break something. Asked after the technical review.' },
-  ];
-  /** Which tenants are Production, so that nobody has to guess where the two levels apply. */
-  productionWords(): string {
-    const all = this.view()?.approvalPath ?? [], of = (p: boolean) => all.filter((x) => x.production === p).map((x) => x.tenant || x.stage).join(', ');
-    return !all.length ? '' : of(true) ? `Production here: ${of(true)}.${of(false) ? ` Other targets: ${of(false)}.` : ''}` : `None of the targets is Production: ${of(false)} is a test tenant by its name or its place in the path.`;
+  /** How many levels there are. What is there already stays; a new one gets the usual name. */
+  setLevels(other: boolean, n: number): void {
+    const l = this.draft()!.people.levels, had = (other ? l.other_levels : l.levels) ?? [], free = ['Technical review', 'Manager approval', 'Change board'].filter((x) => !had.some((y) => y.name === x));
+    const out = had.slice(0, n);
+    while (out.length < n) { const name = n === 1 ? 'Approval' : free.shift() ?? `Level ${out.length + 1}`; out.push({ name, groups: [], users: [], count: 1, when: out.length ? 'risk' : 'always' }); }
+    if (other) l.other_levels = out; else l.levels = out;
+    this.touched();
   }
-  managerWhen(): string { const l = this.draft()?.people.levels; return l && l.manager_when === 'production' && l.apply_to === 'production' ? 'always' : l?.manager_when ?? 'risk'; }
-  /** Said where one person's holiday would stop every deployment. */
-  aloneAt(key: string): string {
-    const l = this.draft()?.people.levels as Record<string, { groups: string[]; users: string[] }> | undefined, p = this.draft()?.people;
-    if (!l || !p) return '';
-    const own = l[key], from = key === 'peer' && !own.groups.length && !own.users.length ? p.approvers : own;
-    const people = new Set(from.users.map((x) => x.toLowerCase())), groups = from.groups;
-    const saved = JSON.stringify(own) === JSON.stringify((this.view()?.settings.people.levels as any)?.[key]) ? (this.view()?.levelPeople as any)?.[key] as number | null | undefined : undefined;
-    const n = groups.length ? saved : people.size;
-    if (n === 0 && groups.length) return 'Nobody is in this group, so no deployment can be approved at this level. Add people to the group.';
+  setOther(own: boolean): void { this.draft()!.people.levels.other_levels = own ? [{ name: 'Approval', groups: [], users: [], count: 1, when: 'always' }] : null; this.touched(); }
+  /** Which tenants are Production, so that nobody has to guess. */
+  tenantsOf(production: boolean): string { return (this.view()?.approvalPath ?? []).filter((x) => x.production === production).map((x) => x.tenant || x.stage).join(', '); }
+  /** Said where too few people can answer: one person's holiday would stop every deployment. */
+  aloneAt(l: ApprovalLevel, other: boolean, i: number): string {
+    const saved = (other ? this.view()?.settings.people.levels.other_levels : this.view()?.settings.people.levels.levels)?.[i], counted = (other ? this.view()?.levelPeople?.other_levels : this.view()?.levelPeople?.levels)?.[i];
+    if (!l.groups.length && !l.users.length) return '';
+    const n = !l.groups.length ? new Set(l.users.map((x) => x.toLowerCase())).size : saved && JSON.stringify([saved.groups, saved.users]) === JSON.stringify([l.groups, l.users]) ? counted ?? null : null;
+    if (n === null) return '';
+    if (n < l.count) return `${n ? `Only ${n} of the ${l.count} people it needs` : 'Nobody'} can answer at this level, so no deployment gets past it. Add people.`;
     return n === 1 ? 'Only one person can answer at this level. When they are away, every deployment waits. Add another person, or use a governance group with two or more people.' : '';
   }
 
@@ -485,8 +484,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const d = this.draft();
     if (!d) return null;
     const p = d.people;
-    if (p.min_approvals < 1) return p.require_ticket ? null : 'none';
-    if (!(p.forbid_self_approval || p.levels.two) || !p.forbid_approver_as_deployer) return null;
+    if (!p.levels.levels.length) return p.require_ticket ? null : 'none';
+    if (!p.forbid_approver_as_deployer) return null;
     return p.require_ticket && d.checks.config_check_after_deploy ? 'strict' : 'second';
   }
 
@@ -494,9 +493,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const d = this.draft();
     if (!d) return;
     const second = to !== 'none';
-    if (!second) d.people.levels.two = false;
-    d.people.min_approvals = second ? Math.max(1, d.people.min_approvals) : 0;
-    d.people.forbid_self_approval = second;
+    if (!second) Object.assign(d.people.levels, { levels: [], other_levels: null }); else if (!d.people.levels.levels.length) this.setLevels(false, 2);
     d.people.forbid_approver_as_deployer = second;
     d.people.require_ticket = to === 'strict';
     if (to === 'strict') d.checks.config_check_after_deploy = true;
@@ -587,20 +584,6 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     }
   }
   /** Ready-made approval rules an admin can add with one click. */
-  readonly suggestedRules: { label: string; rule: ApprovalRule }[] = [
-    { label: 'Connector files and custom connectors', rule: { name: 'Connector files review', when: { types: ['CONNECTOR_FILE', 'CUSTOM_CONNECTOR'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
-    { label: 'Tenant settings', rule: { name: 'Tenant settings review', when: { types: ['ORG_CONFIG', 'BRANDING_CONFIG', 'BRANDING_LOGO', 'ACCESS_REQUEST_CONFIG', 'PASSWORD_POLICY', 'PASSWORD_INSTRUCTION'] }, require: { count: 1, groups: [], users: [] } } as unknown as ApprovalRule },
-  ];
-  hasRule(name: string): boolean { return !!this.draft()?.approval_rules.some((r) => r.name === name); }
-  addSuggestedRule(rule: ApprovalRule): void {
-    this.draft()!.approval_rules.push(JSON.parse(JSON.stringify(rule)));
-    this.touched();
-  }
-
-  addRule(): void {
-    this.draft()!.approval_rules.push({ name: '', when: { risk_at_least: 'high' }, require: { count: 1, groups: [], users: [] } } as ApprovalRule);
-    this.touched();
-  }
   /** Which stage a window or a freeze is for: '' every one, '*' several, as a settings file can name them. */
   stageOf(x: { stages?: string[] }): string { return !x.stages?.length ? '' : x.stages.length === 1 ? x.stages[0] : '*'; }
   forStage(x: { stages?: string[] }, name: string): void { if (name !== '*') { x.stages = name ? [name] : undefined; this.touched(); } }

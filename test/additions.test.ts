@@ -259,7 +259,7 @@ test('digest: what waits for approvers and deployers, once a day', async () => {
   const dg = (await runDueDigest(o(), morning))!;
   assert.equal(dg.waitingApproval, 1);
   assert.equal(dg.readyToDeploy, 1);
-  assert.match(dg.lines.join('\n'), /Needs approval: CHG10 "Waiting" to acme, Independent approval: 0 of 1/);
+  assert.match(dg.lines.join('\n'), /Needs approval: CHG10 "Waiting" to acme, Approval: 0 of 1/);
   assert.match(dg.lines.join('\n'), /Ready to deploy: CHG11/);
   assert.equal(await runDueDigest(o(), new Date('2026-12-15T15:00:00Z')), null, 'already sent today');
   assert.ok(await runDueDigest(o(), new Date('2026-12-16T08:00:00Z')));
@@ -358,7 +358,7 @@ test('the approval panel follows the self-approval setting and shows names as re
   await ok(job);
   await decide(o(), job.deploymentId, { name: 'Test Approver', identityId: 'id-test-approver' }, 'approve', '');
   const d = await getDeployment(o(), job.deploymentId, author);
-  assert.match(d.approval.approverRule, /the author too$/);
+  assert.match(d.approval.approverRule, /Deployment Approvers/);
   assert.deepEqual(d.approval.approvers, ['Test Approver']);
   assert.deepEqual(d.evidenceStores, []);
 });

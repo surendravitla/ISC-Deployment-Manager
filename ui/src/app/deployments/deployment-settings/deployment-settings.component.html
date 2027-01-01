@@ -1,3 +1,19 @@
+<ng-template #levelList let-list let-other="other">
+  @for (l of list; track $index; let i = $index) {
+    <div class="row level">
+      <div class="fields">
+        <label>{{ i + 1 }}. Name<input type="text" maxlength="60" [attr.aria-label]="(other ? 'Other targets, level ' : 'Level ') + (i + 1) + ' name'" [(ngModel)]="l.name" (ngModelChange)="touched()"></label>
+        <label>When it applies<select [attr.aria-label]="(other ? 'Other targets, level ' : 'Level ') + (i + 1) + ' when'" [(ngModel)]="l.when" (ngModelChange)="touched()"><option value="always">Always</option>@if (!other) { <option value="production">Production only</option> }<option value="risk">Only for riskier changes</option></select></label>
+        <label>Governance groups<input type="text" [attr.aria-label]="(other ? 'Other targets, level ' : 'Level ') + (i + 1) + ' groups'" [ngModel]="listText(l.groups)" (ngModelChange)="l.groups = textList($event); touched()"></label>
+        <label>Or these people<input type="text" [attr.aria-label]="(other ? 'Other targets, level ' : 'Level ') + (i + 1) + ' people'" [ngModel]="listText(l.users)" (ngModelChange)="l.users = textList($event); touched()"></label>
+        <label>Approvals needed at this level<input type="number" min="1" max="10" [attr.aria-label]="(other ? 'Other targets, level ' : 'Level ') + (i + 1) + ' approvals'" [(ngModel)]="l.count" (ngModelChange)="touched()"></label>
+      </div>
+      @if (!l.groups.length && !l.users.length) { <p class="alone quiet">Nobody is named, so anyone who can open the app may approve here, except the author.</p> }
+      @if (l.when === 'risk') { <p class="alone quiet">Riskier: something is deleted, people's access changes, or the risk is medium or high. The plan says which it is.</p> }
+      @if (aloneAt(l, other, i); as why) { <p class="alone warn-text" role="status"><app-icon name="alert" [size]="16" /> {{ why }}</p> }
+    </div>
+  }
+</ng-template>
 <div class="band"><div class="wrap band-top">
   <div class="band-title">
     <div class="eyebrow">{{ sections.length }} sections, one shown at a time</div>
@@ -371,7 +387,7 @@
             }
             <p class="quiet small">{{ strictnessNow() ? 'This fills in the rules further down, which you can still change one by one.' : 'The rules further down are a mix of your own. Choosing one of these fills them in.' }}</p>
           </fieldset>
-          <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in (approvers: anyone but the author); for admins, empty means SailPoint tenant admins only. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
+          <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in; for admins, empty means SailPoint tenant admins only. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
             <table class="table w600 edit">
               <thead><tr><th scope="col">Role</th><th scope="col">Governance groups</th><th scope="col">People</th></tr></thead>
@@ -379,7 +395,6 @@
                 @for (r of [
                   { key: 'admins', label: 'Admins', hint: 'Change these settings. SailPoint tenant admins always can.' },
                   { key: 'authors', label: 'Authors', hint: 'Create deployments' },
-                  { key: 'approvers', label: 'Approvers', hint: 'Approve deployments' },
                   { key: 'deployers', label: 'Deployers', hint: 'Deploy and roll back' },
                   { key: 'viewers', label: 'Who can open Deployments', hint: 'Empty: anyone signed in. When filled: these people, anyone named in another role, and admins' }
                 ]; track r.key) {
@@ -393,65 +408,45 @@
             </table>
           </div>
           <div class="rows">
+            @if (view()?.carriedRules?.length) { <div class="callout"><app-icon name="info" [size]="20" /><div><p><strong>Your approval rules are levels now.</strong> Who approves comes only from the levels below. Look through {{ view()!.carriedRules!.join(', ') }}, and save.</p></div></div> }
             <div class="row">
-              @if (d.people.levels.two && d.people.levels.apply_to === 'all') {
-                <label for="p-min">Approvals needed<span class="sub">Set by the two levels below: 1 technical review and 1 manager approval. Where no manager is asked, the technical review is enough.</span></label>
-                <input id="p-min" type="number" value="2" disabled>
-              } @else {
-                <label for="p-min">{{ d.people.levels.two ? 'Approvals needed, other targets' : 'Approvals needed' }}<span class="sub">{{ d.people.levels.two ? 'For deployments that do not go to Production. Production needs 2, set by the two levels below: 1 technical review and 1 manager approval.' : 'For every deployment, before the extra rules below. With 0, one that deletes something still needs one.' }}</span></label>
-                <input id="p-min" type="number" min="0" max="10" [(ngModel)]="d.people.min_approvals" (ngModelChange)="touched()">
-              }
+              <label for="p-levels">Levels of approval<span class="sub">{{ tenantsOf(true) ? 'For Production: ' + tenantsOf(true) + '.' : '' }} Asked one after the other. One person can approve only one level, and the author never approves. Nothing else asks for an approval. In a pipeline, the review of the pull request is the first level.</span></label>
+              <select id="p-levels" [ngModel]="d.people.levels.levels.length" (ngModelChange)="setLevels(false, $event)">@if (!d.people.levels.levels.length) { <option [ngValue]="0">None</option> }<option [ngValue]="1">1 level</option><option [ngValue]="2">2 levels</option><option [ngValue]="3">3 levels</option></select>
             </div>
+            <ng-container *ngTemplateOutlet="levelList; context: { $implicit: d.people.levels.levels, other: false }" />
             <div class="row">
-              <span class="row-label">The developer checks first<span class="sub">After planning, the developer writes a short note for each point that could break something, and then sends the plan for approval. Approvers see the points and the notes. In a pipeline the notes are written in the commit message or the pull request, and nobody has to press a button.</span></span>
+              <span class="row-label">Other targets have their own levels<span class="sub">{{ tenantsOf(false) ? 'For ' + tenantsOf(false) + '.' : 'There is no other target yet.' }} Off: the same levels as above, each where it applies.</span></span>
+              <label class="check"><input type="checkbox" [ngModel]="!!d.people.levels.other_levels" (ngModelChange)="setOther($event)"> On</label>
+            </div>
+            @if (d.people.levels.other_levels; as others) {
+              <div class="row">
+                <label for="p-others">Levels for other targets</label>
+                <select id="p-others" [ngModel]="others.length" (ngModelChange)="setLevels(true, $event)"><option [ngValue]="0">None</option><option [ngValue]="1">1 level</option><option [ngValue]="2">2 levels</option><option [ngValue]="3">3 levels</option></select>
+              </div>
+              <ng-container *ngTemplateOutlet="levelList; context: { $implicit: others, other: true }" />
+            }
+            <div class="row">
+              <span class="row-label">The developer writes notes first<span class="sub">Before anybody is asked, the developer writes a short note about each point that needs attention. In a pipeline the note is a line in the commit message, on GitHub also in the pull request. Without it the pipeline stops before the approval and names the point.</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.levels.check" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
-              <span class="row-label">Two levels of approval<span class="sub">A colleague reviews the technical details first. Then a manager approves. One person can't do both, and the author can't do either. In a pipeline, the review of the pull request counts as the technical review, so only the manager is asked here.</span></span>
-              <label class="check"><input type="checkbox" [(ngModel)]="d.people.levels.two" (ngModelChange)="touched()"> On</label>
-            </div>
-            @if (d.people.levels.two) {
-              <div class="row">
-                <label for="p-apply">Two levels apply to<span class="sub">{{ productionWords() }}</span></label>
-                <select id="p-apply" [(ngModel)]="d.people.levels.apply_to" (ngModelChange)="touched()"><option value="production">Production only</option><option value="all">All targets</option></select>
-              </div>
-              @for (x of levelRows; track x.key) {
-                <div class="row level">
-                  <span class="row-label">{{ x.label }}<span class="sub">{{ x.hint }}</span></span>
-                  <div class="fields">
-                    <label>Governance groups<input type="text" [attr.aria-label]="x.label + ' groups'" [ngModel]="listText($any(d.people.levels)[x.key].groups)" (ngModelChange)="$any(d.people.levels)[x.key].groups = textList($event); touched()"></label>
-                    <label>Or these people<input type="text" [attr.aria-label]="x.label + ' people'" [ngModel]="listText($any(d.people.levels)[x.key].users)" (ngModelChange)="$any(d.people.levels)[x.key].users = textList($event); touched()"></label>
-                    @if (aloneAt(x.key); as why) { <p class="alone warn-text" role="status"><app-icon name="alert" [size]="16" /> {{ why }}</p> }
-                  </div>
-                </div>
-              }
-              <div class="row">
-                <label for="p-when">When a manager approves<span class="sub">"Only for riskier changes": when something is deleted, people's access changes, or the risk is medium or high. For the other deployments the technical review is enough. The plan says why the manager was asked.</span></label>
-                <select id="p-when" [ngModel]="managerWhen()" (ngModelChange)="d.people.levels.manager_when = $event; touched()">
-                  <option value="always">{{ d.people.levels.apply_to === 'production' ? 'Every deployment to Production' : 'Every deployment' }}</option>
-                  @if (d.people.levels.apply_to === 'all') { <option value="production">Production only</option> }
-                  <option value="risk">Only for riskier changes</option></select>
-              </div>
-            }
-            <div class="row">
-              <label for="p-remind">Remind approvers after (hours)<span class="sub">When nobody has answered. Three reminders at most. 0 = none.</span></label>
+              <label for="p-remind">Remind after (hours)<span class="sub">Approvers who haven't answered, and whoever still has a step to do after a deployment. Three times at most. 0 = none.</span></label>
               <input id="p-remind" type="number" min="0" max="720" [(ngModel)]="d.people.reminder_hours" (ngModelChange)="touched()">
             </div>
             <div class="row">
-              <label for="p-valid">An approval counts for (days)<span class="sub">After that it has to be given again. A new plan always needs a new approval. 0 = no end.</span></label>
-              <input id="p-valid" type="number" min="0" max="365" [(ngModel)]="d.people.valid_days" (ngModelChange)="touched()">
+              <label for="p-valid-prod">An approval for Production is valid for (days)<span class="sub">1 to 90. After that it has to be given again. A new plan always needs a new approval.</span></label>
+              <input id="p-valid-prod" type="number" min="1" max="90" [(ngModel)]="d.people.valid_days_production" (ngModelChange)="touched()">
             </div>
             <div class="row">
-              <span class="row-label">Authors can't approve their own deployments@if (d.people.levels.two) { <span class="sub">Always on while there are two levels of approval.</span> }</span>
-              @if (d.people.levels.two) { <label class="check"><input type="checkbox" checked disabled> On</label> }
-              @else { <label class="check"><input type="checkbox" [(ngModel)]="d.people.forbid_self_approval" (ngModelChange)="touched()"> On</label> }
+              <label for="p-valid">An approval for other targets is valid for (days)<span class="sub">0 = no end.</span></label>
+              <input id="p-valid" type="number" min="0" max="365" [(ngModel)]="d.people.valid_days" (ngModelChange)="touched()">
             </div>
             <div class="row">
               <span class="row-label">Approvers can't deploy what they approved</span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.forbid_approver_as_deployer" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
-              <span class="row-label">Identity profiles need more care<span class="sub">A new or changed identity profile needs one more approval than usual, and is only deployed in a deploy window. SailPoint works out everybody in the profile again after such a change, and that can't be held back.</span></span>
+              <span class="row-label">Identity profiles need more care<span class="sub">A new or changed identity profile is only deployed in a deploy window. SailPoint works out everybody in the profile again after such a change, and that can't be held back.</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.guard_identity_profiles" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
@@ -467,44 +462,6 @@
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.require_ticket" (ngModelChange)="touched()"> On</label>
             </div>
           </div>
-          }
-        </section>
-
-        <section class="panel" id="s-rules" [hidden]="current() !== 'rules'" aria-labelledby="h-rules">
-          <div class="panel-head">
-            <h2 tabindex="-1" id="h-rules">Risky-change approvals</h2>
-            <button class="btn" type="button" (click)="addRule()"><app-icon name="plus" />Add rule</button>
-          </div>
-          <p class="panel-note">When a deployment matches every condition you fill in, it also needs these approvals.</p>
-          <div class="actions suggest">
-            <span class="quiet">Add a ready-made rule:</span>
-            @for (r of suggestedRules; track r.label) {
-              <button class="btn" type="button" [disabled]="hasRule(r.rule.name)" (click)="addSuggestedRule(r.rule)"><app-icon [name]="hasRule(r.rule.name) ? 'check' : 'plus'" />{{ r.label }}</button>
-            }
-          </div>
-          @if (!d.approval_rules.length) { <p class="panel-note">No extra rules. Every deployment needs the approvals above.</p> }
-          @for (r of d.approval_rules; track $index; let i = $index) {
-            <div class="card">
-              <div class="card-head">
-                <input type="text" class="name" placeholder="Rule name, e.g. Security review" aria-label="Rule name" [(ngModel)]="r.name" (ngModelChange)="touched()">
-                <button class="btn btn-icon" type="button" aria-label="Remove this rule" (click)="remove(d.approval_rules, i)"><app-icon name="trash" [size]="18" /></button>
-              </div>
-              <div class="fields">
-                <label>Object types<span class="sub">e.g. ROLE, WORKFLOW</span>
-                  <input type="text" [ngModel]="listText(r.when.types)" (ngModelChange)="r.when.types = textList($event); touched()"></label>
-                <label>Risk at least
-                  <select [(ngModel)]="r.when.risk_at_least" (ngModelChange)="touched()"><option [ngValue]="undefined">Any</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-                <label>People affected over
-                  <input type="number" min="0" [(ngModel)]="r.when.people_over" (ngModelChange)="touched()"></label>
-                <label class="check"><input type="checkbox" [(ngModel)]="r.when.high_findings" (ngModelChange)="touched()"> The plan has high findings</label>
-                <label>Approvals
-                  <input type="number" min="1" max="10" [(ngModel)]="r.require.count" (ngModelChange)="touched()"></label>
-                <label>From governance groups
-                  <input type="text" [ngModel]="listText(r.require.groups)" (ngModelChange)="r.require.groups = textList($event); touched()"></label>
-                <label>Or these people
-                  <input type="text" [ngModel]="listText(r.require.users)" (ngModelChange)="r.require.users = textList($event); touched()"></label>
-              </div>
-            </div>
           }
         </section>
 
@@ -668,8 +625,6 @@
           <div class="rows">
             <div class="row"><label for="net-addr">This computer's address<span class="sub">The public address SailPoint sees for this computer or server. A network allow list change that would shut it out is refused, and the deployer confirms it each time.</span></label>
               <input id="net-addr" type="text" placeholder="e.g. 203.0.113.10" [disabled]="!canEdit()" [ngModel]="d.extras.network_address" (ngModelChange)="d.extras.network_address = $event; touched()"></div>
-            <div class="row"><span class="row-label">Connector files and custom SaaS connectors need their own approval<span class="sub">Adds a "Connector files review" approval to plans that upload one. Off, only the usual number of approvals counts.</span></span>
-              <label class="check"><input type="checkbox" [disabled]="!canEdit()" [ngModel]="d.extras.connector_file_approval" (ngModelChange)="d.extras.connector_file_approval = $event; touched()"> On</label></div>
           </div>
         </section>
 

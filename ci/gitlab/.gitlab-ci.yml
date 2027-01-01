@@ -6,9 +6,12 @@
 # From the sandbox  Build > Pipelines > New pipeline, and a ticket: objects named in the selection file, without files.
 # Roll back         New pipeline, with the number of the deploy job (it is in the job's address) and a reason. "delete_added"
 #                   says whether what it created is deleted too (it is, unless you choose false).
-# More approvals    Set APPROVALS below to as many as policy.json asks for (1 to 3). Each has its own job and has to be
-#                   started by somebody else. A line "Exception: the reason" in the commit or merge message, or the input
-#                   "exception", deploys without the values the stage asks for, and adds one more approval.
+# More approvals    Set APPROVALS below to as many as the levels in policy.json ask for together (1 to 3). Each has its own job
+#                   and has to be started by somebody else. Nothing else adds an approval.
+# Missing values    A line "Exception: the reason" in the commit or merge message, or the input "exception", deploys without the
+#                   values the stage asks for. The plan shows the reason as a point that needs attention.
+# Notes             Each point that needs attention needs a line "Note 1a2b3c4d: your note" in a commit message. Without it the
+#                   pipeline stops before the approval and names the point.
 #
 # In the app too     Set ISCDM_APP_URL below and the masked variable ISCDM_APP_KEY (made in the app, Settings, Pipelines), and
 #                   every deployment is listed there with its records. With APPROVE_IN "app" it is also approved there:
@@ -38,7 +41,7 @@ spec:
     ticket: { default: "", description: "Change ticket, for objects of the sandbox" }
     title: { default: "", description: "Short description" }
     selection: { default: "select.txt", description: "File that names the objects of the sandbox (TYPE::name per line)" }
-    exception: { default: "", description: "Deploy without missing values: why. Needs one more approval" }
+    exception: { default: "", description: "Deploy without missing values: why. The plan shows the reason" }
     rollback_job: { default: "", description: "Roll back: number of the deploy job" }
     reason: { default: "Rolled back from the pipeline", description: "Roll back: why" }
     delete_added: { default: "true", options: ["true", "false"], description: "Roll back: also delete what it created" }
@@ -49,7 +52,7 @@ variables:
   # A private copy: "https://oauth2:$APP_REPOSITORY_KEY@github.com/acme/deployment-manager.git", with that key as a masked variable.
   APP_REPOSITORY: "https://github.com/surendravitla/ISC-Deployment-Manager.git"
   APP_VERSION: "v1.2.0-rc.137"        # pin a version
-  APPROVALS: "1"                     # as many as policy.json asks for: 1, 2 or 3
+  APPROVALS: "1"                     # as many as the levels in policy.json ask for: 1, 2 or 3
   NEXT_STAGE: ""                     # the second stage of policy.json, such as "production"
   APPROVE_IN: "pipeline"             # or "app"
   DEPLOY: "auto"                     # approved in the app: "auto" deploys right after it, "manual" waits for somebody
@@ -148,11 +151,6 @@ approve-2:
       when: manual
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS =~ /^[23]$/'
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
-      changes: [config/**/*]
-      when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $EXCEPTION != ""'
-      when: manual
   artifacts:
     paths: [approved-2/]
     expire_in: 90 days
@@ -166,11 +164,6 @@ approve-3:
       changes: [config/**/*]
       when: manual
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "3"'
-      when: manual
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
-      changes: [config/**/*]
-      when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "2" && $EXCEPTION != ""'
       when: manual
   artifacts:
     paths: [approved-3/]
@@ -267,11 +260,6 @@ approve-2-next:
       when: manual
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS =~ /^[23]$/'
       when: manual
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
-      changes: [config/**/*]
-      when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $EXCEPTION != ""'
-      when: manual
   artifacts:
     paths: [approved-next-2/]
     expire_in: 90 days
@@ -288,11 +276,6 @@ approve-3-next:
       changes: [config/**/*]
       when: manual
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "3"'
-      when: manual
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APPROVE_IN != "app" && $APPROVALS == "2" && $CI_COMMIT_MESSAGE =~ /(^|\n)Exception: ./'
-      changes: [config/**/*]
-      when: manual
-    - if: '$CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $TICKET != "" && $ROLLBACK_JOB == "" && $APPROVE_IN != "app" && $APPROVALS == "2" && $EXCEPTION != ""'
       when: manual
   artifacts:
     paths: [approved-next-3/]

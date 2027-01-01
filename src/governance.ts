@@ -3,7 +3,7 @@
  * change windows and freezes, and environment-specific values.
  */
 import type { Analysis } from './analysis';
-import type { Approval, ApprovalRule, ChangeWindow, FreezePeriod, Policy, Substitution } from './policy';
+import type { Approval, ChangeWindow, FreezePeriod, Policy, Substitution } from './policy';
 import { ExportDoc, keyOf } from './spconfig';
 
 // ---------------------------------------------------------------- risk
@@ -13,6 +13,8 @@ export interface Risk {
   level: 'low' | 'medium' | 'high';
   reasons: string[];
 }
+
+const gainLose = (a: Analysis | undefined, one: boolean): string => { const g = (a?.access ?? []).some((r) => r.gained), l = (a?.access ?? []).some((r) => r.lost), end = one ? 's' : ''; return g && !l ? `gain${end} access` : l && !g ? `lose${end} access` : g ? `gain${end} or lose${end} access` : `get${end} other access`; };
 
 const TYPE_WEIGHT: Record<string, number> = {
   RULE: 3, CONNECTOR_RULE: 3, WORKFLOW: 3, SOD_POLICY: 3, LIFECYCLE_STATE: 3, SOURCE: 3, IDENTITY_PROFILE: 3,
@@ -34,12 +36,13 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
   if (people) {
     const add = Math.min(5, Math.ceil(people / 100));
     score += add;
-    reasons.push(`${people} people gain or lose access`);
+    reasons.push(`${people === 1 ? '1 person' : `${people} people`} ${gainLose(analysis, people === 1)}`);
   }
-  const high = (analysis?.findings ?? []).filter((f) => f.level === 'high').length;
+  // Only what was found raises the risk, and nothing that can't be checked.
+  const high = (analysis?.findings ?? []).filter((f) => f.level === 'high' && /^f-/.test(f.id ?? 'f-') && f.id !== 'f-hidden-rule').length;
   if (high) {
     score += Math.min(6, high * 2);
-    reasons.push(`${high} point${high === 1 ? '' : 's'} to review`);
+    reasons.push(`${high} point${high === 1 ? '' : 's'} that need${high === 1 ? 's' : ''} attention`);
   }
   const level = score >= 10 ? 'high' : score >= 5 ? 'medium' : 'low';
   return { score, level, reasons };
@@ -49,13 +52,13 @@ export function riskOf(keys: string[], analysis: Analysis | undefined): Risk {
 
 export interface ApprovalRequirement {
   name: string;
-  /** With two levels: 1 is asked first, 2 after it. */
-  level?: number;
+  /** Asked in this order. */
+  level: number;
   count: number;
   groups: string[];
   users: string[];
-  /** Of the manager's approval: why this deployment needs it. */
-  why?: string;
+  /** Why this deployment needs it. */
+  why: string;
 }
 
 export interface RequirementState extends ApprovalRequirement {
@@ -74,42 +77,9 @@ export function peopleAffected(analysis: Analysis | undefined): number {
   return access + states + (analysis.stateMoves ?? []).reduce((sum, r) => sum + (r.most ?? r.people), 0);
 }
 
-const LEVELS = { low: 0, medium: 1, high: 2 };
-
-function ruleApplies(rule: ApprovalRule, keys: string[], risk: Risk, analysis: Analysis | undefined, stage: string): boolean {
-  const w = rule.when ?? {};
-  if (w.stages?.length && !w.stages.includes(stage)) return false;
-  const checks: boolean[] = [];
-  if (w.types?.length) checks.push(keys.some((k) => w.types!.includes(k.split('::')[0])));
-  if (w.risk_at_least) checks.push(LEVELS[risk.level] >= LEVELS[w.risk_at_least]);
-  if (w.people_over !== undefined) {
-    const people = peopleAffected(analysis);
-    checks.push(people > w.people_over);
-  }
-  if (w.high_findings) checks.push((analysis?.findings ?? []).some((f) => f.level === 'high'));
-  // A rule for a stage alone applies to every deployment there. With several other conditions it applies when any of them is true.
-  return checks.length ? checks.some(Boolean) : !!w.stages?.length;
-}
-
-export function approvalRequirements(policy: Policy, keys: string[], risk: Risk, analysis: Analysis | undefined, stage: string): ApprovalRequirement[] {
-  const out: ApprovalRequirement[] = [{
-    name: 'Independent approval', count: policy.min_approvals,
-    groups: policy.roles.approvers.groups, users: policy.roles.approvers.users,
-  }];
-  if (policy.guard_identity_profiles && keys.some((k) => k.startsWith('IDENTITY_PROFILE::'))) {
-    out.push({ name: 'Identity profile', count: policy.min_approvals + 1, groups: policy.roles.approvers.groups, users: policy.roles.approvers.users });
-  }
-  for (const r of policy.approval_rules ?? []) {
-    if (!ruleApplies(r, keys, risk, analysis, stage)) continue;
-    out.push({ name: r.name, count: r.require.count ?? 1, groups: r.require.groups ?? [], users: r.require.users ?? [] });
-  }
-  return out;
-}
-
 /** Groups named by any approval requirement, so approvals can record membership when they're made. */
 export function requirementGroups(policy: Policy): string[] {
-  const l = policy.approval_levels;
-  return [...new Set([...(l.two ? [...l.peer.groups, ...l.manager.groups] : []), ...policy.roles.approvers.groups, ...(policy.approval_rules ?? []).flatMap((r) => r.require.groups ?? [])])];
+  return [...new Set([...policy.approval_levels.levels, ...(policy.approval_levels.other_levels ?? [])].flatMap((l) => l.groups))];
 }
 
 /** Which requirements the valid approvers meet. Group membership is what was recorded at approval time. */
@@ -117,14 +87,15 @@ export function requirementStates(reqs: ApprovalRequirement[], valid: Set<string
   return reqs.map((r) => {
     const have = [...valid].filter((name) => {
       const a = approvals.filter((x) => x.approver.toLowerCase() === name && x.decision === 'approve').pop();
-      // A level is filled by who approved at that level: nobody fills both.
-      if (r.level) { if ((a?.level ?? 1) !== r.level) return false; if (a?.pullRequest || (!r.groups.length && !r.users.length)) return true; }
-      // Somebody only a rule names is no approver of every deployment.
-      if (!r.groups.length && !r.users.length) return !a?.byRule;
+      // A level is filled by who approved at that level: nobody fills two.
+      if (r.level) {
+        if (a?.levelName ? a.levelName !== r.name : (a?.level ?? 1) !== r.level) return false;
+        if (a?.pullRequest || a?.fromApp || (!r.groups.length && !r.users.length)) return true;
+      }
       if (r.users.some((u) => u.toLowerCase() === name)) return true;
       return (a?.inGroups ?? []).some((g) => r.groups.includes(g));
     });
-    // The pull request was reviewed as its own tool asks for: that is the whole technical review.
+    // The pull request was reviewed as its own tool asks for: that is the whole first level.
     return { ...r, have, met: have.length >= r.count || (r.level === 1 && have.some((n) => approvals.some((a) => a.pullRequest && a.approver.toLowerCase() === n))) };
   });
 }

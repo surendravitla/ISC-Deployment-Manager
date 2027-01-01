@@ -152,7 +152,7 @@ Names in the "Automated" column are files in `test/`; "screens" is `test/screens
 | 100 | Deploying: method, warnings, read-only, backups and records | Each does what it says | settings, app, secretroute | Yes. On version 1.1; read-only on 1.2 |
 | 101 | People and approvals: who may do what; how strict | All 48 requests refused to the wrong people | everysetting, server | Yes |
 | 102 | Who may open the app | Others get the no-access page | settings, screens, walk | Yes. On version 1.1 |
-| 103 | Risky-change approvals: own and suggested rules | Asked for when they apply | features, screens, buttons | Yes. By type, stage and risk |
+| 103 | Approval rules of an older version | They become levels, nobody is asked less than before, and Settings says so | secondlist, settings | Not yet |
 | 104 | Deploy windows and freezes | Deploying refused outside them | features, screens, buttons | Yes |
 | 105 | Values per tenant: add, edit, remove, examples | As typed | screens, buttons | Yes |
 | 106 | Never deploy to a tenant | Left out, and the plan says so | coverage, gitdeploy | Yes. On version 1.1 |
@@ -391,7 +391,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 
 | No. | What is tried | What should happen | Automated | On a real tenant |
 |---|---|---|---|---|
-| 261 | A plan with blockers, points that could break something and smaller ones | Blockers, then the worst first, then the smaller ones folded with their number; nothing left out | priority, screens | Yes |
+| 261 | A plan with blockers, points that need attention and others | Blockers, then the worst first, then the smaller ones folded with their number; nothing left out | priority, screens | Yes |
 | 262 | The same on Approvals, in the change report, the PDF for the board and a pipeline's log | The same order | priority, versions, screens | Yes, on the page and in the PDF |
 | 263 | More than five points of a kind | Five are shown, and a button shows the rest | screens | Yes. Twenty more, behind the button |
 
@@ -584,21 +584,25 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 426 | A rollback deletes a governance group that a new source uses, and a source whose create profile reads its own values | The source goes first, then the group; nothing is left behind. Refused for another reason, the source keeps its create profile | coverage | Yes: 13 objects, nothing left behind |
 | 427 | The developer checks the technical points before anybody is asked to approve | No message and no entry on Approvals before that; the same points are not asked again after planning again | levels | Yes |
 | 428 | An approver who is not technical opens the email, the Approvals page and the plan | A few plain sentences: what, people, existing objects, risk. The technical part is one click away | levels, integrations, screens | Not yet |
-| 429 | Two levels: a colleague, then a manager | In this order, each asked at their turn, never the same person; the manager sees what the colleague said | levels, screens | Not yet |
+| 429 | One, two and three levels | In their order, each asked at their turn, as many as the level asks for, never the same person; the later ones see what was said before | levels, screens | Not yet |
 | 430 | Two levels: sent back, planned again, low risk, switched on later | The manager hears nothing when it is sent back; both levels start again; the manager is asked only for the risk chosen | levels | Not yet |
 | 431 | Two levels in a pipeline that is approved in the app | A reviewed pull request is the technical review, and only the manager is asked. Without a review, or reviewed by its author, a colleague is asked | pipelineapp | Not yet |
 | 432 | A manager named in no other list | Can open the app, and has Approvals in the menu | screens | Not yet |
 | 433 | A source was renamed in production, in the sandbox, or another source took its first name; code holds its technical name | The first name stays in the code, the right source is meant, and nothing is guessed | names | Not yet |
 | 434 | The owner, source, role or person an object refers to was renamed, and SailPoint still shows the old name | No difference in the plan, the verification, drift or a rollback. A really different one is still reported | rename | Yes: a group and an access profile renamed, then nine kinds changed and verified |
-| 435 | A point that could break something is open | The manager sees it with the developer's note on the page, on Approvals and in the email. The risk is not low | levels, screens | Not yet |
+| 435 | A point that needs attention | Found, with what was read, or can't be checked, with why. The approvers see it with the developer's note, and the evidence on a click. Only what was found raises the risk | levels, screens | Not yet |
 | 436 | The developer sends a plan without a note | Refused, with what is missing. The same points keep their notes when planned again | levels | Not yet |
 | 437 | The email to an approver of Production | Red label, objects by name, who gets what, source, when, how long it is valid. One button, which opens the page and decides nothing | levels, screens | Not yet |
 | 438 | Full names | Pages and messages say the full name, the details the user name as well | levels, screens | Not yet |
-| 439 | A new governance group: members in the source, and a step after the deployment | Shown for reference, added to nothing. The step is there after the deployment, in the email too, and can be ticked off | levels, screens | Not yet |
+| 439 | A new governance group: members in the source, and a step after the deployment | Shown for reference, added to nothing. Who doesn't exist in the target is named. The step has a person, who is reminded, and the deployment is not finished before it is done | levels, screens | Not yet |
 | 440 | Approve for Production, and reject | Asked once more, and can be taken back | screens | Not yet |
-| 441 | Two levels for Production only | Another target needs the usual approvals | levels | Not yet |
-| 442 | A manager only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Not yet |
-| 443 | Authors can't approve their own, with two levels | On and locked, whatever the file says | levels, screens | Not yet |
+| 441 | Other targets with levels of their own | They need those, and Production its own | levels | Not yet |
+| 442 | A level only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Not yet |
+| 443 | The author approves | Never, whatever an older settings file says | levels, screens | Not yet |
 | 444 | Nobody answers | A reminder after the hours in Settings, three at most | levels | Not yet |
 | 445 | An approval older than the days in Settings | Doesn't count any more, and the page says so | levels | Not yet |
 | 446 | The developer's notes in a pipeline | In the comment on the pull request and in the approver's email. Text from a commit is never read as part of the page | pipelineapp | Not yet |
+| 447 | A delete, a connector rule, a connector file, an exception, a rename | A point that needs attention, and no approval of its own | levels, coverage, valuetable | Not yet |
+| 448 | A pipeline with a point that has no note | Stops before the approval and names the point | pipelineapp | Not yet |
+| 449 | A planned day | The approver reads the day and who starts it | levels | Not yet |
+| 450 | Times on the pages and in messages | In the company's time zone, with its name | zone | Not yet |

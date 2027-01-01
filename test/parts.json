@@ -116,7 +116,7 @@
  "Deployment": [
   "Post-deployment verification",
   "Rolled back",
-  "Needs your attention",
+  "Needs attention",
   "Checks for this deployment",
   "Added because the chosen objects need them",
   "Values for",
@@ -276,7 +276,7 @@
   "An approval covers bundle",
   "only. If anything changes, a new approval is needed. Approvers can't deploy the change",
   "Approving acknowledges the",
-  "under Needs your attention, the smaller ones too",
+  "under Needs attention, the smaller ones too",
   "\"Plan again\" re-reads both tenants and plans the same objects under the same ticket. \"Change and plan again\" lets you change the objects first. Either way, any",
   "It can't be approved or deployed afterwards. It stays in the list as a",
   "Sent with this deploy only and never saved. One marked",

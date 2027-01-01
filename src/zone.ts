@@ -57,9 +57,10 @@ export function rememberZone(dataDir: string, name: string, zone: unknown): void
   try { writeAtomic(fileOf(dataDir), `${JSON.stringify({ ...all, [name.toLowerCase()]: { zone, at: new Date().toISOString() } })}\n`); } catch { seen.delete(k); /* tried again with the next request */ }
 }
 
-/** The time zone of the first of these people who is known, or of whoever came last. */
-export function zoneOf(dataDir: string, names: (string | undefined)[]): string | null {
-  const all = known(dataDir);
-  for (const n of names) { const z = n && all[n.toLowerCase()]?.zone; if (z) return z; }
-  return Object.values(all).sort((a, b) => b.at.localeCompare(a.at))[0]?.zone ?? null;
+/** The company's time zone, the same in every message and on every page: the one in Settings, otherwise the one most people here have. */
+export function companyZone(set: string | undefined, dataDir: string): string | null {
+  if (isZone(set)) return set;
+  const n = new Map<string, number>();
+  for (const x of Object.values(known(dataDir))) if (isZone(x?.zone)) n.set(x.zone, (n.get(x.zone) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
 }

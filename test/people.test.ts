@@ -85,9 +85,9 @@ test('one approves and one rejects at once: the rejection counts, whichever came
 test('the group as approver: its author, a non-member, an emptied and a deleted group; leaving it later takes nothing back', async () => {
   policy();
   const id = await create();
-  assert.deepEqual(await atOnce(yes(id, 'avery'), yes(id, 'dee')), ["You wrote this change, so you can't approve it.", 'Only members of the "Acme Approvers" governance group can approve deployments.']);
+  assert.deepEqual(await atOnce(yes(id, 'avery'), yes(id, 'dee')), ["You wrote this change, so you can't approve it.", 'Waiting for Approval, from the group Acme Approvers.']);
   group('Acme Approvers', []);
-  assert.match((await atOnce(yes(id, 'ada')))[0], /Only members of the "Acme Approvers"/);
+  assert.match((await atOnce(yes(id, 'ada')))[0], /Waiting for Approval, from the group Acme Approvers/);
   delete env.prd.groups['Acme Approvers']; clearGroupCache();
   assert.match((await atOnce(yes(id, 'ada')))[0], /Governance group "Acme Approvers" not found/);
   group('Acme Approvers', ['ada']);
@@ -96,27 +96,22 @@ test('the group as approver: its author, a non-member, an emptied and a deleted 
   assert.equal((await getDeployment(o(), id, who('dee'))).actions.canDeploy, true);
 });
 
-test('a second group asked by a rule: each group has to approve, and somebody of that group alone is not the normal approver too', async () => {
-  policy({ approval_rules: [{ name: 'Security review', when: { types: ['TRANSFORM'] }, require: { count: 1, groups: ['Acme Security'] } }] });
+test('two levels with two groups: in their order, somebody in both groups gives one of them only', async () => {
+  const at = (name: string, groups: string[]) => ({ name, groups, users: [], count: 1, when: 'always' });
+  policy({ approval_levels: { check: false, levels: [at('Approval', ['Acme Approvers']), at('Security review', ['Acme Security'])] } });
   group('Acme Security', ['sam', 'sue', 'ada']);
   let id = await create();
-  assert.deepEqual(await atOnce(yes(id, 'sam')), ['ok']);
-  let d = await getDeployment(o(), id, who('dee'));
-  assert.deepEqual(d.approval.requirements.map((r) => [r.name, r.met]), [['Independent approval', false], ['Security review', true]]);
+  assert.match((await atOnce(yes(id, 'sam')))[0], /Approval comes first\. You are asked after it/);
+  assert.deepEqual(await atOnce(yes(id, 'ben')), ['ok']);
+  const d = await getDeployment(o(), id, who('dee'));
+  assert.deepEqual(d.approval.requirements.map((r) => [r.name, r.met]), [['Approval', true], ['Security review', false]]);
   assert.equal(d.actions.canDeploy, false);
-  assert.match((await atOnce(yes(id, 'sue')))[0], /^What is still missing is "Independent approval" from the group Acme Approvers, and you can't give that one\.$/);
-  assert.deepEqual(await atOnce(yes(id, 'ben')), ['ok']);
-  assert.equal((await getDeployment(o(), id, who('dee'))).actions.canDeploy, true);
-
-  id = await create();
-  assert.deepEqual(await atOnce(yes(id, 'ben')), ['ok']);
-  assert.match((await atOnce(yes(id, 'cleo')))[0], /still missing is "Security review" from the group Acme Security/);
+  assert.match((await atOnce(yes(id, 'cleo')))[0], /Waiting for Security review, from the group Acme Security/);
   assert.deepEqual(await atOnce(yes(id, 'sue'), yes(id, 'sam')).then((x) => x.filter((y) => y === 'ok').length), 1);
-  // A member of both groups gives both.
+  assert.equal((await getDeployment(o(), id, who('dee'))).actions.canDeploy, true);
   id = await create();
   assert.deepEqual(await atOnce(yes(id, 'ada')), ['ok']);
-  d = await getDeployment(o(), id, who('dee'));
-  assert.ok(d.approval.requirements.every((r) => r.met));
+  assert.match((await atOnce(yes(id, 'ada')))[0], /already approved/);
 });
 
 test('approve and withdraw, two who deploy, two who roll back, two admins who save: one goes through, the other is told', async () => {
@@ -140,7 +135,7 @@ test('approve and withdraw, two who deploy, two who roll back, two admins who sa
   }
 
   const v = await getSettings(o(), who('mei')), w = await getSettings(o(), who('max'));
-  v.settings.people.min_approvals = 2; w.settings.people.min_approvals = 3;
+  v.settings.people.valid_days = 2; w.settings.people.valid_days = 3;
   said = await atOnce(saveSettings(o(), who('mei'), v.settings, v.version), saveSettings(o(), who('max'), w.settings, w.version));
   assert.deepEqual(said.map((x) => (x === 'ok' ? 'ok' : /Someone changed the settings/.test(x) ? 'told' : x)).sort(), ['ok', 'told']);
 });
@@ -151,7 +146,7 @@ test('people sign in with the sandbox tenant and the group is in the target, whe
   env.prd.groups['Acme Approvers'] = { id: 'wg-1', members: [{ id: 'prd-0042', name: 'Ada of Acme' }] } as any;
   clearGroupCache(); forgetPeople();
   const id = await create();
-  assert.match((await atOnce(yes(id, 'ben')))[0], /Only members of the "Acme Approvers"/);
+  assert.match((await atOnce(yes(id, 'ben')))[0], /Waiting for Approval, from the group Acme Approvers/);
   assert.deepEqual(await atOnce(yes(id, 'ada')), ['ok']);
 });
 
@@ -179,12 +174,12 @@ test('more approvals are asked for than people may give: the deployment says so,
   policy({ min_approvals: 2, roles: { approvers: { groups: ['Acme Approvers'], users: ['ada'] }, deployers: { users: ['dee'] }, authors: { users: ['avery'] } } });
   const id = await create();
   const few = async () => (await getDeployment(o(), id, who('dee'))).approval.tooFew;
-  assert.match((await few()) ?? '', /^2 approvals are needed, but only 1 person may approve this deployment \(the person who asked for it doesn't count\)\. An admin adds approvers/);
+  assert.match((await few()) ?? '', /^"Approval" needs 2 approvals from the group Acme Approvers or ada, but only 1 of them is able to give one \(the person who asked for the deployment doesn't count\)/);
   policy({ min_approvals: 2, roles: { approvers: { groups: ['Acme Approvers'], users: ['ada', 'cleo'] }, deployers: { users: ['dee'] }, authors: { users: ['avery'] } } });
   assert.equal(await few(), null);
   assert.deepEqual([await atOnce(yes(id, 'cleo')), await atOnce(yes(id, 'ada'))], [['ok'], ['ok']]);
   assert.equal((await getDeployment(o(), id, who('dee'))).actions.canDeploy, true);
-  assert.match((await atOnce(yes(id, 'ben')))[0], /Only members of/);
+  assert.match((await atOnce(yes(id, 'ben')))[0], /Already approved by|No further approval/);
 });
 
 test('a rule whose group nobody is in, or only the person who asked, says so; with somebody in it nothing is said', async () => {
@@ -240,9 +235,9 @@ test('one person on their own computer deploys without a second person, also a d
     assert.equal((await capabilities(o(), who('avery'))).openToEveryone, null);
     // What is saved in Settings counts here too.
     writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 1, forbid_self_approval: true }));
-    assert.deepEqual([loadPolicy(o().policyPath).min_approvals, loadPolicy(o().policyPath).forbid_self_approval], [1, true]);
+    assert.deepEqual(loadPolicy(o().policyPath).approval_levels.levels.map((l) => l.count), [1]);
   } finally { delete process.env.ISCDM_ALONE; }
-  assert.deepEqual([loadPolicy(null).min_approvals, loadPolicy(null).forbid_self_approval, loadPolicy(null).forbid_approver_as_deployer], [1, true, true]);
+  assert.deepEqual([loadPolicy(null).approval_levels.levels.map((l) => l.name), loadPolicy(null).forbid_approver_as_deployer], [['Technical review', 'Manager approval'], true]);
 });
 
 test('a team folder that went away is never made again, also when Windows still says it is there', async () => {
@@ -291,8 +286,8 @@ test('an approver taken out of the group before the deploy no longer counts; som
   assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id)).status, 'succeeded');
 });
 
-test('a rule asks for a group of its own: its approval counts while the person is in it, also when the list was read a moment ago', async () => {
-  policy({ min_approvals: 1, approval_rules: [{ name: 'Transforms', when: { types: ['TRANSFORM'] }, require: { count: 1, groups: ['Acme Owners'] } }] });
+test('a level has a group of its own: its approval counts while the person is in it, also when the list was read a moment ago', async () => {
+  policy({ approval_levels: { check: false, levels: [{ name: 'Owners', groups: ['Acme Owners'], users: [], count: 1, when: 'always' }] } });
   group('Acme Owners', ['cleo', 'ada']);
   const id = await create();
   await yes(id, 'cleo');
@@ -301,18 +296,18 @@ test('a rule asks for a group of its own: its approval counts while the person i
   (env.prd.groups['Acme Owners'] as any).members = [{ id: 'id-ada', name: 'Acme ada' }];
   const done = await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id);
   assert.equal(done.status, 'failed');
-  assert.match(done.error!, /cleo is no longer in the group Acme Owners\. Somebody who is in it has to approve/);
+  assert.match(done.error!, /The approval of cleo no longer counts: this person is no longer among the approvers in Settings/);
   assert.equal(env.prd.writes.length, 0);
   // Still out of it, approving again adds nothing. Back in, it does.
   clearGroupCache();
-  await assert.rejects(yes(id, 'cleo'), /already approved/);
+  await assert.rejects(yes(id, 'cleo'), /already approved|Waiting for Owners/);
   (env.prd.groups['Acme Owners'] as any).members = [{ id: 'id-cleo', name: 'Acme cleo' }]; clearGroupCache();
   await yes(id, 'cleo');
-  assert.deepEqual((await getDeployment(o(), id, who('dee'))).approval.requirements!.map((r) => r.met), [true, true]);
+  assert.deepEqual((await getDeployment(o(), id, who('dee'))).approval.requirements!.map((r) => r.met), [true]);
   assert.equal((await waitForJob(o().dataDir, (await startDeploy(o(), id, who('dee'))).id)).status, 'succeeded');
 });
 
-test('identity profiles that need more care: one more approval, and only in a deploy window', async () => {
+test('identity profiles that need more care: only in a deploy window', async () => {
   env.sbx.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', description: 'new' })); env.prd.add(item('IDENTITY_PROFILE', 'Acme People', { name: 'Acme People', description: 'old' }));
   const start = async () => {
     const j = await startPlan(o(), who('avery'), { ticket: `CHG${++n}`, title: 'People', keys: ['IDENTITY_PROFILE::Acme People'], canaries: [] } as any);
@@ -323,6 +318,6 @@ test('identity profiles that need more care: one more approval, and only in a de
   assert.match((await start()).plan.blockers.join(), /only deployed in a change window, and there is none for target/);
   policy({ guard_identity_profiles: true, min_approvals: 1, change_windows: [{ days: [], start: '00:00', end: '00:00', time_zone: 'UTC' }] });
   const d = await start();
-  assert.deepEqual(d.plan.approvalRequirements!.map((r) => [r.name, r.count]), [['Independent approval', 1], ['Identity profile', 2]]);
+  assert.deepEqual(d.plan.approvalRequirements!.map((r) => [r.name, r.count]), [['Approval', 1]]);
   assert.match(d.plan.kept!.join(), /SailPoint works the change out for everybody in the profile by itself/);
 });

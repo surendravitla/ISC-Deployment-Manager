@@ -38,7 +38,7 @@
                 }
                 <p class="quiet">Planned by <span [title]="a.author">{{ a.names?.[a.author.toLowerCase()] ?? a.author }}</span>, {{ when(a.planned) }}, for <span class="tenant" [class]="'tenant ' + kindOf(a)"><span class="mono">{{ a.target }}</span></span>@if (a.stage && a.stage !== 'target') {&ngsp;({{ a.stage }})}.</p>
                 <p class="said"><strong>{{ a.inBrief?.headline }}</strong></p>
-                @for (x of a.inBrief?.attention ?? []; track x.ref) { <div class="breaks"><p><strong>Could break something:</strong> {{ x.text | plain }}</p><p class="answer">@if (x.note) { <strong>{{ x.by }}:</strong> "{{ x.note }}" } @else { The developer wrote no note about this. }</p>@if (x.step) { <p class="answer"><strong>After the deployment:</strong> {{ x.step }}</p> }</div> }
+                @for (x of a.inBrief?.attention ?? []; track x.ref) { <div class="breaks"><p><strong>{{ x.kind }}:</strong> {{ x.text | plain }}</p><p class="answer">@if (x.note) { <strong>{{ x.by }}:</strong> "{{ x.note }}" } @else { The developer wrote no note about this. }</p>@if (x.step) { <p class="answer"><strong>After the deployment:</strong> {{ x.step }}</p> }</div> }
                 <ul class="brief">@for (x of a.inBrief?.lines ?? []; track x.label) { <li [class.warn-text]="x.kind === 'warn'" [class.bad-text]="x.kind === 'bad'"><strong>{{ x.label }}:</strong> {{ x.text }}</li> }</ul>
                 @for (r of a.requirements; track r.name) { @if (!r.level && (r.count > 1 || a.requirements.length > 1)) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
                 @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held | plain }}</p> }
@@ -68,15 +68,16 @@
             <h2 id="decide" class="eyebrow">Your decision</h2>
             <div class="big"><strong>{{ picked().length }}</strong><span class="quiet">of {{ mine().length }} selected</span></div>
             <label class="field"><span>Comment</span><textarea rows="3" placeholder="Saved with each deployment. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)" [disabled]="!!deciding()"></textarea></label>
-            @if (acknowledged()) { <p class="quiet small">Approving acknowledges the {{ acknowledged() === 1 ? 'point' : acknowledged() + ' points' }} shown on the selected deployments, the smaller ones too.</p> }
+            @if (acknowledged()) { <p class="quiet small">Approving acknowledges the {{ acknowledged() === 1 ? 'point' : acknowledged() + ' points' }} shown on the selected deployments, the ones that are good to know too.</p> }
             @if (formError()) { <p class="error" role="alert">{{ formError() }}</p> }
             @if (deciding()) { <div class="busy" role="status"><span class="spin"></span>Saving your decision on {{ deciding() }}</div> }
+            @if (mustRead()) { <label class="tick"><input type="checkbox" [checked]="read()" (change)="read.set($any($event.target).checked)"><span>I read the points that need attention</span></label> }
             @if (sure(); as s) {
               <div class="group" role="alertdialog" aria-labelledby="sure-h"><p id="sure-h"><strong>{{ s === 'approve' ? 'Approve ' + inProduction().length + ' ' + plural('deployment', inProduction().length) + ' for Production?' : 'Reject ' + picked().length + ' ' + plural('deployment', picked().length) + '?' }}</strong></p>
                 <p>{{ (s === 'approve' ? inProduction() : picked()).map(nameOf).join(', ') }}</p>
                 <div class="actions stack"><button [class]="s === 'approve' ? 'btn btn-primary' : 'btn btn-danger'" type="button" (click)="decide(s)">{{ s === 'approve' ? 'Yes, approve for Production' : 'Yes, reject' }}</button><button class="btn" type="button" (click)="sure.set('')">Go back</button></div></div>
             } @else {
-            <button class="btn btn-primary" type="button" (click)="decide('approve')" [disabled]="!picked().length || !!deciding()"><app-icon name="check" />Approve {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
+            <button class="btn btn-primary" type="button" (click)="decide('approve')" [disabled]="!picked().length || !!deciding() || (mustRead() && !read())"><app-icon name="check" />Approve {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
             <button class="btn" type="button" (click)="decide('changes')" [disabled]="!picked().length || !!deciding()"><app-icon name="undo" />Send back for changes</button>
             <button class="btn btn-bad apart" type="button" (click)="decide('reject')" [disabled]="!picked().length || !!deciding()">Reject {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
             }

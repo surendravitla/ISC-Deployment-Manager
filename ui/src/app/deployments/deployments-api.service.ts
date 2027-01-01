@@ -203,11 +203,12 @@ export class DeploymentsApiService {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }
 
-  sendForApproval(id: string, seen: string, notes: Record<string, string>, steps: string[]): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen, notes, steps }); }
+  sendForApproval(id: string, seen: string, notes: Record<string, string>, steps: { ref: string; person: string }[]): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen, notes, steps }); }
   groupInSource(id: string, ref: string): Promise<GroupInSource> { return this.get(`deployments/${encodeURIComponent(id)}/members/${encodeURIComponent(ref)}`); }
+  plannedFor(id: string, at: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/planned-for`, { at }); }
   stepDone(id: string, ref: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/steps/${encodeURIComponent(ref)}/done`, {}); }
-  decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = ''): Promise<DeploymentDetail> {
-    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen });
+  decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = '', read = false): Promise<DeploymentDetail> {
+    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen, read });
   }
 
   /** Typed secrets go with this one request only; nothing here keeps them. */

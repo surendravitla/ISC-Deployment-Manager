@@ -185,7 +185,7 @@ test('a stage that asks for values: blocked, then the same on purpose, or an exc
   pol({ target: 'block' });
   r = await plan('M4', '--exception', 'The vendor sends the account next week'); assert.equal(r.code, 0);
   assert.match(r.p.cautions.map((c: any) => c.text).join(), /Exception asked for by test-author.*vendor sends/);
-  assert.deepEqual(r.p.approvalRequirements.map((x: any) => [x.name, x.count]), [['Independent approval', 1], ['Exception: missing values', 2]]);
+  assert.deepEqual(r.p.approvalRequirements.map((x: any) => [x.name, x.count]), [['Approval', 1]]);
   assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a1'), 0);
   assert.notEqual(await cli('apply', '--run', 'runs/M4', '--actor', 'test-deployer'), 0, 'one approval is not enough');
   assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a2'), 0);

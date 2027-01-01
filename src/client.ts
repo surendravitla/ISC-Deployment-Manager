@@ -215,8 +215,9 @@ export class IscClient {
       });
       if (inst && gate) gate.install(inst, this);
       const clock = (r: any): void => { const at = Date.parse(String(r?.headers?.date ?? '')); if (at) this.ahead = at - Date.now(); };
-      inst?.interceptors.response.use((r: any) => { clock(r); return r; }, (error: any) => {
-        clock(error?.response);
+      const note = (x: any): void => { if (!x?.config?.url || this.calls.length >= 20_000) return; try { this.calls.push({ method: String(x.config.method ?? 'get').toUpperCase(), path: new URL(String(x.config.url)).pathname, at: new Date().toISOString(), status: Number(x.status) }); } catch { /* no address */ } };
+      inst?.interceptors.response.use((r: any) => { clock(r); note(r); return r; }, (error: any) => {
+        clock(error?.response); note(error?.response);
         if (error?.isAxiosError && error.response) {
           const e = Object.assign(new Error(error.message), {
             name: 'HttpError', status: error.response.status, data: error.response.data, headers: error.response.headers ?? {}, code: error.code,
@@ -275,6 +276,9 @@ export class IscClient {
     const m = method.toUpperCase();
     return this.callResponse(what, send, o.retries ?? 5, { read: m === 'GET', method: m });
   }
+
+  /** Requests of this connection, with the time and the status of the answer: what a plan names as its evidence. No values and no answers. */
+  readonly calls: { method: string; path: string; at: string; status: number }[] = [];
 
   api<T>(Ctor: ApiCtor<T>): T {
     const cfg = this.configuration();

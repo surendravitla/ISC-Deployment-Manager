@@ -4,8 +4,8 @@ import type { TextDiff } from '../../../../src/textdiff';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
-/** What a check said, and how much it matters: to fix, could break something in the target, or a smaller point. */
-export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
+/** What a check said: to fix, needs attention (found, or can't be checked), or good to know. */
+export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; proof?: { kind: 'found' | 'cant'; checked: string; call?: string; answer?: string }; ask?: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
 
 export interface DeploymentSummary {
   /** Who asked for it first, when somebody else planned it again. */
@@ -54,20 +54,21 @@ export interface PipelineKey { id: string; name: string; createdAt: string; by: 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
 export interface InBrief {
   headline: string;
-  /** What could break something, in plain words, with the developer's note and the step planned for it. */
-  attention: { ref: string; text: string; note: string | null; by: string | null; step: string | null }[];
+  /** What needs attention, in plain words, with what was read, the developer's note and the step planned for it. */
+  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; step: string | null }[];
   lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
   people: { what: string; total: number; names: string[] }[];
   facts: [string, string][];
   production: boolean;
 }
 /** A step somebody does in SailPoint after the deployment. */
-export interface AfterStep { ref: string; text: string; by: string; at: string; done?: { by: string; at: string } }
+export interface AfterStep { ref: string; text: string; by: string; person?: string; at: string; done?: { by: string; at: string } }
 
 export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */
   tool?: string | null;
   production?: boolean;
+  confirmRead?: boolean;
   names?: Record<string, string>;
   id: string; ticket: string; title: string; author: string; target: string; stage: string; planned: string;
   risk: { score: number; level: 'low' | 'medium' | 'high'; reasons: string[] } | null;
@@ -156,12 +157,12 @@ export interface Risk {
 
 export interface ApprovalRequirement {
   name: string;
-  /** With two levels: 1 is asked first, 2 after it. */
+  /** Asked in this order. */
   level?: number;
   count: number;
   groups: string[];
   users: string[];
-  /** Of the manager's approval: why this deployment needs it. */
+  /** Why this deployment needs it. */
   why?: string;
   have?: string[];
   met?: boolean;
@@ -187,6 +188,8 @@ export interface WatchState {
 export interface GitOrigin { repository: string; ref: string; commit: string; folder: string }
 
 export interface Plan {
+  /** When it is to be deployed, as its author said. */
+  plannedFor?: string;
   /** The developer's notes of the plan this one replaces. */
   notesBefore?: Record<string, string>;
   /** The commit the objects came from, when not from the sandbox. */
@@ -339,7 +342,6 @@ export interface Extras {
   git: { folder: string; push: boolean; branch: string; pull_request: boolean; read_branch: string; subfolder: string; deploy_from: 'either' | 'sandbox' | 'git' | 'pipeline'; never_export: string[]; copy_every_hours: number; copy_of: string[] };
   network_address: string;
   owner_match: 'name' | 'alias';
-  connector_file_approval: boolean;
   never_copy: Record<string, string[]>;
   source_keeps: { parts: string[]; sources: string[] };
   pipeline_people: { pipeline: string; person: string }[];
@@ -412,10 +414,13 @@ export interface ApprovalState {
   wrote?: boolean;
   /** With two levels: the one this person's approval would fill (1 technical, 2 manager), and what the technical review said. */
   level?: number;
-  review?: string;
+  review?: { name: string; text: string }[];
   production?: boolean;
   valid?: { days: number; until: string | null };
-  managerWhy?: string | null;
+  why?: string | null;
+  confirmRead?: boolean;
+  technical?: boolean;
+  levels?: { name: string; level: number; applies: boolean }[];
   tooFew?: string | null;
   requirements?: ApprovalRequirement[];
 }
@@ -501,6 +506,7 @@ export interface Capabilities {
   deployFrom?: 'either' | 'sandbox' | 'git' | 'pipeline';
   viewer: string | null;
   viewerName?: string | null;
+  timeZone?: string | null;
   canAuthor: boolean;
   cannotAuthorReason: string | null;
   /** Feature switches from Settings, Features (older engines leave it out). */
@@ -690,11 +696,8 @@ export interface Template {
 // ------------------------------------------------------------------------------------ settings
 
 export interface RoleRule { groups: string[]; users: string[]; }
-export interface ApprovalRule {
-  name: string;
-  when: { types?: string[]; risk_at_least?: 'medium' | 'high'; people_over?: number; high_findings?: boolean; stages?: string[] };
-  require: { count?: number; groups?: string[]; users?: string[] };
-}
+/** One level of approval. */
+export interface ApprovalLevel { name: string; groups: string[]; users: string[]; count: number; when: 'always' | 'production' | 'risk' }
 export interface ChangeWindow { days?: number[]; start: string; end: string; time_zone?: string; stages?: string[]; }
 export interface FreezePeriod { from: string; to: string; time_zone?: string; reason?: string; stages?: string[]; }
 export interface Substitution { find: string; replace: string; mode?: 'exact' | 'contains'; types?: string[]; path?: string; }
@@ -705,11 +708,10 @@ export interface Settings {
   deploy: { deploy_via: 'auto' | 'spconfig' | 'confighub'; respect_confighub_approvals: boolean; backup_after_deploy: boolean; backup_before_deploy: boolean; record_in_confighub: boolean; confighub_records_keep: number;
     confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
-    admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
-    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; reminder_hours: number; valid_days: number;
-    levels: { check: boolean; two: boolean; peer: RoleRule; manager: RoleRule; apply_to: 'production' | 'all'; manager_when: 'always' | 'production' | 'risk' }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
+    admins: RoleRule; authors: RoleRule; deployers: RoleRule; viewers: RoleRule;
+    forbid_approver_as_deployer: boolean; reminder_hours: number; valid_days: number; valid_days_production: number;
+    levels: { check: boolean; levels: ApprovalLevel[]; other_levels: ApprovalLevel[] | null }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
   };
-  approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
   smoke_checks: SmokeCheck[];
@@ -749,7 +751,9 @@ export interface Credential {
 export interface SettingsView {
   /** The tenants of the path, and which of them is Production. */
   approvalPath?: { stage: string; tenant: string; production: boolean }[];
-  levelPeople?: { peer: number | null; manager: number | null };
+  levelPeople?: { levels: (number | null)[]; other_levels: (number | null)[] };
+  /** Approval rules of an older version that became levels. */
+  carriedRules?: string[];
   /** The settings lock kept in the target tenant. */
   lock?: SettingsLock;
   settings: Settings;

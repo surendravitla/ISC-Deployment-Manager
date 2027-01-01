@@ -107,8 +107,8 @@ export function addressesInside(items: SpItem[], there: ExportDoc, tenant: strin
     }
     const few = (s: Set<string>) => [...s].slice(0, 4).join(', ') + (s.size > 4 ? ` and ${s.size - 4} more` : '');
     return [
-      ...(lost.size ? [{ id: `address-inside:${key}`, key, text: `${key} contains addresses, and this deployment changes them in ${tenant}. Now: ${few(lost)}. After this: ${few(come)}. Check that the new addresses are right for ${tenant}. If not, correct the object and plan again.` }] : []),
-      ...(test.size ? [{ id: `test-address:${key}`, key, text: `${key} contains what looks like the address of a test system: ${few(test)}. Correct the object, or enter the address of ${tenant} under Settings, Values per tenant.` }] : []),
+      ...(lost.size ? [{ id: `address-inside:${key}`, key, text: `${key} contains addresses, and this deployment changes them in ${tenant}. Now: ${few(lost)}. After this: ${few(come)}. If they aren't right for ${tenant}, correct the object and plan again.` }] : []),
+      ...(test.size ? [{ id: `test-address:${key}`, key, text: `${key} contains an address with the name of a test system in it: ${few(test)}. Correct the object, or enter the address of ${tenant} under Settings, Values per tenant.` }] : []),
     ];
   });
 }
@@ -145,7 +145,7 @@ export function leftFromSandbox(items: SpItem[], sandboxes: string[], tenant: st
     };
     walk(it.object, '');
     if (found.size) out.push({ id: `sandbox-address:${key}`, key, text: `${key} still has the address of another tenant in it: ${[...found].slice(0, 3).join(', ')}. If you deploy it, ${tenant} will call that other tenant. Enter the address of ${tenant} under Settings, Values per tenant, or correct the object.` });
-    if (password) out.push({ id: `code-password:${key}`, key, text: `${key} has what looks like a password or key in its code. It is copied to ${tenant} as it is, and anyone who can read the rule can see it.` });
+    if (password) out.push({ id: `code-password:${key}`, key, text: `${key} has a value in its code where a password or key goes. It is copied to ${tenant} as it is, and anyone who can read the rule can see it.` });
     return out;
   });
 }

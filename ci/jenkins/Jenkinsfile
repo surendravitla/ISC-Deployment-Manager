@@ -8,9 +8,11 @@
 //
 // Separation of duties: the approval and the deploy are "input" steps limited to two Jenkins groups or users. Jenkins
 // records who answered, and the app refuses an approver who wrote part of the change or started the build, and an
-// approver who deploys. It is asked again until there are as many approvals as policy.json asks for. A line "Exception: the
-// reason" in the commit or merge message, or the parameter EXCEPTION, deploys without the values the stage asks for and
-// takes one more approval. A Jenkins administrator can answer any input step: keep that right to few people.
+// approver who deploys. It is asked again until there are as many approvals as the levels in policy.json ask for. A Jenkins
+// administrator can answer any input step: keep that right to few people. A line "Exception: the reason" in the commit or merge
+// message, or the parameter EXCEPTION, deploys without the values the stage asks for; the plan shows the reason.
+// Each point that needs attention needs a line "Note 1a2b3c4d: your note" in a commit message. Without it the pipeline stops
+// before the approval and names the point.
 //
 // Credentials ("Secret text"): isc-dst-client-id, isc-dst-client-secret, iscdm-secrets-key (openssl rand -base64 32), and
 // isc-src-client-id, isc-src-client-secret for deployments from the sandbox. Tenant names are set below.
@@ -36,7 +38,7 @@ pipeline {
     string(name: 'TICKET', defaultValue: '', description: 'Change ticket, for objects of the sandbox. Empty: the last merge')
     string(name: 'TITLE', defaultValue: '', description: 'Short description')
     string(name: 'SELECTION', defaultValue: 'select.txt', description: 'Objects of the sandbox (TYPE::name per line)')
-    string(name: 'EXCEPTION', defaultValue: '', description: 'Deploy without missing values: why. Needs one more approval')
+    string(name: 'EXCEPTION', defaultValue: '', description: 'Deploy without missing values: why. The plan shows the reason')
     string(name: 'DEPLOYMENT', defaultValue: '', description: 'Roll back: number of the build that deployed')
     string(name: 'STAGE', defaultValue: '', description: 'Roll back: which stage of the path, or first. Empty: the last one deployed')
     string(name: 'REASON', defaultValue: '', description: 'Roll back: why')

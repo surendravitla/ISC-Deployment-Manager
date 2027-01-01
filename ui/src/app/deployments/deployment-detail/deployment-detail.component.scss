@@ -24,3 +24,4 @@ details ul.plain, details ol.plain { padding-bottom: 12px; } details .facts { pa
 .breaks { padding: 14px 20px; border-left: 4px solid var(--warn); border-bottom: 1px solid var(--line); background: var(--warn-soft); h3 { margin: 0 0 6px; } p { margin: 0; } .point + .point { margin-top: 12px; } }
 .who { margin-top: 4px; } .apart { margin-top: 16px; }
 @media (max-width: 640px) { .box > .btn + .btn { margin-top: 12px; } .box > .btn.apart { margin-top: 28px; } }
+.proof { margin: 4px 0 8px; pre { margin: 4px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto; background: var(--shade); border: 1px solid var(--line); border-radius: 4px; font-size: 12px; line-height: 17px; white-space: pre-wrap; overflow-wrap: anywhere; } } .ask { margin: 10px 0 0; padding-left: 10px; border-left: 3px solid var(--warn); }

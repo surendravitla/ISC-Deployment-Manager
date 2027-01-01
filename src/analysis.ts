@@ -15,6 +15,7 @@
  * (7, deleting objects a deployment added during rollback, is in cleanup.ts.)
  * Everything here only reads from the tenants.
  */
+import type { Proof } from './proof';
 import { fewOf, NamedPerson, nameThem, PeopleGroup } from './named';
 import { AccountReader, sourcesOfRule, Who } from './accountrules';
 import { wanted } from './impact';
@@ -36,6 +37,9 @@ import { OWNER_PATH } from './owners';
 
 export type Level = 'blocker' | 'high' | 'info';
 export interface Finding {
+  /** Which check said it. */
+  id?: string;
+  proof?: Proof;
   level: Level;
   key: string;
   message: string;
@@ -417,7 +421,7 @@ export function nearlyThere(adds: string[], target: ExportDoc): { id: string; ke
   const there = new Map(target.objects.map((x) => [loosely(keyOf(x)), keyOf(x)]));
   return adds.flatMap((key) => {
     const other = key.startsWith('DELETE::') ? undefined : there.get(loosely(key));
-    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is created as a new object. The target already has "${nameOf(other)}" (${differs(nameOf(key), nameOf(other))}). If they should be the same object, give both the same name and plan again. Otherwise you will have two.` }] : [];
+    return other && other !== key ? [{ id: `nearly-there:${key}`, key, text: `${key} is not in the target. "${nameOf(other)}" is there (${differs(nameOf(key), nameOf(other))}). After this deployment there are two. If they are the same object, give both the same name and plan again.` }] : [];
   });
 }
 
@@ -449,7 +453,7 @@ export function looksRenamed(adds: string[], bundle: ExportDoc, target: ExportDo
     const key = keyOf(it), m = madeOf(it), same = m ? there.get(m) ?? [] : [];
     // Several alike say nothing about which one it was.
     if (same.length !== 1 || loosely(same[0]) === loosely(key)) return [];
-    return [{ id: `renamed:${key}`, key, text: `${key} is the same as "${nameOf(same[0])}" in the target, except for the name. The app finds objects by name, so it creates a second one. If someone renamed it, rename it in the target too and plan again.` }];
+    return [{ id: `renamed:${key}`, key, text: `${key} is not in the target. "${nameOf(same[0])}" is there with the same content. This deployment creates a second one. If somebody renamed it, give both the same name and plan again.` }];
   });
 }
 
@@ -484,7 +488,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
     stats.checked++;
     if (!r.name) {
       stats.idOnly++;
-      findings.push({ level: 'high', key: r.from, message: `${r.path} names ${/^[aeiou]/.test(kind(r)) ? 'an' : 'a'} ${kind(r)} only by its id (${r.id}). That id is different in every tenant. Add the name of the object, or check the draft before you deploy.` });
+      findings.push({ id: 'f-id-only', level: 'high', key: r.from, message: `${r.path} names ${/^[aeiou]/.test(kind(r)) ? 'an' : 'a'} ${kind(r)} only by its id (${r.id}). An id is different in every tenant, so there it means nothing. Add the name of the object.` });
       continue;
     }
     if (EXPORT_REF_TYPES[r.type]) {
@@ -497,11 +501,11 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       }
       if (!ok && r.inTransform && r.type === 'RULE') {
         // SailPoint's own rule for generated values is in every tenant and in no export.
-        if (r.name !== 'Cloud Services Deployment Utility') findings.push({ level: 'high', key: r.from, message: `Uses the rule "${r.name}"${at(r)}. The app can't see this rule in production, because SailPoint leaves some rules out of its exports. Check in SailPoint that the rule is there. Without it, the value stays empty.` });
+        if (r.name !== 'Cloud Services Deployment Utility') findings.push({ id: 'f-hidden-rule', level: 'high', key: r.from, message: `Uses the rule "${r.name}"${at(r)}. The app can't tell whether the rule is there, because SailPoint leaves some rules out of what it gives to the app. Look in SailPoint. Without the rule, the value stays empty.` });
         continue;
       }
       if (!ok && r.inTransform && usedInTarget(inp.target, r.type, r.name)) {
-        findings.push({ level: 'high', key: r.from, message: `Uses the source "${r.name}"${at(r)}, which does not exist in production. The value stays empty until the source is there.` });
+        findings.push({ id: 'f-no-source', level: 'high', key: r.from, message: `Uses the source "${r.name}"${at(r)}, and there is no such source. The value stays empty until it is there.` });
         continue;
       }
       if (!ok && usedInTarget(inp.target, r.type, r.name)) {
@@ -510,7 +514,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
         continue;
       }
       if (!ok && r.perhaps) {
-        findings.push({ level: 'high', key: r.from, message: `"${r.name}"${at(r)} looks like the name of a rule, but production has no rule with that name. If it is a rule, add it to the deployment.` });
+        findings.push({ id: 's-rule-name', level: 'high', key: r.from, message: `"${r.name}"${at(r)} is no name of a rule there. If a rule is meant, add it to the deployment.` });
         continue;
       }
       if (!ok) {
@@ -545,11 +549,11 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
           findings.push({ level: 'blocker', key: r.from, message: `Needs entitlement "${r.name}"${at(r)}, which the source "${owner}" in production doesn't have. Other sources have one with this name. Aggregate the source first, or correct the entitlement.` });
         } else if (mine > 1) {
           stats.ambiguous++;
-          findings.push({ level: 'high', key: r.from, message: `Source "${owner}" in production has ${mine} entitlements named "${r.name}", so the app can't tell which one you mean. After the deployment, check that this object has the right one.` });
+          findings.push({ id: 'f-namesakes', level: 'high', key: r.from, message: `Source "${owner}" in production has ${mine} entitlements named "${r.name}", and this object doesn't say which of them. After the deployment, look whether it has the right one.` });
         }
       } else if (n > 1) {
         stats.ambiguous++;
-        findings.push({ level: 'high', key: r.from, message: `${n} entitlements in production are named "${r.name}", and this object doesn't say which source it means. After the deployment, check that it has the right one.` });
+        findings.push({ id: 'f-namesakes-any', level: 'high', key: r.from, message: `${n} entitlements in production are named "${r.name}", and this object doesn't say which source it means. After the deployment, look whether it has the right one.` });
       }
     } else if (r.type === 'CLUSTER' && r.name === CLOUD_CLUSTER) {
       // SailPoint's own, in front of the connectors in its cloud: a new source gets it by itself.
@@ -964,10 +968,10 @@ function workflowSummaries(inp: AnalysisInput, findings: Finding[]): WorkflowSum
     };
     const risky = steps.filter((x) => x.risky);
     if (row.enabledAfter && (row.enabledBefore === null || row.enabledBefore === false)) {
-      findings.push({ level: 'high', key, message: `This workflow is on after the deployment. It runs ${row.trigger.charAt(0).toLowerCase()}${row.trigger.slice(1)}.` });
+      findings.push({ id: 'f-wf-on', level: 'high', key, message: `This workflow is on after the deployment. It runs ${row.trigger.charAt(0).toLowerCase()}${row.trigger.slice(1)}.` });
     }
     if (risky.length && row.enabledAfter) {
-      findings.push({ level: 'high', key, message: `Steps of this workflow that change production: ${risky.map((x) => `${x.name} (${x.action})`).join(', ')}.` });
+      findings.push({ id: 's-wf-steps', level: 'high', key, message: `Steps of this workflow that change production: ${risky.map((x) => `${x.name} (${x.action})`).join(', ')}.` });
     }
     if (old && JSON.stringify(old.trigger ?? null) !== JSON.stringify(w.trigger ?? null)) row.notes.push(`Trigger changed from: ${describeTrigger(old.trigger)}`);
     out.push(row);
@@ -1035,14 +1039,14 @@ async function lifecycleImpact(inp: AnalysisInput, s: Searcher, findings: Findin
     const destructive = minus(does, before).filter((d) => /^(Delete|Disable) accounts|Remove all access/.test(d));
     if (destructive.length) {
       const will = destructive.map((d) => d.charAt(0).toLowerCase() + d.slice(1)).join(' and ');
-      const finding: Finding = { level: 'high', key, message: `Lifecycle state "${tech}" will now ${will}. This happens to people who move into this state from now on. ${row.peopleInState} ${row.peopleInState === 1 ? 'person is' : 'people are'} in it today, and nothing changes for them.` };
+      const finding: Finding = { id: 'f-states', level: 'high', key, message: `Lifecycle state "${tech}" will now ${will}. This happens to people who move into this state from now on. ${row.peopleInState} ${row.peopleInState === 1 ? 'person is' : 'people are'} in it today, and nothing changes for them.` };
       // New ones nobody is in say the same again and again: one line for each thing they do.
       if (!old && !row.peopleInState) quiet.set(will, [...(quiet.get(will) ?? []), { key, finding }]); else findings.push(finding);
     }
     out.push(row);
   }
   for (const [will, of] of quiet) {
-    findings.push(of.length === 1 ? of[0].finding : { level: 'high', key: of[0].key, message: `${of.length} new lifecycle states will ${will} for everyone who moves into them. No one is in them today: ${of.slice(0, 12).map((x) => nameOf(x.key)).join(', ')}${of.length > 12 ? ` and ${of.length - 12} more` : ''}.` });
+    findings.push(of.length === 1 ? of[0].finding : { id: 'f-states', level: 'high', key: of[0].key, message: `${of.length} new lifecycle states will ${will} for everyone who moves into them. No one is in them today: ${of.slice(0, 12).map((x) => nameOf(x.key)).join(', ')}${of.length > 12 ? ` and ${of.length - 12} more` : ''}.` });
   }
   return out;
 }
@@ -1078,7 +1082,7 @@ function sourceReviews(inp: AnalysisInput, findings: Finding[]): SourceReview[] 
       row.notes.push("Passwords and other secrets aren't deployed. Enter them in production after the deploy, before testing the connection.");
     }
     if (row.connectionBefore === 'failing') {
-      findings.push({ level: 'high', key, message: `Source "${name}" already fails its connection test in production (${row.detail || 'no detail'}). Fix that first. Otherwise the check after the deployment can't tell if this change broke it.` });
+      findings.push({ id: 'f-source-fails', level: 'high', key, message: `Source "${name}" already fails its connection test in production (${row.detail || 'no detail'}). Fix that first. Otherwise the check after the deployment can't tell if this change broke it.` });
     }
     if (isNew) {
       row.notes.push(`After the deploy: ${inp.secretsPassedOn?.includes(key) ? '' : 'enter credentials, '}test the connection, run an account aggregation, then check uncorrelated accounts before anyone relies on it.`);
@@ -1155,11 +1159,11 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
   const sod = await within('SoD policies', [] as SodImpact[], () => sodImpact(inp, s, exp, gainers));
   const sodPredictions = inp.options?.predictSod === false ? [] : await within('SoD predictions', [] as SodPrediction[], () => predictSod(client, inp, s, exp));
   for (const pr of sodPredictions) {
-    if (pr.policies.length) findings.push({ level: 'high', key: `IDENTITY::${pr.identity}`, message: `SailPoint says that ${pr.identity} would break ${pr.policies.length === 1 ? 'this rule' : 'these rules'} for separation of duties: ${pr.policies.join(', ')}.` });
+    if (pr.policies.length) findings.push({ id: 'f-sod-person', level: 'high', key: `IDENTITY::${pr.identity}`, message: `SailPoint says that ${pr.identity} breaks ${pr.policies.length === 1 ? 'this rule' : 'these rules'} for separation of duties with this change: ${pr.policies.join(', ')}.` });
   }
   for (const r of sod) {
-    if (r.canaries.length) findings.push({ level: 'high', key: `SOD_POLICY::${r.policy}`, message: `These test identities would break this separation of duties policy: ${r.canaries.join(', ')}.` });
-    if ((r.newlyViolating ?? 0) > 0) findings.push({ level: 'high', key: `SOD_POLICY::${r.policy}`, message: `${r.estimated ? 'About ' : ''}${plural(r.newlyViolating!, 'person', 'people')} in the target would newly break this policy.` });
+    if (r.canaries.length) findings.push({ id: 'f-sod-tests', level: 'high', key: `SOD_POLICY::${r.policy}`, message: `These test identities break this separation of duties policy with this change: ${r.canaries.join(', ')}.` });
+    if ((r.newlyViolating ?? 0) > 0) findings.push({ id: 'f-sod-count', level: 'high', key: `SOD_POLICY::${r.policy}`, message: `${r.estimated ? 'About ' : ''}${plural(r.newlyViolating!, 'person', 'people')} in the target newly break this policy with this change.` });
   }
   const workflows = workflowSummaries(inp, findings);
   const lifecycle = await within('people in lifecycle states', [] as LifecycleImpact[], () => lifecycleImpact(inp, s, findings));
@@ -1171,7 +1175,7 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
   for (const r of access) {
     if (!r.predictable) findings.push({ level: 'info', key: r.key, message: r.note ?? 'Access impact not predicted.' });
     const n = (r.gained ?? 0) + (r.lost ?? 0);
-    if (n >= 100) findings.push({ level: 'high', key: r.key, message: `Changes who has this ${r.kind === 'ROLE' ? 'role' : 'access profile'} for ${n} people (${r.gained ?? 0} gain, ${r.lost ?? 0} lose).` });
+    if (n >= 100) findings.push({ id: 'f-access', level: 'high', key: r.key, message: `Changes who has this ${r.kind === 'ROLE' ? 'role' : 'access profile'} for ${n} people (${r.gained ?? 0} gain, ${r.lost ?? 0} lose).` });
   }
   // People a new profile makes of the accounts its source has already.
   let made = 0;
@@ -1192,7 +1196,7 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
     taken.set(nameOf(k), { accounts: all, stay, move, fresh });
     if (move) s.group(k, 'Move into it from another identity profile', move, `${holds} AND ${named(below)}`);
     made += fresh;
-    if (move) findings.push({ level: 'high', key: k, message: `${say(move)} ${move === 1 ? 'person moves' : 'people move'} from another identity profile into this new one. This profile has a higher priority (${mineAt}), and they have an account on its source ${there.self?.name}. Their attributes, lifecycle state and access can change.` });
+    if (move) findings.push({ id: 'f-move', level: 'high', key: k, message: `${say(move)} ${move === 1 ? 'person moves' : 'people move'} from another identity profile into this new one. This profile has a higher priority (${mineAt}), and they have an account on its source ${there.self?.name}. SailPoint then works out their attributes, lifecycle state and access again.` });
     if (!n) continue;
     const mine = new Set([...inp.adds, ...Object.keys(inp.modifies)]), after = new Map([...inp.target.objects, ...inp.bundle.objects.filter((o) => mine.has(keyOf(o)))].map((o) => [keyOf(o), o]));
     const kind = (t: string) => [...after.values()].filter((o) => o.self?.type === t);
@@ -1201,13 +1205,13 @@ export async function analyze(client: IscClient, inp: AnalysisInput): Promise<An
     const c = rolesForNewcomers({ name: nameOf(k), config: src?.identityAttributeConfig }, { name: String(there.self?.name), id }, await s.someAccounts(id, 250, stay ? await new AccountReader(client, s).idsOf(stayQ).catch(() => new Set<string>()) : undefined), n, roles, new Map(kind('TRANSFORM').map((o) => [String(o.self!.name), o.object])));
     newcomers.push(c);
     const num = (x: number) => x.toLocaleString('en-US'), about = c.looked < n ? 'about ' : '';
-    if (c.roles.length) findings.push({ level: 'high', key: k, message: `${num(n)} ${n === 1 ? 'person comes' : 'people come'} into this new profile from the source ${c.source}. These roles are then assigned to them automatically by their membership rules: ${c.roles.slice(0, 8).map((r) => `${r.name} (${about}${num(r.people)})`).join(', ')}${c.roles.length > 8 ? ` and ${c.roles.length - 8} more` : ''}. They also get the access of these roles in the connected systems.` });
+    if (c.roles.length) findings.push({ id: 'f-new-people', level: 'high', key: k, message: `${num(n)} ${n === 1 ? 'person comes' : 'people come'} into this new profile from the source ${c.source}. These roles are then assigned to them automatically by their membership rules: ${c.roles.slice(0, 8).map((r) => `${r.name} (${about}${num(r.people)})`).join(', ')}${c.roles.length > 8 ? ` and ${c.roles.length - 8} more` : ''}. They also get the access of these roles in the connected systems.` });
     if (c.perhaps.length) findings.push({ level: 'info', key: k, message: `Whether the new people also get ${c.perhaps.slice(0, 8).join(', ')}${c.perhaps.length > 8 ? ` and ${c.perhaps.length - 8} more roles` : ''} is not known, because only SailPoint can work out that rule.` });
   }
   const reached: ReachInput = { ...inp, made, newcomers, taken };
   for (const w of workflowsStarted(reached).slice(0, 10)) {
     const it = [...inp.bundle.objects, ...inp.target.objects].find((o) => keyOf(o) === w.key), risky = Object.entries((it?.object as any)?.definition?.steps ?? {}).map(([n, st]) => describeStep(n, st)).filter((x) => x.risky);
-    findings.push({ level: 'high', key: w.key, message: `This deployment ${w.why === 'made' ? 'creates new identities' : `changes identity attributes${w.attributes.length ? ` (${w.attributes.join(', ')})` : ''}`}. This workflow starts automatically when that happens: about ${w.people.toLocaleString('en-US')} ${w.people === 1 ? 'time' : 'times'}.${risky.length ? ` It then does this in production: ${risky.slice(0, 4).map((x) => `${x.name} (${x.action})`).join(', ')}.` : ''} Switch it off for the change if that isn't meant.` });
+    findings.push({ id: 'f-wf-starts', level: 'high', key: w.key, message: `This deployment ${w.why === 'made' ? 'creates new identities' : `changes identity attributes${w.attributes.length ? ` (${w.attributes.join(', ')})` : ''}`}. This workflow starts automatically when that happens: about ${w.people.toLocaleString('en-US')} ${w.people === 1 ? 'time' : 'times'}.${risky.length ? ` It then does this in production: ${risky.slice(0, 4).map((x) => `${x.name} (${x.action})`).join(', ')}.` : ''} Switch it off for the change if that isn't meant.` });
   }
   const partial = { findings, dependencies, access, sod, workflows, lifecycle, sources };
   const reach = await reachOf(reached, partial, s);

@@ -182,3 +182,13 @@ export async function signedInPerson(target: IscClient): Promise<Person | null> 
   const h = (r.data ?? [])[0];
   return h ? person(h) : null;
 }
+
+/** Which of these email addresses somebody in the tenant has, in small letters. SailPoint keeps capitals in one field and not in the other: both are asked. */
+export async function mailsThere(target: IscClient, mails: (string | undefined)[]): Promise<Set<string>> {
+  const all = [...new Set(mails.filter((m): m is string => !!m))], known = new Set<string>();
+  for (let i = 0; i < all.length; i += 25) {
+    const r = await target.request<any[]>('Look up people by their email address', 'POST', '/search/v1', { params: { limit: 250 }, data: { indices: ['identities'], query: { query: all.slice(i, i + 25).map((m) => `email:${quote(m)} OR attributes.email:${quote(m)}`).join(' OR ') } } });
+    for (const h of r.data ?? []) for (const m of [h?.email, h?.attributes?.email]) if (m) known.add(String(m).toLowerCase());
+  }
+  return known;
+}

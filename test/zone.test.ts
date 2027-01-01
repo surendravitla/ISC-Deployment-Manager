@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { clock, moment, waitMessage } from '../src/ratelimit';
-import { inZone, isZone, rememberZone, zoneOf } from '../src/zone';
+import { inZone, isZone, rememberZone, companyZone } from '../src/zone';
 import { asText, messageOf } from '../src/message';
 
 test('times with UTC in a text, in another time zone; everything else stays as it is', () => {
@@ -19,17 +19,17 @@ test('times with UTC in a text, in another time zone; everything else stays as i
   assert.deepEqual([isZone('Asia/Kolkata'), isZone('x y'), isZone(7)], [true, false, false]);
 });
 
-test('a browser\'s time zone is kept for the messages about its person; somebody unknown gets the last one seen', () => {
+test('a browser\'s time zone is kept for the whole company: the one in Settings, otherwise the one most people have', () => {
   const d = mkdtempSync(join(tmpdir(), 'iscdm-zone-'));
   try {
-    assert.equal(zoneOf(d, ['ada']), null);
+    assert.equal(companyZone('', d), null);
     rememberZone(d, 'Ada', 'America/New_York'); rememberZone(d, 'ada', 'no zone'); rememberZone(d, '', 'Asia/Kolkata');
-    assert.deepEqual([zoneOf(d, ['ADA']), zoneOf(d, [undefined, 'pipeline'])], ['America/New_York', 'America/New_York']);
+    assert.deepEqual([companyZone('', d), companyZone('Europe/Paris', d), companyZone('nowhere', d)], ['America/New_York', 'Europe/Paris', 'America/New_York']);
     const was = readFileSync(join(d, 'time-zones.json'), 'utf8');
     rememberZone(d, 'ada', 'America/New_York');
     assert.equal(readFileSync(join(d, 'time-zones.json'), 'utf8'), was, 'not written again');
-    rememberZone(d, 'ben', 'Asia/Kolkata');
-    assert.deepEqual([zoneOf(d, ['ada']), zoneOf(d, ['ben'])], ['America/New_York', 'Asia/Kolkata']);
+    rememberZone(d, 'ben', 'Asia/Kolkata'); rememberZone(d, 'cam', 'Asia/Kolkata');
+    assert.equal(companyZone('', d), 'Asia/Kolkata');
     rememberZone(join(d, 'gone'), 'ada', 'Asia/Kolkata'); assert.ok(!existsSync(join(d, 'gone')));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

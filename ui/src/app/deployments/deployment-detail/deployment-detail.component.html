@@ -1,3 +1,8 @@
+<ng-template #proofOf let-p>
+  @if (p; as q) { @if (q.checked) { <p class="answer small">{{ inMyTime(q.checked) }}</p> }
+    @if (q.call || q.answer) { <details class="proof"><summary>Show how this was checked</summary>@if (q.call) { <p class="small"><strong>Request:</strong> <code>{{ q.call }}</code></p> }@if (q.answer) { <p class="small"><strong>Answer, without secrets:</strong></p><pre tabindex="0">{{ q.answer }}</pre> }</details> } }
+</ng-template>
+
 <!-- Pieces shown in more than one place -->
 <ng-template #whatHappened>
   @if (data(); as d) {
@@ -18,7 +23,8 @@
 
 <ng-template #pointLine let-x>
   @if (data(); as d) {
-    <div>@if (x.key && x.from === 'review') { <strong>{{ splitKey(x.key).name }}:</strong>&ngsp;}{{ x.text | plain }}
+    <div>@if (x.weight === 'break') { <strong>{{ x.proof?.kind === 'cant' ? 'Can\'t check:' : 'Found:' }}</strong>&ngsp;}@if (x.key && x.from === 'review') { <strong>{{ splitKey(x.key).name }}:</strong>&ngsp;}{{ inMyTime(x.text) | plain }}
+      @if (x.weight === 'break') { <ng-container *ngTemplateOutlet="proofOf; context: { $implicit: x.proof }" /> }
       @if (x.from === 'caution') {
                   @if (ownerOf(x); as owner) {
                     @if (!d.deploy && !d.actions.withdrawn && canReplan()) {
@@ -55,10 +61,10 @@
       @if (x.weight === 'break' && x.ref) {
         @if (checking()) {
           @if (isGroup(x)) {
-            <div class="actions"><button class="btn" type="button" (click)="showMembers(x.ref)" [attr.aria-expanded]="!!members()[x.ref]">{{ members()[x.ref] ? 'Hide the members' : 'Show the members in ' + source() }}</button>
-              <button class="btn" type="button" [attr.aria-pressed]="stepsAfter().has(x.ref)" (click)="toggleStep(x.ref)"><app-icon [name]="stepsAfter().has(x.ref) ? 'check' : 'plus'" />{{ stepsAfter().has(x.ref) ? 'Step added: add the members after the deployment' : 'Add "add the members" as a step after the deployment' }}</button></div>
-            <ng-container *ngTemplateOutlet="groupMembers; context: { $implicit: x.ref }" />
+            <div class="actions"><button class="btn" type="button" [attr.aria-pressed]="stepsAfter().has(x.ref)" (click)="toggleStep(x.ref)"><app-icon [name]="stepsAfter().has(x.ref) ? 'check' : 'plus'" />{{ stepsAfter().has(x.ref) ? 'Step added: add the members after the deployment' : 'Add "add the members" as a step after the deployment' }}</button></div>
+            @if (stepsAfter().has(x.ref)) { <label class="field note"><span>Who does this step? (user name)</span><input type="text" maxlength="200" [ngModel]="personOf(x.ref)" (ngModelChange)="setPerson(x.ref, $event)"></label> }
           }
+          @if (x.ask) { <p class="ask"><strong>Your note has to answer this:</strong> {{ x.ask }}</p> }
           <label class="field note"><span>Your note for the approvers</span><textarea rows="2" maxlength="500" placeholder="What you did about it, or why it is fine" [ngModel]="note(x.ref)" (ngModelChange)="setNote(x.ref, $event)"></textarea></label>
         } @else if (answers().get(x.ref); as a) {
           @if (a.note) { <p class="answer"><strong>{{ a.by }}:</strong> "{{ a.note }}"</p> }
@@ -84,7 +90,7 @@
     <dl class="facts">
       @if (requirements().length) {
         @for (r of requirements(); track r.name) {
-          <div><dt>{{ r.name }}</dt><dd [class.warn-text]="!r.met">{{ r.have?.length ?? 0 }} of {{ r.count }}@if (r.groups.length || r.users.length) { <span class="sub">from {{ r.groups.concat(r.users.map(fullAndUserOf)).join(', ') }}</span> }@if (r.why) { <span class="sub">{{ r.why }}</span> }@if (r.have?.length) { <span class="sub">Given by {{ r.have!.map(fullAndUserOf).join(', ') }}</span> }</dd></div>
+          <div><dt>{{ r.level }}. {{ r.name }}</dt><dd [class.warn-text]="!r.met">{{ r.have?.length ?? 0 }} of {{ r.count }}@if (r.groups.length || r.users.length) { <span class="sub">from {{ r.groups.concat(r.users.map(fullAndUserOf)).join(', ') }}</span> }@if (r.why) { <span class="sub">{{ r.why }}</span> }@if (r.have?.length) { <span class="sub">Given by {{ r.have!.map(fullAndUserOf).join(', ') }}</span> }</dd></div>
         }
       } @else {
         <div><dt>Needs</dt><dd>{{ d.approval.needed }} independent {{ plural('approver', d.approval.needed) }}</dd></div>
@@ -96,7 +102,7 @@
     </dl>
     <details><summary>The rules of this approval</summary>
     <dl class="facts">
-      @if (d.approval.forbidSelfApproval) { <div><dt>Can't approve</dt><dd>{{ fullAndUser(d.approval.author) }} (author)</dd></div> }
+      <div><dt>Can't approve</dt><dd>{{ fullAndUser(d.approval.author) }} (author)</dd></div>
       <div><dt>Config Hub approval</dt><dd>{{ d.approval.confighubApproval === 'ignore' ? 'Not used' : d.approval.confighubApproval === 'required' ? 'Required' : 'Respected if switched on' }}</dd></div>
     </dl>
     <p class="quiet small">An approval covers bundle <code>{{ shortHash() }}</code> only. If anything changes, a new approval is needed.
@@ -256,8 +262,8 @@
           <section class="panel" aria-labelledby="short">
             <div class="panel-head"><h2 id="short">{{ d.inBrief?.headline }}</h2></div>
             @if (d.inBrief?.attention?.length) {
-              <div class="breaks"><h3>Could break something ({{ d.inBrief!.attention.length }})</h3>
-                @for (x of d.inBrief!.attention; track x.ref) { <div class="point"><p>{{ x.text | plain }}</p>
+              <div class="breaks"><h3>Needs attention ({{ d.inBrief!.attention.length }})</h3>
+                @for (x of d.inBrief!.attention; track x.ref) { <div class="point"><p><strong>{{ x.kind }}:</strong> {{ inMyTime(x.text) | plain }}</p><ng-container *ngTemplateOutlet="proofOf; context: { $implicit: x }" />
                   @if (x.note) { <p class="answer"><strong>{{ x.by }}:</strong> "{{ x.note }}"</p> } @else { <p class="answer">The developer wrote no note about this.</p> }
                   @if (x.step) { <p class="answer"><strong>After the deployment:</strong> {{ x.step }}</p> }</div> }
               </div>
@@ -266,7 +272,7 @@
               @for (x of d.inBrief?.lines ?? []; track x.label) { <li><span class="mark" [class.ok]="x.kind === 'ok'" [class.warn]="x.kind === 'warn'" [class.bad]="x.kind === 'bad'"><app-icon [name]="x.kind === 'ok' ? 'check' : 'alert'" [size]="14" /></span><div><strong>{{ x.label }}</strong><span class="sub">{{ x.text }}</span>
                 @if (x.label === 'People') { @for (p of d.inBrief?.people ?? []; track $index) { @if (p.names.length) { <details class="who"><summary>{{ d.inBrief!.people.length === 1 ? 'Show the names' : 'Names: ' + p.total + ' ' + (p.total === 1 ? 'person' : 'people') + ' ' + p.what }}</summary><ul class="names">@for (n of p.names; track $index) { <li>{{ n }}</li> }@if (p.total > p.names.length) { <li class="quiet">and {{ p.total - p.names.length | number }} more</li> }</ul></details> } } }</div></li> }
             </ul>
-            <dl class="facts">@for (f of d.inBrief?.facts ?? []; track f[0]) { <div><dt>{{ f[0] }}</dt><dd>{{ inMyTime(f[1]) }}</dd></div> }@if (d.approval.managerWhy && d.approval.level === 2) { <div><dt>Why you are asked</dt><dd>{{ d.approval.managerWhy }}</dd></div> }</dl>
+            <dl class="facts">@for (f of d.inBrief?.facts ?? []; track f[0]) { <div><dt>{{ f[0] }}</dt><dd>{{ inMyTime(f[1]) }}</dd></div> }@if (d.approval.why) { <div><dt>Why you are asked</dt><dd>{{ d.approval.why }}</dd></div> }</dl>
             <div class="panel-foot"><button class="btn" type="button" (click)="technical.set(true)">Technical details</button></div>
           </section>
         </div>
@@ -406,6 +412,7 @@
             <section class="panel" aria-labelledby="after-h">
               <div class="panel-head"><h2 id="after-h">To do after the deployment</h2></div>
               <ul class="lines">@for (s of d.after; track s.ref) { <li><span class="mark" [class.ok]="s.done" [class.warn]="!s.done"><app-icon [name]="s.done ? 'check' : 'clock'" [size]="14" /></span><div><strong>{{ s.text }}</strong>
+                @if (!s.done) { <span class="sub">{{ full(s.person || s.by) }} does it. The deployment is finished when this is done.</span> }
                 @if (s.done) { <span class="sub">Done by {{ full(s.done.by) }}, {{ when(s.done.at) }}</span> } @else {
                   <div class="actions"><button class="btn" type="button" (click)="showMembers(s.ref)" [attr.aria-expanded]="!!members()[s.ref]">{{ members()[s.ref] ? 'Hide the members' : 'Show the members in ' + source() }}</button><button class="btn" type="button" (click)="markDone(s.ref)" [disabled]="saving()"><app-icon name="check" />Mark as done</button></div>
                   <ng-container *ngTemplateOutlet="groupMembers; context: { $implicit: s.ref }" /> }</div></li> }</ul>
@@ -413,30 +420,30 @@
           }
 
           <details class="panel fold" [open]="!d.deploy">
-            <summary class="panel-head"><h2 id="checks">{{ d.deploy ? 'What the plan warned about' : 'Needs your attention' }}</h2>
-              <span class="badge" [class]="'badge ' + (fixes().length ? 'bad' : breaks().length ? 'warn' : 'ok')">{{ fixes().length ? fixes().length + ' to fix' : breaks().length ? breaks().length + ' could break something' : 'Nothing that could break' }}</span></summary>
+            <summary class="panel-head"><h2 id="checks">{{ d.deploy ? 'What needed attention' : 'Needs attention' }}</h2>
+              <span class="badge" [class]="'badge ' + (fixes().length ? 'bad' : breaks().length ? 'warn' : 'ok')">{{ fixes().length ? fixes().length + ' to fix' : breaks().length ? breaks().length + (breaks().length === 1 ? ' needs attention' : ' need attention') : 'Nothing needs attention' }}</span></summary>
             @if (d.plan.risk && d.plan.risk.level !== 'low' && d.plan.risk.reasons.length) { <p class="panel-note"><strong>Risk {{ d.plan.risk.level }}:</strong> {{ d.plan.risk.reasons.join('; ') | plain }}.</p> }
             <ul class="lines">
-              @if (!fixes().length && !breaks().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>The checks found nothing that could break something in {{ d.target }}.</strong></div></li> }
+              @if (!fixes().length && !breaks().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>The checks found nothing that needs attention in {{ d.target }}.</strong></div></li> }
               @for (x of fixes().slice(0, allFixes() ? undefined : 5); track $index) { <li><span class="mark bad"><app-icon name="block" [size]="14" /></span><ng-container *ngTemplateOutlet="pointLine; context: { $implicit: x }" /></li> }
               @if (fixes().length > 5 && !allFixes()) { <li><button class="linklike" type="button" (click)="allFixes.set(true)">Show {{ fixes().length - 5 }} more to fix</button></li> }
               @if (mayAskException()) {
                 <li><span class="mark"><app-icon name="flag" [size]="14" /></span><div>
-                  <strong>Can't it wait for the values?</strong> Ask for an exception. The new plan names your reason, and one more approver than usual has to agree.
+                  <strong>Can't it wait for the values?</strong> Ask for an exception. The new plan names your reason, and the approvers read it.
                   <label class="field"><span>Reason</span><input type="text" maxlength="500" [ngModel]="exceptionReason()" (ngModelChange)="exceptionReason.set($event)"></label>
                   <div class="actions"><button class="btn" type="button" [disabled]="running() || working() || exceptionReason().trim().length < 5" (click)="planAgainNow([], false, undefined, undefined, exceptionReason().trim())">Plan again with an exception</button></div>
                 </div></li>
               }
               @for (x of breaks().slice(0, allBreaks() || checking() ? undefined : 5); track $index) { <li><span class="mark" [class.bad]="x.from === 'fact'" [class.warn]="x.from !== 'fact'"><app-icon name="alert" [size]="14" /></span><ng-container *ngTemplateOutlet="pointLine; context: { $implicit: x }" /></li> }
-              @if (breaks().length > 5 && !allBreaks() && !checking()) { <li><button class="linklike" type="button" (click)="allBreaks.set(true)">Show {{ breaks().length - 5 }} more that could break something</button></li> }
+              @if (breaks().length > 5 && !allBreaks() && !checking()) { <li><button class="linklike" type="button" (click)="allBreaks.set(true)">Show {{ breaks().length - 5 }} more that need attention</button></li> }
               @for (k of leaveOutable(); track k) {
                 <li><span class="mark"><app-icon name="flow" [size]="14" /></span><div>{{ splitKey(k).name }} can be left out. <div class="actions"><button class="btn" type="button" (click)="planWithout(k)">Plan again without it</button></div></div></li>
               }
             </ul>
             @if (smaller().length) {
-              <details class="panel-foot"><summary>{{ smaller().length }} smaller {{ plural('point', smaller().length) }}</summary>
+              <details class="panel-foot"><summary>{{ smaller().length }} more, good to know</summary>
                 <ul class="lines">@for (x of smallerList.shown(); track $index) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><ng-container *ngTemplateOutlet="pointLine; context: { $implicit: x }" /></li> }
-                  @if (smallerList.pages() > 1) { <li class="pages"><app-pager [list]="smallerList" label="smaller points" /></li> }</ul></details>
+                  @if (smallerList.pages() > 1) { <li class="pages"><app-pager [list]="smallerList" label="points that are good to know" /></li> }</ul></details>
             }
           </details>
 
@@ -886,14 +893,17 @@
             <div class="eyebrow">Approval</div><h2 id="approval">{{ approvalTitle() }}</h2>
             @if (d.approval.check; as c) {
               @if (c.open && c.mine) {
-                <p>Read {{ c.count === 1 ? 'the point' : 'the ' + c.count + ' points' }} that could break something, and write a short note {{ c.count === 1 ? 'about it' : 'about each' }}. The approvers see {{ c.count === 1 ? 'the point and your note' : 'the points and your notes' }}.</p>
+                <p>Read {{ c.count === 1 ? 'the point' : 'the ' + c.count + ' points' }} that {{ c.count === 1 ? 'needs' : 'need' }} attention, and write a short note {{ c.count === 1 ? 'about it' : 'about each' }}. The approvers see {{ c.count === 1 ? 'the point and your note' : 'the points and your notes' }}.</p>
                 <p class="quiet" role="status">{{ noted() }} of {{ breaks().length }} {{ plural('note', breaks().length) }} written.@if (mayCopyNote()) { <button class="linklike" type="button" (click)="copyNote()">Use the first note for the empty ones</button> }</p>
                 <button class="btn" [class.btn-primary]="primary() === 'check'" type="button" (click)="sendForApproval()" [disabled]="saving() || running() || noted() < breaks().length"><app-icon name="check" />I checked {{ c.count === 1 ? 'it' : 'these' }}, send for approval</button>
-              } @else if (!c.open && c.by && !brief()) { <p class="quiet">{{ full(c.by) }} checked what could break something.</p> }
+              } @else if (!c.open && c.by && !brief()) { <p class="quiet">{{ full(c.by) }} wrote a note about everything that needs attention.</p> }
             }
-            @if (d.approval.level === 1) { <p class="quiet">You give the technical review. Read the plan and the changes; whoever approves after you relies on it. Your comment is shown to them.</p> }
-            @if (d.approval.level !== 2 && !d.deploy && d.approval.review) { <p class="quiet"><app-icon name="check" /> Technical review: {{ d.approval.review | plain }}</p> }
+            @if (d.approval.technical) { <p class="quiet">You are the first to approve. Read the plan and the changes: whoever approves after you relies on it, and sees your comment.</p> }
+            @if (!brief()) { @for (x of d.approval.review ?? []; track x.name) { <p class="quiet"><app-icon name="check" /> {{ x.name }}: {{ x.text | plain }}</p> } }
             @if (!brief() && !(d.approval.check?.open && d.approval.check?.mine)) { <ng-container *ngTemplateOutlet="approvalFacts" /> }
+            @if (!d.deploy && (d.actions.canChange || d.actions.canDeploy)) {
+              <label class="field"><span>Planned for (optional, {{ zoneNow() }})</span><input type="datetime-local" [ngModel]="plannedLocal()" (change)="setPlanned($any($event.target).value)" [disabled]="saving()"></label>
+            }
             @if (brief() && d.approval.needed > 1) { <p class="quiet">{{ d.approval.have }} of {{ d.approval.needed }} approvals so far.</p> }
             @if (d.approval.tooFew) { <p class="bad-text" role="status">{{ d.approval.tooFew }}</p> }
             @if (d.approval.canDecide) {
@@ -901,7 +911,7 @@
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
               @if (!brief()) {
               @if (decidedNames(); as n) { <p class="quiet small">Approving confirms {{ n === 1 ? 'the answer' : 'the ' + n + ' answers' }} under Names in {{ d.target }}. Somebody other than the author has to do that.</p> }
-              @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the points under Needs your attention, the smaller ones too.</p> }
+              @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the points under Needs attention.</p> }
               }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
@@ -909,14 +919,15 @@
                   @if (d.plan.coverage!.deletes.length > 25) { <button class="linklike" type="button" [attr.aria-expanded]="allDeletes()" (click)="allDeletes.set(!allDeletes())">{{ allDeletes() ? 'Show the first 25' : 'Show all ' + d.plan.coverage!.deletes.length }}</button> }
                   <p class="quiet small">A copy of each is kept first, so a rollback can {{ retiring() ? 'create it again, without what is named above' : 'bring it back' }}.</p></div>
               }
+              @if (d.approval.confirmRead) { <label class="tick"><input type="checkbox" [ngModel]="read()" (ngModelChange)="read.set($event)"><span>I read the points that need attention</span></label> }
               @if (decisionError()) { <p class="error" role="alert">{{ decisionError() }}</p> }
               @if (sure(); as s) {
                 <div class="group" role="alertdialog" aria-labelledby="sure-h"><p id="sure-h"><strong>{{ s === 'approve' ? 'Approve ' + (d.ticket || d.id) + ' for Production (' + d.target + ')?' : 'Reject ' + (d.ticket || d.id) + '?' }}</strong></p>
-                  <p>{{ s === 'approve' ? ((d.inBrief?.attention?.length ?? 0) ? (d.inBrief!.attention.length === 1 ? 'One point' : d.inBrief!.attention.length + ' points') + ' could break something. ' : '') + 'Approving does not deploy it yet.' : 'It can not be deployed then. To ask for a correction, send it back instead.' }}</p>
+                  <p>{{ s === 'approve' ? ((d.inBrief?.attention?.length ?? 0) ? (d.inBrief!.attention.length === 1 ? 'One point needs' : d.inBrief!.attention.length + ' points need') + ' attention. ' : '') + 'Approving does not deploy it yet.' : 'It can not be deployed then. To ask for a correction, send it back instead.' }}</p>
                   <div class="actions stack"><button [class]="s === 'approve' ? 'btn btn-primary' : 'btn btn-danger'" type="button" (click)="decide(s)" [disabled]="saving() || running()">{{ s === 'approve' ? 'Yes, approve for Production' : 'Yes, reject' }}</button><button class="btn" type="button" (click)="sure.set('')">Go back</button></div></div>
               } @else {
               @if (d.approval.approvalNotNeeded) { <p class="quiet"><app-icon name="check" /> {{ d.approval.approvalNotNeeded }}</p> } @else {
-              <button class="btn" [class.btn-primary]="primary() === 'approve'" type="button" (click)="decide('approve')" [disabled]="saving() || running()"><app-icon name="check" />{{ approveLabel() }}</button>
+              <button class="btn" [class.btn-primary]="primary() === 'approve'" type="button" (click)="decide('approve')" [disabled]="saving() || running() || (!!d.approval.confirmRead && !read())"><app-icon name="check" />{{ approveLabel() }}</button>
               }
               <button class="btn" type="button" (click)="decide('changes')" [disabled]="saving() || running()"><app-icon name="undo" />Send back for changes</button>
               <button class="btn btn-bad apart" type="button" (click)="decide('reject')" [disabled]="saving() || running()">Reject</button>

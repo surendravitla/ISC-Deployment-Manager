@@ -869,6 +869,6 @@ export function notThereYet(bundle: ExportDoc, target: ExportDoc, tenant: string
   }
   return [...found].map(([tk, keys]) => {
     const [t, k] = tk.split('|');
-    return { id: `not-there-yet:${tk}`, key: keys.length === 1 ? keys[0] : '', text: `${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}: no ${t.toLowerCase().replace(/_/g, ' ')} in ${tenant} has the field "${k}". SailPoint may not have brought that feature to ${tenant} yet. It is sent as it is; if ${tenant} doesn't take it, the rest is written and the check after the deploy names the field.` };
+    return { id: `not-there-yet:${tk}`, key: keys.length === 1 ? keys[0] : '', text: `${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}: no ${t.toLowerCase().replace(/_/g, ' ')} in ${tenant} has the field "${k}". It is sent as it is. If ${tenant} doesn't take it, the rest is written and the check after the deployment names the field.` };
   });
 }

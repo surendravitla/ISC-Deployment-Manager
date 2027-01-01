@@ -206,7 +206,7 @@ test('switched off: names stay, and nothing is looked up', async () => {
   await ship('O2', ['PASSWORD_POLICY::Strong-NonProd']);
   const off = json('policy.json'); off.extras.features.object_names = false; writeFileSync('policy.json', JSON.stringify(off));
   const r = await plan('O3', ['PASSWORD_POLICY::Strong-NonProd']);
-  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd is already in .* under the name Strong-Prod\. Names per tenant is switched off, so this deployment would create it a second time/);
+  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd is already in .* under the name Strong-Prod\. Names per tenant is switched off, so this deployment creates it a second time/);
   policy(ALL);
   assert.deepEqual((await plan('O4', ['PASSWORD_POLICY::Strong-NonProd'])).adds, []);
 });
@@ -387,7 +387,7 @@ test('an object of production is never renamed to match a rule, and a role stays
   assert.ok(!Object.keys(env.prd.objects).some((k) => /-Live$/.test(k)));
 });
 
-test('an answer about a name needs somebody else than the author, also where no approval is asked for; it is part of what is approved', async () => {
+test('an answer about a name is part of what is approved, and asks for no approval of its own', async () => {
   build();
   env.prd.add(item('ROLE', 'Viewer-Prod', { name: 'Viewer-Prod', description: 'Old', enabled: true, requestable: false, owner: { ...owner, id: 'u1' }, accessProfiles: [], entitlements: [] }));
   const free = (x: object = {}) => { policy(ALL, x); const p = json('policy.json'); p.min_approvals = 0; p.forbid_self_approval = false; writeFileSync('policy.json', JSON.stringify(p)); };
@@ -400,13 +400,7 @@ test('an answer about a name needs somebody else than the author, also where no 
   assert.deepEqual([b.blockers ?? [], b.nameQuestions[0].by], [[], 'policy.json']);
   assert.notEqual(a.bundleHash, b.bundleHash, 'the answer is part of what is approved');
   const apply = async () => { said.length = 0; return [await main(['apply', '--run', 'runs/W2', '--actor', 'd'], say, say), said.join('\n')]; };
-  let [rc, text] = await apply();
-  assert.ok(rc !== 0 && /1 (independent )?approval/.test(String(text)), String(text));
-  await main(['approve', '--run', 'runs/W2', '--approver', 'a'], say, say);
-  [rc, text] = await apply();
-  assert.ok(rc !== 0, 'the author does not count');
-  await ok('approve', '--run', 'runs/W2', '--approver', 'b');
-  [rc, text] = await apply();
+  const [rc, text] = await apply();
   assert.equal(rc, 0, String(text));
   assert.match(readFileSync('runs/W2/plan.md', 'utf8'), /yes, by policy\.json/);
   // A full name in Settings is the answer, and the plan still says what it links to.

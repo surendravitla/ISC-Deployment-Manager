@@ -97,7 +97,7 @@ test('names have to match: other capitals or spaces are refused with the right s
   assert.match(await wrong('SOURCE::Acme CRM', named('CONNECTOR_RULE', 'Build Map'), source({ connectorAttributes: { buildMapRule: 'Build map' } })), /Names the rule "Build map" \(connectorAttributes\.buildMapRule\).*"Build Map"/);
   const twin = await planOf('TRANSFORM::Make Login', (e) => { e.prd.add(fixed('make login')); e.sbx.add(fixed('Make Login')); });
   assert.equal(twin.blockers, '');
-  assert.match(twin.said, /TRANSFORM::Make Login is created as a new object\. The target already has "make login" \(the capitals differ\)/);
+  assert.match(twin.said, /TRANSFORM::Make Login is not in the target\. "make login" is there \(the capitals differ\)/);
 });
 
 test('a rule named in the connection of a source has to be there, also in an operation of a web service', async () => {
@@ -106,7 +106,7 @@ test('a rule named in the connection of a source has to be there, also in an ope
   assert.match((await of({ connectionParameters: [{ uniqueNameForEndPoint: 'Accounts', afterRule: 'After' }] })).blockers, /Needs the rule "After" \(connectorAttributes\.connectionParameters\[0\]\.afterRule\)/);
   const odd = await of({ somethingRule: 'strict' });
   assert.equal(odd.blockers, '');
-  assert.match(odd.said, /"strict".* looks like the name of a rule/);
+  assert.match(odd.said, /"strict".* is no name of a rule there/);
   assert.match((await of({ nativeRules: ['Nope'] })).blockers, /Needs the rule "Nope" \(connectorAttributes\.nativeRules\[0\]\)/, 'the list Active Directory keeps its rules in');
   assert.equal((await of({ buildMapRule: '', useRule: 'true', mergeMapsRule: null })).blockers, '');
 });
@@ -218,5 +218,5 @@ test('names SailPoint refuses are told before, held back quickly, and what was w
 
 test('an identity profile with a transform written directly into it: said before the deploy, with what to do', async () => {
   const p = await planOf('IDENTITY_PROFILE::Staff', (e) => { e.sbx.add(named('IDENTITY_PROFILE', 'Staff', { identityAttributeConfig: { enabled: true, attributeTransforms: [{ identityAttributeName: 'displayName', transformDefinition: { type: 'static', attributes: { value: 'Acme' } } }] } })); });
-  assert.match(p.said, /SailPoint will probably refuse this profile\. It has a transform written directly into it: displayName \(static\)\. Save it as a transform/);
+  assert.match(p.said, /it has a transform written directly into it: displayName \(static\)\. If SailPoint refuses that, the profile is not deployed/);
 });

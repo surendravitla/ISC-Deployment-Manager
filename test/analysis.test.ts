@@ -137,7 +137,7 @@ test('plan shows who gains access, SoD, workflow, lifecycle and coverage; verify
 
   // SoD: The finance user already posts to the GL and would get CRM admin.
   assert.deepEqual(a.sod.map((s: any) => [s.policy, s.canaries]), [['CRM admin vs GL posting', ['Acme Finance Approver']]]);
-  assert.ok(a.findings.some((f: any) => f.level === 'high' && /would (newly )?break/.test(f.message)));
+  assert.ok(a.findings.some((f: any) => f.level === 'high' && /break(s)? (this|these)/.test(f.message)));
 
   // Workflow: described, switched on, risky step flagged.
   const wf = a.workflows[0];

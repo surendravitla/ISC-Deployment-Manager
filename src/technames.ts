@@ -153,7 +153,7 @@ export function oldTechnicalNames(target: ExportDoc, created: string[], tenant: 
   for (const name of created) {
     const uses = target.objects.filter((x) => x.self?.type !== 'SOURCE' && JSON.stringify(x.object ?? {}).toLowerCase().includes(`${JSON.stringify(name).slice(1, -1).toLowerCase()} [source`)
       && [...textsOf(x.object).values()].some((t) => technicalNames(t, [name]).some((f) => same(nameOf(f), name)))).map(keyOf);
-    if (uses.length) out.push({ id: `old-technical:SOURCE::${name}`, key: `SOURCE::${name}`, text: `${uses.slice(0, 5).join(', ')}${uses.length > 5 ? ` and ${uses.length - 5} more` : ''} in ${tenant} ${uses.length === 1 ? 'uses' : 'use'} the technical name of an earlier source called ${name}. SailPoint gives the new source another one. After the deployment, correct it there, or ${uses.length === 1 ? 'it finds' : 'they find'} no source.` });
+    if (uses.length) out.push({ id: `old-technical:SOURCE::${name}`, key: `SOURCE::${name}`, text: `${uses.slice(0, 5).join(', ')}${uses.length > 5 ? ` and ${uses.length - 5} more` : ''} in ${tenant} ${uses.length === 1 ? 'uses' : 'use'} the technical name of an earlier source called ${name}. SailPoint gives the new source another one. Until it is corrected there, ${uses.length === 1 ? 'it finds' : 'they find'} no source.` });
   }
   return out;
 }

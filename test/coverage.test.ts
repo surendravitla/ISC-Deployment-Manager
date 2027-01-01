@@ -302,9 +302,7 @@ test('a deployment that only deletes plans, approves and deletes', async () => {
   const p = json('runs/CHG27/plan.json');
   assert.deepEqual(p.adds, ['DELETE::TRANSFORM::Acme Only Delete']);
   assert.equal((p.blockers ?? []).length, 0);
-  // With no approval asked for, a delete still needs somebody who types the names.
-  writeFileSync('none.json', JSON.stringify({ ...pol, min_approvals: 0 }));
-  assert.notEqual(await cli('apply', '--run', 'runs/CHG27', '--actor', 'test-deployer', '--policy', 'none.json'), 0);
+  assert.notEqual(await apply('CHG27'), 0, 'the levels in policy.json ask for one');
   assert.ok('TRANSFORM::Acme Only Delete' in prd.objects);
   assert.equal(await cli('approve', '--run', 'runs/CHG27', '--approver', 'test-approver'), 0);
   assert.equal(await apply('CHG27'), 0);

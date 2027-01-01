@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { DeploymentsApiService } from './deployments/deployments-api.service';
 import { Capabilities } from './deployments/deployments.models';
+import { useZone } from './deployments/deployments.utils';
 
 export type StripKind = 'sandbox' | 'test' | 'production' | 'none';
 export interface Strip { kind: StripKind; label: string; tenant: string }
@@ -50,6 +51,7 @@ export class FrameService {
   async load(): Promise<Capabilities> {
     try {
       const c = await this.api.capabilities();
+      useZone(c.timeZone);
       this.caps.set(c);
       this.noAccess.set(null);
       void this.countApprovals();

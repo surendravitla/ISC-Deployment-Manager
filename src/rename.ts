@@ -108,12 +108,12 @@ export async function usesOf(client: IscClient, doc: ExportDoc, key: string, to:
 export function renameCautions(r: Rename, tenant: string, rules: NameRule[] = []): { id: string; key: string; text: string }[] {
   const key = `${r.type}::${r.to}`, out: { id: string; key: string; text: string }[] = [], people = (r.feeds ?? []).reduce((n, f) => n + (f.people ?? 0), 0);
   if (r.feeds?.length) {
-    out.push({ id: 'rename-feeds', key, text: `${people ? `${people.toLocaleString('en-US')} ${people === 1 ? 'person comes' : 'people come'}` : 'People come'} from the source ${r.from}, through the identity ${r.feeds.length === 1 ? 'profile' : 'profiles'} ${r.feeds.map((f) => f.name).join(', ')}. If a cloud rule or a script outside SailPoint still uses the old name, all of them can get an error. Do this at a quiet time, and check some people afterwards.` });
+    out.push({ id: 'rename-feeds', key, text: `${people ? `${people.toLocaleString('en-US')} ${people === 1 ? 'person comes' : 'people come'}` : 'People come'} from the source ${r.from}, through the identity ${r.feeds.length === 1 ? 'profile' : 'profiles'} ${r.feeds.map((f) => f.name).join(', ')}. SailPoint works all of them out again after the change. Do this at a quiet time, and look at some people afterwards.` });
   }
   if (r.type === 'SOURCE') out.push({ id: 'rename-technical', key, text: `SailPoint also has a hidden name for this source, such as ${r.from} [source]. That one does not change, so rules that use it keep working.` });
   const rule = rules.find((x) => x.from === r.from && (!x.type || x.type === r.type));
   if (rule) out.push({ id: 'rename-rule', key, text: `Settings, Names per tenant has a line for ${r.from}. If ${tenant} is your sandbox, change that line to ${r.to}.` });
-  out.push({ id: 'rename-outside', key, text: `The app can't see scripts, tickets or pipelines outside ${tenant}. If they use the name ${r.from}, change them by hand.` });
+  out.push({ id: 'rename-outside', key, text: `The app can't look through scripts, tickets, pipelines and cloud rules. Where one of them uses the name ${r.from}, change it by hand.` });
   return out;
 }
 

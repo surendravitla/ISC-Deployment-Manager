@@ -1,6 +1,41 @@
 {
-  "min_approvals": 1,
-  "forbid_self_approval": true,
+  "approval_levels": {
+    "check": true,
+    "levels": [
+      {
+        "name": "Technical review",
+        "groups": [
+          "Deployment Approvers"
+        ],
+        "users": [],
+        "count": 1,
+        "when": "always"
+      },
+      {
+        "name": "Manager approval",
+        "groups": [
+          "Deployment Managers"
+        ],
+        "users": [],
+        "count": 1,
+        "when": "risk"
+      }
+    ],
+    "other_levels": [
+      {
+        "name": "Approval",
+        "groups": [
+          "Deployment Approvers"
+        ],
+        "users": [],
+        "count": 1,
+        "when": "always"
+      }
+    ]
+  },
+  "approval_reminder_hours": 24,
+  "approval_valid_days_production": 7,
+  "approval_valid_days": 30,
   "forbid_approver_as_deployer": true,
   "require_ticket": true,
   "confighub_approval": "auto",
@@ -21,12 +56,6 @@
     },
     "authors": {
       "groups": [],
-      "users": []
-    },
-    "approvers": {
-      "groups": [
-        "Deployment Approvers"
-      ],
       "users": []
     },
     "deployers": {
@@ -132,34 +161,6 @@
       "stages": [
         "prod"
       ]
-    }
-  ],
-  "approval_rules": [
-    {
-      "name": "Security review",
-      "when": {
-        "types": [
-          "RULE",
-          "CONNECTOR_RULE",
-          "WORKFLOW",
-          "SOD_POLICY"
-        ]
-      },
-      "require": {
-        "count": 1,
-        "groups": [
-          "Security Approvers"
-        ]
-      }
-    },
-    {
-      "name": "Second approver",
-      "when": {
-        "people_over": 500
-      },
-      "require": {
-        "count": 2
-      }
     }
   ],
   "evidence": {

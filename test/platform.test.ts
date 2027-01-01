@@ -224,7 +224,7 @@ test('visibility: scopes are read from the PAT itself; sp:scopes:all passes, nam
   assert.deepEqual(v.warnings, [], 'reading the sandbox: transform read and source manage are enough');
   v = await checkVisibility(client, 'target', ['SOURCE', 'TRANSFORM', 'ROLE'], null, { scopeTypes: ['TRANSFORM'] });
   assert.equal(v.warnings.length, 1, 'only the deployed type is checked');
-  assert.match(v.warnings[0], /^The personal access token used for acme may not be able to change transform objects: it has none of the scopes idn:transform:manage\. Its scopes are idn:transform:read, idn:sources:manage\./);
+  assert.match(v.warnings[0], /^The personal access token used for acme has no right of its own to change transform objects: it has none of the scopes idn:transform:manage\. Its scopes are idn:transform:read, idn:sources:manage\./);
   assert.deepEqual(v.problems, []);
 });
 
@@ -236,7 +236,7 @@ test('visibility: an API client\'s scopes are read when the credential is not th
   let v = await checkVisibility(client, 'target', ['TRANSFORM'], null);
   assert.deepEqual(v.warnings, []);
   v = await checkVisibility(client, 'target', ['SOURCE'], null);
-  assert.match(v.warnings[0], /^The API client used for acme may not be able to change source objects/);
+  assert.match(v.warnings[0], /^The API client used for acme has no right of its own to change source objects/);
   tenant.answers.clear();
   v = await checkVisibility(client, 'target', ['SOURCE'], null);
   assert.deepEqual(v.warnings, []);
@@ -343,7 +343,7 @@ test('plan checks: an HTTP-action workflow is never a blocker; once the tenant h
   assert.match(r.cautions[0].text, /SailPoint has switched off .* on acme\..*SailPoint last said so on 2026-12-15\. If SailPoint still refuses it/);
   await changeObservations('acme', (o) => markFeatureFixed(o, 'workflow-http-action', 'Test approver'));
   r = await planChecks(client, { objects: [flow] } as any);
-  assert.match(r.cautions[0].text, /SailPoint does not allow such workflows on some tenants/);
+  assert.match(r.cautions[0].text, /SailPoint does not allow such workflows on every tenant/);
 });
 
 function noteFeatureOffFor(o: any): void {

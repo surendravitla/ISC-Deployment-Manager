@@ -104,6 +104,6 @@
 </details>
 <div class="missing">
   <h4>A new object without a value or password of its own</h4>
-  <p>Without them its connection test and aggregation fail there. "Block" stops the plan until they are given; an author can ask for an exception with a reason, which one more approver has to agree to.</p>
+  <p>Without them its connection test and aggregation fail there. "Block" stops the plan until they are given; an author can ask for an exception with a reason, which the approvers read.</p>
   <div class="bar">@for (s of stages(); track s) { <label class="field"><span>{{ s }}</span><select [disabled]="!canEdit()" [ngModel]="whenMissing(s)" (ngModelChange)="setWhenMissing(s, $event)"><option value="warn">Warn</option><option value="block">Block</option></select></label> }</div>
 </div>

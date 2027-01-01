@@ -22,7 +22,7 @@ const RATE_LABELS: Record<LimitKind, string> = {
   connector_rule_deletes: 'Connector rule deletions per tenant',
 };
 import {
-  ApprovalRule, ChangeWindow, CHECK_KEYS, Checks, DEFAULT_POLICY, DeployRight, DigestSettings, EvidenceSettings, FreezePeriod, SmokeCheck,
+  ApprovalLevel, MOST_LEVELS, ChangeWindow, CHECK_KEYS, Checks, DEFAULT_POLICY, DeployRight, DigestSettings, EvidenceSettings, FreezePeriod, SmokeCheck,
   NotificationSettings, NotifyEvent, Policy, RoleRule, Stage, Substitution, TicketSettings, loadPolicy, policyChecks,
 } from './policy';
 
@@ -46,17 +46,16 @@ export interface Settings {
   people: {
     admins: RoleRule;
     authors: RoleRule;
-    approvers: RoleRule;
     deployers: RoleRule;
     /** Who may open Deployments at all. Empty: anyone signed in. */
     viewers: RoleRule;
-    min_approvals: number;
-    forbid_self_approval: boolean;
     forbid_approver_as_deployer: boolean;
     levels: Policy['approval_levels'];
     /** Hours without an answer before a reminder, and days an approval counts. 0: none, and no end. */
     reminder_hours: number;
     valid_days: number;
+    /** Production always has an end. */
+    valid_days_production: number;
     guard_identity_profiles: boolean;
     /** Tenant admins also need to be listed to open Deployments. */
     open_listed_only: boolean;
@@ -64,7 +63,6 @@ export interface Settings {
     lock_in_tenant?: boolean;
     require_ticket: boolean;
   };
-  approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];
   freeze_periods: FreezePeriod[];
   smoke_checks: SmokeCheck[];
@@ -93,8 +91,10 @@ export const NOTIFY_EVENTS: NotifyEvent[] = [
 export interface SettingsView {
   /** The tenants of the path, and which of them is Production. */
   approvalPath: { stage: string; tenant: string; production: boolean }[];
-  /** With two levels: how many people can answer at each. Null: anyone, or it can't be read. */
-  levelPeople: { peer: number | null; manager: number | null };
+  /** How many people can answer at each level. Null: anyone, or it can't be read. */
+  levelPeople: { levels: (number | null)[]; other_levels: (number | null)[] };
+  /** Approval rules of an older version that became levels: said until the levels are saved. */
+  carriedRules: string[];
   settings: Settings;
   /** Hash of the policy file this view was read from; send it back when saving. */
   version: string;
@@ -206,16 +206,13 @@ export function readSettings(path: string | null): Settings {
       public_reports: p.public_reports !== false,
     },
     people: {
-      admins: role('admins'), authors: role('authors'), approvers: role('approvers'), deployers: role('deployers'), viewers: role('viewers'),
-      min_approvals: p.min_approvals,
-      forbid_self_approval: p.forbid_self_approval,
+      admins: role('admins'), authors: role('authors'), deployers: role('deployers'), viewers: role('viewers'),
       forbid_approver_as_deployer: p.forbid_approver_as_deployer,
-      levels: structuredClone(p.approval_levels), reminder_hours: p.approval_reminder_hours, valid_days: p.approval_valid_days,
+      levels: structuredClone(p.approval_levels), reminder_hours: p.approval_reminder_hours, valid_days: p.approval_valid_days, valid_days_production: p.approval_valid_days_production,
       guard_identity_profiles: !!p.guard_identity_profiles,
       open_listed_only: !!p.open_listed_only,
       require_ticket: p.require_ticket,
     },
-    approval_rules: p.approval_rules,
     change_windows: p.change_windows,
     freeze_periods: p.freeze_periods,
     smoke_checks: p.smoke_checks ?? [],
@@ -323,42 +320,26 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
 
   const pe = s.people ?? {};
   const role = (v: any): RoleRule => ({ groups: strList(v?.groups), users: strList(v?.users) });
+  const levelList = (v: unknown, where: string): ApprovalLevel[] => {
+    const l = Array.isArray(v) ? v : [];
+    if (l.length > MOST_LEVELS) problems.push(`${where}Levels of approval: ${MOST_LEVELS} at most.`);
+    const out = l.slice(0, MOST_LEVELS).map((x: any, i: number): ApprovalLevel => {
+      const name = String(x?.name ?? '').trim().slice(0, 60);
+      if (!name) problems.push(`${where}level ${i + 1} needs a name.`);
+      return { name, ...role(x), count: num(x?.count ?? 1, `${where}level ${i + 1}: approvals`, 1, 10), when: oneOf(x?.when ?? 'always', ['always', 'production', 'risk'] as const, `${where}level ${i + 1}: when`, 'always') };
+    });
+    if (new Set(out.map((x) => x.name.toLowerCase())).size < out.length) problems.push(`${where}Levels of approval: two levels have the same name.`);
+    return out;
+  };
   const people: Settings['people'] = {
-    admins: role(pe.admins), authors: role(pe.authors), approvers: role(pe.approvers), deployers: role(pe.deployers), viewers: role(pe.viewers),
-    min_approvals: num(pe.min_approvals, 'Approvals needed', 0, 10),
-    forbid_self_approval: !!pe.forbid_self_approval,
+    admins: role(pe.admins), authors: role(pe.authors),  deployers: role(pe.deployers), viewers: role(pe.viewers),
     forbid_approver_as_deployer: !!pe.forbid_approver_as_deployer,
-    levels: { check: pe.levels?.check !== false, two: !!pe.levels?.two, peer: role(pe.levels?.peer), manager: role(pe.levels?.manager),
-      apply_to: oneOf(pe.levels?.apply_to ?? 'production', ['production', 'all'] as const, 'Two levels: which deployments', 'production'), manager_when: oneOf(pe.levels?.manager_when ?? 'risk', ['always', 'production', 'risk'] as const, 'Two levels: when a manager approves', 'risk') },
-    reminder_hours: num(pe.reminder_hours ?? 24, 'Remind after hours', 0, 720), valid_days: num(pe.valid_days ?? 30, 'An approval counts for days', 0, 365),
+    levels: { check: pe.levels?.check !== false, levels: levelList(pe.levels?.levels, ''), other_levels: Array.isArray(pe.levels?.other_levels) ? levelList(pe.levels.other_levels, 'Other targets, ') : null },
+    reminder_hours: num(pe.reminder_hours ?? 24, 'Remind after hours', 0, 720), valid_days: num(pe.valid_days ?? 30, 'An approval is valid for days', 0, 365), valid_days_production: num(pe.valid_days_production ?? 7, 'An approval for Production is valid for days', 1, 90),
     guard_identity_profiles: !!pe.guard_identity_profiles,
     open_listed_only: !!pe.open_listed_only,
     require_ticket: !!pe.require_ticket,
   };
-  // Two levels are two people besides the author.
-  if (people.levels.two) people.forbid_self_approval = true;
-  if (people.levels.two && !people.levels.manager.groups.length && !people.levels.manager.users.length) problems.push('Two levels of approval: name the group or the people who give the manager approval.');
-
-  const approval_rules: ApprovalRule[] = (Array.isArray(s.approval_rules) ? s.approval_rules : []).map((r: any, i: number) => {
-    const label = `Approval rule ${i + 1}`;
-    const name = String(r?.name ?? '').trim();
-    if (!name) problems.push(`${label} needs a name.`);
-    const w = r?.when ?? {};
-    const when: ApprovalRule['when'] = {};
-    const types = strList(w.types);
-    if (types.length) when.types = types.map((t) => t.toUpperCase());
-    if (w.risk_at_least) when.risk_at_least = oneOf(w.risk_at_least, ['medium', 'high'] as const, `${label}: risk`, 'high');
-    if (w.people_over !== undefined && w.people_over !== null && w.people_over !== '') when.people_over = num(w.people_over, `${label}: people affected`, 0, 10_000_000);
-    if (w.high_findings) when.high_findings = true;
-    const st = stageList(w.stages, label);
-    if (st) when.stages = st;
-    if (!Object.keys(when).length) problems.push(`${label} ("${name}") needs at least one condition, or it would apply to every deployment.`);
-    const q = r?.require ?? {};
-    const require = { count: num(q.count ?? 1, `${label}: approvals`, 1, 10), groups: strList(q.groups), users: strList(q.users) };
-    if (!require.groups.length && !require.users.length) problems.push(`${label} ("${name}") needs a group or person who approves.`);
-    return { name, when, require };
-  });
-
   const change_windows: ChangeWindow[] = (Array.isArray(s.change_windows) ? s.change_windows : []).map((w: any, i: number) => {
     const label = `Change window ${i + 1}`;
     if (!HHMM.test(String(w?.start ?? ''))) problems.push(`${label}: the start must be a time like 22:00.`);
@@ -565,7 +546,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
 
   return {
     settings: {
-      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, smoke_checks, practices, deploy_rights, environments, evidence, compare, drift, digest,
+      checks, locked_checks, deploy, people, change_windows, freeze_periods, smoke_checks, practices, deploy_rights, environments, evidence, compare, drift, digest,
       notifications, ticket, stages: stageList2, limits, app_url, links, default_canaries, extras: ex.extras,
     },
     problems,
@@ -578,10 +559,8 @@ const SECTION_KEYS: Record<string, (s: Settings) => Record<string, unknown>> = {
   checks: (s) => ({ checks: s.checks, locked_checks: s.locked_checks }),
   deploy: (s) => ({ ...s.deploy }),
   people: (s) => ({
-    min_approvals: s.people.min_approvals, forbid_self_approval: s.people.forbid_self_approval,
-    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, approval_levels: s.people.levels, approval_reminder_hours: s.people.reminder_hours, approval_valid_days: s.people.valid_days, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
+    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, approval_levels: s.people.levels, approval_reminder_hours: s.people.reminder_hours, approval_valid_days: s.people.valid_days, approval_valid_days_production: s.people.valid_days_production, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
   }),
-  approval_rules: (s) => ({ approval_rules: s.approval_rules }),
   change_windows: (s) => ({ change_windows: s.change_windows }),
   freeze_periods: (s) => ({ freeze_periods: s.freeze_periods }),
   smoke_checks: (s) => ({ smoke_checks: s.smoke_checks }),
@@ -606,9 +585,11 @@ export function writeSettings(path: string, next: Settings, by: string): string[
   if (!changed.length) return [];
 
   const out: Record<string, any> = { ...raw };
+  // Who approves comes from the levels only.
+  for (const k of ['min_approvals', 'forbid_self_approval', 'approval_rules']) delete out[k];
   for (const k of LEGACY) delete out[k]; // the checks below replace these older top-level settings
   Object.assign(out, SECTION_KEYS.checks(next), SECTION_KEYS.deploy(next), SECTION_KEYS.people(next),
-    SECTION_KEYS.approval_rules(next), SECTION_KEYS.change_windows(next), SECTION_KEYS.freeze_periods(next),
+    SECTION_KEYS.change_windows(next), SECTION_KEYS.freeze_periods(next),
     SECTION_KEYS.smoke_checks(next), SECTION_KEYS.practices(next), SECTION_KEYS.deploy_rights(next),
     SECTION_KEYS.environments(next), SECTION_KEYS.evidence(next), SECTION_KEYS.notifications(next), SECTION_KEYS.ticket(next),
     SECTION_KEYS.stages(next), SECTION_KEYS.limits(next), SECTION_KEYS.extras(next));
@@ -616,7 +597,8 @@ export function writeSettings(path: string, next: Settings, by: string): string[
   out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days, ...(next.drift.only_deployments.length || raw.drift?.only_deployments ? { only_deployments: next.drift.only_deployments } : {}) };
   if (Object.keys(next.digest).length) out.digest = next.digest;
   else delete out.digest;
-  out.roles = { ...(raw.roles ?? {}), admins: next.people.admins, authors: next.people.authors, approvers: next.people.approvers, deployers: next.people.deployers, viewers: next.people.viewers };
+  out.roles = { ...(raw.roles ?? {}), admins: next.people.admins, authors: next.people.authors, deployers: next.people.deployers, viewers: next.people.viewers };
+  delete out.roles.approvers;
 
   makeDir(dirname(path));
   if (existsSync(path)) writeFileSync(join(dirname(path), 'policy.previous.json'), readFileSync(path));

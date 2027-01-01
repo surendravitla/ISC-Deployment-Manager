@@ -1,17 +1,18 @@
 /**
- * What somebody who reads a plan has to know first. Everything the checks said is still there; this decides the order: what has to be fixed,
- * what could break something in the target or take something away from people, and the smaller points.
+ * What somebody who reads a plan has to know first, in this order: what has to be fixed, what needs attention (found in a tenant, or something
+ * the app can't check, see proof.ts), and what is only good to know.
  */
 import { createHash } from 'crypto';
 import type { Plan } from './pipeline';
+import { Proof, needsAttention } from './proof';
 import { deletedKeys } from './pipeline';
 import { movedPeople } from './impact';
 import { OWNER_PATH } from './owners';
 
 export type Weight = 'fix' | 'break' | 'look';
-export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Of a point that could break something: what its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
+export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Needs attention: what was found and how, or why it can't be checked. */ proof?: Proof; /** What its note has to say. */ ask?: string; /** What its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
 
-/** Cautions that name something that stops working, goes missing or ends up twice, the worst first. Every other one is a smaller point. */
+/** What needs attention, the worst first: what stops working, goes missing or ends up twice. What a caution is, proof.ts says. */
 const BREAKS = [
   'rename-feeds', 'retire:', 'source-shown:', 'old-technical:', 'name-off:', 'name-links:', 'name-gone:', 'name-twice:', 'named:', 'own-values:', 'takes-back:', 'credential', 'secret:', 'values-exception', 'cluster:', 'license:', 'correlation:', 'long-number:', 'connector-version:', 'no-create-policy:', 'same-values:',
   'plain-secret:', 'code-password:', 'sandbox-address:', 'test-address:', 'profile-direct:', 'rule-waiting:', 'rule-tls:', 'rule-runs:', 'wf-stays-off:', 'wf-calls:', 'wf-unknown:', 'wf-credentials:', 'owner-missing:', 'owner-inactive:', 'members:', 'role-off', 'name-text:', 'tenant-address:', 'name-pairs', 'not-there-yet:', 'renamed:', 'nearly-there:', 'odd-name:', 'http:', 'logo:',
@@ -42,7 +43,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   const nobody = (text: string): string | undefined => { const who = /: Needs identity "(.+?)" \(([^)]*)\), who doesn't exist/.exec(text); return who && OWNER_PATH.test(who[2]) && missing.has(who[1]) ? who[1] : undefined; };
   const fixes = new Set(blockers.map(nobody).filter((x): x is string => !!x));
   const out: Point[] = blockers.filter((b) => !nobody(b)).map((text) => ({ weight: 'fix', from: 'blocker', text }));
-  for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: c.text.replace(/ SailPoint may refuse .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
+  for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: c.text.replace(/ SailPoint takes no object .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
   const facts: string[] = [], dels = deletedKeys(p).length, access = p.analysis?.access ?? [];
   if (dels) facts.push(`${count(dels, 'object')} ${dels === 1 ? 'is' : 'are'} deleted from ${p.target}.`);
   facts.push(...namesConfirmed(p));
@@ -53,17 +54,18 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
     if (n) facts.push(`${about}${count(n, 'person', 'people')} of the identity profile "${name}" ${n === 1 ? 'gets' : 'get'} a new lifecycle state.`);
   }
   if (gained >= 100) facts.push(`${count(gained, 'person gains', 'people gain')} a role or access profile.`);
-  out.push(...facts.map((text): Point => ({ weight: 'break', from: 'fact', text })));
+  const read: Proof = p.counted ?? { kind: 'found', checked: `Read in ${p.target} when this was planned.` }, what = p.readAt?.object ?? read;
+  out.push(...facts.map((text): Point => ({ weight: 'break', from: 'fact', text, proof: /person|people/.test(text) ? read : what })));
 
   const rest: (Point & { rank: number })[] = [];
   for (const c of p.cautions ?? []) {
     if (c.id.startsWith('owner-missing:') && fixes.has(c.id.slice(14))) continue;
-    const at = BREAKS.findIndex((id) => c.id.startsWith(id));
-    rest.push({ weight: at < 0 ? 'look' : 'break', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}), rank: at < 0 ? 200 : at });
+    const at = BREAKS.findIndex((id) => c.id.startsWith(id)), on = needsAttention(c.id);
+    rest.push({ weight: on ? 'break' : 'look', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.proof ? { proof: c.proof } : {}), ...(c.ask ? { ask: c.ask } : {}), ...(c.keys ? { keys: c.keys } : {}), rank: !on ? 200 : c.proof?.kind === 'cant' ? 150 + Math.max(0, at) / 100 : at < 0 ? 140 : at });
   }
   for (const f of (p.analysis?.findings ?? []).filter((x) => x.level === 'high')) {
-    const small = SMALLER.test(f.message);
-    rest.push({ weight: small ? 'look' : 'break', from: 'review', text: f.message, key: f.key, rank: small ? 201 : 2.5 });
+    const small = f.id ? f.id.startsWith('s-') : SMALLER.test(f.message);
+    rest.push({ weight: small ? 'look' : 'break', from: 'review', text: f.message, key: f.key, ...(f.proof ? { proof: f.proof } : {}), rank: small ? 201 : 2.5 });
   }
   for (const s of (p.sourcesBefore ?? []).filter((x) => !x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails')))) rest.push({ weight: 'look', from: 'source', text: `${s.name} was already failing before this change: ${String(s.detail).replace(/\.+$/, '')}. It won't count against this deploy.`, rank: 202 });
   for (const w of (p.warnings ?? []).filter((x) => !blockers.some((b) => b.startsWith(x)))) rest.push({ weight: 'look', from: 'warning', text: w, rank: 203 });
@@ -89,10 +91,10 @@ export function notesIn(text: string): Record<string, string> {
   return Object.fromEntries([...text.matchAll(/^[ \t>*-]*Note[ \t]+`?([0-9a-f]{8})`?[ \t]*:[ \t]*(\S[^\r\n]*)$/gim)].slice(0, 500).map((m) => [m[1].toLowerCase(), m[2].trim().slice(0, 500)]));
 }
 
-/** The risk as it is said: never low while something could break. */
+/** The risk as it is said: never low while something was found that needs attention. What can't be checked doesn't raise it. */
 export function riskNow(p: Plan): Plan['risk'] {
-  const n = points(p, []).filter((x) => x.weight === 'break').length;
-  return p.risk?.level === 'low' && n ? { ...p.risk, level: 'medium', reasons: [...p.risk.reasons, `${n === 1 ? '1 point' : `${n} points`} that could break something`] } : p.risk;
+  const n = points(p, []).filter((x) => x.weight === 'break' && x.proof?.kind !== 'cant').length;
+  return p.risk?.level === 'low' && n ? { ...p.risk, level: 'medium', reasons: [...p.risk.reasons.filter((x) => !/that needs? attention$/.test(x)), `${n === 1 ? '1 point that needs' : `${n} points that need`} attention`] } : p.risk;
 }
 
 /** The key in front only where the text doesn't name the object itself. */

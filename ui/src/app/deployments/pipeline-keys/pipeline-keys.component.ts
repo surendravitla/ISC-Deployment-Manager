@@ -21,7 +21,7 @@ export class PipelineKeysComponent implements OnInit {
   readonly on = input(false);
   readonly changed = output<void>();
 
-  readonly levels = computed(() => this.settings().people.levels.two);
+  readonly levels = computed(() => this.settings().people.levels.levels.length > 1);
   readonly when = when;
   readonly keys = signal<PipelineKey[]>([]);
   readonly name = signal('');

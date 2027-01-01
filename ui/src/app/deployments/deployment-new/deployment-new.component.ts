@@ -12,7 +12,7 @@ import { Checks, DependencyResult, Estimate, JobRecord, ScanObject, ScanResult, 
 import { DeploymentsApiService } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
 import { DraftService } from './draft.service';
-import { TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, timeWords, typeCounts, typeWords, when } from '../deployments.utils';
+import { fromLocalBox, zoneName, TENANT_SETTING_TYPES, TYPE_KINDS, plural, splitKey, timeWords, typeCounts, typeWords, when } from '../deployments.utils';
 
 type Filter = 'changes' | 'new' | 'changed' | 'all' | 'chosen';
 
@@ -113,6 +113,8 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   }
   readonly ticket = signal('');
   readonly title = signal('');
+  readonly plannedFor = signal('');
+  zoneNow(): string { return zoneName(new Date()); }
   readonly canaries = signal('');
   /** Fixing an existing deployment: it is planned again under its own ticket. */
   readonly replacing = signal<string | null>(null);
@@ -472,6 +474,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
     this.planWaiting.set(null);
     try {
       const job = this.api.keep('plan', await this.api.create({
+        ...(this.plannedFor() ? { plannedFor: fromLocalBox(this.plannedFor()) } : {}),
         ticket: this.ticket().trim(), title: this.title().trim(), keys: [...this.selected()], canaries, replace: this.replacing() ?? undefined,
         checks: this.changed(), stage: this.stage() || undefined, includeDependencies: this.includeDeps(),
         attachments: this.attachments().filter((a) => a.kind === 'custom-connector' || this.selectedSources().includes(a.source ?? '')),

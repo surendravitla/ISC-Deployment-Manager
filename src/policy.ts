@@ -1,7 +1,6 @@
 /**
  * Deployment policy (separation of duties and safety rails). policy.json, every key optional:
  * {
- *   "min_approvals": 1,
  *   "forbid_self_approval": true,          author can't approve their own change
  *   "forbid_approver_as_deployer": true,   an approver can't deploy it
  *   "require_ticket": true,
@@ -38,8 +37,6 @@ import type { Analysis } from './analysis';
 import { needsWindow, peopleAffected, requirementStates, windowProblem } from './governance';
 
 export interface Policy {
-  min_approvals: number;
-  forbid_self_approval: boolean;
   forbid_approver_as_deployer: boolean;
   /** Who looks at a plan, and in which order. */
   approval_levels: ApprovalLevels;
@@ -47,7 +44,11 @@ export interface Policy {
   approval_reminder_hours: number;
   /** Days an approval counts. 0: until the plan changes. */
   approval_valid_days: number;
-  /** A changed or new identity profile needs one more approval, and is only deployed in a change window. */
+  /** The same for Production, where it always has an end. */
+  approval_valid_days_production: number;
+  /** Approval rules of an older version, as they were carried over. */
+  carried?: string[];
+  /** A changed or new identity profile is only deployed in a change window. */
   guard_identity_profiles?: boolean;
   /** With people listed under roles.viewers: SailPoint tenant admins need to be listed too. */
   open_listed_only: boolean;
@@ -134,8 +135,6 @@ export interface Policy {
   practices?: { on: string[]; names: { type: string; pattern: string }[] };
   /** Who may deploy which object types, for those that not every deployer may. */
   deploy_rights: DeployRight[];
-  /** Extra approvals for risky changes, on top of min_approvals. */
-  approval_rules: ApprovalRule[];
   /** Copies of the evidence (plan, approvals, deploy, verification, report) kept outside the app. */
   evidence: EvidenceSettings;
   /** Regular check for changes made directly in the target tenants (not through this app). */
@@ -274,31 +273,25 @@ export interface SmokeCheck {
 /** Only these people deploy and roll back deployments with objects of these types. */
 export interface DeployRight { types: string[]; groups: string[]; users: string[] }
 
-export interface ApprovalLevels {
-  /** The developer reads the technical points and sends the plan for approval; nobody is asked before that. */
-  check: boolean;
-  /** A colleague reviews the technical side first, then a manager approves. Off: one approval, as Approvals needed says. */
-  two: boolean;
-  /** Empty: the approvers. */
-  peer: { groups: string[]; users: string[] };
-  manager: { groups: string[]; users: string[] };
-  /** Which deployments have two levels. The others need the usual approvals. */
-  apply_to: 'production' | 'all';
-  /** When the manager is asked. risk: something is deleted, people's access changes, or the risk is medium or higher. */
-  manager_when: 'always' | 'production' | 'risk';
-}
-
-export interface ApprovalRule {
+/** One level of approval: who answers, how many of them, and for which deployments. */
+export interface ApprovalLevel {
   name: string;
-  when: {
-    types?: string[];
-    risk_at_least?: 'medium' | 'high';
-    people_over?: number;
-    high_findings?: boolean;
-    stages?: string[];
-  };
-  require: { count?: number; groups?: string[]; users?: string[] };
+  groups: string[];
+  /** Nobody named, and no group: anyone who is signed in, except the author. */
+  users: string[];
+  count: number;
+  /** risk: something is deleted, people's access changes, or the risk is medium or high. */
+  when: 'always' | 'production' | 'risk';
 }
+export interface ApprovalLevels {
+  /** The developer writes a note about each point that needs attention, and nobody is asked before that. */
+  check: boolean;
+  /** One to three, in their order. None: nobody approves, for somebody who works alone. */
+  levels: ApprovalLevel[];
+  /** For deployments that don't go to Production. Null: the same levels. */
+  other_levels: ApprovalLevel[] | null;
+}
+export const MOST_LEVELS = 3;
 
 export interface EvidenceSettings {
   /** A folder (a network share or a synced SharePoint/OneDrive folder) to copy each deployment's evidence to. */
@@ -340,12 +333,11 @@ export interface TicketSettings {
 }
 
 export const DEFAULT_POLICY: Policy = {
-  min_approvals: 1,
-  forbid_self_approval: true,
   forbid_approver_as_deployer: true,
-  approval_levels: { check: true, two: false, peer: { groups: [], users: [] }, manager: { groups: [], users: [] }, apply_to: 'production', manager_when: 'risk' },
+approval_levels: { check: true, levels: [{ name: 'Technical review', groups: [], users: [], count: 1, when: 'always' }, { name: 'Manager approval', groups: [], users: [], count: 1, when: 'risk' }], other_levels: [{ name: 'Approval', groups: [], users: [], count: 1, when: 'always' }] },
   approval_reminder_hours: 24,
   approval_valid_days: 30,
+  approval_valid_days_production: 7,
   open_listed_only: false,
   read_only: false,
   check_updates: true,
@@ -393,7 +385,6 @@ export const DEFAULT_POLICY: Policy = {
   freeze_periods: [],
   smoke_checks: [],
   deploy_rights: [],
-  approval_rules: [],
   evidence: {},
   compare: { every_hours: 1 },
   drift: { every_hours: 0, keep_days: 365 },
@@ -462,13 +453,34 @@ export function stagesOf(policy: Policy): Stage[] {
 
 const days = (v: unknown, usual: number, most: number): number => { const n = Math.floor(Number(v ?? usual)); return Number.isFinite(n) && n >= 0 ? Math.min(most, n) : usual; };
 
-function levelsFrom(d: ApprovalLevels, f?: Partial<ApprovalLevels>): ApprovalLevels {
-  const l = { ...d, ...(f ?? {}) };
-  for (const k of ['peer', 'manager'] as const) l[k] = { groups: l[k]?.groups ?? [], users: l[k]?.users ?? [] };
-  // Anything else asks for the manager more often, never less.
-  if (!['always', 'production', 'risk'].includes(l.manager_when)) l.manager_when = 'risk';
-  if (!['production', 'all'].includes(l.apply_to)) l.apply_to = 'all';
-  return l;
+const rule = (x: any): { groups: string[]; users: string[] } => ({ groups: Array.isArray(x?.groups) ? x.groups.map(String) : [], users: Array.isArray(x?.users) ? x.users.map(String) : [] });
+const level = (x: any, i: number): ApprovalLevel => ({ name: String(x?.name ?? '').trim() || `Level ${i + 1}`, ...rule(x), count: Math.min(10, Math.max(1, Math.floor(Number(x?.count ?? 1)) || 1)),
+  // Anything else asks more often, never less.
+  when: ['always', 'production', 'risk'].includes(x?.when) ? x.when : 'always' });
+
+/**
+ * The levels of the settings file. One of an older version has a number of approvals, a list of approvers and maybe rules that ask for more:
+ * they become levels, so that nobody is asked less than before. What had no room is added to the last level.
+ */
+function levelsFrom(d: ApprovalLevels, f: Record<string, any>, carried: string[]): ApprovalLevels {
+  const now = f.approval_levels ?? {}, check = now.check !== false;
+  if (Array.isArray(now.levels)) return { check, levels: now.levels.slice(0, MOST_LEVELS).map(level), other_levels: Array.isArray(now.other_levels) ? now.other_levels.slice(0, MOST_LEVELS).map(level) : null };
+  const n = days(f.min_approvals, d.levels.length ? 1 : 0, 10), levels: ApprovalLevel[] = n ? [{ name: 'Approval', ...rule(f.roles?.approvers), count: n, when: 'always' }] : [];
+  for (const r of Array.isArray(f.approval_rules) ? f.approval_rules : []) {
+    const w = r?.when ?? {}, bare = !w.types?.length && !w.high_findings && w.risk_at_least === undefined && w.people_over === undefined, lastStage = f.stages?.at?.(-1)?.name, prod = bare && w.stages?.length === 1 && w.stages[0] === lastStage, onlyRisk = !w.types?.length && !w.stages?.length && (w.risk_at_least === 'medium' || w.people_over !== undefined), name = String(r?.name ?? 'Rule');
+    const made = level({ name, ...rule(r?.require), count: r?.require?.count, when: onlyRisk ? 'risk' : prod ? 'production' : 'always' }, levels.length), last = levels[levels.length - 1];
+    if (levels.length < MOST_LEVELS) { levels.push(made); carried.push(name); continue; }
+    const wide = [last, made].some((x) => !x.groups.length && !x.users.length);
+    Object.assign(last, { name: `${last.name}, ${name}`.slice(0, 60), count: Math.max(last.count, made.count), when: last.when === made.when ? last.when : 'always', groups: wide ? [] : [...new Set([...last.groups, ...made.groups])], users: wide ? [] : [...new Set([...last.users, ...made.users])] });
+    carried.push(name);
+  }
+  return { check, levels, other_levels: null };
+}
+
+/** Everybody who approves at some level. Nobody named somewhere: anyone signed in. */
+export function allApprovers(l: ApprovalLevels): { groups: string[]; users: string[] } {
+  const all = [...l.levels, ...(l.other_levels ?? [])];
+  return all.some((x) => !x.groups.length && !x.users.length) ? { groups: [], users: [] } : { groups: [...new Set(all.flatMap((x) => x.groups))], users: [...new Set(all.flatMap((x) => x.users))] };
 }
 
 const TEST_NAME = /(^|[^a-z])(qa|test|uat|stag|staging|dev|sandbox|sb)([^a-z]|$)/i;
@@ -484,10 +496,6 @@ export function isProduction(policy: Policy, p: { stage?: string; target?: strin
   return i < 0 || i === all.length - 1;
 }
 
-/** Whether this deployment is approved at two levels. */
-export const twoLevels = (policy: Policy, p: { stage?: string; target?: string; production?: boolean }): boolean =>
-  policy.approval_levels.two && (policy.approval_levels.apply_to === 'all' || isProduction(policy, p));
-
 /** One person on their own computer ("Just me"): there is nobody else to approve. What is saved in Settings still counts. */
 /** What the records are worth as proof where the app runs on people's own computers; null on a server, where people have no access to the files. */
 export function recordNote(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -500,7 +508,7 @@ export const worksAlone = (): boolean => process.env.ISCDM_ALONE === '1';
 
 export function loadPolicy(path?: string | null): Policy {
   const d = structuredClone(DEFAULT_POLICY);
-  if (worksAlone()) Object.assign(d, { min_approvals: 0, forbid_self_approval: false, forbid_approver_as_deployer: false });
+  if (worksAlone()) Object.assign(d, { approval_levels: { check: true, levels: [], other_levels: null }, forbid_approver_as_deployer: false });
   if (!path || !existsSync(path)) return d;
   let f: Partial<Policy>;
   try {
@@ -514,8 +522,11 @@ export function loadPolicy(path?: string | null): Policy {
   for (const r of ['authors', 'approvers', 'deployers', 'admins', 'viewers'] as RoleName[]) {
     roles[r] = { groups: f.roles?.[r]?.groups ?? [], users: f.roles?.[r]?.users ?? [] };
   }
+  const carried: string[] = [], levels = levelsFrom(d.approval_levels, f as Record<string, any>, carried);
+  roles.approvers = allApprovers(levels);
+  const { min_approvals: _n, approval_rules: _r, forbid_self_approval: _s, ...rest } = f as Record<string, any>;
   const p: Policy = {
-    ...d, ...f, roles,
+    ...d, ...rest, roles, ...(carried.length ? { carried } : {}),
     notifications: { ...d.notifications, ...f.notifications, email: { ...d.notifications.email, ...f.notifications?.email } },
     ticket: { ...d.ticket, ...f.ticket },
     checks: { ...(f.checks ?? {}) },
@@ -528,14 +539,13 @@ export function loadPolicy(path?: string | null): Policy {
       confighub_uploads: { ...d.rate_limits.confighub_uploads, ...f.rate_limits?.confighub_uploads },
       connector_rule_deletes: { ...d.rate_limits.connector_rule_deletes, ...f.rate_limits?.connector_rule_deletes },
     },
-    approval_levels: levelsFrom(d.approval_levels, f.approval_levels),
+    approval_levels: levels,
     approval_reminder_hours: days(f.approval_reminder_hours, d.approval_reminder_hours, 720), approval_valid_days: days(f.approval_valid_days, d.approval_valid_days, 365),
+    approval_valid_days_production: Math.max(1, days(f.approval_valid_days_production, d.approval_valid_days_production, 90)),
     network: { ...d.network, ...(f.network ?? {}) },
     links: { ...d.links, ...((f as any).links ?? {}) },
     extras: validateExtras((f as any).extras).extras,
   };
-  // Two levels are two people besides the author.
-  if (p.approval_levels.two) p.forbid_self_approval = true;
   if (p.respect_confighub_approvals) {
     p.deploy_via = 'confighub';
     p.confighub_approval = 'required';
@@ -553,12 +563,13 @@ export interface Approval {
   bundleHash: string;
   /** Approval-rule groups the approver belonged to when approving. */
   inGroups?: string[];
-  /** With two levels: 1 for the technical review, 2 for the manager. */
+  /** At which level it was given, and what that level was called: renamed or moved in Settings, it has to be given again. */
   level?: number;
+  levelName?: string;
+  /** In a pipeline: given in the app, which checked who may. */
+  fromApp?: boolean;
   /** The review of the pull request, which a pipeline told of. */
   pullRequest?: boolean;
-  /** Given by somebody only an approval rule names, who is no approver in Settings: counts for that rule only. */
-  byRule?: boolean;
   /** The plan's cautions this approval acknowledged (approving acknowledges every caution shown). */
   acknowledged?: string[];
   /** Given in the app for a pipeline: the other names the pipeline may know this approver by. */
@@ -568,9 +579,6 @@ export interface Approval {
   /** Why it no longer counts, although it was given. */
   lapsed?: string;
 }
-
-/** Somebody decided that two objects are the same one, or what a name in a text or in code means. The one who wrote the change can't decide that alone. */
-const decidesNames = (plan: { nameQuestions?: { answer?: string; by?: string }[] }): boolean => !!plan.nameQuestions?.some((q) => q.answer && q.by !== 'target');
 
 export interface PlanLike {
   cautions?: { id: string }[];
@@ -591,12 +599,13 @@ export interface PlanLike {
   target?: string;
   production?: boolean;
   analysis?: Analysis;
+  notesMissing?: { ref: string; text: string }[];
   toCheck?: { code: string; count: number };
   checked?: { code: string; by: string; at: string; notes?: Record<string, string> };
 }
 
 /** How many technical points the developer still has to check before anybody is asked to approve. 0 where nobody has to approve. */
-export function stillToCheck(policy: Policy, plan: PlanLike & Pick<PlanLike, 'approvalRequirements' | 'nameQuestions'>, asks = requirementsNow(policy, plan).some((r) => r.count > 0)): number {
+export function stillToCheck(policy: Policy, plan: PlanLike, asks = requirementsNow(policy, plan).some((r) => r.count > 0)): number {
   return policy.approval_levels.check && plan.toCheck && plan.checked?.code !== plan.toCheck.code && asks ? plan.toCheck.count : 0;
 }
 
@@ -617,6 +626,7 @@ export function checkPlan(policy: Policy, plan: PlanLike): string[] {
     if (blocked.has(k.split('::')[0])) problems.push(`${k}: type is blocked by policy.`);
   }
   for (const b of plan.blockers ?? []) problems.push(b);
+  for (const m of plan.notesMissing ?? []) problems.push(`No note yet about this point that needs attention: ${m.text} Write a line "Note ${m.ref}: your note" in a commit message, on GitHub also in the description of the pull request.`);
   if (plan.warnings.length && !policy.allow_warnings) problems.push(...plan.warnings.map((w) => `${w} (A warning blocks the plan unless an admin allows warnings under Settings, Deploying.)`));
   return problems;
 }
@@ -624,73 +634,62 @@ export function checkPlan(policy: Policy, plan: PlanLike): string[] {
 /** Everybody who wrote a change, in lower case: whoever planned it now, before, or for an earlier stage. */
 export const writersOf = (plan: Pick<PlanLike, 'author' | 'writers'>): Set<string> => new Set([plan.author ?? '', ...(plan.writers ?? [])].map((n) => n.toLowerCase()).filter(Boolean));
 
-/** Until when an approval counts, or null: as long as the plan stays the same. */
-export function validUntil(policy: Policy, at: string | Date): Date | null {
-  return policy.approval_valid_days ? new Date(new Date(at).getTime() + policy.approval_valid_days * 86_400_000) : null;
+/** Until when an approval counts, or null: as long as the plan stays the same. For Production there is always an end. */
+export function validDays(policy: Policy, plan: LevelPlan): number { return isProduction(policy, plan) ? policy.approval_valid_days_production : policy.approval_valid_days; }
+export function validUntil(policy: Policy, at: string | Date, plan: LevelPlan): Date | null {
+  const n = validDays(policy, plan);
+  return n ? new Date(new Date(at).getTime() + n * 86_400_000) : null;
 }
 /** Given too long ago to count. */
-export const approvalEnded = (policy: Policy, a: Pick<Approval, 'at'>): boolean => { const t = validUntil(policy, a.at); return !!t && t.getTime() < Date.now(); };
+export const approvalEnded = (policy: Policy, a: Pick<Approval, 'at'>, plan: LevelPlan): boolean => { const t = validUntil(policy, a.at, plan); return !!t && t.getTime() < Date.now(); };
 
-/** Approvers that count: approvals of this exact bundle, minus whoever wrote it when self-approval is forbidden. */
+/** Approvers that count: approvals of this exact bundle, minus whoever wrote it. */
 export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): Set<string> {
-  const valid = new Set(approvals.filter((a) => a.decision === 'approve' && !a.lapsed && !approvalEnded(policy, a) && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
-  if (policy.forbid_self_approval || decidesNames(plan)) for (const w of writersOf(plan)) valid.delete(w);
+  const valid = new Set(approvals.filter((a) => a.decision === 'approve' && !a.lapsed && !approvalEnded(policy, a, plan) && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
+  for (const w of writersOf(plan)) valid.delete(w);
   return valid;
 }
 
-/**
- * The approvals a plan needs: those written into it, and never fewer independent ones than Settings asks for now.
- * Raised after the plan was made, the higher number counts; lowered, the plan keeps what it was approved under.
- * Somebody made an approver after the plan was made counts too. Who may still approve is checked when they do.
- */
-export function requirementsNow(policy: Policy, plan: LevelPlan & Pick<PlanLike, 'nameQuestions'>): ApprovalRequirement[] {
-  if (twoLevels(policy, plan)) return inLevels(policy, plan);
-  // A planned delete, and an answer about names, is approved by somebody, also when Settings ask for no approval.
-  const least = Math.max(policy.min_approvals, plan.adds?.some((k) => k.startsWith('DELETE::')) || decidesNames(plan) ? 1 : 0);
-  if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: least, groups: [], users: [] }];
-  const now = policy.roles.approvers, both = (a: string[], b: string[]) => [...a, ...b.filter((x) => !a.some((y) => y.toLowerCase() === x.toLowerCase()))];
-  return plan.approvalRequirements.map((r, i) => {
-    if (i) return r;
-    // Nobody named, then or now: anyone counts.
-    const anyone = [r, now].some((x) => !x.groups.length && !x.users.length);
-    return { ...r, count: Math.max(r.count, least), groups: anyone ? [] : both(r.groups, now.groups), users: anyone ? [] : both(r.users, now.users) };
-  });
-}
-
-type LevelPlan = Pick<PlanLike, 'approvalRequirements' | 'stage' | 'target' | 'production' | 'analysis'> & { adds?: string[]; risk?: { level: string } };
+type LevelPlan = Pick<PlanLike, 'stage' | 'target' | 'production' | 'analysis' | 'approvalRequirements'> & { adds?: string[]; risk?: { level: string } };
 
 /** What a pipeline sent may be incomplete. */
 const safely = (f: () => number): number | null => { try { return f(); } catch { return null; } };
 
-/** Why the manager is asked about this deployment, or null where the technical review is enough. */
-export function whyManager(policy: Policy, plan: LevelPlan): string | null {
-  const l = policy.approval_levels;
-  if (l.manager_when === 'always' || (l.manager_when === 'production' && l.apply_to === 'production')) return l.apply_to === 'production' ? 'A manager approves every deployment to Production.' : 'A manager approves every deployment.';
-  if (l.manager_when === 'production') return isProduction(policy, plan) ? 'A manager approves every deployment to Production.' : null;
-  const dels = (plan.adds ?? []).filter((k) => k.startsWith('DELETE::')).length, people = safely(() => peopleAffected(plan.analysis)), level = plan.risk?.level ?? 'high';
+/** What makes a change a riskier one, in words, or null. */
+export function riskier(plan: LevelPlan): string | null {
+  const dels = (plan.adds ?? []).filter((k) => k.startsWith('DELETE::')).length, people = safely(() => peopleAffected(plan.analysis)), risk = plan.risk?.level ?? 'high';
   // Access that can't be worked out before counts as access that changes.
   const unsure = people === null || (Array.isArray(plan.analysis?.access) ? plan.analysis.access : []).some((r) => r?.predictable === false && !people);
-  const why = [dels ? `${dels === 1 ? 'an object is' : `${dels} objects are`} deleted` : '', people ? `the access of ${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'} changes` : unsure ? "people's access can change" : '', level !== 'low' ? `the risk is ${level}` : ''].filter(Boolean);
-  return why.length ? `A manager approves this one, because ${why.length < 2 ? why[0] : `${why.slice(0, -1).join(', ')} and ${why[why.length - 1]}`}.` : null;
+  const why = [dels ? `${dels === 1 ? 'an object is' : `${dels} objects are`} deleted` : '', people ? `the access of ${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'} changes` : unsure ? "the app can't count whose access changes" : '', risk !== 'low' ? `the risk is ${risk}` : ''].filter(Boolean);
+  return why.length ? (why.length < 2 ? why[0] : `${why.slice(0, -1).join(', ')} and ${why[why.length - 1]}`) : null;
 }
 
-/** Who answers at each level. Nobody named for the review: the approvers. */
-export function levelPeople(policy: Policy, level: number): { groups: string[]; users: string[] } {
-  const l = policy.approval_levels;
-  return level === 2 ? l.manager : l.peer.groups.length || l.peer.users.length ? l.peer : policy.roles.approvers;
+/** The levels that a deployment to this target can have, before it is known which of them apply. */
+export const levelsOf = (policy: Policy, plan: LevelPlan): ApprovalLevel[] => (isProduction(policy, plan) ? policy.approval_levels.levels : policy.approval_levels.other_levels ?? policy.approval_levels.levels);
+
+/** The approvals a plan needs, from Settings as they are now and from nowhere else: which levels apply to it, and why. */
+export function requirementsNow(policy: Policy, plan: LevelPlan): ApprovalRequirement[] {
+  const production = isProduction(policy, plan);
+  const own = levelsOf(policy, plan).flatMap((l, i): ApprovalRequirement[] => {
+    const risk = l.when === 'risk' ? riskier(plan) : null, why = l.when === 'always' ? 'every deployment needs it' : l.when === 'production' ? (production ? 'it goes to Production' : null) : risk;
+    return why ? [{ name: l.name, level: i + 1, count: l.count, groups: l.groups, users: l.users, why: `${l.name} is needed, because ${why}.` }] : [];
+  });
+  // A pipeline's plan, where the app asks for nobody: its own policy.json may ask for somebody, and then the app does too.
+  return own.length || plan.production === undefined ? own : (Array.isArray(plan.approvalRequirements) ? plan.approvalRequirements : []).filter((x) => x && typeof x.name === 'string' && x.count > 0).slice(0, MOST_LEVELS).map((x, i) => ({ name: x.name.slice(0, 60), level: i + 1, count: Math.min(10, Number(x.count) || 1), groups: [], users: [], why: `${x.name.slice(0, 60)} is needed, because policy.json of the pipeline asks for it.` }));
 }
 
-/** Two levels: the technical review, then the manager where the settings ask for one. What a rule or a guard asks for comes on top, as before. */
-function inLevels(policy: Policy, plan: LevelPlan): ApprovalRequirement[] {
-  const all = policy.roles.approvers, peer = levelPeople(policy, 1), manager = levelPeople(policy, 2), why = whyManager(policy, plan);
-  const both = (k: 'groups' | 'users') => [...new Set([...peer[k], ...manager[k]])];
-  // "One more than usual" counts everybody who approves here, whichever level.
-  const ofApprovers = (r: ApprovalRequirement) => JSON.stringify([r.groups, r.users]) === JSON.stringify([all.groups, all.users]);
-  return [
-    { name: 'Technical review', level: 1, count: 1, groups: peer.groups, users: peer.users },
-    ...(why ? [{ name: 'Manager approval', level: 2, count: 1, groups: manager.groups, users: manager.users, why }] : []),
-    ...(plan.approvalRequirements ?? []).slice(1).map((r) => (ofApprovers(r) ? { ...r, groups: both('groups'), users: both('users') } : r)),
-  ];
+/** Approvals given in the app, for the levels of a pipeline's own policy.json: the app decided who may answer, here only their number counts. */
+export function asLevels(policy: Policy, plan: PlanLike, given: Approval[]): Approval[] {
+  const open = requirementsNow(policy, plan).flatMap((r) => Array.from({ length: r.count }, () => r));
+  return given.map((a, i) => { const { level: _l, levelName: _n, ...x } = a, r = open[Math.min(i, open.length - 1)]; return { ...x, fromApp: true, ...(r ? { level: r.level, levelName: r.name } : {}) }; });
+}
+
+/** The level an approval of this person fills: the next open one, when they belong to it. Null: it is somebody else's turn, or nothing is open. */
+export function levelToFill(policy: Policy, plan: PlanLike, approvals: Approval[], who: string, inGroups: string[] = [], anyOrder = false): ApprovalRequirement | null {
+  const valid = validApprovers(policy, plan, approvals, plan.bundleHash ?? ''), open = requirementStates(requirementsNow(policy, plan), valid, approvals).filter((r) => !r.met);
+  if (valid.has(who.toLowerCase())) return null;
+  const fits = (r: ApprovalRequirement) => (!r.groups.length && !r.users.length) || r.users.some((u) => u.toLowerCase() === who.toLowerCase()) || r.groups.some((g) => inGroups.includes(g));
+  return (anyOrder ? open : open.slice(0, 1)).find(fits) ?? null;
 }
 
 /** What the approvals so far leave open, one line for each requirement. */
@@ -709,19 +708,15 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   if (policy.forbid_approver_as_deployer && ((approvers.has(me) && !approvals.some((a) => a.pullRequest && a.approver.toLowerCase() === me)) || approvals.some((a) => !a.pullRequest && approvers.has(a.approver.toLowerCase()) && a.alsoKnownAs?.some((n) => n.toLowerCase() === me)))) {
     problems.push(`${actor} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
   }
-  if (plan.approvalRequirements?.length || plan.adds?.some((k) => k.startsWith('DELETE::')) || decidesNames(plan) || twoLevels(policy, plan)) {
-    for (const r of requirementStates(requirementsNow(policy, plan), approvers, approvals)) {
-      if (r.met) continue;
-      const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');
-      problems.push(`${r.name}: needs ${r.count} approval${r.count === 1 ? '' : 's'}${who ? ` from ${who}` : ''}; has ${r.have.length}.`);
-    }
-  } else if (approvers.size < policy.min_approvals) {
-    problems.push(`Needs ${policy.min_approvals} independent approval${policy.min_approvals === 1 ? '' : 's'}; has ${approvers.size}.`);
+  for (const r of requirementStates(requirementsNow(policy, plan), approvers, approvals)) {
+    if (r.met) continue;
+    const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');
+    problems.push(`${r.name}: needs ${r.count} approval${r.count === 1 ? '' : 's'}${who ? ` from ${who}` : ''}; has ${r.have.length}.`);
   }
-  const old = approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === bundleHash && approvalEnded(policy, a));
-  if (old.length && problems.length) problems.unshift(`The approval of ${old.map((a) => a.approver).join(' and ')} has ended. An approval counts for ${policy.approval_valid_days} days. Ask for it again.`);
+  const old = approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === bundleHash && approvalEnded(policy, a, plan));
+  if (old.length && problems.length) problems.unshift(`The approval of ${old.map((a) => a.approver).join(' and ')} has ended. An approval counts for ${validDays(policy, plan)} days. Ask for it again.`);
   const open = stillToCheck(policy, plan);
-  if (open) problems.unshift(`The developer still has to check ${open === 1 ? 'a technical point' : `${open} technical points`} of this plan and send it for approval.`);
+  if (open) problems.unshift(`The developer still has to write a note about ${open === 1 ? 'a point that needs' : `${open} points that need`} attention and send this plan for approval.`);
   const win = windowProblem(policy, plan.stage ?? 'target', at);
   if (win) problems.push(win);
   else { const none = needsWindow(policy, [...plan.adds, ...Object.keys(plan.modifies)], plan.stage ?? 'target'); if (none) problems.push(none); }

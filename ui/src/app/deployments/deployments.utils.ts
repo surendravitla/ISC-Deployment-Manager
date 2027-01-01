@@ -19,22 +19,27 @@ export function plainKeys(text: string | null | undefined): string {
   return (text ?? '').replace(/\b(DELETE::)?([A-Z][A-Z_]{2,})::/g, (all, del, type) => (TYPE_LABELS[type] ? `${del ? 'Delete of ' : ''}${TYPE_LABELS[type]} ` : all));
 }
 
+/** The company's time zone from Settings, as the server says it. Until then the one of this browser. */
+let zone: string | undefined;
+export function useZone(z: string | null | undefined): void { try { if (z) { new Intl.DateTimeFormat('en', { timeZone: z }); zone = z; } else zone = undefined; } catch { zone = undefined; } }
+/** Day, month and year of a moment there. */
+export const dateParts = (d: Date): { day: number; month: number; year: number } => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, day: 'numeric', month: 'numeric', year: 'numeric' }).formatToParts(d).map((x) => [x.type, Number(x.value)])); return { day: p['day'], month: p['month'], year: p['year'] }; };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "EST", "IST": the short name people use. English has one for a zone in the countries it is used in only, hence the list. */
 export function zoneName(d: Date): string {
   let first = '';
   for (const l of ['en-US', 'en-GB', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA']) {
-    const n = new Intl.DateTimeFormat(l, { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? '';
+    const n = new Intl.DateTimeFormat(l, { timeZone: zone, timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? '';
     if (/^[A-Z]{2,5}$/.test(n)) return n;
     first ||= n;
   }
   return first;
 }
-/** "1:00 PM EST", in the time zone of this browser. */
-export const timeWords = (d: Date): string => `${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s+/g, ' ')} ${zoneName(d)}`;
+/** "1:00 PM EST", in the company's time zone. */
+export const timeWords = (d: Date): string => `${d.toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s+/g, ' ')} ${zoneName(d)}`;
 /** Times the app writes with UTC, in the time zone of this browser: "30 Dec 2026, 1:00 PM EST". */
 export function localTimes(text: string): string {
-  const say = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${timeWords(d)}`;
+  const say = (d: Date) => { const p = dateParts(d); return `${p.day} ${MONTHS[p.month - 1]} ${p.year}, ${timeWords(d)}`; };
   return text
     .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z\b/g, (all) => (Number.isNaN(Date.parse(all)) ? all : say(new Date(all))))
     .replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec) (\d{4}), (\d\d):(\d\d) UTC\b/g, (_, d, m, y, h, min) => say(new Date(Date.UTC(+y, MONTHS.indexOf(m.slice(0, 3)), +d, +h, +min))))
@@ -112,13 +117,11 @@ export function when(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const now = new Date();
-  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - day) / 86_400_000);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const now = new Date(), p = dateParts(d), t = dateParts(now), dayNumber = (x: { day: number; month: number; year: number }) => Date.UTC(x.year, x.month - 1, x.day) / 86_400_000;
+  const days = dayNumber(t) - dayNumber(p), time = timeWords(d);
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
-  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })}, ${time}`;
+  return `${MONTHS[p.month - 1]} ${p.day}${p.year === t.year ? '' : `, ${p.year}`}, ${time}`;
 }
 
 /** "2 roles, 1 transform" for a list of object keys. */
@@ -237,3 +240,17 @@ export function fieldWords(path: string): string {
 /** Fields that differ, as one text. */
 export const fieldList = (paths: string[], max = 10): string =>
   paths.slice(0, max).map(fieldWords).join(', ') + (paths.length > max ? ` and ${paths.length - max} more` : '');
+
+/** A moment as the box for a date and a time shows it, in the company's time zone. */
+export function toLocalBox(iso?: string | null): string {
+  if (!iso) return '';
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p['year']}-${p['month']}-${p['day']}T${p['hour']}:${p['minute']}`;
+}
+/** And back: what was typed there, as a moment. */
+export function fromLocalBox(v: string): string {
+  let t = Date.parse(`${v}:00Z`);
+  // Twice, because the distance to UTC can be another one on that day.
+  for (let i = 0; i < 2; i++) t += Date.parse(`${v}:00Z`) - Date.parse(`${toLocalBox(new Date(t).toISOString())}:00Z`);
+  return new Date(t).toISOString();
+}

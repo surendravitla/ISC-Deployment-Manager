@@ -353,7 +353,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
           ? `${key}: there is no custom connector named "${name}" in ${i.target.tenantName}, so it is created there and then this version is uploaded. A rollback that also deletes what was added removes it.`
           : found
           ? `${key}: a new version is uploaded to the connector "${name}" in ${i.target.tenantName}. Its sources run on it from then on. A rollback makes the version before it the one in use again; the new one stays in the list of versions.${using}`
-          : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed, so it isn't known whether "${name}" is there; it is created if missing.` });
+          : `${key}: the custom connectors in ${i.target.tenantName} couldn't be listed. "${name}" is created there if it is missing.` });
         const own: string[] = (it.object as any)?.notes ?? [];
         if (own.length) cautions.push({ id: `connector-build:${key}`, key, text: `${key}: ${(it.object as any)?.built ? 'built by the app from its source. ' : ''}${own.join(' ')}` });
       }
@@ -404,9 +404,9 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       if (connectors && !there && isSaas(src) && !items.some((o) => isItsConnector(o, src))) {
         blockers.push(`${sp.key} runs on the SaaS connector "${called}", which ${i.target.tenantName} doesn't have. Upload the connector there first, or add it to this deployment.`);
       } else if (connectors && !there && !isSaas(src) && !items.some((o) => isItsConnector(o, src))) {
-        cautions.push({ id: `connector:${sp.key}`, key: sp.key, text: `${sp.key} uses the connector "${called}", which SailPoint doesn't list in ${i.target.tenantName}. It then refuses the new source without saying why. Compare the connector's name in the source with the list in SailPoint (Sources, Create New).` });
+        cautions.push({ id: `connector:${sp.key}`, key: sp.key, text: `${sp.key} uses the connector "${called}", which SailPoint doesn't list in ${i.target.tenantName}. SailPoint makes no source for a connector it doesn't list. Compare the connector's name in the source with the list in SailPoint (Sources, Create New).` });
       } else if (there && !licensed(there) && !i.bundle.objects.some((o) => isItsConnector(o, src))) {
-        cautions.push({ id: `license:${sp.key}`, key: sp.key, text: `${sp.key}: SailPoint lists the connector "${there.name}" as not licensed in ${i.target.tenantName}. It then refuses the new source with "Missing source license". Ask your SailPoint contact before the deploy.` });
+        cautions.push({ id: `license:${sp.key}`, key: sp.key, text: `${sp.key}: SailPoint lists the connector "${there.name}" as not licensed in ${i.target.tenantName}. SailPoint makes no source without a license. Ask your SailPoint contact before the deploy.` });
       }
     }
     // Like a logo: SailPoint gives nobody the file it has, so replacing one can't be undone.
@@ -420,7 +420,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       const refs: Ref[] = [];
       collectRefs(sp.key, sandboxFull, '', refs);
       if (sp.create && !isSaas(sandboxFull) && !refs.some((y) => y.type === 'CLUSTER' && y.name) && sp.secrets.some((s) => s.state === 'supplied')) {
-        cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key} names no virtual appliance cluster. SailPoint then refuses its password, and the source is taken away again, unless its connector runs in SailPoint's cloud. Name a cluster of ${i.target.tenantName} in the source.` });
+        cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key} names no virtual appliance cluster. Without one, SailPoint takes the password only of a source whose connector runs in its cloud. For any other, name a cluster of ${i.target.tenantName} in the source.` });
       }
       for (const r of refs.filter((y) => y.type === 'CLUSTER' && y.name && y.name !== CLOUD_CLUSTER)) {
         clusters ??= await listNamed<any>(i.target, 'List clusters', 'clusters').catch(() => null);
@@ -428,7 +428,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
         if (mine && sp.create && clusterTrouble(mine) && sp.secrets.some((s) => s.state === 'supplied')) {
           blockers.push(`${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}. SailPoint refuses the secrets of a source whose cluster doesn't work. Choose a working cluster.`);
         } else if (mine && sp.create && sp.needed.length && clusterTrouble(mine)) {
-          cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}, so SailPoint refuses the source's secrets and its connection can't work. Choose a working cluster.` });
+          cautions.push({ id: `cluster:${sp.key}`, key: sp.key, text: `${sp.key}: cluster "${r.name}" in ${i.target.tenantName} ${clusterTrouble(mine)}, so SailPoint refuses the source's secrets and the source has no connection. Choose a working cluster.` });
         }
         if (clusters && !mine) {
           // The ones that work first: those are the ones to choose from.
@@ -648,7 +648,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       cov.deletes.push({ key: d, usedBy: u.usedBy, limits: u.limits, effect: lost?.effect || u.effect });
       if (lost?.nobody) nobodyHas.push(d);
       else if (lost?.effect) cautions.push({ id: `retire:${d}`, key: d, text: `${d} is deleted from ${i.target.tenantName}. ${lost.effect}` });
-      if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which may stop working after the delete.` });
+      if (u.namedBy?.length) cautions.push({ id: `named:${d}`, key: d, text: `${d} is named by ${u.namedBy.slice(0, 10).join(', ')}${u.namedBy.length > 10 ? ` and ${u.namedBy.length - 10} more` : ''}, which ${u.namedBy.length === 1 ? 'points' : 'point'} to nothing after the delete.` });
       if (u.usedBy.length) blockers.push(`DELETE::${d}: still used in ${i.target.tenantName} by ${u.usedBy.slice(0, 10).join(', ')}${u.usedBy.length > 10 ? ` and ${u.usedBy.length - 10} more` : ''}. Delete ${u.usedBy.length === 1 ? 'that' : 'those'} in the same deployment, or change ${u.usedBy.length === 1 ? 'it' : 'them'} first.`);
     }
     if (nobodyHas.length) cautions.push({ id: 'retire:nobody', key: nobodyHas[0], text: `${nobodyHas.slice(0, 10).join(', ')}${nobodyHas.length > 10 ? ` and ${nobodyHas.length - 10} more` : ''} ${nobodyHas.length === 1 ? 'is' : 'are'} deleted from ${i.target.tenantName}. No one has ${nobodyHas.length === 1 ? 'it' : 'any of them'}. A rollback creates ${nobodyHas.length === 1 ? 'it' : 'them'} again.` });

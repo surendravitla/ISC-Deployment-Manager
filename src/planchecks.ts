@@ -16,8 +16,9 @@ import { featureOff, loadRules } from './platform';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
 import { declaredSecretNames, isMasked, looksSecret, SECRET_REMOVED, secretInText } from './secrets';
 import { ownersIn } from './owners';
+import type { Proof } from './proof';
 
-export interface Caution { id: string; key: string; text: string; /** All objects of a caution that is said once for several. */ keys?: string[] }
+export interface Caution { id: string; key: string; text: string; /** What came back when the app looked, where a check has an answer of its own. */ saw?: string; /** What the developer's note has to say. */ ask?: string; proof?: Proof; /** All objects of a caution that is said once for several. */ keys?: string[] }
 
 /** The longest name SailPoint's API documents for a transform. */
 export const TRANSFORM_NAME = 50;
@@ -31,7 +32,7 @@ export function nameProblem(it: SpItem): string | null {
 }
 export const oddNames = (items: SpItem[]): Caution[] => items.flatMap((it) => {
   const why = nameProblem(it), key = keyOf(it);
-  return why ? [{ id: `odd-name:${key}`, key, text: `${key} is likely to be refused: ${why.replace(/\.$/, '')}. The app would then skip it and everything that needs it, and deploy the rest. Give it a simple name in both tenants, then plan again.` }] : [];
+  return why ? [{ id: `odd-name:${key}`, key, text: `${key}: ${why.replace(/\.$/, '')}. If SailPoint refuses it, the app skips it and everything that needs it, and deploys the rest. With a simple name in both tenants there is no question.` }] : [];
 });
 
 const SAME = 4;
@@ -172,7 +173,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
         out.cautions.push({ id: `http:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). ${off.plain} SailPoint last said so on ${off.lastSeen.slice(0, 10)}. `
           + 'If SailPoint still refuses it, the app skips this workflow and deploys the rest.' });
       } else if (http.length) {
-        out.cautions.push({ id: `http-maybe:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint does not allow such workflows on some tenants at the moment. `
+        out.cautions.push({ id: `http-maybe:${key}`, key, text: `${key} has an HTTP action (${http.join(', ')}). SailPoint does not allow such workflows on every tenant. `
           + `If ${tenant} refuses it, the app skips this workflow and deploys the rest. You can deploy it later with "Deploy held-back objects".` });
       }
       const all = secretFields(it.object?.definition ?? {});
@@ -202,7 +203,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
       }
       const bytes = Buffer.byteLength(JSON.stringify(it.object ?? {}));
       if (bytes > sizeWarn) {
-        out.cautions.push({ id: `size:${key}`, key, text: `${key} is ${(bytes / 1_000_000).toFixed(1)} MB. SailPoint may be slow with such a large workflow, or refuse it.` });
+        out.cautions.push({ id: `size:${key}`, key, text: `${key} is ${(bytes / 1_000_000).toFixed(1)} MB. SailPoint names no limit for the size of a workflow. Test it in another tenant first.` });
       }
     }
   }
@@ -213,7 +214,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     if (['WORKFLOW', 'DELETE', 'CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'BRANDING_LOGO'].includes(type)) continue;
     const found = plainSecrets(it.object, declaredSecretNames(it.object));
     if (found.length) {
-      out.cautions.push({ id: `plain-secret:${key}`, key, text: `${key} holds what looks like ${found.length === 1 ? 'a password or token' : `${found.length} passwords or tokens`} in plain text (${found.slice(0, 4).join(', ')}${found.length > 4 ? ', ...' : ''}). `
+      out.cautions.push({ id: `plain-secret:${key}`, key, text: `${key} has ${found.length === 1 ? 'a field for a password or token that is filled in' : `${found.length} fields for passwords or tokens that are filled in`}, readable for everybody (${found.slice(0, 4).join(', ')}${found.length > 4 ? ', ...' : ''}). `
         + `It is copied to ${tenant} as it is, and anyone who can export this object can read it.` });
     }
   }
@@ -236,7 +237,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
   // SailPoint takes only these as the first step of an identity attribute. Anything else it refuses in the middle of the deployment.
   for (const it of bundle.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE')) {
     const wrong = ((it.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).filter((m: any) => m?.transformDefinition?.type && !['accountAttribute', 'reference', 'rule', 'none'].includes(m.transformDefinition.type)).map((m: any) => `${m.identityAttributeName} (${m.transformDefinition.type})`);
-    if (wrong.length) out.cautions.push({ id: `profile-direct:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: SailPoint will probably refuse this profile. It has a transform written directly into it: ${wrong.join(', ')}. Save it as a transform with its own name, and use that name in the profile.` });
+    if (wrong.length) out.cautions.push({ id: `profile-direct:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: it has a transform written directly into it: ${wrong.join(', ')}. If SailPoint refuses that, the profile is not deployed. Saved as a transform with its own name, it is taken everywhere.` });
   }
 
   // SailPoint keeps one number in two fields and takes the first.
@@ -253,7 +254,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     if (have.size) await lacking(target, matching.flatMap((it) => (it.object as any).correlationConfigDetails.attributeAssignments.map((a: any) => String(a?.property ?? ''))), have);
     for (const it of matching) {
       const gaps = correlationGaps(it.object, have);
-      if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. SailPoint then refuses the source, or its accounts are not connected to anyone. Correct the correlation, or create the attribute in ${tenant} first.` });
+      if (gaps.length) out.cautions.push({ id: `correlation:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)}: ${gaps.join('; ')}. With that, accounts are not connected to anyone. Correct the correlation, or create the attribute in ${tenant} first.` });
     }
   }
 
@@ -290,7 +291,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     }
     const hits = found.get(name) ?? [];
     const of = keys.length === 1 ? keys[0] : `${keys.length} objects (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})`;
-    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. ${o.alias ? '' : 'It was looked for by the user name only; "Owners matched by alias, email or employee number" under Settings, Features tries more. '}SailPoint may refuse the object. Choose another owner.` });
+    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. ${o.alias ? '' : 'It was looked for by the user name only; "Owners matched by alias, email or employee number" under Settings, Features tries more. '}SailPoint takes no object without an owner. Choose another one.` });
     else if (hits.length > 1) out.blockers.push(`${hits.length} people in ${tenant} are named "${name}" (owner of ${of}), and SailPoint would take any of them. Choose the owner for ${tenant} on this page.`);
     else {
       const h = hits[0];

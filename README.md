@@ -14,7 +14,7 @@ deployment tool: saving the configuration in Git is one of its features, not its
 - **Approvals with separation of duties.** The author can't approve, and the approver can't deploy. Risky changes ask for more people: by type, by risk, by how many
   people are affected. Approvals count for exactly the plan that was read, and are checked again when the deploy starts.
 - **What it does to people, in numbers, before it is approved.** Who gains or loses access, who would break a separation of duties policy, who gets another
-  lifecycle state. The plan opens with what could break something in production, the worst first.
+  lifecycle state. The plan opens with what needs attention in production, the worst first.
 - **Rollback.** One click puts back every object as it was, field by field, and removes what was added. What SailPoint never hands out, such as a password, is not touched. A deployment that was cut off is finished or undone, never left half done.
 - **Evidence.** Who planned, approved and deployed what, with chained records, a report, a PDF for the change board, and a copy in your own storage or security log.
 - **Values per tenant.** One copy of each object works everywhere: addresses, accounts and lists are filled in for the tenant it goes to.
@@ -402,8 +402,8 @@ the total SailPoint gave.
 
 ### What a plan shows first
 
-**Needs your attention** is the first thing on the page of a plan: what has to be fixed, then what could break something in the target or take access away from
-people, the worst first. Smaller points, the checks that ran, values, sources, workflows and secrets are folded below. Approving covers all of them.
+**Needs attention** is the first thing on the page of a plan: what has to be fixed, then what was found in the target or can't be checked, the worst
+first. What is good to know, the checks that ran, values, sources, workflows and secrets are folded below. Approving covers all of them.
 
 ### Cautions approvers acknowledge
 
@@ -837,7 +837,7 @@ there from every section. The screen covers:
 - the checks every deployment runs, and which ones authors may not change
 - how changes are applied, respecting Configuration Hub approvals, and recording each deploy in Configuration Hub (an upload, a backup or both)
 - admins, authors, approvers and deployers, separation of duties and the change-ticket rule
-- extra approvals for risky changes
+- one to three levels of approval, for every deployment or only for riskier ones
 - change windows and freezes
 - environment-specific values
 - where evidence is copied
@@ -993,7 +993,7 @@ the objects it is for. Where several properties files are there and none is name
 A new object that still has the sandbox's address or account is said on the plan. For the last stage of a deployment path
 it blocks the plan, and a missing password stops the deploy before anything is written (`extras.missing_values`,
 `{ "QA": "warn", "Production": "block" }`). The author can ask for an exception with a reason (`plan --exception`, or a line
-"Exception: ..." in the commit, merge or, on GitHub, pull request message), which needs one more approver than usual.
+"Exception: ..." in the commit, merge or, on GitHub, pull request message). The plan shows the reason.
 
 A value of the wrong kind, such as a word where a number belongs, blocks the plan. Passwords and keys are never values:
 see "Secrets for a deployment from Git".
@@ -1054,7 +1054,7 @@ Switch it on under Settings, Features. New deployment then has "Rename an object
 has the old name as a text, such as a transform, a create profile or a search, and how many refer to the object by its id and follow by themselves. It is approved,
 deployed and rolled back like any other deployment; a rollback gives the old name back everywhere.
 
-- For a source that feeds an identity profile the plan says so, with the number of people, and needs one more approval than usual. Something outside the tenant that still uses the old name can then give every one of them an error.
+- For a source that feeds an identity profile the plan says so, with the number of people, and that is a point that needs attention.
 - A name inside code, a form or a workflow stops the plan until somebody has looked at each place.
 - The next deployment from the sandbox finds the object under its new name, also when it was never deployed from here before.
 - The technical name of a source stays, so rules that use it go on working.
@@ -1073,7 +1073,7 @@ switched on (Settings, Features), the **Credentials** page does it for one tenan
 1. **Find it.** SailPoint never shows a stored secret, so the app searches for what stands beside it: the address, the user
    name or client id, or the name of a parameter. Never type the secret there.
 2. **Choose where, and ask.** Workflows that are off, and places of different accounts, are left for a person to tick.
-3. **Somebody else approves,** under the same rules as a deployment: approvals needed, who may, windows, read-only.
+3. **Somebody else approves,** under the same rules as a deployment: levels of approval, windows, read-only.
 4. **Type the new one** twice. It goes to SailPoint for that run and is kept nowhere. It can go to one place first.
 
 | Where it is | What happens |
@@ -1229,68 +1229,69 @@ writes these names automatically; you may change them.
 
 An approver is often a manager and does not work in SailPoint every day. So each person gets their own part:
 
-1. **The developer checks.** When a plan has points that could break something, its author writes a short note about each, for example "Members
-   are added after deploying", and presses "I checked these, send for approval". Nobody is asked before that. For a new governance group the page
-   shows who is in it in the source tenant, and "add the members" can be planned as a step after the deployment. A plan without such points goes
-   to the approvers at once.
-2. **The approver gets a short plan**, in the email, on the Approvals page and on the deployment: everything that could break something with the
-   developer's note, who gets or loses which access, the objects by name, the risk, where it goes, when, and how long the approval is valid.
-   Production has a red label. The risk is never "low" while something could break. "Technical details" opens the whole plan.
+1. **The developer writes a note** about each point that needs attention, and presses "I checked these, send for approval". Nobody is asked before
+   that. A plan without such points goes to the approvers at once.
+2. **The approver gets a short plan**, in the email, on the Approvals page and on the deployment: everything that needs attention with the
+   developer's note, who gets or loses which access, the objects, the risk, where it goes, when and by whom, and how long the approval is valid.
+   Production has a red label. "Technical details" opens the whole plan.
+
+**What needs attention** is one of two kinds, and nothing is shown on a guess:
+
+| | What it says |
+|---|---|
+| **Found** | The app read it. It says what was read, where, when and what came back. "Show how this was checked" opens the request and the answer, without secrets. Both are in the evidence zip |
+| **Can't check** | Only SailPoint can know it, and the point says why |
+
+Only what was found raises the risk. Everything else is under "good to know".
 
 The email has one button. It opens the deployment after a sign-in and never approves anything by itself. An approval for Production and a
-rejection are asked once more.
+rejection are asked once more, and the last approver for Production ticks that they read what needs attention.
 
-**Two levels of approval** (Settings, People and approvals; off at first):
+**Levels of approval** (Settings, People and approvals). One to three, asked one after the other. They are the only thing that asks for an approval:
+deletes, rules, connector files, exceptions, names and identity profiles are points that need attention, and add none.
 
-1. A colleague gives the **technical review**, with the whole plan in front of them.
-2. Then a manager gives the **manager approval** and sees who reviewed it and what they wrote.
-
-| Setting | Choices |
+| For each level | |
 |---|---|
-| Two levels apply to | Production only (the last tenant of the deployment path), or all targets. The others need the usual number of approvals |
-| When a manager approves | Every deployment, Production only, or only for riskier changes: something is deleted, people's access changes, or the risk is medium or high. The plan says why the manager was asked |
+| Name | For example Technical review, Manager approval, Change board |
+| Governance groups or people | Nobody named: anyone who can open the app, except the author |
+| Approvals needed | How many people of this level |
+| When it applies | Always, Production only, or only for riskier changes: something is deleted, people's access changes, or the risk is medium or high |
 
-Give each level a governance group with two or more people, so that nobody's holiday stops a deployment. The page warns when only one person can
-answer at a level.
+Two levels are set at first for Production (the last tenant of the deployment path), and one for the other targets, which can have levels of their own. The
+plan shows which levels apply and why. One person can approve only one level, and never a change they wrote. Only the people whose turn it is get a
+message. The page warns when only one person can answer at a level. Planned again, all levels start from the beginning. A settings file of an older
+version goes on working: its number of approvals and its approval rules become levels.
 
-Only the people whose turn it is get a message. Nobody can give both, and nobody can approve a change they wrote: that rule is locked on while
-there are two levels. Sent back at the first level, the manager hears nothing. Planned again, both levels start from the beginning.
+SailPoint also asks for an approval of each changed connector rule, in the tenant. That is not one of these levels. The plan says it, and the
+deployment shows "Deployed, connector rule waits for approval in SailPoint" until then.
 
-**Reminders and how long an approval is valid** count for every approval in the app: a reminder after 24 hours without an answer, three at most, and
-an approval is valid for 30 days. Both numbers are in the same place in Settings; 0 switches them off.
+**Reminders and how long an approval is valid:** a reminder after 24 hours without an answer, three at most. An approval is valid for 7 days for
+Production, where it always has an end, and for 30 days for other targets.
 
-**The developer's notes in a pipeline.** The plan in the comment on the pull request shows each point that could break something with a short code.
+**Steps after the deployment.** "Add the members" to a new group can be planned as a step, with the person who does it. It stands on the list and in the
+report, its person is reminded, and the deployment is finished when somebody marks it as done.
+
+**The developer's notes in a pipeline.** The plan in the comment on the pull request shows each point that needs attention with a short code.
 Write `Note 1a2b3c4d: your note` on a line of its own in a commit message, on GitHub also in the description of the pull request. The next plan shows
-the note under its point, and the approver in the app gets both, in the email too. Without a note they read that there is none.
+the note under its point, and the approver in the app gets both, in the email too. Without a note the pipeline stops before the approval and names the point.
 
 **In a pipeline** the pull request was reviewed already, so the app doesn't ask for a second review:
 
-| Approved in | Technical review | Manager approval |
+| Approved in | First level | Later levels |
 |---|---|---|
 | The app (`APPROVE_IN` is `app`) | The review of the pull request | In the app |
-| The pipeline's own tool | The review of the pull request | As that tool is set up; the app asks nobody |
+| The pipeline's own tool | The review of the pull request | Also in that tool, as the levels in `policy.json` ask for; the app asks nobody |
 
 The templates for GitHub and Azure DevOps tell the app who approved the pull request. A review by somebody who wrote part of the change
 doesn't count. Where the tool can't say who it was (GitLab, Jenkins, your own), set `REVIEWERS` in your pipeline, or tick "Always done in the
 pull request" under Settings, Pipelines, if nobody can merge there without a review. Otherwise a colleague is asked in the app, so the
-technical review is never skipped.
+first level is never skipped.
 
-## Approvals by risk
+## Risk
 
-Each plan gets a risk score (rules, workflows, SoD policies, lifecycle states, sources and identity profiles
-weigh most; plus how many people gain or lose access and how many items need review). Extra approvals:
-
-```json
-"approval_rules": [
-  { "name": "Security review", "when": { "types": ["RULE", "CONNECTOR_RULE", "WORKFLOW", "SOD_POLICY"] },
-    "require": { "count": 1, "groups": ["Security Approvers"] } },
-  { "name": "Second approver", "when": { "people_over": 500, "risk_at_least": "high" }, "require": { "count": 2 } }
-]
-```
-
-A rule applies when any of its conditions is true (`types`, `risk_at_least`, `people_over`, `high_findings`,
-`stages`). People named only by a rule (e.g. the security group) may approve plans that need them. The
-approval panel shows each requirement and who met it.
+Each plan gets a risk: low, medium or high. Rules, workflows, separation of duties policies, lifecycle states, sources and identity profiles weigh
+most, and the number of people whose access changes and of points that were found counts too. What the app can't check doesn't raise it. The risk asks
+for no approval by itself: a level of approval can apply "only for riskier changes", see above.
 
 ## Change windows and freezes
 

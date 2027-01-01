@@ -47,6 +47,8 @@ export async function setup(): Promise<Env> {
   delete process.env.ISCDM_POLICY;
   const dir = mkdtempSync(join(tmpdir(), 'iscdm-test-'));
   process.chdir(dir);
+  // One approval, as a team has it that set nothing else. Tests of the levels write their own.
+  writeFileSync('policy.json', '{}');
   writeFileSync('canaries.txt', 'u1\nu2\n');
   writeFileSync('select.txt', 'SOURCE::HR\nIDENTITY_PROFILE::Employees\nTRANSFORM::*\n');
   return { sbx, prd, dir, stop: async () => { await sbx.stop(); await prd.stop(); } };

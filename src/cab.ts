@@ -4,7 +4,9 @@ import { Approval, Policy, recordNote } from './policy';
 import { requirementStates } from './governance';
 import { Pdf } from './pdf';
 import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys, rollbackOf } from './pipeline';
+import { kindOf } from './proof';
 import { notesOf, points, said } from './priority';
+import { requirementsNow } from './policy';
 import { status } from './report';
 import { Run } from './run';
 import { partsInWords } from './rollbackpart';
@@ -33,12 +35,12 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
     ...(p.git ? [['Source', `${p.git.repository}, commit ${p.git.commit.slice(0, 12)}`]] : []),
   ], [1, 4]);
 
-  const notes = notesOf(p), every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => `${plainKeys(said(x))}${x.ref && notes.get(x.ref) ? ` Note from ${who(notes.get(x.ref)!.by)}: ${notes.get(x.ref)!.text}` : ''}`), breaks = told('break'), smaller = told('look');
+  const notes = notesOf(p), every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => `${x.weight === 'break' ? `${kindOf(x.proof)}: ` : ''}${plainKeys(said(x))}${x.weight === 'break' && x.proof?.checked ? ` ${x.proof.checked}` : ''}${x.ref && notes.get(x.ref) ? ` Note from ${who(notes.get(x.ref)!.by)}: ${notes.get(x.ref)!.text}` : ''}`), breaks = told('break'), smaller = told('look');
   if (p.blockers?.length) { d.heading('To be fixed before approval'); d.list(p.blockers.map(plainKeys)); }
-  d.heading(`What could break in ${p.target}`);
-  if (breaks.length) d.list(breaks.slice(0, 30)); else d.text(`The checks found nothing that could break something in ${p.target}.`);
+  d.heading(`Needs attention in ${p.target}`);
+  if (breaks.length) d.list(breaks.slice(0, 30)); else d.text(`Nothing in ${p.target} needs attention.`);
   if (breaks.length > 30) d.text(`And ${breaks.length - 30} more, on the deployment's page.`);
-  if (smaller.length) d.text(`${count(smaller.length, 'smaller point')} ${smaller.length === 1 ? 'is' : 'are'} listed at the end.`);
+  if (smaller.length) d.text(`${count(smaller.length, 'more point')} that ${smaller.length === 1 ? 'is' : 'are'} good to know ${smaller.length === 1 ? 'is' : 'are'} listed at the end.`);
 
   d.heading('Who is affected');
   const access = (p.analysis?.access ?? []).filter((a) => a.gained || a.lost || a.holders);
@@ -64,11 +66,11 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
   d.list([p.checks?.on_verify_failure === 'rollback' ? 'A failed check rolls the deployment back by itself.' : 'If a check fails, a deployer decides whether to roll back.',
     'A rollback puts the changed objects back as they were in the copy of the tenant taken before the deploy, and deletes what was created.', ...(dels.length ? ['Deleted objects are created again from that copy, without accounts, passwords and who had the access.'] : [])]);
 
-  if (smaller.length) { d.heading('Smaller points'); d.list(smaller.slice(0, 60)); if (smaller.length > 60) d.text(`And ${smaller.length - 60} more, on the deployment's page.`); }
+  if (smaller.length) { d.heading('Good to know'); d.list(smaller.slice(0, 60)); if (smaller.length > 60) d.text(`And ${smaller.length - 60} more, on the deployment's page.`); }
 
   d.heading('Approvals');
   const yes = all.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash);
-  const need = requirementStates(p.approvalRequirements ?? [], new Set(yes.map((a) => a.approver.toLowerCase())), yes);
+  const need = requirementStates(requirementsNow(policy, p), new Set(yes.map((a) => a.approver.toLowerCase())), yes);
   if (need.length) d.list(need.map((r) => `${r.name}: ${r.have.length} of ${r.count}${r.have.length ? ` (${r.have.join(', ')})` : ''}`));
   if (all.length) d.table(['Who', 'Decision', 'When', 'Comment'], all.map((a) => [who(a.approver), a.lapsed ? 'Approved, no longer counts' : a.decision === 'approve' ? 'Approved' : a.sendBack ? 'Asked for changes' : 'Rejected', moment(a.at), a.comment || '']), [2, 2, 2, 4]);
 

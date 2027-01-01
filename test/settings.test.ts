@@ -40,7 +40,7 @@ test('everyone signed in can read the settings; only admins can save', async () 
   assert.equal(v.canEdit, false);
   assert.match(v.editReason!, /change settings/);
   assert.equal(v.settings.checks.verify_wait_seconds, 0); // the older top-level setting is shown as a check
-  assert.deepEqual(v.settings.people.approvers.users, ['test-approver']);
+  assert.deepEqual(v.settings.people.levels.levels[0].users, ['test-approver']);
   await expectError(saveSettings(o(), author, v.settings, v.version), 403, /change settings/);
   const a = await getSettings(o(), admin);
   assert.equal(a.canEdit, true);
@@ -63,10 +63,10 @@ test('saving keeps other settings, keeps the previous file, records who changed 
   s.locked_checks = ['source_check_depth'];
   s.change_windows = [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York' }];
   s.freeze_periods = [{ from: '2026-12-20', to: '2027-01-02', reason: 'Year end' }];
-  s.approval_rules = [{ name: 'Security review', when: { types: ['role'] }, require: { count: 1, groups: ['Security'], users: [] } }];
+  s.people.levels.levels = [...s.people.levels.levels, { name: 'Security review', groups: ['Security'], users: [], count: 1, when: 'risk' }];
   s.deploy.backup_after_deploy = true;
   const saved = await saveSettings(o(), admin, s, v.version);
-  assert.deepEqual(saved.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'freeze_periods']);
+  assert.deepEqual(saved.changed.sort(), ['change_windows', 'checks', 'deploy', 'freeze_periods', 'people']);
   assert.notEqual(saved.version, v.version);
 
   const file = JSON.parse(readFileSync(o().policyPath, 'utf8'));
@@ -74,7 +74,7 @@ test('saving keeps other settings, keeps the previous file, records who changed 
   assert.deepEqual(file.templates, original.templates);
   assert.equal(file.verify_wait_seconds, undefined); // now held in checks
   assert.equal(file.checks.verify_wait_seconds, 0);
-  assert.equal(file.approval_rules[0].when.types[0], 'ROLE');
+  assert.equal([file.approval_levels.levels[1].when, file.min_approvals, file.roles.approvers].join(), 'risk,,');
   assert.ok(existsSync(join(env.dir, 'data', 'policy.previous.json')));
   const audit = readFileSync(join(env.dir, 'data', 'settings-audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(audit.length, 1);
@@ -95,9 +95,9 @@ test('saving keeps other settings, keeps the previous file, records who changed 
 test('a save based on an old version is refused, so two admins cannot overwrite each other', async () => {
   const v = await getSettings(o(), admin);
   const s = structuredClone(v.settings);
-  s.people.min_approvals = 2;
+  s.people.valid_days = 2;
   await saveSettings(o(), admin, s, v.version);
-  s.people.min_approvals = 3;
+  s.people.valid_days = 3;
   await expectError(saveSettings(o(), admin, s, v.version), 409, /changed the settings since you opened them/);
 });
 
@@ -106,14 +106,14 @@ test('problems are listed in plain words and nothing is saved', async () => {
   const s: any = structuredClone(v.settings);
   s.change_windows = [{ start: '25:00', end: '2am', time_zone: 'Mars/Base' }];
   s.freeze_periods = [{ from: '2026-12-20', to: '2026-12-01' }];
-  s.approval_rules = [{ name: 'Everything', when: {}, require: { count: 1, groups: [], users: [] } }];
+  s.people.levels.levels = [{ name: '', when: 'sometimes', count: 0 }, { name: 'A' }, { name: 'B' }, { name: 'C' }];
   s.digest = { at: '8:30' };
   s.checks.verify_wait_seconds = 99999;
   const before = readFileSync(o().policyPath, 'utf8');
   await assert.rejects(saveSettings(o(), admin, s, v.version), (e: any) => {
     assert.equal(e.status, 400);
     for (const re of [/start must be a time/, /end must be a time/, /isn't a time zone/, /ends before it starts/,
-      /needs at least one condition/, /needs a group or person/, /Daily summary/, /Wait before verifying/]) assert.match(e.message, re);
+      /level 1 needs a name/, /level 1: when must be one of/, /level 1: approvals/, /3 at most/, /Daily summary/, /Wait before verifying/]) assert.match(e.message, re);
     return true;
   });
   assert.equal(readFileSync(o().policyPath, 'utf8'), before);
@@ -382,7 +382,7 @@ test('settings lock: kept in the target tenant, a file edited outside the app st
 
   // Locked and unchanged: work goes on. The app admin can no longer change settings.
   assert.notEqual((await handleRequest(o(), tenantAdmin, 'POST', '/deployments/estimate', { objects: 1 })).status, 409);
-  assert.equal((await save(appAdmin, (s) => { s.people.min_approvals = 0; })).status, 403);
+  assert.equal((await save(appAdmin, (s) => { s.people.valid_days = 0; })).status, 403);
 
   // The file is edited outside the app: reading still works, every action is refused.
   const raw = JSON.parse(readFileSync(o().policyPath, 'utf8'));
@@ -453,7 +453,7 @@ test('evidence zip, problem report, newer release and the rollback point', async
   assert.ok(bytes.includes(Buffer.from('evidence-manifest.json')));
 
   // Problem report: versions, counts and scrubbed errors; no tenant, person, object or stage name, not even inside an error.
-  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 0, forbid_self_approval: false, stages: [{ name: 'Acme Quality', target_prefix: 'ISC_DST' }], environments: { 'Acme Quality': { substitutions: [] } }, roles: { approvers: { users: ['Blake Boss'] } } }));
+  writeFileSync(o().policyPath, JSON.stringify({ approval_levels: { check: false }, min_approvals: 1, stages: [{ name: 'Acme Quality', target_prefix: 'ISC_DST' }], environments: { 'Acme Quality': { substitutions: [] } }, roles: { approvers: { users: ['Blake Boss'] } } }));
   writeFileSync(join(o().dataDir, 'jobs', 'odd.json'), JSON.stringify({ id: 'odd', kind: 'deploy', runId: 'ACME-EV1', actor: 'Avery Acme', status: 'failed', step: 'Deploying New Transform to Acme Quality', startedAt: '2026-01-01T00:00:00.000Z',
     error: 'SOURCE::HR Payroll: refused by Blake Boss at https://hr.acme.example/x (HTTP 400: bad). TRANSFORM::New Transform was written.' }));
   const sb = (await handleRequest(o(), person, 'GET', '/deployments/ACME-EV1/support-bundle', {})).body as any;
@@ -462,9 +462,9 @@ test('evidence zip, problem report, newer release and the rollback point', async
   const text = inflateRawSync(z.subarray(30 + n, 30 + n + z.readUInt32LE(18))).toString('utf8');
   const info = JSON.parse(text);
   assert.equal(info.deployment.adds, 1);
-  assert.ok(!/acme-sb|"acme"|Avery|Blake|Acme Quality|HR Payroll|New Transform|hr\.acme|ACME-EV1/.test(text), text);
+  assert.ok(!/acme-sb|"acme"|Avery|Blake|Acme Quality|HR Payroll|New Transform|hr\.acme|ACME-EV1/.test(text), `${/acme-sb|"acme"|Avery|Blake|Acme Quality|HR Payroll|New Transform|hr\.acme|ACME-EV1/.exec(text)} ${text}`);
   assert.ok(info.jobs.some((j: any) => /^SOURCE::<name>: refused by <person> at <address> \(HTTP 400: bad\)\. TRANSFORM::<name>/.test(j.error ?? '')), text);
-  assert.equal(info.settings.min_approvals, 0);
+  assert.equal(info.settings.approval_levels.levels, 'list of 1');
 
   // The same as an issue: what the person typed too, without the names the app knows. A link only, nothing is sent.
   const ask = async (said: string, id = '') => (await handleRequest(o(), person, 'POST', '/deployments/problem-text', { said, id })).body as any;

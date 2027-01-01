@@ -165,6 +165,7 @@
               }
             </div>
             <label class="field"><span>Title</span><input type="text" placeholder="HR display name mapping" [ngModel]="title()" (ngModelChange)="title.set($event)"></label>
+            <label class="field"><span>Planned for (optional, {{ zoneNow() }})<span class="sub">The approvers read when it goes live. Nothing starts by itself.</span></span><input type="datetime-local" [ngModel]="plannedFor()" (ngModelChange)="plannedFor.set($event)"></label>
             <label class="field"><span>Test identities (optional)</span>
               <span class="sub">Identity IDs or names in {{ targetName() }}, one per line. The plan previews their changes, and verification checks them after deploy.</span>
               <textarea rows="4" [ngModel]="canaries()" (ngModelChange)="canaries.set($event)"></textarea></label>

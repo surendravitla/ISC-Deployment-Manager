@@ -16,7 +16,7 @@ import { PagerComponent } from '../../ui/pager.component';
 import { NameQuestion, Checks, Point, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, PeopleGroup, Person, RollbackObject } from '../deployments.models';
 import { DeploymentsApiService, GroupInSource } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, localTimes as inMyTime, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, localTimes as inMyTime, fromLocalBox, toLocalBox, zoneName, dateParts, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 /** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
@@ -61,7 +61,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly source = computed(() => (this.data()?.plan.git ? 'Git' : this.frame.caps()?.tenants.source ?? 'the sandbox'));
   /** Somebody who only decides gets the plan in a few sentences; the technical part is one click away. The people who made the change see all of it. */
   readonly technical = signal(false);
-  readonly simple = computed(() => { const a = this.data()?.approval; return !!a?.canDecide && !a.approvalNotNeeded && !this.data()!.deploy && !this.running() && !a.wrote && a.level !== 1; });
+  readonly simple = computed(() => { const a = this.data()?.approval; return !!a?.canDecide && !a.approvalNotNeeded && !this.data()!.deploy && !this.running() && !a.wrote && !a.technical; });
   readonly brief = computed(() => this.simple() && !this.technical());
   /** Planned again here: never a pipeline's own. */
   readonly canReplan = computed(() => !!this.data()?.actions.canChange && !this.data()?.pipeline);
@@ -195,7 +195,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   });
   private readonly fills = effect(() => { this.data(); untracked(() => this.fillNotes()); });
 
-  /** What the checks said, worst first: to fix, could break something, and the smaller points that start folded. */
+  /** What the checks said, worst first: to fix, needs attention, and what is only good to know, folded. */
   private readonly weighed = (w: 'fix' | 'break' | 'look') => (this.data()?.points ?? []).filter((x) => x.weight === w);
   readonly fixes = computed(() => this.weighed('fix'));
   readonly breaks = computed(() => this.weighed('break'));
@@ -219,7 +219,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** One line under the step path: what follows this tenant. */
   readonly afterThis = computed(() => { const n = this.data()?.nextStage; return n ? `After this: ${n.name.charAt(0).toUpperCase()}${n.name.slice(1)}${n.tenant ? ` (${n.tenant})` : ''}, once this deployment is verified.` : ''; });
 
-  // ---- the developer's check: a note for each point that could break something, and a step planned for after the deployment
+  // ---- the developer's check: a note for each point that needs attention, and a step planned for after the deployment
   readonly notes = signal<Record<string, string>>({});
   readonly stepsAfter = signal<Set<string>>(new Set());
   readonly members = signal<Record<string, GroupInSource | { error: string } | 'loading'>>({});
@@ -249,10 +249,13 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
   asMembers(ref: string): GroupInSource | null { const m = this.members()[ref]; return m && m !== 'loading' && !('error' in m) ? m : null; }
   membersError(ref: string): string { const m = this.members()[ref]; return m && m !== 'loading' && 'error' in m ? m.error : ''; }
+  private readonly persons = signal<Record<string, string>>({});
+  personOf(ref: string): string { return this.persons()[ref] ?? this.data()?.author ?? ''; }
+  setPerson(ref: string, name: string): void { this.persons.update((p) => ({ ...p, [ref]: name })); }
   toggleStep(ref: string): void {
     const on = !this.stepsAfter().has(ref);
     this.stepsAfter.update((s) => { const n = new Set(s); if (on) n.add(ref); else n.delete(ref); return n; });
-    if (on && !this.note(ref).trim()) this.setNote(ref, 'The members are added after the deployment.');
+    if (on && !this.note(ref).trim() && !this.breaks().find((x) => x.ref === ref)?.ask) this.setNote(ref, 'The members are added after the deployment.');
   }
   async markDone(ref: string): Promise<void> {
     this.saving.set(true); this.actionError.set(null);
@@ -260,6 +263,14 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** Asked once more before an approval for Production and before a rejection. */
+  readonly read = signal(false);
+  /** The planned day in the company's time zone, for the box, and back. */
+  readonly plannedLocal = computed(() => toLocalBox(this.data()?.plan.plannedFor));
+  zoneNow(): string { return zoneName(new Date()); }
+  async setPlanned(v: string): Promise<void> {
+    this.saving.set(true); this.decisionError.set(null);
+    try { this.data.set(await this.api.plannedFor(this.id, v ? fromLocalBox(v) : '')); } catch (e) { this.decisionError.set(e instanceof Error ? e.message : 'The date could not be saved.'); } finally { this.saving.set(false); }
+  }
   readonly sure = signal<'approve' | 'reject' | ''>('');
 
   readonly approvalTitle = computed(() => {
@@ -272,8 +283,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const missing = this.requirements().length ? this.requirements().reduce((n, r) => n + Math.max(0, r.count - (r.have?.length ?? 0)), 0) : d.approval.needed - d.approval.have;
     if (missing <= 0) return d.approval.approvers.length ? 'Approved' : 'No approval needed';
     const turn = this.requirements().find((r) => r.level && !r.met);
-    if (turn && d.approval.canDecide && !d.approval.approvalNotNeeded && d.approval.level) return d.approval.level === 1 ? 'Your technical review is needed' : 'Your approval is needed';
-    if (turn) return `Waiting for the ${turn.name.toLowerCase()}`;
+    if (turn && d.approval.canDecide && !d.approval.approvalNotNeeded) return this.requirements().length > 1 ? `You approve now: ${turn.name}` : 'Your approval is needed';
+    if (turn) return `Waiting for ${turn.name}`;
     return `Waiting for ${missing === 1 ? 'one approver' : `${missing} approvers`}`;
   });
 
@@ -453,7 +464,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** A date and time in this person's own clock, e.g. "16 Dec, 9:30 AM EST". */
   localDateTime(iso: string): string {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? iso : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${timeWords(d)}`;
+    return Number.isNaN(d.getTime()) ? iso : `${dateParts(d).day} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${timeWords(d)}`;
   }
 
   agreeingTypes(v: { counts: { type: string; agrees: boolean | null }[] }): string {
@@ -1217,7 +1228,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** The technical points are read: now the approvers are asked. */
   async sendForApproval(): Promise<void> {
     this.saving.set(true); this.decisionError.set(null);
-    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created, this.notes(), [...this.stepsAfter()])); } catch (e) {
+    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created, this.notes(), [...this.stepsAfter()].map((ref) => ({ ref, person: this.personOf(ref).trim() })))); } catch (e) {
       const said = e instanceof Error ? e.message : 'That did not work. Try again.';
       await this.load().catch(() => undefined);
       this.decisionError.set(said);
@@ -1237,8 +1248,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.saving.set(true);
     this.decisionError.set(null);
     try {
-      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), this.data()?.plan.created));
-      this.comment.set('');
+      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), this.data()?.plan.created, this.read()));
+      this.comment.set(''); this.read.set(false);
       void this.frame.countApprovals();
     } catch (e) {
       const said = e instanceof Error ? e.message : 'That did not work. Try again.';

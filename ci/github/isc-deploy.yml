@@ -78,11 +78,11 @@ jobs:
           # A pull request the export opened is by whoever ran the export, not by the robot that opened it.
           author="$OPENED_BY"
           case "$author" in *'[bot]') author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD" --jq '.author.login // .commit.author.name');; esac
-          # "Exception: the reason" on a line of the pull request asks to deploy without values the stage asks for. It then
-          # needs one approving review more than usual.
+          # "Exception: the reason" on a line of the pull request asks to deploy without values the stage asks for. The plan shows
+          # the reason as a point that needs attention.
           EXCEPTION=$(printf '%s\n' "$BODY" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
           # "Note 1a2b3c4d: your note" on a line of the description or of a commit message says what you do about a point of the plan
-          # that could break something. The plan shows the codes.
+          # that needs attention. The plan shows the codes. Without a note the check fails and names the point.
           { printf '%s\n' "$BODY"; git log --format=%B "origin/$BASE..$HEAD"; } > notes.txt
           $ISCDM plan --bundle bundle.json --notes notes.txt --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json ${EXCEPTION:+--exception "$EXCEPTION"}
       - name: Send the plan to the app
@@ -152,7 +152,7 @@ jobs:
       - name: Ask the app for the approval
         if: env.APPROVE_IN == 'app'
         run: |
-          # Who approved the last commit of the pull request. With two levels of approval in the app, that is the technical review.
+          # Who approved the last commit of the pull request. With two levels of approval in the app, that is the first level.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq '.[]' | jq -s -r --arg head "$HEAD" '[ .[] | select(.state != "COMMENTED") ] | group_by(.user.login) | map(sort_by(.submitted_at) | last) | .[] | select(.state == "APPROVED" and .commit_id == $head) | .user.login' > runs/reviewers.txt
           $ISCDM send --run "runs/PR-$PR" --people runs/people.txt --reviewers runs/reviewers.txt --repository "https://github.com/$GITHUB_REPOSITORY" --approve-in app
           $ISCDM app-approvals --run "runs/PR-$PR" --deployer "$GITHUB_ACTOR" --wait "${{ vars.ISCDM_APP_WAIT || 60 }}"

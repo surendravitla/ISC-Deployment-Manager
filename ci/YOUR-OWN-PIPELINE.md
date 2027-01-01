@@ -45,7 +45,7 @@ The repository needs this:
 ```
 config/                     one file for each object, in a folder for each type
 config/prod.target.properties   the values of one tenant (optional)
-policy.json                 your rules: how many approvals, which stages
+policy.json                 your rules: the levels of approval, which stages
 ```
 
 Write the files once from your sandbox, with `ISC_SRC_TENANT`, `ISC_SRC_CLIENT_ID` and `ISC_SRC_CLIENT_SECRET` set:
@@ -189,8 +189,8 @@ To take back only some objects, name them: `ROLL_BACK_ONLY="ROLE::Acme Finance, 
    | `ISCDM_APP_URL` | `https://deployments.acme.example`, the address of your app |
    | `ISCDM_APP_KEY` | The key, as a secret |
    | `APPROVE_IN` | `app` |
-   | `REVIEWERS` | Only with two levels of approval: who approved the pull request, one on each line |
-   | `NOTES` | The developer's notes about what could break something, each on a line `Note 1a2b3c4d: the note`. Lines like that in commit messages are found without it |
+   | `REVIEWERS` | With more than one level of approval: who approved the pull request, one on each line |
+   | `NOTES` | The developer's notes about what needs attention, each on a line `Note 1a2b3c4d: the note`. Lines like that in commit messages are found without it |
 
 3. Replace the `approve` line, and your tool's own approval, with `wait`:
 
@@ -259,6 +259,7 @@ It is refused until the first one was deployed and verified.
 | The plan can't be opened in the deploy job | The jobs have different `ISCDM_SECRETS_KEY` values |
 | `... wrote part of this change` | Somebody else has to approve |
 | `holds the placeholder ...`, and you just added it to `policy.json` | Values there count from the next deployment on. Put it in `config/<tenant>.target.properties` instead |
-| A value or password is missing | Add it to the properties file or the secret store. Or give a reason: `EXCEPTION="reason"`, which takes one more approval |
+| `No note yet about this point that needs attention` | Write the line it shows, `Note 1a2b3c4d: your note`, in a commit message, or in `NOTES` |
+| A value or password is missing | Add it to the properties file or the secret store. Or give a reason: `EXCEPTION="reason"`, which the plan shows to the approvers |
 | `The app doesn't have the plan` | The runner can't reach `ISCDM_APP_URL`, or the key is wrong |
 | The deploy says the target changed | Somebody changed the same object since the plan. Run it again to plan again |

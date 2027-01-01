@@ -7,7 +7,10 @@ import { askTechnical, asThere, oldTechnicalNames, technicalBlocker } from './te
 import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
-import { groupsAtDeploy, noLongerApprovers, peopleWhoLeft } from './roles';
+import { mailsThere } from './owners';
+import { moment } from './ratelimit';
+import { Member, groupMembers, groupsAtDeploy, noLongerApprovers, peopleWhoLeft } from './roles';
+import { Proof, ProofContext, counted, kindOf, proofOf } from './proof';
 import { ConnectorMove, useVersion } from './connectors';
 import { sameTenant } from './tenantname';
 import { GitItem, GitOrigin, fillPlaceholders, originOf } from './gitfiles';
@@ -18,7 +21,7 @@ import { PROFILE_PATHS, Change, compare, compareForDeploy } from './drift';
 import { fewInWords, PEOPLE_FILE } from './named';
 import { Analysis, PickedIdentity, accessLabel, analyze, EXPORT_REF_TYPES, Ref, collectRefs, emptyAnalysis, looksRenamed, nearlyThere, pickTestIdentities, sourcesRunning } from './analysis';
 import type { Dependency } from './dependencies';
-import { AppliedSubstitution, ApprovalRequirement, Risk, approvalRequirements, needsWindow, requirementGroups, riskOf, substitute } from './governance';
+import { AppliedSubstitution, ApprovalRequirement, Risk, needsWindow, requirementGroups, riskOf, substitute } from './governance';
 import { CleanupResult, deleteAdded } from './cleanup';
 import { callNamed, listNamed } from './endpoints';
 import { Impact, movedPeople, peopleRange, preview, scaledTo } from './impact';
@@ -28,7 +31,7 @@ import { justMade, leftOut, whole, wholeStates } from './leftout';
 import { plainIds } from './plainids';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
+import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks, requirementsNow } from './policy';
 import { Run, canonicalHash, now } from './run';
 import { folderTrouble } from './shared';
 import { TYPE_LABELS, fieldList, ruleRuns } from './words';
@@ -85,6 +88,13 @@ export interface Plan {
   notesBefore?: Record<string, string>;
   /** A pipeline's plan: the developer's notes, from the pull request or the commit messages. Empty: none were written. */
   notes?: Record<string, string>;
+  /** A pipeline's plan: points that need attention and have no note yet. Nobody is asked to approve it before they have. */
+  notesMissing?: { ref: string; text: string }[];
+  /** How the numbers of people were counted. */
+  counted?: Proof;
+  readAt?: { object: Proof };
+  /** When it is to be deployed, as its author said. Nothing starts by itself. */
+  plannedFor?: string;
   /** Where it comes from: the source tenant, or the repository. */
   from?: string;
   /** Set by the app for a pipeline's plan, whose tenant it knows by another stage name. */
@@ -189,6 +199,7 @@ export function bundleWarnings(bundle: ExportDoc): string[] {
 }
 
 export interface PlanOptions {
+  plannedFor?: string;
   /** A pipeline: what the pull request and the commits say, with the developer's notes in it. */
   notes?: string;
   /** What is known about the end of the token in use. */
@@ -236,7 +247,7 @@ export interface PlanOptions {
   includedDependencies?: Dependency[];
   /** Others who wrote this change: who planned it before it was planned again, or for the stage before. */
   writers?: string[];
-  /** Why this deployment should go without values or passwords the stage asks for. Needs one more approver. */
+  /** Why this deployment should go without values or passwords the stage asks for. The approvers read it. */
   exception?: string;
   /** Put the sandbox's addresses and accounts in place of the ones the target has. Without it the target keeps its own. */
   replaceOwn?: boolean;
@@ -324,9 +335,28 @@ function stillTheSame(bundle: ExportDoc, there: ExportDoc, applied: AppliedSubst
     if (!left.length) return [];
     const shown = left.slice(0, 4).map((f) => `${pathText(f.path).replace(/^connectorAttributes\./, '')} (${f.value.length > 60 ? `${f.value.slice(0, 57)}...` : f.value})`);
     return [{ id: `same-values:${key}`, key, text: `${key} is new in ${tenant}. It still has the sandbox value for ${shown.join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''}. ${blocks
-      ? `Enter the value for ${tenant} ${where}, then plan again. If both tenants use the same value, select "Use everywhere". You can also ask for an exception, which one more person must approve.`
+      ? `Enter the value for ${tenant} ${where}, then plan again. If both tenants use the same value, select "Use everywhere". You can also ask for an exception, with your reason.`
       : `If ${tenant} needs a different value, enter it ${where}, then plan again.`}` }];
   });
+}
+
+/** SailPoint's own approval, which is no level of this app. */
+export const ruleApproval = (rules: string[], tenant: string): string => `SailPoint will also ask for approval of ${rules.length === 1 ? `the connector rule ${rules[0]}` : `${rules.length} connector rules`} in the tenant ${tenant}, under Approvals, Connector Rules. That is not one of the approvals here.`;
+/** "Kim Park, Noor Haddad and 3 more" */
+const fewPeople = (l: string[]): string => (l.length < 2 ? l.join('') : l.length <= 4 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : `${l.slice(0, 3).join(', ')} and ${l.length - 3} more`);
+
+/** A new group has nobody in it. Who is in it where it comes from, and which of them the target has, by email address. */
+async function newGroup(it: SpItem, name: string, source: IscClient | null, target: IscClient): Promise<Caution> {
+  const key = keyOf(it), here = String(it.self?.name), t = target.tenantName, base = `${here} has 0 members in ${t}.`, then = ' Until members are added, nobody receives the requests this group approves.';
+  const members = source ? await groupMembers(source, name).catch(() => null) : null;
+  if (!members) return { id: `members:${key}`, key, text: `${base} People are not copied between tenants.${then}`, saw: `${here} is not there yet, so it has no members.` };
+  if (!members.length) return { id: `members:${key}`, key, text: `${base} It has none in ${source!.tenantName} either.${then}`, saw: `${here} is not there yet, so it has no members.` };
+  let known: Set<string>;
+  try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, text: `${base} People are not copied between tenants.${then}` }; }
+  const at = moment(new Date()), name2 = (m: Member) => m.name || m.email || m.id || '', gone = members.filter((m) => !m.email || !known.has(m.email.toLowerCase())), all = members.length;
+  const saw = members.map((m) => `${name2(m)} (${m.email || 'no email address'}): ${m.email && known.has(m.email.toLowerCase()) ? 'found' : 'not found'}`).join('\n');
+  return { id: `members:${key}`, key, saw, text: `${base} ${gone.length ? `${gone.length} of ${all} members don't exist in ${t} yet: ${fewPeople(gone.map(name2))} ${gone.length === 1 ? 'was' : 'were'} looked up by email address at ${at} and not found.` : `${all === 1 ? 'Its member' : `All ${all} members`} in ${source!.tenantName} ${all === 1 ? 'exists' : 'exist'} in ${t} too, looked up by email address at ${at}.`}${then}`,
+    ...(gone.length ? { ask: `Say how ${gone.length === 1 ? 'this person is' : 'they are'} created in ${t}, or who approves until then.` } : {}) };
 }
 
 function standInCautions(used: OwnerChoice[], tenant: string): { id: string; key: string; text: string }[] {
@@ -581,7 +611,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
     const runs = sourcesRunning(String(it.self?.name), targetExport.objects);
     pc.cautions.push({ id: `${runs.length ? 'rule-runs' : 'rule-unused'}:${keyOf(it)}`, key: keyOf(it), text: runs.length
-      ? `${runs.length === 1 ? `Source ${runs[0]} has this rule in its settings` : `${runs.length} sources have this rule in their settings: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. ${ruleRuns((it.object as any)?.type)} The app cannot test the code before that.`
+      ? `${runs.length === 1 ? `Source ${runs[0]} has this rule in its settings` : `${runs.length} sources have this rule in their settings: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. ${ruleRuns((it.object as any)?.type)} The rule's code runs in SailPoint; the app can't test what it does. Test it in another tenant first.`
       : `No source in ${target.tenantName} has this rule in its settings.` });
   }
   // Scripts of Active Directory and its like run in IQService, which refuses them without TLS. SailPoint gives no error for that.
@@ -589,13 +619,13 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const it of after.filter((x) => x.self?.type === 'CONNECTOR_RULE' && /^Connector(?:Before|After)(?:Create|Modify|Delete)$/.test(String((x.object as any)?.type)))) {
     const moves = (x: SpItem) => bundle.objects.includes(x), name = String(it.self?.name);
     const plain = sourcesRunning(name, after.filter((x) => (moves(x) || moves(it)) && String((x.object as any)?.connectorAttributes?.useTLSForIQService) !== 'true'));
-    if (plain.length) pc.cautions.push({ id: `rule-tls:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} will not run on ${plain.join(', ')}: TLS for IQService is off there (useTLSForIQService). SailPoint then skips the script and shows no error. Switch on TLS, and the ScriptExecutor service on the IQService computer.` });
+    if (plain.length) pc.cautions.push({ id: `rule-tls:${keyOf(it)}`, key: keyOf(it), saw: plain.map((x) => `${x}: useTLSForIQService is not true`).join('\n'), text: `${keyOf(it)} will not run on ${plain.join(', ')}: TLS for IQService is off there (useTLSForIQService). SailPoint then skips the script and shows no error. Switch on TLS, and the ScriptExecutor service on the IQService computer.` });
   }
   for (const key of await alreadyWaiting(target, bundle.objects.map(keyOf), dirname(run.dir))) {
-    pc.cautions.push({ id: `rule-waiting:${key}`, key, text: `${key} already has a change that waits for approval in ${target.tenantName}. SailPoint takes one change at a time, so this deployment would stop. Approve or reject that one first in SailPoint, under Approvals, Connector Rules.` });
+    pc.cautions.push({ id: `rule-waiting:${key}`, key, text: `${key} already has a change that waits for approval in ${target.tenantName}. SailPoint takes one change at a time, so this deployment stops at it. Approve or reject that one first in SailPoint, under Approvals, Connector Rules.` });
   }
   for (const it of bundle.objects) {
-    if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} is new in ${target.tenantName} and has no members yet, because people are not copied between tenants. Add the members there. Until then, no one receives the requests this group approves.` });
+    if (it.self?.type === 'GOVERNANCE_GROUP' && !thereNow.has(keyOf(it).toLowerCase())) pc.cautions.push(await newGroup(it, called.renamed.find((x) => x.to === keyOf(it))?.key.split('::').slice(1).join('::') ?? String(it.self.name), o.source ?? null, target));
     if (it.self?.type === 'SOD_POLICY' && (it.object as any)?.scheduled === true) pc.cautions.push({ id: `sod-schedule:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} runs on a schedule. SailPoint does not export the schedule, so set it in ${target.tenantName} after the deployment.` });
     if (it.self?.type === 'SOURCE') {
       const cur = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase());
@@ -606,7 +636,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       const people = (x: any): string[] => (x?.membership?.type === 'IDENTITY_LIST' ? (x.membership.identities ?? []).map((p: any) => String(p?.name ?? '').toLowerCase()) : []);
       const had = targetExport.objects.find((x) => keyOf(x).toLowerCase() === keyOf(it).toLowerCase()), now = new Set(people(it.object)), was = new Set(people(had?.object));
       const moved = had ? [...now].filter((p) => !was.has(p)).length + [...was].filter((p) => !now.has(p)).length : 0;
-      if (moved > 500) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} adds or removes ${moved.toLocaleString('en-US')} people named one by one, but SailPoint allows only 500 at a time, so it may refuse this role. Deploy it in smaller steps, or use a membership rule instead of names.` });
+      if (moved > 500) pc.cautions.push({ id: `members:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} adds or removes ${moved.toLocaleString('en-US')} people named one by one, and SailPoint takes only 500 at a time. Deploy it in smaller steps, or use a membership rule instead of names.` });
     }
     if (it.self?.type === 'ROLE' && (it.object as any)?.dimensional === true) pc.cautions.push({ id: `dimensions:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} has dimensions. SailPoint exports only their names, so the app can't copy them. Add them in ${target.tenantName} after the deployment.` });
   }
@@ -648,7 +678,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       // Kept with the plan, so that they are said again next time, until they are gone.
       run.save('git-removed.json', left);
       const open = left.filter((k) => !goes.has(k));
-      if (open.length) pc.cautions.push({ id: 'removed-from-git', key: '', text: `${open.length === 1 ? 'An object is' : `${open.length.toLocaleString('en-US')} objects are`} still in ${target.tenantName}, but no longer in Git: ${open.slice(0, 10).join(', ')}${open.length > 10 ? ` and ${open.length - 10} more` : ''}. The app does not delete ${open.length === 1 ? 'it' : 'them'} automatically. If you want to delete ${open.length === 1 ? 'it' : 'them'}, open New deployment and select ${open.length === 1 ? 'it' : 'them'} under "Only in ${target.tenantName}". Someone must approve that.` });
+      if (open.length) pc.cautions.push({ id: 'removed-from-git', key: '', text: `${open.length === 1 ? 'An object is' : `${open.length.toLocaleString('en-US')} objects are`} still in ${target.tenantName}, but no longer in Git: ${open.slice(0, 10).join(', ')}${open.length > 10 ? ` and ${open.length - 10} more` : ''}. The app does not delete ${open.length === 1 ? 'it' : 'them'} automatically. To delete ${open.length === 1 ? 'it' : 'them'}, open New deployment and select ${open.length === 1 ? 'it' : 'them'} under "Only in ${target.tenantName}".` });
     }
   }
   pc.cautions.push(...notThereYet(bundle, targetExport, target.tenantName));
@@ -733,7 +763,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       const pair = pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName).find((q) => q.type === x.self?.type && (!q.fromId ? q.from === x.self?.name : !!x.self?.id && q.fromId.replace(/-/g, '').toLowerCase() === x.self.id.replace(/-/g, '').toLowerCase())), now = pair && ids.get(pair.toId.replace(/-/g, '').toLowerCase());
       return now && now !== x.self!.name ? [{ key: keyOf(x), now }] : [];
     });
-    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} is already in ${target.tenantName} under the name ${t.now}. Names per tenant is switched off, so this deployment would create it a second time. Switch it on under Settings, Names per tenant, and plan again.` });
+    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} is already in ${target.tenantName} under the name ${t.now}. Names per tenant is switched off, so this deployment creates it a second time. Switch it on under Settings, Names per tenant, and plan again.` });
   }
   // Who answered is kept with the plan, and what was answered is part of what is approved.
   const given = o.nameAnswers ?? {}, fromFile = o.policy?.extras.name_answers ?? {};
@@ -806,12 +836,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     // Roles that aren't in the deployment as well: other values alone take or give them.
     const about = (v: number): string => { const x = scaledTo(v, s), [lo, hi] = peopleRange(v, s); return `${all ? '' : 'about '}${n(x)} ${x === 1 ? 'person' : 'people'}${all ? '' : ` (between ${n(lo)} and ${n(hi)})`}`; };
     const byRole = Object.entries(s.roles ?? {}).sort((a, b) => b[1].lose - a[1].lose || b[1].gain - a[1].gain), few = byRole.slice(0, 5).map(([k, r]) => `${k}: ${[...(r.lose ? [`${about(r.lose)} lose${r.lose === 1 && all ? 's' : ''} this role`] : []), ...(r.gain ? [`${about(r.gain)} get${r.gain === 1 && all ? 's' : ''} this role`] : [])].join(' and ')}`);
-    if (byRole.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `This deployment changes values of people in the identity profile "${profile}", and some roles depend on those values. ${few.join('. ')}.${byRole.length > 5 ? ` The same happens with ${n(byRole.length - 5)} more ${byRole.length === 6 ? 'role' : 'roles'}.` : ''} This happens when SailPoint next processes these people.` });
-    if (s.mayMove?.length) analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Some people could get or lose a role. Values in the identity profile "${profile}" change, and ${s.mayMove.slice(0, 5).map((x) => `the role ${x.role} depends on ${x.by}`).join(', ')}${s.mayMove.length > 5 ? ` and ${n(s.mayMove.length - 5)} more` : ''}. The app checked ${n(s.looked)} of ${n(s.people)} people, and none of them is affected. To check more people, change the number under Settings, Limits and links.` });
+    if (byRole.length) analysis.findings.push({ id: 'f-roles-move', level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `This deployment changes values of people in the identity profile "${profile}", and some roles depend on those values. ${few.join('. ')}.${byRole.length > 5 ? ` The same happens with ${n(byRole.length - 5)} more ${byRole.length === 6 ? 'role' : 'roles'}.` : ''} This happens when SailPoint next processes these people.` });
+    if (s.mayMove?.length) analysis.findings.push({ id: 's-sample', level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: `Values in the identity profile "${profile}" change, and ${s.mayMove.slice(0, 5).map((x) => `the role ${x.role} depends on ${x.by}`).join(', ')}${s.mayMove.length > 5 ? ` and ${n(s.mayMove.length - 5)} more` : ''}. The app checked ${n(s.looked)} of ${n(s.people)} people, and none of them gets or loses it. To check more people, change the number under Settings, Limits and links.` });
     if (s.stateChanges) {
       const moves = Object.entries(s.moves).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k}: ${n(v)}`).join(', ');
       const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} a new lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random, so between ${n(peopleRange(s.stateChanges, s)[0])} and ${n(peopleRange(s.stateChanges, s)[1])}`}: ${moves}). Their accounts and access then change as that state says. This happens when SailPoint next processes these people, which can be right after the deployment. The app can't delay it.`;
-      analysis.findings.push({ level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
+      analysis.findings.push({ id: 'f-state-move', level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
     } else if (!all && !s.notTried?.cloudLifecycleState) {
       analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `The app checked ${n(s.looked)} people picked at random in the identity profile "${profile}", and none of them gets a new lifecycle state. The profile has ${n(s.people)} people, so up to ${n(peopleRange(0, s)[1])} could still get one. To check more people, change the number under Settings, Limits and links, or add test identities.` });
     }
@@ -819,7 +849,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // A value of the source tenant that would go along unseen, inside a longer text or somewhere its path doesn't name.
   if (!origin && o.policy && featureOn(o.policy.extras, 'tenant_values')) for (const it of bundle.objects.filter((x) => touched.has(keyOf(x)))) {
     for (const l of stillFromSource(it, o.policy.extras.tenant_values, tenantNames)) {
-      analysis.findings.push({ level: 'high', key: keyOf(it), message: `${l.path} still holds the value ${l.name} has in the tenant this comes from. ${target.tenantName} has another one. Under Settings, Values per tenant, tick "Also inside longer text" for ${l.name} or correct its path, then plan again. If this text is meant to stay, nothing is needed.` });
+      analysis.findings.push({ id: 'f-old-value', level: 'high', key: keyOf(it), message: `${l.path} still holds the value ${l.name} has in the tenant this comes from. ${target.tenantName} has another one. Under Settings, Values per tenant, tick "Also inside longer text" for ${l.name} or correct its path, then plan again. If this text is meant to stay, nothing is needed.` });
     }
   }
   for (const [id, acc] of Object.entries(analysis.expectedAccess)) impact.expected[id] = { ...(impact.expected[id] ?? {}), [ACCESS_KEY]: acc };
@@ -862,6 +892,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     warnings: [...bundleWarnings(bundle), ...res.warnings.filter((w) => !w.includes('Non-Employee') && !w.includes('cloud rule'))],
     // How it is written and what stays as the target has it: worth reading, nothing to resolve or acknowledge.
     kept: linesOnce([...(movesPeople.length ? [`${movesPeople.join(', ')}: SailPoint works the change out for everybody in the profile by itself, at the latest with its daily processing. The app can't hold that back, so look at the numbers of people above first.`] : []),
+      ...(changedKeys.some((k) => k.startsWith('CONNECTOR_RULE::')) ? [ruleApproval(changedKeys.filter((k) => k.startsWith('CONNECTOR_RULE::')).map((k) => k.split('::').slice(1).join('::')), target.tenantName)] : []),
       ...(notPreviewed.length ? [`SailPoint's import preview doesn't look at these kinds of objects: ${notPreviewed.join(', ')}. The app checked them itself.`] : []),
       ...partsKept.lines, ...(keepsOwn ? ownSaid.map((x) => x.text) : []), ...[...pc.cautions, ...(cv?.cautions ?? [])].filter(isTold).map((c) => c.text), ...(cv?.notes ?? []),
       ...Object.entries(res.fixed).map(([k, f]) => `${k}: ${fieldList(f)} ${f.length === 1 ? 'is' : 'are'} different in ${target.tenantName}. SailPoint sets ${f.length === 1 ? 'it' : 'them'} when a source is made and doesn't let anybody change ${f.length === 1 ? 'it' : 'them'}, so ${target.tenantName} keeps its own.`),
@@ -889,28 +920,27 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     checks, checksChosen: o.checksChosen, checksChosenBy: o.author, checksRefused: o.checksRefused ?? [],
     stage, previousRun: o.previous?.runId, sourceBundleHash,
     substitutions: sub.applied, ownerChoices: ow.used, requested: sourceBundle.objects.map(keyOf).filter((k) => !/^(DELETE|CONNECTOR_FILE|BRANDING_LOGO|CUSTOM_CONNECTOR)::/.test(k)), autoTestIdentities: autoPicked, requestedTestIdentities: o.canaryIds, risk, includedDependencies: o.includedDependencies ?? [],
-    approvalRequirements: o.policy ? [
-      ...approvalRequirements(o.policy, keys, risk, analysis, stage),
-      // One more person than usual, whoever that is among the approvers.
-      ...(o.rename?.feeds?.length ? [{ name: 'Rename of a source that feeds people', count: o.policy.min_approvals + 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
-      ...(exception ? [{ name: 'Exception: missing values', count: o.policy.min_approvals + 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
-      ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
-        ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
-    ] : undefined,
     coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(workflowState ? { workflowState } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(keepsOwn && mineThere.own.length ? { keptOwn: mineThere.own.length } : {}), ...(o.replaceOwn ? { replaceOwn: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     tookSeconds: Math.max(1, Math.round((Date.now() - began) / 1000)),
+    ...(o.plannedFor ? { plannedFor: o.plannedFor } : {}),
     ...(origin ? { from: `${origin.repository.replace(/^https?:\/\//, '')} (Git)` } : o.source && !o.rename && !o.fromTarget && !o.bringsBack ? { from: o.source.tenantName } : {}),
   };
-  if (o.notes !== undefined) p.notes = notesIn(o.notes);
+  const ctx: ProofContext = { target, source: o.source?.tenantName ?? (origin ? 'Git' : target.tenantName), there: targetExport, bundle, at: p.created };
+  p.cautions = p.cautions?.map((c) => ({ ...c, ...(c.proof ? {} : { proof: proofOf(c, ctx) }) }));
+  for (const f of analysis.findings) { const proof = f.id ? proofOf({ id: f.id, key: f.key }, ctx) : undefined; if (proof) f.proof = proof; }
+  p.counted = counted(ctx, analysis.access.filter((a) => a.gained || a.lost).map((a) => `${a.key}: ${a.gained ?? 0} gain it, ${a.lost ?? 0} lose it`).join('\n') || 'No access changes.');
+  p.readAt = { object: proofOf({ id: 'retire:', key: '' }, ctx)! };
+  if (o.notes !== undefined) {
+    p.notes = notesIn(o.notes);
+    // Nobody is asked to approve something its developer hasn't said a word about.
+    const wrote = notesOf(p), without = points(p, []).filter((x) => x.weight === 'break' && !wrote.has(x.ref!));
+    if (o.policy?.approval_levels.check && without.length) p.notesMissing = without.map((x) => ({ ref: x.ref!, text: said(x) }));
+  }
   const raised = riskNow(p);
   if (raised && raised !== p.risk) {
     p.risk = raised;
-    // A rule that asks for more approvals from a medium risk on counts here too.
-    if (o.policy && p.approvalRequirements) {
-      const usual = approvalRequirements(o.policy, keys, risk, analysis, stage).length;
-      p.approvalRequirements = [...approvalRequirements(o.policy, keys, raised, analysis, stage), ...p.approvalRequirements.slice(usual)];
-    }
   }
+  if (o.policy) p.approvalRequirements = requirementsNow(o.policy, p);
   run.save('plan.json', p);
   run.save('plan.md', planMarkdown(p));
   run.audit('planned', o.author, {
@@ -967,11 +997,11 @@ export function planMarkdown(p: Plan): string {
     const n = x.ref ? wrote.get(x.ref) : undefined;
     return x.weight !== 'break' ? '' : n ? `\n  - Note from ${n.by}: ${n.text.replace(/[<>`|\[\]*_\\]/g, (c) => `\\${c}`)}` : p.notes ? `\n  - No note yet. Say what you do about it on a line of its own in a commit message, on GitHub also in the description: \`Note ${x.ref}: your note\`` : '';
   };
-  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `- ${said(x)}${note(x)}`), smaller = of('look');
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `- ${w === 'break' ? `**${kindOf(x.proof)}:** ` : ''}${said(x)}${w === 'break' && x.proof?.checked ? `\n  - ${x.proof.checked}` : ''}${note(x)}`), smaller = of('look');
   if (of('fix').length) L.push('## Has to be fixed first', '', ...of('fix'), '');
-  L.push(`## Could break something in ${p.target}`, '', ...(of('break').length ? of('break') : ['- Nothing found.']), '');
+  L.push(`## Needs attention in ${p.target}`, '', ...(of('break').length ? of('break') : ['- Nothing needs attention.']), '');
   if (p.approvalRequirements?.length) {
-    L.push('## Approvals needed', '', ...p.approvalRequirements.map((r) => `- ${r.name}: ${r.count} from ${[...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ') || 'any approver'}`), '');
+    L.push('## Approvals needed', '', ...p.approvalRequirements.map((r, i) => `${i + 1}. ${r.name}: ${r.count} from ${[...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ') || 'anyone but the author'}.${r.why ? ` ${r.why}` : ''}`), '');
   }
   if (p.checks) {
     L.push('## Checks chosen', '', '| Check | Setting | Chosen by |', '|---|---|---|');
@@ -1003,7 +1033,7 @@ export function planMarkdown(p: Plan): string {
     L.push('');
   }
   for (const sec of coverageSections(p.coverage)) L.push(`## ${sec.title}`, '', ...sec.lines.map((l) => (/^\d+\. /.test(l) ? l : `- ${l}`)), '');
-  if (smaller.length) L.push('## Smaller points', '', ...smaller, '');
+  if (smaller.length) L.push('## Good to know, point by point', '', ...smaller, '');
   if (p.kept?.length) L.push('## Good to know', '', ...p.kept.map((w) => `- ${w}`), '');
   const realAdds = p.adds.filter((k) => !PSEUDO_TYPES.has(k.split('::')[0]));
   if (realAdds.length) L.push('## Adds', '', ...realAdds.map((k) => `- \`${k}\``), '');
@@ -1100,7 +1130,7 @@ export function planMarkdown(p: Plan): string {
   return `${L.join('\n')}\n`;
 }
 
-export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, byRule = false, approverId = '', level = 0): Approval {
+export function approve(run: Run, approver: string, decision: 'approve' | 'reject' = 'approve', comment = '', inGroups: string[] = [], sendBack = false, approverId = '', level: { level?: number; name: string } | null = null): Approval {
   const p = run.load<Plan>('plan.json');
   if (decision === 'approve' && p.blockers?.length) {
     throw new IscError(`This plan needs fixing before anyone can approve it:\n  - ${p.blockers.join('\n  - ')}`);
@@ -1108,7 +1138,7 @@ export function approve(run: Run, approver: string, decision: 'approve' | 'rejec
   if (decision === 'approve' && run.has('withdrawn.json')) throw new IscError('This deployment was withdrawn.');
   const approvals = run.load<Approval[]>('approvals.json', []);
   const acknowledged = decision === 'approve' ? (p.cautions ?? []).map((c) => c.id) : [];
-  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(level ? { level } : {}), ...(inGroups.length ? { inGroups } : {}), ...(approverId ? { approverId } : {}), ...(byRule ? { byRule } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
+  const rec: Approval = { approver, decision, ...(sendBack && decision === 'reject' ? { sendBack: true } : {}), comment, at: now(), bundleHash: p.bundleHash, ...(level ? { level: level.level, levelName: level.name } : {}), ...(inGroups.length ? { inGroups } : {}), ...(approverId ? { approverId } : {}), ...(acknowledged.length ? { acknowledged } : {}) };
   approvals.push(rec);
   run.save('approvals.json', approvals);
   run.audit(rec.sendBack ? 'sent-back' : decision, approver, { comment });
@@ -1341,7 +1371,7 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
       noRight.length ? `The approval of ${noRight.join(', ')} no longer counts: ${noRight.length === 1 ? 'this person is' : 'these people are'} no longer among the approvers in Settings.` : '', 'Somebody else has to approve.'].filter(Boolean).join(' '), ...without);
     // A rule can ask for a group of its own: its approval counts while that person is in it.
     if (!problems.length) {
-      const wanted = [...new Set([...requirementGroups(policy), ...(p.approvalRequirements ?? []).flatMap((x) => x.groups)])];
+      const wanted = requirementGroups(policy);
       const today = await groupsAtDeploy(groupsClient(target), given, wanted);
       const short = today.left.length ? checkApply(policy, p, today.approvals, actor, canonicalHash(bundle)) : [];
       if (short.length) {

@@ -51,7 +51,7 @@ import { IscClient, IscError } from './client';
 import { compare, hasDrift, toMarkdown } from './drift';
 import { configuredChannels, notify, ticketStatus } from './integrations';
 import { deployRun, planRun, recordDecision, rollbackRun, verifyRun, watchRun } from './lifecycle';
-import { Approval, CHECK_KEYS, Checks, Policy, checkPlan, loadPolicy, openApprovals, resolveChecks, stagesOf } from './policy';
+import { Approval, CHECK_KEYS, Checks, Policy, asLevels, checkPlan, loadPolicy, openApprovals, resolveChecks, stagesOf } from './policy';
 import { exportEvidence } from './evidence';
 import { withDependencies } from './dependencies';
 import { ruleStateText, rulesNotLive } from './ruleapproval';
@@ -354,8 +354,8 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
   }
   if (cmd !== 'plan' && cmd !== 'deploy' && str(a, 'run')) a.run = runFolder(str(a, 'run'));
   let policy = loadPolicy(str(a, 'policy', process.env.ISCDM_POLICY || 'policy.json'));
-  // The app asks level by level. Here whoever runs the pipeline does, and its approvals are counted.
-  policy.approval_levels = { ...policy.approval_levels, check: false, two: false };
+  // The developer's notes are asked for by the plan itself. Nobody presses a button here.
+  policy.approval_levels = { ...policy.approval_levels, check: false };
   // ISCDM_DATA_DIR shares the per-tenant rate-limit record with the app (and other runs) on this machine or share.
   configureRateLimits({ dir: process.env.ISCDM_DATA_DIR || null, limits: policy.rate_limits });
   useRulesFrom(process.env.ISCDM_DATA_DIR || null);
@@ -589,7 +589,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
       case 'app-approvals': {
         const run = new Run(need(a, 'run'));
         const list = await approvalsFromApp(run, need(a, 'deployer'), Number(str(a, 'wait', '0')) || 0, log);
-        run.save('approvals.json', list);
+        run.save('approvals.json', asLevels(policy, run.load<Plan>('plan.json'), list));
         run.audit('approved-in-app', str(a, 'deployer'), { approvers: list.map((x) => x.approver) });
         log(list.length ? `Approved in the app by ${list.map((x) => x.approver).join(', ')}.` : 'No approval is needed.');
         return 0;

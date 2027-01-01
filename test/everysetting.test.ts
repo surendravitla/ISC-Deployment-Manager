@@ -29,10 +29,9 @@ const FULL: Settings = {
   checks: { source_checks: 'all', source_check_depth: 'deep', sod: 'tenant', access_impact: false, test_identities: 'auto', auto_test_identities_per_group: 4, import_preview: false, config_check_after_deploy: false, verify_wait_seconds: 33, on_verify_failure: 'rollback', watch_after_hours: 5 },
   locked_checks: ['sod', 'import_preview'],
   deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, backup_before_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
-  people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
-    min_approvals: 3, forbid_self_approval: true, forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false,
-    levels: { check: false, two: true, peer: { groups: ['Peers'], users: ['p1'] }, manager: { groups: ['Managers'], users: ['m1'] }, apply_to: 'all', manager_when: 'always' }, reminder_hours: 6, valid_days: 12 },
-  approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
+  people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
+    forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false,
+    levels: { check: false, levels: [{ name: 'Peers', groups: ['G2'], users: ['u2'], count: 2, when: 'production' }, { name: 'Heads', groups: ['Security'], users: ['u5'], count: 1, when: 'risk' }, { name: 'Board', groups: ['Board'], users: [], count: 3, when: 'always' }], other_levels: [{ name: 'One', groups: [], users: ['u6'], count: 1, when: 'always' }] }, reminder_hours: 6, valid_days: 12, valid_days_production: 3 },
   change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
   smoke_checks: [{ name: 'App answers', kind: 'url', url: 'https://hr.acme.example/health', status: 204, contains: 'ok', stages: ['target'] }, { name: 'People', kind: 'search', query: 'attributes.department:HR', index: 'identities', compare: 'at_most', count: 7 }],
@@ -55,7 +54,7 @@ const EXTRAS = {
   object_names: [{ type: 'SOURCE', from: '*-NonProd', names: { target: '*-Prod' } }], name_answers: { 'link|ROLE::A||B': 'yes' },
   never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }], missing_values: { target: 'block' }, tenant_names: { uat: 'target' },
   git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'], copy_every_hours: 12, copy_of: ['sandbox', 'target'] },
-  network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, source_keeps: { parts: ['correlation', 'schedules'], sources: ['Acme HR'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
+  network_address: '203.0.113.7', owner_match: 'alias', never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, source_keeps: { parts: ['correlation', 'schedules'], sources: ['Acme HR'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
 };
 
 test('every settings field is saved, and read back as it was typed', async () => {
@@ -68,10 +67,10 @@ test('every settings field is saved, and read back as it was typed', async () =>
   const missing = shape(v.settings).filter((k) => !shape(next).includes(k) && !/^\.(environments|evidence|digest)|lock_in_tenant/.test(k));
   assert.deepEqual(missing, []);
   const same = shape(v.settings).filter((k) => { const at = (x: any) => k.split('.').filter(Boolean).reduce((y, z) => y?.[z], x); return JSON.stringify(at(v.settings)) === JSON.stringify(at(next)); });
-  assert.deepEqual(same.filter((k) => !/ca_file|admins.users|forbid_self_approval/.test(k)), [], 'each differs from how it starts');
-  for (const g of ['Acme Admins', 'G1', 'G2', 'G3', 'G4', 'Security', ...next.people.viewers.groups]) env.prd.groups[g] = { id: `g-${g}`, members: [] };
+  assert.deepEqual(same.filter((k) => !/ca_file|admins.users/.test(k)), [], 'each differs from how it starts');
+  for (const g of ['Acme Admins', 'G1', 'G2', 'G3', 'G4', 'Security', 'Board', ...next.people.viewers.groups]) env.prd.groups[g] = { id: `g-${g}`, members: [] };
   const r = await saveSettings(o(), who('admin'), next, v.version);
-  assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'deploy_rights', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'practices', 'schedules', 'smoke_checks', 'stages', 'ticket'].filter((k) => k !== 'digest'));
+  assert.deepEqual(r.changed.sort(), ['change_windows', 'checks', 'deploy', 'deploy_rights', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'practices', 'schedules', 'smoke_checks', 'stages', 'ticket'].filter((k) => k !== 'digest'));
   const got = await getSettings(o(), who('admin'));
   const { lock_in_tenant: _l, ...people } = got.settings.people as any;
   assert.deepEqual({ ...got.settings, people }, next);
@@ -100,10 +99,6 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.practices.on = ['nope']; }, /no check called "nope"/);
   bad((s) => { s.practices.names[0].pattern = ''; }, /naming rule needs/);
   bad((s) => { s.people.min_approvals = 11; }, /Approvals needed/);
-  bad((s) => { s.approval_rules[0].name = ''; }, /needs a name/);
-  bad((s) => { s.approval_rules[0].when = {}; }, /needs at least one condition/);
-  bad((s) => { s.approval_rules[0].require = { count: 1 }; }, /needs a group or person/);
-  bad((s) => { s.approval_rules[0].when.stages = ['nope']; }, /no stage called "nope"/);
   bad((s) => { s.change_windows[0].start = '25:00'; }, /start must be a time/);
   bad((s) => { s.change_windows[0].end = 'x'; }, /end must be a time/);
   bad((s) => { s.change_windows[0].time_zone = 'Mars'; }, /isn't a time zone/);
@@ -117,6 +112,12 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.drift.keep_days = 3; }, /Keep changes made outside the app/);
   bad((s) => { s.digest.at = '9am'; }, /time must be like 08:30/);
   bad((s) => { s.digest.time_zone = 'Mars'; }, /isn't a time zone/);
+  bad((s) => { s.people.levels.levels[0].name = ''; }, /needs a name/);
+  bad((s) => { s.people.levels.levels[0].name = 'Board'; }, /same name/);
+  bad((s) => { s.people.levels.levels[0].count = 0; }, /level 1: approvals/);
+  bad((s) => { s.people.levels.levels.push({ name: 'Four' }); }, /3 at most/);
+  bad((s) => { s.people.levels.other_levels[0].when = 'x'; }, /Other targets, level 1: when/);
+  bad((s) => { s.people.valid_days_production = 0; }, /Production is valid for days/);
   bad((s) => { s.notifications.events = ['nope']; }, /isn't an event/);
   bad((s) => { s.notifications.email.to = ['nope']; }, /isn't an email address/);
   bad((s) => { s.ticket.system = 'x'; }, /Change tickets must be one of/);
@@ -162,7 +163,7 @@ const ALLOWED: Record<string, string[]> = {
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x/change-request': ALL, 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/planning': ALL, 'GET /deployments/:x/people': ALL, 'GET /deployments/:x/report': ALL,
-  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/checked': [A, U], 'GET /deployments/:x/members/:x': [A, U, D], 'POST /deployments/:x/steps/:x/done': [A, U, D], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
+  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/checked': [A, U], 'GET /deployments/:x/members/:x': [A, U, D], 'POST /deployments/:x/steps/:x/done': [A, U, D], 'POST /deployments/:x/planned-for': [A, U, D], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };
 
@@ -174,7 +175,7 @@ test('every request: refused to the wrong people, to strangers and to nobody', a
   const t = await saveTemplate(o(), who(U), { name: 'T', keys: ['TRANSFORM::New Transform'] } as any);
   const seen: string[] = [];
   // Refused with the reason instead of a bare 403, because what is refused depends on the deployment too.
-  const refused = (s: number, b: any) => s === 403 || (s === 409 && /^Only |can't approve|last stage/.test(String(b?.error)));
+  const refused = (s: number, b: any) => s === 403 || (s === 409 && /^Only |can't approve|last stage|^Waiting for /.test(String(b?.error)));
   for (const r of requestList()) {
     const [method, path] = r.split(' ');
     const at = path.replace('/jobs/:x', `/jobs/${job.id}`).replace('/templates/:x', `/templates/${t.id}`).replace('/git/:x', '/git/export-20260101000000').replace(':x', 'P1');

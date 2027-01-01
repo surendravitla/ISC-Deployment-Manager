@@ -16,14 +16,15 @@
 # ISC_SRC_* for objects of the sandbox, and ISCDM_SECRET_<NAME> for secrets the files name.
 # ISCDM_SECRETS_JSON instead of many single secrets: a JSON object of ISCDM_SECRET_<NAME> and values.
 # ISCDM_PROPERTIES=prod when several config/*.target.properties are there and none is named after the stage or tenant.
-# EXCEPTION="reason" deploys without values the stage asks for, with one more approver. For files in Git it can also be a
+# EXCEPTION="reason" deploys without values the stage asks for, and the plan shows the reason. For files in Git it can also be a
 # line of the commit or merge message: "Exception: the reason".
-# NOTES: what you say about the points that could break something. The plan shows each with a code; the note is a line
-# "Note 1a2b3c4d: your note" in NOTES or in a commit message. The notes stand in the plan, and the app shows them to the approvers.
+# NOTES: what you say about the points that need attention. The plan shows each with a code; the note is a line
+# "Note 1a2b3c4d: your note" in NOTES or in a commit message. The approvers read it. Without a note the plan is refused and names
+# the point, unless "approval_levels": { "check": false } stands in policy.json.
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
 # ISCDM_APP_URL and ISCDM_APP_KEY show the deployment in the app too. With APPROVE_IN=app it is approved there, and
 # deploy asks the app once more before it writes anything.
-# REVIEWERS: who approved the pull request, one on each line, for two levels of approval in the app. Left out, a colleague is
+# REVIEWERS: who approved the pull request, one on each line, for the first level of approval in the app. Left out, a colleague is
 # asked there, unless the app is told under Settings, Pipelines, that every change of this pipeline is reviewed.
 # Exit codes are the app's: 0 done, 1 refused or the plan needs fixing, 3 the check after the deploy failed, 75 try again later.
 set -eu
@@ -55,7 +56,7 @@ case "${1:-}" in
     # What the check on a pull request shows must open in the deploy, which may run on another machine.
     need ISCDM_SECRETS_KEY
     mkdir -p "$RUNS"
-    # Who approved the pull request: with two levels of approval in the app, that is the technical review. The next tenant keeps it.
+    # Who approved the pull request: that is the first level of approval in the app. The next tenant keeps it.
     [ -n "${PREVIOUS:-}" ] || { rm -f "$RUNS/reviewers.txt"; printf '%s\n' "${NOTES:-}" > "$RUNS/notes.txt"; }
     [ -f "$RUNS/notes.txt" ] || : > "$RUNS/notes.txt"
     [ -z "${REVIEWERS:-}" ] || printf '%s\n' "$REVIEWERS" > "$RUNS/reviewers.txt"

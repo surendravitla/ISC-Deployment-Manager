@@ -7,7 +7,7 @@ import { AuthUsersApi, GovernanceGroupsApi } from 'sailpoint-api-client';
 import { IscClient, IscError } from './client';
 import { listAll } from './visibility';
 import { personFinder } from './pipelinerecords';
-import { Policy, RoleName, levelPeople } from './policy';
+import { Policy, RoleName } from './policy';
 
 export interface Viewer {
   /** ISC user name from the sign-in token (user_name). */
@@ -120,13 +120,6 @@ export interface RoleCheck {
   reason?: string;
 }
 
-/** With two levels, whoever reviews or approves at one of them is an approver for everything but the decision itself: the menu, the list, the records. */
-export function withLevels(policy: Policy): Policy {
-  const l = policy.approval_levels, a = policy.roles.approvers;
-  if (!l.two || (!a.groups.length && !a.users.length)) return policy;
-  return { ...policy, roles: { ...policy.roles, approvers: { groups: [...new Set([...a.groups, ...l.peer.groups, ...l.manager.groups])], users: [...new Set([...a.users, ...l.peer.users, ...l.manager.users])] } } };
-}
-
 export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer | null, client: IscClient | null): Promise<RoleCheck> {
   if (!viewer) return { allowed: false, open: false, reason: 'Sign in first.' };
   const rule = policy.roles[role] ?? { groups: [], users: [] };
@@ -219,16 +212,16 @@ export async function peopleWhoLeft(client: IscClient, names: string[]): Promise
 }
 
 /** Of the people who approved in the app, those who are no longer approvers: taken off the list, or out of the group. What can't be read changes nothing. */
-export async function noLongerApprovers(policy: Policy, client: IscClient, approvals: { approver: string; approverId?: string; byRule?: boolean; inGroups?: string[]; level?: number; pullRequest?: boolean }[]): Promise<string[]> {
+export async function noLongerApprovers(policy: Policy, client: IscClient, approvals: { approver: string; approverId?: string; inGroups?: string[]; levelName?: string; pullRequest?: boolean }[]): Promise<string[]> {
   const out: string[] = [], all = policy.roles.approvers;
   // Asked of the tenant now: what was true five minutes ago isn't enough for a deploy.
   clearGroupCache();
   for (const a of approvals) {
     if (a.pullRequest) continue;
     // Each level has people of its own.
-    const own = a.level ? levelPeople(policy, a.level) : all, rule = own.groups.length || own.users.length ? own : all;
-    const groups = a.byRule ? a.inGroups ?? [] : rule.groups, users = a.byRule ? [] : rule.users;
-    if (!groups.length && (a.byRule || !users.length)) continue;
+    const at = [...policy.approval_levels.levels, ...(policy.approval_levels.other_levels ?? [])].filter((l) => l.name === a.levelName), rule = at.length === 1 ? at[0] : at.length ? { groups: at.flatMap((l) => l.groups), users: at.flatMap((l) => l.users) } : all;
+    const groups = rule.groups, users = rule.users;
+    if (!groups.length && !users.length) continue;
     // An address in the list can be anybody's of that name: not decided here.
     if (users.some((u) => same(u, a.approver) || u.includes('@'))) continue;
     let still = false;

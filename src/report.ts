@@ -2,6 +2,7 @@
 import { fewInWords } from './named';
 import { effectsOf } from './reach';
 import { textDiff } from './textdiff';
+import { Proof, kindOf } from './proof';
 import { Weight, notesOf, points, said } from './priority';
 import { movedPeople } from './impact';
 import { partsInWords, rolledBackKeys } from './rollbackpart';
@@ -65,6 +66,9 @@ export function status(run: Run): [string, Tone] {
   if (rules.length && (!run.has('verify.json') || run.load<VerifyResult>('verify.json').passed)) {
     return rules.some((r) => r.state !== 'waiting') ? ['Deployed, but a connector rule is not live', 'bad'] : ['Deployed, connector rule waits for approval in SailPoint', 'warn'];
   }
+  const steps = run.load<{ done?: unknown }[]>('after.json', []).filter((x) => !x.done).length;
+  // Somebody still has something to do in SailPoint: not finished before that.
+  if (steps && run.has('verify.json') && run.load<VerifyResult>('verify.json').passed) return [`Deployed, ${steps === 1 ? '1 step' : `${steps} steps`} still to do`, 'warn'];
   if (run.has('verify.json')) return run.load<VerifyResult>('verify.json').passed ? [`Deployed and verified${heldText}`, held || back ? 'warn' : 'ok'] : ['Post-deployment verification failed', 'bad'];
   if (run.has('deploy.json')) {
     const st = run.load<{ deploy: { status: string } }>('deploy.json').deploy.status;
@@ -100,7 +104,8 @@ export function render(run: Run): string {
   const p = run.load<Plan>('plan.json');
   const [label, tone] = status(run);
   const names = run.load<Record<string, string>>('names.json', {}), who = (u: string): string => (names[u.toLowerCase()] ? `${names[u.toLowerCase()]} (${u})` : u), notes = notesOf(p);
-  const after = run.load<{ ref: string; text: string; by: string; done?: { by: string; at: string } }[]>('after.json', []);
+  const after = run.load<{ ref: string; text: string; by: string; person?: string; done?: { by: string; at: string } }[]>('after.json', []);
+  const shownProof = (q?: Proof): string => (q?.checked ? `<br><span class="meta">${e(q.checked)}</span>${q.call || q.answer ? `<details><summary>How this was checked</summary>${q.call ? `<p><code>${e(q.call)}</code></p>` : ''}${q.answer ? `<pre>${e(q.answer)}</pre>` : ''}</details>` : ''}` : '');
   const noted = (ref?: string): string => { const n = ref ? notes.get(ref) : undefined; return n ? `<br>Note from ${e(who(n.by))}: ${e(n.text)}` : ''; };
   const o: string[] = [
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Change report ${e(run.id)}</title><style>${CSS}</style></head><body>`,
@@ -112,9 +117,9 @@ export function render(run: Run): string {
     '<h2>Scope</h2>',
     `<p>${addedKeys(p).length} added · ${Object.keys(p.modifies).length} modified · ${deletedKeys(p).length ? `${deletedKeys(p).length} deleted · ` : ''}${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
   ];
-  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${e(said(x))}${noted(x.ref)}</li>`);
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${w === 'break' ? `<b>${e(kindOf(x.proof))}:</b> ` : ''}${e(said(x))}${w === 'break' ? shownProof(x.proof) : ''}${noted(x.ref)}</li>`);
   if (of('fix').length) o.push('<h2>Had to be fixed first</h2><ul>', ...of('fix'), '</ul>');
-  o.push(`<h2>Could break something in ${e(p.target)}</h2><ul>`, ...(of('break').length ? of('break') : ['<li>Nothing found.</li>']), '</ul>');
+  o.push(`<h2>Needs attention in ${e(p.target)}</h2><ul>`, ...(of('break').length ? of('break') : ['<li>Nothing needs attention.</li>']), '</ul>');
   if (p.checks) {
     const by = (k: string) => {
       const c = p.checksChosen?.[k as keyof typeof p.checks] ?? 'default';
@@ -137,7 +142,7 @@ export function render(run: Run): string {
     if (p.importCheck.warnings.length) o.push('<ul>', ...p.importCheck.warnings.map((w) => `<li>${e(w)}</li>`), '</ul>');
   }
   for (const sec of coverageSections(p.coverage)) o.push(`<h2>${e(sec.title)}</h2><ul>`, ...sec.lines.map((l) => `<li>${e(l)}</li>`), '</ul>');
-  if (of('look').length) o.push('<h2>Smaller points</h2><ul>', ...of('look'), '</ul>');
+  if (of('look').length) o.push('<h2>Good to know</h2><ul>', ...of('look'), '</ul>');
   if (p.visibility?.length) {
     o.push('<h2>What the sign-ins could see</h2><ul>');
     for (const v of p.visibility) {
@@ -150,7 +155,7 @@ export function render(run: Run): string {
   if (p.kept?.length) o.push('<h2>Good to know</h2><ul>', ...p.kept.map((w) => `<li>${e(w)}</li>`), '</ul>');
   const realAdds = p.adds.filter((k) => !['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR'].includes(k.split('::')[0]));
   if (realAdds.length) o.push('<h3>Added</h3><ul>', ...realAdds.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
-  if (after.length) o.push('<h2>To do after the deployment</h2><ul>', ...after.map((x) => `<li>${e(x.text)} ${x.done ? `Done by ${e(who(x.done.by))}, ${e(x.done.at)}.` : `Not done yet. Written down by ${e(who(x.by))}.`}</li>`), '</ul>');
+  if (after.length) o.push('<h2>To do after the deployment</h2><ul>', ...after.map((x) => `<li>${e(x.text)} ${x.done ? `Done by ${e(who(x.done.by))}, ${e(x.done.at)}.` : `Not done yet. ${e(who(x.person || x.by))} does it.`}</li>`), '</ul>');
   const mods = Object.entries(p.modifies);
   if (mods.length) {
     o.push('<h3>Modified</h3><table><tr><th>Object</th><th>Field</th><th>Production now</th><th>After deploy</th></tr>');

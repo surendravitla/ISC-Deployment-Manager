@@ -6,7 +6,7 @@ import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plain
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { checkPlan, isProduction, levelPeople, openApprovals, requirementsNow, stagesOf, stillToCheck, validApprovers, writersOf } from './policy';
+import { checkPlan, isProduction, levelToFill, openApprovals, requirementsNow, stagesOf, stillToCheck, validApprovers, writersOf } from './policy';
 import { ApprovalRequirement, requirementStates } from './governance';
 import { checkCode } from './priority';
 import { IscClient, IscError } from './client';
@@ -39,10 +39,17 @@ export async function announce(run: Run, policy: Policy, client: IscClient | nul
   }
 }
 
+/** A step after the deployment that nobody has marked as done: asked of the person who does it. */
+export async function remindStep(run: Run, policy: Policy, client: IscClient | null, s: AfterStep): Promise<void> {
+  const p = run.load<Plan>('plan.json'), x = p.ticket || run.id;
+  await announce(run, policy, client, 'deployed', 'reminder', `A step of ${x} is still to do: ${s.text}`, [], { heading: 'Reminder: a step is still to do', tone: 'todo', requester: s.person || s.by,
+    lead: s.text, todo: 'Do it in SailPoint. Then open the deployment and press "Mark as done". Until then the deployment is not finished.', facts: [['To be done by', s.person || s.by], ['Deployed', moment(run.load<pipeline.DeployRecord>('deploy.json').at)]] });
+}
+
 /** The full names of everybody in a deployment. Kept with it, so that its report can say them without asking a tenant. */
 export async function namesInRun(run: Run, client: IscClient | null, more: string[] = []): Promise<Record<string, string>> {
   const p = run.load<Plan>('plan.json'), had = run.load<Record<string, string>>(NAMES_FILE, {});
-  const now = { ...had, ...await fullNames(client, [p.author, ...(p.writers ?? []), p.checked?.by, ...run.load<Approval[]>('approvals.json', []).map((a) => a.approver), ...more]) };
+  const now = { ...had, ...await fullNames(client, [p.author, ...(p.writers ?? []), p.checked?.by, ...run.load<Approval[]>('approvals.json', []).map((a) => a.approver), ...stepsAfter(run).map((x) => x.person), ...more]) };
   if (JSON.stringify(now) !== JSON.stringify(had)) run.save(NAMES_FILE, now);
   return now;
 }
@@ -113,34 +120,37 @@ function lastPlan(run: Run): Plan | null {
   return n ? run.load<Plan | null>(`history/plan-${n}/plan.json`, null) : null;
 }
 
-/** With two levels: the one whose turn it is. */
+const turnsOf = (policy: Policy, p: Plan, approvals: Approval[]): ApprovalRequirement[] => requirementStates(requirementsNow(policy, p), validApprovers(policy, p, approvals, p.bundleHash), approvals);
+/** The level whose turn it is. */
 export function nextLevel(policy: Policy, p: Plan, approvals: Approval[]): ApprovalRequirement | undefined {
-  return requirementStates(requirementsNow(policy, p), validApprovers(policy, p, approvals, p.bundleHash), approvals).find((r) => r.level && !r.met);
+  return requirementStates(requirementsNow(policy, p), validApprovers(policy, p, approvals, p.bundleHash), approvals).find((r) => !r.met);
 }
 /** Only the people of that level are asked, each in the words of their part. */
-export const askedOf = (policy: Policy, r?: ApprovalRequirement, reminder = false): Partial<NoticeContext> => (!r ? (reminder ? { heading: 'Reminder: approval needed' } : {}) : { askedOf: levelPeople(policy, r.level ?? 0),
-  ...(r.level === 1 ? { heading: `${reminder ? 'Reminder: t' : 'T'}echnical review needed`, todo: 'Open the plan and sign in. Review the technical details, then approve it or send it back. Where a manager has to approve too, they are asked after you.' }
-    : { heading: `${reminder ? 'Reminder: a' : 'A'}pproval needed`, todo: `${DECIDE}${r.why ? ` ${r.why}` : ''}` }) });
+export const askedOf = (r?: ApprovalRequirement, all: ApprovalRequirement[] = [], reminder = false): Partial<NoticeContext> => {
+  const first = !!r && all.length > 1 && r.level === all[0].level;
+  return { ...(r ? { askedOf: { groups: r.groups, users: r.users } } : {}), heading: `${reminder ? 'Reminder: ' : ''}${r && all.length > 1 ? `${reminder ? r.name.toLowerCase() : r.name} needed` : reminder ? 'approval needed' : 'Approval needed'}`,
+    todo: `${first ? 'Open the plan and sign in. Review the technical details, then approve it or send it back.' : DECIDE}` };
+};
 
 /** Tells the approvers. Where no approval is needed there is nobody to ask: no message to people, only to the webhook and the ticket. */
 export async function askForApproval(run: Run, policy: Policy, target: IscClient | null, p: Plan, reminder = false): Promise<void> {
-  const names = await namesInRun(run, target);
+  const names = await namesInRun(run, target, policy.roles.deployers.users.slice(0, 5));
   const asks = requirementsNow(policy, p).some((r) => r.count > 0), approvals = run.load<Approval[]>('approvals.json', []), turn = nextLevel(policy, p, approvals);
   await announce(run, policy, target, 'planned', p.author,
     `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { ...asksFor(p, p.author, p.target, { approvals, names, policy, steps: stepsAfter(run) }), details: [], machineOnly: !asks, ...askedOf(policy, turn, reminder) });
+    { ...asksFor(p, p.author, p.target, { approvals, names, policy, steps: stepsAfter(run) }), details: [], machineOnly: !asks, ...askedOf(turn, turnsOf(policy, p, approvals), reminder) });
 }
 
-export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false) {
-  const { rec, tell } = decisionOn(run, policy, client, who, decision, comment, inGroups, sendBack, byRule);
+export async function recordDecision(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false) {
+  const { rec, tell } = decisionOn(run, policy, client, who, decision, comment, inGroups, sendBack, '', levelToFill(policy, run.load<Plan>('plan.json'), run.load<Approval[]>('approvals.json', []), who, inGroups, true));
   await tell();
   return rec;
 }
 
 /** Records a decision. `tell` sends the messages, which takes seconds: call it when the next approver may go on. */
-export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, byRule = false, approverId = '', level = 0, known?: Approval[]) {
-  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, byRule, approverId, level);
+export function decisionOn(run: Run, policy: Policy, client: IscClient | null, who: string, decision: 'approve' | 'reject', comment: string, inGroups: string[] = [], sendBack = false, approverId = '', level: ApprovalRequirement | null = null, known?: Approval[]) {
+  const rec = pipeline.approve(run, who, decision, comment, inGroups, sendBack, approverId, level);
   const plan = run.load<Plan>('plan.json');
   // Where people may approve their own change, approving it says that they read it.
   if (decision === 'approve' && plan.toCheck && plan.checked?.code !== plan.toCheck.code && writersOf(plan).has(who.toLowerCase())) { plan.checked = { code: plan.toCheck.code, by: who, at: new Date().toISOString() }; run.save('plan.json', plan); }
@@ -153,8 +163,8 @@ export function decisionOn(run: Run, policy: Policy, client: IscClient | null, w
     ? { heading: 'Changes requested', tone: 'todo' as const, lead: `${called(names, who)} sent ${ticket} back for changes. Nothing was changed in ${plan.target}.`, todo: 'If this is your deployment, open it, read what to change, and press "Change and plan again". The new plan goes to the approvers automatically.' }
     : missing ? { heading: `Approved, ${missing} more needed`, tone: 'todo' as const, todo: `${more} If you are an approver and have not approved it yet, open the deployment and review it.` }
     : yes && run.has('pipeline.json') ? { todo: 'You don\'t need to do anything. The pipeline deploys it now.' } : {};
-  // The technical review is done: the manager hears of it now, and nobody else gets a message about half an approval.
-  if (yes && level === 1 && next?.level === 2) return { rec, tell: () => askForApproval(run, policy, client, plan) };
+  // One level is done: the people of the next one hear of it now, and nobody else gets a message about half an approval.
+  if (yes && next && next.level !== level?.level) return { rec, tell: () => askForApproval(run, policy, client, plan) };
   const tell = async (alone?: (entry: () => void) => Promise<void>) => announce(run, policy, client, yes ? 'approved' : 'rejected', who,
     yes ? `Approved by ${who}.${missing ? ` ${more}` : ''}` : sendBack ? `Sent back for changes by ${who}.` : `Rejected by ${who}.`, comment ? [`Comment: ${comment}`] : [],
     { ...words(await namesInRun(run, client, [who])), facts: [['Requested by', plan.author], [yes ? 'Approved by' : sendBack ? 'Sent back by' : 'Rejected by', who], [yes ? 'Comment' : sendBack ? 'What to change' : 'Reason', comment]], ...(comment ? { details: [] } : {}) }, alone);
@@ -308,7 +318,7 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
     const waiting = v.waitingForSecrets ?? [], after = stepsAfter(run).filter((x) => !x.done);
     await announce(run, policy, target, 'verify_passed', actor, (rules.length ? `${rules.length === 1 ? 'A connector rule is' : `${rules.length} connector rules are`} not live yet. ` : '') + `All checks passed: ${v.configCheck ? 'every deployed object matches the plan, ' : ''}nothing changed unexpectedly, and no source stopped working.`
       + (waiting.length ? ` ${waiting.length === 1 ? 'One new source waits' : `${waiting.length} new sources wait`} for secrets to be entered in SailPoint.` : ''),
-      [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`), ...after.map((x) => x.text)], {
+      [...rules.map((r) => ruleStateText(r, target.tenantName)), ...waiting.map((s) => `Waiting for secrets: ${s.name}`), ...after.map((x) => `${x.text} ${x.person || x.by} does it.`)], {
         facts: [['Result', deployed(run)], ...whichObjects(run), ['Checks', 'Everything works as planned.'], ['Deployed by', actor]],
         ...(rules.length || waiting.length || after.length ? { todo: 'Finish what is listed below in SailPoint.', tone: 'todo' as const, detailsTitle: 'Left to do in SailPoint' } : {}),
       });
@@ -330,8 +340,8 @@ export async function verifyRun(run: Run, target: IscClient, policy: Policy, act
  * The last word on the change ticket: the evidence is put on it, and it is closed when everything passed in the last stage. A ticket
  * system that is away or refuses it is noted, and never changes how the deployment ended.
  */
-async function finishTicket(run: Run, policy: Policy, actor: string, passed: boolean): Promise<void> {
-  const p = run.load<Plan>('plan.json');
+export async function finishTicket(run: Run, policy: Policy, actor: string, passed: boolean): Promise<void> {
+  const p = run.load<Plan>('plan.json'), open = stepsAfter(run).some((x) => !x.done);
   const step = async (event: string, work: () => Promise<Record<string, unknown> | null>): Promise<void> => {
     try { const done = await work(); if (done) run.audit(event, actor, { system: policy.ticket.system, ...done }); } catch (e) { run.audit('ticket-update-failed', actor, { what: event, error: (e as Error).message }); }
   };
@@ -343,7 +353,8 @@ async function finishTicket(run: Run, policy: Policy, actor: string, passed: boo
     });
   }
   const path = stagesOf(policy), last = !path.length || path[path.length - 1].name === p.stage;
-  if (passed && last) await step('ticket-closed', async () => { const as = await closeTicket(policy, p.ticket, `Deployed and verified by ISC Deployment Manager (${run.id}).`); return as ? { as } : null; });
+  // A step that somebody still does in SailPoint keeps the ticket open, and the last one closes it.
+  if (passed && last && !open) await step('ticket-closed', async () => { const as = await closeTicket(policy, p.ticket, `Deployed and verified by ISC Deployment Manager (${run.id}).`); return as ? { as } : null; });
 }
 
 async function announceRollback(run: Run, policy: Policy, client: IscClient, actor: string, r: pipeline.RollbackRecord, ofSome = false): Promise<void> {

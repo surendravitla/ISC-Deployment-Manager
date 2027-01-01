@@ -88,7 +88,7 @@ test('files saved with a byte order mark (Windows Notepad, PowerShell 5) still l
   const dir = mkdtempSync(join(tmpdir(), 'bom-'));
   const f = join(dir, 'policy.json');
   writeFileSync(f, '﻿{ "min_approvals": 2 }');
-  assert.equal(loadPolicy(f).min_approvals, 2);
+  assert.equal(loadPolicy(f).approval_levels.levels[0].count, 2);
 });
 
 test('a field left out on one side and empty on the other is not a difference', () => {

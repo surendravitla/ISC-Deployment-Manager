@@ -212,8 +212,8 @@ async function main() {
     }, change);
     const saved = await setSettings({
       stages: [{ name: 'Test', target_prefix: 'ISC_DST' }, { name: 'Production', target_prefix: 'ISC_PRD', requires_previous: true }],
-      'people.min_approvals': 1, 'people.forbid_self_approval': true, 'people.forbid_approver_as_deployer': true,
-      'people.authors': { groups: [], users: ['alex.morgan', 'sam.rivera'] }, 'people.approvers': { groups: [], users: ['jordan.lee', 'alex.morgan'] },
+      'people.forbid_approver_as_deployer': true,
+      'people.authors': { groups: [], users: ['alex.morgan', 'sam.rivera'] }, 'people.levels': { check: true, levels: [{ name: 'Approval', groups: [], users: ['jordan.lee', 'alex.morgan'], count: 1, when: 'always' }], other_levels: null },
       'people.deployers': { groups: [], users: ['alex.morgan'] }, 'people.viewers': { groups: [], users: ['casey.jones'] },
       'checks.verify_wait_seconds': 0, 'extras.features.git_export': true, 'extras.features.source_route': true, 'extras.features.owner_choice': true, 'extras.features.deletes': true,
     });
@@ -240,13 +240,13 @@ async function main() {
     await look(admin, 'New deployment', 'new');
     await admin.click('button:has-text("Make the plan")');
     await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 });
-    await admin.waitForSelector('h2:has-text("Needs your attention")');
+    await admin.waitForSelector('h2:has-text("Needs attention")');
     const link = admin.url();
 
     // ------------------------------------------------------------------ reading the plan
     check('strip names the target, amber for test', await admin.locator('.strip.test').innerText().then((t) => t.includes('acme-qa')));
     check('the author cannot approve', await admin.locator('button:has-text("Approve")').count() === 0);
-    check('step bar waits at Approve', await admin.locator('.steps .now b').innerText() === 'Approve');
+    check('step bar waits at the approval', await admin.locator('.steps .now b').innerText() === 'Approval');
     await look(admin, 'Plan', 'plan');
     for (const [tab, pic, heading] of [['What changes', 'changes', 'What changes in acme-qa'], ['Who is affected', 'people', 'People affected by each object'], ['Evidence', 'evidence', 'What happened']]) {
       await admin.click(`.tabs button:has-text("${tab}")`);

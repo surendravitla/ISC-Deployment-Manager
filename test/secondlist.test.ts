@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { looksRenamed, nearlyThere } from '../src/analysis';
-import { approvalRequirements, peopleAffected, riskOf } from '../src/governance';
+import { peopleAffected, riskOf } from '../src/governance';
 import { userPlaces } from '../src/coverage';
 import { plainSecrets } from '../src/planchecks';
 import { loadPolicy } from '../src/policy';
@@ -59,18 +59,16 @@ test('people who hold something whose contents change, or are in a state that do
   const analysis = { access: [{ gained: 3, lost: 2, holders: 50, accessAdded: ['ENTITLEMENT:x'], accessRemoved: [] }, { holders: 900, accessAdded: [], accessRemoved: [] }],
     lifecycle: [{ change: 'changed', changes: ['Now: Disable accounts'], peopleInState: 40 }, { change: 'changed', changes: [], peopleInState: 1000 }], findings: [] } as any;
   assert.equal(peopleAffected(analysis), 95);
-  const policy = { ...loadPolicy('none.json'), approval_rules: [{ name: 'Many', when: { people_over: 90 }, require: { count: 2 } }] } as any;
-  const keys = ['ACCESS_PROFILE::A'], risk = riskOf(keys, analysis as any);
-  assert.ok(approvalRequirements(policy, keys, risk as any, analysis, 'target').some((r) => r.name === 'Many'));
 });
 
-test('an extra approval for a stage alone is asked for there, and nowhere else; with types too, only for those', async () => {
-  const { approvalRequirements } = await import('../src/governance');
-  const { loadPolicy } = await import('../src/policy');
-  const policy = { ...loadPolicy(), approval_rules: [
-    { name: 'Production', when: { stages: ['prod'] }, require: { groups: ['Owners'] } }, { name: 'Roles there', when: { stages: ['prod'], types: ['ROLE'] }, require: { groups: ['Owners'] } }] } as any;
-  const names = (key: string, stage: string) => approvalRequirements(policy, [key], { level: 'low' } as any, undefined, stage).slice(1).map((r) => r.name);
-  assert.deepEqual([names('TRANSFORM::A', 'prod'), names('ROLE::A', 'prod'), names('ROLE::A', 'qa')], [['Production'], ['Production', 'Roles there'], []]);
+test('approval rules of an older version become levels: nobody is asked less than before, and the settings say so', () => {
+  const f = join(process.cwd(), 'old-policy.json'), read = (x: object) => { writeFileSync(f, JSON.stringify(x)); return loadPolicy(f); };
+  const two = [{ name: 'test' }, { name: 'prod' }].map((x) => ({ ...x, target_prefix: 'ISC_DST' })), rule = (name: string, when: object, count = 1) => ({ name, when, require: { groups: [`${name} group`], count } });
+  const p = read({ min_approvals: 2, roles: { approvers: { users: ['ada', 'ben'] } }, stages: two, approval_rules: [rule('Production', { stages: ['prod'] }), rule('Many', { people_over: 30 }, 2), rule('Roles', { types: ['ROLE'] })] });
+  assert.deepEqual(p.approval_levels.levels.map((l) => [l.name, l.count, l.when, l.groups, l.users]), [['Approval', 2, 'always', [], ['ada', 'ben']], ['Production', 1, 'production', ['Production group'], []], ['Many, Roles', 2, 'always', ['Many group', 'Roles group'], []]]);
+  assert.deepEqual([p.carried, p.approval_levels.other_levels], [['Production', 'Many', 'Roles'], null]);
+  assert.deepEqual(read({ min_approvals: 0 }).approval_levels.levels, []);
+  assert.deepEqual(read({ deploy_via: 'auto' }).approval_levels.levels.map((l) => l.count), [1]);
 });
 
 test('renamed objects and names that differ by accents are pointed out; unlike objects and empty ones are not', () => {

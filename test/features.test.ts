@@ -146,7 +146,7 @@ test('approvals by risk: source changes also need a security approver', async ()
   policy({ approval_rules: [{ name: 'Security review', when: { types: ['SOURCE', 'RULE', 'WORKFLOW'] }, require: { count: 1, groups: ['Security Approvers'] } }] });
   const id = await create();
   let d = await decide(o(), id, approver, 'approve');
-  assert.deepEqual(d.approval.requirements.map((r) => [r.name, r.met]), [['Independent approval', true], ['Security review', false]]);
+  assert.deepEqual(d.approval.requirements.map((r) => [r.name, r.met]), [['Approval', true], ['Security review', false]]);
   d = await getDeployment(o(), id, deployer);
   assert.match(d.actions.cannotDeployReason!, /Security review: needs 1 approval from group "Security Approvers"; has 0/);
   // Dave isn't an approver, but the security rule names his group.

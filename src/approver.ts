@@ -1,23 +1,24 @@
 /**
  * A plan for somebody who decides and need not be technical: who wants what, whether people or what is there already are touched, and how
- * risky it is. No field names, nothing to check: the developer does that, and reads the whole plan. What could
- * break something is said to both: whoever decides never sees less risk than the developer.
+ * risky it is. No field names, nothing to check: the developer does that, and reads the whole plan. What needs
+ * attention is said to both: whoever decides never sees less risk than the developer.
  */
 import type { Plan } from './pipeline';
 import type { Approval, Policy } from './policy';
-import { isProduction, validUntil } from './policy';
+import { isProduction, validDays, validUntil } from './policy';
 import { called } from './fullnames';
 import { moment } from './ratelimit';
 import { notesOf, points, riskNow, said } from './priority';
+import { checkedLine, kindOf } from './proof';
 import { plainKeys, TYPE_LABELS } from './words';
 
 /** A step somebody does in SailPoint after the deployment, written down by the developer. */
-export interface AfterStep { ref: string; text: string; by: string; at: string; done?: { by: string; at: string } }
+export interface AfterStep { ref: string; text: string; by: string; /** Who does it, by user name. */ person?: string; at: string; done?: { by: string; at: string } }
 
 export interface InBrief {
   headline: string;
-  /** What could break something, in plain words, each with the developer's note and the step planned for it. */
-  attention: { ref: string; text: string; note: string | null; by: string | null; step: string | null }[];
+  /** What needs attention: found in a tenant with what was read, or what can't be checked and why. Each with the developer's note and the step planned for it. */
+  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; step: string | null }[];
   lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
   /** Who gets or loses access, the first ones by name. */
   people: { what: string; total: number; names: string[] }[];
@@ -33,12 +34,11 @@ const some = (x: number, one: string, many = `${one}s`): string => `${n(x)} ${x 
 const and = (l: string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
 const kind = (k: string): string => { const t = TYPE_LABELS[k.split('::')[0]] ?? k.split('::')[0].toLowerCase().replace(/_/g, ' '); return /^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t; };
 
-/** Who gave the technical review, for the manager who approves after it. */
-export function reviewed(approvals: Approval[], bundleHash: string, names: Record<string, string> = {}): string {
-  const a = approvals.filter((x) => x.decision === 'approve' && !x.lapsed && x.level === 1 && x.bundleHash === bundleHash);
-  if (!a.length) return '';
-  if (a[0].pullRequest) return a[0].comment;
-  return `Approved by ${and(a.map((x) => called(names, x.approver)))}.${a[0].comment.trim() ? ` "${a[0].comment.trim().slice(0, 300)}"` : ''}`;
+/** Who approved at the levels so far, one line for each. */
+export function reviewed(approvals: Approval[], bundleHash: string, names: Record<string, string> = {}): { name: string; text: string }[] {
+  const by = new Map<string, Approval[]>();
+  for (const a of approvals.filter((x) => x.decision === 'approve' && !x.lapsed && x.level && x.bundleHash === bundleHash)) by.set(a.levelName ?? `Level ${a.level}`, [...(by.get(a.levelName ?? `Level ${a.level}`) ?? []), a]);
+  return [...by].map(([name, l]) => ({ name, text: l[0].pullRequest ? l[0].comment : `Approved by ${and(l.map((x) => called(names, x.approver)))}.${l.filter((x) => x.comment.trim()).map((x) => ` "${x.comment.trim().slice(0, 300)}"`).join('')}` }));
 }
 
 const nameOf = (k: string): string => k.split('::').slice(1).join('::');
@@ -50,17 +50,18 @@ function named(keys: string[], most = 4): string {
 const upper = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-/** When it is deployed, as far as anybody can know before. */
-export function whenDeployed(policy: Policy, stage: string, tool = ''): string {
-  const here = <T extends { stages?: string[] }>(l: T[] = []) => l.filter((x) => !x.stages?.length || x.stages.includes(stage)), today = new Date().toISOString().slice(0, 10);
-  const windows = here(policy.change_windows), frozen = here(policy.freeze_periods).find((f) => f.from <= today && today <= f.to);
-  return [tool ? `As soon as it is approved, by ${tool}.` : 'After the approval, when a deployer starts it.',
+/** When it goes live, and who starts it. */
+export function whenDeployed(policy: Policy, p: Pick<Plan, 'stage' | 'plannedFor'>, names: Record<string, string> = {}, tool = ''): string {
+  const here = <T extends { stages?: string[] }>(l: T[] = []) => l.filter((x) => !x.stages?.length || x.stages.includes(p.stage ?? 'target')), today = new Date().toISOString().slice(0, 10);
+  const windows = here(policy.change_windows), frozen = here(policy.freeze_periods).find((f) => f.from <= today && today <= f.to), d = policy.roles.deployers;
+  const who = [...d.users.map((u) => called(names, u)), ...d.groups.map((g) => `somebody of the group ${g}`)], by = !who.length ? 'a deployer' : who.length > 3 ? `one of ${n(who.length)} deployers` : who.join(' or ');
+  return [tool ? `As soon as it is approved, by ${tool}.` : p.plannedFor ? `Planned for ${moment(p.plannedFor)}, by ${by}.` : `No date is set. ${upper(by)} starts it after the approval.`,
     windows.length ? `Only in the deploy window: ${windows.map((w) => `${w.days?.length ? `${w.days.map((d) => DAYS[d - 1]).join(', ')}, ` : 'every day, '}${w.start} to ${w.end} (${w.time_zone || 'UTC'})`).join('; ')}.` : '',
     frozen ? `Not before ${frozen.to} is over, because deployments are stopped until then.` : ''].filter(Boolean).join(' ');
 }
-export function approvalCounts(policy: Policy): string {
-  const t = validUntil(policy, new Date());
-  return t ? `${policy.approval_valid_days} days, until ${moment(t)} if you approve now. A new plan needs a new approval.` : 'Until the plan changes. A new plan needs a new approval.';
+export function approvalCounts(policy: Policy, p: Plan): string {
+  const t = validUntil(policy, new Date(), p), days = validDays(policy, p);
+  return t ? `${days} ${days === 1 ? 'day' : 'days'}, until ${moment(t)} if you approve now. A new plan needs a new approval.` : 'Until the plan changes. A new plan needs a new approval.';
 }
 
 export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOptions = {}): InBrief {
@@ -97,17 +98,19 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   if (gone.length) lines.push({ kind: 'bad', label: 'Deleted', text: `${upper(named(gone, 10))}.` });
   if (!change.length && !gone.length) lines.push({ kind: 'ok', label: 'Existing objects', text: `Nothing in ${tenant} is changed or deleted.` });
 
+  const rules = [...create, ...change].filter((k) => k.startsWith('CONNECTOR_RULE::')).map(nameOf);
+  if (rules.length) lines.push({ kind: 'ok', label: 'In SailPoint', text: `SailPoint will also ask for approval of ${rules.length === 1 ? 'this rule' : 'these rules'} in the tenant.` });
+
   const notes = notesOf(p), breaks = points(p, []).filter((x) => x.weight === 'break');
-  const attention = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, text: plainKeys(said(x)), note: note?.text ?? null, by: note ? called(names, note.by) : null, step: o.steps?.find((s) => s.ref === x.ref)?.text ?? null }; });
+  const attention = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
 
   const level = riskNow(p)?.level ?? 'low', heavy = [...new Set(all.filter((k) => /^(IDENTITY_PROFILE|SOURCE|LIFECYCLE_STATE|ROLE|ACCESS_PROFILE|SOD_POLICY|ORG_CONFIG|AUTH_ORG)::/.test(k)).map(kind))].slice(0, 2);
   const undo = gone.some((k) => /^(SOURCE|ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|GOVERNANCE_GROUP)::/.test(k)) ? 'Not everything can be brought back.' : 'It can be undone.';
-  const because = [breaks.length ? `${breaks.length === 1 ? 'one point' : `${n(breaks.length)} points`} could break something` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^[aeiou]/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
+  const found = breaks.filter((x) => x.proof?.kind !== 'cant').length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^[aeiou]/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
   lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.join(', and ')}` : ''}. ${undo}` });
 
-  const review = reviewed(o.approvals ?? [], p.bundleHash, names);
-  if (review) lines.push({ kind: 'ok', label: 'Technical review', text: review });
+  for (const x of reviewed(o.approvals ?? [], p.bundleHash, names)) lines.push({ kind: 'ok', label: x.name, text: x.text });
   const from = o.from || p.from, facts: [string, string][] = ([['From', p.rename ? '' : from ?? ''], ['To', `${tenant}${production ? ' (Production)' : p.stage && p.stage !== 'target' ? ` (${p.stage})` : ''}`],
-    ...(o.policy ? [['When', whenDeployed(o.policy, p.stage ?? 'target', o.tool)], ['Approval valid', approvalCounts(o.policy)]] : [])] as [string, string][]).filter(([, v]) => v);
+    ...(o.policy ? [['When', whenDeployed(o.policy, p, names, o.tool)], ['Approval valid', approvalCounts(o.policy, p)]] : [])] as [string, string][]).filter(([, v]) => v);
   return { headline, attention, lines, people, facts, production };
 }
