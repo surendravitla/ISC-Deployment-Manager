@@ -27,7 +27,9 @@ export function technicalNames(text: string, known: string[]): string[] {
   for (const m of text.matchAll(MARK)) {
     const before = text.slice(0, m.index), low = before.toLowerCase();
     const name = known.filter((n) => n && low.endsWith(n.toLowerCase()) && !/[\p{L}\p{N}]/u.test(before[before.length - n.length - 1] ?? '')).sort((a, b) => b.length - a.length)[0]
-      ?? /["'`>]([^"'`<>\r\n]{1,128})$/.exec(before)?.[1];
+      ?? /["'`>]([^"'`<>\r\n]{1,128})$/.exec(before)?.[1]
+      // Neither a known name nor in quotes: what stands there since the last sign. Too much of it is asked about, and never passed over.
+      ?? /(?:^|[\r\n\t:;,=|()[\]{}]\s*)([^\r\n\t:;,=|()[\]{}"'`<>]{1,128})$/.exec(before)?.[1]?.trim();
     if (name) out.add(before.slice(before.length - name.length) + m[0]);
   }
   return [...out];
@@ -94,15 +96,19 @@ export async function technicalName(client: IscClient, source: Listed): Promise<
  * "yes" writes the target's name, "no" leaves the text as it is.
  */
 export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | null; target: IscClient; names: Names; known: string[]; touched: (key: string) => boolean; answers: Record<string, 'yes' | 'no'>; now?: ExportDoc }): Promise<{ bundle: ExportDoc; applied: AppliedSubstitution[]; questions: NameQuestion[] }> {
+  const known = [...new Set([...o.known, ...(o.now?.objects ?? []).filter((x) => x.self?.type === 'SOURCE' && x.self.name).map((x) => String(x.self!.name))])];
   const found: { key: string; path: string; full: string }[] = [];
   for (const it of bundle.objects) {
     if (!o.touched(keyOf(it)) || !JSON.stringify(it.object ?? {}).toLowerCase().includes('[source')) continue;
-    for (const [path, text] of textsOf(it.object)) for (const full of technicalNames(text, o.known)) found.push({ key: keyOf(it), path, full });
+    for (const [path, text] of textsOf(it.object)) for (const full of technicalNames(text, known)) found.push({ key: keyOf(it), path, full });
   }
   if (!found.length) return { bundle, applied: [], questions: [] };
   const there = await list(o.target), here = o.source ? await list(o.source).catch(() => []) : [];
   const inTarget = new Map<string, { to: string; why: NonNullable<NameQuestion['why']> | 'right' }>();
   for (const full of new Set(found.map((f) => f.full))) {
+    // The target's own, also of a source that was renamed there since.
+    const its0 = there.find((s) => near(full, s.created) < 5000);
+    if (its0) { const t = await technicalName(o.target, its0); if (t && same(t, full)) { inTarget.set(full, { to: t, why: 'right' }); continue; } }
     // By the time in it, when the source was renamed after it was made.
     const byTime = here.find((s) => near(full, s.created) < 5000), byName = byTime ? undefined : here.find((s) => same(s.name, nameOf(full)));
     // Without a time in it: another source can have taken that name since. Which one is meant is asked of the sandbox's log, and never guessed.
@@ -136,4 +142,18 @@ export function technicalBlocker(q: NameQuestion, tenant: string): string {
   if (q.why === 'taken') return `${where} In the sandbox, another source is called ${q.to} now, so the app can't tell which source is meant. Look it up in SailPoint and correct the text, or confirm that it is right as it is.`;
   if (q.why === 'not-in-log') return `${where} The app could not find the one of ${q.to}: the activity log in ${tenant} doesn't show it. Look it up in SailPoint, or confirm that it is right as it is.`;
   return `${where} In ${tenant} it is "${q.to}". ${q.mayChange ? 'Change it, or' : 'The app does not change the code of a cloud rule. Correct the code, or'} confirm that it is right as it is.`;
+}
+
+/**
+ * A new source gets a technical name of its own. What is in the tenant already and still has the one of an earlier source of that name, which was
+ * deleted, goes on looking for a source that is gone: said for each new source.
+ */
+export function oldTechnicalNames(target: ExportDoc, created: string[], tenant: string): { id: string; key: string; text: string }[] {
+  const out: { id: string; key: string; text: string }[] = [];
+  for (const name of created) {
+    const uses = target.objects.filter((x) => x.self?.type !== 'SOURCE' && JSON.stringify(x.object ?? {}).toLowerCase().includes(`${JSON.stringify(name).slice(1, -1).toLowerCase()} [source`)
+      && [...textsOf(x.object).values()].some((t) => technicalNames(t, [name]).some((f) => same(nameOf(f), name)))).map(keyOf);
+    if (uses.length) out.push({ id: `old-technical:SOURCE::${name}`, key: `SOURCE::${name}`, text: `${uses.slice(0, 5).join(', ')}${uses.length > 5 ? ` and ${uses.length - 5} more` : ''} in ${tenant} ${uses.length === 1 ? 'uses' : 'use'} the technical name of an earlier source called ${name}. SailPoint gives the new source another one. After the deployment, correct it there, or ${uses.length === 1 ? 'it finds' : 'they find'} no source.` });
+  }
+  return out;
 }

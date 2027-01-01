@@ -3,7 +3,7 @@ import { fieldWords } from './words';
 import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, codeBlocker, nameNotes, textBlocker, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
 import { addressCautions, ownAddress } from './tenantaddress';
 import { Rename, asRenamed, nameBack, namesOf as renameNames, renameCautions, renameNow } from './rename';
-import { askTechnical, asThere, technicalBlocker } from './technames';
+import { askTechnical, asThere, oldTechnicalNames, technicalBlocker } from './technames';
 import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
@@ -869,7 +869,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     ]),
     visibility,
     ...(called.renamed.length ? { renamed: called.renamed } : {}), ...(o.rename ? { rename: o.rename } : {}), ...(nameSaid.questions.length ? { nameQuestions: nameSaid.questions } : {}), ...(o.fromTarget || o.bringsBack ? { fromTarget: true } : {}),
-    cautions: saidOnce([...(o.credential?.caution ? [{ id: 'credential', key: '', text: o.credential.caution }] : []), ...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))), ...(o.policy ? practiceCautions(o.policy, bundle, touched) : []),
+    cautions: saidOnce([...(o.credential?.caution ? [{ id: 'credential', key: '', text: o.credential.caution }] : []), ...takesBack(run, target.tenantName, modifies), ...oldTechnicalNames(targetExport, res.onlyLeft.filter((k) => k.startsWith('SOURCE::')).map((k) => k.slice(8)), target.tenantName), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))), ...(o.policy ? practiceCautions(o.policy, bundle, touched) : []),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
       ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
       ...addressesInside(bundle.objects.filter((x) => touched.has(keyOf(x))), targetExport, target.tenantName, stage, toldPlaces), ...(readOnly ? [{ id: 'read-only', key: '', text: 'Read-only mode: this plan can be read and approved but not deployed. Source connection tests and SailPoint\'s import preview were left out, because they need rights to change the target.' }] : []), ...pc.cautions.filter((c) => !isTold(c)), ...standInCautions(ow.used, target.tenantName), ...(blocksMissing && !exception ? [] : unfilled), ...(exception ? [{ id: 'values-exception', key: '', text: `Exception asked for by ${o.author}: deploy without some values or passwords of ${target.tenantName}. Reason: ${exception}. Such a source can't connect until they are entered.` }] : []), ...(cv?.cautions ?? []).filter((c) => !isTold(c)), ...visibility.flatMap((v) => v.cautions.map((c) => ({ ...c, key: '' })))]),

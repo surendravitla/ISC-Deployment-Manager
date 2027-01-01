@@ -517,6 +517,19 @@ test('the technical name of a source that was renamed since: in production, in t
   env.sbx.events.push(log(`HR-NonProd [source-${t0 + 7_200_050}]`));
   const r = await plan('E5', ['CONNECTOR_RULE::Look']);
   assert.ok(JSON.stringify(r.modifies).includes(there) && !(r.blockers ?? []).length, 'still the renamed source');
+  // The one of production written as it is, without quotes: right, also after the rename.
+  env.sbx.add(item('TRANSFORM', 'Note', { name: 'Note', type: 'static', attributes: { value: `second version: ${there}` } }));
+  assert.deepEqual((await plan('E7', ['TRANSFORM::Note'])).blockers ?? [], []);
+  env.prd.add(item('TRANSFORM', 'Note', { name: 'Note', type: 'static', attributes: { value: there } }));
+  // The source was deleted and made again: its technical name is another one, and what production has is wrong now.
+  env.prd.objects['SOURCE::People-Prod'].object!.created = at(t0 + 172_800_000); env.prd.events.push(log(`People-Prod [source-${t0 + 172_800_050}]`));
+  (env.sbx.objects['TRANSFORM::Note'].object as any).attributes.value = `third version: People-Prod [source-${t0 + 86_400_120}]`;
+  (env.prd.objects['TRANSFORM::Note'].object as any).attributes.value = `People-Prod [source-${t0 + 86_400_120}]`;
+  assert.match((await plan('E8', ['TRANSFORM::Note'])).blockers.join(), new RegExp(`uses the source name "People-Prod \\[source-${t0 + 86_400_120}\\]".* it is "People-Prod \\[source-${t0 + 172_800_050}\\]"`));
+  // Made again by a deployment: what production still has under the earlier source's technical name is said, also when it isn't deployed.
+  env.prd.add(item('CONNECTOR_RULE', 'Left', { name: 'Left', type: 'BuildMap', signature: { input: [], output: null }, sourceCode: { version: '1.0', script: `return idn.get("Payroll-Prod [source-${t0}]");` } }));
+  env.sbx.add(item('SOURCE', 'Payroll-NonProd', { name: 'Payroll-NonProd', owner, created: at(t0), connectorAttributes: {} }));
+  assert.match((await plan('E9', ['SOURCE::Payroll-NonProd'])).cautions.map((c: any) => c.text).join('\n'), /CONNECTOR_RULE::Left in .* uses the technical name of an earlier source called Payroll-Prod\. SailPoint gives the new source another one/);
   // Without a number nothing tells them apart: said, and never guessed.
   rule('Old', 'HR-NonProd [source]');
   assert.match((await plan('E6', ['CONNECTOR_RULE::Old'])).blockers.join(), /another source is called HR-NonProd now, so the app can't tell which source is meant/);
