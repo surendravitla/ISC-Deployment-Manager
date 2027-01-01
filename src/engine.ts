@@ -1018,8 +1018,8 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   }
   else if (!viewer) reason = 'Sign in to approve.';
   else if (open && (policy.forbid_self_approval || !writers.has(viewer.name.toLowerCase()))) reason = `${p.author} has to check ${open === 1 ? 'a technical point' : `${open} technical points`} of this plan first. You can approve it after that.`;
-  else if (policy.forbid_self_approval && p.toCheck && p.checked?.code === p.toCheck.code && p.checked.by.toLowerCase() === viewer.name.toLowerCase()) reason = "You checked the technical points of this plan, so somebody else has to approve it.";
   else if (policy.forbid_self_approval && writers.has(viewer.name.toLowerCase())) reason = "You wrote this change, so you can't approve it.";
+  else if (policy.forbid_self_approval && p.toCheck && p.checked?.code === p.toCheck.code && p.checked.by.toLowerCase() === viewer.name.toLowerCase()) reason = "You checked the technical points of this plan, so somebody else has to approve it.";
   else if (valid.has(viewer.name.toLowerCase()) && !(await addsAGroup(o, policy, p, !!link, viewer, valid, approvals))) reason = "You've already approved this change.";
   else if (link && link.approveIn !== 'app') reason = `Approved in ${link.tool}, not here.`;
   else if (link && (reason = await pipelineApprover(o, policy, link, viewer))) { /* said */ }

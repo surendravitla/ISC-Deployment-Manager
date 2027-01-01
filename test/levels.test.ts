@@ -27,6 +27,7 @@ const plan = async (keys: string[], more: object = {}): Promise<string> => {
 };
 const see = (id: string, name: string) => getDeployment(o(), id, who(name));
 const to = (): string[][] => sentEmails.splice(0).map((m) => m.to.map((x: any) => x.address).sort());
+const sentWord = (d: any): string => String(d.approval.cannotDecideReason);
 const RISKY = ['GOVERNANCE_GROUP::Acme Team'], PLAIN = ['TRANSFORM::Acme T'];
 
 beforeEach(async () => {
@@ -46,12 +47,13 @@ test('the developer checks the technical points before anybody is asked; the app
   const id = await plan(RISKY);
   const mine = await see(id, 'avery');
   assert.deepEqual([mine.status, mine.approval.check?.open, mine.approval.check?.mine, to()], ['Waiting for the developer', true, true, []]);
+  assert.match(sentWord(await see(id, 'avery')), /has to check/);
   assert.match((await see(id, 'ada')).approval.cannotDecideReason!, /avery has to check .* first\. You can approve it after that/);
   assert.deepEqual(await approvalQueue(o(), who('ada')), []);
   await assert.rejects(decide(o(), id, who('ada'), 'approve'), /has to check/);
   await assert.rejects(sendForApproval(o(), id, who('ada')), /made this change has to check it/);
   const sent = await sendForApproval(o(), id, who('avery'));
-  assert.equal(sent.status, 'Waiting for approval');
+  assert.deepEqual([sent.status, sentWord(sent)], ['Waiting for approval', "You wrote this change, so you can't approve it."]);
   const mail = sentEmails[0];
   assert.match(mail.text, /avery wants to add the .*Acme Team in acme/);
   assert.ok(mail.text.length < 900 && !/Warning|Worth knowing|no members yet/.test(mail.text), mail.text);
@@ -117,6 +119,15 @@ test('two levels: sent back by the colleague, planned again from the start; the 
   policy({ ...two, check: false, manager_when: 'high' });
   const small = await plan(PLAIN, { ticket: 'LOW' });
   assert.equal((await decide(o(), small, who('ben'), 'approve')).status, 'Approved, not deployed');
+  // Named one by one and not by a group: each gets the message at their turn, by the address SailPoint has.
+  for (const n of ['ada', 'moe']) env.prd.addIdentity(`id-${n}`, n, 'Employees', { name: n, email: `${n}@acme.example` });
+  for (const n of ['ada', 'moe']) env.prd.identities[`id-${n}`].attributes = { email: `${n}@acme.example` };
+  policy({ ...two, check: false, peer: { groups: [], users: ['ada'] }, manager: { groups: [], users: ['moe'] } });
+  to();
+  const byName = await plan(PLAIN, { ticket: 'NAMED' });
+  assert.deepEqual(to(), [['ada@acme.example']]);
+  await decide(o(), byName, who('ada'), 'approve');
+  assert.deepEqual(to(), [['moe@acme.example']]);
   // Switched on after an approval: the manager is asked as well.
   policy({ check: false });
   const late = await plan(PLAIN, { ticket: 'LATE' });

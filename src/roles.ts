@@ -162,7 +162,9 @@ export async function adminEmails(policy: Policy, client: IscClient | null): Pro
 
 /** Email addresses of everyone who may approve, for notifications. */
 export async function approverEmails(policy: Policy, client: IscClient | null): Promise<string[]> {
-  const out = new Set<string>(policy.roles.approvers.users.filter((u) => u.includes('@')));
+  const out = new Set<string>();
+  // Named by the name they sign in with, or by their address.
+  for (const u of policy.roles.approvers.users) for (const e of await emailOf(u, client)) out.add(e);
   for (const g of policy.roles.approvers.groups) {
     if (!client) break;
     try {
