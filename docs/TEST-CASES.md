@@ -609,7 +609,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 451 | Levels where the same people are needed twice, or an author is needed | Not saved for Production, with the level, the number and the names. Said on the page for other targets | strict, screens | Not yet |
 | 452 | A person the plan looked for was created before the deployment | The checks run again before the first write. The point shows as changed or solved, on the page and in the evidence | strict, screens | Not yet |
 | 453 | Something new in the target between the approval and the deployment | Nothing is written, the plan goes back to its developer and needs a new approval | strict | Not yet |
-| 454 | "Mark as done" while the group is still empty | Not done: who said it and how many members there are. Reminders go on. Once there are members, the app closes the step by itself | strict, levels, screens | Not yet |
+| 454 | "Mark as done" while people the step names are missing | Not done: who said it and who is missing, by email address. Reminders go on. Once all are there, the app closes the step by itself | strict, levels, screens | Not yet |
 | 455 | A note that says something the group can't do yet | Beside the note stands how it is when this deploys: 0 members | levels, screens | Not yet |
 | 456 | How strict, and the levels | No approval is 0 levels, a second person 1, Strict 2 or more with a ticket and only this copy. Any other mix shows as Custom | screens | Not yet |
 | 457 | With Strict, one admin changes the approval rules | Waits for a second admin. Approvers and admins get an email. Confirmed or refused, it is in the activity, and the next change reports name it | strict, screens | Not yet |
@@ -618,3 +618,8 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 460 | Two and three levels in a pipeline, approved in the app | The review is level 1, and the app asks for the others in their order | pipelineapp | Not yet |
 | 461 | Started more than 4 hours before or after the planned time | Said at the button, and in the change report | strict, screens | Not yet |
 | 462 | The email to an approver | Says why this person is asked | screens | Not yet |
+| 463 | A point is worse at the deployment than in the plan: more is missing, more people lose access, a higher risk | Nothing is written. Its developer and its approvers get both versions, the old note is not enough, and the next approver reads the difference first | strict, screens | Not yet |
+| 464 | A few people more or less than in the plan | Shown, and the deployment goes on | strict | Not yet |
+| 465 | Strict, and a level only for riskier changes | Two levels always apply to Production. Otherwise it is Custom | screens | Not yet |
+| 466 | Nobody confirms a change of the approval rules | It lapses after the days an approval for Production is valid. Said by email, in the activity and in the next change reports | strict | Not yet |
+| 467 | People's access changes in Production and no test identities are chosen | The plan recommends one or two | screens | Not yet |
