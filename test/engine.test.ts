@@ -8,7 +8,7 @@ let env: Env;
 beforeEach(async () => { env = await setup(); await planCHG1(); });
 afterEach(async () => { await env.stop(); });
 
-const o = { runsDir: 'runs', dataDir: '.', policyPath: null };
+const o = { runsDir: 'runs', dataDir: '.', policyPath: 'policy.json' };
 const v = (name: string) => ({ name });
 
 async function rejectsWith(p: Promise<unknown>, status: number, text?: RegExp): Promise<void> {

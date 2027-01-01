@@ -119,7 +119,7 @@ test('many people: from how many to how many, never "nobody" from a few, and the
   await cli('plan', '--bundle', 'bundle.json', '--run', 'runs/R3', '--ticket', 'R3', '--author', 'a');
   let a = JSON.parse(readFileSync('runs/R3/plan.json', 'utf8')).analysis;
   const what = (k: string): any => a.reach.find((r: any) => r.key === k);
-  assert.match(what('IDENTITY_PROFILE::Staff').what, /We checked 40 people, and none of them gets a new lifecycle state\. We did not check all 80, so up to \d+ people still could\./);
+  assert.match(what('IDENTITY_PROFILE::Staff').what, /We checked 40 people, and none of them gets a new lifecycle state\. The other 40 were not checked\./);
   assert.match(what('IDENTITY_PROFILE::New Staff').what, /7,000 accounts/);
   assert.match(JSON.stringify(a.findings), /checked 40 people picked at random/);
   const flows = a.findings.filter((f: any) => f.key.startsWith('WORKFLOW::')).map((f: any) => [f.key, /about ([\d,]+) times/.exec(f.message)?.[1]]);
@@ -307,9 +307,9 @@ test('a large profile: SailPoint is asked about 300 people, the app works out th
   const theirs = await planned('R2');
   assert.deepEqual([theirs.sample.looked, theirs.sample.own ?? 0, theirs.asked], [300, 0, 300]);
   assert.match(theirs.what, /This is an estimate from 300 people picked at random/);
-  assert.match(theirs.what, /The rule of the role Lab \(department\) uses a value that changes\. None of the people we checked gets or loses it, but other people could\./);
+  assert.match(theirs.what, /The rule of the role Lab \(department\) uses a value that changes\. None of the people we checked gets or loses it\. The others were not checked\./);
   assert.deepEqual(theirs.points.map((x) => x.weight), ['look']);
-  assert.match(theirs.points[0].text, /^Some people could get or lose a role\. .*the role Lab depends on department\. The app checked 300 of 900 people, and none of them is affected\./);
+  assert.match(theirs.points[0].text, /^Values in the identity profile "Staff" change, and the role Lab depends on department\. The app checked 300 of 900 people, and none of them gets or loses it\./);
   // One person has two accounts on the source: SailPoint is asked.
   prd.accountRows[id] = [...rows, { ...rows[700], next: 'Office' }]; prd.accountCounts[id] = 901;
   const two = await planned('R3');

@@ -321,7 +321,7 @@ export function shownAlready(bundle: ExportDoc, there: ExportDoc): { key: string
 
 export const textBlocker = (q: NameQuestion, tenant: string): string => `${q.key} has the name "${q.from}" in a text (${q.path}). In ${tenant} the name is "${q.to}". Should this text change too? Choose "Change it" or "Leave it".`;
 
-export const codeBlocker = (q: NameQuestion, tenant: string): string => `The code of ${q.key} uses the name "${q.from}" (${q.path}). In ${tenant} the name is "${q.to}", so the code may stop working there. The app does not change code. Correct the code, or confirm that it is right as it is.`;
+export const codeBlocker = (q: NameQuestion, tenant: string): string => `The code of ${q.key} uses the name "${q.from}" (${q.path}). In ${tenant} the name is "${q.to}", so the code asks for a name that isn't there. The app does not change code. Correct the code, or confirm that it is right as it is.`;
 
 /** What somebody has to know or answer about the names before the deploy. `touched`: what is created or changed. */
 export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, touched: Set<string>, answers: Record<string, NameAnswer> = {}, /** Every text has to be answered: one object gets another name in its own tenant. */ every = false): { blockers: string[]; cautions: { id: string; key: string; text: string }[]; questions: NameQuestion[] } {

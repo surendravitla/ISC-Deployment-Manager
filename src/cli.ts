@@ -355,6 +355,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
   if (cmd !== 'plan' && cmd !== 'deploy' && str(a, 'run')) a.run = runFolder(str(a, 'run'));
   let policy = loadPolicy(str(a, 'policy', process.env.ISCDM_POLICY || 'policy.json'));
   // The developer's notes are asked for by the plan itself. Nobody presses a button here.
+  const needNotes = policy.approval_levels.check;
   policy.approval_levels = { ...policy.approval_levels, check: false };
   // ISCDM_DATA_DIR shares the per-tenant rate-limit record with the app (and other runs) on this machine or share.
   configureRateLimits({ dir: process.env.ISCDM_DATA_DIR || null, limits: policy.rate_limits });
@@ -550,7 +551,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-          exception: str(a, 'exception'), ...(a.notes !== undefined ? { notes: str(a, 'notes') && existsSync(str(a, 'notes')) ? readText(str(a, 'notes')) : '' } : {}), replaceOwn: !!a['replace-own'], otherTenants: [String(process.env.ISC_SRC_TENANT ?? '')].filter(Boolean), valuesInFiles: !!originOf(bundle), policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
+          exception: str(a, 'exception'), ...(a.notes !== undefined ? { notes: str(a, 'notes') && existsSync(str(a, 'notes')) ? readText(str(a, 'notes')) : '', needNotes } : {}), replaceOwn: !!a['replace-own'], otherTenants: [String(process.env.ISC_SRC_TENANT ?? '')].filter(Boolean), valuesInFiles: !!originOf(bundle), policy, stage: stageName, substitutions: subs, previous, source: originOf(bundle) ? null : optionalClient('ISC_SRC'),
         }, policy);
         log(readText(`${run.dir}/plan.md`));
         const problems = checkPlan(policy, p);

@@ -98,7 +98,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.deploy.confighub_backup_prefix = ' '; }, /Backup name start/);
   bad((s) => { s.practices.on = ['nope']; }, /no check called "nope"/);
   bad((s) => { s.practices.names[0].pattern = ''; }, /naming rule needs/);
-  bad((s) => { s.people.min_approvals = 11; }, /Approvals needed/);
+  bad((s) => { s.people.levels.levels[0].count = 11; }, /Level 1: .*approvals/i);
   bad((s) => { s.change_windows[0].start = '25:00'; }, /start must be a time/);
   bad((s) => { s.change_windows[0].end = 'x'; }, /end must be a time/);
   bad((s) => { s.change_windows[0].time_zone = 'Mars'; }, /isn't a time zone/);

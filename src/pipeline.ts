@@ -202,6 +202,8 @@ export interface PlanOptions {
   plannedFor?: string;
   /** A pipeline: what the pull request and the commits say, with the developer's notes in it. */
   notes?: string;
+  /** A point without a note stops the plan: nobody is asked to approve it. */
+  needNotes?: boolean;
   /** What is known about the end of the token in use. */
   credential?: { blocker?: string; caution?: string };
   /** Objects that were in the Git folder at the last deployment from it and are not any more. */
@@ -843,7 +845,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       const text = `${all ? n(moved) : `About ${n(moved)}`} of the ${n(s.people)} people in the identity profile "${profile}" ${moved === 1 && all ? 'gets' : 'get'} a new lifecycle state (${all ? 'everybody was looked at' : `${n(s.stateChanges)} of ${n(s.looked)} picked at random, so between ${n(peopleRange(s.stateChanges, s)[0])} and ${n(peopleRange(s.stateChanges, s)[1])}`}: ${moves}). Their accounts and access then change as that state says. This happens when SailPoint next processes these people, which can be right after the deployment. The app can't delay it.`;
       analysis.findings.push({ id: 'f-state-move', level: 'high', key: `IDENTITY_PROFILE::${profile}`, message: text });
     } else if (!all && !s.notTried?.cloudLifecycleState) {
-      analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `The app checked ${n(s.looked)} people picked at random in the identity profile "${profile}", and none of them gets a new lifecycle state. The profile has ${n(s.people)} people, so up to ${n(peopleRange(0, s)[1])} could still get one. To check more people, change the number under Settings, Limits and links, or add test identities.` });
+      analysis.findings.push({ level: 'info', key: `IDENTITY_PROFILE::${profile}`, message: `The app checked ${n(s.looked)} people picked at random in the identity profile "${profile}", and none of them gets a new lifecycle state. The profile has ${n(s.people)} people; the other ${n(s.people - s.looked)} were not looked at. To check more people, change the number under Settings, Limits and links, or add test identities.` });
     }
   }
   // A value of the source tenant that would go along unseen, inside a longer text or somewhere its path doesn't name.
@@ -934,7 +936,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     p.notes = notesIn(o.notes);
     // Nobody is asked to approve something its developer hasn't said a word about.
     const wrote = notesOf(p), without = points(p, []).filter((x) => x.weight === 'break' && !wrote.has(x.ref!));
-    if (o.policy?.approval_levels.check && without.length) p.notesMissing = without.map((x) => ({ ref: x.ref!, text: said(x) }));
+    if (o.needNotes && without.length) p.notesMissing = without.map((x) => ({ ref: x.ref!, text: said(x) }));
   }
   const raised = riskNow(p);
   if (raised && raised !== p.risk) {

@@ -55,7 +55,7 @@ test('a tenant changed only through deployments: a change by hand is a violation
   prd.objects['TRANSFORM::Acme Extra'] = extra;
   const second = await bringBack(o(), who('author'), { ticket: 'CHG-10' });
   assert.deepEqual(second.left, []);
-  await ok(second); await decide(o(), second.deploymentId, who('approver'), 'approve'); await ok(await startDeploy(o(), second.deploymentId, who('deployer'), {}));
+  await ok(second); await ok(await startDeploy(o(), second.deploymentId, who('deployer'), {}));
   assert.ok(!prd.objects['TRANSFORM::Acme Extra']);
   prd.add(item('TRANSFORM', 'Acme Agreed', { type: 'lower', attributes: {} }));
   await ok(await startDriftCheck(o(), who('approver')));

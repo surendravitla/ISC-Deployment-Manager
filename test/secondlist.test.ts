@@ -75,7 +75,7 @@ test('renamed objects and names that differ by accents are pointed out; unlike o
   const role = (name: string, more: object = {}) => item('ROLE', name, { name, description: `The role ${name}`, requestable: true, accessProfiles: [{ type: 'ACCESS_PROFILE', id: `${name}-1`, name: 'Acme Desk' }], membership: { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Sales' } }, ...more }, name);
   const doc = (...objects: any[]) => ({ version: 1, tenant: 't', objects }) as any;
   const is = looksRenamed(['ROLE::Sales Staff'], doc(role('Sales Staff')), doc(role('Sales People'), role('Other', { requestable: false })));
-  assert.match(is[0].text, /is the same as "Sales People" in the target, except for the name/);
+  assert.match(is[0].text, /^ROLE::Sales Staff is not in the target\. "Sales People" is there with the same content\. This deployment creates a second one\./);
   assert.deepEqual(looksRenamed(['ROLE::Sales Staff'], doc(role('Sales Staff')), doc(role('One'), role('Two'))), [], 'two alike say nothing');
   assert.deepEqual(looksRenamed(['ROLE::A'], doc(item('ROLE', 'A', { name: 'A' }, 'a')), doc(item('ROLE', 'B', { name: 'B' }, 'b'))), []);
   assert.match(nearlyThere(['ROLE::Vert\u00e9 Team'], doc(role('Verte Team')))[0].text, /the accents differ/);
@@ -109,7 +109,7 @@ test('a field SailPoint has in the sandbox and not in the target yet: said in th
   sbx.add(role(1, { description: 'new', newFeature: { on: true } }, 'S-1')); sbx.add(role(9, { newFeature: { on: true } }, 'S-9'));
   prd.refusedFields.add('newFeature');
   await plan('CHG83', ['ROLE::Acme N1', 'ROLE::Acme N9'], { min_approvals: 0 });
-  assert.match(JSON.stringify(json('runs/CHG83/plan.json').cautions), /no role in .* has the field .*newFeature.*may not have brought that feature/);
+  assert.match(JSON.stringify(json('runs/CHG83/plan.json').cautions), /no role in .* has the field .*newFeature.*It is sent as it is/);
   assert.equal(await cli('apply', '--run', 'runs/CHG83', '--actor', 'test-deployer'), 0);
   assert.equal(prd.objects['ROLE::Acme N1'].object!.description, 'new');
   assert.ok(prd.objects['ROLE::Acme N9'], 'the new one is made without it');

@@ -76,7 +76,7 @@ test('approved in the app: not by who wrote it, not deployed before it or by the
   assert.match((await call(person('avery'), 'POST', `${at}/decision`, { decision: 'approve' })).body.error, /You wrote part of this change/);
 
   const early = await step('deploy', { DEPLOYER: 'casey.git' });
-  assert.deepEqual([early.code, /Not approved in the app yet: Independent approval 0 of 1/.test(early.out)], [1, true], early.out);
+  assert.deepEqual([early.code, /Not approved in the app yet: Approval 0 of 1/.test(early.out)], [1, true], early.out);
   assert.ok(!env.prd.objects['TRANSFORM::Acme Git']);
   assert.equal((await step('approve', { APPROVER: 'mallory' })).code, 0);
   assert.ok(!existsSync('runs/GL-1/approvals.json'), 'the pipeline records no approval of its own');
@@ -200,34 +200,36 @@ test('what a pipeline sends is checked, and its key opens nothing else', { skip 
   assert.equal((await send({})).status, 409);
 });
 
-test("a pipeline: what could break something and the developer's note are in the comment on the pull request and in the approver's email", { skip }, async () => {
+test("a pipeline: a point without a note stops before anybody is asked, and the note is in the comment on the pull request and in the approver's email", { skip }, async () => {
   process.env.ISCDM_EMAIL_TRANSPORT = 'json'; sentEmails.length = 0;
   try {
-    settings({ approval_levels: { two: true, peer: { groups: [], users: ['blake'] }, manager: { groups: [], users: ['moe'] }, manager_when: 'risk' }, notifications: { events: ['planned'], email: { to: ['lead@acme.example'], approver_group: false } } }, { pipeline_people: people }); forgetPeople();
+    settings({ approval_levels: { check: true, levels: [{ name: 'Technical review', groups: [], users: ['blake'], count: 1, when: 'always' }, { name: 'Manager approval', groups: [], users: ['moe'], count: 1, when: 'risk' }], other_levels: null }, notifications: { events: ['planned'], email: { to: ['lead@acme.example'], approver_group: false } } }, { pipeline_people: people }); forgetPeople();
     const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;
     vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: made.key, APPROVE_IN: 'app' };
     env.prd.addIdentity('a'.repeat(32), 'Pat Owner', 'Employees', { name: 'Pat Owner' });
     const risky = (note = '') => { mkdirSync('config/governance-group', { recursive: true }); writeFileSync('config/governance-group/Acme Crew.json', JSON.stringify({ type: 'GOVERNANCE_GROUP', name: 'Acme Crew', object: { name: 'Acme Crew', description: `x${note.length}`, owner: { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Pat Owner' } } })); commit('avery', `a group\n\n${note}`); };
+    writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } })); commit('avery', 'the rules');
     risky();
     const first = await step('plan', { TICKET: 'GL-N' });
     const md = readFileSync('runs/GL-N/plan.md', 'utf8'), ref = /No note yet\..*`Note ([0-9a-f]{8}): your note`/.exec(md)?.[1];
     assert.ok(ref, first.out + md);
-    assert.match(sentEmails.at(-1).text, /Could break something[\s\S]*The developer wrote no note about this/);
+    assert.deepEqual([first.code, sentEmails.length], [1, 0], 'nobody is asked before the note is there');
+    assert.match(first.out, new RegExp(`No note yet about this point that needs attention: Acme Crew has 0 members in acme[\\s\\S]*"Note ${ref}: your note"`));
     risky(`Note ${ref}: Members are added after <b>deploying</b>.`);
     assert.equal((await step('plan', { TICKET: 'GL-N' })).code, 0);
-    assert.match(readFileSync('runs/GL-N/plan.md', 'utf8'), /has no members yet.*\n  - Note from avery.*: Members are added after \\<b\\>deploying/);
+    assert.match(readFileSync('runs/GL-N/plan.md', 'utf8'), /has 0 members in acme.*\n[\s\S]*?  - Note from avery.*: Members are added after \\<b\\>deploying/);
     const mail = sentEmails.at(-1).text;
     assert.match(mail, /^PRODUCTION/);
     assert.match(mail, /avery.*: "Members are added after <b>deploying<\/b>\."/);
     assert.match(mail, /When: +As soon as it is approved, by /);
     assert.ok(!/<b>deploying/.test(sentEmails.at(-1).html), 'text of a commit never becomes part of the page');
     const d = (await call(person('moe'), 'GET', '/Git-GL-N')).body;
-    assert.deepEqual([d.production, d.plan.risk.level, d.approval.managerWhy], [true, 'medium', 'A manager approves this one, because the risk is medium.']);
+    assert.deepEqual([d.production, d.plan.risk.level, d.approval.levels.map((l: any) => l.name).join()], [true, 'medium', 'Technical review,Manager approval']);
   } finally { delete process.env.ISCDM_EMAIL_TRANSPORT; }
 });
 
 test('two levels: the review of the pull request is the technical review, and only the manager is asked in the app', { skip }, async () => {
-  const two = { two: true, peer: { groups: [], users: ['blake', 'casey'] }, manager: { groups: [], users: ['moe', 'blake'] }, manager_when: 'always' };
+  const two = { check: true, levels: [{ name: 'Technical review', groups: [], users: ['blake', 'casey'], count: 1, when: 'always' }, { name: 'Manager approval', groups: [], users: ['moe', 'blake'], count: 1, when: 'always' }], other_levels: null };
   env.prd.addIdentity('id-moe', 'moe', 'Employees', { name: 'moe', email: 'moe@acme.example' });
   settings({ approval_levels: two }, { pipeline_people: people }); forgetPeople();
   const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;
@@ -235,7 +237,7 @@ test('two levels: the review of the pull request is the technical review, and on
   const at = '/Git-GL-1', see = async (n: string) => (await call(person(n), 'GET', at)).body.approval;
   // Nobody reviewed it, or only somebody who wrote it: a colleague is asked here, and nothing skips the review.
   assert.equal((await step('plan', { REVIEWERS: 'avery@acme.example' })).code, 0);
-  assert.deepEqual([(await see('blake')).level, /technical review comes first/.test((await see('moe')).cannotDecideReason)], [1, true]);
+  assert.deepEqual([(await see('blake')).level, /Technical review comes first/.test((await see('moe')).cannotDecideReason)], [1, true]);
   // Reviewed: the manager, and not the one who reviewed it.
   const p = await step('plan', { REVIEWERS: 'blake.git' });
   assert.equal(p.code, 0, p.out);

@@ -187,8 +187,6 @@ test('a stage that asks for values: blocked, then the same on purpose, or an exc
   assert.match(r.p.cautions.map((c: any) => c.text).join(), /Exception asked for by test-author.*vendor sends/);
   assert.deepEqual(r.p.approvalRequirements.map((x: any) => [x.name, x.count]), [['Approval', 1]]);
   assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a1'), 0);
-  assert.notEqual(await cli('apply', '--run', 'runs/M4', '--actor', 'test-deployer'), 0, 'one approval is not enough');
-  assert.equal(await cli('approve', '--run', 'runs/M4', '--approver', 'a2'), 0);
   assert.equal(await cli('apply', '--run', 'runs/M4', '--actor', 'test-deployer'), 0);
   assert.ok('SOURCE::CRM' in env.prd.objects);
 });

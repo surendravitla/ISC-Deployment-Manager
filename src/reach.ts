@@ -137,12 +137,12 @@ export function sampleWords(profile: string, s: PeopleSample, inp: AnalysisInput
     }
   }
   // What doesn't happen comes after what does.
-  const stays = moved || s.notTried?.cloudLifecycleState ? '' : about ? `We checked ${num(s.looked)} people, and none of them gets a new lifecycle state. We did not check all ${num(s.people)}, so up to ${num(peopleRange(0, s)[1])} people still could.` : 'No one gets a new lifecycle state.';
+  const stays = moved || s.notTried?.cloudLifecycleState ? '' : about ? `We checked ${num(s.looked)} people, and none of them gets a new lifecycle state. The other ${num(s.people - s.looked)} were not checked.` : 'No one gets a new lifecycle state.';
   const roles = Object.entries(s.roles ?? {});
   const lose = roles.filter(([, r]) => r.lose), gain = roles.filter(([, r]) => r.gain);
   if (lose.length) out.push(`${a}${some(lose.map(([k, r]) => `${persons(scaled(r.lose), 'loses', 'lose')} the role ${k}${span(r.lose)}`))}, because they no longer match its membership rule.`);
   if (gain.length) out.push(`${a}${some(gain.map(([k, r]) => `${persons(scaled(r.gain), 'gets', 'get')} the role ${k}${span(r.gain)}`))}, because they now match its membership rule.`);
-  if (s.mayMove?.length) out.push(`The rule of ${s.mayMove.length === 1 ? 'the role' : 'the roles'} ${some(s.mayMove.map((x) => `${x.role} (${x.by})`))} uses a value that changes. None of the people we checked gets or loses ${s.mayMove.length === 1 ? 'it' : 'them'}, but other people could.`);
+  if (s.mayMove?.length) out.push(`The rule of ${s.mayMove.length === 1 ? 'the role' : 'the roles'} ${some(s.mayMove.map((x) => `${x.role} (${x.by})`))} uses a value that changes. None of the people we checked gets or loses ${s.mayMove.length === 1 ? 'it' : 'them'}. The others were not checked.`);
   const values = Object.entries(s.attributes).filter(([k]) => k !== 'cloudLifecycleState').sort((x, y) => y[1] - x[1]);
   if (values.length) out.push(`${a}${some(values.map(([k, n]) => `${num(scaled(n))} ${scaled(n) === 1 ? 'person gets' : 'people get'} a new value for ${k}`))}.`);
   if (stays) out.push(stays);

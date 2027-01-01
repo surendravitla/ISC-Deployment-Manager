@@ -603,7 +603,7 @@ async function main() {
     await admin.click('.links a:has-text("Settings")');
     await settle(admin);
     const names = (await admin.locator('.toc .sec').allTextContents()).map((t) => t.trim());
-    check('settings has 24 sections in five groups', names.length === 24 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
+    check('settings has 23 sections in five groups', names.length === 23 && await admin.locator('.toc .grp').count() === 5, names.join('|'));
     check('one group of the menu is open at first', await admin.locator('.toc .grp[aria-expanded="true"]').count() === 1 && await admin.locator('.toc .sec:visible').count() === 4);
     await admin.locator('.toc .grp', { hasText: 'Setup' }).click();
     await admin.waitForTimeout(150);
@@ -637,10 +637,10 @@ async function main() {
         const featuresBefore = await admin.locator('#s-features input:checked').count();
         await pick('No approval').click();
         await admin.waitForTimeout(150);
-        check('approval strictness fills in the rules', await admin.inputValue('#p-min') === '0', await admin.inputValue('#p-min'));
+        check('approval strictness fills in the rules', await admin.locator('#p-levels option:checked').innerText() === 'None', await admin.locator('#p-levels option:checked').innerText());
         await pick('Strict').click();
         await admin.waitForTimeout(150);
-        check('strict asks for a second person and a ticket, and changes no feature', await admin.inputValue('#p-min') === '1' && await pick('Strict').locator('input').isChecked() && await admin.locator('#s-features input:checked').count() === featuresBefore);
+        check('strict asks for a second person and a ticket, and changes no feature', await admin.locator('#p-levels option:checked').innerText() === '1 level' && await pick('Strict').locator('input').isChecked() && await admin.locator('#s-features input:checked').count() === featuresBefore);
         await pick('Someone other than the author').click(); // one thing that differs from how it is saved
         await admin.waitForTimeout(150);
         await admin.click('.change-list summary');
@@ -656,7 +656,6 @@ async function main() {
         await admin.click('#s-env .help summary');
         check('replacing whatever is there needs a place first', await admin.locator('.value-form .check input').nth(1).isDisabled());
       }
-      if (name === 'Risky-change approvals') await admin.click('button:has-text("Add rule")');
       if (name === 'Deploy windows') { await admin.click('button:has-text("Change window")'); await admin.click('button:has-text("Freeze")'); }
       if (name === 'Drift and daily summary') await admin.fill('#s-at', '08:00');
       if (name === 'Change tickets') await admin.selectOption('#t-sys', 'jira');

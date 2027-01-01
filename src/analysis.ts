@@ -496,7 +496,7 @@ async function checkDependencies(inp: AnalysisInput, s: Searcher, client: IscCli
       const spelled = ok ? undefined : [...targetKeys, ...bundleKeys].find((k) => EXPORT_REF_TYPES[r.type].some((t) => loosely(k) === loosely(`${t}::${r.name}`)));
       if (spelled) {
         stats.missing++;
-        findings.push({ level: 'blocker', key: r.from, message: `Names the ${kind(r)} "${r.name}"${at(r)}, but it is called "${nameOf(spelled)}" ${targetKeys.has(spelled) ? 'in production' : 'in this deployment'}: ${differs(r.name, nameOf(spelled))}, so SailPoint may not find it. Use exactly the same name in both, then plan again.` });
+        findings.push({ level: 'blocker', key: r.from, message: `Names the ${kind(r)} "${r.name}"${at(r)}, but it is called "${nameOf(spelled)}" ${targetKeys.has(spelled) ? 'in production' : 'in this deployment'}: ${differs(r.name, nameOf(spelled))}, so they are two different names. Use exactly the same name in both, then plan again.` });
         continue;
       }
       if (!ok && r.inTransform && r.type === 'RULE') {

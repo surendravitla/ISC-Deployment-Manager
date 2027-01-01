@@ -444,6 +444,7 @@ function summary(run: Run, dataDir?: string, policy?: Policy): DeploymentSummary
     const reqs = requirementStates(requirementsNow(policy, p), validApprovers(policy, p, approvals, p.bundleHash), approvals);
     if (reqs.some((r) => !r.met)) [label, tone] = ['Waiting for approval', 'warn'];
     else if (!approvals.some((a) => a.decision === 'approve' && !a.lapsed)) [label, tone] = ['No approval needed, not deployed', 'info'];
+    else if (label === 'Waiting for approval') [label, tone] = ['Approved, not deployed', 'info'];
     if (label === 'Waiting for approval' && stillToCheck(policy, p, true)) [label, tone] = ['Waiting for the developer', 'warn'];
   }
   const stopped = policy && (label === 'Waiting for approval' || label === 'Waiting for the developer' || label === 'No approval needed, not deployed') ? planProblems(policy, run, p) : [];
@@ -2795,7 +2796,8 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
   const wrote = !!(files['deploy.json'] || files['deploy-journal.json'] || files['rollback.json']);
   if (wrote && stage) markDeployed(dataDirOf(o), stage.name, [...plan.adds, ...Object.keys(plan.modifies)]);
   // A review that came after the plan: now it is the manager's turn.
-  if ((isNew || (reviewedNow)) && link.approveIn === 'app' && !link.problems.length && !wrote) {
+  // A point without a note: the pipeline stops, and nobody is asked before the note is there.
+  if ((isNew || reviewedNow) && link.approveIn === 'app' && !link.problems.length && !plan.notesMissing?.length && !wrote) {
     await tellApprovers(policy, run, plan, link, client(o, 'target'), approvalsOf(run, policy, dataDirOf(o)));
   }
   if (files['verify.json'] || files['rollback.json']) await exportEvidence(run, policy, link.keyName, files['rollback.json'] ? 'rolled back by a pipeline' : 'deployed by a pipeline').catch(() => null);

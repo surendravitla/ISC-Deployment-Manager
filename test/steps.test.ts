@@ -100,7 +100,7 @@ test('two approvals and an exception: the rules of the plan hold in every later 
   // Another machine: the run files are there, the repository isn't.
   rmSync('policy.json');
   const first = await step('approve', { APPROVER: 'blake' });
-  assert.deepEqual([first.code, left(), /Still needed: 1 more for "Independent approval"/.test(first.out)], [0, '1', true], first.out);
+  assert.deepEqual([first.code, left(), /Still needed: 1 more for "Approval"/.test(first.out)], [0, '1', true], first.out);
   assert.equal((await step('approve', { APPROVER: 'Blake' })).code, 0); assert.equal(left(), '1');
   const early = await step('deploy', { DEPLOYER: 'casey' });
   assert.deepEqual([early.code, /has 1/.test(early.out)], [1, true], early.out);
@@ -111,7 +111,7 @@ test('two approvals and an exception: the rules of the plan hold in every later 
   const done = await step('deploy', { DEPLOYER: 'casey' });
   assert.equal(done.code, 0, done.out);
 
-  // A value the stage asks for is missing: refused, and with the exception in the commit it takes one more approval.
+  // A value the stage asks for is missing: refused, and with the exception in the commit it goes on, with the reason in the plan.
   git('checkout', '--', 'policy.json');
   rules({ min_approvals: 1, extras: { features: { git_deploy: true, tenant_values: true }, missing_values: { target: 'block' }, tenant_values: [{ name: 'LABEL', types: [], path: '', values: { target: '' } }] } });
   file('%%LABEL%%'); git('add', '.'); git('commit', '-qm', 'three');
