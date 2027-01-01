@@ -537,6 +537,7 @@ export class FakeTenant {
       return e ? this.send(res, 200, { ...e, source: { name: e.source } }) : this.send(res, 404, {});
     }
     if (m === 'GET' && path === '/segments/v1') return this.send(res, 200, this.segments);
+    if (m === 'GET' && path === '/source-apps/v1/all' && req.headers['x-sailpoint-experimental'] !== 'true') return this.send(res, 400, { messages: [{ text: 'The X-SailPoint-Experimental header is required for this API.' }] });
     if (m === 'GET' && this.byHand[path]) return this.send(res, 200, path === '/campaign-filters/v1' ? { items: this.byHand[path], count: this.byHand[path].length } : this.byHand[path]);
     if (m === 'GET' && path === '/access-model-metadata/v1/attributes') return this.send(res, 200, this.metadata);
     if (m === 'GET' && path === '/managed-clusters/v1') return this.send(res, 200, this.clusters.map((name, i) => ({ id: `c${i}`, name })));

@@ -186,6 +186,14 @@
   },
   {
    "method": "GET",
+   "path": "/campaign-filters/v1",
+   "about": "List campaign filters",
+   "used": [
+    "Compare and plan"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/configuration-hub/v1/backups",
    "about": "List backups",
    "used": [
@@ -763,6 +771,14 @@
   },
   {
    "method": "GET",
+   "path": "/password-sync-groups/v1",
+   "about": "Get password sync group list",
+   "used": [
+    "Compare and plan"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/personal-access-tokens/v1",
    "about": "List personal access tokens",
    "used": [
@@ -1005,6 +1021,15 @@
    "about": "Predict sod violations for identity.",
    "used": [
     "Deploy and roll back"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/source-apps/v1/all",
+   "about": "List all source apps",
+   "experimental": true,
+   "used": [
+    "Compare and plan"
    ]
   },
   {

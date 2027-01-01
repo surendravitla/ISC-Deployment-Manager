@@ -61,6 +61,8 @@ function used(ops) {
     for (const m of text.matchAll(/\.(\w+V\d+)\(/g)) { const o = ops.get(m[1]); if (o) add(o.method, [o.path], o); }
     for (const m of text.matchAll(/'(GET|POST|PUT|PATCH|DELETE)', '(\/(?!deployments\b)[a-z][^'?]*)'/g)) add(m[1], [m[2]]);
     for (const m of text.matchAll(/\bget(?:<[^()]*>)?\('[^']*', '(\/(?!deployments\b)[a-z][^'?]*)'/g)) add('GET', [m[1]]);
+    // Lists the code goes through one after the other.
+    for (const m of text.matchAll(/\bpath: '(\/[a-z][^'?]*\/v\d+(?:\/[^'?]*)?)'/g)) add('GET', [m[1]]);
     const named = (method, name) => { const p = rules.endpoints[name]; if (p) add(method, p, { about: name.replace(/_/g, ' '), experimental: !!rules.endpoint_headers[name]?.['X-SailPoint-Experimental'] }); };
     for (const m of text.matchAll(/(?:getNamed|listNamed)(?:<[^()]*>)?\([^,()]+, (?:'[^']*'|`[^`]*`|"[^"]*"), '(\w+)'/g)) named('GET', m[1]);
     for (const m of text.matchAll(/callNamed(?:<[^()]*>)?\([^,()]+, (?:'[^']*'|`[^`]*`|"[^"]*"), '(\w+)', '(\w+)'/g)) named(m[1], m[2]);

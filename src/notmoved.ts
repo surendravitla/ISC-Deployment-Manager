@@ -15,8 +15,9 @@ const KINDS: { type: string; label: string; many: string; path: string; name?: s
 
 async function namesIn(client: IscClient, k: (typeof KINDS)[number]): Promise<string[]> {
   const out: string[] = [];
+  // SailPoint calls the list of applications experimental and refuses it without this header. The others take no notice of it.
   for (let offset = 0; offset < 5000; offset += 250) {
-    const r = await client.request<any>(`List ${k.many}`, 'GET', k.path, { params: { limit: 250, offset } });
+    const r = await client.request<any>(`List ${k.many}`, 'GET', k.path, { params: { limit: 250, offset }, headers: { 'X-SailPoint-Experimental': 'true' } });
     const page: any[] = Array.isArray(r.data) ? r.data : r.data?.items ?? [];
     out.push(...page.map((x) => String(x?.name ?? '')).filter(Boolean));
     if (page.length < 250) break;
