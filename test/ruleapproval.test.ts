@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { compareForDeploy } from '../src/drift';
 import { forgetCalls, sharedDir } from '../src/ratelimit';
-import { changedSinceDeploy, checkRequestsWaiting, rollbackOf } from '../src/pipeline';
+import { changedSinceDeploy, checkRequestsWaiting, configCheck, rollbackOf } from '../src/pipeline';
 import { status } from '../src/report';
 import { RuleState } from '../src/ruleapproval';
 import { Run } from '../src/run';
@@ -269,4 +269,23 @@ test('a changed rule approved after the checks is this deployment going live, no
   assert.deepEqual(await changedSinceDeploy(run, target), []);
   (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script = 'return 99;';
   assert.equal((await changedSinceDeploy(run, target)).length, 1, 'other code is still said');
+});
+
+test('a changed rule approved while the checks run: its new code is read once more, and nothing is called different', async () => {
+  const run = await changeRule('R61');
+  const real = (env.prd as any).handle.bind(env.prd); let approved = false;
+  // The reviewer is quicker than the check: after the configuration was read, and before the app asks about the approval.
+  (env.prd as any).handle = (req: any, res: any) => {
+    if (!approved && /\/connector-rules?\/|\/generic-approvals|\/approvals/.test(req.url)) {
+      approved = true;
+      const [, draft] = [...env.prd.ext.ruleDrafts.entries()].pop()!;
+      (env.prd.objects['CONNECTOR_RULE::Acme Rule'].object as any).sourceCode.script = draft.body.sourceCode.script;
+      env.prd.ext.ruleDrafts.clear();
+    }
+    return real(req, res);
+  };
+  const c = await configCheck(run, IscClient.fromEnv('ISC_DST'));
+  assert.ok(approved);
+  assert.deepEqual([c.mismatched, c.missing], [{}, []]);
+  assert.deepEqual(await changedSinceDeploy(run, IscClient.fromEnv('ISC_DST')), []);
 });

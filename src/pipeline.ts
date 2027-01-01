@@ -2191,7 +2191,18 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   }
   // Some tenants leave the cluster out of an export: read from the sources themselves.
   after.objects = await withClusters(target, bundle.objects, after.objects);
-  const waiting = (await checkRunRules(run, target, 'config check').catch(() => [])).filter((r) => r.state === 'waiting').map((r) => r.key);
+  const ruleStates = await checkRunRules(run, target, 'config check').catch(() => []);
+  const waiting = ruleStates.filter((r) => r.state === 'waiting').map((r) => r.key);
+  // Approved between the two reads: the rule is live now, and what was read before is its old code. It is read once more.
+  const codeOf = (d: ExportDoc, k: string) => JSON.stringify((d.objects.find((x) => keyOf(x) === k)?.object as any)?.sourceCode?.script ?? null);
+  const justLive = ruleStates.filter((r) => r.state === 'live' && own.has(r.key.toLowerCase()) && codeOf(after, r.key) !== codeOf(bundle, r.key)).map((r) => r.key);
+  if (justLive.length) {
+    const again = (await exportConfig(target, ['CONNECTOR_RULE'], `iscdm config check rules ${run.id}`, undefined, undefined, justLive)).objects.filter((x) => justLive.includes(keyOf(x)));
+    const swap = (list: SpItem[]): SpItem[] => [...list.filter((x) => !again.some((y) => keyOf(y) === keyOf(x))), ...again];
+    after.objects = swap(after.objects);
+    const was = run.load<ExportDoc>('target-after.json');
+    run.save('target-after.json', { ...was, objects: swap(was.objects) });
+  }
   const held = new Set([...stillHeld(run).map((h) => h.key), ...waiting]);
   // Held-back objects weren't written: they are neither expected to match the bundle nor counted as other changes.
   const touched = new Set([...p.adds, ...Object.keys(p.modifies)].filter((k) => !held.has(k)));
