@@ -149,6 +149,8 @@ export interface Analysis {
   stateMoves?: { profile: string; people: number; /** The highest number it can be, when only some were looked at. */ most?: number }[];
   /** Whom each object of the deployment touches, whatever its kind. */
   reach?: Reach[];
+  /** Roles that other values of people alone take or give. `about`: worked out from some of the people. */
+  roleMoves?: { role: string; lose: number; gain: number; about: boolean }[];
 }
 
 export interface AnalysisInput {

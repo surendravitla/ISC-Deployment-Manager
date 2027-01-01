@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
+import { inBrief } from '../src/approver';
 import { fits } from '../src/impact';
 import { points } from '../src/priority';
 import { reachInShort, riskInShort } from '../src/reach';
@@ -293,13 +294,14 @@ test('a large profile: SailPoint is asked about 300 people, the app works out th
     assert.equal(await cli('export', '--out', 'b.json', '--select', 'select.txt'), 0);
     await cli('plan', '--bundle', 'b.json', '--run', `runs/${run}`, '--ticket', run, '--author', 'a');
     const plan = JSON.parse(readFileSync(`runs/${run}/plan.json`, 'utf8'));
-    return { sample: Object.values(plan.impact.profiles as Record<string, any>).find((x) => x.sample?.people === 900)!.sample, points: points(plan).filter((x) => /role/.test(x.text)), what: plan.analysis.reach[0].what, asked: prd.calls.slice(from).filter((c) => /identity-preview/.test(c)).length };
+    return { sample: Object.values(plan.impact.profiles as Record<string, any>).find((x) => x.sample?.people === 900)!.sample, points: points(plan).filter((x) => /role/.test(x.text)), what: plan.analysis.reach[0].what, people: inBrief(plan).lines.find((l) => l.label === 'People')!.text, asked: prd.calls.slice(from).filter((c) => /identity-preview/.test(c)).length };
   };
   prd.profileCounts[prd.objects['IDENTITY_PROFILE::Staff'].self!.id!] = 903;
   const own = await planned('R1');
   assert.match(own.what, /3 more people in this profile could not be checked/);
   assert.deepEqual([own.sample.looked, own.sample.own, own.sample.roles, own.asked], [900, 600, { Lab: { gain: 2, lose: 0 } }, 300]);
   assert.match(own.what, /2 people get the role Lab.*SailPoint confirmed 300 people\. The app worked out the others in the same way\./);
+  assert.match(own.people, /^2 people get the role Lab, when SailPoint next processes them\./, 'the approver is not told that nobody gets access');
   // The role isn't in the deployment, and its people change all the same: the approver reads it at the top.
   assert.deepEqual(own.points.map((x) => [x.weight, x.text]), [['break', 'This deployment changes values of people in the identity profile "Staff", and some roles depend on those values. Lab: 2 people get this role. This happens when SailPoint next processes these people.']]);
   // The accounts say something else than SailPoint makes of them: only its answers count.

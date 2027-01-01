@@ -631,3 +631,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 473 | "Only this copy of the app may deploy" is switched on, then something is planned and something approved earlier is deployed | Both go on. The app's own marker in the tenant is no gap in the export | strict | Not yet |
 | 474 | The email to the admins about new approval rules | Says in whole sentences who approves today and who would approve after the change | strict | Not yet |
 | 475 | More people get a role at the deployment than were approved | It stops. The page, the email and the next approval say why: how many were added to the tenant since the plan, with names, and how many were there before and changed | strict | Not yet |
+| 476 | A transform or an identity profile changes values, and a role outside the deployment follows them | The manager reads how many people get or lose that role, never "No one gets or loses access" | reach | Not yet |
+| 477 | It was stopped because of something that is solved when it is planned again | "Changed since the last approval" doesn't name it any more | strict | Not yet |

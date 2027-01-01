@@ -53,7 +53,7 @@ pipeline {
   }
   environment {
     APP_REPOSITORY = 'https://github.com/surendravitla/ISC-Deployment-Manager.git'
-    APP_VERSION = 'v1.2.0-rc.138'     // pin a version
+    APP_VERSION = 'v1.2.0-rc.139'     // pin a version
     ISC_SRC_TENANT = 'acme-sb'
     ISC_DST_TENANT = 'acme'
     // ISC_DST_BASE_URL = 'https://acme.api.identitynow.com'   only if the address is another one

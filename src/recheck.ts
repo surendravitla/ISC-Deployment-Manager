@@ -34,6 +34,11 @@ export function optionsKept(o: PlanOptions): object {
 }
 
 const TIME = /\b\d{1,2} [A-Z][a-z]{2} \d{4}, \d{1,2}:\d{2}(?: [AP]M)?(?: [A-Z]{2,5})?/g, same = (t: string): string => t.replace(TIME, '');
+/** Of what was new when it stopped, what the new plan still says: something solved since then is no difference any more. */
+export const stillSo = (p: Plan, lines: string[]): string[] => {
+  const now = new Set([...points(p, []).map((x) => plainKeys(said(x))), ...(p.blockers ?? []).map(plainKeys)].map(same));
+  return lines.filter((l) => l.includes(' Before: ') || now.has(same(l)));
+};
 const AGAIN_MS = 10 * 60_000;
 /** It stopped the deployment: what was approved is not how it is any more. */
 export const stopsIt = (r: Recheck): boolean => r.added.length + (r.worse?.length ?? 0) > 0;

@@ -96,7 +96,11 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
     if (r.gained) tell(r.gained, (one) => `${one ? 'gets' : 'get'} ${it}${r.change === 'new' && plus.length ? `, with ${few(plus)}` : ''}`, r.sample?.gained);
     if (r.change === 'changed' && r.holders && (plus.length || minus.length)) tell(r.holders, (one) => `${one ? 'has' : 'have'} ${it} and ${[plus.length ? `${one ? 'gets' : 'get'} ${few(plus)}` : '', minus.length ? `${one ? 'loses' : 'lose'} ${few(minus)}` : ''].filter(Boolean).join(' and ')}`, r.sample?.gained);
   }
-  const lost = access.some((r) => r.lost || (r.holders && gives(r.accessRemoved).length));
+  // Other values of people take or give roles that are not in the deployment: no less a change of access.
+  const moves = (Array.isArray(p.analysis?.roleMoves) ? p.analysis!.roleMoves! : []).filter((m) => !access.some((r) => r.key === `ROLE::${m.role.replace(/^ROLE::/, '')}`)), states = Array.isArray(p.analysis?.stateMoves) ? p.analysis!.stateMoves! : [];
+  for (const m of moves) for (const [v, one, many] of [[m.lose, 'loses', 'lose'], [m.gain, 'gets', 'get']] as const) if (v) sentences.push(`${m.about ? 'About ' : ''}${some(v, 'person', 'people')} ${v === 1 ? one : many} the role ${m.role.replace(/^ROLE::/, '')}, when SailPoint next processes them.`);
+  for (const m of states) if (m.people) sentences.push(`${m.most ? 'About ' : ''}${some(m.people, 'person gets', 'people get')} a new lifecycle state, when SailPoint next processes them. Their access then changes as that state says.`);
+  const lost = moves.some((m) => m.lose) || access.some((r) => r.lost || (r.holders && gives(r.accessRemoved).length));
   // A source that people come from, under another name: nothing changes for them, unless something outside still looks for the old one.
   const fed = p.rename?.feeds ?? [], come = fed.reduce((x, f) => x + (f.people ?? 0), 0);
   lines.push({ kind: lost ? 'bad' : sentences.length || others || fed.length || unknown ? 'warn' : 'ok', label: 'People', text: [

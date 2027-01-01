@@ -141,9 +141,13 @@ test('right before the deployment the checks run again: solved and changed point
   assert.match(sentEmails.at(-1)!.text, /was not deployed to acme, because something changed after the approval\. Nothing was written\./);
   assert.match(readFileSync(join(o().runsDir, id, 'report.html'), 'utf8'), /Checked again right before the deployment[\s\S]*New, so nothing was written/);
   await assert.rejects(startDeploy(o(), id, who('dee')), /./);
+  // Planned again while it is still so, the approver reads it. Once it is solved, it is no difference any more.
+  await plan(['GOVERNANCE_GROUP::Acme Team', 'TRANSFORM::Acme T'], { replace: id });
+  assert.equal((await see(id)).plan.sinceApproved?.lines.length, 1);
   delete env.prd.objects['TRANSFORM::acme t'];
   // Planned again. This time the missing person is there when it deploys: the point changed, and it goes on.
-  const next = await plan(['GOVERNANCE_GROUP::Acme Team', 'TRANSFORM::Acme T']);
+  const next = await plan(['GOVERNANCE_GROUP::Acme Team', 'TRANSFORM::Acme T'], { replace: id });
+  assert.equal((await see(id)).plan.sinceApproved, undefined);
   await note(next); await decide(o(), next, who('ada'), 'approve');
   env.prd.addIdentity('l'.repeat(32), 'Lou Away', 'Employees', { name: 'lou' }); env.prd.identities['l'.repeat(32)].attributes = { email: 'lou@acme.example' };
   assert.equal((await deploy(next)).status, 'succeeded');
