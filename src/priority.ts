@@ -12,13 +12,28 @@ export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 
 
 /** Cautions that name something that stops working, goes missing or ends up twice, the worst first. Every other one is a smaller point. */
 const BREAKS = [
-  'retire:', 'named:', 'own-values:', 'takes-back:', 'credential', 'secret:', 'values-exception', 'cluster:', 'license:', 'correlation:', 'long-number:', 'connector-version:', 'no-create-policy:', 'same-values:',
-  'plain-secret:', 'code-password:', 'sandbox-address:', 'test-address:', 'profile-direct:', 'rule-waiting:', 'rule-tls:', 'rule-runs:', 'wf-stays-off:', 'wf-calls:', 'wf-unknown:', 'wf-credentials:', 'owner-missing:', 'owner-inactive:', 'members:', 'not-there-yet:', 'renamed:', 'nearly-there:', 'odd-name:', 'http:', 'logo:',
+  'rename-feeds', 'retire:', 'source-shown:', 'name-links:', 'name-gone:', 'name-twice:', 'named:', 'own-values:', 'takes-back:', 'credential', 'secret:', 'values-exception', 'cluster:', 'license:', 'correlation:', 'long-number:', 'connector-version:', 'no-create-policy:', 'same-values:',
+  'plain-secret:', 'code-password:', 'sandbox-address:', 'test-address:', 'profile-direct:', 'rule-waiting:', 'rule-tls:', 'rule-runs:', 'wf-stays-off:', 'wf-calls:', 'wf-unknown:', 'wf-credentials:', 'owner-missing:', 'owner-inactive:', 'members:', 'role-off', 'name-text:', 'tenant-address:', 'name-pairs', 'not-there-yet:', 'renamed:', 'nearly-there:', 'odd-name:', 'http:', 'logo:',
 ];
 /** Points of the impact analysis that are only worth a look: a guess, or how a workflow works. */
 const SMALLER = /looks like the name of a rule|^Steps of this workflow that change|^Some people could get or lose a role/;
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+/** What an approval confirms about names, one line for each that can take something away or change something that is there, the worst first. */
+export function namesConfirmed(p: Pick<Plan, 'nameQuestions' | 'target'>): string[] {
+  const all = (p.nameQuestions ?? []).filter((q) => q.answer && q.by !== 'target'), yes = (q: (typeof all)[number]) => q.answer === 'yes';
+  const rule = all.filter((q) => q.kind === 'text' && q.key.startsWith('ROLE::') && /^membership\b/.test(q.path ?? '')), texts = all.filter((q) => q.kind === 'text' && !rule.includes(q)), changed = texts.filter(yes), left = texts.filter((q) => !yes(q));
+  const few = (l: typeof all) => [...new Set(l.map((q) => q.key))].slice(0, 3).join(', ') + (new Set(l.map((q) => q.key)).size > 3 ? ' and more' : '');
+  return [
+    ...all.filter((q) => q.kind === 'link' && yes(q)).map((q) => `To confirm: ${q.key} is there already and was never deployed from here. It is taken for "${q.from}", and this deployment changes it.`),
+    ...rule.map((q) => (yes(q) ? `To confirm: the membership rule of ${q.key} compares with "${q.to}" in ${p.target} instead of "${q.from}". That decides who gets the role.` : `To confirm: the membership rule of ${q.key} still compares with "${q.from}", which is called "${q.to}" in ${p.target}. People can lose the role.`)),
+    ...all.filter((q) => q.kind === 'technical').map((q) => (yes(q) ? `To confirm: ${q.key} names the source "${q.to}" in ${p.target} instead of "${q.from}".` : `To confirm: ${q.key} still names the source "${q.from}"${q.to && q.why === 'other' ? `, and in ${p.target} it is "${q.to}"` : ''}. The author says that it is right as it is.`)),
+    ...all.filter((q) => q.kind === 'code' && yes(q)).map((q) => `To confirm: the code of ${q.key} keeps the name "${q.from}", and in ${p.target} that object is "${q.to}". The author says that it is right as it is.`),
+    ...(changed.length ? [`To confirm: ${count(changed.length, 'other text')} ${changed.length === 1 ? 'gets' : 'get'} the name that ${p.target} uses, in ${few(changed)}.`] : []),
+    ...(left.length ? [`To confirm: ${count(left.length, 'text')} ${left.length === 1 ? 'keeps' : 'keep'} a name of the sandbox, in ${few(left)}.`] : []),
+  ];
+}
 
 export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] {
   // A missing owner blocks each object and is named by a caution as well, which has the button to choose another: said once, there.
@@ -29,6 +44,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: c.text.replace(/ SailPoint may refuse .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
   const facts: string[] = [], dels = deletedKeys(p).length, access = p.analysis?.access ?? [];
   if (dels) facts.push(`${count(dels, 'object')} ${dels === 1 ? 'is' : 'are'} deleted from ${p.target}.`);
+  facts.push(...namesConfirmed(p));
   const lost = access.reduce((n, r) => n + (r.lost ?? 0), 0), gained = access.reduce((n, r) => n + (r.gained ?? 0), 0);
   if (lost) facts.push(`${count(lost, 'person loses', 'people lose')} a role or access profile.`);
   for (const [name, v] of Object.entries(p.impact?.profiles ?? {})) {

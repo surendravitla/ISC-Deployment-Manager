@@ -809,6 +809,8 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     const q = await plan(id);
     check('answered, it can be approved, and the text is changed', !(q.plan.blockers || []).length && q.plan.nameQuestions.every((x) => x.answer === 'yes') && q.plan.substitutions.some((x) => x.to === 'Area 01'), JSON.stringify([q.plan.blockers, q.plan.nameQuestions]));
     check('the one who approves sees the answers open, above what will be written', await admin.evaluate(() => { const n = document.getElementById('names'), o = document.getElementById('order'); return n.open && n.getBoundingClientRect().top < o.getBoundingClientRect().top && /2 to confirm/.test(n.innerText); }));
+    const top = await admin.locator('details', { has: admin.locator('#checks') }).first().innerText();
+    check('and what the approval confirms is in the list at the top', /To confirm: Transform Area 01 is there already/.test(top) && /To confirm: 1 other text gets the name/.test(top), top.slice(0, 700));
     check('nothing is made twice', q.plan.adds.join() === 'TRANSFORM::Area 02,WORKFLOW::Cost Center news' && Object.keys(q.plan.modifies).join() === 'TRANSFORM::Area 01', JSON.stringify([q.plan.adds, Object.keys(q.plan.modifies)]));
   });
 

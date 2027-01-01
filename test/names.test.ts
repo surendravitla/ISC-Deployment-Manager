@@ -8,6 +8,7 @@ import { getDeployment, getScan, startPlan, startScan } from '../src/engine';
 import { validateExtras } from '../src/extras';
 import { waitForJob } from '../src/jobs';
 import { NamePair, Names, applyNames, byRule, pairsFor, rememberPairs, thereOf } from '../src/names';
+import { points } from '../src/priority';
 import { practiceCautions } from '../src/practices';
 import { IscClient } from '../src/client';
 import { Run } from '../src/run';
@@ -406,6 +407,15 @@ test('an answer about a name needs somebody else than the author, also where no 
   writeFileSync('name-pairs.json', '{}');
   const c = await plan('W3', ['ROLE::Viewer-NonProd']);
   assert.match(c.cautions.map((x: any) => x.text).join(), /links to the existing object ROLE::Guest in .*, as the full name in Settings says/);
+});
+
+test('what an approval confirms is said at the top of the plan, the worst first', () => {
+  const q = (kind: string, key: string, path: string, answer: string, more = {}) => ({ id: path, kind, key, path, from: 'HR-NonProd', to: 'HR-Prod', answer, by: 'a', ...more });
+  const p = { target: 'acme', adds: [], modifies: {}, cautions: [{ id: 'name-links:SOURCE::People', key: 'SOURCE::People', text: 'linked' }, { id: 'practice-old_api:x', key: 'x', text: 'old' }],
+    nameQuestions: [q('text', 'WORKFLOW::W', 'a', 'yes'), q('text', 'SOURCE::S', 'b', 'no'), q('code', 'RULE::R', 'sourceCode.script', 'yes'), q('text', 'ROLE::V', 'membership.criteria.stringValue', 'yes'), q('link', 'ROLE::G', '', 'yes'), q('text', 'FORM_DEFINITION::F', 'c', 'yes', { by: 'target' })] } as any;
+  const l = points(p).filter((x) => x.weight === 'break').map((x) => x.text);
+  assert.deepEqual([l.length, points(p).filter((x) => x.weight === 'look').length], [6, 1]);
+  assert.match(l.join('\n'), /^To confirm: ROLE::G is there already[\s\S]*rule of ROLE::V compares with "HR-Prod"[\s\S]*decides who gets the role[\s\S]*code of RULE::R keeps[\s\S]*1 other text gets the name that acme uses, in WORKFLOW::W[\s\S]*1 text keeps a name of the sandbox, in SOURCE::S[\s\S]*linked$/);
 });
 
 test('a role off or on, with each of the three choices; a workflow that calls an API that is ending', async () => {

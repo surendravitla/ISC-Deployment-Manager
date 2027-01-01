@@ -16,6 +16,7 @@ import { Approval, NotifyEvent, Policy } from './policy';
 import { render } from './report';
 import { evidenceZip, exportEvidence } from './evidence';
 import { forPlan, readCredential } from './expiry';
+import { points, said } from './priority';
 import { partsInWords } from './rollbackpart';
 import { Run } from './run';
 import { ExportDoc } from './spconfig';
@@ -41,6 +42,12 @@ function touches(p: Plan): { create: string[]; change: string[]; remove: string[
   const there = new Set((p.coverage?.connectors ?? []).filter((c) => c.inTarget).map((c) => `CUSTOM_CONNECTOR::${c.name}`)), added = pipeline.addedKeys(p);
   return { create: added.filter((k) => !there.has(k)), change: [...Object.keys(p.modifies), ...added.filter((k) => there.has(k))], remove: pipeline.deletedKeys(p) };
 }
+/** The points that could break something, as the page of the plan has them at the top: a few, and how many more there are. */
+function lookFirst(p: Plan): [string, string][] {
+  const l = points(p).filter((x) => x.weight === 'break').map((x) => plainKeys(said(x)));
+  return l.length ? [['Read first', l.slice(0, 5).map((t) => (t.length > 300 ? `${t.slice(0, 297).replace(/\s+\S*$/, '')} ...` : t)).join('\n') + (l.length > 5 ? `\nand ${(l.length - 5).toLocaleString('en-US')} more` : '')]] : [];
+}
+
 /** For a message: "12 objects to create, 3 to change and 1 to delete", and which ones, a line for each type. A few changed objects are named with their fields. */
 export function whatChanges(p: Plan): [string, string][] {
   const t = touches(p), parts = ([[t.create.length, 'create'], [t.change.length, 'change'], [t.remove.length, 'delete']] as [number, string][]).filter(([n]) => n);
@@ -73,7 +80,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   await announce(run, policy, target, 'planned', o.author,
     `Planned: ${pipeline.planCounts(p)}. ${asks ? 'Waiting for approval.' : 'No approval is needed.'}`,
     [...p.warnings.slice(0, 20).map((w) => `Warning: ${w}`), ...(p.warnings.length > 20 ? [`And ${p.warnings.length - 20} more warnings, on the deployment's page.`] : [])],
-    { facts: [...whatChanges(p), ['People affected', reachInShort(p.analysis?.reach)], ['Risk', riskInShort(p.risk)], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
+    { facts: [...lookFirst(p), ...whatChanges(p), ['People affected', reachInShort(p.analysis?.reach)], ['Risk', riskInShort(p.risk)], ['Requested by', o.author]], detailsTitle: 'Warnings', machineOnly: !asks });
   return p;
 }
 
