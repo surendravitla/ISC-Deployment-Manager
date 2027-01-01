@@ -68,6 +68,7 @@ export interface Settings {
   deploy_rights: DeployRight[];
   environments: Record<string, { substitutions: Substitution[] }>;
   evidence: EvidenceSettings;
+  compare: { every_hours: number };
   drift: { every_hours: number; keep_days: number; only_deployments: string[] };
   digest: DigestSettings;
   notifications: NotificationSettings;
@@ -213,6 +214,7 @@ export function readSettings(path: string | null): Settings {
     deploy_rights: p.deploy_rights ?? [],
     environments: p.environments,
     evidence: p.evidence,
+    compare: { every_hours: p.compare.every_hours },
     drift: { every_hours: p.drift.every_hours, keep_days: p.drift.keep_days ?? 365, only_deployments: [...(p.drift.only_deployments ?? [])] },
     digest: p.digest,
     notifications: { events: [...p.notifications.events], email: { to: [...p.notifications.email.to], approver_group: p.notifications.email.approver_group, requester: p.notifications.email.requester !== false }, ...(p.notifications.time_zone ? { time_zone: p.notifications.time_zone } : {}) },
@@ -444,6 +446,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     if (String(e.s3.region ?? '').trim()) evidence.s3.region = String(e.s3.region).trim();
   }
 
+  const compare = { every_hours: num(s.compare?.every_hours ?? 1, 'Compare tenants again by itself every', 0, 168) };
   const drift = { every_hours: num(s.drift?.every_hours ?? 0, 'Drift check every', 0, 168), keep_days: num(s.drift?.keep_days ?? 365, 'Keep changes made outside the app for', 7, 2555), only_deployments: strList(s.drift?.only_deployments) };
   const g = s.digest ?? {};
   const digest: DigestSettings = {};
@@ -547,7 +550,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
 
   return {
     settings: {
-      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, smoke_checks, practices, deploy_rights, environments, evidence, drift, digest,
+      checks, locked_checks, deploy, people, approval_rules, change_windows, freeze_periods, smoke_checks, practices, deploy_rights, environments, evidence, compare, drift, digest,
       notifications, ticket, stages: stageList2, limits, app_url, links, default_canaries, extras: ex.extras,
     },
     problems,
@@ -571,7 +574,7 @@ const SECTION_KEYS: Record<string, (s: Settings) => Record<string, unknown>> = {
   deploy_rights: (s) => ({ deploy_rights: s.deploy_rights }),
   environments: (s) => ({ environments: s.environments }),
   evidence: (s) => ({ evidence: s.evidence }),
-  schedules: (s) => ({ drift: s.drift, digest: s.digest }),
+  schedules: (s) => ({ compare: s.compare, drift: s.drift, digest: s.digest }),
   notifications: (s) => ({ notifications: s.notifications }),
   ticket: (s) => ({ ticket: s.ticket }),
   stages: (s) => ({ stages: s.stages }),
@@ -594,6 +597,7 @@ export function writeSettings(path: string, next: Settings, by: string): string[
     SECTION_KEYS.smoke_checks(next), SECTION_KEYS.practices(next), SECTION_KEYS.deploy_rights(next),
     SECTION_KEYS.environments(next), SECTION_KEYS.evidence(next), SECTION_KEYS.notifications(next), SECTION_KEYS.ticket(next),
     SECTION_KEYS.stages(next), SECTION_KEYS.limits(next), SECTION_KEYS.extras(next));
+  if (raw.compare || next.compare.every_hours !== 1) out.compare = { ...(raw.compare ?? {}), every_hours: next.compare.every_hours };
   out.drift = { ...(raw.drift ?? {}), every_hours: next.drift.every_hours, keep_days: next.drift.keep_days, ...(next.drift.only_deployments.length || raw.drift?.only_deployments ? { only_deployments: next.drift.only_deployments } : {}) };
   if (Object.keys(next.digest).length) out.digest = next.digest;
   else delete out.digest;

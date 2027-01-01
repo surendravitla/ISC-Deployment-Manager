@@ -39,6 +39,7 @@ const FULL: Settings = {
   deploy_rights: [{ types: ['SOURCE'], groups: ['G9'], users: ['u9'] }],
   environments: { target: { substitutions: [{ find: 'a', replace: 'b', mode: 'exact', types: ['SOURCE'], path: '$.x' }] } },
   evidence: { folder: '/mnt/evidence', azure_blob: true, s3: { bucket: 'audit', prefix: 'isc', region: 'us-east-1' }, keep_copies_days: 45, keep_deployments_days: 400, clean_live: true },
+  compare: { every_hours: 4 },
   drift: { every_hours: 6, keep_days: 90, only_deployments: ['prod'] },
   digest: { at: '08:30', time_zone: 'America/New_York', days: [1, 2, 3], send_when_empty: true },
   notifications: { events: [...NOTIFY_EVENTS], email: { to: ['ops@acme.example'], approver_group: false, requester: false } },
@@ -110,6 +111,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.environments.target.substitutions[0].find = ''; }, /"find" can't be empty/);
   bad((s) => { s.evidence.folder = 'https://acme.sharepoint.example/x'; }, /web address/);
   bad((s) => { s.drift.every_hours = 1000; }, /Drift check every/);
+  bad((s) => { s.compare.every_hours = 1000; }, /Compare tenants again by itself every/);
   bad((s) => { s.drift.keep_days = 3; }, /Keep changes made outside the app/);
   bad((s) => { s.digest.at = '9am'; }, /time must be like 08:30/);
   bad((s) => { s.digest.time_zone = 'Mars'; }, /isn't a time zone/);
