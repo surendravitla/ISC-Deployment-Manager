@@ -16,7 +16,7 @@ import { ExportDoc, SpItem, keyOf } from './spconfig';
 /** One rule: a name, or a name with one * in it, and what it is called in each tenant or stage. `type` empty: every kind. */
 export interface NameRule { type: string; from: string; names: Record<string, string> }
 /** An object of the sandbox and the one of the target it was deployed as. */
-export interface NamePair { type: string; from: string; fromId: string; to: string; toId: string; at: string }
+export interface NamePair { type: string; from: string; fromId: string; to: string; toId: string; at: string; /** It was renamed before it was ever deployed from here, and only a name with a * says that the two are one: it is asked. */ guess?: boolean }
 /** An object that goes by another name: why says where the name comes from. */
 export interface Renamed { from: string; to: string; why: 'rule' | 'pair'; /** By a pattern: nobody wrote this very name down. */ guess?: boolean; /** What it was deployed as before is not in the target any more. */ gone?: NamePair }
 /** What is known of the target once it has been read: names by id, and which of its rules are cloud rules. */
@@ -80,7 +80,7 @@ export class Names {
     const pair = (id && mine.find((p) => p.fromId && plainId(p.fromId) === plainId(id))) || mine.find((p) => same(p.from, name) && (!id || !p.fromId));
     // The name it has there now, when the target has been read already.
     const to = pair ? (this.there?.types.has(type) ? this.there.ids.get(plainId(pair.toId)) : pair.to) : undefined, gone = pair && !to ? { gone: pair } : {};
-    if (to) return to === name ? null : { from: name, to, why: 'pair' };
+    if (to) return to === name ? null : { from: name, to, why: 'pair', ...(pair?.guess ? { guess: true } : {}) };
     for (const r of this.rules) { const x = byRule(r, type, name, this.tenants); if (x) return x === name ? null : { from: name, to: x, why: 'rule', ...(r.from.includes('*') ? { guess: true } : {}), ...gone }; }
     return null;
   }
@@ -119,7 +119,7 @@ const NAMED_IN_SEARCH: [RegExp, string][] = [[/((?:\bsource\.name|\bsourceName)(
 const SPEAKS = new Set(['WORKFLOW', 'FORM_DEFINITION', 'SOD_POLICY', 'TRIGGER_SUBSCRIPTION']);
 
 /** Something only a person can answer. link: an object that is there already is taken for this one. text: a text in a workflow or form. code: a name in code, which stays. */
-export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; answer?: NameAnswer; /** Who answered: a person, policy.json, or the target, which has it that way already. */ by?: string; /** Of a technical name: what is known of the target's. */ why?: 'other' | 'new' | 'not-in-log'; mayChange?: boolean }
+export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; /** The name stands in a longer text: nobody else can tell, so it has to be answered. */ part?: boolean; answer?: NameAnswer; /** Who answered: a person, policy.json, or the target, which has it that way already. */ by?: string; /** Of a technical name: what is known of the target's. */ why?: 'other' | 'new' | 'not-in-log'; mayChange?: boolean }
 export type NameAnswer = 'yes' | 'no';
 export const questionId = (kind: string, key: string, path: string, name: string): string => [kind, key, path, name].join('|');
 
@@ -168,9 +168,9 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
       }
       return out;
     };
-    const ask = (kind: 'text' | 'code', path: string, from: string, next: string): boolean => {
+    const ask = (kind: 'text' | 'code', path: string, from: string, next: string, part: boolean): boolean => {
       const id = questionId(kind, to, path, from), answer = answers[id];
-      questions.push({ id, kind, key: to, path, from, to: next, ...(answer ? { answer } : {}) });
+      questions.push({ id, kind, key: to, path, from, to: next, ...(kind === 'text' && part ? { part } : {}), ...(answer ? { answer } : {}) });
       return kind === 'text' && answer === 'yes';
     };
     const text = (v: string, path: string): string => {
@@ -185,7 +185,7 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
         const speaks = SPEAKS.has(type) || out === from;
         // With SailPoint's addition behind it, it is the technical name of a source, which is looked up by itself.
         if (technical(out, from)) continue;
-        if (ask(speaks ? 'text' : 'code', path, from, next)) out = at(path, out, swap(out, from, next));
+        if (ask(speaks ? 'text' : 'code', path, from, next, out !== from)) out = at(path, out, swap(out, from, next));
       }
       return out;
     };
@@ -301,12 +301,14 @@ export function shownAlready(bundle: ExportDoc, there: ExportDoc): { key: string
   });
 }
 
+export const textBlocker = (q: NameQuestion, tenant: string): string => `${q.key} contains the name "${q.from}" in ${q.part ? 'a longer text' : 'a text'} (${q.path}). In ${tenant} the object of that name is "${q.to}". Choose "Change it" or "Leave it".`;
+
 /** What somebody has to know or answer about the names before the deploy. `touched`: what is created or changed. */
-export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, touched: Set<string>, answers: Record<string, NameAnswer> = {}): { blockers: string[]; cautions: { id: string; key: string; text: string }[]; questions: NameQuestion[] } {
+export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, touched: Set<string>, answers: Record<string, NameAnswer> = {}, /** Every text has to be answered: one object gets another name in its own tenant. */ every = false): { blockers: string[]; cautions: { id: string; key: string; text: string }[]; questions: NameQuestion[] } {
   const has = new Set(there.objects.map((x) => keyOf(x).toLowerCase())), is = new Set([...touched].map((k) => k.toLowerCase()));
   const links: NameQuestion[] = n.renamed.filter((r) => r.guess && has.has(r.to.toLowerCase())).map((r) => { const id = questionId('link', r.to, '', nameOf(r.key)), answer = answers[id]; return { id, kind: 'link', key: r.to, from: nameOf(r.key), to: nameOf(r.to), ...(answer ? { answer } : {}) }; });
   const questions = [...links, ...n.questions.filter((q) => is.has(q.key.toLowerCase()))], open = (k: string) => questions.filter((q) => q.kind === k && q.answer !== 'yes');
-  const shown = shownAlready(n.bundle, there);
+  const shown = shownAlready(n.bundle, there), must = (q: NameQuestion): boolean => !q.answer && !inCriteria(q) && (every || !!q.part);
   return {
     questions,
     blockers: [
@@ -315,6 +317,7 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, tou
         : `${q.from} links to the existing object ${q.key} in ${tenant} and would change it. It was never deployed from here. Link it, or choose another name.`)),
       ...shown.filter((s) => s.renamed).map((s) => `${s.key} can't be created: ${tenant} already shows the source ${s.other} under that name. Choose another name under Settings, Names per tenant, or change the one that is shown in SailPoint.`),
       ...open('text').filter((q) => q.answer !== 'no' && inCriteria(q)).map((q) => `${q.key} compares with "${q.from}" in its membership rule (${q.path}). In ${tenant} the object of that name is "${q.to}". Left as it is, people can lose the role. Choose "Change it" or "Leave it".`),
+      ...open('text').filter(must).map((q) => textBlocker(q, tenant)),
       ...open('code').map((q) => `${q.key} contains the name "${q.from}" in its code (${q.path}). In ${tenant} that object is "${q.to}", and the app doesn't change code. Correct the code, or confirm that it is right as it is.`),
     ],
     cautions: [
@@ -323,7 +326,7 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, tou
       ...n.renamed.filter((r) => has.has(r.key.toLowerCase())).map((r) => ({ id: `name-twice:${r.to}`, key: r.to, text: `${r.key} is deployed as ${r.to}, and ${tenant} also has an object with the name ${nameOf(r.key)}. ${has.has(r.to.toLowerCase()) ? 'That one is left as it is.' : `${r.to} isn't there yet, so there will be two. If the one that is there is meant, rename it in ${tenant} first.`}` })),
       ...n.gone.map((g) => ({ id: `name-gone:${g.key}`, key: g.key, text: `${g.pair.from} was deployed as ${g.pair.type}::${g.pair.to} on ${g.pair.at.slice(0, 10)}. That object no longer exists in ${tenant}. ${has.has(g.key.toLowerCase()) ? `The app uses ${g.key}, which has the name now.` : 'This deployment creates it again.'}` })),
       ...n.cloudKept.map((k) => ({ id: `name-cloud:${k}`, key: k, text: `${k} keeps its name. A cloud rule with another name is a new rule, and SailPoint has to review it again.` })),
-      ...[...new Set(open('text').filter((q) => q.answer !== 'no' && !inCriteria(q)).map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no'); return { id: `name-text:${key}`, key, text: `${key} has ${l.length === 1 ? 'a text' : `${l.length} texts`} with the name of an object that is called something else in ${tenant}: ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')}. ${l.length === 1 ? 'It stays' : 'They stay'} as ${l.length === 1 ? 'it is' : 'they are'} unless you choose "Change it".` }; }),
+      ...[...new Set(open('text').filter((q) => q.answer !== 'no' && !inCriteria(q) && !must(q)).map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no' && !must(q)); return { id: `name-text:${key}`, key, text: `${key} has ${l.length === 1 ? 'a text' : `${l.length} texts`} with the name of an object that is called something else in ${tenant}: ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')}. ${l.length === 1 ? 'It stays' : 'They stay'} as ${l.length === 1 ? 'it is' : 'they are'} unless you choose "Change it".` }; }),
     ],
   };
 }
@@ -347,10 +350,19 @@ export function rememberPairs(dataDir: string, tenant: string, pairs: NamePair[]
   makeDir(dataDir);
   writeAtomic(fileOf(dataDir), JSON.stringify(all));
 }
-/** An object of a tenant has another name from now on: the pairs that hold it say so. */
-export function renameInPairs(dataDir: string, tenant: string, id: string, name: string): void {
+/**
+ * An object of a tenant has another name from now on: the pairs that hold it say so. One that was never deployed from here gets a pair, by the
+ * name it had: otherwise the next deployment from the sandbox would not find it and make it a second time.
+ */
+export function renameInPairs(dataDir: string, tenant: string, id: string, name: string, had?: { type: string; name: string; rules: NameRule[]; tenants: string[]; at: string }): void {
   const all = readPairs(dataDir);
-  if (!all[tenant]?.some((p) => plainId(p.toId) === plainId(id))) return;
+  if (!all[tenant]?.some((p) => plainId(p.toId) === plainId(id))) {
+    if (!had || !NAMEABLE.has(had.type)) return;
+    const ahead = new Names(had.rules, [], had.tenants), turned = had.rules.flatMap((r) => { const to = had.tenants.map((t) => r.names[t]).find((x) => x); return to ? [{ type: r.type, from: to, names: { [HERE]: r.from }, guess: r.from.includes('*') }] : []; }).sort((a, b) => weight(b) - weight(a));
+    const by = turned.find((r) => { const x = byRule(r, had.type, had.name, [HERE]); return !!x && ahead.of(had.type, x)?.to === had.name; });
+    rememberPairs(dataDir, tenant, [{ type: had.type, from: by ? byRule(by, had.type, had.name, [HERE])! : had.name, fromId: '', to: name, toId: id, at: had.at, ...(by?.guess ? { guess: true } : {}) }]);
+    return;
+  }
   all[tenant] = all[tenant].map((p) => (plainId(p.toId) === plainId(id) ? { ...p, to: name } : p));
   writeAtomic(fileOf(dataDir), JSON.stringify(all));
 }

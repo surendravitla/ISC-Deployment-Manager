@@ -1,6 +1,6 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { fieldWords } from './words';
-import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, nameNotes, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
+import { NAMES_FILE, NameAnswer, NameQuestion, Names, answeredThere, applyNames, forgetPairs, nameNotes, textBlocker, pairsFor, pairsOf, rememberPairs, settingsNamed, thereOf } from './names';
 import { addressCautions, ownAddress } from './tenantaddress';
 import { Rename, asRenamed, nameBack, namesOf as renameNames, renameCautions, renameNow } from './rename';
 import { askTechnical, asThere, technicalBlocker } from './technames';
@@ -693,7 +693,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     const c = field && f.find((x) => x.path === field && x.target && x.bundle);
     return c ? [`${k}: SailPoint doesn't let ${word} be changed (it is "${c.target}" in ${target.tenantName}, and "${c.bundle}" here). Give the changed one a new name${k.startsWith('TRANSFORM::') ? ' and use that name where it is used' : ''}, or delete it in the target and plan again.`] : [];
   });
-  const nameSaid = nameNotes(called, targetExport, target.tenantName, touched, answers);
+  const nameSaid = nameNotes(called, targetExport, target.tenantName, touched, answers, !!o.rename);
   if (o.rename) nameSaid.cautions = nameSaid.cautions.filter((c) => !c.id.startsWith('name-links:'));
   nameSaid.questions.push(...technical.filter((q) => touched.has(q.key)));
   nameSaid.blockers.push(...technical.filter((q) => touched.has(q.key) && !q.answer).map((q) => technicalBlocker(q, target.tenantName)));
@@ -702,15 +702,16 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     const inIt = new Set(bundle.objects.map(keyOf));
     nameSaid.questions.push(...called.questions.filter((q) => inIt.has(q.key) && !nameSaid.questions.includes(q)));
     for (const q of called.questions) if (q.kind === 'code' && inIt.has(q.key) && !touched.has(q.key) && q.answer !== 'yes') nameSaid.blockers.push(`${q.key} contains the name "${q.from}" in its code (${q.path}), and the app doesn't change code. Correct it after the rename, or confirm that it is right as it is.`);
-    pc.cautions.push(...renameCautions(o.rename, target.tenantName));
+    for (const q of called.questions) if (q.kind === 'text' && !q.answer && inIt.has(q.key) && !touched.has(q.key)) nameSaid.blockers.push(textBlocker(q, target.tenantName));
+    pc.cautions.push(...renameCautions(o.rename, target.tenantName, o.policy?.extras.object_names ?? []));
   }
   // Switched off after it was used: what was deployed under another name is not found, and would be there twice.
   if (!restores && o.policy && !featureOn(o.policy.extras, 'object_names')) {
     const ids = thereOf(targetExport, types).ids, twice = bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x))).flatMap((x) => {
-      const pair = pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName).find((q) => q.type === x.self?.type && !!x.self?.id && !!q.fromId && q.fromId.replace(/-/g, '').toLowerCase() === x.self.id.replace(/-/g, '').toLowerCase()), now = pair && ids.get(pair.toId.replace(/-/g, '').toLowerCase());
+      const pair = pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName).find((q) => q.type === x.self?.type && (!q.fromId ? q.from === x.self?.name : !!x.self?.id && q.fromId.replace(/-/g, '').toLowerCase() === x.self.id.replace(/-/g, '').toLowerCase())), now = pair && ids.get(pair.toId.replace(/-/g, '').toLowerCase());
       return now && now !== x.self!.name ? [{ key: keyOf(x), now }] : [];
     });
-    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} was deployed to ${target.tenantName} before, and is called ${t.now} there. Names per tenant is switched off, so this deployment creates a second one. Switch it on under Settings, Names per tenant, and plan again.` });
+    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} is called ${t.now} in ${target.tenantName}: it was deployed or renamed there before. Names per tenant is switched off, so this deployment creates a second one. Switch it on under Settings, Names per tenant, and plan again.` });
   }
   // Who answered is kept with the plan, and what was answered is part of what is approved.
   const given = o.nameAnswers ?? {}, fromFile = o.policy?.extras.name_answers ?? {};
@@ -869,6 +870,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     approvalRequirements: o.policy ? [
       ...approvalRequirements(o.policy, keys, risk, analysis, stage),
       // One more person than usual, whoever that is among the approvers.
+      ...(o.rename?.feeds?.length ? [{ name: 'Rename of a source that feeds people', count: o.policy.min_approvals + 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
       ...(exception ? [{ name: 'Exception: missing values', count: o.policy.min_approvals + 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
       ...(cv && (cv.coverage.files.some((f) => f.files.some((y) => y.upload)) || cv.coverage.connectors.length) && o.policy.extras.connector_file_approval
         ? [{ name: 'Connector files review', count: 1, groups: o.policy.roles.approvers.groups, users: o.policy.roles.approvers.users }] : []),
@@ -1338,7 +1340,7 @@ async function applyNow(run: Run, target: IscClient, policy: Policy, actor: stri
     say(`SailPoint is running ${running.length} task${running.length === 1 ? '' : 's'} on ${target.tenantName} (${[...new Set(running)].join(', ')}). The deploy goes ahead; checks after it may see their effects.`);
     run.audit('tasks-running', actor, { tasks: running });
   }
-  if (p.rename) await renameNow(run, target, p.rename, actor, dataDirOfRun(run), say);
+  if (p.rename) await renameNow(run, target, p.rename, actor, dataDirOfRun(run), say, { rules: policy?.extras.object_names ?? [], tenants: [p.stage ?? '', target.tenantName] });
   const unnamed = async (): Promise<void> => { if (p.rename && !run.has('deploy-journal.json') && !run.has('deploy.json')) await nameBack(run, target, actor, dataDirOfRun(run), say); };
   if (!draftId && (policy.deploy_via ?? 'auto') === 'auto') {
     // Another import runs on the tenant: this deploy starts over when that is done, so it also sees what that one changed.

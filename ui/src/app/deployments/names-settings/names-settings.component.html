@@ -52,9 +52,10 @@
     <div><dt>Many objects</dt><dd><code>*-NonProd</code> becomes <code>*-Prod</code>. The * is the part that stays. Use one * in each name.</dd></div>
     <div><dt>Which one counts</dt><dd>A full name before one with a *, and a name for one kind before one for every kind.</dd></div>
     <div><dt>What follows by itself</dt><dd>Every link: the source of an access profile, the access profiles of a role, the transforms of a profile, the rules of a source, a source in a search.</dd></div>
-    <div><dt>What the plan asks</dt><dd>Texts in a workflow or form that are only the same words, names in the code of a rule, and an object in production that was never deployed from here.</dd></div>
+    <div><dt>What the plan asks</dt><dd>Texts in a workflow or form that are only the same words or have the name inside, names in the code of a rule, and an object in production that was never deployed from here.</dd></div>
     <div><dt>What is never renamed</dt><dd>Cloud rules, because SailPoint would have to review them again. Tenant settings, notification templates and lifecycle states, because SailPoint finds them by their name.</dd></div>
     <div><dt>After the first deployment</dt><dd>The app knows the two objects by their IDs. Renamed in either tenant, they are still the same.</dd></div>
+    <div><dt>Values for one object</dt><dd>A value per tenant, a secret or "never deploy" names the object as the sandbox does, and holds under its other name too.</dd></div>
     <div><dt>Compare, drift and deletes</dt><dd>An object with another name counts as the same object. It is never shown as missing, as new or as one to delete.</dd></div>
     <div><dt>Pipelines</dt><dd>A pipeline connected to the app gets the known objects from it. Without the app, keep <code>name-pairs.json</code> of the last run in the repository.</dd></div>
   </dl></details>

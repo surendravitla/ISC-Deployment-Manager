@@ -6,14 +6,14 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, startDeploy, startPlan, startRollback } from '../src/engine';
 import { clearGroupCache } from '../src/roles';
 import { waitForJob } from '../src/jobs';
-import { pairsFor, rememberPairs } from '../src/names';
+import { Names, pairsFor, rememberPairs, renameInPairs } from '../src/names';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
 
 let env: Env;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (n: string) => ({ name: n, identityId: `id-${n}` }), one = (n: string) => ({ groups: [], users: [n] });
-const policy = (on = true) => writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: one('approver'), deployers: one('deployer') }, extras: { features: { rename_objects: on, source_details: true, applications: true, password_policies: true } } }));
+const policy = (on = true) => writeFileSync(o().policyPath, JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, roles: { admins: one('admin'), authors: one('author'), approvers: { groups: [], users: ['approver', 'approver2'] }, deployers: one('deployer') }, extras: { features: { rename_objects: on, source_details: true, applications: true, password_policies: true } } }));
 const owner = { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Acme User 1' };
 beforeEach(async () => {
   env = await setup(); clearGroupCache(); mkdirSync(join(env.dir, 'data'), { recursive: true }); policy();
@@ -37,16 +37,29 @@ test('a source gets another name with every text that names it, and the old one 
   assert.deepEqual([p.rename!.byId, p.rename!.feeds], [{ IDENTITY_PROFILE: 1, ACCESS_PROFILE: 1 }, [{ name: 'Employees' }]]);
   assert.match(p.cautions!.map((c) => c.text).join('\n'), /HR_Database feeds the identity profile Employees[\s\S]*technical name of the source stays/);
   assert.deepEqual(p.nameQuestions!.map((q) => [q.kind, q.key]), [['text', 'WORKFLOW::Hello']]);
-  assert.deepEqual(p.blockers ?? [], []);
+  assert.match((p.blockers ?? []).join('|'), /^WORKFLOW::Hello contains the name "HR_Database" in a longer text \(definition\.steps\.Say\.attributes\.text\)\. In .* the object of that name is "SIRH"[^|]*$/);
+  assert.match(JSON.stringify(p.approvalRequirements), /Rename of a source that feeds people","count":2/);
   assert.ok(obj('SOURCE::HR_Database'), 'a plan changes nothing');
   const b = await plan('SOURCE::HR_Database', 'SIRH', { replace: a.id, nameAnswers: { [p.nameQuestions![0].id]: 'yes' } });
   assert.deepEqual(Object.keys(b.d!.plan.modifies).sort(), ['SOURCE::SIRH', 'TRANSFORM::Mail', 'WORKFLOW::Hello'], b.error);
+  assert.deepEqual(b.d!.plan.blockers ?? [], []);
   await decide(o(), a.id, who('approver'), 'approve');
+  await decide(o(), a.id, who('approver2'), 'approve');
   await ok(await startDeploy(o(), a.id, who('deployer')));
   assert.deepEqual([!!obj('SOURCE::HR_Database'), obj('SOURCE::SIRH').name, obj('TRANSFORM::Mail').attributes.sourceName, obj('WORKFLOW::Hello').definition.steps.Say.attributes.text, obj('IDENTITY_PROFILE::Employees').authoritativeSource.name], [false, 'SIRH', 'SIRH', 'New in SIRH', 'SIRH']);
   assert.equal(pairsFor(o().dataDir, env.prd.name)[0].to, 'SIRH', 'still the same as the one in the sandbox');
   await ok(await startRollback(o(), a.id, who('deployer'), 'x'));
   assert.deepEqual([!!obj('SOURCE::SIRH'), obj('SOURCE::HR_Database').name, obj('TRANSFORM::Mail').attributes.sourceName, obj('WORKFLOW::Hello').definition.steps.Say.attributes.text], [false, 'HR_Database', 'HR_Database', 'New in HR_Database']);
+});
+
+test('an object that was never deployed from here is still found after a rename, by the name it had', async () => {
+  const id = env.prd.objects['SOURCE::HR_Database'].self!.id!, rules = [{ type: 'SOURCE', from: 'HR Sandbox', names: { production: 'HR_Database' } }, { type: '', from: '*-NonProd', names: { production: '*-Prod' } }], known = { rules, tenants: ['production', 'x'], at: '' };
+  const pair = (type: string, toId: string, name: string, to: string) => { renameInPairs(o().dataDir, 'x', toId, to, { ...known, type, name }); return pairsFor(o().dataDir, 'x').find((p) => p.toId === toId)!; };
+  assert.deepEqual(pair('SOURCE', id, 'HR_Database', 'SIRH'), { type: 'SOURCE', from: 'HR Sandbox', fromId: '', to: 'SIRH', toId: id, at: '' });
+  assert.deepEqual([pair('ROLE', '2', 'Viewer-Prod', 'Reader').from, pair('ROLE', '2', 'Reader', 'Reader 2').to, pairsFor(o().dataDir, 'x').find((p) => p.toId === '2')!.guess], ['Viewer-NonProd', 'Reader 2', true]);
+  assert.equal(pair('ROLE', '3', 'Plain', 'Other').from, 'Plain');
+  const names = new Names(rules, pairsFor(o().dataDir, 'x'), ['production', 'x'], { ids: new Map([[id.replace(/-/g, ''), 'SIRH'], ['2', 'Reader 2'], ['3', 'Other']]), cloud: new Set(), types: new Set(['SOURCE', 'ROLE']) });
+  assert.deepEqual([names.of('SOURCE', 'HR Sandbox', 'f'.repeat(32))?.to, names.of('ROLE', 'Viewer-NonProd', 'e'.repeat(32)), names.of('ROLE', 'Plain')?.to], ['SIRH', { from: 'Viewer-NonProd', to: 'Reader 2', why: 'pair', guess: true }, 'Other']);
 });
 
 test('what can not be renamed says why; a name that is taken; a name changed since the plan', async () => {

@@ -206,7 +206,7 @@ test('switched off: names stay, and nothing is looked up', async () => {
   await ship('O2', ['PASSWORD_POLICY::Strong-NonProd']);
   const off = json('policy.json'); off.extras.features.object_names = false; writeFileSync('policy.json', JSON.stringify(off));
   const r = await plan('O3', ['PASSWORD_POLICY::Strong-NonProd']);
-  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd was deployed to .* before, and is called Strong-Prod there\. Names per tenant is switched off, so this deployment creates a second one/);
+  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd is called Strong-Prod in .*: it was deployed or renamed there before\. Names per tenant is switched off, so this deployment creates a second one/);
   policy(ALL);
   assert.deepEqual((await plan('O4', ['PASSWORD_POLICY::Strong-NonProd'])).adds, []);
 });

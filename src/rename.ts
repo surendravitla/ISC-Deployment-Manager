@@ -5,7 +5,7 @@
  */
 import { IscClient, IscError } from './client';
 import { JSON_PATCH, callNamed, getNamed } from './endpoints';
-import { Names, applyNames, renameInPairs } from './names';
+import { NameRule, Names, applyNames, renameInPairs } from './names';
 import { compare } from './drift';
 import { Run, now } from './run';
 import { ExportDoc, SpItem, keyOf, normalize } from './spconfig';
@@ -100,12 +100,14 @@ export async function usesOf(client: IscClient, doc: ExportDoc, key: string, to:
 }
 
 /** What the person has to know first. */
-export function renameCautions(r: Rename, tenant: string): { id: string; key: string; text: string }[] {
+export function renameCautions(r: Rename, tenant: string, rules: NameRule[] = []): { id: string; key: string; text: string }[] {
   const key = `${r.type}::${r.to}`, out: { id: string; key: string; text: string }[] = [], people = (r.feeds ?? []).reduce((n, f) => n + (f.people ?? 0), 0);
   if (r.feeds?.length) {
     out.push({ id: 'rename-feeds', key, text: `${r.from} feeds the identity ${r.feeds.length === 1 ? 'profile' : 'profiles'} ${r.feeds.map((f) => f.name).join(', ')}${people ? ` with ${people.toLocaleString('en-US')} people` : ''}. What still uses the old name afterwards, such as a cloud rule or a script outside SailPoint, can give every one of them an error. Rename it at a quiet time, and look at the identities after the next processing.` });
   }
   if (r.type === 'SOURCE') out.push({ id: 'rename-technical', key, text: `The technical name of the source stays as it was when the source was made (${r.from} [source] or similar). Rules that use it go on working.` });
+  const rule = rules.find((x) => x.from === r.from && (!x.type || x.type === r.type));
+  if (rule) out.push({ id: 'rename-rule', key, text: `Settings, Names per tenant has a line for ${r.from}. An object that was deployed before is still found. For one that was not, change the line to ${r.to} if ${tenant} is the sandbox.` });
   out.push({ id: 'rename-outside', key, text: `Scripts, tickets and pipelines outside ${tenant} that use the name ${r.from} are not seen from here. Change them too.` });
   return out;
 }
@@ -126,7 +128,7 @@ async function rename(client: IscClient, r: Rename, to: string): Promise<void> {
 const nameNow = async (client: IscClient, r: Rename): Promise<string> => String((await getNamed<any>(client, `Read ${r.type} ${r.from}`, CALLS[r.type].name, { id: r.id }))?.name ?? '');
 
 /** Gives the object its new name, once. Somebody else's change since the plan is never written over. */
-export async function renameNow(run: Run, client: IscClient, r: Rename, actor: string, dataDir: string | null, say: (s: string) => void): Promise<void> {
+export async function renameNow(run: Run, client: IscClient, r: Rename, actor: string, dataDir: string | null, say: (s: string) => void, known: { rules: NameRule[]; tenants: string[] } = { rules: [], tenants: [] }): Promise<void> {
   const done = run.load<RenameDone | null>(RENAMED, null);
   if (done && !done.back) return;
   const has = await nameNow(client, r);
@@ -137,7 +139,7 @@ export async function renameNow(run: Run, client: IscClient, r: Rename, actor: s
   }
   run.save(RENAMED, { ...r, at: now() } satisfies RenameDone);
   run.audit('renamed', actor, { key: `${r.type}::${r.from}`, to: r.to });
-  if (dataDir) renameInPairs(dataDir, client.tenantName, r.id, r.to);
+  if (dataDir) renameInPairs(dataDir, client.tenantName, r.id, r.to, { ...known, type: r.type, name: r.from, at: now() });
 }
 
 /** The old name again. Returns why not, when somebody gave it yet another one. */

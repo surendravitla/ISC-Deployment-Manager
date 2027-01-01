@@ -1016,6 +1016,7 @@ does before it is saved, and how many of the new names are in the target already
   renames an object of production to match a name in Settings. Settings lists the known objects, and an admin can unlink two of them.
 - **A person answers what the app can't know.** An object that is in the target already and was never deployed from here is linked only after somebody says so; a full
   name in Settings is that answer, and the plan says what it links to. A text in a workflow, form or other object that is the same words is changed only on request.
+  A longer text with the name in it stops the plan until somebody chooses to change or to leave it.
   A name in the code of a rule stops the plan until somebody confirms it, and so does one in the membership rule of a role. An answer needs the approval of
   somebody other than the author, also where Settings ask for none. The plan and the evidence say who answered.
   What an approval confirms, one line for each place, is at the top of the plan under "Needs your attention", on the Approvals page and in the message to the approvers.
@@ -1053,7 +1054,9 @@ Switch it on under Settings, Features. New deployment then has "Rename an object
 has the old name as a text, such as a transform, a create profile or a search, and how many refer to the object by its id and follow by themselves. It is approved,
 deployed and rolled back like any other deployment; a rollback gives the old name back everywhere.
 
-- For a source that feeds an identity profile the plan says so, with the number of people. Something outside the tenant that still uses the old name can then give every one of them an error.
+- For a source that feeds an identity profile the plan says so, with the number of people, and needs one more approval than usual. Something outside the tenant that still uses the old name can then give every one of them an error.
+- A name inside code, a form or a workflow stops the plan until somebody has looked at each place.
+- The next deployment from the sandbox finds the object under its new name, also when it was never deployed from here before.
 - The technical name of a source stays, so rules that use it go on working.
 - Transforms, cloud rules, custom connectors, lifecycle states and tenant settings keep their names: SailPoint doesn't let them be changed.
 
