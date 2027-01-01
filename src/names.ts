@@ -198,7 +198,8 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
     if (Array.isArray(it.references)) more.references = (it.references as any[]).map((x) => ({ ...x, name: names.of(String(x?.type), String(x?.name ?? ''), x?.id)?.to ?? x?.name }));
     if (it.api) more.api = { ...applyNames({ objects: [{ self: it.self, object: it.api as any }] } as unknown as ExportDoc, names).bundle.objects[0].object };
     if (to === key) return { ...it, ...more, object };
-    const by = names.of(type, String(it.self?.name ?? ''), it.self?.id);
+    // What belongs to another object is called like that one, and is known when that one is.
+    const mine = String(it.self?.name ?? ''), by = names.of(type, mine, it.self?.id) ?? (OF_SOURCE.has(type) ? names.of('SOURCE', WITH_MORE.has(type) ? mine.slice(0, mine.lastIndexOf(' / ')) : mine) : type === 'LIFECYCLE_STATE' ? names.of('IDENTITY_PROFILE', mine.split(' / ')[0]) : null);
     renamed.push({ key, to, why: by?.why ?? 'rule', ...(by?.guess ? { guess: true } : {}) });
     const name = nameOf(to);
     if (object && typeof object === 'object' && 'name' in object && !['LIFECYCLE_STATE'].includes(type)) object.name = name;
@@ -323,7 +324,7 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, tou
       ...open('code').map((q) => codeBlocker(q, tenant)),
     ],
     cautions: [
-      ...n.renamed.filter((r) => r.why === 'rule' && !r.guess && has.has(r.to.toLowerCase())).map((r) => ({ id: `name-links:${r.to}`, key: r.to, text: `Links to existing object ${r.to} in ${tenant}. This app did not create it. Settings says that it is the same object as ${nameOf(r.key)} in the sandbox, so this deployment changes it.` })),
+      ...n.renamed.filter((r) => r.why === 'rule' && !r.guess && NAMEABLE.has(typeOf(r.to)) && has.has(r.to.toLowerCase())).map((r) => ({ id: `name-links:${r.to}`, key: r.to, text: `Links to existing object ${r.to} in ${tenant}. This app did not create it. Settings says that it is the same object as ${nameOf(r.key)} in the sandbox, so this deployment changes it.` })),
       ...shown.filter((s) => !s.renamed).map((s) => ({ id: `source-shown:${s.key}`, key: s.key, text: `In ${tenant} the source ${s.other} is already shown to people under the name ${nameOf(s.key)}. After this deployment they will see two sources with the same name.` })),
       ...n.renamed.filter((r) => has.has(r.key.toLowerCase())).map((r) => ({ id: `name-twice:${r.to}`, key: r.to, text: `${tenant} already has an object with the sandbox name, ${nameOf(r.key)}. This deployment does not touch it and uses ${r.to}. ${has.has(r.to.toLowerCase()) ? '' : `${nameOf(r.to)} doesn't exist yet, so there will be two objects. If they should be one, rename ${nameOf(r.key)} in ${tenant} first.`}`.trim() })),
       ...n.gone.map((g) => ({ id: `name-gone:${g.key}`, key: g.key, text: `${g.pair.type}::${g.pair.to} was deployed to ${tenant} on ${g.pair.at.slice(0, 10)}, but somebody has deleted it there since. ${has.has(g.key.toLowerCase()) ? `Another object has that name now, and this deployment uses it: ${g.key}.` : 'This deployment creates it again.'}` })),

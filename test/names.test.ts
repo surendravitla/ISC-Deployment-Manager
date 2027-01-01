@@ -417,6 +417,22 @@ test('an answer about a name needs somebody else than the author, also where no 
   assert.match(c.cautions.map((x: any) => x.text).join(), /Links to existing object ROLE::Guest in .*Settings says that it is the same object/);
 });
 
+test('a deployment that stopped: what it made is known already, and no longer once it is rolled back', async () => {
+  const keys = build(); policy(ALL);
+  env.prd.ext.refuseApplicationChange = true;
+  const p = await plan('K1', keys);
+  assert.equal(p.rc, 0, JSON.stringify(p.blockers));
+  await ok('approve', '--run', 'runs/K1', '--approver', 'b');
+  assert.notEqual(await main(['apply', '--run', 'runs/K1', '--actor', 'd'], say, say), 0);
+  env.prd.ext.refuseApplicationChange = false;
+  const known = () => pairsFor('.', env.prd.name).map((x) => `${x.type}::${x.to}`);
+  assert.ok(['TRANSFORM::Mail-Prod', 'SOURCE::HR-Prod', 'ACCESS_PROFILE::Read-Prod'].every((k) => known().includes(k)), known().join());
+  const q = await plan('K2', keys.filter((k) => !k.startsWith('APPLICATION::')));
+  assert.deepEqual([(q.nameQuestions ?? []).filter((x: any) => x.kind === 'link'), q.cautions.filter((c: any) => c.id.startsWith('name-links'))], [[], []]);
+  await ok('rollback', '--run', 'runs/K1', '--actor', 'd', '--reason', 'x', '--delete-added');
+  assert.deepEqual(known(), []);
+});
+
 test('what an approval confirms is said at the top of the plan, the worst first', () => {
   const q = (kind: string, key: string, path: string, answer: string, more = {}) => ({ id: path, kind, key, path, from: 'HR-NonProd', to: 'HR-Prod', answer, by: 'a', ...more });
   const p = { target: 'acme', adds: [], modifies: {}, cautions: [{ id: 'name-links:SOURCE::People', key: 'SOURCE::People', text: 'linked' }, { id: 'practice-old_api:x', key: 'x', text: 'old' }],

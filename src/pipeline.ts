@@ -358,9 +358,10 @@ export function importSaid(errors: string[], said: string[]): string[] {
 
 /** What a rollback deleted is no longer the other half of anything: deployed again, it is new and nobody has to be told that it was there. */
 function forgetDeleted(run: Run, tenant: string, keys: string[]): void {
-  if (!keys.length || !run.has('target-after.json')) return;
-  const gone = new Set(keys.map((k) => k.toLowerCase()));
-  forgetPairs(dataDirOfRun(run), tenant, run.load<ExportDoc>('target-after.json').objects.filter((x) => gone.has(keyOf(x).toLowerCase()) && x.self?.id).map((x) => String(x.self!.id)));
+  if (!keys.length) return;
+  const gone = new Set(keys.map((k) => k.toLowerCase())), after = run.load<ExportDoc | null>('target-after.json', null)?.objects ?? [];
+  forgetPairs(dataDirOfRun(run), tenant, [...after.filter((x) => gone.has(keyOf(x).toLowerCase()) && x.self?.id).map((x) => String(x.self!.id)),
+    ...pairsFor(dataDirOfRun(run), tenant).filter((p) => gone.has(`${p.type}::${p.to}`.toLowerCase())).map((p) => p.toId)]);
 }
 
 /** Names of entitlements that two or more of one source have in the target; see apart(). */
@@ -1901,6 +1902,12 @@ ${message}`, reason, until, folderTrouble(e));
     audit: (event, data) => run.audit(event, actor, data),
   });
   const names = secretNames(dataDir);
+  // Known from the moment it is there, not only after the check: a plan made meanwhile, or after a stop, would ask whether it is the same object.
+  const importedNow = () => new Set([...(j.importDone?.imported ?? []), ...(j.attributesDone?.imported ?? []), ...(j.import2Done?.imported ?? [])].map((k) => k.toLowerCase())), sentBy = new Map(bundle.objects.map((x) => [keyOf(x).toLowerCase(), x]));
+  const knowPair = (key: string, id: string | undefined): void => {
+    const x = sentBy.get(key.toLowerCase());
+    if (x && id && !planned.fromTarget) rememberPairs(dataDirOfRun(run), target.tenantName, pairsOf({ objects: [x] } as ExportDoc, { objects: [{ ...x, self: { ...x.self, id } }] } as ExportDoc, now()));
+  };
   for (const phase of DEPLOY_ORDER) {
     if (phase.phase === 'import1' || phase.phase === 'attributes' || phase.phase === 'import2') {
       const all = importable.filter((it) => importPhaseOf(keyOf(it)) === phase.phase);
@@ -2009,12 +2016,14 @@ ${message}`, reason, until, folderTrouble(e));
       throw e;
     }
     run.save('deploy-journal.json', j);
+    const came = importedNow();
+    for (const x of current.objects) if (came.has(keyOf(x).toLowerCase())) knowPair(keyOf(x), x.self?.id);
     const policy0 = policy;
     const out = await applyObjects(target, part, current, source, say, {
       skip: new Set([...j.written.map((c) => c.key.toLowerCase()), ...(j.heldBack ?? []).map((h) => h.key.toLowerCase())]),
       onWriting: (key, action) => { j.writing = { key, action, at: now(), tenantAt: target.tenantNow() }; run.save('deploy-journal.json', j); },
       // Made by this deploy before it stopped, and finished now: created, for the record and for a rollback.
-      onWritten: (c) => { if (c.action !== 'created' && j.begun?.includes(c.key) && planned.adds.includes(c.key)) c.action = 'created'; j.written.push(c); delete j.writing; run.save('deploy-journal.json', j); },
+      onWritten: (c) => { if (c.action !== 'created' && j.begun?.includes(c.key) && planned.adds.includes(c.key)) c.action = 'created'; j.written.push(c); delete j.writing; run.save('deploy-journal.json', j); knowPair(c.key, c.id); },
       holdBack: holdBackReason,
       heldBefore: [...(j.heldBack ?? [])],
       onHeldBack: (h) => { (j.heldBack ??= []).push(h); run.save('deploy-journal.json', j); },
