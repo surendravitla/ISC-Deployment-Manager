@@ -438,7 +438,7 @@ async function main() {
     await admin.unroute(theOne, undone); await admin.reload(); await settle(admin);
 
     for (const [name, sig] of [['Change report', '<!do'], ['Evidence zip', 'PK'], ['Report a problem', 'PK']]) {
-      const problem = name === 'Report a problem', button = problem ? admin.getByRole('button', { name: 'Save a file instead' }) : admin.locator('.links').last().getByRole('button', { name });
+      const problem = name === 'Report a problem', button = problem ? admin.getByRole('button', { name: 'Save a file instead' }) : (name === 'Change report' ? admin.locator('.band') : admin.locator('.links').last()).getByRole('button', { name });
       if (problem) {
         await admin.locator('.links').last().getByRole('button', { name }).click();
         await admin.locator('app-report-problem textarea').fill('Deploy did nothing for Display Name. I expected it to start.');

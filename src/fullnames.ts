@@ -52,4 +52,4 @@ export async function fullNames(client: IscClient | null, users: (string | null 
 }
 
 /** One of them, or the user name itself. */
-export const called = (names: Record<string, string>, user: string): string => names[user.toLowerCase()] ?? user;
+export const called = (names: Record<string, string>, user: string): string => names[String(user ?? '').toLowerCase()] ?? user;
