@@ -1249,7 +1249,7 @@ rejection are asked once more.
 |---|---|
 | Two levels apply to | Production only (the last tenant of the deployment path), or all targets. The others need the usual number of approvals |
 | When a manager approves | Every deployment, Production only, or only for riskier changes: something is deleted, people's access changes, or the risk is medium or high. The plan says why the manager was asked |
-| Deputies | They can answer as well, and are asked with the reminder. The page warns when only one person can answer at a level |
+| Stand-ins | People or governance groups for holidays. They can approve at any time, and are asked only with the reminder, when nobody has answered. The page warns when only one person can answer at a level |
 
 Only the people whose turn it is get a message. Nobody can give both, and nobody can approve a change they wrote: that rule is locked on while
 there are two levels. Sent back at the first level, the manager hears nothing. Planned again, both levels start from the beginning.

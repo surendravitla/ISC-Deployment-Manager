@@ -832,9 +832,9 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     await admin.click('.band button:has-text("Save settings")');
     check('without a manager it says what is missing', await soon(async () => /name the group or the people who give the manager approval/.test(await admin.locator('body').innerText())));
     await admin.getByLabel('2. Manager approval people').fill('casey.jones');
-    check('one person at a level is said', (await admin.locator('.alone').count()) === 2);
-    await admin.getByLabel('1. Technical review deputies').fill('sam.rivera');
-    check('a deputy takes the warning away', await soon(async () => (await admin.locator('.alone').count()) === 1));
+    check('one person at a level is said', (await admin.locator('.alone.warn-text').count()) === 2);
+    await admin.getByLabel('1. Technical review stand-ins').fill('sam.rivera');
+    check('a stand-in takes the warning away', await soon(async () => (await admin.locator('.alone.warn-text').count()) === 1));
     await admin.getByLabel('Two levels apply to').selectOption('all');
     check('approvals needed is 2, and locked', await admin.getByLabel('Approvals needed').first().inputValue() === '2' && await admin.getByLabel('Approvals needed').first().isDisabled());
     await admin.getByLabel('Two levels apply to').selectOption('production');

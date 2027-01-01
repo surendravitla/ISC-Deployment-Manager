@@ -476,8 +476,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const people = new Set([...from.users, ...deputy.users].map((x) => x.toLowerCase())), groups = [...from.groups, ...deputy.groups];
     const saved = JSON.stringify([own, deputy]) === JSON.stringify([(this.view()?.settings.people.levels as any)?.[key], (this.view()?.settings.people.levels as any)?.[`${key}_deputy`]]) ? (this.view()?.levelPeople as any)?.[key] as number | null | undefined : undefined;
     const n = groups.length ? saved : people.size;
-    if (n === 0 && groups.length) return 'Nobody is in this group, so no deployment can be approved at this level. Add people to the group, or name a deputy.';
-    return n === 1 ? 'Only one person can answer at this level. When they are away, every deployment waits. Name a deputy or a group.' : '';
+    if (n === 0 && groups.length) return 'Nobody is in this group, so no deployment can be approved at this level. Add people to the group, or name a stand-in.';
+    return n === 1 ? 'Only one person can answer at this level. When they are away, every deployment waits. Name a stand-in or a group.' : '';
   }
 
   /** Which choice the rules match now; null when they are a mix of their own. */

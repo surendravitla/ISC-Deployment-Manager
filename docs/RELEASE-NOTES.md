@@ -24,7 +24,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 
 - **Simple for the people who approve.** The email, the Approvals page and the plan say in a few plain sentences what is asked for, who is affected and how high the risk is. The technical part is one click away,
   and the developer checks it before anybody is asked to approve.
-- **Two levels of approval**, off at first: a colleague reviews the technical side, then a manager approves and sees what the colleague said. For Production only or for all targets; the manager for every deployment or only for riskier changes, and the plan says why. Each level can have deputies. In a pipeline the review of the pull request is the technical review.
+- **Two levels of approval**, off at first: a colleague reviews the technical side, then a manager approves and sees what the colleague said. For Production only or for all targets; the manager for every deployment or only for riskier changes, and the plan says why. Each level can have stand-ins for holidays. In a pipeline the review of the pull request is the technical review.
 - **Approvers see what could break something**, with a note the developer writes about each point, on the page and in the email. The risk is never "low" while such a point is open. In a pipeline the note is a line in a commit message.
 - **Emails name the objects, the people who get or lose access, the source tenant, when it is deployed and how long the approval is valid**, with a red label for Production. People are shown with their full names.
 - **Reminders** go out when nobody answers an approval for 24 hours, and an approval is valid for 30 days. Both can be changed or switched off.
