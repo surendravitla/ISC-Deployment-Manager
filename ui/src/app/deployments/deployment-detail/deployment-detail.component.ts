@@ -485,6 +485,11 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly nameAnswers = signal<Record<string, 'yes' | 'no'>>({});
   readonly allNames = signal(false);
   readonly renamedList = new ListView(() => this.data()?.plan.renamed ?? [], (x) => `${x.key} ${x.to}`, undefined, 20);
+  /** What the button of an answer says. */
+  answerWord(q: NameQuestion, a = this.answerOf(q)): string {
+    if (a === 'yes') return q.kind === 'link' ? 'Link it' : q.kind === 'code' ? 'It is right as it is' : 'Change it';
+    return q.kind === 'link' ? 'Another name' : q.kind === 'technical' ? 'It is right as it is' : 'Leave it';
+  }
   answerOf(q: NameQuestion): 'yes' | 'no' | undefined { return this.nameAnswers()[q.id] ?? q.answer; }
   answerName(id: string, answer: 'yes' | 'no'): void { this.nameAnswers.update((a) => ({ ...a, [id]: answer })); }
   readonly openQuestions = computed(() => (this.data()?.plan.nameQuestions ?? []).filter((q) => !(this.nameAnswers()[q.id] ?? q.answer)));

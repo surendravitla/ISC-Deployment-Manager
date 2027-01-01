@@ -52,6 +52,7 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
   border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--ink); font: 700 14px/18px var(--font); text-decoration: none; cursor: pointer;
 }
 .btn:hover:not(:disabled) { background: var(--shade); text-decoration: none; }
+.btn[aria-pressed="true"]:not(:disabled) { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue); }
 .btn-primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
 .btn-primary:hover:not(:disabled) { background: var(--blue-dark); border-color: var(--blue-dark); }
 .btn-bad { border-color: var(--bad-line); color: var(--bad-text); }
