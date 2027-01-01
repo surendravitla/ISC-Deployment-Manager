@@ -493,7 +493,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const d = this.draft();
     if (!d) return;
     const second = to !== 'none';
-    if (!second) Object.assign(d.people.levels, { levels: [], other_levels: null }); else if (!d.people.levels.levels.length) this.setLevels(false, 2);
+    if (!second) Object.assign(d.people.levels, { levels: [], other_levels: null }); else if (!d.people.levels.levels.length) this.setLevels(false, 1);
     d.people.forbid_approver_as_deployer = second;
     d.people.require_ticket = to === 'strict';
     if (to === 'strict') d.checks.config_check_after_deploy = true;

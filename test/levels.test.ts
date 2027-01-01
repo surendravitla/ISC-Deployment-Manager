@@ -114,7 +114,7 @@ test('two levels: first a colleague, then the manager, who sees what the colleag
   const mails = [...sentEmails];
   assert.deepEqual(to(), [['both@acme.example', 'moe@acme.example']], 'only the managers, once');
   assert.match(mails[0].text, /What to do: Open the plan and sign in/);
-  assert.match(mails[0].text, /Technical review: Approved by both\. "Rules are right\."/);
+  assert.match(mails[0].text, /Technical review: +Approved by both\. "Rules are right\."/);
   await assert.rejects(decide(o(), id, who('both'), 'approve'), /already approved/, 'nobody gives both');
   assert.match((await see(id, 'ada')).approval.cannotDecideReason!, /Waiting for Manager approval/);
   const [card] = await approvalQueue(o(), who('moe'));

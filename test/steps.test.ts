@@ -83,7 +83,9 @@ test('nothing changed: every step says so and ends well', { skip }, async () => 
 });
 
 test('objects of the sandbox; a missing setting and a ticket that is a path are refused', { skip }, async () => {
-  const p = await step('plan', { SELECTION: 'select.txt', CANARIES: 'canaries.txt' });
+  const bare = await step('plan', { SELECTION: 'select.txt', CANARIES: 'canaries.txt' }), refs = [...bare.out.matchAll(/Write a line "Note ([0-9a-f]{8}): your note"/g)].map((m) => m[1]);
+  assert.ok(bare.code === 1 && refs.length, bare.out);
+  const p = await step('plan', { SELECTION: 'select.txt', CANARIES: 'canaries.txt', NOTES: refs.map((r) => `Note ${r}: Agreed with the HR team.`).join('\n') });
   assert.equal(p.code, 0, p.out);
   assert.ok(existsSync('runs/CHG1/plan.json'));
   assert.match((await step('plan', { SELECTION: 'select.txt', ISCDM_SECRETS_KEY: '' })).out, /ISCDM_SECRETS_KEY is not set/);
