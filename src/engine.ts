@@ -3816,7 +3816,8 @@ export async function renameObjects(o: EngineOptions, viewer: Viewer | null, bod
   await mustHaveRole(o, 'authors', viewer);
   const st = stageNamed(o, body.stage || undefined), tenant = needStageClient(st).tenantName, file = join(scanDir(o), 'target.json'), scan = getScan(o), q = String(body.q ?? '').trim().toLowerCase();
   const compared = scan && existsSync(file) && sameTenant(scan.target, tenant) ? readSealed<ExportDoc>(dataDirOf(o), file).objects.map(keyOf) : [];
-  const known = [...new Set([...compared, ...objectsWithVersions(o, viewer, st.name)])], all = known.filter((k) => !notRenamed(k.split('::')[0]) && (!q || k.toLowerCase().replace(/_/g, ' ').includes(q)));
+  // Of a tenant that was compared, what is there today; of another one, what the copies of its deployments have.
+  const known = [...new Set(compared.length ? compared : objectsWithVersions(o, viewer, st.name))], all = known.filter((k) => !notRenamed(k.split('::')[0]) && (!q || k.toLowerCase().replace(/_/g, ' ').includes(q)));
   const starts = (k: string): number => (k.split('::').slice(1).join('::').toLowerCase().startsWith(q) ? 0 : 1);
   return { count: all.length, known: known.length, keys: all.sort((a, b) => starts(a) - starts(b) || a.localeCompare(b)).slice(0, 20) };
 }

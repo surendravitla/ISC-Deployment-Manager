@@ -98,6 +98,7 @@ test('good practice: each check finds its case, leaves the good one alone, and s
     ['ROLE', { ...ok.ROLE, description: '' }, 'description'], ['ACCESS_PROFILE', { ...ok.ACCESS_PROFILE, description: 'acme a' }, 'description'],
     ['ROLE', { ...ok.ROLE, accessRequestConfig: { approvalSchemes: [] } }, 'request_approval'], ['ACCESS_PROFILE', { ...ok.ACCESS_PROFILE, entitlements: [] }, 'empty_access'], ['ROLE', { ...ok.ROLE, accessProfiles: [] }, 'empty_access'],
     ['WORKFLOW', { definition: { steps: { Call: { actionId: 'sp:http' } } } }, 'workflow_errors'], ['WORKFLOW', { definition: { steps: { Mail: { actionId: 'sp:send-email', attributes: { recipientEmailList: ['kim@acme.example'] } } } } }, 'workflow_people'],
+    ['WORKFLOW', { definition: { steps: { Call: { actionId: 'sp:http', attributes: { url: 'https://acme.api.identitynow.com/v3/accounts' }, catch: [{ next: 'End' }] } } } }, 'old_api'],
     ['TRANSFORM', { type: 'lower', attributes: { input: deep } }, 'nested_transforms'], ['TRANSFORM', { type: 'lookup', attributes: { table: { a: 'b' } } }, 'default_value'],
     ['SOURCE', { deleteThreshold: 0 }, 'delete_threshold'], ['CONNECTOR_RULE', { sourceCode: { script: 'System.out.println(x);' } }, 'rule_logging'],
   ];
