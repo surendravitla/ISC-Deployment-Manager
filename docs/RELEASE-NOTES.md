@@ -22,6 +22,13 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **Objects can have another name in each tenant.** `Workday-NonProd` in the sandbox is `Workday-Prod` in production: once the name is given in Settings, everything that names the object follows,
+  and after the first deployment the app knows the two by their ids, whoever renames one. What only a person can know is asked, and an answer needs somebody other than the author. Off at first.
+- **Technical names of sources in code.** Code that names a source as `HR [source-1798759537125]` is wrong in another tenant. The plan shows the name the target has.
+- **Rename an object in a tenant**, with every text there that still has the old name, as a deployment with its approval and rollback. Off at first.
+- **The sandbox's own address becomes the target's** in workflows, emails and forms, without a value per tenant.
+- **A role stays on or off as it is in the target**, with the same choices as a workflow, and the plan says when a new one is created switched off.
+- **Good practice: workflows that call an API SailPoint is switching off.**
 - **Applications are deployed.** The ones people find in the Request Center, with their owner, source and access profiles: compared, planned, deployed, checked, rolled back and kept in Git like the other objects.
   Switch them on under Settings, Features, Applications. SailPoint calls this API experimental.
 - **Comparisons are made again by themselves.** Every hour (Settings, Deploying), the last comparison with the sandbox, with Git and of two tenants is made again. The page says when, and keeps what you have chosen.

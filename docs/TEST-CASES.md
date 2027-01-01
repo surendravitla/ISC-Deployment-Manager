@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-395 cases. On a real tenant: 335 yes, 6 planned only, 38 not yet, 16 not needed there. A note says when only part of a case was tried.
+421 cases. On a real tenant: 335 yes, 6 planned only, 64 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -551,3 +551,29 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 393 | A changed application | Only what differs is sent, access profiles come and go, and a rollback puts it back | applications | Not yet |
 | 394 | An application SailPoint makes and then refuses to complete | It is taken away again, so that the next try makes no second one | applications | Not yet |
 | 395 | An access profile or a source that an application uses is to be deleted | The plan names the application | applications | Not yet |
+| 396 | A new object of each kind that has another name in the target | Created there under its name, each link to the right object; the same deployment again has nothing to do; a rollback deletes it | names | Not yet |
+| 397 | A known object is renamed by hand in the sandbox, in the target, or in both | Still one object; the target keeps the name it has there | names | Not yet |
+| 398 | A name with a * finds an object that is in the target already | The plan stops until somebody links it or chooses another name | names, buttons | Not yet |
+| 399 | A full name in Settings finds an object that is in the target already | Linked, and the plan says to what | names | Not yet |
+| 400 | Two objects of the sandbox would get one name | The plan stops and names both | names | Not yet |
+| 401 | A text in a workflow, form, create profile or transform is the same words as a name that changes | Asked; changed only with "Change it"; asked once, because the target then has the answer | names, buttons | Not yet |
+| 402 | The code of a rule has a name that changes | The plan stops until somebody confirms the code | names | Not yet |
+| 403 | The membership rule of a role compares with the name of a source | By a field for the source it follows by itself; elsewhere the plan waits for an answer. The source of an account rule is found by its id | names | Not yet |
+| 404 | An answer about a name is given by the author, in the app or in policy.json, where no approval is asked for | One approval by somebody else is needed. The plan and the evidence say who answered | names | Not yet |
+| 405 | A cloud rule has a name that Settings would change | It keeps its name, with the reason | names | Not yet |
+| 406 | A known object was deleted in the target by hand | The plan says so and creates it again; after a rollback nothing is said | names | Not yet |
+| 407 | Two stages, each with names of its own | One plan goes through both, each with its names, and both are rolled back | namesflow | Not yet |
+| 408 | Compare, drift, back to how it was, an earlier version and a planned delete of an object with another name | It is one object: never missing, never extra, never to be deleted by mistake | namesflow | Not yet |
+| 409 | A change made by hand in production is recorded in Git, and the object has another name there | It goes into the file of the sandbox's name, with the names of the sandbox inside | namesflow | Not yet |
+| 410 | A pipeline without the app, with names per tenant | Without name-pairs.json the plan stops; with the file it knows the objects | names | Not yet |
+| 411 | A value per tenant, a secret or a part that stays is set for an object with another name | It is kept under the name of the sandbox and holds under the other one | names | Not yet |
+| 412 | The preview of a name, unlinking, and a known object that is gone | The number of objects and of names that are there already; an admin can unlink; gone ones are marked | namesflow, buttons | Not yet |
+| 413 | Code names a source by its technical name | The target's own is looked up in the activity log and shown; connector rules can be changed, cloud rules not; a source that is new or not in the log is said | names | Not yet |
+| 414 | A new source has the name another source is shown under | The plan stops; without names per tenant it says so | names | Not yet |
+| 415 | A workflow, an email or a form has the address of the sandbox | It becomes the target's, for the API, the admin pages and the sign-in page; in code it is only said, and so is any other tenant | names | Not yet |
+| 416 | A role is on in the target and off in the sandbox, or new and off | It stays as it is there, unless the author asks for the other; a new one that is off is said | names | Not yet |
+| 417 | A workflow's HTTP step calls an API that SailPoint is switching off | The plan names the step and the call, as a note and as a check of good practice | names | Not yet |
+| 418 | An object with three owners, one of them not in the target | Each one is looked for; the missing one is named with what was tried | everyfeature, needs | Not yet |
+| 419 | A source is renamed in one tenant | Every text with the old name changes, what refers to it by its id follows, people are told when it feeds an identity profile, and a rollback gives the old name back | rename, buttons | Not yet |
+| 420 | A role, access profile, identity profile, group, workflow, form, password policy or connector rule is renamed in one tenant | Renamed and renamed back | rename | Not yet |
+| 421 | A transform or cloud rule is to be renamed, or the new name is taken | Refused with the reason, before anything is planned | rename | Not yet |

@@ -1004,6 +1004,61 @@ Under Settings, Values per tenant, each of these can stay as the target has it: 
 threshold, schedules, attribute sync, native change detection. All are off at first. It counts for a source that is in the target already, for deployments from the sandbox and
 from Git; a new source gets everything. The plan says what was kept. The list can be limited to some sources by name.
 
+## Names per tenant
+
+For objects that are called something else in the target, such as `Workday-NonProd` in the sandbox and `Workday-Prod` in production. Switch it on under Settings,
+Names per tenant, and give the name for each tenant of the path: a full name, or one with a `*` for the part that stays. "Matches 12 objects" shows what a name
+does before it is saved, and how many of the new names are in the target already.
+
+- **Everything that names such an object follows**: the source of an access profile, the access profiles of a role, the transforms of an identity profile, the rules
+  of a source, the sources in a create profile, a source in a search of a policy. The plan lists each one.
+- **After the first deployment the app knows the two objects by their ids.** Somebody may rename either of them: they are still the same object, and the app never
+  renames an object of production to match a name in Settings. Settings lists the known objects, and an admin can unlink two of them.
+- **A person answers what the app can't know.** An object that is in the target already and was never deployed from here is linked only after somebody says so; a full
+  name in Settings is that answer, and the plan says what it links to. A text in a workflow, form or other object that is the same words is changed only on request.
+  A name in the code of a rule stops the plan until somebody confirms it, and so does one in the membership rule of a role. An answer needs the approval of
+  somebody other than the author, also where Settings ask for none. The plan and the evidence say who answered.
+- **Technical names of sources.** Code often names a source as `HR [source]` or `HR [source-1798759537125]`. SailPoint makes that name when a source is created, and it is
+  another one in every tenant. The app reads the target's from SailPoint's activity log and shows it. In a connector rule it can write it; in a cloud rule it can not.
+  This works with names per tenant switched off too.
+- **Two sources under one name.** A source has a name and a name that is shown. A new source whose name another one is shown under is stopped.
+- **What keeps its name**: cloud rules, because SailPoint reviews one with another name as a new rule; tenant settings, notification templates and lifecycle states,
+  because SailPoint finds them by their name.
+- **Compare, drift, deletes, earlier versions and Git** treat the two as one object. Files in Git keep the names of the sandbox, also when a change made by hand in
+  production is recorded there. Values per tenant, secrets and "never deploy" name the object as the sandbox does; who may deploy what, and approval rules, go by its kind.
+
+**In a pipeline.** A pipeline that is connected to the app gets the known objects from it. Without the app, keep `name-pairs.json` of the last run in the repository
+(`ISCDM_NAME_PAIRS` names another place). Without that file the plan stops, because an object somebody renamed would be created a second time. For the very first
+deployment, add the file with `{}` in it. Answers go into `policy.json`, by the id the plan shows:
+
+```json
+{ "extras": {
+  "features": { "object_names": true },
+  "object_names": [{ "type": "SOURCE", "from": "*-NonProd", "names": { "production": "*-Prod" } }],
+  "name_answers": { "link|ROLE::Viewer-Prod||Viewer-NonProd": "yes" } } }
+```
+
+### The sandbox's own address
+
+A workflow that calls SailPoint's API, or an email with a link, often has the address of the sandbox written into it. In the target it becomes the target's own
+address by itself, for the API, the admin pages and the sign-in page; the plan shows each place. In code it is only said. The address of any other tenant stays and is said.
+A value per tenant at the same place counts first.
+
+## Rename an object in a tenant
+
+Switch it on under Settings, Features. New deployment then has "Rename an object": choose the tenant, the object and its new name. The plan lists every object that
+has the old name as a text, such as a transform, a create profile or a search, and how many refer to the object by its id and follow by themselves. It is approved,
+deployed and rolled back like any other deployment; a rollback gives the old name back everywhere.
+
+- For a source that feeds an identity profile the plan says so, with the number of people. Something outside the tenant that still uses the old name can then give every one of them an error.
+- The technical name of a source stays, so rules that use it go on working.
+- Transforms, cloud rules, custom connectors, lifecycle states and tenant settings keep their names: SailPoint doesn't let them be changed.
+
+## Roles and workflows, on or off
+
+A workflow or a role that is in the target stays on or off as it is there. Under New deployment you can choose "On or off as here", or leave new roles and all workflows off until
+later. The plan says where the two tenants differ, and when a new role is created switched off. An existing role is never switched off with the workflows, because people would lose what it gives.
+
 ## Replace a credential
 
 When a token or password changes, every workflow and source that uses it has to follow. With "Replace a credential"
@@ -1066,7 +1121,7 @@ is made fresh each time, so it always shows the state of that moment.
 
 ## Good practice
 
-Settings, Good practice has nine checks a reviewer would make, for example a role anybody can request without an approval, or a source without a limit
+Settings, Good practice has ten checks a reviewer would make, for example a role anybody can request without an approval, a workflow that calls an API SailPoint is switching off, or a source without a limit
 for accounts that disappear, and rules for names by type (`APP - *`). Each is switched on by itself. They give cautions and stop nothing.
 
 ## Security log (Splunk, Microsoft Sentinel, syslog)
