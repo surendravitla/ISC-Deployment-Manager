@@ -62,7 +62,7 @@ export function messageOf(c: NoticeContext, times: (t: string) => string = (t) =
   // Facts written for this event say it better than the one-line summary; without them the summary is shown.
   if (!c.facts?.length && !c.lead && c.summary) facts.push(['Result', say(c.summary)]);
   return {
-    subject: `${c.heading ?? label}: ${x || c.target || 'deployments'}${x && c.target ? ` in ${at}` : ''}`,
+    subject: `${c.heading ?? label}${x || c.target ? `: ${x || c.target}` : ''}${x && c.target ? ` in ${at}` : ''}`,
     label: c.heading ?? label, tone: c.tone ?? tone, ...(c.production ? { production: true } : {}), ...(c.attention?.length ? { attention: c.attention.map((a) => ({ ...a, text: say(a.text), checked: say(a.checked) })) } : {}),
     lead: say(c.lead ?? words?.[0] ?? c.summary), next: say(c.todo ?? words?.[1] ?? NO_ACTION),
     facts, lines: (c.details ?? []).map((l) => say(l.replace(/^Warning: /, '')).replace(/^[a-z]/, (x) => x.toUpperCase())), linesTitle: c.detailsTitle ?? 'Also worth knowing',

@@ -35,7 +35,7 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   assert.deepEqual(sentEmails[0].to.map((t: any) => t.address).sort(), ['iam-team@acme.test', 'test-approver@acme.test']);
   assert.match(sentEmails[0].subject, /^Approval needed: CHG1 in /);
   // A few plain sentences for somebody who decides: who wants what, by name, people, the risk, where and when. No field is named.
-  assert.match(sentEmails[0].text, /^PRODUCTION\n\ntest-author wants to add the transform New Transform and change the identity profile Employees and the source HR in acme\.\n\nWhat to do: Open the plan and sign in\. There you approve it, send it back or reject it\. Nothing is deployed before that\./);
+  assert.match(sentEmails[0].text, /^PRODUCTION\n\ntest-author wants to add the transform New Transform and change the identity profile Employees and the source HR in acme\.\n\nWhat to do: Open the deployment and sign in\. Then approve it, send it back or reject it\. Nothing is deployed until you approve it\./);
   for (const line of [/People: +No one gets or loses access/, /Changed: +The identity profile Employees and the source HR/, /Risk: +Medium, because .*it touches an identity profile and a source\. It can be undone/, /To: +acme \(Production\)/]) assert.match(sentEmails[0].text, line);
   assert.ok(!/To create|To change|Warnings/.test(sentEmails[0].text), sentEmails[0].text);
   assert.match(sentEmails[0].html, /<strong>What to do:<\/strong>/);

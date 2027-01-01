@@ -628,3 +628,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 470 | The owner of an object is only in the tenant where it is renamed | The checks right before the deployment find nothing new | rename | Not yet |
 | 471 | The only person of a level wrote the change, in a pipeline approved in the app | The deployment says that nobody is left for the level | pipelineapp | Not yet |
 | 472 | Somebody joins or leaves the group in the sandbox between the approval and the deployment | It is deployed. The change is said under "Checked again" and the step after the deployment names who is missing | strict | Not yet |
+| 473 | "Only this copy of the app may deploy" is switched on, then something is planned and something approved earlier is deployed | Both go on. The app's own marker in the tenant is no gap in the export | strict | Not yet |
+| 474 | The email to the admins about new approval rules | Says in whole sentences who approves today and who would approve after the change | strict | Not yet |

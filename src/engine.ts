@@ -3649,8 +3649,10 @@ const rulesNow = (o: EngineOptions, lockOn: boolean): Rules => { const s = readS
 
 /** Every approver and admin hears of it at once, whatever is chosen under Notifications. */
 async function tellRules(o: EngineOptions, heading: string, lead: string, todo: string, lines: PendingRules['lines'], done = false): Promise<void> {
-  const policy = policyOf(o), c = client(o, 'target');
-  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead, todo, facts: lines.slice(0, 25).map(([k, a, b]) => [k, done ? `was ${a}, now ${b}` : `now ${a}, asked for ${b}`]) }, c).catch(() => []);
+  const policy = policyOf(o), c = client(o, 'target'), full = await fullNames(c, [...Object.values(policy.roles), ...policy.approval_levels.levels, ...(policy.approval_levels.other_levels ?? [])].flatMap((r) => r.users ?? []));
+  // Full names, longest user name first, so that one name inside another stays whole.
+  const named = (t: string): string => Object.entries(full).sort(([x], [y]) => y.length - x.length).reduce((s, [u, n]) => s.replace(new RegExp(`(?<![\\w.@-])${u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w@-]|\\.\\w)`, 'gi'), () => n), t);
+  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead: named(lead), todo: named(todo), facts: lines.slice(0, 25).map(([k, a, b]) => [k, `${done ? 'Before' : 'Today'}: ${named(a)}\n${done ? 'Now' : 'After the change'}: ${named(b)}`]) }, c).catch(() => []);
 }
 
 /** A change that waits, or null. Nobody confirmed it for as long as an approval for Production is valid: it lapses. */
@@ -3660,7 +3662,7 @@ async function waitingRules(o: EngineOptions, at = new Date()): Promise<PendingR
   dropPending(o.policyPath!);
   noteSettings(o.policyPath!, p.by, 'rules-lapsed');
   noteRules(o.policyPath!, { at: p.at, by: p.by, outcome: 'lapsed', lines: p.lines });
-  await tellRules(o, 'The approval rules stay as they are', `Nobody confirmed the change of the approval rules that ${p.by} asked for, within ${days} ${days === 1 ? 'day' : 'days'}. It has lapsed.`, 'Nothing. To change the rules, an admin asks again.', p.lines);
+  await tellRules(o, 'The approval rules stay as they are', `${p.by} asked to change the approval rules, and nobody confirmed it within ${days} ${days === 1 ? 'day' : 'days'}. The rules stay as they are.`, 'You have nothing to do. An admin who still wants the change asks for it again.', p.lines);
   return null;
 }
 
@@ -3686,7 +3688,7 @@ export async function refuseRules(o: EngineOptions, viewer: Viewer | null, id: s
   const own = samePerson(p, viewer);
   noteSettings(o.policyPath!, viewer.name, own ? 'rules-taken-back' : 'rules-refused');
   noteRules(o.policyPath!, { at: p.at, by: p.by, outcome: own ? 'taken back' : 'refused', ...(own ? {} : { refusedBy: viewer.name }), lines: p.lines });
-  await tellRules(o, 'The approval rules stay as they are', `${viewer.name} ${own ? 'took back the change' : `refused the change that ${p.by} asked for`}.`, 'Nothing. The rules stay as they were.', p.lines);
+  await tellRules(o, 'The approval rules stay as they are', own ? `${viewer.name} no longer wants to change the approval rules. They stay as they are.` : `${p.by} asked to change the approval rules, and ${viewer.name} refused. The rules stay as they are.`, 'You have nothing to do.', p.lines);
   return getSettings(o, viewer);
 }
 const samePerson = (p: PendingRules, v: Viewer): boolean => p.by.toLowerCase() === v.name.toLowerCase() || (!!p.byId && p.byId === v.identityId);
@@ -3769,7 +3771,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     const saved = JSON.stringify(rest) === JSON.stringify(readSettings(policyPath)) ? [] : (await saveSettings(o, viewer, rest, version)).changed;
     keepPending(policyPath, { id: randomUUID(), at: new Date().toISOString(), by: viewer.name, byId: viewer.identityId ?? '', base: rulesHash(was0), rules: next, lines });
     noteSettings(policyPath, viewer.name, 'rules-asked');
-    await tellRules(o, 'The approval rules are about to change', `${viewer.name} wants to change the approval rules. Nothing changes before a second admin confirms it.`, 'An admin other than this person opens Settings, People and approvals, and confirms or refuses it.', lines);
+    await tellRules(o, 'Please confirm new approval rules', `${viewer.name} wants to change the approval rules. A second admin has to confirm it first.`, `If you are an admin, open Settings, People and approvals, and press Confirm or Refuse. Until then the rules stay as they are. Everybody else has nothing to do.`, lines);
     return { ...(await getSettings(o, viewer)), changed: saved };
   }
   if (wanted) await mark(true);
@@ -3805,7 +3807,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     dropPending(policyPath);
     if (confirms) {
       noteSettings(policyPath, viewer.name, 'rules-confirmed');
-      await tellRules(o, 'The approval rules changed', `${confirms.by} changed the approval rules, and ${viewer.name} confirmed it.`, 'Nothing, if you know about it. If not, ask one of them.', lines, true);
+      await tellRules(o, 'The approval rules changed', `${confirms.by} changed the approval rules, and ${viewer.name} confirmed it. They apply now.`, 'You have nothing to do. If this surprises you, ask one of the two.', lines, true);
     }
   }
   return { ...(await getSettings(o, viewer)), changed };

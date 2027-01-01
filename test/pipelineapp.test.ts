@@ -219,10 +219,10 @@ test("a pipeline: a point without a note stops before anybody is asked, and the 
     const md = readFileSync('runs/GL-N/plan.md', 'utf8'), ref = /No note yet\..*`Note ([0-9a-f]{8}): your note`/.exec(md)?.[1];
     assert.ok(ref, first.out + md);
     assert.deepEqual([first.code, sentEmails.length], [1, 0], 'nobody is asked before the note is there');
-    assert.match(first.out, new RegExp(`No note yet about this point that needs attention: Acme Crew has 0 members in acme[\\s\\S]*"Note ${ref}: your note"`));
+    assert.match(first.out, new RegExp(`No note yet about this point that needs attention: Acme Crew starts empty in acme[\\s\\S]*"Note ${ref}: your note"`));
     risky(`Note ${ref}: Members are added after <b>deploying</b>.`);
     assert.equal((await step('plan', { TICKET: 'GL-N' })).code, 0);
-    assert.match(readFileSync('runs/GL-N/plan.md', 'utf8'), /has 0 members in acme.*\n[\s\S]*?  - Note from avery.*: Members are added after \\<b\\>deploying/);
+    assert.match(readFileSync('runs/GL-N/plan.md', 'utf8'), /starts empty in acme.*\n[\s\S]*?  - Note from avery.*: Members are added after \\<b\\>deploying/);
     const mail = sentEmails.at(-1).text;
     assert.match(mail, /^PRODUCTION/);
     assert.match(mail, /avery.*: "Members are added after <b>deploying<\/b>\."/);

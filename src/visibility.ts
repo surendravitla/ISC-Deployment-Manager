@@ -13,6 +13,7 @@
 import { AxiosResponse } from 'axios';
 import { IscClient, IscError, sleep } from './client';
 import { loadRules } from './platform';
+import { APP_ONLY_NAME, LOCK_NAME } from './spconfig';
 
 export interface TypeCount { type: string; exported: number; second: number | null; via: string; agrees: boolean | null }
 export interface VisibilityCheck {
@@ -193,8 +194,10 @@ async function missingFromExport(client: IscClient, path: string, exportedNames:
     const all = await listAll<{ name?: string; internal?: boolean }>(`List ${path}`, (limit, offset) =>
       client.request<{ name?: string; internal?: boolean }[]>(`List ${path}`, 'GET', path, { params: { limit, offset, count: true } }), limit);
     const have = new Set(exportedNames.map((n) => n.toLowerCase()));
-    const builtIn = all.filter((x) => x.internal === true).length;
-    const names = all.filter((x) => x.internal !== true && x.name && !have.has(String(x.name).toLowerCase())).map((x) => String(x.name));
+    // The app's own two are left out of every export, and so they are no gap in it.
+    const never = (x: { name?: string; internal?: boolean }) => x.internal === true || x.name === LOCK_NAME || x.name === APP_ONLY_NAME;
+    const builtIn = all.filter(never).length;
+    const names = all.filter((x) => !never(x) && x.name && !have.has(String(x.name).toLowerCase())).map((x) => String(x.name));
     return { names, builtIn };
   } catch {
     return null;

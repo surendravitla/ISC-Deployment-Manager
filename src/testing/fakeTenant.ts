@@ -608,7 +608,10 @@ export class FakeTenant {
       const f = url.searchParams.get('filters') ?? url.searchParams.get('name') ?? '';
       if (f === 'internal eq true') return this.send(res, 200, BUILT_IN.map((name) => ({ id: name, name, type: 'x', internal: true })));
       const want = (f.match(/^name eq "(.*)"$/) ?? [])[1] ?? (url.searchParams.get('name') || undefined);
-      return this.send(res, 200, Object.values(this.objects).filter((o) => o.self!.type === 'TRANSFORM' && (!want || o.self!.name === want)).map((o) => ({ ...o.object, id: o.self!.id, name: o.self!.name })));
+      const all = Object.values(this.objects).filter((o) => o.self!.type === 'TRANSFORM' && (!want || o.self!.name === want)).map((o) => ({ ...o.object, id: o.self!.id, name: o.self!.name }));
+      const from = Number(url.searchParams.get('offset') ?? 0);
+      res.writeHead(200, { 'Content-Type': 'application/json', ...(url.searchParams.get('count') === 'true' ? { 'X-Total-Count': String(all.length) } : {}) });
+      return void res.end(JSON.stringify(all.slice(from, from + Number(url.searchParams.get('limit') ?? 250))));
     }
 
     // Per-object create, patch and replace (the APIs the per-object deploy route uses)

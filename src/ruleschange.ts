@@ -22,14 +22,22 @@ export const rulesHash = (r: Rules): string => createHash('sha256').update(JSON.
 /** At least two levels that always apply in Production, a change ticket, and only this copy of the app deploys. */
 export const isStrict = (p: { levels: Pick<ApprovalLevels, 'levels'>; require_ticket: boolean; lock_in_tenant?: boolean }): boolean => p.levels.levels.filter((x) => x.when !== 'risk').length >= 2 && p.require_ticket && !!p.lock_in_tenant;
 
-const WHEN = { always: 'always', production: 'Production only', risk: 'riskier changes' };
+const WHEN = { always: 'every change', production: 'every change for Production', risk: 'only the riskier changes' };
+/** Who approves at a level and when, as a sentence. */
+const approves = (x: ApprovalLevels['levels'][number]): string => {
+  const people = [...x.users, ...x.groups.map((g) => `${x.count === 1 ? 'somebody in ' : ''}the group ${g}`)], or = people.length > 1 ? `${people.slice(0, -1).join(', ')} or ${people[people.length - 1]}` : people[0];
+  const who = !people.length ? (x.count === 1 ? 'Anyone who can open the app approves' : `${x.count} people who can open the app approve`)
+    : x.count > 1 ? `${x.count} people out of ${people.join(', ')} approve` : `${or.charAt(0) === 's' && !x.users.length ? 'S' + or.slice(1) : or} approves`;
+  return `${who} ${WHEN[x.when]}.`;
+};
 const whoIs = (r: { groups: string[]; users: string[] }): string => [...r.groups.map((g) => `group ${g}`), ...r.users].join(', ') || 'anyone signed in';
+const levels = (n: number): string => (!n ? 'No approval is needed' : n === 1 ? '1 level' : `${n} levels, one after the other`);
 const flat = (r: Rules): Map<string, string> => {
   const p = r.people, out = new Map<string, string>(), on = (x: unknown) => (x ? 'On' : 'Off');
-  const level = (where: string, l: ApprovalLevels['levels'] | null) => (l ?? []).forEach((x, i) => out.set(`${where}level ${i + 1}`, `${x.name}: ${x.count} from ${whoIs(x)}, ${WHEN[x.when]}`));
-  out.set('Levels of approval', String(p.levels.levels.length));
+  const level = (where: string, l: ApprovalLevels['levels'] | null) => (l ?? []).forEach((x, i) => out.set(`${where}level ${i + 1}`, `${x.name}. ${approves(x)}`));
+  out.set('Levels of approval', levels(p.levels.levels.length));
   level('Approval ', p.levels.levels);
-  out.set('Other targets have their own levels', p.levels.other_levels ? `${p.levels.other_levels.length}` : 'No');
+  out.set('Other targets have their own levels', p.levels.other_levels ? `Yes: ${levels(p.levels.other_levels.length)}` : 'No');
   level('Other targets, ', p.levels.other_levels);
   out.set('The developer writes notes first', on(p.levels.check));
   for (const [k, n] of [['admins', 'Admins'], ['authors', 'Authors'], ['deployers', 'Deployers'], ['viewers', 'Who can open Deployments']] as const) out.set(n, k === 'admins' && !p[k].groups.length && !p[k].users.length ? 'SailPoint tenant admins' : whoIs(p[k]));
@@ -46,7 +54,7 @@ const flat = (r: Rules): Map<string, string> => {
 };
 /** What changes, in the words of the Settings page. */
 export function rulesDiff(before: Rules, after: Rules): PendingRules['lines'] {
-  const a = flat(before), b = flat(after), out = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).map((k): [string, string, string] => [k, a.get(k) ?? 'none', b.get(k) ?? 'none']);
+  const a = flat(before), b = flat(after), out = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).map((k): [string, string, string] => [k, a.get(k) ?? 'There is no such level', b.get(k) ?? 'This level is taken away']);
   return out.length || rulesHash(before) === rulesHash(after) ? out : [['Deployment path', 'as it was', 'other connections or settings of a target']];
 }
 

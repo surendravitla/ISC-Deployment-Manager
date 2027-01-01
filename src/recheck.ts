@@ -90,7 +90,8 @@ export async function checkAgain(run: Run, target: IscClient, policy: Policy, so
       changed: both.filter((y) => !isWorse(y.old, y.x)).map(({ ref, old, x }) => ({ ref, before: words(old), now: words(x), checked: checkedLine(x.proof) })),
       worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...moreAccess(p, now), ...moreRisk(p, now)],
       added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x)).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
-        ...(now.blockers ?? []).filter((b) => !stops.includes(b.replace(/\d+/g, '#'))).map((b) => ({ text: plainKeys(b), checked: '' }))],
+        // Something that somebody else just made and that the export doesn't have yet says nothing about what was approved.
+        ...(now.blockers ?? []).filter((b) => !b.startsWith('Visibility: ') && !stops.includes(b.replace(/\d+/g, '#'))).map((b) => ({ text: plainKeys(b), checked: '' }))],
     };
     run.save(RECHECK_FILE, out);
     return out;

@@ -94,8 +94,8 @@ test('strict rules: one admin alone changes nothing, every approver and admin he
   assert.deepEqual([asked.body.settings.limits.max_objects, asked.body.settings.people.levels.levels.length, asked.body.settings.people.lock_in_tenant, asked.body.pendingRules.mine], [77, 2, true, true]);
   const mail = sentEmails.at(-1)!;
   assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ann', 'bob', 'casey', 'jordan', 'mei'].map((x) => `${x}@acme.example`));
-  assert.match(mail.text, /ann wants to change the approval rules\. Nothing changes before a second admin confirms it\./);
-  assert.match(mail.text, /Levels of approval: +now 2, asked for 0/);
+  assert.match(mail.text, /ann wants to change the approval rules\. A second admin has to confirm it first\./);
+  assert.match(mail.text, /Levels of approval: +Today: 2 levels, one after the other\n +After the change: No approval is needed/);
   const id = asked.body.pendingRules.id;
   const own = await answer(boss('ann'), id, true);
   assert.deepEqual([own.status, /another admin confirms it/.test(own.body.error)], [403, true]);
@@ -115,7 +115,7 @@ test('strict rules: one admin alone changes nothing, every approver and admin he
   assert.match(readFileSync(join(o().runsDir, await plan(['TRANSFORM::Acme T'], { ticket: 'W1' }), 'report.html'), 'utf8'), /ann asked on .*It waits for a second admin/);
   writeFileSync(file0, JSON.stringify({ ...old, at: new Date(Date.now() - 8 * 86_400_000).toISOString() }));
   assert.equal((await answer(boss('bob'), late.body.pendingRules.id, true)).status, 409);
-  assert.match(sentEmails.at(-1)!.text, /Nobody confirmed the change of the approval rules that ann asked for, within 7 days\. It has lapsed\./);
+  assert.match(sentEmails.at(-1)!.text, /ann asked to change the approval rules, and nobody confirmed it within 7 days\. The rules stay as they are\./);
   assert.deepEqual([(await view(boss('bob'))).pendingRules, (await view(boss('bob'))).settings.people.levels.levels[1].users], [null, ['casey']]);
   const history = readFileSync(join(o().dataDir, 'settings-audit.jsonl'), 'utf8');
   for (const w of ['rules-asked', 'rules-refused', 'rules-confirmed']) assert.ok(history.includes(w), w);
@@ -129,7 +129,7 @@ test('right before the deployment the checks run again: solved and changed point
   write({ checks: { verify_wait_seconds: 0, import_preview: false }, notifications: { events: ['rejected'], email: { to: ['lead@acme.example'] } }, min_approvals: 1 });
   env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
   const id = await plan(['GOVERNANCE_GROUP::Acme Team', 'TRANSFORM::Acme T']);
-  assert.match((await see(id)).points.find((x) => x.weight === 'break')!.text, /1 of 2 members don't exist/);
+  assert.match((await see(id)).points.find((x) => x.weight === 'break')!.text, /1 of its 2 members is not in acme/);
   await note(id); await decide(o(), id, who('ada'), 'approve');
   // Somebody made a transform of that name in the meantime, with a small difference in its name: new, and not in the plan.
   env.prd.add(item('TRANSFORM', 'acme t', { type: 'static', attributes: { value: '9' } }));
@@ -138,7 +138,7 @@ test('right before the deployment the checks run again: solved and changed point
   assert.match(stopped.error!, /^Nothing was written\. Something changed since the plan was approved: 1 new point\. Read .*, plan again, write a note about it, and have it approved again\.$/);
   let d = await see(id);
   assert.deepEqual([d.status, d.recheck!.added.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], ['Changes requested', 1, false]);
-  assert.match(sentEmails.at(-1)!.text, /was not deployed to acme\. Nothing was written\. Something changed since the plan was approved/);
+  assert.match(sentEmails.at(-1)!.text, /was not deployed to acme, because something changed after the approval\. Nothing was written\./);
   assert.match(readFileSync(join(o().runsDir, id, 'report.html'), 'utf8'), /Checked again right before the deployment[\s\S]*New, so nothing was written/);
   await assert.rejects(startDeploy(o(), id, who('dee')), /./);
   delete env.prd.objects['TRANSFORM::acme t'];
@@ -172,7 +172,7 @@ test('another member in the group of the sandbox, or one fewer person in the tar
   assert.equal((await deploy(id)).status, 'succeeded');
   const r = (await see(id)).recheck!;
   assert.deepEqual([r.worse, r.added, r.changed.length], [[], [], 1]);
-  assert.match(r.changed[0].now, /3 of 3 members don't exist in acme yet/);
+  assert.match(r.changed[0].now, /3 of its 3 members are not in acme yet/);
 });
 
 test('worse than in the plan: nothing is written, its developer and those who approved it get the difference, and so does the next approval', async () => {
@@ -191,7 +191,7 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   assert.deepEqual([env.prd.writes.length, 'ROLE::Acme Role' in env.prd.objects], [writes, false]);
   const mail = sentEmails.at(-1)!;
   assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ada@acme.example', 'avery@acme.example']);
-  assert.match(mail.text, /Now: +[\s\S]*4 people get[\s\S]*In the plan: +[\s\S]*1 person gets/);
+  assert.match(mail.text, /What you approved: +[\s\S]*1 person gets[\s\S]*What it is now: +[\s\S]*4 people get/);
   const d = await see(id);
   assert.match(JSON.stringify(d.recheck!.worse), /4 people get.*/);
   assert.equal(d.status, 'Changes requested');
@@ -200,6 +200,17 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   if ((await see(id)).status === 'Waiting for the developer') await note(id, 'Three more people joined Sales.');
   await decide(o(), id, who('ada'), 'approve');
   assert.equal((await deploy(id)).status, 'succeeded');
+});
+
+test('the marker that only this copy may deploy is no gap in an export: a plan goes on, and so does a deployment approved before it', async () => {
+  write({ checks: { verify_wait_seconds: 0, import_preview: false }, min_approvals: 1 });
+  const early = await plan(['TRANSFORM::Acme T']);
+  await decide(o(), early, who('ada'), 'approve');
+  assert.equal((await save(boss('ann'), (s) => { s.people.lock_in_tenant = true; })).status, 200);
+  const later = await plan(['GOVERNANCE_GROUP::Acme Team']);
+  assert.deepEqual((await see(later)).plan.blockers ?? [], []);
+  const r = await deploy(early);
+  assert.equal(r.status, 'succeeded', r.error);
 });
 
 test('better, a little more, and worse: what stops a deployment', () => {

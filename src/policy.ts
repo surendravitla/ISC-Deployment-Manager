@@ -671,11 +671,11 @@ export const levelsOf = (policy: Policy, plan: LevelPlan): ApprovalLevel[] => (i
 export function requirementsNow(policy: Policy, plan: LevelPlan): ApprovalRequirement[] {
   const production = isProduction(policy, plan);
   const own = levelsOf(policy, plan).flatMap((l, i): ApprovalRequirement[] => {
-    const risk = l.when === 'risk' ? riskier(plan) : null, why = l.when === 'always' ? 'every deployment needs it' : l.when === 'production' ? (production ? 'it goes to Production' : null) : risk;
+    const risk = l.when === 'risk' ? riskier(plan) : null, why = l.when === 'always' ? 'every deployment here needs it' : l.when === 'production' ? (production ? 'it goes to Production' : null) : risk;
     return why ? [{ name: l.name, level: i + 1, count: l.count, groups: l.groups, users: l.users, why: `${l.name} is needed, because ${why}.` }] : [];
   });
   // A pipeline's plan, where the app asks for nobody: its own policy.json may ask for somebody, and then the app does too.
-  return own.length || plan.production === undefined ? own : (Array.isArray(plan.approvalRequirements) ? plan.approvalRequirements : []).filter((x) => x && typeof x.name === 'string' && x.count > 0).slice(0, MOST_LEVELS).map((x, i) => ({ name: x.name.slice(0, 60), level: i + 1, count: Math.min(10, Number(x.count) || 1), groups: [], users: [], why: `${x.name.slice(0, 60)} is needed, because policy.json of the pipeline asks for it.` }));
+  return own.length || plan.production === undefined ? own : (Array.isArray(plan.approvalRequirements) ? plan.approvalRequirements : []).filter((x) => x && typeof x.name === 'string' && x.count > 0).slice(0, MOST_LEVELS).map((x, i) => ({ name: x.name.slice(0, 60), level: i + 1, count: Math.min(10, Number(x.count) || 1), groups: [], users: [], why: `${x.name.slice(0, 60)} is needed, because the settings of the pipeline (policy.json) ask for it.` }));
 }
 
 /** Approvals given in the app, for the levels of a pipeline's own policy.json: the app decided who may answer, here only their number counts. */

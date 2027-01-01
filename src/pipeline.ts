@@ -359,15 +359,15 @@ const fewPeople = (l: string[]): string => (l.length < 2 ? l.join('') : l.length
 
 /** A new group has nobody in it. Who is in it where it comes from, and which of them the target has, by email address. */
 async function newGroup(it: SpItem, name: string, source: IscClient | null, target: IscClient): Promise<Caution> {
-  const key = keyOf(it), fact = 'The group has 0 members. Nobody can approve for it until somebody adds them.', here = String(it.self?.name), t = target.tenantName, base = `${here} has 0 members in ${t}.`, then = ' Until members are added, nobody receives the requests this group approves.';
+  const key = keyOf(it), fact = 'The group has 0 members.', here = String(it.self?.name), t = target.tenantName, base = `${here} starts empty in ${t}, because SailPoint doesn't copy the members of a group.`, then = ' Add the members after the deployment. Until then, nobody can approve requests that go to this group.';
   const members = source ? await groupMembers(source, name).catch(() => null) : null;
-  if (!members) return { id: `members:${key}`, key, fact, text: `${base} People are not copied between tenants.${then}`, saw: `${here} is not there yet, so it has no members.` };
-  if (!members.length) return { id: `members:${key}`, key, fact, text: `${base} It has none in ${source!.tenantName} either.${then}`, saw: `${here} is not there yet, so it has no members.` };
+  if (!members) return { id: `members:${key}`, key, fact, text: `${base}${then}`, saw: `${here} is not there yet, so it has no members.` };
+  if (!members.length) return { id: `members:${key}`, key, fact, text: `${base} It has no members in ${source!.tenantName} either.${then}`, saw: `${here} is not there yet, so it has no members.` };
   let known: Set<string>;
-  try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, fact, text: `${base} People are not copied between tenants.${then}` }; }
-  const at = moment(new Date()), name2 = (m: Member) => m.name || m.email || m.id || '', gone = members.filter((m) => !m.email || !known.has(m.email.toLowerCase())), all = members.length;
+  try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, fact, text: `${base}${then}` }; }
+  const name2 = (m: Member) => m.name || m.email || m.id || '', gone = members.filter((m) => !m.email || !known.has(m.email.toLowerCase())), all = members.length;
   const saw = members.map((m) => `${name2(m)} (${m.email || 'no email address'}): ${m.email && known.has(m.email.toLowerCase()) ? 'found' : 'not found'}`).join('\n');
-  return { id: `members:${key}`, key, fact, saw, text: `${base} ${gone.length ? `${gone.length} of ${all} members don't exist in ${t} yet: ${fewPeople(gone.map(name2))} ${gone.length === 1 ? 'was' : 'were'} looked up by email address at ${at} and not found.` : `${all === 1 ? 'Its member' : `All ${all} members`} in ${source!.tenantName} ${all === 1 ? 'exists' : 'exist'} in ${t} too, looked up by email address at ${at}.`}${then}`,
+  return { id: `members:${key}`, key, fact, saw, text: `${base} ${gone.length ? `${gone.length} of its ${all} ${all === 1 ? 'member' : 'members'} ${gone.length === 1 ? 'is' : 'are'} not in ${t} yet: ${fewPeople(gone.map(name2))}.` : `${all === 1 ? 'Its 1 member is' : `All ${all} members are`} in ${t} already.`}${then}`,
     ...(gone.length ? { ask: `Say how ${gone.length === 1 ? 'this person is' : 'they are'} created in ${t}, and when the members are added.` } : {}) };
 }
 

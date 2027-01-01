@@ -70,9 +70,9 @@ test('the developer checks the technical points before anybody is asked; the app
   assert.match(mail.text, /avery wants to add the .*Acme Team in acme/);
   assert.match(mail.text, /^PRODUCTION\n/);
   assert.match(mail.subject, /\(Production\)$/);
-  assert.match(mail.text, /What to do: Open the plan and sign in\. There you approve it, send it back or reject it/);
+  assert.match(mail.text, /What to do: Open the deployment and sign in\. Then approve it, send it back or reject it/);
   // Whoever decides never sees less risk than the developer, and reads what the developer says about it.
-  assert.match(mail.text, /Needs attention \(1\):\n- Found: Acme Team has 0 members in acme\. It has none in acme-sb either\. Until members are added, nobody receives the requests this group approves\.\n  Looked up in acme with SailPoint's search, .*\n  avery: "Members are added after the deployment\."\n  When this deploys: The group has 0 members\. Nobody can approve for it until somebody adds them\.\n  After the deployment: Add the members to the governance group Acme Team in acme\. avery does it\./);
+  assert.match(mail.text, /Needs attention \(1\):\n- Found: Acme Team starts empty in acme, because SailPoint doesn't copy the members of a group\. It has no members in acme-sb either\. Add the members after the deployment\. Until then, nobody can approve requests that go to this group\.\n  Looked up in acme with SailPoint's search, .*\n  avery: "Members are added after the deployment\."\n  When this deploys: The group has 0 members\.\n  After the deployment: Add the members to the governance group Acme Team in acme\. avery does it\./);
   assert.match(mail.text, /Risk: +Medium, because one point needs attention/);
   assert.match(mail.text, /Approval valid: +7 days, until /);
   assert.match(mail.text, /When: +No date is set\. A deployer starts it after the approval/);
@@ -113,7 +113,7 @@ test('two levels: first a colleague, then the manager, who sees what the colleag
   assert.match(half.approval.cannotDecideReason!, /already approved/);
   const mails = [...sentEmails];
   assert.deepEqual(to(), [['both@acme.example', 'moe@acme.example']], 'only the managers, once');
-  assert.match(mails[0].text, /What to do: Open the plan and sign in/);
+  assert.match(mails[0].text, /What to do: Open the deployment and sign in/);
   assert.match(mails[0].text, /Technical review: +Approved by both\. "Rules are right\."/);
   await assert.rejects(decide(o(), id, who('both'), 'approve'), /already approved/, 'nobody gives both');
   assert.match((await see(id, 'ada')).approval.cannotDecideReason!, /Waiting for Manager approval/);
@@ -175,7 +175,7 @@ test('levels for Production and simpler ones for other targets; the plan says wh
   path({ ...two, levels: [PEER, { ...HEAD, when: 'production' }] });
   assert.deepEqual(levels(await see(first.id, 'ada')), ['Technical review'], 'without levels of their own, each level says when');
   const why = (await see(live.id, 'ada')).approval;
-  assert.deepEqual([why.why, why.requirements[1].why], ['Technical review is needed, because every deployment needs it.', 'Manager approval is needed, because it goes to Production.']);
+  assert.deepEqual([why.why, why.requirements[1].why], ['Technical review is needed, because every deployment here needs it.', 'Manager approval is needed, because it goes to Production.']);
   path({ ...two, levels: [PEER, { ...HEAD, when: 'risk' }] });
   const risky = await see(await plan(RISKY, { stage: 'test', ticket: 'RISK' }), 'ada');
   assert.match(risky.approval.requirements[1].why, /because the risk is medium/);
@@ -284,9 +284,9 @@ test('help with a new group: its members in the source, and "add the members" as
   env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
   clearGroupCache();
   const id = await plan(RISKY), point = (await see(id, 'avery')).points.find((x) => x.weight === 'break')!, ref = point.ref!;
-  assert.match(point.text, /1 of 2 members don't exist in acme yet: Lou Away was looked up by email address at .* and not found\. Until members are added/);
+  assert.match(point.text, /1 of its 2 members is not in acme yet: Lou Away\. Add the members after the deployment/);
   assert.match(point.ask!, /Say how this person is created in acme, and when the members are added/);
-  assert.match(point.fact!, /The group has 0 members\. Nobody can approve for it/);
+  assert.match(point.fact!, /The group has 0 members\./);
   const got = await groupInSource(o(), id, who('avery'), ref);
   assert.deepEqual([got.total, got.members.map((m) => m.name)], [2, ['Kim Able', 'Lou Away']]);
   assert.deepEqual(got.members.map((m) => m.there), [true, false]);

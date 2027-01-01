@@ -44,7 +44,7 @@ export async function announce(run: Run, policy: Policy, client: IscClient | nul
 export async function remindStep(run: Run, policy: Policy, client: IscClient | null, s: AfterStep): Promise<void> {
   const p = run.load<Plan>('plan.json'), x = p.ticket || run.id;
   await announce(run, policy, client, 'deployed', 'reminder', `A step of ${x} is still to do: ${s.text}`, [], { heading: 'Reminder: a step is still to do', tone: 'todo', requester: s.person || s.by,
-    lead: s.text, todo: 'Do it in SailPoint. Then open the deployment and press "Mark as done". The app looks whether it is so. Until then the deployment is not finished.', facts: [['To be done by', s.person || s.by], ...(s.seen ? [['In the tenant', s.seen.text] as [string, string]] : []), ['Deployed', moment(run.load<pipeline.DeployRecord>('deploy.json').at)]] });
+    lead: s.text, todo: 'Do it in SailPoint. Then open the deployment and press "Mark as done". The app then checks it in the tenant. Until then the deployment is not finished.', facts: [['To be done by', s.person || s.by], ...(s.seen ? [['In the tenant', s.seen.text] as [string, string]] : []), ['Deployed', moment(run.load<pipeline.DeployRecord>('deploy.json').at)]] });
 }
 
 /** The full names of everybody in a deployment. Kept with it, so that its report can say them without asking a tenant. */
@@ -70,7 +70,7 @@ export function asksFor(p: Plan, who: string, tenant = p.target, o: BriefOptions
   const b = inBrief(p, who || 'Somebody', tenant, o);
   return { lead: b.headline, todo: DECIDE, brief: true, production: b.production, attention: b.attention, facts: [...b.lines.map((x): [string, string] => [x.label, x.text]), ...b.facts, ...(o.why ? [['Why you are asked', o.why] as [string, string]] : [])] };
 }
-const DECIDE = 'Open the plan and sign in. There you approve it, send it back or reject it. Nothing is deployed before that.';
+const DECIDE = 'Open the deployment and sign in. Then approve it, send it back or reject it. Nothing is deployed until you approve it.';
 
 /** For a message: "12 objects to create, 3 to change and 1 to delete", and which ones, a line for each type. A few changed objects are named with their fields. */
 export function whatChanges(p: Plan): [string, string][] {
@@ -141,7 +141,7 @@ export function nextLevel(policy: Policy, p: Plan, approvals: Approval[]): Appro
 export const askedOf = (r?: ApprovalRequirement, all: ApprovalRequirement[] = [], reminder = false): Partial<NoticeContext> => {
   const first = !!r && all.length > 1 && r.level === all[0].level;
   return { ...(r ? { askedOf: { groups: r.groups, users: r.users } } : {}), heading: `${reminder ? 'Reminder: ' : ''}${r && all.length > 1 ? `${reminder ? r.name.toLowerCase() : r.name} needed` : reminder ? 'approval needed' : 'Approval needed'}`,
-    todo: `${first ? 'Open the plan and sign in. Review the technical details, then approve it or send it back.' : DECIDE}` };
+    todo: `${first ? 'Open the deployment and sign in. Check the technical details, then approve it or send it back.' : DECIDE}` };
 };
 
 /** Tells the approvers. Where no approval is needed there is nobody to ask: no message to people, only to the webhook and the ticket. */
@@ -198,8 +198,8 @@ async function lookAgain(run: Run, target: IscClient, policy: Policy, actor: str
   decisionOn(run, policy, target, 'The app', 'reject', `Something changed since the plan was approved: ${short} Nothing was written`, [], true);
   // Its developer, and those who approved it: what they approved is not how it is any more.
   await announce(run, policy, target, 'rejected', actor, `Nothing was written: something changed since the plan was approved. ${what}`.slice(0, 1500), [], { heading: 'Deployment stopped, plan sent back', tone: 'todo', askedOf: { groups: [], users: gave }, tellAsked: true,
-    lead: `${p.ticket || run.id} was not deployed to ${target.tenantName}. Nothing was written. Something changed since the plan was approved.`, todo: 'If this is your deployment, open it, plan it again and write a note about the difference. Everybody else: nothing, until the new plan asks for your approval.',
-    attention: [], facts: [...r.worse.flatMap((x): [string, string][] => [['Now', x.now], ['In the plan', x.before]]), ...r.added.map((x): [string, string] => ['New', x.text]), ['Started by', actor]] });
+    lead: `${p.ticket || run.id} was not deployed to ${target.tenantName}, because something changed after the approval. Nothing was written.`, todo: 'If this is your deployment, open it, read what changed and plan it again. It then needs a new approval. Everybody else has nothing to do for now.',
+    attention: [], facts: [...r.worse.flatMap((x): [string, string][] => [['What you approved', x.before], ['What it is now', x.now]]), ...r.added.map((x): [string, string] => ['What is new', x.text]), ['Started by', actor]] });
   throw Object.assign(new IscError(`Nothing was written. Something changed since the plan was approved: ${short} Read "Checked again right before the deployment", plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
 }
 
