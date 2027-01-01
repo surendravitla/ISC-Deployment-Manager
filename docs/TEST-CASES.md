@@ -599,6 +599,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 441 | Two levels for Production only | Another target needs the usual approvals | levels | Not yet |
 | 442 | A manager only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Not yet |
 | 443 | Authors can't approve their own, with two levels | On and locked, whatever the file says | levels, screens | Not yet |
-| 444 | Nobody answers | A reminder after the hours in Settings, to the stand-ins too, three at most. A stand-in can approve | levels | Not yet |
+| 444 | Nobody answers | A reminder after the hours in Settings, three at most | levels | Not yet |
 | 445 | An approval older than the days in Settings | Doesn't count any more, and the page says so | levels | Not yet |
 | 446 | The developer's notes in a pipeline | In the comment on the pull request and in the approver's email. Text from a commit is never read as part of the page | pipelineapp | Not yet |

@@ -53,8 +53,6 @@ export interface NoticeContext {
   /** Full names, by user name in small letters. */
   names?: Record<string, string>;
   attention?: Message['attention'];
-  /** Asked again: the deputies hear of it too. */
-  reminder?: boolean;
   /** The sentence at the top says the tenant already. */
   brief?: boolean;
   detailsTitle?: string;

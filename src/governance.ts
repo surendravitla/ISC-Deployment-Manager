@@ -109,7 +109,7 @@ export function approvalRequirements(policy: Policy, keys: string[], risk: Risk,
 /** Groups named by any approval requirement, so approvals can record membership when they're made. */
 export function requirementGroups(policy: Policy): string[] {
   const l = policy.approval_levels;
-  return [...new Set([...(l.two ? [...l.peer.groups, ...l.manager.groups, ...l.peer_deputy.groups, ...l.manager_deputy.groups] : []), ...policy.roles.approvers.groups, ...(policy.approval_rules ?? []).flatMap((r) => r.require.groups ?? [])])];
+  return [...new Set([...(l.two ? [...l.peer.groups, ...l.manager.groups] : []), ...policy.roles.approvers.groups, ...(policy.approval_rules ?? []).flatMap((r) => r.require.groups ?? [])])];
 }
 
 /** Which requirements the valid approvers meet. Group membership is what was recorded at approval time. */

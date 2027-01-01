@@ -833,8 +833,8 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     check('without a manager it says what is missing', await soon(async () => /name the group or the people who give the manager approval/.test(await admin.locator('body').innerText())));
     await admin.getByLabel('2. Manager approval people').fill('casey.jones');
     check('one person at a level is said', (await admin.locator('.alone.warn-text').count()) === 2);
-    await admin.getByLabel('1. Technical review stand-ins').fill('sam.rivera');
-    check('a stand-in takes the warning away', await soon(async () => (await admin.locator('.alone.warn-text').count()) === 1));
+    await admin.getByLabel('1. Technical review people').fill('jordan.lee, sam.rivera');
+    check('a second person takes the warning away', await soon(async () => (await admin.locator('.alone.warn-text').count()) === 1));
     await admin.getByLabel('Two levels apply to').selectOption('all');
     check('approvals needed is 2, and locked', await admin.getByLabel('Approvals needed').first().inputValue() === '2' && await admin.getByLabel('Approvals needed').first().isDisabled());
     await admin.getByLabel('Two levels apply to').selectOption('production');
@@ -842,7 +842,7 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     await look(admin, 'Settings, two levels of approval', 'settings-levels');
     await saveAll();
     const l = (await settings()).people.levels;
-    check('two levels are saved', l.two && l.check && l.peer.users.join() === 'jordan.lee' && l.peer_deputy.users.join() === 'sam.rivera' && l.manager.users.join() === 'casey.jones' && l.apply_to === 'production' && l.manager_when === 'risk', JSON.stringify(l));
+    check('two levels are saved', l.two && l.check && l.peer.users.join() === 'jordan.lee,sam.rivera' && l.manager.users.join() === 'casey.jones' && l.apply_to === 'production' && l.manager_when === 'risk', JSON.stringify(l));
     await row('2. Manager approval').scrollIntoViewIfNeeded();
     await admin.locator('#s-people').screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/picture-3-settings.png` }).catch(() => undefined);
 

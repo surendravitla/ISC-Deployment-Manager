@@ -280,7 +280,7 @@ async function canOpen(p: Policy, viewer: Viewer, target: IscClient | null): Pro
     if (c.allowed && !c.open) return true;
   }
   // Who reviews or approves at one of the two levels has to get to the page.
-  const l = p.approval_levels, own = { groups: [l.peer, l.manager, l.peer_deputy, l.manager_deputy].flatMap((x) => x.groups), users: [l.peer, l.manager, l.peer_deputy, l.manager_deputy].flatMap((x) => x.users) };
+  const l = p.approval_levels, own = { groups: [l.peer, l.manager].flatMap((x) => x.groups), users: [l.peer, l.manager].flatMap((x) => x.users) };
   if (l.two && (own.groups.length || own.users.length)) return (await checkRole({ ...p, roles: { ...p.roles, approvers: own } }, 'approvers', who, target)).allowed;
   return false;
 }
@@ -1278,7 +1278,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
   }
   const policy = policyOf(o), tool = pipelineOf(run)?.tool, events = run.events();
   const names = await fullNames(client(o, 'target'), [viewer?.name, p.author, ...(p.writers ?? []), p.checked?.by, ...run.load<Approval[]>('approvals.json', []).map((a) => a.approver), ...events.map((e) => e.actor), ...stepsAfter(run).flatMap((x) => [x.by, x.done?.by]),
-    ...(policy.approval_levels.two ? [1, 2].flatMap((l) => levelPeople(policy, l).all.users) : policy.roles.approvers.users)]);
+    ...(policy.approval_levels.two ? [1, 2].flatMap((l) => levelPeople(policy, l).users) : policy.roles.approvers.users)]);
   const approval = await approvalState(o, run, viewer);
   return {
     names, after: stepsNow(run, p),
@@ -2514,7 +2514,7 @@ export async function runPausedReminders(o: EngineOptions, at = new Date()): Pro
 }
 
 const MOST_REMINDERS = 3, OLDEST_ASKED = 30 * 86_400_000;
-/** Asks again, deputies too, where nobody answered for the hours in Settings: three times at most. */
+/** Asks again where nobody answered for the hours in Settings: three times at most. */
 export async function runApprovalReminders(o: EngineOptions, at = new Date()): Promise<string[]> {
   const policy = policyOf(o), every = policy.approval_reminder_hours * 3600_000, out: string[] = [];
   if (!every || !existsSync(o.runsDir)) return out;
@@ -3385,7 +3385,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
   }
   const lock = await lockState(o, true);
   const current = readSettings(o.policyPath ?? null);
-  const levels = policy.approval_levels.two ? await Promise.all([1, 2].map((l) => peopleIn(levelPeople(policy, l).all, [], target))) : [null, null];
+  const levels = policy.approval_levels.two ? await Promise.all([1, 2].map((l) => peopleIn(levelPeople(policy, l), [], target))) : [null, null];
   return {
     approvalPath: stages(o).map((s) => { const tenant = stageClient(s)?.tenantName ?? ''; return { stage: s.name, tenant, production: isProduction(policy, { stage: s.name, target: tenant }) }; }),
     levelPeople: { peer: levels[0], manager: levels[1] },

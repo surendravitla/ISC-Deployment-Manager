@@ -93,7 +93,7 @@ export const NOTIFY_EVENTS: NotifyEvent[] = [
 export interface SettingsView {
   /** The tenants of the path, and which of them is Production. */
   approvalPath: { stage: string; tenant: string; production: boolean }[];
-  /** With two levels: how many people can answer at each, deputies too. Null: anyone, or it can't be read. */
+  /** With two levels: how many people can answer at each. Null: anyone, or it can't be read. */
   levelPeople: { peer: number | null; manager: number | null };
   settings: Settings;
   /** Hash of the policy file this view was read from; send it back when saving. */
@@ -328,7 +328,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     min_approvals: num(pe.min_approvals, 'Approvals needed', 0, 10),
     forbid_self_approval: !!pe.forbid_self_approval,
     forbid_approver_as_deployer: !!pe.forbid_approver_as_deployer,
-    levels: { check: pe.levels?.check !== false, two: !!pe.levels?.two, peer: role(pe.levels?.peer), manager: role(pe.levels?.manager), peer_deputy: role(pe.levels?.peer_deputy), manager_deputy: role(pe.levels?.manager_deputy),
+    levels: { check: pe.levels?.check !== false, two: !!pe.levels?.two, peer: role(pe.levels?.peer), manager: role(pe.levels?.manager),
       apply_to: oneOf(pe.levels?.apply_to ?? 'production', ['production', 'all'] as const, 'Two levels: which deployments', 'production'), manager_when: oneOf(pe.levels?.manager_when ?? 'risk', ['always', 'production', 'risk'] as const, 'Two levels: when a manager approves', 'risk') },
     reminder_hours: num(pe.reminder_hours ?? 24, 'Remind after hours', 0, 720), valid_days: num(pe.valid_days ?? 30, 'An approval counts for days', 0, 365),
     guard_identity_profiles: !!pe.guard_identity_profiles,

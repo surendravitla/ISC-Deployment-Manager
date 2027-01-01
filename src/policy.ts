@@ -43,7 +43,7 @@ export interface Policy {
   forbid_approver_as_deployer: boolean;
   /** Who looks at a plan, and in which order. */
   approval_levels: ApprovalLevels;
-  /** Hours without an answer after which the people who are asked, and their deputies, get a reminder. 0: none. */
+  /** Hours without an answer after which the people who are asked get a reminder. 0: none. */
   approval_reminder_hours: number;
   /** Days an approval counts. 0: until the plan changes. */
   approval_valid_days: number;
@@ -282,9 +282,6 @@ export interface ApprovalLevels {
   /** Empty: the approvers. */
   peer: { groups: string[]; users: string[] };
   manager: { groups: string[]; users: string[] };
-  /** They may answer as well, and are asked with the reminder. */
-  peer_deputy: { groups: string[]; users: string[] };
-  manager_deputy: { groups: string[]; users: string[] };
   /** Which deployments have two levels. The others need the usual approvals. */
   apply_to: 'production' | 'all';
   /** When the manager is asked. risk: something is deleted, people's access changes, or the risk is medium or higher. */
@@ -346,7 +343,7 @@ export const DEFAULT_POLICY: Policy = {
   min_approvals: 1,
   forbid_self_approval: true,
   forbid_approver_as_deployer: true,
-  approval_levels: { check: true, two: false, peer: { groups: [], users: [] }, manager: { groups: [], users: [] }, peer_deputy: { groups: [], users: [] }, manager_deputy: { groups: [], users: [] }, apply_to: 'production', manager_when: 'risk' },
+  approval_levels: { check: true, two: false, peer: { groups: [], users: [] }, manager: { groups: [], users: [] }, apply_to: 'production', manager_when: 'risk' },
   approval_reminder_hours: 24,
   approval_valid_days: 30,
   open_listed_only: false,
@@ -467,7 +464,7 @@ const days = (v: unknown, usual: number, most: number): number => { const n = Ma
 
 function levelsFrom(d: ApprovalLevels, f?: Partial<ApprovalLevels>): ApprovalLevels {
   const l = { ...d, ...(f ?? {}) };
-  for (const k of ['peer', 'manager', 'peer_deputy', 'manager_deputy'] as const) l[k] = { groups: l[k]?.groups ?? [], users: l[k]?.users ?? [] };
+  for (const k of ['peer', 'manager'] as const) l[k] = { groups: l[k]?.groups ?? [], users: l[k]?.users ?? [] };
   // Anything else asks for the manager more often, never less.
   if (!['always', 'production', 'risk'].includes(l.manager_when)) l.manager_when = 'risk';
   if (!['production', 'all'].includes(l.apply_to)) l.apply_to = 'all';
@@ -677,18 +674,15 @@ export function whyManager(policy: Policy, plan: LevelPlan): string | null {
   return why.length ? `A manager approves this one, because ${why.length < 2 ? why[0] : `${why.slice(0, -1).join(', ')} and ${why[why.length - 1]}`}.` : null;
 }
 
-const join2 = (a: { groups: string[]; users: string[] }, b: { groups: string[]; users: string[] }) => ({ groups: [...new Set([...a.groups, ...b.groups])], users: [...new Set([...a.users, ...b.users])] });
-
-/** Who answers at each level: the people asked first, and with their deputies. Nobody named for the review: the approvers. */
-export function levelPeople(policy: Policy, level: number): { first: { groups: string[]; users: string[] }; all: { groups: string[]; users: string[] } } {
-  const l = policy.approval_levels, first = level === 2 ? l.manager : l.peer.groups.length || l.peer.users.length ? l.peer : policy.roles.approvers;
-  // Without names anybody reviews, so a deputy adds nobody.
-  return { first, all: first.groups.length || first.users.length ? join2(first, level === 2 ? l.manager_deputy : l.peer_deputy) : first };
+/** Who answers at each level. Nobody named for the review: the approvers. */
+export function levelPeople(policy: Policy, level: number): { groups: string[]; users: string[] } {
+  const l = policy.approval_levels;
+  return level === 2 ? l.manager : l.peer.groups.length || l.peer.users.length ? l.peer : policy.roles.approvers;
 }
 
 /** Two levels: the technical review, then the manager where the settings ask for one. What a rule or a guard asks for comes on top, as before. */
 function inLevels(policy: Policy, plan: LevelPlan): ApprovalRequirement[] {
-  const all = policy.roles.approvers, peer = levelPeople(policy, 1).all, manager = levelPeople(policy, 2).all, why = whyManager(policy, plan);
+  const all = policy.roles.approvers, peer = levelPeople(policy, 1), manager = levelPeople(policy, 2), why = whyManager(policy, plan);
   const both = (k: 'groups' | 'users') => [...new Set([...peer[k], ...manager[k]])];
   // "One more than usual" counts everybody who approves here, whichever level.
   const ofApprovers = (r: ApprovalRequirement) => JSON.stringify([r.groups, r.users]) === JSON.stringify([all.groups, all.users]);

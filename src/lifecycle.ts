@@ -118,7 +118,7 @@ export function nextLevel(policy: Policy, p: Plan, approvals: Approval[]): Appro
   return requirementStates(requirementsNow(policy, p), validApprovers(policy, p, approvals, p.bundleHash), approvals).find((r) => r.level && !r.met);
 }
 /** Only the people of that level are asked, each in the words of their part. */
-export const askedOf = (policy: Policy, r?: ApprovalRequirement, reminder = false): Partial<NoticeContext> => (!r ? (reminder ? { heading: 'Reminder: approval needed' } : {}) : { askedOf: levelPeople(policy, r.level ?? 0)[reminder ? 'all' : 'first'],
+export const askedOf = (policy: Policy, r?: ApprovalRequirement, reminder = false): Partial<NoticeContext> => (!r ? (reminder ? { heading: 'Reminder: approval needed' } : {}) : { askedOf: levelPeople(policy, r.level ?? 0),
   ...(r.level === 1 ? { heading: `${reminder ? 'Reminder: t' : 'T'}echnical review needed`, todo: 'Open the plan and sign in. Review the technical details, then approve it or send it back. Where a manager has to approve too, they are asked after you.' }
     : { heading: `${reminder ? 'Reminder: a' : 'A'}pproval needed`, todo: `${DECIDE}${r.why ? ` ${r.why}` : ''}` }) });
 

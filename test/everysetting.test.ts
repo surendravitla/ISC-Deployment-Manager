@@ -31,7 +31,7 @@ const FULL: Settings = {
   deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, backup_before_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
     min_approvals: 3, forbid_self_approval: true, forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false,
-    levels: { check: false, two: true, peer: { groups: ['Peers'], users: ['p1'] }, manager: { groups: ['Managers'], users: ['m1'] }, peer_deputy: { groups: ['Deputies'], users: ['d1'] }, manager_deputy: { groups: ['Heads'], users: ['d2'] }, apply_to: 'all', manager_when: 'always' }, reminder_hours: 6, valid_days: 12 },
+    levels: { check: false, two: true, peer: { groups: ['Peers'], users: ['p1'] }, manager: { groups: ['Managers'], users: ['m1'] }, apply_to: 'all', manager_when: 'always' }, reminder_hours: 6, valid_days: 12 },
   approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
   change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],

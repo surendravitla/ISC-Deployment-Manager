@@ -707,7 +707,7 @@ export interface Settings {
   people: {
     admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
     min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; reminder_hours: number; valid_days: number;
-    levels: { check: boolean; two: boolean; peer: RoleRule; manager: RoleRule; peer_deputy: RoleRule; manager_deputy: RoleRule; apply_to: 'production' | 'all'; manager_when: 'always' | 'production' | 'risk' }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
+    levels: { check: boolean; two: boolean; peer: RoleRule; manager: RoleRule; apply_to: 'production' | 'all'; manager_when: 'always' | 'production' | 'risk' }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
   };
   approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];

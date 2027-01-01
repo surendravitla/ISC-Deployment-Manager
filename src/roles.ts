@@ -124,7 +124,7 @@ export interface RoleCheck {
 export function withLevels(policy: Policy): Policy {
   const l = policy.approval_levels, a = policy.roles.approvers;
   if (!l.two || (!a.groups.length && !a.users.length)) return policy;
-  return { ...policy, roles: { ...policy.roles, approvers: { groups: [...new Set([...a.groups, ...l.peer.groups, ...l.manager.groups, ...l.peer_deputy.groups, ...l.manager_deputy.groups])], users: [...new Set([...a.users, ...l.peer.users, ...l.manager.users, ...l.peer_deputy.users, ...l.manager_deputy.users])] } } };
+  return { ...policy, roles: { ...policy.roles, approvers: { groups: [...new Set([...a.groups, ...l.peer.groups, ...l.manager.groups])], users: [...new Set([...a.users, ...l.peer.users, ...l.manager.users])] } } };
 }
 
 export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer | null, client: IscClient | null): Promise<RoleCheck> {
@@ -226,7 +226,7 @@ export async function noLongerApprovers(policy: Policy, client: IscClient, appro
   for (const a of approvals) {
     if (a.pullRequest) continue;
     // Each level has people of its own.
-    const own = a.level ? levelPeople(policy, a.level).all : all, rule = own.groups.length || own.users.length ? own : all;
+    const own = a.level ? levelPeople(policy, a.level) : all, rule = own.groups.length || own.users.length ? own : all;
     const groups = a.byRule ? a.inGroups ?? [] : rule.groups, users = a.byRule ? [] : rule.users;
     if (!groups.length && (a.byRule || !users.length)) continue;
     // An address in the list can be anybody's of that name: not decided here.

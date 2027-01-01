@@ -17,7 +17,6 @@ let env: Env;
 let n = 0;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (name: string) => ({ name, identityId: `id-${name}` });
-const nobody = { groups: [] as string[], users: [] as string[] };
 const two = { check: true, two: true, peer: { groups: ['Acme Engineers'], users: [] }, manager: { groups: ['Acme Managers'], users: [] }, manager_when: 'always' };
 const policy = (levels: object = {}, extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({
   checks: { verify_wait_seconds: 0, import_preview: false }, approval_levels: levels, notifications: { events: ['planned', 'approved', 'rejected'], email: { to: [], approver_group: true, requester: true } },
@@ -184,12 +183,11 @@ test('two levels for Production only: another target needs the usual approval, a
 test('two levels keep "authors can not approve their own" on, and old settings ask for the manager more often, never less', () => {
   policy({ ...two, manager_when: 'high', apply_to: 'somewhere' }, { forbid_self_approval: false });
   const p = loadPolicy(o().policyPath);
-  assert.deepEqual([p.forbid_self_approval, p.approval_levels.manager_when, p.approval_levels.apply_to, p.approval_levels.manager_deputy], [true, 'risk', 'all', nobody]);
+  assert.deepEqual([p.forbid_self_approval, p.approval_levels.manager_when, p.approval_levels.apply_to], [true, 'risk', 'all']);
 });
 
-test('no answer: a reminder goes to the same people and their deputies, three times at most; a deputy can answer', async () => {
-  group('Acme Deputies', ['dot']);
-  policy({ ...two, check: false, peer_deputy: { groups: ['Acme Deputies'], users: [] } }, { approval_reminder_hours: 2 });
+test('no answer: a reminder goes to the people whose turn it is, three times at most', async () => {
+  policy({ ...two, check: false }, { approval_reminder_hours: 2 });
   const id = await plan(PLAIN);
   to();
   const later = (h: number) => new Date(Date.now() + h * 3600_000);
@@ -197,10 +195,10 @@ test('no answer: a reminder goes to the same people and their deputies, three ti
   assert.deepEqual(await runApprovalReminders(o(), later(3)), [id]);
   const mail = sentEmails[0];
   assert.match(mail.subject, /^Reminder: technical review needed/);
-  assert.deepEqual(to(), [['ada@acme.example', 'avery@acme.example', 'ben@acme.example', 'both@acme.example', 'dot@acme.example']]);
+  assert.deepEqual(to(), [['ada@acme.example', 'avery@acme.example', 'ben@acme.example', 'both@acme.example']]);
   assert.deepEqual([await runApprovalReminders(o(), later(5)), await runApprovalReminders(o(), later(8)), await runApprovalReminders(o(), later(11))], [[id], [id], []]);
   to();
-  assert.equal((await decide(o(), id, who('dot'), 'approve')).status, 'Waiting for approval');
+  assert.equal((await decide(o(), id, who('ada'), 'approve')).status, 'Waiting for approval');
   assert.deepEqual(to(), [['both@acme.example', 'moe@acme.example']]);
   policy({ ...two, check: false }, { approval_reminder_hours: 0 });
   assert.deepEqual(await runApprovalReminders(o(), later(50)), []);

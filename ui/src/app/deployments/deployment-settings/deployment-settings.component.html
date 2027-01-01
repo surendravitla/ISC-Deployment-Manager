@@ -421,9 +421,6 @@
                   <div class="fields">
                     <label>Governance groups<input type="text" [attr.aria-label]="x.label + ' groups'" [ngModel]="listText($any(d.people.levels)[x.key].groups)" (ngModelChange)="$any(d.people.levels)[x.key].groups = textList($event); touched()"></label>
                     <label>Or these people<input type="text" [attr.aria-label]="x.label + ' people'" [ngModel]="listText($any(d.people.levels)[x.key].users)" (ngModelChange)="$any(d.people.levels)[x.key].users = textList($event); touched()"></label>
-                    <p class="alone quiet">Stand-ins, for holidays (optional). They are asked only when nobody has answered until the reminder, and they can approve at any time.</p>
-                    <label>Stand-ins: governance groups<input type="text" [attr.aria-label]="x.label + ' stand-in groups'" [ngModel]="listText($any(d.people.levels)[x.key + '_deputy'].groups)" (ngModelChange)="$any(d.people.levels)[x.key + '_deputy'].groups = textList($event); touched()"></label>
-                    <label>Stand-ins: people<input type="text" [attr.aria-label]="x.label + ' stand-ins'" [ngModel]="listText($any(d.people.levels)[x.key + '_deputy'].users)" (ngModelChange)="$any(d.people.levels)[x.key + '_deputy'].users = textList($event); touched()"></label>
                     @if (aloneAt(x.key); as why) { <p class="alone warn-text" role="status"><app-icon name="alert" [size]="16" /> {{ why }}</p> }
                   </div>
                 </div>
@@ -437,7 +434,7 @@
               </div>
             }
             <div class="row">
-              <label for="p-remind">Remind approvers after (hours)<span class="sub">When nobody has answered. Stand-ins get the reminder too. Three reminders at most. 0 = none.</span></label>
+              <label for="p-remind">Remind approvers after (hours)<span class="sub">When nobody has answered. Three reminders at most. 0 = none.</span></label>
               <input id="p-remind" type="number" min="0" max="720" [(ngModel)]="d.people.reminder_hours" (ngModelChange)="touched()">
             </div>
             <div class="row">
