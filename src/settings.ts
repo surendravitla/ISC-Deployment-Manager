@@ -56,6 +56,8 @@ export interface Settings {
     valid_days: number;
     /** Production always has an end. */
     valid_days_production: number;
+    /** In hours instead. 0: the days count. */
+    valid_hours_production: number;
     guard_identity_profiles: boolean;
     /** Tenant admins also need to be listed to open Deployments. */
     open_listed_only: boolean;
@@ -214,7 +216,7 @@ export function readSettings(path: string | null): Settings {
     people: {
       admins: role('admins'), authors: role('authors'), deployers: role('deployers'), viewers: role('viewers'),
       forbid_approver_as_deployer: p.forbid_approver_as_deployer,
-      levels: structuredClone(p.approval_levels), reminder_hours: p.approval_reminder_hours, valid_days: p.approval_valid_days, valid_days_production: p.approval_valid_days_production,
+      levels: structuredClone(p.approval_levels), reminder_hours: p.approval_reminder_hours, valid_days: p.approval_valid_days, valid_days_production: p.approval_valid_days_production, valid_hours_production: p.approval_valid_hours_production,
       guard_identity_profiles: !!p.guard_identity_profiles,
       open_listed_only: !!p.open_listed_only,
       require_ticket: p.require_ticket,
@@ -341,7 +343,7 @@ export function validateSettings(input: any, stages: string[]): { settings: Sett
     admins: role(pe.admins), authors: role(pe.authors),  deployers: role(pe.deployers), viewers: role(pe.viewers),
     forbid_approver_as_deployer: !!pe.forbid_approver_as_deployer,
     levels: { check: pe.levels?.check !== false, levels: levelList(pe.levels?.levels, ''), other_levels: Array.isArray(pe.levels?.other_levels) ? levelList(pe.levels.other_levels, 'Other targets, ') : null },
-    reminder_hours: num(pe.reminder_hours ?? 24, 'Remind after hours', 0, 720), valid_days: num(pe.valid_days ?? 30, 'An approval is valid for days', 0, 365), valid_days_production: num(pe.valid_days_production ?? 7, 'An approval for Production is valid for days', 1, 90),
+    reminder_hours: num(pe.reminder_hours ?? 24, 'Remind after hours', 0, 720), valid_days: num(pe.valid_days ?? 30, 'An approval is valid for days', 0, 365), valid_days_production: num(pe.valid_days_production ?? 7, 'An approval for Production is valid for days', 1, 90), valid_hours_production: num(pe.valid_hours_production ?? 0, 'An approval for Production is valid for hours', 0, 2160),
     guard_identity_profiles: !!pe.guard_identity_profiles,
     open_listed_only: !!pe.open_listed_only,
     require_ticket: !!pe.require_ticket,
@@ -565,7 +567,7 @@ const SECTION_KEYS: Record<string, (s: Settings) => Record<string, unknown>> = {
   checks: (s) => ({ checks: s.checks, locked_checks: s.locked_checks }),
   deploy: (s) => ({ ...s.deploy }),
   people: (s) => ({
-    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, approval_levels: s.people.levels, approval_reminder_hours: s.people.reminder_hours, approval_valid_days: s.people.valid_days, approval_valid_days_production: s.people.valid_days_production, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
+    forbid_approver_as_deployer: s.people.forbid_approver_as_deployer, approval_levels: s.people.levels, approval_reminder_hours: s.people.reminder_hours, approval_valid_days: s.people.valid_days, approval_valid_days_production: s.people.valid_days_production, approval_valid_hours_production: s.people.valid_hours_production, guard_identity_profiles: s.people.guard_identity_profiles, open_listed_only: s.people.open_listed_only, require_ticket: s.people.require_ticket,
   }),
   change_windows: (s) => ({ change_windows: s.change_windows }),
   freeze_periods: (s) => ({ freeze_periods: s.freeze_periods }),

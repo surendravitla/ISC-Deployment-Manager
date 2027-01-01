@@ -419,7 +419,7 @@ export interface ApprovalState {
   level?: number;
   review?: { name: string; text: string }[];
   production?: boolean;
-  valid?: { days: number; until: string | null };
+  valid?: { days: number; words?: string; until: string | null };
   why?: string | null;
   confirmRead?: boolean;
   technical?: boolean;
@@ -714,7 +714,7 @@ export interface Settings {
     confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
     admins: RoleRule; authors: RoleRule; deployers: RoleRule; viewers: RoleRule;
-    forbid_approver_as_deployer: boolean; reminder_hours: number; valid_days: number; valid_days_production: number;
+    forbid_approver_as_deployer: boolean; reminder_hours: number; valid_days: number; valid_days_production: number; valid_hours_production: number;
     levels: { check: boolean; levels: ApprovalLevel[]; other_levels: ApprovalLevel[] | null }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
   };
   change_windows: ChangeWindow[];

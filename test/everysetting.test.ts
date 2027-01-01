@@ -31,7 +31,7 @@ const FULL: Settings = {
   deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, backup_before_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
     forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false,
-    levels: { check: false, levels: [{ name: 'Peers', groups: ['G2'], users: ['u2', 'u7', 'u8'], count: 2, when: 'production' }, { name: 'Heads', groups: ['Security'], users: ['u5'], count: 1, when: 'risk' }, { name: 'Board', groups: ['Board'], users: ['b1', 'b2', 'b3'], count: 3, when: 'always' }], other_levels: [{ name: 'One', groups: [], users: ['u6'], count: 1, when: 'always' }] }, reminder_hours: 6, valid_days: 12, valid_days_production: 3 },
+    levels: { check: false, levels: [{ name: 'Peers', groups: ['G2'], users: ['u2', 'u7', 'u8'], count: 2, when: 'production' }, { name: 'Heads', groups: ['Security'], users: ['u5'], count: 1, when: 'risk' }, { name: 'Board', groups: ['Board'], users: ['b1', 'b2', 'b3'], count: 3, when: 'always' }], other_levels: [{ name: 'One', groups: [], users: ['u6'], count: 1, when: 'always' }] }, reminder_hours: 6, valid_days: 12, valid_days_production: 3, valid_hours_production: 24 },
   change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
   smoke_checks: [{ name: 'App answers', kind: 'url', url: 'https://hr.acme.example/health', status: 204, contains: 'ok', stages: ['target'] }, { name: 'People', kind: 'search', query: 'attributes.department:HR', index: 'identities', compare: 'at_most', count: 7 }],
@@ -117,6 +117,7 @@ test('every settings field refuses what makes no sense, in plain words', () => {
   bad((s) => { s.people.levels.levels[0].count = 0; }, /level 1: approvals/);
   bad((s) => { s.people.levels.levels.push({ name: 'Four' }); }, /3 at most/);
   bad((s) => { s.people.levels.other_levels[0].when = 'x'; }, /Other targets, level 1: when/);
+  bad((s) => { s.people.valid_hours_production = 9999; }, /Production is valid for hours/);
   bad((s) => { s.people.valid_days_production = 0; }, /Production is valid for days/);
   bad((s) => { s.notifications.events = ['nope']; }, /isn't an event/);
   bad((s) => { s.notifications.email.to = ['nope']; }, /isn't an email address/);

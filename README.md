@@ -1266,7 +1266,7 @@ SailPoint also asks for an approval of each changed connector rule, in the tenan
 deployment shows "Deployed, connector rule waits for approval in SailPoint" until then.
 
 **Reminders and how long an approval is valid:** a reminder after 24 hours without an answer, three at most. An approval is valid for 7 days for
-Production, where it always has an end, and for 30 days for other targets.
+Production, or for a number of hours, for example 24 when a change has to go out within a day of its approval. It always has an end there, and for 30 days for other targets.
 
 **Steps after the deployment.** "Add the members" to a new group can be planned as a step, with the person who does it. It stands on the list and in the
 report, and its person is reminded until it is done. The app looks in the tenant by itself: the deployment is finished when

@@ -67,7 +67,7 @@ export function said(v: unknown): string {
 
 /** What the page calls the settings whose own name says too little. */
 const CHANGE_LABELS: Record<string, string> = {
-  'people.levels.levels': 'Levels of approval', 'people.levels.other_levels': 'Levels of approval, other targets', 'people.levels.check': 'The developer writes notes first', 'people.valid_days_production': 'An approval for Production is valid for (days)',
+  'people.levels.levels': 'Levels of approval', 'people.levels.other_levels': 'Levels of approval, other targets', 'people.levels.check': 'The developer writes notes first', 'people.valid_days_production': 'An approval for Production is valid for (days)', 'people.valid_hours_production': 'An approval for Production is valid for (hours, 0: days)',
   'people.forbid_approver_as_deployer': "Approvers can't deploy what they approved", 'people.guard_identity_profiles': 'Identity profiles need more care', 'people.require_ticket': 'A change ticket is needed',
   'people.reminder_hours': 'Remind approvers after (hours)', 'people.valid_days': 'An approval is valid for (days), other targets',
   'people.open_listed_only': 'Tenant admins need to be listed too',
@@ -461,6 +461,9 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     { id: 'custom', label: 'Custom', detail: 'The rules below are a mix of your own. Choosing one of the others changes them.' },
   ];
 
+  /** An approval for Production counts for days or for hours: one of the two. */
+  setValid(n: number, hours: boolean): void { const p = this.draft()!.people; if (hours) p.valid_hours_production = Math.max(1, Math.round(n) || 1); else Object.assign(p, { valid_days_production: Math.max(1, Math.round(n) || 1), valid_hours_production: 0 }); this.touched(); }
+  max1(n: number): number { return Math.min(90, Math.max(1, Math.round(n))); }
   /** How many levels there are. What is there already stays; a new one gets the usual name. */
   setLevels(other: boolean, n: number): void {
     const l = this.draft()!.people.levels, had = (other ? l.other_levels : l.levels) ?? [], free = ['Technical review', 'Manager approval', 'Change board'].filter((x) => !had.some((y) => y.name === x));

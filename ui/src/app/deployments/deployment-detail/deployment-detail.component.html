@@ -103,7 +103,7 @@
         <div><dt>Approved</dt><dd [class.warn-text]="d.approval.have < d.approval.needed">{{ d.approval.have }} of {{ d.approval.needed }}</dd></div>
       }
       @if (d.approval.approvers.length && !leveled()) { <div><dt>By</dt><dd>{{ d.approval.approvers.map(fullAndUserOf).join(', ') }}</dd></div> }
-      @if (d.approval.valid; as v) { <div><dt>An approval counts</dt><dd>{{ v.until ? 'Until ' + localDateTime(v.until) + ', or until the plan changes' : v.days ? v.days + ' days, or until the plan changes' : 'Until the plan changes' }}</dd></div> }
+      @if (d.approval.valid; as v) { <div><dt>An approval counts</dt><dd>{{ v.until ? 'Until ' + localDateTime(v.until) + ', or until the plan changes' : v.words ? v.words + ', or until the plan changes' : 'Until the plan changes' }}</dd></div> }
       @if (!leveled()) { <div><dt>Who can approve</dt><dd>{{ d.approval.approverRule }}</dd></div> }
     </dl>
     <details><summary>The rules of this approval</summary>

@@ -262,6 +262,22 @@ test('an approval counts for the days in Settings, and the page says until when'
   assert.equal((await see(id, 'ben')).approval.canDecide, true);
 });
 
+test('an approval for Production counts for hours where a change has to go out within a day; given too early, that is said', async () => {
+  policy({}, { min_approvals: 1, approval_valid_hours_production: 24 });
+  const id = await plan(PLAIN), day = 86_400_000;
+  let ada = await see(id, 'ada');
+  assert.match(ada.inBrief.facts.find(([k]) => k === 'Approval valid')![1], /^24 hours, until .* if you approve now\. A new plan/);
+  await setPlannedFor(o(), id, who('avery'), new Date(Date.now() + 4 * day).toISOString());
+  ada = await see(id, 'ada');
+  assert.match(ada.inBrief.facts.find(([k]) => k === 'Approval valid')![1], /That is before the planned time: approve it within the 24 hours before that\./);
+  await decide(o(), id, who('ada'), 'approve');
+  const file = join(o().runsDir, id, 'approvals.json'), given = JSON.parse(readFileSync(file, 'utf8'));
+  const aged = (h: number) => writeFileSync(file, JSON.stringify(given.map((x: any) => ({ ...x, at: new Date(Date.now() - h * 3_600_000).toISOString() }))));
+  aged(23); assert.equal((await see(id, 'avery')).status, 'Approved, not deployed');
+  aged(25); assert.equal((await see(id, 'avery')).status, 'Waiting for approval');
+  await assert.rejects(startDeploy(o(), id, who('dee')), /counts for 24 hours|needs 1 approval/);
+});
+
 test('help with a new group: its members in the source, and "add the members" as a step that is ticked off after the deployment', async () => {
   policy({}, { min_approvals: 1, notifications: { events: ['planned', 'deployed'], email: { to: ['lead@acme.example'] } } });
   env.sbx.groups['Acme Team'] = { id: 'wg-team', members: [{ id: 'x1', name: 'Kim Able', email: 'kim@acme.example' }, { id: 'x2', name: 'Lou Away', email: 'lou@acme.example' }] } as any;
