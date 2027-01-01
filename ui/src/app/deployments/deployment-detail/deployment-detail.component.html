@@ -276,7 +276,7 @@
               </div>
             }
             <ul class="lines">
-              @for (x of d.inBrief?.lines ?? []; track x.label) { <li><span class="mark" [class.ok]="x.kind === 'ok'" [class.warn]="x.kind === 'warn'" [class.bad]="x.kind === 'bad'"><app-icon [name]="x.kind === 'ok' ? 'check' : 'alert'" [size]="14" /></span><div><strong>{{ x.label }}</strong><span class="sub">{{ x.text }}</span>
+              @for (x of d.inBrief?.lines ?? []; track x.label) { <li><span class="mark" [class.ok]="x.kind === 'ok'" [class.warn]="x.kind === 'warn'" [class.bad]="x.kind === 'bad'"><app-icon [name]="x.kind === 'ok' ? 'check' : 'alert'" [size]="14" /></span><div><strong>{{ x.label }}</strong><span class="sub lines-kept">{{ x.text | plain }}</span>
                 @if (x.label === 'People') { @for (p of d.inBrief?.people ?? []; track $index) { @if (p.names.length) { <details class="who"><summary>{{ d.inBrief!.people.length === 1 ? 'Show the names' : 'Names: ' + p.total + ' ' + (p.total === 1 ? 'person' : 'people') + ' ' + p.what }}</summary><ul class="names">@for (n of p.names; track $index) { <li>{{ n }}</li> }@if (p.total > p.names.length) { <li class="quiet">and {{ p.total - p.names.length | number }} more</li> }</ul></details> } } }</div></li> }
             </ul>
             <dl class="facts">@for (f of d.inBrief?.facts ?? []; track f[0]) { <div><dt>{{ f[0] }}</dt><dd>{{ inMyTime(f[1]) }}</dd></div> }@if (d.approval.why) { <div><dt>Why you are asked</dt><dd>{{ d.approval.why }}</dd></div> }</dl>

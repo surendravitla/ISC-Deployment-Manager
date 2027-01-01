@@ -208,6 +208,9 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   assert.equal(d.status, 'Changes requested');
   await plan(['ROLE::Acme Role'], { replace: id });
   assert.equal((await see(id)).recheck, null);
+  const told = (await see(id, 'ada')).inBrief.lines[0];
+  assert.equal(told.label, 'Changed since the last approval');
+  assert.match(told.text, /^Approved before: .*\b1 person gets.*\nNow: .*\b4 people get.*\nWhy: This deployment didn't change/);
   if ((await see(id)).status === 'Waiting for the developer') await note(id, 'Three more people joined Sales.');
   await decide(o(), id, who('ada'), 'approve');
   assert.equal((await deploy(id)).status, 'succeeded');

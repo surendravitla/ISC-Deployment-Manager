@@ -130,7 +130,7 @@ export function render(run: Run): string {
   const started = run.load<{ at?: string; actor?: string } | null>('deploy.json', null), off = started?.at ? offPlan(p.plannedFor, run.events().find((x) => x.event === 'started-off-plan')?.at ?? started.at) : null;
   if (off) o.push(`<p><b>Not at the planned time:</b> ${e(who(started!.actor ?? ''))} started the deployment ${e(off)}.</p>`);
   if (p.rulesChanged?.length) o.push('<h2>Approval rules changed</h2><ul>', ...p.rulesChanged.map((c) => `<li>${e(rulesLine(c, who, moment))}${c.lines?.length ? `<br><span class="meta">${c.lines.slice(0, 10).map(([k, a, b]) => `${e(k)}. Before: ${e(a)} ${c.outcome ? 'Asked for' : 'Now'}: ${e(b)}`).join('<br>')}</span>` : ''}</li>`), '</ul>');
-  if (p.sinceApproved?.lines.length) o.push(`<h2>Changed since the plan that was approved before</h2><ul>`, ...p.sinceApproved.lines.map((l) => `<li>${e(l)}</li>`), '</ul>');
+  if (p.sinceApproved?.lines.length) o.push(`<h2>Changed since the plan that was approved before</h2><ul>`, ...p.sinceApproved.lines.map((l) => `<li>${e(l).replace(/\n/g, '<br>')}</li>`), '</ul>');
   if (p.suggest) o.push(`<p>${e(p.suggest)}</p>`);
   if (p.checks) {
     const by = (k: string) => {

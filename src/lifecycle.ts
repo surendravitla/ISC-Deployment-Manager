@@ -6,7 +6,7 @@ import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plain
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { RECHECK_FILE, Recheck, checkAgain, optionsKept, recheckLine, stopsIt, stillSo } from './recheck';
+import { RECHECK_FILE, Recheck, checkAgain, optionsKept, recheckLine, stopsIt, WAS, stillSo } from './recheck';
 import { checkPlan, isProduction, levelToFill, openApprovals, requirementsNow, stagesOf, stillToCheck, validApprovers, writersOf } from './policy';
 import { ApprovalRequirement, requirementStates } from './governance';
 import { checkCode } from './priority';
@@ -97,7 +97,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   const p = await pipeline.plan(run, bundle, target, { ...o, credential, keepOptions: optionsKept(o) });
   // It was approved once, and stopped because the tenant changed: whoever approves it again reads the difference first.
   const earlier = lastNumber(run), stop = run.load<Recheck | null>(RECHECK_FILE, null) ?? (earlier ? run.load<Recheck | null>(`history/plan-${earlier}/${RECHECK_FILE}`, null) : null), passed = earlier ? run.load<Approval[]>(`history/plan-${earlier}/approvals.json`, []).some((a) => a.decision === 'approve') : false;
-  const noted = stop && stopsIt(stop) ? { at: stop.at, lines: [...stop.worse.map((x) => `${x.now} Before: ${x.before}${x.why ? ` Why: ${x.why}` : ''}`), ...stop.added.map((x) => x.text)] } : passed ? undefined : lastPlan(run)?.sinceApproved;
+  const noted = stop && stopsIt(stop) ? { at: stop.at, lines: [...stop.worse.map((x) => `${WAS}${x.before}\nNow: ${x.now}${x.why ? `\nWhy: ${x.why}` : ''}`), ...stop.added.map((x) => x.text)] } : passed ? undefined : lastPlan(run)?.sinceApproved;
   const left = noted ? stillSo(p, noted.lines) : [], since = noted && left.length ? { ...noted, lines: left } : undefined;
   const more = people(p);
   if (isProduction(policy, p) && more && !p.requestedTestIdentities?.length && !p.autoTestIdentities?.length) p.suggest = `The access of ${more.toLocaleString('en-US')} ${more === 1 ? 'person' : 'people'} changes, and no test identities are chosen. Choose one or two of these people as test identities, so that the check after the deployment can say whether they really got it.`;

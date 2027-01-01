@@ -123,7 +123,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const found = breaks.filter((x) => x.proof?.kind !== 'cant').length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^[aeiou]/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
   lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.join(', and ')}` : ''}. ${undo}` });
 
-  if (p.sinceApproved?.lines.length) lines.unshift({ kind: 'bad', label: 'Changed since the last approval', text: p.sinceApproved.lines.join(' ') });
+  if (p.sinceApproved?.lines.length) lines.unshift({ kind: 'bad', label: 'Changed since the last approval', text: p.sinceApproved.lines.map((l) => (l.includes('\n') ? `\n${l}` : l)).join('\n').replace(/^\n/, '') });
   for (const x of reviewed(o.approvals ?? [], p.bundleHash, names)) lines.push({ kind: 'ok', label: x.name, text: x.text });
   const from = o.from || p.from, facts: [string, string][] = ([['From', p.rename ? '' : from ?? ''], ['To', `${tenant}${production ? ' (Production)' : p.stage && p.stage !== 'target' ? ` (${p.stage})` : ''}`],
     ...(o.policy ? [['When', whenDeployed(o.policy, p, names, o.tool)], ['Approval valid', approvalCounts(o.policy, p)]] : [])] as [string, string][]).filter(([, v]) => v);
