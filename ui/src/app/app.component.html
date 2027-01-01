@@ -16,7 +16,7 @@
       <button type="button" class="theme" (click)="switchTheme()" [attr.aria-label]="dark() ? 'Use light colours' : 'Use dark colours'" [title]="dark() ? 'Light' : 'Dark'"><app-icon [name]="dark() ? 'sun' : 'moon'" [size]="18" /></button>
       @if (me().signedIn) {
         <span class="face" aria-hidden="true">{{ initials() }}</span>
-        <span class="name" [attr.title]="'Signed in to ' + me().tenant">{{ me().name }}</span>
+        <span class="name" [attr.title]="me().name + ', signed in to ' + me().tenant">{{ frame.caps()?.viewerName || me().name }}</span>
         <button type="button" class="out" (click)="signOut()">Sign out</button>
       }
     </div>

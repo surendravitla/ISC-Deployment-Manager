@@ -375,6 +375,8 @@ async function main() {
     check('rejecting several asks why', (await second.locator('.box [role=alert]').innerText()).includes('Say why'));
     await second.getByLabel('Comment').fill('Not needed.');
     await second.click('.box button:has-text("Reject 2 deployments")');
+    check('a rejection is asked once more', await second.locator('[role=alertdialog]').innerText().then((t) => /Reject 2 deployments\?/.test(t) && /CHG-1051/.test(t)));
+    await second.click('button:has-text("Yes, reject")');
     await second.waitForSelector('.callout:has-text("Rejected")');
     await second.goto(`${w.url}/#/deployments`); await settle(second);
     check('the list says why it was rejected', (await second.locator('.table').first().innerText()).includes('jordan.lee: Not needed.'), (await second.locator('.table').first().innerText()).slice(0, 600));

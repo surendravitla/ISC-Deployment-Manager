@@ -8,3 +8,5 @@
 
 .said { margin: 8px 0 4px; }
 .brief { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; }
+
+.breaks { margin: 8px 0; padding: 10px 14px; border-left: 4px solid var(--warn); background: var(--warn-soft); p { margin: 0; } .answer { margin-top: 4px; } } .apart { margin-top: 16px; }

@@ -69,6 +69,7 @@ export function said(v: unknown): string {
 const CHANGE_LABELS: Record<string, string> = {
   'people.min_approvals': 'Approvals needed', 'people.forbid_self_approval': "Authors can't approve their own deployments",
   'people.forbid_approver_as_deployer': "Approvers can't deploy what they approved", 'people.guard_identity_profiles': 'Identity profiles need more care', 'people.require_ticket': 'A change ticket is needed',
+  'people.reminder_hours': 'Remind approvers after (hours)', 'people.valid_days': 'An approval counts for (days)',
   'people.open_listed_only': 'Tenant admins need to be listed too',
   'deploy.respect_confighub_approvals': 'Respect Configuration Hub approvals', 'deploy.read_only': 'Read-only mode',
   'checks.config_check_after_deploy': 'Full configuration check after deploy', 'checks.import_preview': 'SailPoint import preview',
@@ -457,13 +458,35 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     { id: 'strict', label: 'Strict, for audited companies', detail: 'A second person approves, and every deployment also needs a change ticket. After each deploy, every object is read back and compared with the plan.' },
   ];
 
+  readonly levelRows = [
+    { key: 'peer', label: '1. Technical review', hint: 'Sees all technical details. Empty: the approvers above.' },
+    { key: 'manager', label: '2. Manager approval', hint: 'Sees the short plan, with everything that could break something. Asked after the technical review.' },
+  ];
+  /** Which tenants are Production, so that nobody has to guess where the two levels apply. */
+  productionWords(): string {
+    const all = this.view()?.approvalPath ?? [], of = (p: boolean) => all.filter((x) => x.production === p).map((x) => x.tenant || x.stage).join(', ');
+    return !all.length ? '' : of(true) ? `Production here: ${of(true)}.${of(false) ? ` Other targets: ${of(false)}.` : ''}` : `None of the targets is Production: ${of(false)} is a test tenant by its name or its place in the path.`;
+  }
+  managerWhen(): string { const l = this.draft()?.people.levels; return l && l.manager_when === 'production' && l.apply_to === 'production' ? 'always' : l?.manager_when ?? 'risk'; }
+  /** Said where one person's holiday would stop every deployment. */
+  aloneAt(key: string): string {
+    const l = this.draft()?.people.levels as Record<string, { groups: string[]; users: string[] }> | undefined, p = this.draft()?.people;
+    if (!l || !p) return '';
+    const own = l[key], from = key === 'peer' && !own.groups.length && !own.users.length ? p.approvers : own, deputy = l[`${key}_deputy`];
+    const people = new Set([...from.users, ...deputy.users].map((x) => x.toLowerCase())), groups = [...from.groups, ...deputy.groups];
+    const saved = JSON.stringify([own, deputy]) === JSON.stringify([(this.view()?.settings.people.levels as any)?.[key], (this.view()?.settings.people.levels as any)?.[`${key}_deputy`]]) ? (this.view()?.levelPeople as any)?.[key] as number | null | undefined : undefined;
+    const n = groups.length ? saved : people.size;
+    if (n === 0 && groups.length) return 'Nobody is in this group, so no deployment can be approved at this level. Add people to the group, or name a deputy.';
+    return n === 1 ? 'Only one person can answer at this level. When they are away, every deployment waits. Name a deputy or a group.' : '';
+  }
+
   /** Which choice the rules match now; null when they are a mix of their own. */
   strictnessNow(): Strictness | null {
     const d = this.draft();
     if (!d) return null;
     const p = d.people;
     if (p.min_approvals < 1) return p.require_ticket ? null : 'none';
-    if (!p.forbid_self_approval || !p.forbid_approver_as_deployer) return null;
+    if (!(p.forbid_self_approval || p.levels.two) || !p.forbid_approver_as_deployer) return null;
     return p.require_ticket && d.checks.config_check_after_deploy ? 'strict' : 'second';
   }
 
@@ -471,6 +494,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     const d = this.draft();
     if (!d) return;
     const second = to !== 'none';
+    if (!second) d.people.levels.two = false;
     d.people.min_approvals = second ? Math.max(1, d.people.min_approvals) : 0;
     d.people.forbid_self_approval = second;
     d.people.forbid_approver_as_deployer = second;

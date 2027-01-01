@@ -59,7 +59,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
   const planned = async () => { await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 }); await admin.waitForSelector('h2:has-text("Needs your attention")', { timeout: 60_000 }); await idle(); };
   const idle = async () => { await admin.waitForTimeout(400); await admin.waitForSelector('.running, .busy, .spin', { state: 'detached', timeout: 60_000 }).catch(() => undefined); await settle(admin); };
   // What the developer does first, where the plan has technical points.
-  const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch('/api/auth/me')).json(); await fetch(`/api/deployments/${i}/checked`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: '{}' }); }, id);
+const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch('/api/auth/me')).json(), d = await (await fetch(`/api/deployments/${i}`)).json(); if (!d.approval?.check?.mine) return; const r = await fetch(`/api/deployments/${i}/checked`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ notes: Object.fromEntries(d.points.filter((x) => x.weight === 'break').map((x) => [x.ref, 'Read and fine.'])) }) }); if (!r.ok) throw new Error(await r.text()); }, id);
   const approve = async (id, before) => {
     await sent(id);
     await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
@@ -822,55 +822,131 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
 
   // ------------------------------------------------------------------ who is asked, in which order
   await step('levels', async () => {
-    const s0 = await settings();
+    const s0 = await settings(), ref = (type, name, id) => ({ type, name, id }), owner = ref('IDENTITY', 'Riley Stone', RILEY), { prd } = w;
     await page('deployments'); await page('deployment-settings#people');
-    await admin.locator('.row', { hasText: 'Two levels of approval' }).getByRole('checkbox').check();
+    const row = (t) => admin.locator('#s-people .row', { hasText: t }).first();
+    await row('Two levels of approval').getByRole('checkbox').check();
+    check('authors can not approve their own: on and locked', await row("Authors can't approve").getByRole('checkbox').isDisabled() && await row("Authors can't approve").getByRole('checkbox').isChecked());
+    check('which tenant is Production is said', /Production here: acme-prod\. Other targets: acme-qa\./.test(await row('Two levels apply to').innerText()), await row('Two levels apply to').innerText());
     await admin.getByLabel('1. Technical review people').fill('jordan.lee');
     await admin.click('.band button:has-text("Save settings")');
     check('without a manager it says what is missing', await soon(async () => /name the group or the people who give the manager approval/.test(await admin.locator('body').innerText())));
     await admin.getByLabel('2. Manager approval people').fill('casey.jones');
-    await admin.getByLabel('When a manager approves').selectOption('always');
+    check('one person at a level is said', (await admin.locator('.alone').count()) === 2);
+    await admin.getByLabel('1. Technical review deputies').fill('sam.rivera');
+    check('a deputy takes the warning away', await soon(async () => (await admin.locator('.alone').count()) === 1));
+    await admin.getByLabel('Two levels apply to').selectOption('all');
+    check('approvals needed is 2, and locked', await admin.getByLabel('Approvals needed').first().inputValue() === '2' && await admin.getByLabel('Approvals needed').first().isDisabled());
+    await admin.getByLabel('Two levels apply to').selectOption('production');
+    await admin.getByLabel('When a manager approves').selectOption('risk');
     await look(admin, 'Settings, two levels of approval', 'settings-levels');
     await saveAll();
     const l = (await settings()).people.levels;
-    check('two levels are saved', l.two && l.check && l.peer.users.join() === 'jordan.lee' && l.manager.users.join() === 'casey.jones' && l.manager_when === 'always', JSON.stringify(l));
-    sbx.add(item('GOVERNANCE_GROUP', 'Acme Levels', { name: 'Acme Levels', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
-    const id = await newPlan('LEVELS1', ['Acme Levels']);
-    await admin.waitForSelector('h2:has-text("Check before you send it")');
+    check('two levels are saved', l.two && l.check && l.peer.users.join() === 'jordan.lee' && l.peer_deputy.users.join() === 'sam.rivera' && l.manager.users.join() === 'casey.jones' && l.apply_to === 'production' && l.manager_when === 'risk', JSON.stringify(l));
+    await row('2. Manager approval').scrollIntoViewIfNeeded();
+    await admin.locator('#s-people').screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/picture-3-settings.png` }).catch(() => undefined);
+
+    // One deployment for everything below: a role for three people, a changed access profile and a new group nobody is in yet.
+    const byRule = { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'Finance' } };
+    const hr = (t) => ref('SOURCE', 'Acme HR', t.objects['SOURCE::Acme HR'].self.id), ap = (t, d) => item('ACCESS_PROFILE', 'Acme Ledger Approve', { name: 'Acme Ledger Approve', description: d, enabled: true, requestable: true, owner, source: hr(t), entitlements: [ref('ENTITLEMENT', 'Ledger Read', `${t.name}-e1`)] });
+    const mine = sbx.add(ap(sbx, 'Approve entries in the ledger')); for (const t of [qa, prd]) t.add(ap(t, 'Ledger'));
+    for (const x of Object.values(prd.identities)) if (['Kim Park', 'Noor Haddad'].includes(x.name)) x.attributes.email = `${x.name.toLowerCase().replace(' ', '.')}@acme.example`;
+    sbx.groups['Acme Finance Approvers'] = { id: 'wg-fin', members: [{ id: 'm1', name: 'Kim Park', email: 'kim.park@acme.example' }, { id: 'm2', name: 'Noor Haddad', email: 'noor.haddad@acme.example' }] };
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme Finance Approvers', { name: 'Acme Finance Approvers', description: 'Approves requests of Finance', owner }));
+    sbx.add(item('ROLE', 'Acme Finance Reviewer', { name: 'Acme Finance Reviewer', description: 'Reviews the ledger', enabled: true, requestable: false, owner, membership: byRule, accessProfiles: [ref('ACCESS_PROFILE', 'Acme Ledger Approve', mine.self.id)], entitlements: [] }));
+    await setSettings({ stages: s0.stages?.length ? s0.stages.map((x) => ({ ...x, requires_previous: false })) : (await admin.evaluate(async () => (await (await fetch('/api/deployments/settings')).json()).settings.stages)).map((x) => ({ ...x, requires_previous: false })) });
+    const stagePlan = (stage, ticket) => admin.evaluate(async ([st, t]) => {
+      const me = await (await fetch('/api/auth/me')).json();
+      const j = await (await fetch('/api/deployments', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: JSON.stringify({ ticket: t, title: 'Finance roles for the new team', keys: ['ROLE::Acme Finance Reviewer', 'ACCESS_PROFILE::Acme Ledger Approve', 'GOVERNANCE_GROUP::Acme Finance Approvers'], canaries: [], stage: st }) })).json();
+      if (!j.id) return JSON.stringify(j);
+      for (let i = 0; i < 300; i++) { const s = await (await fetch(`/api/deployments/jobs/${j.id}`)).json(); if (s.status !== 'running') return s.status === 'succeeded' ? j.deploymentId : JSON.stringify(s); await new Promise((r) => setTimeout(r, 100)); }
+      return 'slow';
+    }, [stage, ticket]);
+
+    // On the way to Test: one approval, and what follows is said in plain words.
+    const first = await stagePlan('Test', 'CHG-2041');
+    await page('deployments'); await page(`deployment?id=${first}`); await admin.waitForSelector('h2:has-text("Check before you send it")');
+    const test = await admin.locator('main').innerText();
+    check('what follows Test is said as what follows', /After this: Production \(acme-prod\), once this deployment is verified\./.test(test) && !/hasn't been deployed/.test(test), test.slice(-900));
+    check('Test has no PRODUCTION label and one approval', !(await admin.locator('.badge.production').count()) && !/Manager approval/.test(await admin.locator('.steps').innerText()));
+    for (const t of ['Plan again', 'Change report']) check(`"${t}" is there once`, (await admin.locator(`button:visible:text-is("${t}"), button:visible:has-text("${t}")`).filter({ hasNotText: 'Change and' }).count()) === 1);
+
+    const id = await stagePlan('Production', 'CHG-2042');
+    await page('deployments'); await page(`deployment?id=${id}`); await admin.waitForSelector('h2:has-text("Check before you send it")');
+    const bar = async (p) => (await p.locator('.steps li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    check('the check is a step of its own and says who it waits for', (await bar(admin)).some((t) => /Developer check Waiting for Alex Morgan/.test(t)) && (await bar(admin)).some((t) => /Manager approval/.test(t)), JSON.stringify(await bar(admin)));
+    const send = admin.locator('button:has-text("send for approval")');
+    check('it can not be sent without the notes', await send.isDisabled());
+    await admin.click('button:has-text("Show the members in acme-sandbox")');
+    check('the members in the sandbox are shown for reference', await soon(async () => /2 members of Acme Finance Approvers in acme-sandbox/.test(await admin.locator('main').innerText()) && /Kim Park/.test(await admin.locator('main').innerText())));
+    await admin.click('button:has-text("as a step after the deployment")');
+    check('adding the step writes a first note', await soon(async () => await admin.getByLabel('Your note for the approvers').first().inputValue() === 'The members are added after the deployment.'));
+    await admin.getByLabel('Your note for the approvers').first().fill('Members will be added right after deploying.');
+    for (const f of await admin.getByLabel('Your note for the approvers').all()) if (!(await f.inputValue())) await f.fill('Agreed with the Finance team.');
+    check('now it can be sent', await soon(() => send.isEnabled()));
     await look(admin, 'The developer checks first', 'plan-check');
     await approver.goto(`${w.url}/#/approvals`); await settle(approver);
-    check('nobody is asked before that', !/LEVELS1/.test(await approver.locator('main').innerText()));
-    await admin.click('button:has-text("send for approval")');
+    check('nobody is asked before that', !/CHG-2042/.test(await approver.locator('main').innerText()));
+    await send.click();
     check('sent, it waits for the technical review', await soon(async () => /Waiting for the technical review/.test(await admin.locator('main').innerText())));
+    check('the step bar says who is next', (await bar(admin)).some((t) => /Technical review Waiting for Jordan Lee or Sam Rivera/.test(t)), JSON.stringify(await bar(admin)));
     await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
-    check('a colleague gets the whole plan', await approver.locator('#checks').isVisible() && /You give the technical review/.test(await approver.locator('main').innerText()));
-    await approver.locator('textarea').first().fill('Tested in the sandbox.');
-    await approver.click('button:has-text("Approve")'); await approver.waitForSelector('button:has-text("Approve")', { state: 'detached' });
+    check('a colleague gets the whole plan, with the notes', await approver.locator('#checks').isVisible() && /You give the technical review/.test(await approver.locator('main').innerText()) && /Alex Morgan: "Members will be added right after deploying\."/.test(await approver.locator('main').innerText()));
+    await approver.locator('textarea').first().fill('Rules and names are right. Tested in the sandbox.');
+    await approver.click('button:text-is("Approve")');
+    check('approving for Production is asked once more', /Approve CHG-2042 for Production \(acme-prod\)\?/.test(await approver.locator('[role=alertdialog]').innerText()));
+    await approver.click('button:has-text("Go back")');
+    check('and can be taken back', await soon(async () => await approver.locator('button:text-is("Approve")').isVisible() && !(await approver.locator('[role=alertdialog]').count())));
+    await approver.click('button:text-is("Approve")'); await approver.click('button:has-text("Yes, approve for Production")');
+    await approver.waitForSelector('button:text-is("Approve")', { state: 'detached' });
+    // The message the manager gets, made from this very deployment.
+    const { Run } = require('../../build-test/src/run.js'), L = require('../../build-test/src/lifecycle.js'), I = require('../../build-test/src/integrations.js'), { loadPolicy } = require('../../build-test/src/policy.js');
+    const run = new Run(join(w.data, 'runs', id)), pol = loadPolicy(join(w.data, 'policy.json')); pol.notifications.email = { to: ['casey.jones@acme.example'], approver_group: false }; pol.app_url = 'https://deploy.acme.example'; pol.notifications.events = ['planned'];
+    process.env.ISCDM_EMAIL_TRANSPORT = 'json'; process.env.ISCDM_WEB = '1';
+    await L.askForApproval(run, pol, null, run.load('plan.json'));
+    delete process.env.ISCDM_EMAIL_TRANSPORT; delete process.env.ISCDM_WEB;
+    const mail = I.sentEmails.at(-1);
+    check('the email of the manager: Production, the objects by name, who gets what, the risk and the note', /^PRODUCTION/.test(mail.text) && /Alex Morgan wants to add the governance group Acme Finance Approvers and the role Acme Finance Reviewer and change the access profile Acme Ledger Approve in acme-prod/.test(mail.text)
+      && /3 people get the role Acme Finance Reviewer, with Acme Ledger Approve/.test(mail.text) && /Alex Morgan: "Members will be added right after deploying\."/.test(mail.text) && /Approved by Jordan Lee/.test(mail.text) && !/Risk: +Low/.test(mail.text), mail.text);
+    check('its only link opens the page and decides nothing', (mail.html.match(/href="[^"]*"/g) ?? []).join() === `href="https://deploy.acme.example/#/deployment?id=${id}"`, (mail.html.match(/href="[^"]*"/g) ?? []).join());
+    writeFileSync(`${process.env.SHOTS ?? '/tmp/shots'}/mail.html`, mail.html);
+    const paper = await admin.context().newPage(); await paper.setViewportSize({ width: 680, height: 900 }); await paper.setContent(mail.html); await paper.screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/picture-1-email.png`, fullPage: true }); await paper.close();
+
     // Named only as the manager, and in no other list: the page opens and the menu has Approvals.
     await setSettings({ 'people.viewers': { groups: [], users: ['sam.rivera'] } });
     const boss = await signIn('casey-jones');
     check('a manager named nowhere else gets to Approvals from the menu', (await boss.locator('nav.links').innerText()).includes('Approvals'), await boss.locator('body').innerText());
     await boss.goto(`${w.url}/#/approvals`); await settle(boss);
-    const card = await boss.locator('.item', { hasText: 'LEVELS1' }).innerText();
-    check('the card of a manager is a few plain lines, with what the colleague said', /wants to add the governance group Acme Levels/.test(card) && /Technical review: Approved by jordan\.lee\. "Tested in the sandbox\."/.test(card) && !/no members yet/.test(card), card);
+    const card = await boss.locator('.item', { hasText: 'CHG-2042' }).innerText();
+    check('the card of a manager is plain, with what the colleague said and what could break', /Alex Morgan wants to add/.test(card) && /Technical review: Approved by Jordan Lee\. "Rules and names are right/.test(card) && /Could break something:.*no members yet/s.test(card) && /PRODUCTION/.test(card) && !/Risk low/.test(card), card);
     await look(boss, 'Approvals, as a manager', 'approvals-manager');
     await boss.goto(`${w.url}/#/deployment?id=${id}`); await settle(boss);
     const short = await boss.locator('main').innerText();
-    check('so is the plan, without technical words', !(await boss.locator('#checks').count()) && !(await boss.locator('[role=tab]').count()) && /No one gets or loses access/.test(short) && short.length < 1200, short);
+    check('so is the plan: the risk the developer saw, and no technical lists', !(await boss.locator('#checks').count()) && !(await boss.locator('[role=tab]').count()) && /Could break something \(\d\)/.test(short) && /no members yet/.test(short) && /Members will be added right after deploying/.test(short) && /Why you are asked/.test(short) && short.length < 3500, short);
+    await boss.locator('details.who summary').first().click();
+    check('the names are one click away', /Kim Park/.test(await boss.locator('details.who').first().innerText()));
+    await boss.locator('details.who summary').first().click();
     await look(boss, 'A plan, as a manager', 'plan-manager');
-    await boss.setViewportSize({ width: 360, height: 780 });
-    check('and it fits a phone', await boss.evaluate(() => document.documentElement.scrollWidth <= 360));
+    await boss.setViewportSize({ width: 390, height: 844 });
+    check('and it fits a phone', await boss.evaluate(() => document.documentElement.scrollWidth <= 390));
     check('what is asked for stands above the buttons', await boss.evaluate(() => document.getElementById('short').getBoundingClientRect().top < document.getElementById('approval').getBoundingClientRect().top && !document.querySelector('.steps')));
     check('the menu of a manager has two pages', (await boss.locator('nav.links a').count()) === 2, await boss.locator('nav.links').innerText());
+    await boss.screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/picture-1-phone.png`, fullPage: true });
     await look(boss, 'A plan, as a manager, phone', 'plan-manager-phone');
     await boss.setViewportSize({ width: 1360, height: 900 });
     await boss.click('button:has-text("Technical details")');
     check('one click away is the whole plan', await soon(() => boss.locator('#checks').isVisible()));
-    await boss.click('button:has-text("Approve")'); await boss.waitForSelector('button:has-text("Approve")', { state: 'detached' });
+    await boss.click('button:text-is("Approve")'); await boss.click('button:has-text("Yes, approve for Production")'); await boss.waitForSelector('button:text-is("Approve")', { state: 'detached' });
     await boss.context().close();
     await page('deployments'); await page(`deployment?id=${id}`);
     check('both approved, it can be deployed', await soon(() => admin.locator('button:has-text("Deploy to")').first().isEnabled()));
-    await setSettings({ 'people.levels': s0.people.levels, 'people.viewers': s0.people.viewers });
+    check('until when the approval counts is said', /Until \d+ \w+/.test(await admin.locator('section[aria-labelledby=approval]').innerText()), await admin.locator('section[aria-labelledby=approval]').innerText());
+    await admin.locator('button:has-text("Deploy to")').first().click(); await doneDeploying();
+    check('the step is there after the deployment, and can be ticked off', await soon(() => admin.locator('#after-h').isVisible()));
+    await look(admin, 'After the deployment, with a step to do', 'plan-after');
+    await admin.click('button:has-text("Mark as done")');
+    check('who did it is said', await soon(async () => /Done by Alex Morgan/.test(await admin.locator('main').innerText())));
+    await setSettings({ 'people.levels': s0.people.levels, 'people.viewers': s0.people.viewers, 'people.forbid_self_approval': s0.people.forbid_self_approval, stages: s0.stages });
   });
 
   await step('rename', async () => {

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy, computed, effect, inject, signal } from '@angular/core';
+import { Component, OnInit, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
@@ -13,10 +13,10 @@ import { TextDiff, textDiff } from '../../../../../src/textdiff';
 import { TextDiffComponent } from '../../ui/text-diff.component';
 import { PeoplePanelComponent } from '../../ui/people-panel.component';
 import { PagerComponent } from '../../ui/pager.component';
-import { NameQuestion, Checks, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, PeopleGroup, Person, RollbackObject } from '../deployments.models';
-import { DeploymentsApiService } from '../deployments-api.service';
+import { NameQuestion, Checks, Point, DeployProgress, DeploymentDetail, JobRecord, OwnerChoice, OwnerSearch, PeopleGroup, Person, RollbackObject } from '../deployments.models';
+import { DeploymentsApiService, GroupInSource } from '../deployments-api.service';
 import { keepFresh } from '../keep-fresh';
-import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
+import { CHECK_LABELS, CHECK_VALUES, EVENT_LABELS, fieldWords, impactRows, plural, saveBase64, scopeRows, shownStatus, splitKey, statusText, localTimes as inMyTime, timeWords, typeLabel, typeWords, when } from '../deployments.utils';
 
 /** Plan review and approval for one deployment. */
 /** The names and values of a secrets file: a JSON object, lines of NAME=value, or CSV with the columns name and value. */
@@ -44,6 +44,8 @@ function secretsIn(text: string): Map<string, string> | null {
 })
 export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly statusText = statusText;
+  readonly inMyTime = inMyTime;
+  readonly leveled = computed(() => !!this.data()?.approval.requirements?.some((r) => r.level));
   readonly shownStatus = shownStatus;
   private id = '';
   private readonly api = inject(DeploymentsApiService);
@@ -114,28 +116,35 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const blocked = d.approval.planBlockers.length;
     const met = d.approval.requirements?.length ? d.approval.requirements.every((r) => r.met) : d.approval.have >= d.approval.needed;
     const dead = d.actions.withdrawn || d.approval.rejected;
-    const p = this.progress();
+    const p = this.progress(), c = d.approval.check, levels = (d.approval.requirements ?? []).filter((r) => r.level);
     const out: { label: string; note: string; state: '' | 'done' | 'now' | 'bad' }[] = [
       { label: 'Plan', state: blocked && !d.deploy ? 'bad' : 'done', note: blocked && !d.deploy ? 'Needs fixing' : when(d.plan.created) },
-      { label: 'Approve', state: '', note: 'Not started' }, { label: 'Deploy', state: '', note: 'Not started' },
+      ...(c ? [{ label: 'Developer check', state: '' as const, note: 'Not started' }] : []),
+      ...levels.map((r) => ({ label: r.name, state: '' as const, note: 'Not started' })),
+      ...(levels.length ? [] : [{ label: 'Approve', state: '' as const, note: 'Not started' }]), { label: 'Deploy', state: '', note: 'Not started' },
       { label: 'Verify', state: '', note: 'Not started' }, { label: 'Close', state: '', note: 'Or roll back' },
     ];
-    const [, approve, deploy, verify, close] = out;
+    const [deploy, verify, close] = out.slice(-3), asked = out.slice(c ? 2 : 1, -3);
+    const notYet = !!c?.open && !d.deploy && !d.actions.withdrawn;
+    if (c && !blocked) Object.assign(out[1], notYet ? { state: 'now', note: `Waiting for ${this.full(d.author)}` } : { state: c.by ? 'done' : '', note: c.by ? this.full(c.by) : 'Not needed' });
+    // With two levels each has a step; the last of them stands for the approval as a whole.
+    const approve = asked.find((_, i) => !levels[i]?.met) ?? asked[asked.length - 1];
+    levels.forEach((r, i) => { if (r.met || d.deploy) Object.assign(asked[i], { state: 'done', note: (r.have ?? []).map((x) => this.full(x)).join(', ') || 'Done' }); });
     if (d.actions.withdrawn) Object.assign(approve, { state: 'bad', note: 'Withdrawn' });
     else if (d.approval.rejected) Object.assign(approve, { state: 'bad', note: d.approval.sentBack ? 'Changes requested' : 'Rejected' });
-    else if (d.deploy || met && !blocked) Object.assign(approve, { state: 'done', note: d.approval.approvers.join(', ') || 'No approval needed' });
-    else if (!blocked) Object.assign(approve, { state: 'now', note: 'Waiting' });
+    else if (d.deploy || met && !blocked) { if (!levels.length) Object.assign(approve, { state: 'done', note: d.approval.approvers.map((x) => this.full(x)).join(', ') || 'No approval needed' }); }
+    else if (!blocked && !notYet) Object.assign(approve, { state: 'now', note: this.waitsFor(levels.find((r) => !r.met)) });
     if (this.deploying()) Object.assign(deploy, { state: 'now', note: p?.total ? `${p.done} of ${p.total}` : 'Running' });
     else if (d.actions.paused) Object.assign(deploy, d.actions.paused.resumes && d.actions.paused.until ? { state: 'now', note: `Goes on ${this.localDateTime(d.actions.paused.until)}` } : { state: 'bad', note: 'Paused part-way' });
     else if (d.deployedAt) Object.assign(deploy, { state: 'done', note: when(d.deployedAt) });
     else if (d.deploy) Object.assign(deploy, { state: 'bad', note: d.status });
-    else if (approve.state === 'done' && !dead) Object.assign(deploy, { state: 'now', note: 'Ready' });
+    else if (met && !blocked && !notYet && !dead) Object.assign(deploy, { state: 'now', note: 'Ready' });
     if (v) Object.assign(verify, v.passed ? { state: 'done', note: 'Passed' } : { state: 'bad', note: 'Failed' });
     if (v?.passed && d.rulesNotLive?.length && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.ruleRefused() ? 'A rule is not live' : 'Waits for SailPoint' });
     else if (!v && d.deployedAt && !d.rolledBackAt) Object.assign(verify, { state: 'now', note: this.running() ? 'Running' : 'Not verified' });
     if (d.rolledBackAt) Object.assign(close, { state: 'done', note: `Rolled back ${when(d.rolledBackAt)}` });
     else if (d.laterStages?.length) Object.assign(close, { state: 'done', note: `Moved on to ${d.laterStages[0].stage}` });
-    else if (v?.passed) Object.assign(close, { state: 'now', note: d.nextStage ? `Next: ${d.nextStage.name}` : 'Or roll back' });
+    else if (v?.passed) Object.assign(close, { state: 'now', note: d.nextStage ? `After this: ${d.nextStage.name}` : 'Or roll back' });
     return out;
   });
 
@@ -150,7 +159,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       const bs = d.approval.blockerSummary;
       return !a.canChange ? '' : bs && bs.blocked.length > 1 && bs.ready.length ? 'ready' : 'replan';
     }
-    return a.canDeploy ? 'deploy' : d.approval.check?.mine ? 'check' : d.approval.canDecide && !d.approval.approvalNotNeeded ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
+    return a.canDeploy ? 'deploy' : d.approval.check?.mine ? 'check' : this.sure() ? '' : d.approval.canDecide && !d.approval.approvalNotNeeded ? 'approve' : d.nextStage?.canDeployNext ? 'next' : '';
   });
 
   readonly blockedCount = computed(() => {
@@ -184,6 +193,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       return { ...st, title, about: names.length > 3 ? typeWords(st.keys) : names.join(', '), added: n((k) => adds.has(k) && !k.startsWith('DELETE::')), changed: n((k) => !adds.has(k)), deleted: n((k) => k.startsWith('DELETE::')), state };
     });
   });
+  private readonly fills = effect(() => { this.data(); untracked(() => this.fillNotes()); });
 
   /** What the checks said, worst first: to fix, could break something, and the smaller points that start folded. */
   private readonly weighed = (w: 'fix' | 'break' | 'look') => (this.data()?.points ?? []).filter((x) => x.weight === w);
@@ -198,6 +208,60 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly lost = computed(() => (this.analysis()?.access ?? []).reduce((n, r) => n + (r.lost ?? 0), 0));
 
   /** "Waiting for one approver" and the like, over the approval facts. */
+  full(user: string | null | undefined): string { return user ? this.data()?.names?.[user.toLowerCase()] ?? user : ''; }
+  /** "Jordan Lee (jordan.lee)", for the details. */
+  readonly fullAndUserOf = (user: string): string => this.fullAndUser(user);
+  fullAndUser(user: string): string { const n = this.full(user); return n === user ? user : `${n} (${user})`; }
+  waitsFor(r?: { groups: string[]; users: string[] }): string {
+    const who = r ? [...r.users.map((u) => this.full(u)), ...r.groups.map((g) => `the group ${g}`)] : [];
+    return who.length && who.length <= 2 ? `Waiting for ${who.join(' or ')}` : 'Waiting';
+  }
+  /** One line under the step path: what follows this tenant. */
+  readonly afterThis = computed(() => { const n = this.data()?.nextStage; return n ? `After this: ${n.name.charAt(0).toUpperCase()}${n.name.slice(1)}${n.tenant ? ` (${n.tenant})` : ''}, once this deployment is verified.` : ''; });
+
+  // ---- the developer's check: a note for each point that could break something, and a step planned for after the deployment
+  readonly notes = signal<Record<string, string>>({});
+  readonly stepsAfter = signal<Set<string>>(new Set());
+  readonly members = signal<Record<string, GroupInSource | { error: string } | 'loading'>>({});
+  readonly checking = computed(() => { const c = this.data()?.approval.check; return !!c?.open && !!c.mine; });
+  readonly answers = computed(() => new Map((this.data()?.inBrief?.attention ?? []).map((a) => [a.ref, a])));
+  private fillNotes(): void {
+    const d = this.data(), key = d ? `${d.id} ${d.plan.created}` : '';
+    if (!d || key === this.notesOf) return;
+    this.notesOf = key;
+    this.notes.set({ ...(d.plan.notesBefore ?? {}) }); this.stepsAfter.set(new Set()); this.members.set({});
+  }
+  private notesOf = '';
+  note(ref: string | undefined): string { return this.notes()[ref ?? ''] ?? ''; }
+  setNote(ref: string, text: string): void { this.notes.update((n) => ({ ...n, [ref]: text })); }
+  readonly noted = computed(() => this.breaks().filter((x) => this.note(x.ref).trim().length >= 3).length);
+  readonly mayCopyNote = computed(() => this.breaks().length > 2 && this.noted() > 0 && this.noted() < this.breaks().length);
+  copyNote(): void {
+    const first = this.breaks().map((x) => this.note(x.ref).trim()).find((t) => t.length >= 3) ?? '';
+    this.notes.update((n) => ({ ...n, ...Object.fromEntries(this.breaks().filter((x) => this.note(x.ref).trim().length < 3).map((x) => [x.ref!, first])) }));
+  }
+  isGroup(x: Point): boolean { return !!x.id?.startsWith('members:GOVERNANCE_GROUP::'); }
+  async showMembers(ref: string): Promise<void> {
+    if (this.members()[ref]) { this.members.update(({ [ref]: _, ...rest }) => rest); return; }
+    this.members.update((m) => ({ ...m, [ref]: 'loading' }));
+    const got = await this.api.groupInSource(this.id, ref).catch((e) => ({ error: e instanceof Error ? e.message : 'The members could not be read.' }));
+    this.members.update((m) => ({ ...m, [ref]: got }));
+  }
+  asMembers(ref: string): GroupInSource | null { const m = this.members()[ref]; return m && m !== 'loading' && !('error' in m) ? m : null; }
+  membersError(ref: string): string { const m = this.members()[ref]; return m && m !== 'loading' && 'error' in m ? m.error : ''; }
+  toggleStep(ref: string): void {
+    const on = !this.stepsAfter().has(ref);
+    this.stepsAfter.update((s) => { const n = new Set(s); if (on) n.add(ref); else n.delete(ref); return n; });
+    if (on && !this.note(ref).trim()) this.setNote(ref, 'The members are added after the deployment.');
+  }
+  async markDone(ref: string): Promise<void> {
+    this.saving.set(true); this.actionError.set(null);
+    try { this.data.set(await this.api.stepDone(this.id, ref)); } catch (e) { this.actionError.set(e instanceof Error ? e.message : 'That did not work. Try again.'); } finally { this.saving.set(false); }
+  }
+
+  /** Asked once more before an approval for Production and before a rejection. */
+  readonly sure = signal<'approve' | 'reject' | ''>('');
+
   readonly approvalTitle = computed(() => {
     const d = this.data();
     if (!d) return '';
@@ -208,6 +272,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const missing = this.requirements().length ? this.requirements().reduce((n, r) => n + Math.max(0, r.count - (r.have?.length ?? 0)), 0) : d.approval.needed - d.approval.have;
     if (missing <= 0) return d.approval.approvers.length ? 'Approved' : 'No approval needed';
     const turn = this.requirements().find((r) => r.level && !r.met);
+    if (turn && d.approval.canDecide && !d.approval.approvalNotNeeded && d.approval.level) return d.approval.level === 1 ? 'Your technical review is needed' : 'Your approval is needed';
     if (turn) return `Waiting for the ${turn.name.toLowerCase()}`;
     return `Waiting for ${missing === 1 ? 'one approver' : `${missing} approvers`}`;
   });
@@ -1152,7 +1217,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** The technical points are read: now the approvers are asked. */
   async sendForApproval(): Promise<void> {
     this.saving.set(true); this.decisionError.set(null);
-    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created)); } catch (e) {
+    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created, this.notes(), [...this.stepsAfter()])); } catch (e) {
       const said = e instanceof Error ? e.message : 'That did not work. Try again.';
       await this.load().catch(() => undefined);
       this.decisionError.set(said);
@@ -1168,6 +1233,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       this.decisionError.set('Say why you are rejecting it, so the author knows what to fix.');
       return;
     }
+    if (this.sure() !== decision && (decision === 'reject' || (decision === 'approve' && this.data()?.production))) { this.decisionError.set(null); this.sure.set(decision); return; }
     this.saving.set(true);
     this.decisionError.set(null);
     try {
@@ -1180,7 +1246,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
       await this.load().catch(() => undefined);
       this.decisionError.set(said);
     } finally {
-      this.saving.set(false);
+      this.saving.set(false); this.sure.set('');
     }
   }
 }

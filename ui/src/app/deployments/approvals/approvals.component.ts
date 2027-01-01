@@ -92,6 +92,7 @@ export class ApprovalsComponent implements OnInit {
   }
 
   toggle(id: string, on: boolean): void {
+    this.sure.set('');
     this.chosen.update((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
   }
 
@@ -99,6 +100,11 @@ export class ApprovalsComponent implements OnInit {
     const on = !this.allEasy();
     for (const a of this.easy()) this.toggle(a.id, on);
   }
+
+  /** Asked once more before approving for Production and before rejecting. */
+  readonly sure = signal<'approve' | 'reject' | ''>('');
+  readonly inProduction = computed(() => this.picked().filter((a) => a.production));
+  readonly nameOf = (a: ApprovalItem): string => a.ticket || a.id;
 
   async decide(decision: 'approve' | 'reject' | 'changes'): Promise<void> {
     const list = this.picked();
@@ -114,6 +120,8 @@ export class ApprovalsComponent implements OnInit {
       this.formError.set('Say why you are rejecting, so the author knows what to fix.');
       return;
     }
+    if (this.sure() !== decision && (decision === 'reject' || (decision === 'approve' && this.inProduction().length))) { this.sure.set(decision); return; }
+    this.sure.set('');
     const names: string[] = [];
     const refused: Record<string, string> = {};
     for (const a of list) {

@@ -6,6 +6,7 @@ import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { sentEmails } from '../src/integrations';
 import { forgetPeople } from '../src/pipelinerecords';
 import { handlePipeline, handleRequest, pipelineKey } from '../src/requests';
 import { createApp } from '../server/app';
@@ -197,6 +198,32 @@ test('what a pipeline sends is checked, and its key opens nothing else', { skip 
   assert.equal((await send({}, { 'plan.json': { ...plan, created: '2020-01-01T00:00:00Z' } })).status, 409, 'an older plan never replaces a newer one');
   settings({ extras: { features: {} } });
   assert.equal((await send({})).status, 409);
+});
+
+test("a pipeline: what could break something and the developer's note are in the comment on the pull request and in the approver's email", { skip }, async () => {
+  process.env.ISCDM_EMAIL_TRANSPORT = 'json'; sentEmails.length = 0;
+  try {
+    settings({ approval_levels: { two: true, peer: { groups: [], users: ['blake'] }, manager: { groups: [], users: ['moe'] }, manager_when: 'risk' }, notifications: { events: ['planned'], email: { to: ['lead@acme.example'], approver_group: false } } }, { pipeline_people: people }); forgetPeople();
+    const made = (await call(admin, 'POST', '/pipeline-keys', { name: 'Git', approve: true })).body;
+    vars = { ISCDM_APP_URL: url, ISCDM_APP_KEY: made.key, APPROVE_IN: 'app' };
+    env.prd.addIdentity('a'.repeat(32), 'Pat Owner', 'Employees', { name: 'Pat Owner' });
+    const risky = (note = '') => { mkdirSync('config/governance-group', { recursive: true }); writeFileSync('config/governance-group/Acme Crew.json', JSON.stringify({ type: 'GOVERNANCE_GROUP', name: 'Acme Crew', object: { name: 'Acme Crew', description: `x${note.length}`, owner: { type: 'IDENTITY', id: 'a'.repeat(32), name: 'Pat Owner' } } })); commit('avery', `a group\n\n${note}`); };
+    risky();
+    const first = await step('plan', { TICKET: 'GL-N' });
+    const md = readFileSync('runs/GL-N/plan.md', 'utf8'), ref = /No note yet\..*`Note ([0-9a-f]{8}): your note`/.exec(md)?.[1];
+    assert.ok(ref, first.out + md);
+    assert.match(sentEmails.at(-1).text, /Could break something[\s\S]*The developer wrote no note about this/);
+    risky(`Note ${ref}: Members are added after <b>deploying</b>.`);
+    assert.equal((await step('plan', { TICKET: 'GL-N' })).code, 0);
+    assert.match(readFileSync('runs/GL-N/plan.md', 'utf8'), /has no members yet.*\n  - Note from avery.*: Members are added after \\<b\\>deploying/);
+    const mail = sentEmails.at(-1).text;
+    assert.match(mail, /^PRODUCTION/);
+    assert.match(mail, /avery.*: "Members are added after <b>deploying<\/b>\."/);
+    assert.match(mail, /When: +As soon as it is approved, by /);
+    assert.ok(!/<b>deploying/.test(sentEmails.at(-1).html), 'text of a commit never becomes part of the page');
+    const d = (await call(person('moe'), 'GET', '/Git-GL-N')).body;
+    assert.deepEqual([d.production, d.plan.risk.level, d.approval.managerWhy], [true, 'medium', 'A manager approves this one, because the risk is medium.']);
+  } finally { delete process.env.ISCDM_EMAIL_TRANSPORT; }
 });
 
 test('two levels: the review of the pull request is the technical review, and only the manager is asked in the app', { skip }, async () => {

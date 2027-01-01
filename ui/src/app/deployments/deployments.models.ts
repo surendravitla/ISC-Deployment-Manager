@@ -5,11 +5,14 @@ import type { TextDiff } from '../../../../src/textdiff';
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
 
 /** What a check said, and how much it matters: to fix, could break something in the target, or a smaller point. */
-export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; id?: string; key?: string; keys?: string[] }
+export interface Point { weight: 'fix' | 'break' | 'look'; from?: string; text: string; /** What its note is kept under. */ ref?: string; id?: string; key?: string; keys?: string[] }
 
 export interface DeploymentSummary {
   /** Who asked for it first, when somebody else planned it again. */
   requestedBy?: string;
+  requestedByName?: string;
+  /** It goes to Production. */
+  production?: boolean;
   /** Connector rules that aren't live yet, and who has to do what in SailPoint. */
   rulesWaiting?: string[];
   /** What exactly failed, when it stopped or its verification failed. */
@@ -49,11 +52,23 @@ export interface DeploymentSummary {
 export interface PipelineKey { id: string; name: string; createdAt: string; by: string; approve: boolean; reviewed?: boolean; lastUsed?: string }
 
 /** One deployment waiting for approval, with what an approver reads before deciding. */
-export interface InBrief { headline: string; lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[] }
+export interface InBrief {
+  headline: string;
+  /** What could break something, in plain words, with the developer's note and the step planned for it. */
+  attention: { ref: string; text: string; note: string | null; by: string | null; step: string | null }[];
+  lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
+  people: { what: string; total: number; names: string[] }[];
+  facts: [string, string][];
+  production: boolean;
+}
+/** A step somebody does in SailPoint after the deployment. */
+export interface AfterStep { ref: string; text: string; by: string; at: string; done?: { by: string; at: string } }
 
 export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */
   tool?: string | null;
+  production?: boolean;
+  names?: Record<string, string>;
   id: string; ticket: string; title: string; author: string; target: string; stage: string; planned: string;
   risk: { score: number; level: 'low' | 'medium' | 'high'; reasons: string[] } | null;
   adds: string[];
@@ -146,6 +161,8 @@ export interface ApprovalRequirement {
   count: number;
   groups: string[];
   users: string[];
+  /** Of the manager's approval: why this deployment needs it. */
+  why?: string;
   have?: string[];
   met?: boolean;
 }
@@ -170,6 +187,8 @@ export interface WatchState {
 export interface GitOrigin { repository: string; ref: string; commit: string; folder: string }
 
 export interface Plan {
+  /** The developer's notes of the plan this one replaces. */
+  notesBefore?: Record<string, string>;
   /** The commit the objects came from, when not from the sandbox. */
   git?: GitOrigin;
   replaceSecrets?: boolean;
@@ -394,6 +413,9 @@ export interface ApprovalState {
   /** With two levels: the one this person's approval would fill (1 technical, 2 manager), and what the technical review said. */
   level?: number;
   review?: string;
+  production?: boolean;
+  valid?: { days: number; until: string | null };
+  managerWhy?: string | null;
   tooFew?: string | null;
   requirements?: ApprovalRequirement[];
 }
@@ -419,6 +441,9 @@ export interface AuditEvent {
 }
 
 export interface DeploymentDetail extends DeploymentSummary {
+  /** Full names, by user name in small letters. */
+  names?: Record<string, string>;
+  after?: AfterStep[];
   points: Point[];
   /** The plan in a few plain sentences, for somebody who decides and need not be technical. */
   inBrief?: InBrief;
@@ -446,7 +471,7 @@ export interface DeploymentDetail extends DeploymentSummary {
   watch?: WatchState | null;
   evidence?: EvidenceRecord[];
   evidenceChanged?: string[];
-  nextStage?: { name: string; tenant: string | null; canDeployNext: boolean; reason: string | null } | null;
+  nextStage?: { name: string; tenant: string | null; canDeployNext: boolean; waits?: boolean; reason: string | null } | null;
   laterStages?: { id: string; stage: string; status: string }[];
 }
 
@@ -475,6 +500,7 @@ export interface Capabilities {
   git?: { repository: string; ref: string } | null;
   deployFrom?: 'either' | 'sandbox' | 'git' | 'pipeline';
   viewer: string | null;
+  viewerName?: string | null;
   canAuthor: boolean;
   cannotAuthorReason: string | null;
   /** Feature switches from Settings, Features (older engines leave it out). */
@@ -680,7 +706,8 @@ export interface Settings {
     confighub_record_prefix: string; confighub_backup_prefix: string; allow_warnings: boolean; read_only?: boolean; check_updates?: boolean; public_reports?: boolean };
   people: {
     admins: RoleRule; authors: RoleRule; approvers: RoleRule; deployers: RoleRule; viewers: RoleRule;
-    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; levels: { check: boolean; two: boolean; peer: RoleRule; manager: RoleRule; manager_when: 'always' | 'medium' | 'high' }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
+    min_approvals: number; forbid_self_approval: boolean; forbid_approver_as_deployer: boolean; reminder_hours: number; valid_days: number;
+    levels: { check: boolean; two: boolean; peer: RoleRule; manager: RoleRule; peer_deputy: RoleRule; manager_deputy: RoleRule; apply_to: 'production' | 'all'; manager_when: 'always' | 'production' | 'risk' }; guard_identity_profiles?: boolean; open_listed_only: boolean; lock_in_tenant?: boolean; require_ticket: boolean;
   };
   approval_rules: ApprovalRule[];
   change_windows: ChangeWindow[];
@@ -720,6 +747,9 @@ export interface Credential {
 }
 
 export interface SettingsView {
+  /** The tenants of the path, and which of them is Production. */
+  approvalPath?: { stage: string; tenant: string; production: boolean }[];
+  levelPeople?: { peer: number | null; manager: number | null };
   /** The settings lock kept in the target tenant. */
   lock?: SettingsLock;
   settings: Settings;

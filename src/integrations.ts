@@ -11,14 +11,14 @@
  *   ServiceNow: SN_INSTANCE (https://acme.service-now.com) + SN_USER/SN_PASSWORD, or SN_TOKEN
  *   Jira:       JIRA_BASE_URL + JIRA_USER/JIRA_TOKEN (Cloud), or JIRA_PAT (Server/Data Center)
  */
-import { Tone, asHtml, asText, messageOf } from './message';
+import { Message, Tone, answerTo, asHtml, asText, messageOf } from './message';
 import { web } from './web';
 import { sharedDir } from './ratelimit';
 import { inZone, zoneOf } from './zone';
 import { createHmac } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { IscClient } from './client';
-import { NotifyEvent, Policy } from './policy';
+import { NotifyEvent, Policy, isProduction } from './policy';
 import { multipart } from './endpoints';
 import { adminEmails, approverEmails, emailOf } from './roles';
 
@@ -48,6 +48,13 @@ export interface NoticeContext {
   tone?: Tone;
   /** What stands in the small table, besides the deployment and the tenant. */
   facts?: [string, string][];
+  /** The target is Production. Left out: worked out from the stage. */
+  production?: boolean;
+  /** Full names, by user name in small letters. */
+  names?: Record<string, string>;
+  attention?: Message['attention'];
+  /** Asked again: the deputies hear of it too. */
+  reminder?: boolean;
   /** The sentence at the top says the tenant already. */
   brief?: boolean;
   detailsTitle?: string;
@@ -180,7 +187,7 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
   // A token that ends is always told: nothing works afterwards.
   if (ctx.event !== 'credential_ends' && !ctx.alarm && !policy.notifications.events.includes(ctx.event)) return [];
   const zone = policy.notifications.time_zone || zoneOf(sharedDir() ?? '', [ctx.actor, ctx.requester]);
-  const m = messageOf(ctx, (t) => inZone(t, zone));
+  const m = messageOf({ ...ctx, production: ctx.production ?? (!!ctx.runId && !!ctx.target && isProduction(policy, { stage: ctx.stage, target: ctx.target })) }, (t) => inZone(t, zone));
   const title = m.subject;
   const links = linksFor(policy, ctx.home || !ctx.runId ? undefined : ctx.runId, env);
   const tasks: [string, () => Promise<void | string[]>][] = [];
@@ -200,7 +207,8 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
     tasks.push(['Slack', () => post(env.SLACK_WEBHOOK_URL!, {
       text: title,
       blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text: `*${slack(m.label)}*\n${slack(m.lead)}\n*What to do:* ${slack(m.next)}`.slice(0, 2900) } },
+        { type: 'section', text: { type: 'mrkdwn', text: `${m.production ? '*PRODUCTION*\n' : ''}*${slack(m.label)}*\n${slack(m.lead)}\n*What to do:* ${slack(m.next)}`.slice(0, 2900) } },
+        ...(m.attention?.length ? [{ type: 'section', text: { type: 'mrkdwn', text: `*Could break something*\n${m.attention.slice(0, 15).map((a) => `- ${slack(a.text)}\n  ${answerTo(a).map(slack).join('\n  ')}`).join('\n')}`.slice(0, 2900) } }] : []),
         ...(m.facts.length ? [{ type: 'section', fields: m.facts.slice(0, 10).map(([k, v]) => ({ type: 'mrkdwn', text: `*${slack(k)}*\n${slack(v)}`.slice(0, 1900) })) }] : []),
         ...(m.lines.length ? [{ type: 'section', text: { type: 'mrkdwn', text: `*${slack(m.linesTitle)}*\n${m.lines.map((l) => `- ${slack(l)}`).join('\n')}`.slice(0, 2900) } }] : []),
         ...(links.length ? [{ type: 'actions', elements: links.map((l) => ({ type: 'button', text: { type: 'plain_text', text: l.label }, url: l.url })) }] : []),
@@ -217,9 +225,11 @@ export async function notify(policy: Policy, ctx: NoticeContext, client: IscClie
           type: 'AdaptiveCard',
           version: '1.4',
           body: [
+            ...(m.production ? [{ type: 'TextBlock', text: 'PRODUCTION', weight: 'Bolder', color: 'Attention', wrap: true }] : []),
             { type: 'TextBlock', text: m.label, weight: 'Bolder', color: { todo: 'Warning', good: 'Good', bad: 'Attention', plain: 'Default' }[m.tone], wrap: true },
             { type: 'TextBlock', text: m.lead, weight: 'Bolder', size: 'Medium', wrap: true, spacing: 'Small' },
             { type: 'TextBlock', text: `**What to do:** ${m.next}`, wrap: true, spacing: 'Small' },
+            ...(m.attention?.length ? [{ type: 'TextBlock', text: 'Could break something', weight: 'Bolder', color: 'Warning', wrap: true }, ...m.attention.slice(0, 15).map((a) => ({ type: 'TextBlock', text: `- ${[a.text, ...answerTo(a)].join('\n\n')}`, wrap: true, spacing: 'Small' }))] : []),
             ...(m.facts.length ? [{ type: 'FactSet', facts: m.facts.map(([k, v]) => ({ title: k, value: v.replace(/\n/g, '; ') })) }] : []),
             ...(m.lines.length ? [{ type: 'TextBlock', text: m.linesTitle, weight: 'Bolder', wrap: true }, ...m.lines.map((l) => ({ type: 'TextBlock', text: `- ${l.replace(/\n/g, '\n\n')}`, wrap: true, spacing: 'Small' }))] : []),
           ],

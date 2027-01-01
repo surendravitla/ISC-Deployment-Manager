@@ -1229,18 +1229,37 @@ writes these names automatically; you may change them.
 
 An approver is often a manager and does not work in SailPoint every day. So each person gets their own part:
 
-1. **The developer checks.** When a plan has points that could break something, its author reads them and presses "I checked these, send for
-   approval". Nobody is asked before that. A plan without such points goes to the approvers at once.
-2. **The approver gets a few plain sentences**, in the email, on the Approvals page and on the plan: what is asked for, whether people gain or
-   lose access, whether existing objects change, and how high the risk is. "Technical details" opens the whole plan.
+1. **The developer checks.** When a plan has points that could break something, its author writes a short note about each, for example "Members
+   are added after deploying", and presses "I checked these, send for approval". Nobody is asked before that. For a new governance group the page
+   shows who is in it in the source tenant, and "add the members" can be planned as a step after the deployment. A plan without such points goes
+   to the approvers at once.
+2. **The approver gets a short plan**, in the email, on the Approvals page and on the deployment: everything that could break something with the
+   developer's note, who gets or loses which access, the objects by name, the risk, where it goes, when, and how long the approval is valid.
+   Production has a red label. The risk is never "low" while something could break. "Technical details" opens the whole plan.
+
+The email has one button. It opens the deployment after a sign-in and never approves anything by itself. An approval for Production and a
+rejection are asked once more.
 
 **Two levels of approval** (Settings, People and approvals; off at first):
 
 1. A colleague gives the **technical review**, with the whole plan in front of them.
-2. Then a manager gives the **manager approval** and sees who reviewed it and what they wrote. Always, or only for medium and high risk.
+2. Then a manager gives the **manager approval** and sees who reviewed it and what they wrote.
 
-Only the people whose turn it is get a message. Nobody can give both, and nobody can approve a change they wrote. Sent back at the first level,
-the manager hears nothing. Planned again, both levels start from the beginning.
+| Setting | Choices |
+|---|---|
+| Two levels apply to | Production only (the last tenant of the deployment path), or all targets. The others need the usual number of approvals |
+| When a manager approves | Every deployment, Production only, or only for riskier changes: something is deleted, people's access changes, or the risk is medium or high. The plan says why the manager was asked |
+| Deputies | They can answer as well, and are asked with the reminder. The page warns when only one person can answer at a level |
+
+Only the people whose turn it is get a message. Nobody can give both, and nobody can approve a change they wrote: that rule is locked on while
+there are two levels. Sent back at the first level, the manager hears nothing. Planned again, both levels start from the beginning.
+
+**Reminders and how long an approval is valid** count for every approval in the app: a reminder after 24 hours without an answer, three at most, and
+an approval is valid for 30 days. Both numbers are in the same place in Settings; 0 switches them off.
+
+**The developer's notes in a pipeline.** The plan in the comment on the pull request shows each point that could break something with a short code.
+Write `Note 1a2b3c4d: your note` on a line of its own in a commit message, on GitHub also in the description of the pull request. The next plan shows
+the note under its point, and the approver in the app gets both, in the email too. Without a note they read that there is none.
 
 **In a pipeline** the pull request was reviewed already, so the app doesn't ask for a second review:
 

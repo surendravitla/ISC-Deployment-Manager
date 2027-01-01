@@ -4,7 +4,7 @@ import { Approval, Policy, recordNote } from './policy';
 import { requirementStates } from './governance';
 import { Pdf } from './pdf';
 import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys, rollbackOf } from './pipeline';
-import { points, said } from './priority';
+import { notesOf, points, said } from './priority';
 import { status } from './report';
 import { Run } from './run';
 import { partsInWords } from './rollbackpart';
@@ -20,19 +20,20 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
   const p = run.load<Plan>('plan.json'), all = run.load<Approval[]>('approvals.json', []), [label] = status(run);
   const x = p.ticket || run.id, where = `${p.target}${p.stage && p.stage !== 'target' ? ` (${p.stage})` : ''}`;
   const d = new Pdf(`${x}, ${where}. Made ${moment(new Date())} from the plan with checksum ${p.bundleHash.slice(0, 16)}.`);
+  const full = run.load<Record<string, string>>('names.json', {}), who = (u: string): string => (full[u.toLowerCase()] ? `${full[u.toLowerCase()]} (${u})` : u);
   const adds = addedKeys(p), dels = deletedKeys(p), mods = Object.entries(p.modifies);
   d.title(`Change request ${x}`);
   d.text(p.title && p.title !== x ? p.title : 'SailPoint Identity Security Cloud configuration change', 0.25);
   const windows = (policy.change_windows ?? []).filter((w) => !w.stages?.length || w.stages.includes(p.stage ?? 'target'));
   const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   d.table(['', ''], [
-    ['Tenant', where], ['Requested by', `${p.author}, ${moment(p.created)}`], ['Status', label], ['Risk', p.risk ? `${p.risk.level}${p.risk.reasons.length ? `: ${p.risk.reasons.map(plainKeys).join('; ')}` : ''}` : 'Not rated'],
+    ['Tenant', where], ['Requested by', `${who(p.author)}, ${moment(p.created)}`], ['Status', label], ['Risk', p.risk ? `${p.risk.level}${p.risk.reasons.length ? `: ${p.risk.reasons.map(plainKeys).join('; ')}` : ''}` : 'Not rated'],
     ['Changes', `${count(adds.length, 'object')} created, ${mods.length.toLocaleString('en-US')} changed, ${dels.length.toLocaleString('en-US')} deleted`],
     ['Deploy window', windows.length ? windows.map((w) => `${w.days?.length ? `${w.days.map((n) => names[n - 1]).join(', ')} ` : ''}${w.start} to ${w.end} ${w.time_zone || 'UTC'}`).join('; ') : 'Any time after approval'],
     ...(p.git ? [['Source', `${p.git.repository}, commit ${p.git.commit.slice(0, 12)}`]] : []),
   ], [1, 4]);
 
-  const every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => plainKeys(said(x))), breaks = told('break'), smaller = told('look');
+  const notes = notesOf(p), every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => `${plainKeys(said(x))}${x.ref && notes.get(x.ref) ? ` Note from ${who(notes.get(x.ref)!.by)}: ${notes.get(x.ref)!.text}` : ''}`), breaks = told('break'), smaller = told('look');
   if (p.blockers?.length) { d.heading('To be fixed before approval'); d.list(p.blockers.map(plainKeys)); }
   d.heading(`What could break in ${p.target}`);
   if (breaks.length) d.list(breaks.slice(0, 30)); else d.text(`The checks found nothing that could break something in ${p.target}.`);
@@ -69,7 +70,7 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
   const yes = all.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === p.bundleHash);
   const need = requirementStates(p.approvalRequirements ?? [], new Set(yes.map((a) => a.approver.toLowerCase())), yes);
   if (need.length) d.list(need.map((r) => `${r.name}: ${r.have.length} of ${r.count}${r.have.length ? ` (${r.have.join(', ')})` : ''}`));
-  if (all.length) d.table(['Who', 'Decision', 'When', 'Comment'], all.map((a) => [a.approver, a.lapsed ? 'Approved, no longer counts' : a.decision === 'approve' ? 'Approved' : a.sendBack ? 'Asked for changes' : 'Rejected', moment(a.at), a.comment || '']), [2, 2, 2, 4]);
+  if (all.length) d.table(['Who', 'Decision', 'When', 'Comment'], all.map((a) => [who(a.approver), a.lapsed ? 'Approved, no longer counts' : a.decision === 'approve' ? 'Approved' : a.sendBack ? 'Asked for changes' : 'Rejected', moment(a.at), a.comment || '']), [2, 2, 2, 4]);
 
   const done = run.load<DeployRecord | null>('deploy.json', null), checked = run.load<VerifyResult | null>('verify.json', null);
   if (done) { d.heading('What happened'); d.list([`Deployed by ${done.actor}, ${moment(done.at)}.`, ...(checked ? [`Verification: ${checked.passed ? 'passed' : 'failed'}.`] : []), ...(run.has('rollback.json') ? ['Rolled back.'] : [])]);

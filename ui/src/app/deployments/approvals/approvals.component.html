@@ -30,13 +30,15 @@
               <div class="body">
                 <div class="top"><h3 [id]="'t-' + a.id"><a routerLink="/deployment" [queryParams]="{ id: a.id }"><span class="mono">{{ a.ticket || a.id }}</span> {{ a.title }}</a></h3>
                   @if (a.tool) { <span class="badge" title="Made by a pipeline, approved here">{{ a.tool }}</span> }
+                  @if (a.production) { <span class="badge production">PRODUCTION</span> }
                   @if (a.risk; as rk) { <span class="badge" [class]="'badge ' + (rk.level === 'high' ? 'bad' : rk.level === 'medium' ? 'warn' : 'ok')" [title]="riskText">Risk {{ rk.level }}</span> }</div>
                 @if (a.openFirst) {
                   <p class="bad-text">{{ a.openFirst }}</p>
                   <a class="btn btn-primary open" routerLink="/deployment" [queryParams]="{ id: a.id }" [attr.aria-label]="'Open to approve ' + (a.ticket || a.id)">Open to approve</a>
                 }
-                <p class="quiet">Planned by {{ a.author }}, {{ when(a.planned) }}, for <span class="tenant" [class]="'tenant ' + kindOf(a)"><span class="mono">{{ a.target }}</span></span>@if (a.stage && a.stage !== 'target') {&ngsp;({{ a.stage }})}.</p>
+                <p class="quiet">Planned by <span [title]="a.author">{{ a.names?.[a.author.toLowerCase()] ?? a.author }}</span>, {{ when(a.planned) }}, for <span class="tenant" [class]="'tenant ' + kindOf(a)"><span class="mono">{{ a.target }}</span></span>@if (a.stage && a.stage !== 'target') {&ngsp;({{ a.stage }})}.</p>
                 <p class="said"><strong>{{ a.inBrief?.headline }}</strong></p>
+                @for (x of a.inBrief?.attention ?? []; track x.ref) { <div class="breaks"><p><strong>Could break something:</strong> {{ x.text | plain }}</p><p class="answer">@if (x.note) { <strong>{{ x.by }}:</strong> "{{ x.note }}" } @else { The developer wrote no note about this. }</p>@if (x.step) { <p class="answer"><strong>After the deployment:</strong> {{ x.step }}</p> }</div> }
                 <ul class="brief">@for (x of a.inBrief?.lines ?? []; track x.label) { <li [class.warn-text]="x.kind === 'warn'" [class.bad-text]="x.kind === 'bad'"><strong>{{ x.label }}:</strong> {{ x.text }}</li> }</ul>
                 @for (r of a.requirements; track r.name) { @if (!r.level && (r.count > 1 || a.requirements.length > 1)) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
                 @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held | plain }}</p> }
@@ -69,9 +71,15 @@
             @if (acknowledged()) { <p class="quiet small">Approving acknowledges the {{ acknowledged() === 1 ? 'point' : acknowledged() + ' points' }} shown on the selected deployments, the smaller ones too.</p> }
             @if (formError()) { <p class="error" role="alert">{{ formError() }}</p> }
             @if (deciding()) { <div class="busy" role="status"><span class="spin"></span>Saving your decision on {{ deciding() }}</div> }
+            @if (sure(); as s) {
+              <div class="group" role="alertdialog" aria-labelledby="sure-h"><p id="sure-h"><strong>{{ s === 'approve' ? 'Approve ' + inProduction().length + ' ' + plural('deployment', inProduction().length) + ' for Production?' : 'Reject ' + picked().length + ' ' + plural('deployment', picked().length) + '?' }}</strong></p>
+                <p>{{ (s === 'approve' ? inProduction() : picked()).map(nameOf).join(', ') }}</p>
+                <div class="actions stack"><button [class]="s === 'approve' ? 'btn btn-primary' : 'btn btn-danger'" type="button" (click)="decide(s)">{{ s === 'approve' ? 'Yes, approve for Production' : 'Yes, reject' }}</button><button class="btn" type="button" (click)="sure.set('')">Go back</button></div></div>
+            } @else {
             <button class="btn btn-primary" type="button" (click)="decide('approve')" [disabled]="!picked().length || !!deciding()"><app-icon name="check" />Approve {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
             <button class="btn" type="button" (click)="decide('changes')" [disabled]="!picked().length || !!deciding()"><app-icon name="undo" />Send back for changes</button>
-            <button class="btn btn-bad" type="button" (click)="decide('reject')" [disabled]="!picked().length || !!deciding()">Reject {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
+            <button class="btn btn-bad apart" type="button" (click)="decide('reject')" [disabled]="!picked().length || !!deciding()">Reject {{ picked().length || '' }} {{ plural('deployment', picked().length) }}</button>
+            }
             <p class="quiet small">Send it back when something has to be changed first, and reject it when it should not be deployed. Approving does not deploy anything. If a deployment is planned again, it needs a new approval.</p>
           </section>
         }

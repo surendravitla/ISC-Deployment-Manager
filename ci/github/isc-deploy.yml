@@ -11,6 +11,7 @@
 name: isc-deploy
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]   # edited: a note or an exception was written in the description
     paths: ['config/**']
   push:
     branches: [main]
@@ -21,7 +22,7 @@ permissions:
   actions: read            # the deploy fetches the reviewed plan
 env:
   APP_REPOSITORY: surendravitla/ISC-Deployment-Manager
-  APP_VERSION: v1.2.0-rc.136          # pin a version; the plan and the deploy must use the same one
+  APP_VERSION: v1.2.0-rc.137          # pin a version; the plan and the deploy must use the same one
   ISCDM: node .iscdm/dist/cli.js
   ISC_DST_TENANT: ${{ secrets.ISC_DST_TENANT }}
   ISC_DST_BASE_URL: ${{ vars.ISC_DST_BASE_URL }}
@@ -80,7 +81,10 @@ jobs:
           # "Exception: the reason" on a line of the pull request asks to deploy without values the stage asks for. It then
           # needs one approving review more than usual.
           EXCEPTION=$(printf '%s\n' "$BODY" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
-          $ISCDM plan --bundle bundle.json --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json ${EXCEPTION:+--exception "$EXCEPTION"}
+          # "Note 1a2b3c4d: your note" on a line of the description or of a commit message says what you do about a point of the plan
+          # that could break something. The plan shows the codes.
+          { printf '%s\n' "$BODY"; git log --format=%B "origin/$BASE..$HEAD"; } > notes.txt
+          $ISCDM plan --bundle bundle.json --notes notes.txt --run "runs/PR-$PR" --ticket "PR-$PR" --title "$TITLE" --author "$author" --owners owners.json ${EXCEPTION:+--exception "$EXCEPTION"}
       - name: Send the plan to the app
         if: always()
         run: |

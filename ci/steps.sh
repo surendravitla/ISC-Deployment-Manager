@@ -18,6 +18,8 @@
 # ISCDM_PROPERTIES=prod when several config/*.target.properties are there and none is named after the stage or tenant.
 # EXCEPTION="reason" deploys without values the stage asks for, with one more approver. For files in Git it can also be a
 # line of the commit or merge message: "Exception: the reason".
+# NOTES: what you say about the points that could break something. The plan shows each with a code; the note is a line
+# "Note 1a2b3c4d: your note" in NOTES or in a commit message. The notes stand in the plan, and the app shows them to the approvers.
 # REPLACE_SECRETS=yes also replaces secrets the target already has.
 # ISCDM_APP_URL and ISCDM_APP_KEY show the deployment in the app too. With APPROVE_IN=app it is approved there, and
 # deploy asks the app once more before it writes anything.
@@ -54,13 +56,14 @@ case "${1:-}" in
     need ISCDM_SECRETS_KEY
     mkdir -p "$RUNS"
     # Who approved the pull request: with two levels of approval in the app, that is the technical review. The next tenant keeps it.
-    [ -n "${PREVIOUS:-}" ] || rm -f "$RUNS/reviewers.txt"
+    [ -n "${PREVIOUS:-}" ] || { rm -f "$RUNS/reviewers.txt"; printf '%s\n' "${NOTES:-}" > "$RUNS/notes.txt"; }
+    [ -f "$RUNS/notes.txt" ] || : > "$RUNS/notes.txt"
     [ -z "${REVIEWERS:-}" ] || printf '%s\n' "$REVIEWERS" > "$RUNS/reviewers.txt"
     if [ -n "${PREVIOUS:-}" ]; then
       need STAGE
       [ -f "$RUNS/$PREVIOUS/plan.json" ] || { echo "Nothing was planned before, so there is nothing to take on."; exit 0; }
       [ -n "${EXCEPTION:-}" ] || EXCEPTION=$(cat "$RUNS/exception" 2>/dev/null || true)
-      set -- --previous "$RUNS/$PREVIOUS" --stage "$STAGE" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
+      set -- --previous "$RUNS/$PREVIOUS" --stage "$STAGE" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR" --notes "$RUNS/notes.txt"
       [ -z "$EXCEPTION" ] || set -- "$@" --exception "$EXCEPTION"
       [ -f "$RUNS/owners.json" ] && set -- "$@" --owners "$RUNS/owners.json"
       rc=0; iscdm plan "$@" || rc=$?
@@ -87,6 +90,7 @@ case "${1:-}" in
       git show "$RULES:policy.json" > policy.json 2>/dev/null || stop "There is no policy.json on $RULES. See ci/github/README.md."
       git diff --quiet "$RULES" "$HEAD" -- policy.json 2>/dev/null || echo "NOTE: policy.json changed as well. Its new rules and values count from the next deployment on, so a change can't loosen the rules for itself. A value this change needs belongs in config/<tenant>.target.properties."
       [ -n "${EXCEPTION:-}" ] || EXCEPTION=$(git log --format=%B "$BASE..$HEAD" | tr -d '\r' | sed -n 's/^Exception: *//p' | head -1)
+      git log --format=%B "$BASE..$HEAD" >> "$RUNS/notes.txt"
       # Values as they were, so that only the objects whose values changed are planned.
       rm -rf "$RUNS/before"; mkdir -p "$RUNS/before"
       git ls-tree --name-only "$BASE" config/ | grep -E '/values\.csv$|\.properties$' | while IFS= read -r f; do git show "$BASE:$f" > "$RUNS/before/${f##*/}"; done || true
@@ -96,7 +100,7 @@ case "${1:-}" in
       iscdm export --prefix ISC_SRC --select "$SELECTION" --out "$RUNS/bundle.json"
     fi
     rm -f "$RUNS/policy.json"; [ ! -f policy.json ] || cp policy.json "$RUNS/policy.json"
-    set -- --bundle "$RUNS/bundle.json" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR"
+    set -- --bundle "$RUNS/bundle.json" --run "$RUN" --ticket "$TICKET" --title "${TITLE:-$TICKET}" --author "$AUTHOR" --notes "$RUNS/notes.txt"
     [ -n "${EXCEPTION:-}" ] && set -- "$@" --exception "$EXCEPTION"
     printf '%s' "${EXCEPTION:-}" > "$RUNS/exception"
     [ -f owners.json ] && cp owners.json "$RUNS/owners.json" && set -- "$@" --owners owners.json

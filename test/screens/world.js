@@ -37,6 +37,7 @@ async function tenants() {
   for (const t of [sbx, qa, prd]) {
     t.entitlements.push({ id: `${t.name}-e1`, name: 'Ledger Read', source: 'Acme HR' });
     ['Kim Park', 'Noor Haddad', 'Lee Santos'].forEach((n, i) => t.addIdentity(`${i + 1}`.padStart(32, 'f'), n, 'Employees', { name: n, department: 'Finance' }));
+    for (const n of Object.keys(PEOPLE)) t.addIdentity(`id-${n}`, n, 'Staff of the app', { name: n, displayName: n.replace(/(^|\.)([a-z])/g, (_, d, c) => `${d ? ' ' : ''}${c.toUpperCase()}`) });
     for (const x of [t.objects['SOURCE::Acme HR']]) x.object.connectorName = 'Delimited File';
     t.answers.set('GET /oauth-clients/v1/x', { status: 200, body: { scope: ['sp:scopes:all'] } });
   }

@@ -2,7 +2,7 @@
 import { fewInWords } from './named';
 import { effectsOf } from './reach';
 import { textDiff } from './textdiff';
-import { Weight, points, said } from './priority';
+import { Weight, notesOf, points, said } from './priority';
 import { movedPeople } from './impact';
 import { partsInWords, rolledBackKeys } from './rollbackpart';
 import { fieldList, plainKeys, rollbackLines, verifyFailure } from './words';
@@ -40,7 +40,7 @@ function changeCells(now: unknown, after: unknown): string {
 /** Audit events in plain words (the same as on the deployment page). */
 const EVENTS: Record<string, string> = {
   'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
-  requested: 'Plan requested', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
+  requested: 'Plan requested', 'waits-for-check': 'Waits for the developer\'s check', checked: 'Checked and sent for approval', 'approval-reminder': 'Approvers reminded', 'step-done': 'Step after the deployment done', planned: 'Planned', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
   're-planned': 'Fixed and planned again', approve: 'Approved', reject: 'Rejected', 'sent-back': 'Sent back for changes', withdrawn: 'Withdrawn',
   'apply-blocked': 'Deploy stopped by a check', 'tasks-running': 'SailPoint tasks were running', imported: 'Imported',
   deployed: 'Deployed', 'deploy-failed': 'Deploy failed', 'deploy-waiting': 'Deploy waiting for ISC rate limit',
@@ -99,17 +99,20 @@ export function status(run: Run): [string, Tone] {
 export function render(run: Run): string {
   const p = run.load<Plan>('plan.json');
   const [label, tone] = status(run);
+  const names = run.load<Record<string, string>>('names.json', {}), who = (u: string): string => (names[u.toLowerCase()] ? `${names[u.toLowerCase()]} (${u})` : u), notes = notesOf(p);
+  const after = run.load<{ ref: string; text: string; by: string; done?: { by: string; at: string } }[]>('after.json', []);
+  const noted = (ref?: string): string => { const n = ref ? notes.get(ref) : undefined; return n ? `<br>Note from ${e(who(n.by))}: ${e(n.text)}` : ''; };
   const o: string[] = [
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Change report ${e(run.id)}</title><style>${CSS}</style></head><body>`,
     '<h1>Configuration change report</h1>',
-    `<div class="meta">Run <code>${e(run.id)}</code>${p.stage && p.stage !== 'target' ? ` · stage <b>${e(p.stage)}</b>` : ''}${p.previousRun ? ` · continues <code>${e(p.previousRun)}</code>` : ''} · target <b>${e(p.target)}</b> · ticket <b>${e(p.ticket || '-')}</b> · author <b>${e(p.author)}</b> · bundle <code>${e(p.bundleHash.slice(0, 16))}</code></div>`,
+    `<div class="meta">Run <code>${e(run.id)}</code>${p.stage && p.stage !== 'target' ? ` · stage <b>${e(p.stage)}</b>` : ''}${p.previousRun ? ` · continues <code>${e(p.previousRun)}</code>` : ''} · target <b>${e(p.target)}</b> · ticket <b>${e(p.ticket || '-')}</b> · author <b>${e(who(p.author))}</b> · bundle <code>${e(p.bundleHash.slice(0, 16))}</code></div>`,
     `<p><span class="pill ${tone}">${e(label)}</span></p>`,
     ...(p.risk ? [`<p>Risk <span class="pill ${p.risk.level === 'high' ? 'bad' : p.risk.level === 'medium' ? 'warn' : 'ok'}">${e(p.risk.level)}</span> score ${p.risk.score}${p.risk.reasons.length ? ` - ${e(p.risk.reasons.join('; '))}` : ''}</p>`] : []),
     ...(recordNote() ? [`<p class="meta">${e(recordNote())}</p>`] : []),
     '<h2>Scope</h2>',
     `<p>${addedKeys(p).length} added · ${Object.keys(p.modifies).length} modified · ${deletedKeys(p).length ? `${deletedKeys(p).length} deleted · ` : ''}${p.notInBundle} target objects untouched.${(run.load<{ method?: string } | null>('deploy.json', null)?.method ?? (p as { route?: string }).route) === 'confighub' ? ' Configuration Hub never deletes objects.' : ''}</p>`,
   ];
-  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${e(said(x))}</li>`);
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `<li${w === 'fix' ? ' class="bad"' : ''}>${e(said(x))}${noted(x.ref)}</li>`);
   if (of('fix').length) o.push('<h2>Had to be fixed first</h2><ul>', ...of('fix'), '</ul>');
   o.push(`<h2>Could break something in ${e(p.target)}</h2><ul>`, ...(of('break').length ? of('break') : ['<li>Nothing found.</li>']), '</ul>');
   if (p.checks) {
@@ -147,6 +150,7 @@ export function render(run: Run): string {
   if (p.kept?.length) o.push('<h2>Good to know</h2><ul>', ...p.kept.map((w) => `<li>${e(w)}</li>`), '</ul>');
   const realAdds = p.adds.filter((k) => !['DELETE', 'CONNECTOR_FILE', 'BRANDING_LOGO', 'CUSTOM_CONNECTOR'].includes(k.split('::')[0]));
   if (realAdds.length) o.push('<h3>Added</h3><ul>', ...realAdds.map((k) => `<li><code>${e(k)}</code></li>`), '</ul>');
+  if (after.length) o.push('<h2>To do after the deployment</h2><ul>', ...after.map((x) => `<li>${e(x.text)} ${x.done ? `Done by ${e(who(x.done.by))}, ${e(x.done.at)}.` : `Not done yet. Written down by ${e(who(x.by))}.`}</li>`), '</ul>');
   const mods = Object.entries(p.modifies);
   if (mods.length) {
     o.push('<h3>Modified</h3><table><tr><th>Object</th><th>Field</th><th>Production now</th><th>After deploy</th></tr>');
@@ -216,7 +220,7 @@ export function render(run: Run): string {
   if (approvals.length) {
     o.push('<table><tr><th>When</th><th>Who</th><th>Decision</th><th>Comment</th><th>Bundle</th></tr>');
     for (const a of approvals) {
-      o.push(`<tr><td>${e(a.at)}</td><td>${e(a.approver)}</td><td>${e(a.decision)}</td><td>${e(a.comment ?? '')}</td><td>${a.bundleHash === p.bundleHash ? 'matches' : 'DIFFERENT'}</td></tr>`);
+      o.push(`<tr><td>${e(a.at)}</td><td>${e(who(a.approver))}</td><td>${e(a.decision)}</td><td>${e(a.comment ?? '')}</td><td>${a.bundleHash === p.bundleHash ? 'matches' : 'DIFFERENT'}</td></tr>`);
     }
     o.push('</table>');
   } else {

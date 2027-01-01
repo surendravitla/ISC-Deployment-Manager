@@ -117,6 +117,7 @@ code { background: var(--off-soft); border-radius: 4px; padding: 1px 5px; overfl
 
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 999px; font-size: 12px; line-height: 16px; font-weight: 700; background: var(--off-soft); color: var(--off-text); }
 .badge::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.badge.production { background: #b3261e; color: #fff; letter-spacing: .06em; } .badge.production::before { display: none; }
 .badge.ok { background: var(--ok-soft); color: var(--ok-text); } .badge.warn { background: var(--warn-soft); color: var(--warn-text); }
 .badge.bad { background: var(--bad-soft); color: var(--bad-text); } .badge.info { background: var(--blue-soft); color: var(--blue-dark); }
 

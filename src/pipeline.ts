@@ -55,7 +55,7 @@ import { alreadyWaiting, cancelRequests, checkRules, checkRunRules } from './rul
 import { SourceCheck, Snapshot, checkSources, classify, notYet, processIdentities, snapshotIdentities } from './sanity';
 import { DEFAULT_TYPES, ExportDoc, SpItem, exportConfig, idByName, keyOf, normalize, withoutAddedLater, stable } from './spconfig';
 import { VisibilityCheck, checkVisibility, countByType, namesByType } from './visibility';
-import { Weight, points, said } from './priority';
+import { Point, Weight, notesIn, notesOf, points, riskNow, said } from './priority';
 import { Caution, TRANSFORM_NAME, httpSteps, isTold, linesOnce, nameProblem, oddNames, planChecks, saidOnce, sharedNames } from './planchecks';
 import { classify as classifyAnswer } from './platform';
 import { DeprecationNotes, deprecationLines, deprecationNotes } from './deprecations';
@@ -80,7 +80,15 @@ export interface Plan {
   /** Technical points the developer checks before somebody is asked to approve. The code changes when the points do. */
   toCheck?: { code: string; count: number };
   /** Who checked them. */
-  checked?: { code: string; by: string; at: string };
+  checked?: { code: string; by: string; at: string; notes?: Record<string, string> };
+  /** Notes of the plan this one replaces, for the points that are still there. */
+  notesBefore?: Record<string, string>;
+  /** A pipeline's plan: the developer's notes, from the pull request or the commit messages. Empty: none were written. */
+  notes?: Record<string, string>;
+  /** Where it comes from: the source tenant, or the repository. */
+  from?: string;
+  /** Set by the app for a pipeline's plan, whose tenant it knows by another stage name. */
+  production?: boolean;
   /** This deployment gives one object of the tenant another name. */
   rename?: Rename;
   runId: string;
@@ -181,6 +189,8 @@ export function bundleWarnings(bundle: ExportDoc): string[] {
 }
 
 export interface PlanOptions {
+  /** A pipeline: what the pull request and the commits say, with the developer's notes in it. */
+  notes?: string;
   /** What is known about the end of the token in use. */
   credential?: { blocker?: string; caution?: string };
   /** Objects that were in the Git folder at the last deployment from it and are not any more. */
@@ -889,12 +899,23 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     ] : undefined,
     coverage: cv?.coverage ? { ...cv.coverage, neverDeployed: nd.left } : undefined, neverDeployed: nd.left, ...(origin ? { git: origin } : {}), ...(replaceSecrets ? { replaceSecrets } : {}), ...(workflowState ? { workflowState } : {}), ...(blocksMissing ? { valuesNeeded: true } : {}), ...(keepsOwn && mineThere.own.length ? { keptOwn: mineThere.own.length } : {}), ...(o.replaceOwn ? { replaceOwn: true } : {}), ...(exception ? { valuesException: { reason: exception, by: o.author } } : {}),
     tookSeconds: Math.max(1, Math.round((Date.now() - began) / 1000)),
+    ...(origin ? { from: `${origin.repository.replace(/^https?:\/\//, '')} (Git)` } : o.source && !o.rename && !o.fromTarget && !o.bringsBack ? { from: o.source.tenantName } : {}),
   };
+  if (o.notes !== undefined) p.notes = notesIn(o.notes);
+  const raised = riskNow(p);
+  if (raised && raised !== p.risk) {
+    p.risk = raised;
+    // A rule that asks for more approvals from a medium risk on counts here too.
+    if (o.policy && p.approvalRequirements) {
+      const usual = approvalRequirements(o.policy, keys, risk, analysis, stage).length;
+      p.approvalRequirements = [...approvalRequirements(o.policy, keys, raised, analysis, stage), ...p.approvalRequirements.slice(usual)];
+    }
+  }
   run.save('plan.json', p);
   run.save('plan.md', planMarkdown(p));
   run.audit('planned', o.author, {
     ticket: o.ticket, bundleHash: p.bundleHash, adds: p.adds.length, modifies: Object.keys(modifies).length,
-    stage, risk: risk.level, checks, checksChosen: o.checksChosen ?? null, substitutions: sub.applied.length, ...(origin ? { git: origin } : {}),
+    stage, risk: p.risk?.level ?? risk.level, checks, checksChosen: o.checksChosen ?? null, substitutions: sub.applied.length, ...(origin ? { git: origin } : {}),
   });
   return p;
 }
@@ -942,7 +963,11 @@ export function planMarkdown(p: Plan): string {
   if (p.stage && p.stage !== 'target') L.push(`Stage **${p.stage}**${p.previousRun ? ` · continues ${p.previousRun}` : ''}`, '');
   if (p.git) L.push(`From Git: \`${p.git.repository}\`, ${p.git.ref}, commit \`${p.git.commit}\`${p.git.folder ? `, folder ${p.git.folder}` : ''}`, '');
   if (p.risk) L.push(`Risk **${p.risk.level}** (score ${p.risk.score})${p.risk.reasons.length ? `: ${p.risk.reasons.join('; ')}` : ''}`, '');
-  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `- ${said(x)}`), smaller = of('look');
+  const wrote = notesOf(p), note = (x: Point): string => {
+    const n = x.ref ? wrote.get(x.ref) : undefined;
+    return x.weight !== 'break' ? '' : n ? `\n  - Note from ${n.by}: ${n.text.replace(/[<>`|\[\]*_\\]/g, (c) => `\\${c}`)}` : p.notes ? `\n  - No note yet. Say what you do about it on a line of its own in a commit message, on GitHub also in the description: \`Note ${x.ref}: your note\`` : '';
+  };
+  const told = points(p), of = (w: Weight) => told.filter((x) => x.weight === w).map((x) => `- ${said(x)}${note(x)}`), smaller = of('look');
   if (of('fix').length) L.push('## Has to be fixed first', '', ...of('fix'), '');
   L.push(`## Could break something in ${p.target}`, '', ...(of('break').length ? of('break') : ['- Nothing found.']), '');
   if (p.approvalRequirements?.length) {

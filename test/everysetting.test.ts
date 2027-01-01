@@ -30,8 +30,8 @@ const FULL: Settings = {
   locked_checks: ['sod', 'import_preview'],
   deploy: { deploy_via: 'confighub', respect_confighub_approvals: true, backup_after_deploy: true, backup_before_deploy: true, record_in_confighub: true, confighub_records_keep: 7, confighub_record_prefix: 'Acme deployments', confighub_backup_prefix: 'Acme backup', allow_warnings: true, read_only: true, check_updates: false, public_reports: false },
   people: { admins: { groups: ['Acme Admins'], users: ['admin'] }, authors: { groups: ['G1'], users: ['u1'] }, approvers: { groups: ['G2'], users: ['u2'] }, deployers: { groups: ['G3'], users: ['u3'] }, viewers: { groups: ['G4'], users: ['u4'] },
-    min_approvals: 3, forbid_self_approval: false, forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false,
-    levels: { check: false, two: true, peer: { groups: ['Peers'], users: ['p1'] }, manager: { groups: ['Managers'], users: ['m1'] }, manager_when: 'always' } },
+    min_approvals: 3, forbid_self_approval: true, forbid_approver_as_deployer: false, guard_identity_profiles: true, open_listed_only: true, require_ticket: false,
+    levels: { check: false, two: true, peer: { groups: ['Peers'], users: ['p1'] }, manager: { groups: ['Managers'], users: ['m1'] }, peer_deputy: { groups: ['Deputies'], users: ['d1'] }, manager_deputy: { groups: ['Heads'], users: ['d2'] }, apply_to: 'all', manager_when: 'always' }, reminder_hours: 6, valid_days: 12 },
   approval_rules: [{ name: 'Sources', when: { types: ['SOURCE'], risk_at_least: 'medium', people_over: 12, high_findings: true, stages: ['target'] }, require: { count: 2, groups: ['Security'], users: ['u5'] } }],
   change_windows: [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York', stages: ['target'] }],
   freeze_periods: [{ from: '2030-12-20', to: '2031-01-02', reason: 'Year end', stages: ['target'] }],
@@ -68,7 +68,7 @@ test('every settings field is saved, and read back as it was typed', async () =>
   const missing = shape(v.settings).filter((k) => !shape(next).includes(k) && !/^\.(environments|evidence|digest)|lock_in_tenant/.test(k));
   assert.deepEqual(missing, []);
   const same = shape(v.settings).filter((k) => { const at = (x: any) => k.split('.').filter(Boolean).reduce((y, z) => y?.[z], x); return JSON.stringify(at(v.settings)) === JSON.stringify(at(next)); });
-  assert.deepEqual(same.filter((k) => !/ca_file|admins.users/.test(k)), [], 'each differs from how it starts');
+  assert.deepEqual(same.filter((k) => !/ca_file|admins.users|forbid_self_approval/.test(k)), [], 'each differs from how it starts');
   for (const g of ['Acme Admins', 'G1', 'G2', 'G3', 'G4', 'Security', ...next.people.viewers.groups]) env.prd.groups[g] = { id: `g-${g}`, members: [] };
   const r = await saveSettings(o(), who('admin'), next, v.version);
   assert.deepEqual(r.changed.sort(), ['approval_rules', 'change_windows', 'checks', 'deploy', 'deploy_rights', 'digest', 'environments', 'evidence', 'extras', 'freeze_periods', 'limits', 'notifications', 'people', 'practices', 'schedules', 'smoke_checks', 'stages', 'ticket'].filter((k) => k !== 'digest'));
@@ -162,7 +162,7 @@ const ALLOWED: Record<string, string[]> = {
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x/change-request': ALL, 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/planning': ALL, 'GET /deployments/:x/people': ALL, 'GET /deployments/:x/report': ALL,
-  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/checked': [A, U], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
+  'POST /deployments/:x/decision': [P], 'POST /deployments/:x/checked': [A, U], 'GET /deployments/:x/members/:x': [A, U, D], 'POST /deployments/:x/steps/:x/done': [A, U, D], 'POST /deployments/:x/deploy': [D], 'POST /deployments/:x/held-back': [D], 'POST /deployments/:x/verify': [D], 'POST /deployments/:x/withdraw': [A, U], 'POST /deployments/:x/rollback': [D], 'GET /deployments/:x/rollback-objects': [D], 'POST /deployments/:x/cleanup': [D], 'POST /deployments/:x/rule-approvals': [P, D],
   'POST /deployments/:x/next-stage': [U], 'POST /deployments/:x/evidence': [P, D], 'POST /deployments/:x/template': [U],
 };
 

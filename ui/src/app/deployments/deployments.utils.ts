@@ -137,7 +137,7 @@ export const EVENT_LABELS: Record<string, string> = {
   'evidence-downloaded': 'Evidence exported', 'approved-in-app': 'Approval read from the app', 'approval-given-out': 'Approval given to the pipeline',
   planned: 'Planned', approve: 'Approved', reject: 'Rejected', 'sent-back': 'Sent back for changes', uploaded: 'Uploaded to Config Hub',
   'draft-ready': 'Draft created', deployed: 'Deployed', verified: 'Verified', 'verify-could-not-run': 'The checks could not run', 'found-after-error': 'In the tenant, although SailPoint answered with an error', 'rolled-back': 'Rolled back', 'rolled-back-part': 'Some objects rolled back', 'rollback-asked': 'Rollback held: objects were changed since the deploy', 'cleanup-retried': 'Deletes tried again',
-  'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
+  'apply-blocked': 'Deploy stopped by a check', requested: 'Plan requested', 'waits-for-check': 'Waits for the developer\'s check', checked: 'Checked and sent for approval', 'approval-reminder': 'Approvers reminded', 'step-done': 'Step after the deployment done', imported: 'Imported', 'draft-waiting': 'Waiting for a draft',
   'deploy-waiting': 'Deploy waiting for ISC rate limit', 'rollback-waiting': 'Rollback waiting for ISC rate limit',
   'deploy-paused': 'Deploy paused part-way', 'resume-scheduled': 'Goes on by itself later', 'withdrawn': 'Withdrawn', 're-planned': 'Fixed and planned again', 'owners-chosen': 'Owner chosen in the target', 'needs-fixing': 'Plan needs fixing (not sent for approval)',
   'still-running': 'Still running at SailPoint', 'held-back': 'Held back (refused by the target)',

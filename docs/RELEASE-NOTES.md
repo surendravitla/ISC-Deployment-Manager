@@ -24,7 +24,11 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 
 - **Simple for the people who approve.** The email, the Approvals page and the plan say in a few plain sentences what is asked for, who is affected and how high the risk is. The technical part is one click away,
   and the developer checks it before anybody is asked to approve.
-- **Two levels of approval**, off at first: a colleague reviews the technical side, then a manager approves and sees what the colleague said. In a pipeline the review of the pull request is the technical review.
+- **Two levels of approval**, off at first: a colleague reviews the technical side, then a manager approves and sees what the colleague said. For Production only or for all targets; the manager for every deployment or only for riskier changes, and the plan says why. Each level can have deputies. In a pipeline the review of the pull request is the technical review.
+- **Approvers see what could break something**, with a note the developer writes about each point, on the page and in the email. The risk is never "low" while such a point is open. In a pipeline the note is a line in a commit message.
+- **Emails name the objects, the people who get or lose access, the source tenant, when it is deployed and how long the approval is valid**, with a red label for Production. People are shown with their full names.
+- **Reminders** go out when nobody answers an approval for 24 hours, and an approval is valid for 30 days. Both can be changed or switched off.
+- **Steps after the deployment**: "add the members to the new group" can be planned with the check and is ticked off afterwards.
 - **No false alarm after a rename.** SailPoint goes on showing the old name of a renamed owner, source, role or person for a while. The plan, the verification, drift and the rollback compare such references by their id.
 - **Objects can have another name in each tenant.** `Workday-NonProd` in the sandbox is `Workday-Prod` in production: once the name is given in Settings, everything that names the object follows,
   and after the first deployment the app knows the two by their ids, whoever renames one. What only a person can know is asked, and an answer needs somebody other than the author. Off at first.

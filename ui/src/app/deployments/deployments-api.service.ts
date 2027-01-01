@@ -9,6 +9,9 @@ import { NamePairs, NamePreview, NameRule, ObjectVersion, TenantComparison, Cred
 /** The browser's time zone: the times in messages about this person's deployments are written in it. */
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** Who is in a group in the source tenant, and whom the target knows by the address (null: can't be said). */
+export interface GroupInSource { group: string; tenant: string; target: string; total: number; members: { name: string; there: boolean | null }[] }
+
 @Injectable({ providedIn: 'root' })
 export class DeploymentsApiService {
   private readonly http = inject(HttpClient);
@@ -200,7 +203,9 @@ export class DeploymentsApiService {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }
 
-  sendForApproval(id: string, seen: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen }); }
+  sendForApproval(id: string, seen: string, notes: Record<string, string>, steps: string[]): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen, notes, steps }); }
+  groupInSource(id: string, ref: string): Promise<GroupInSource> { return this.get(`deployments/${encodeURIComponent(id)}/members/${encodeURIComponent(ref)}`); }
+  stepDone(id: string, ref: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/steps/${encodeURIComponent(ref)}/done`, {}); }
   decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = ''): Promise<DeploymentDetail> {
     return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen });
   }

@@ -590,3 +590,15 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 432 | A manager named in no other list | Can open the app, and has Approvals in the menu | screens | Not yet |
 | 433 | A source was renamed in production, in the sandbox, or another source took its first name; code holds its technical name | The first name stays in the code, the right source is meant, and nothing is guessed | names | Not yet |
 | 434 | The owner, source, role or person an object refers to was renamed, and SailPoint still shows the old name | No difference in the plan, the verification, drift or a rollback. A really different one is still reported | rename | Yes: a group and an access profile renamed, then nine kinds changed and verified |
+| 435 | A point that could break something is open | The manager sees it with the developer's note on the page, on Approvals and in the email. The risk is not low | levels, screens | Not yet |
+| 436 | The developer sends a plan without a note | Refused, with what is missing. The same points keep their notes when planned again | levels | Not yet |
+| 437 | The email to an approver of Production | Red label, objects by name, who gets what, source, when, how long it is valid. One button, which opens the page and decides nothing | levels, screens | Not yet |
+| 438 | Full names | Pages and messages say the full name, the details the user name as well | levels, screens | Not yet |
+| 439 | A new governance group: members in the source, and a step after the deployment | Shown for reference, added to nothing. The step is there after the deployment, in the email too, and can be ticked off | levels, screens | Not yet |
+| 440 | Approve for Production, and reject | Asked once more, and can be taken back | screens | Not yet |
+| 441 | Two levels for Production only | Another target needs the usual approvals | levels | Not yet |
+| 442 | A manager only for riskier changes | Asked for a delete, for changed access and from medium risk on, and the plan says why | levels | Not yet |
+| 443 | Authors can't approve their own, with two levels | On and locked, whatever the file says | levels, screens | Not yet |
+| 444 | Nobody answers | A reminder after the hours in Settings, to the deputies too, three at most. A deputy can approve | levels | Not yet |
+| 445 | An approval older than the days in Settings | Doesn't count any more, and the page says so | levels | Not yet |
+| 446 | The developer's notes in a pipeline | In the comment on the pull request and in the approver's email. Text from a commit is never read as part of the page | pipelineapp | Not yet |

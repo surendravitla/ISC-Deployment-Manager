@@ -24,7 +24,7 @@ function route(method: string, path: string, handle: Handler, status?: number): 
 }
 
 const ROUTES: Route[] = [
-  route('GET', '/deployments', (o) => E.listDeployments(o)),
+  route('GET', '/deployments', (o) => E.shownDeployments(o)),
   route('POST', '/deployments/find', (o, _v, _p, b) => E.findInDeployments(o, text(b.q))),
   route('POST', '/deployments', (o, v, _p, b) => E.startPlan(o, v, {
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
@@ -114,7 +114,9 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/:id/people', (o, v, p) => E.peopleOf(o, v, p.id)),
   route('GET', '/deployments/:id/progress', (o, _v, p) => E.deployProgress(o, p.id)),
   route('GET', '/deployments/:id/report', (o, _v, p) => E.reportHtml(o, p.id)),
-  route('POST', '/deployments/:id/checked', (o, v, p, b) => E.sendForApproval(o, p.id, v, text(b.seen))),
+  route('POST', '/deployments/:id/checked', (o, v, p, b) => E.sendForApproval(o, p.id, v, b)),
+  route('GET', '/deployments/:id/members/:ref', (o, v, p) => E.groupInSource(o, p.id, v, p.ref)),
+  route('POST', '/deployments/:id/steps/:ref/done', (o, v, p) => E.stepDone(o, p.id, v, p.ref)),
   route('POST', '/deployments/:id/decision', (o, v, p, b) => E.decide(o, p.id, v, text(b.decision), text(b.comment), text(b.seen))),
   route('POST', '/deployments/:id/deploy', (o, v, p, b) => E.startDeploy(o, p.id, v, obj(b) as any), 202),
   route('POST', '/deployments/:id/verify', (o, v, p) => E.startVerify(o, p.id, v), 202),

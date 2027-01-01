@@ -9,7 +9,7 @@ import { movedPeople } from './impact';
 import { OWNER_PATH } from './owners';
 
 export type Weight = 'fix' | 'break' | 'look';
-export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
+export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Of a point that could break something: what its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
 
 /** Cautions that name something that stops working, goes missing or ends up twice, the worst first. Every other one is a smaller point. */
 const BREAKS = [
@@ -70,7 +70,29 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   for (const v of p.visibility ?? []) for (const w of v.warnings ?? []) rest.push({ weight: 'look', from: 'rights', text: w, rank: 204 });
   // Sorting keeps the order within a rank.
   out.push(...rest.sort((a, b) => a.rank - b.rank).map(({ rank: _, ...x }) => x));
-  return out;
+  return out.map((x) => (x.weight === 'break' ? { ...x, ref: refOf(x) } : x));
+}
+
+/** The same point in the next plan has the same one, whatever the numbers in it. */
+const sameOne = (x: Point): string => `${x.key ?? ''}|${x.id ?? x.text.replace(/\d[\d.,]*/g, '#')}`;
+const refOf = (x: Point): string => createHash('sha256').update(sameOne(x)).digest('hex').slice(0, 8);
+
+/** What the developer wrote about each point that could break something: with the check in the app, or in the pull request. */
+export function notesOf(p: Pick<Plan, 'checked' | 'notes' | 'author'>): Map<string, { text: string; by: string }> {
+  const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 500) : '');
+  const of = (n: unknown, by: string) => Object.entries(n && typeof n === 'object' ? n as Record<string, unknown> : {}).flatMap(([k, v]) => (clean(v) ? [[k, { text: clean(v), by }] as const] : []));
+  return new Map([...of(p.notes, p.author), ...of(p.checked?.notes, p.checked?.by ?? p.author)]);
+}
+
+/** Lines "Note 1a2b3c4d: the note" of a pull request or a commit message. */
+export function notesIn(text: string): Record<string, string> {
+  return Object.fromEntries([...text.matchAll(/^[ \t>*-]*Note[ \t]+`?([0-9a-f]{8})`?[ \t]*:[ \t]*(\S[^\r\n]*)$/gim)].slice(0, 500).map((m) => [m[1].toLowerCase(), m[2].trim().slice(0, 500)]));
+}
+
+/** The risk as it is said: never low while something could break. */
+export function riskNow(p: Plan): Plan['risk'] {
+  const n = points(p, []).filter((x) => x.weight === 'break').length;
+  return p.risk?.level === 'low' && n ? { ...p.risk, level: 'medium', reasons: [...p.risk.reasons, `${n === 1 ? '1 point' : `${n} points`} that could break something`] } : p.risk;
 }
 
 /** The key in front only where the text doesn't name the object itself. */
@@ -80,6 +102,6 @@ export const said = (x: Point): string => (x.from === 'review' && x.key ? `${x.k
 export function checkCode(p: Plan): { code: string; count: number } | undefined {
   const l = points(p, []).filter((x) => x.weight === 'break');
   if (!l.length) return undefined;
-  const said = l.map((x) => `${x.key ?? ''}|${x.id ?? x.text.replace(/\d[\d.,]*/g, '#')}`).sort();
+  const said = l.map(sameOne).sort();
   return { count: l.length, code: createHash('sha256').update(said.join('\n')).digest('hex').slice(0, 10) };
 }

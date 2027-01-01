@@ -19,3 +19,8 @@ details ul.plain, details ol.plain { padding-bottom: 12px; } details .facts { pa
 .hit strong { overflow-wrap: anywhere; } .hits p { margin: 6px 0 0; max-width: 760px; overflow-wrap: anywhere; } .hits ul { margin-top: 6px; }
 .hits ul li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--hair); } .hits ul span { overflow-wrap: anywhere; }
 .hits summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--quiet); } .hits details p { margin: 0 0 6px; }
+
+.answer { margin: 4px 0 0; color: var(--ink2); } .note { margin-top: 10px; }
+.breaks { padding: 14px 20px; border-left: 4px solid var(--warn); border-bottom: 1px solid var(--line); background: var(--warn-soft); h3 { margin: 0 0 6px; } p { margin: 0; } .point + .point { margin-top: 12px; } }
+.who { margin-top: 4px; } .apart { margin-top: 16px; }
+@media (max-width: 640px) { .box > .btn + .btn { margin-top: 12px; } .box > .btn.apart { margin-top: 28px; } }
