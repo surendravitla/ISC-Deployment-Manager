@@ -442,9 +442,8 @@
               <input id="p-remind" type="number" min="0" max="720" [(ngModel)]="d.people.reminder_hours" (ngModelChange)="touched()">
             </div>
             <div class="row">
-              <label for="p-valid-prod">An approval for Production is valid for<span class="sub">1 to 90 days, or hours: 24 when a change has to go out within a day of its approval. After that it has to be given again. A new plan always needs a new approval.</span></label>
-              <span class="pair"><input id="p-valid-prod" type="number" min="1" [max]="d.people.valid_hours_production ? 2160 : 90" [ngModel]="d.people.valid_hours_production || d.people.valid_days_production" (change)="setValid(+$any($event.target).value, !!d.people.valid_hours_production)">
-                <select aria-label="Days or hours" [ngModel]="d.people.valid_hours_production ? 'hours' : 'days'" (ngModelChange)="setValid($event === 'hours' ? d.people.valid_days_production * 24 : max1(d.people.valid_hours_production / 24), $event === 'hours')"><option value="days">days</option><option value="hours">hours</option></select></span>
+              <label for="p-valid-prod">An approval for Production is valid for (days)<span class="sub">1 to 90, counted from the minute of the approval: 1 is 24 hours. After that it has to be given again. A new plan always needs a new approval.</span></label>
+              <input id="p-valid-prod" type="number" min="1" max="90" [(ngModel)]="d.people.valid_days_production" (ngModelChange)="touched()">
             </div>
             <div class="row">
               <label for="p-valid">An approval for other targets is valid for (days)<span class="sub">0 = no end.</span></label>

@@ -5,7 +5,7 @@
  */
 import type { Plan } from './pipeline';
 import type { Approval, Policy } from './policy';
-import { isProduction, validFor, validUntil } from './policy';
+import { isProduction, validDays, validUntil } from './policy';
 import { called } from './fullnames';
 import { moment } from './ratelimit';
 import { notesOf, points, riskNow, said } from './priority';
@@ -67,11 +67,11 @@ export function offPlan(planned: string | undefined, at: Date | string): string 
   return `${[d ? some(d, 'day') : '', r ? some(r, 'hour') : ''].filter(Boolean).join(' and ')} ${h < 0 ? 'before' : 'after'} the planned time, ${moment(planned!)}`;
 }
 export function approvalCounts(policy: Policy, p: Plan): string {
-  const t = validUntil(policy, new Date(), p), planned = Date.parse(p.plannedFor ?? '');
+  const t = validUntil(policy, new Date(), p), n = validDays(policy, p), long = n === 1 ? '24 hours' : `${n} days`;
   if (!t) return 'Until the plan changes. A new plan needs a new approval.';
   // Given too early, it would be over by then.
-  const early = planned > t.getTime() ? ` That is before the planned time: approve it within the ${validFor(policy, p)} before that.` : '';
-  return `${validFor(policy, p)}, until ${moment(t)} if you approve now.${early} A new plan needs a new approval.`;
+  const early = Date.parse(p.plannedFor ?? '') > t.getTime() ? ` That is before the planned time: approve it within the ${long} before that.` : '';
+  return `${long}, until ${moment(t)} if you approve now.${early} A new plan needs a new approval.`;
 }
 
 export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOptions = {}): InBrief {

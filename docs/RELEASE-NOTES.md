@@ -29,7 +29,7 @@ Settings, deployments, saved connections and the sign-in client of version 1.1 c
 - **Nobody approves their own change.** The switch for that is gone.
 - **Needs attention: found, or can't be checked.** A point says what was read, where, when and what came back, with the request and the answer, or why only SailPoint can know it. Nothing is shown on a guess any more. Each needs a note from the developer, on the page or, in a pipeline, in a commit message. A pipeline without the note stops before the approval.
 - **Emails name the objects, the people who get or lose access, the source tenant, when it is deployed and how long the approval is valid**, with a red label for Production. People are shown with their full names.
-- **Reminders** go out when nobody answers an approval for 24 hours. An approval is valid for 7 days for Production and 30 days for other targets. For Production it can be a number of hours, for example 24.
+- **Reminders** go out when nobody answers an approval for 24 hours. An approval is valid for 7 days for Production and 30 days for other targets.
 - **A planned day** can be set for a deployment. The approver reads it, and who starts it.
 - **One time zone** on all pages and in all messages: the company's, from Settings.
 - **Steps after the deployment**: "add the members to the new group" can be planned with the check, with a person who is reminded. The deployment is finished when it is done.

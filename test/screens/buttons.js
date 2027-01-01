@@ -858,8 +858,6 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     check('two levels with one name are refused', await soon(async () => /two levels have the same name/.test(await admin.locator('body').innerText())));
     await how('A second person approves').click();
     check('back to one level takes the others away', await soon(async () => await admin.locator('#p-levels option:checked').innerText() === '1 level' && !(await admin.locator('.row', { hasText: 'Only this copy of the app may deploy' }).getByRole('checkbox').isChecked())));
-    await admin.getByLabel('Days or hours').selectOption('hours'); await admin.locator('#p-valid-prod').fill('24'); await admin.locator('#p-valid-prod').blur();
-    await admin.locator('.row', { has: admin.locator('#p-valid-prod') }).screenshot({ path: `${shots}/valid-hours.png` });
     await pick(2);
     await admin.getByLabel('Level 2 people').fill('casey.jones, riley.stone');
     check('without Strict the manager can be asked for riskier changes only', await admin.getByLabel('Level 2 when').inputValue() === 'risk');
@@ -868,8 +866,6 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     await look(admin, 'Settings, levels of approval', 'settings-levels');
     await saveAll();
     const l = (await settings()).people.levels;
-    check('an approval for Production can count for hours', (await settings()).people.valid_hours_production === 24);
-    await setSettings({ 'people.valid_hours_production': 0 });
     check('the levels are saved', l.check && l.levels.map((x) => `${x.name}|${x.users}|${x.count}|${x.when}`).join(';') === 'Technical review|jordan.lee,sam.rivera|1|always;Manager approval|casey.jones,riley.stone|1|risk' && l.other_levels.length === 1, JSON.stringify(l));
 
     // One deployment for everything below: a role for three people, a changed access profile and a new group nobody is in yet.

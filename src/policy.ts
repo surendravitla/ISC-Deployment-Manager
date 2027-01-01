@@ -46,8 +46,6 @@ export interface Policy {
   approval_valid_days: number;
   /** The same for Production, where it always has an end. */
   approval_valid_days_production: number;
-  /** The same in hours, for a rule like "deployed within a day of the approval". It counts instead of the days; 0: the days count. */
-  approval_valid_hours_production: number;
   /** Approval rules of an older version, as they were carried over. */
   carried?: string[];
   /** A changed or new identity profile is only deployed in a change window. */
@@ -340,7 +338,6 @@ approval_levels: { check: true, levels: [{ name: 'Technical review', groups: [],
   approval_reminder_hours: 24,
   approval_valid_days: 30,
   approval_valid_days_production: 7,
-  approval_valid_hours_production: 0,
   open_listed_only: false,
   read_only: false,
   check_updates: true,
@@ -544,7 +541,7 @@ export function loadPolicy(path?: string | null): Policy {
     },
     approval_levels: levels,
     approval_reminder_hours: days(f.approval_reminder_hours, d.approval_reminder_hours, 720), approval_valid_days: days(f.approval_valid_days, d.approval_valid_days, 365),
-    approval_valid_days_production: Math.max(1, days(f.approval_valid_days_production, d.approval_valid_days_production, 90)), approval_valid_hours_production: days(f.approval_valid_hours_production, d.approval_valid_hours_production, 2160),
+    approval_valid_days_production: Math.max(1, days(f.approval_valid_days_production, d.approval_valid_days_production, 90)),
     network: { ...d.network, ...(f.network ?? {}) },
     links: { ...d.links, ...((f as any).links ?? {}) },
     extras: validateExtras((f as any).extras).extras,
@@ -638,17 +635,12 @@ export function checkPlan(policy: Policy, plan: PlanLike): string[] {
 export const writersOf = (plan: Pick<PlanLike, 'author' | 'writers'>): Set<string> => new Set([plan.author ?? '', ...(plan.writers ?? [])].map((n) => n.toLowerCase()).filter(Boolean));
 
 /** Until when an approval counts, or null: as long as the plan stays the same. For Production there is always an end. */
-/** How long an approval counts, in hours. 0: until the plan changes. */
-export const validHours = (policy: Policy, plan: LevelPlan): number => (!isProduction(policy, plan) ? policy.approval_valid_days * 24 : policy.approval_valid_hours_production || policy.approval_valid_days_production * 24);
-/** "7 days" or "24 hours", as it was set. */
-export function validFor(policy: Policy, plan: LevelPlan): string {
-  const prod = isProduction(policy, plan), h = prod ? policy.approval_valid_hours_production : 0, d = prod ? policy.approval_valid_days_production : policy.approval_valid_days;
-  return h ? `${h} ${h === 1 ? 'hour' : 'hours'}` : `${d} ${d === 1 ? 'day' : 'days'}`;
-}
+export function validDays(policy: Policy, plan: LevelPlan): number { return isProduction(policy, plan) ? policy.approval_valid_days_production : policy.approval_valid_days; }
 export function validUntil(policy: Policy, at: string | Date, plan: LevelPlan): Date | null {
-  const n = validHours(policy, plan), t = new Date(at).getTime();
-  return n && Number.isFinite(t) ? new Date(t + n * 3_600_000) : null;
+  const n = validDays(policy, plan);
+  return n ? new Date(new Date(at).getTime() + n * 86_400_000) : null;
 }
+/** Given too long ago to count. */
 export const approvalEnded = (policy: Policy, a: Pick<Approval, 'at'>, plan: LevelPlan): boolean => { const t = validUntil(policy, a.at, plan); return !!t && t.getTime() < Date.now(); };
 
 /** Approvers that count: approvals of this exact bundle, minus whoever wrote it. */
@@ -722,7 +714,7 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
     problems.push(`${r.name}: needs ${r.count} approval${r.count === 1 ? '' : 's'}${who ? ` from ${who}` : ''}; has ${r.have.length}.`);
   }
   const old = approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === bundleHash && approvalEnded(policy, a, plan));
-  if (old.length && problems.length) problems.unshift(`The approval of ${old.map((a) => a.approver).join(' and ')} has ended. An approval counts for ${validFor(policy, plan)}. Ask for it again.`);
+  if (old.length && problems.length) problems.unshift(`The approval of ${old.map((a) => a.approver).join(' and ')} has ended. An approval counts for ${validDays(policy, plan)} days. Ask for it again.`);
   const open = stillToCheck(policy, plan);
   if (open) problems.unshift(`The developer still has to write a note about ${open === 1 ? 'a point that needs' : `${open} points that need`} attention and send this plan for approval.`);
   const win = windowProblem(policy, plan.stage ?? 'target', at);

@@ -39,8 +39,8 @@ const flat = (r: Rules): Map<string, string> => {
   out.set('Tenant admins need to be listed too', on(p.open_listed_only));
   out.set('Identity profiles need more care', on(p.guard_identity_profiles));
   out.set('Remind after (hours)', String(p.reminder_hours));
-  out.set('An approval for Production is valid for', p.valid_hours_production ? `${p.valid_hours_production} hours` : `${p.valid_days_production} days`);
-  out.set('An approval for other targets is valid for', p.valid_days ? `${p.valid_days} days` : 'no end');
+  out.set('An approval for Production is valid for (days)', String(p.valid_days_production));
+  out.set('An approval for other targets is valid for (days)', String(p.valid_days));
   out.set('Deployment path', r.stages.map((s) => `${s.name}${s.requires_previous ? ' (after the one before)' : ''}`).join(', ') || 'one target');
   return out;
 };

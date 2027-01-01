@@ -623,4 +623,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 465 | Strict, and a level only for riskier changes | Two levels always apply to Production. Otherwise it is Custom | screens | Not yet |
 | 466 | Nobody confirms a change of the approval rules | It lapses after the days an approval for Production is valid. Said by email, in the activity and in the next change reports | strict | Not yet |
 | 467 | People's access changes in Production and no test identities are chosen | The plan recommends one or two | screens | Not yet |
-| 468 | An approval for Production that is valid for 24 hours | Counts after 23 hours and not after 25. Given too early for the planned time, the approver reads it | levels | Not yet |
+| 468 | An approval for Production that is valid for 1 day | Counts after 23 hours and not after 25. Given too early for the planned time, the approver reads it | levels | Not yet |

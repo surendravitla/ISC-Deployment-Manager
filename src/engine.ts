@@ -58,7 +58,7 @@ import { changeRequestPdf } from './cab';
 import { PRACTICES } from './practices';
 import { DeployJournal, Plan, VerifyResult, WatchState, deployHeldBack as deployHeldBackRun, estimateDeploySeconds, estimateSeconds, pausedJournal, writtenBefore, resumeByOf, resumeLimitHours, retryCleanup as retryCleanupRun, changedSinceDeploy, freePriorities, stillHeld, connectorFilesSent, rollbackOf, rollbackCutOff, checkPart, checkRequestsWaiting, addedKeys, deletedKeys, secretsNeeded } from './pipeline';
 import {
-  Approval, PlanLike, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, stillToCheck, writersOf, worksAlone, approvalEnded, isProduction, levelsOf, allApprovers, validFor, validHours, validUntil } from './policy';
+  Approval, PlanLike, CHECK_KEYS, Checks, Policy, Stage, checkApply, checkPlan, loadPolicy, policyChecks, resolveChecks, stagesOf, validApprovers, requirementsNow, stillToCheck, writersOf, worksAlone, approvalEnded, isProduction, levelsOf, allApprovers, validDays, validUntil } from './policy';
 import { type ApprovalRequirement, RequirementState, partsIn, requirementGroups, requirementStates, substitute, windowProblem } from './governance';
 import { DriftReport, acceptDrift, baselineObjects, checkDrift, driftCount, driftDue, latestDrift, markDeployed, outsideChanges, shownDrift, OutsideChange } from './tenantdrift';
 import { notify } from './integrations';
@@ -809,7 +809,7 @@ export interface ApprovalState {
   needed: number;
   have: number;
   /** How many days an approval counts (0: no end), and until when the ones given do. */
-  valid: { days: number; words: string; until: string | null };
+  valid: { days: number; until: string | null };
   /** It goes to Production: approving is asked once more. */
   production: boolean;
   /** Why this person is asked. */
@@ -1068,7 +1068,7 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   return {
     // Names as the approvers signed in, not lower-cased.
     needed: states.reduce((n, r) => n + r.count, 0), have: states.reduce((n, r) => n + (r.met ? r.count : r.have.length), 0),
-    valid: { days: validHours(policy, p) / 24, words: validHours(policy, p) ? validFor(policy, p) : '', until: untilOf(policy, p, approvals.filter((a) => a.decision === 'approve' && valid.has(a.approver.toLowerCase()))) },
+    valid: { days: validDays(policy, p), until: untilOf(policy, p, approvals.filter((a) => a.decision === 'approve' && valid.has(a.approver.toLowerCase()))) },
     production: isProduction(policy, p), why: level?.why ?? null,
     confirmRead: !!level && isProduction(policy, p) && states.reduce((n, r) => n + (r.met ? 0 : r.count - r.have.length), 0) === 1 && points(p, []).some((x) => x.weight === 'break' && x.proof?.kind !== 'cant'),
     levels: levelsOf(policy, p).map((l, i) => ({ name: l.name, level: i + 1, applies: states.some((r) => r.level === i + 1) })),
@@ -3463,7 +3463,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
   return {
     levelProblems: await levelProblems(current.people, target).catch(() => ({ production: null, others: null })),
     strictRules: !!lock.strict || isStrict({ ...current.people, lock_in_tenant: lock.on }),
-    pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer), until: new Date(Date.parse(p.at) + validHours(policy, { production: true }) * 3_600_000).toISOString() } : null))(r.allowed ? await waitingRules(o) : null),
+    pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer), until: new Date(Date.parse(p.at) + policy.approval_valid_days_production * 86_400_000).toISOString() } : null))(r.allowed ? await waitingRules(o) : null),
     approvalPath: stages(o).map((s) => { const tenant = stageClient(s)?.tenantName ?? ''; return { stage: s.name, tenant, production: isProduction(policy, { stage: s.name, target: tenant }) }; }),
     levelPeople: { levels: await counted(policy.approval_levels.levels), other_levels: await counted(policy.approval_levels.other_levels) },
     carriedRules: policy.carried ?? [],
@@ -3646,12 +3646,12 @@ async function tellRules(o: EngineOptions, heading: string, lead: string, todo: 
 
 /** A change that waits, or null. Nobody confirmed it for as long as an approval for Production is valid: it lapses. */
 async function waitingRules(o: EngineOptions, at = new Date()): Promise<PendingRules | null> {
-  const p = pendingRules(o.policyPath), long = validFor(policyOf(o), { production: true });
-  if (!p || at.getTime() - Date.parse(p.at) < validHours(policyOf(o), { production: true }) * 3_600_000) return p;
+  const p = pendingRules(o.policyPath), days = policyOf(o).approval_valid_days_production;
+  if (!p || at.getTime() - Date.parse(p.at) < days * 86_400_000) return p;
   dropPending(o.policyPath!);
   noteSettings(o.policyPath!, p.by, 'rules-lapsed');
   noteRules(o.policyPath!, { at: p.at, by: p.by, outcome: 'lapsed', lines: p.lines });
-  await tellRules(o, 'The approval rules stay as they are', `Nobody confirmed the change of the approval rules that ${p.by} asked for, within ${long}. It has lapsed.`, 'Nothing. To change the rules, an admin asks again.', p.lines);
+  await tellRules(o, 'The approval rules stay as they are', `Nobody confirmed the change of the approval rules that ${p.by} asked for, within ${days} ${days === 1 ? 'day' : 'days'}. It has lapsed.`, 'Nothing. To change the rules, an admin asks again.', p.lines);
   return null;
 }
 
