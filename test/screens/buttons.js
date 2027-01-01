@@ -393,6 +393,21 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     check('the ones left over start the next deployment', (await admin.locator('.box').first().innerText()).includes('2'), await admin.locator('.box').first().innerText());
   });
 
+  // ------------------------------------------------------------------ several at once, one of them refused
+  await step('several', async () => {
+    const one = await newPlan('BTN-S1', ['Cost Center 27']); await sent(one);
+    const two = await newPlan('BTN-S2', ['Cost Center 28']); await sent(two);
+    await approver.goto(`${w.url}/#/approvals`); await approver.reload(); await settle(approver);
+    for (const t of ['BTN-S1', 'BTN-S2']) await approver.locator('.item', { hasText: t }).locator('input[type=checkbox]').check();
+    await approver.route(`**/deployments/${two}/decision`, (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'It was planned again meanwhile.' }) }));
+    await approver.locator('aside button:has-text("Approve")').first().click();
+    const sure = approver.locator('button:has-text("Yes, approve for Production")'); if (await sure.count()) await sure.click();
+    check('the one that went through is named at the top, and the one that did not as well, with the reason', await soon(async () => { const t = await approver.locator('main').innerText(); return /Your decision on this one was not recorded:\s*BTN-S2: It was planned again meanwhile\./.test(t) && /Approved: BTN-S1/.test(t); }), (await approver.locator('main').innerText()).slice(0, 900));
+    await approver.unroute(`**/deployments/${two}/decision`);
+    await approver.click('button:has-text("Refresh")');
+    check('refreshed, both messages are gone and the open one still waits', await soon(async () => { const t = await approver.locator('main').innerText(); return !/was not recorded|Approved: BTN-S1/.test(t) && /BTN-S2/.test(t); }));
+    for (const id of [one, two]) await admin.evaluate(async (x) => { const me = await (await fetch('/api/auth/me')).json(); await fetch(`/api/deployments/${x}/withdraw`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: '{"reason":"test"}' }); }, id);
+  });
   // ------------------------------------------------------------------ deletes
   await step('delete', async () => {
     const id = await newPlan('BTN-4', ['Cost Center 26'], async () => {

@@ -146,6 +146,7 @@ export class ApprovalsComponent implements OnInit {
     // A comment never carries over to the next decision.
     this.comment.set('');
     await this.load();
-    this.gone.set(list.filter((a) => refused[a.id] && !this.mine().some((b) => b.id === a.id)).map((a) => ({ id: a.id, name: a.ticket || a.id, why: refused[a.id] })));
+    // Each one that didn't go through is named at the top, beside those that did.
+    this.gone.set(list.filter((a) => refused[a.id]).map((a) => ({ id: a.id, name: a.ticket || a.id, why: refused[a.id] })));
   }
 }
