@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-385 cases. On a real tenant: 325 yes, 6 planned only, 38 not yet, 16 not needed there. A note says when only part of a case was tried.
+388 cases. On a real tenant: 325 yes, 6 planned only, 41 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -541,3 +541,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 383 | A connector rule is changed that sources have in their settings | The plan names the sources, and only the code counts as changed | ruleapproval | Not yet |
 | 384 | A source of Active Directory, Entra ID or SharePoint keeps its before and after rules in a list (nativeRules) | A rule that is missing stops the plan, the rule goes in before the source, and a changed rule names the source | needs, ruleapproval | Not yet |
 | 385 | A comparison is older than the hours in Settings | It is made again by itself, and the page says when. Objects that are being chosen stay chosen, and the new list is offered | versions | Not yet |
+| 386 | A source of Active Directory has a before or after script and talks to IQService without TLS | SailPoint skips the script without an error, so the plan says that it will not run and what to switch on | ruleapproval | Not yet |
+| 387 | Settings, SailPoint platform: the APIs the app uses | Each says where the app uses it and how long it works; only tenants that are connected are listed | apis | Not yet |
+| 388 | A personal access token has reached its end date, and a deployment or a rollback is started | It stops before anything is written and names the token as the reason | expiry | Not yet |

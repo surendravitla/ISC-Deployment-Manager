@@ -1589,6 +1589,9 @@ other than the one who sent it. Limit who can reach the app's server and its dat
   System Settings, Feature Settings, Approval Settings, Connector Rules): with Self Approval off, the admins and Privileged Action Approvers except
   the person whose access the app uses; with it on, only that person. Whoever approves needs an authenticator app. A rollback cancels a request
   that is still open.
+- **Before and after scripts of Active Directory and its like run only with TLS.** IQService skips them, without an error, while the source
+  talks to it without TLS or while its ScriptExecutor service is off. The plan says so for a source with TLS off
+  (`useTLSForIQService`); whether ScriptExecutor is on can only be seen on the IQService computer (`IQService.exe -g --enable ScriptExecutor`).
 - Objects are told apart by type and name. Lifecycle states also carry their identity profile ("Employees / Active"), and
   per-source settings their source. Where two objects still share a type and name, the plan is blocked and says so.
 - Machine accounts need SailPoint's machine identity license in both tenants; the plan is blocked for a tenant without it. The approval

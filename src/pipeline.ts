@@ -475,6 +475,13 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ? `${runs.length === 1 ? `Source ${runs[0]} has this rule in its settings` : `${runs.length} sources have this rule in their settings: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. The new code can change every account the next time ${runs.length === 1 ? 'the source loads or changes' : 'these sources load or change'} accounts. The app cannot run the code before that, so read the change.`
       : `No source in ${target.tenantName} has this rule in its settings.` });
   }
+  // Scripts of Active Directory and its like run in IQService, which refuses them without TLS. SailPoint gives no error for that.
+  const after = [...bundle.objects, ...targetExport.objects.filter((x) => !bundle.objects.some((b) => keyOf(b).toLowerCase() === keyOf(x).toLowerCase()))];
+  for (const it of after.filter((x) => x.self?.type === 'CONNECTOR_RULE' && /^Connector(?:Before|After)(?:Create|Modify|Delete)$/.test(String((x.object as any)?.type)))) {
+    const moves = (x: SpItem) => bundle.objects.includes(x), name = String(it.self?.name);
+    const plain = sourcesRunning(name, after.filter((x) => (moves(x) || moves(it)) && String((x.object as any)?.connectorAttributes?.useTLSForIQService) !== 'true'));
+    if (plain.length) pc.cautions.push({ id: `rule-tls:${keyOf(it)}`, key: keyOf(it), text: `${keyOf(it)} will not run on ${plain.join(', ')}: TLS for IQService is off there (useTLSForIQService). SailPoint then skips the script and shows no error. Switch on TLS, and the ScriptExecutor service on the IQService computer.` });
+  }
   for (const key of await alreadyWaiting(target, bundle.objects.map(keyOf), dirname(run.dir))) {
     pc.cautions.push({ id: `rule-waiting:${key}`, key, text: `${key} already has a change that waits for approval in ${target.tenantName}. SailPoint takes one change at a time, so this deployment would stop. Approve or reject that one first in SailPoint, under Approvals, Connector Rules.` });
   }

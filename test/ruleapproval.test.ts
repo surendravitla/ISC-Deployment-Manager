@@ -253,6 +253,11 @@ test('a changed rule: only the code counts as changed, and the plan says which s
   const p = new Run('runs/R50').load<{ modifies: Record<string, { path: string }[]>; cautions: { id: string; text: string }[] }>('plan.json');
   assert.deepEqual(Object.values(p.modifies)[0].map((c) => c.path), ['sourceCode.script']);
   assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^2 sources have this rule in their settings: Acme Directory, Acme HR\. The new code can change every account the next time these sources load/);
+  // Acme HR runs it elsewhere than in IQService only by mistake, so both are named; with TLS on neither is.
+  assert.match(p.cautions.find((c) => c.id.startsWith('rule-tls:'))?.text ?? '', /will not run on Acme Directory, Acme HR: TLS for IQService is off there/);
+  for (const n of ['Acme Directory', 'Acme HR']) (env.prd.objects[`SOURCE::${n}`].object as any).connectorAttributes.useTLSForIQService = true;
+  assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R51', '--ticket', 'R51', '--author', 'test-author'), 0);
+  assert.ok(!new Run('runs/R51').load<{ cautions: { id: string }[] }>('plan.json').cautions.some((c) => c.id.startsWith('rule-tls:')));
 });
 
 test('a changed rule approved after the checks is this deployment going live, not a change by somebody else', async () => {
