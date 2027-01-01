@@ -803,6 +803,8 @@ async function main() {
       check('it waits on the Approvals page', await card.locator('.badge:text-is("GitLab")').isVisible());
       await card.locator('input[type=checkbox]').check();
       await sam.locator('aside button:has-text("Approve")').click(); await sam.click('button:has-text("Yes, approve for Production")'); await sam.waitForSelector('text=Approved:');
+      await sam.click('button:has-text("Refresh")');
+      check('refreshed by hand, the message about the last decision is gone', await sam.waitForSelector('text=Approved:', { state: 'detached', timeout: 10000 }).then(() => true, () => false));
       const q = new URLSearchParams({ deployer: 'sam.git', planned: plan.created, bundle: plan.bundleHash });
       const yes = await (await fetch(`${w.url}/api/pipeline/deployments/GL-1/approvals?${q}`, { headers: { Authorization: `Bearer ${key}` } })).json();
       check('the pipeline gets the approval', yes.state === 'approved' && yes.approvals[0].approver === 'jordan.lee', JSON.stringify(yes).slice(0, 300));

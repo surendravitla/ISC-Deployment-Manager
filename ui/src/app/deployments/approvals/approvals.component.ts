@@ -77,6 +77,9 @@ export class ApprovalsComponent implements OnInit {
 
   ngOnInit(): void { void this.load(); }
 
+  /** Pressed by hand: what was said about the last decision goes as well. */
+  refresh(): void { this.done.set(null); this.gone.set([]); this.formError.set(null); void this.load(); }
+
   async load(): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
