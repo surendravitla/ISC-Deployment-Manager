@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-389 cases. On a real tenant: 332 yes, 6 planned only, 35 not yet, 16 not needed there. A note says when only part of a case was tried.
+391 cases. On a real tenant: 332 yes, 6 planned only, 37 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -545,3 +545,5 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 387 | Settings, SailPoint platform: the APIs the app uses | Each says where the app uses it and how long it works; only tenants that are connected are listed | apis | Not yet |
 | 388 | A personal access token has reached its end date, and a deployment or a rollback is started | It stops before anything is written and names the token as the reason | expiry | Yes, for a deployment and a rollback |
 | 389 | A changed source or connector rule on a source with many accounts | The plan, the page and the message say that no one changes when it is deployed, when it applies, and how many people have an account there | reach, ruleapproval | Not yet |
+| 390 | The sandbox is also the first tenant of the deployment path | From the sandbox, the next tenant a deployment may start at is compared and planned for. When there is none, the page says that there is nothing to move | notmoved | Not yet |
+| 391 | Access request applications that only the sandbox has | The comparison names them, to be made by hand | notmoved | Not yet |

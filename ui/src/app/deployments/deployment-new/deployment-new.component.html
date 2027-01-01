@@ -23,7 +23,7 @@
             <h2 id="step1">1. Choose objects</h2>
             <div class="actions">
               @if (scan()) { <span class="quiet"><strong>{{ selected().size | number }}</strong> of {{ counts().all | number }} chosen</span> }
-              <button class="btn" type="button" (click)="compare()" [disabled]="scanning() || planning()"><app-icon name="compare" />{{ from() === 'git' ? (scan() ? 'Read Git again' : 'Compare Git with ' + (caps()?.tenants?.target || 'the target')) : scan() ? 'Compare again' : 'Compare sandbox with ' + (caps()?.tenants?.target || 'the target') }}</button>
+              <button class="btn" type="button" (click)="compare()" [disabled]="scanning() || planning()"><app-icon name="compare" />{{ from() === 'git' ? (scan() ? 'Read Git again' : 'Compare Git with ' + (compareTarget() || 'the target')) : scan() ? 'Compare again' : 'Compare sandbox with ' + (compareTarget() || 'the target') }}</button>
             </div>
           </div>
           @if (caps()?.git; as g) {
@@ -44,6 +44,7 @@
           @if (scanning()) { <div class="panel-note busy" role="status"><span class="spin"></span>{{ scanStep() || 'Starting' }}...</div> }
           @if (scan() && otherRef() && !scanning()) { <div class="callout off" role="alert"><app-icon name="alert" [size]="20" /><div><p><strong>This list is of {{ otherRef() }}, not {{ gitRef() }}.</strong> Press "Read Git again" to compare {{ gitRef() }} before you plan.</p></div></div> }
           @if (!scanning() && scan(); as s) {
+            @if (s.source === s.target) { <div class="callout off" role="status"><app-icon name="alert" [size]="20" /><div><p><strong>{{ s.source }} is both the sandbox and the tenant to deploy to.</strong> There is nothing to move. Add another tenant under Settings, Deployment path, or take the objects from Git.</p></div></div> }
             <p class="panel-note">{{ s.source }}{{ s.git ? ' (' + s.git.ref + ')' : '' }} has <strong>{{ counts().new | number }} {{ counts().new === 1 ? 'object that is' : 'objects that are' }} new</strong> for {{ s.target }} and <strong>{{ counts().changed | number }} that {{ counts().changed === 1 ? 'differs' : 'differ' }}</strong> there.
               {{ s.onlyInTarget | number }} {{ s.onlyInTarget === 1 ? 'object exists' : 'objects exist' }} only in {{ s.target }}; deployments never delete them unless you choose one below.</p>
             @if (s.notMoved?.length) {
@@ -98,7 +99,7 @@
             @if (depsMissing().length || depsDiffer().length || deps()?.unresolved?.length) {
               <div class="needs" role="region" aria-label="Objects the chosen ones need">
                 @if (depsMissing().length) {
-                  <div class="needs-head"><app-icon name="alert" [size]="18" /><span><strong>The chosen objects need {{ depsMissing().length }} more that {{ caps()?.tenants?.target || 'the target' }} doesn't have:</strong> {{ needed() }}</span>
+                  <div class="needs-head"><app-icon name="alert" [size]="18" /><span><strong>The chosen objects need {{ depsMissing().length }} more that {{ compareTarget() || 'the target' }} doesn't have:</strong> {{ needed() }}</span>
                     <button class="btn" type="button" (click)="addDependencies(depKeys(depsMissing()))">Add all</button></div>
                   <details><summary>Show {{ depsMissing().length === 1 ? 'it' : 'them' }}</summary><ul class="plain">
                     @for (d of depsMissing(); track d.key) {
@@ -108,7 +109,7 @@
                   </ul></details>
                 }
                 @if (depsDiffer().length) {
-                  <details><summary>{{ depsDiffer().length }} more {{ depsDiffer().length === 1 ? 'is' : 'are' }} different in {{ caps()?.tenants?.target || 'the target' }} (optional)</summary>
+                  <details><summary>{{ depsDiffer().length }} more {{ depsDiffer().length === 1 ? 'is' : 'are' }} different in {{ compareTarget() || 'the target' }} (optional)</summary>
                     <p>The target's version stays in use unless you add it.</p>
                     <div class="actions">@for (d of depsDiffer(); track d.key) { <button type="button" class="btn" (click)="addDependencies([d.key])"><app-icon name="plus" />{{ splitKey(d.key).name }}</button> }</div></details>
                 }
@@ -119,7 +120,7 @@
             }
             <div class="panel-body">
               <label class="tick"><input type="checkbox" [ngModel]="includeDeps() !== false" (ngModelChange)="includeDeps.set($event ? 'required' : false)">
-                <span>When planning, add anything still missing automatically <span class="sub">Checked again against {{ caps()?.tenants?.target || 'the target' }} at planning time; the plan lists what was added.</span></span></label>
+                <span>When planning, add anything still missing automatically <span class="sub">Checked again against {{ compareTarget() || 'the target' }} at planning time; the plan lists what was added.</span></span></label>
               @if (s.targetOnly?.length) {
                 <details><summary>Only in {{ s.target }}: {{ s.targetOnly!.length | number }}</summary>
                   <p class="quiet">Deployments never delete these unless you choose one here. Roles, access profiles and sources of a retired application can be chosen together: the plan deletes them in the right order.{{ features()['deletes'] && features()['retire'] ? '' : ' An admin switches deletes on under Settings, Features.' }}</p>
@@ -143,7 +144,7 @@
               }
             </div>
           } @else if (!scanning()) {
-            <p class="panel-note">Start by comparing {{ from() === 'git' ? 'the files in Git' : 'the sandbox' }} with {{ caps()?.tenants?.target || 'the target' }}. It {{ from() === 'git' ? 'reads one commit and the target' : 'reads both tenants' }} and usually takes a minute or two.</p>
+            <p class="panel-note">Start by comparing {{ from() === 'git' ? 'the files in Git' : 'the sandbox' }} with {{ compareTarget() || 'the target' }}. It {{ from() === 'git' ? 'reads one commit and the target' : 'reads both tenants' }} and usually takes a minute or two.</p>
           }
         </section>
 

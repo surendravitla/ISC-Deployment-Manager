@@ -461,6 +461,8 @@ export interface Capabilities {
   notifications: string[];
   ticket: { system: string; connected: boolean; requireApproved: boolean; postUpdates: boolean };
   tenants: { source: string | null; target: string | null };
+  /** The stage a new deployment starts at, by where its objects come from. */
+  startAt?: { sandbox: string; git: string };
   defaultCanaries: string[];
   requireTicket: boolean;
   resumeAfterWait?: boolean;

@@ -47,7 +47,9 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
 
   async chooseFrom(from: 'sandbox' | 'git'): Promise<void> {
     if (from === this.from()) return;
+    const began = this.startAt();
     this.from.set(from);
+    if (this.stage() === began) this.stage.set(this.startAt());
     this.newer.set(null);
     this.selected.set(new Set());
     this.deletes.set(new Set());
@@ -206,6 +208,10 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
   /** Deployments that already hold some of the chosen objects. */
   readonly overlaps = signal<{ id: string; ticket: string; keys: string[] }[]>([]);
   readonly other = signal<string | null | undefined>(undefined);
+  /** The tenant the list is compared with: where a deployment from here starts. */
+  readonly compareTarget = computed(() => this.tenantOf(this.startAt()) || this.caps()?.tenants?.target);
+  private readonly startAt = computed(() => this.caps()?.startAt?.[this.from()] ?? this.caps()?.stages?.[0]?.name ?? '');
+  private tenantOf(stage: string): string | undefined { return (this.caps()?.stages ?? []).find((x) => x.name === stage)?.tenant ?? undefined; }
   readonly targetName = computed(() => {
     const st = (this.caps()?.stages ?? []).find((x) => x.name === this.stage());
     return st?.tenant || this.caps()?.tenants?.target || 'the target tenant';
@@ -299,7 +305,7 @@ export class DeploymentNewComponent implements OnInit, OnDestroy {
       if (caps.deployFrom === 'git') await this.chooseFrom('git');
       this.canaries.set((caps.defaultCanaries ?? []).join('\n'));
       if (caps.checks) this.checks.set({ ...caps.checks.defaults });
-      this.stage.set(caps.stages?.[0]?.name ?? '');
+      this.stage.set(this.startAt());
       this.templates.set(await this.api.templates().catch(() => []));
       // "Plan again without it" on a deployment: the same objects, ticket and title, less what was left out.
       const replan = (typeof history !== 'undefined' ? history.state?.replan : null) as {

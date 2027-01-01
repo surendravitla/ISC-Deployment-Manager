@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { getDeployment, getScan, startDeploy, startPlan, startScan } from '../src/engine';
+import { capabilities, getDeployment, getScan, startDeploy, startPlan, startScan } from '../src/engine';
 import { waitForJob } from '../src/jobs';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
@@ -45,4 +45,19 @@ test('the members of a governance group belong to each tenant: nobody has to be 
   const b = await plan('G2');
   assert.deepEqual(b.plan.modifies['GOVERNANCE_GROUP::Acme Reviewers'].map((c: any) => c.path), ['description']);
   assert.ok(b.plan.kept?.some((x: string) => /keeps its own members/.test(x)), JSON.stringify(b.plan.kept));
+});
+
+test('the sandbox is also the first tenant of the path, where files of Git go: from the sandbox the next tenant is compared and planned for, never itself', async () => {
+  const path = (requires_previous: boolean) => writeFileSync(o().policyPath, JSON.stringify({ min_approvals: 0, checks: { import_preview: false }, stages: [{ name: 'first', target_prefix: 'ISC_SRC' }, { name: 'production', target_prefix: 'ISC_DST', requires_previous }] }));
+  path(false);
+  const s = await scan();
+  assert.deepEqual([s.source, s.target], [env.sbx.name, env.prd.name]);
+  assert.equal(s.objects.find((x: any) => x.key === 'TRANSFORM::New Transform').status, 'new');
+  assert.deepEqual((await capabilities(o(), who)).startAt, { sandbox: 'production', git: 'first' });
+  const j = await startPlan(o(), who, { ticket: 'P1', title: 'P1', keys: ['TRANSFORM::New Transform'], canaries: [] } as any);
+  await waitForJob(o().dataDir, j.id);
+  assert.equal((await getDeployment(o(), j.deploymentId, who)).plan.target, env.prd.name);
+  // A stage that takes only what was verified before it is not entered from the side.
+  path(true);
+  assert.equal((await capabilities(o(), who)).startAt.sandbox, 'first');
 });

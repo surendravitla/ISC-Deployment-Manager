@@ -172,6 +172,15 @@ function stageNamed(o: EngineOptions, name?: string | null): Stage {
   return st;
 }
 
+/**
+ * Where a new deployment starts. The sandbox can be a tenant of the path as well, when files of Git go there first: nothing is moved from a
+ * tenant to itself, so the next stage a deployment may start at is meant.
+ */
+function firstStage(o: EngineOptions, git = false): Stage {
+  const list = stages(o), from = git ? undefined : client(o, 'source')?.tenantName;
+  return (from && list.find((st, i) => { const to = i === 0 || st.requires_previous === false ? stageClient(st)?.tenantName : undefined; return !!to && !sameTenant(to, from); })) || list[0];
+}
+
 function stageClient(st: Stage): IscClient | null {
   try {
     return IscClient.fromEnv(st.target_prefix);
@@ -622,6 +631,8 @@ export interface Capabilities {
   roles: { authors: string; approvers: string; deployers: string };
   notifications: string[];
   ticket: { system: string; connected: boolean; requireApproved: boolean; postUpdates: boolean };
+  /** The stage a new deployment starts at, by where its objects come from. */
+  startAt: { sandbox: string; git: string };
   tenants: { source: string | null; target: string | null };
   defaultCanaries: string[];
   requireTicket: boolean;
@@ -686,6 +697,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
     ticket: { system: p.ticket.system, connected: ticketSystemReady(p), requireApproved: p.ticket.require_approved, postUpdates: p.ticket.post_updates },
     tenants: { source: client(o, 'source')?.tenantName ?? null, // The first tenant of the path is what is compared and deployed to; the connection people sign in with can be another one.
       target: (stages(o)[0] ? stageClient(stages(o)[0])?.tenantName : undefined) ?? target?.tenantName ?? null },
+    startAt: { sandbox: firstStage(o).name, git: firstStage(o, true).name },
     defaultCanaries: p.default_canaries,
     requireTicket: p.require_ticket,
     resumeAfterWait: p.resume_after_wait !== false,
@@ -1358,7 +1370,7 @@ export function getScan(o: EngineOptions, git = false): ScanResult | null {
   if (!s) return null;
   // Made before the connections or the deployment path were changed: a list of other tenants says nothing about these.
   const source = client(o, 'source')?.tenantName;
-  const target = stageClient(stages(o)[0])?.tenantName;
+  const target = stageClient(firstStage(o, git))?.tenantName;
   const other = (was: string, now?: string) => !!was && !!now && !sameTenant(was, now);
   return other(s.target, target) || (!git && other(s.source, source)) ? null : s;
 }
@@ -1389,7 +1401,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
 function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: string }): (step: (s: string) => void) => Promise<object> {
   const src = from.git ? null : needClient(o, 'source');
   // What a deployment would go to: the first tenant of the path, whichever connection that is.
-  const dst = needStageClient(stages(o)[0]);
+  const st0 = firstStage(o, !!from.git), dst = needStageClient(st0);
   // Reading the policy applies Features, so the types an admin switched on are compared too.
   const policy = policyOf(o);
   const types = undefined;
@@ -1400,7 +1412,7 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
     const raw = src ? await exportConfig(src, types, 'iscdm compare (sandbox)') : await fromGit(o, from.ref ?? '');
     const git = originOf(raw);
     // Placeholders become the target's values, as a plan would fill them, so they don't count as differences.
-    const sandbox = git ? fillPlaceholders(raw, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [stages(o)[0].name, dst.tenantName]).bundle : raw;
+    const sandbox = git ? fillPlaceholders(raw, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [st0.name, dst.tenantName]).bundle : raw;
     // A source's files and a branding's logos go with it; a finished connector is chosen by itself.
     sandbox.objects = sandbox.objects.filter((it) => !['CONNECTOR_FILE', 'BRANDING_LOGO'].includes(String(it.self?.type)));
     step(`Reading ${dst.tenantName}`);
@@ -1408,7 +1420,6 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
     const target = await exportConfig(dst, types, 'iscdm compare (target)', undefined, undefined, sandbox.objects.map(keyOf));
     step('Comparing');
     // As a plan would write it: this tenant's own values and a free priority are no differences.
-    const st0 = stages(o)[0];
     const own = git ? sandbox : applyTenantValues(substitute(sandbox, policy.environments?.[st0.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? []).bundle, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [st0.name, dst.tenantName]).bundle;
     const chosen = owners.length ? applyOwners(own, owners).bundle : own;
     const kept = git ? chosen : ownValues(chosen, target, { keep: true, values: featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], tenants: [st0.name, dst.tenantName], applied: [] }).bundle;
@@ -1621,7 +1632,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
   const policy = policyOf(o);
   const ticket = (req.ticket || '').trim();
   if (policy.require_ticket && !ticket) throw new EngineError('Enter the change ticket.', 400);
-  const stage = stageNamed(o, req.stage);
+  const stage = req.stage || req.gitRef || req.previousRun || req.restore ? stageNamed(o, req.stage) : firstStage(o);
   const list = stages(o);
   const idx = list.findIndex((x) => x.name === stage.name);
   let previous: ReturnType<typeof previousState> | undefined;
