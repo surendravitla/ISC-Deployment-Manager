@@ -89,12 +89,13 @@ test("the app's own calls: SailPoint's deprecated header and an older path used 
   // The new path isn't there on this tenant, and the older one answers with SailPoint's header.
   prd.answers.set('GET /workflow-library/v1/actions', { status: 404, body: {} });
   prd.answers.set('GET /v3/workflow-library/actions', { status: 200, body: [], headers: { 'X-Deprecated': 'true' } });
-  prd.answers.set('GET /workflow-library/v1/triggers', { status: 200, body: [] });
+  prd.answers.set('GET /workflow-library/v1/triggers', { status: 200, body: [], headers: { 'X-Deprecated': 'true' } });
   const policy = { extras: { features: { workflow_route: true, deprecation_notes: true } } };
   assert.equal(await plan('CHG43', ['WORKFLOW::Acme Notify'], policy), 0);
   assert.equal(await plan('CHG44', ['WORKFLOW::Acme Notify'], policy), 0);
   const own = json('runs/CHG44/plan.json').deprecations.items.filter((d: { key: string }) => !d.key).map((d: { what: string }) => d.what);
-  assert.ok(own.some((w: string) => /marks .*workflow-library.* as deprecated/.test(w)), own.join(' | '));
+  assert.ok(own.some((w: string) => /marks GET \/workflow-library\/v1\/triggers as deprecated/.test(w)), own.join(' | '));
+  assert.ok(!own.some((w: string) => /marks GET \/v3/.test(w)), 'the reserve is said once, as a reserve');
   assert.ok(own.some((w: string) => /doesn't answer \/workflow-library\/v1\/actions yet, so the app used \/v3\/workflow-library\/actions/.test(w)), own.join(' | '));
 });
 
