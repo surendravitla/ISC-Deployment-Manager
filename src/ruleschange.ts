@@ -46,7 +46,7 @@ const flat = (r: Rules): Map<string, string> => {
 };
 /** What changes, in the words of the Settings page. */
 export function rulesDiff(before: Rules, after: Rules): PendingRules['lines'] {
-  const a = flat(before), b = flat(after), out = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).map((k): [string, string, string] => [k, a.get(k) ?? 'not there', b.get(k) ?? 'not there']);
+  const a = flat(before), b = flat(after), out = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).map((k): [string, string, string] => [k, a.get(k) ?? 'none', b.get(k) ?? 'none']);
   return out.length || rulesHash(before) === rulesHash(after) ? out : [['Deployment path', 'as it was', 'other connections or settings of a target']];
 }
 

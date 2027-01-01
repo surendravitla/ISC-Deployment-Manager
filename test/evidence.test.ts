@@ -25,3 +25,9 @@ test('no point is a guess: none says might, could, probably or looks like', () =
   }
   assert.deepEqual(bad, []);
 });
+
+test('every step in the activity of a deployment has words of its own, on the page and in the report', () => {
+  const events = new Set(['engine', 'lifecycle', 'pipeline', 'cli'].flatMap((f) => [...read(f).matchAll(/\.audit\('([a-z-]+)'/g)].map((m) => m[1])));
+  for (const f of [read('report'), readFileSync(join(root, 'ui', 'src', 'app', 'deployments', 'deployments.utils.ts'), 'utf8')])
+    assert.deepEqual([...events].filter((e) => !f.includes(`'${e}':`) && !new RegExp(`[ {]${e}:`).test(f)), []);
+});

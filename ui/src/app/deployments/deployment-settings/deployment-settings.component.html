@@ -391,7 +391,7 @@
             @for (x of strictness; track x.id) {
               <label class="tick"><input type="radio" name="strictness" [value]="x.id" [checked]="strictnessNow() === x.id" [disabled]="x.id === 'custom' && strictnessNow() !== 'custom'" (change)="setStrictness(x.id)"><span><strong>{{ x.label }}</strong><span class="sub">{{ x.detail }}</span></span></label>
             }
-            <p class="quiet small">This fills in the levels and rules further down. Change one of them, and this shows Custom.</p>
+            <p class="quiet small">This fills in the levels and rules further down. Change them so that they no longer fit, and this shows Custom.</p>
           </fieldset>
           <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in; for admins, empty means SailPoint tenant admins only. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
