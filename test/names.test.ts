@@ -1,13 +1,14 @@
 // Objects with another name in the target: found, compared, deployed, checked, rolled back and known again after somebody renamed them.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { main } from '../src/cli';
 import { getDeployment, getScan, startPlan, startScan } from '../src/engine';
 import { validateExtras } from '../src/extras';
 import { waitForJob } from '../src/jobs';
-import { NamePair, Names, applyNames, byRule, pairsFor } from '../src/names';
+import { NamePair, Names, applyNames, byRule, pairsFor, rememberPairs, thereOf } from '../src/names';
+import { Run } from '../src/run';
 import { item } from '../src/testing/fakeTenant';
 import { Env, cli, setup } from './helpers';
 
@@ -31,7 +32,7 @@ test('a rule: the whole name, a pattern, a kind, and which one counts', () => {
 
 test('a remembered pair: known by its id under any name, in either tenant; one that is gone is forgotten', () => {
   const pair: NamePair = { type: 'SOURCE', from: 'HR-NonProd', fromId: hex(1), to: 'HR-Prod', toId: hex(2), at: '' };
-  const there = (name?: string) => new Map(name ? [[hex(2), name]] : []);
+  const there = (name?: string) => thereOf({ objects: name ? [item('SOURCE', name, {}, hex(2))] : [] }, ['SOURCE']);
   const of = (name: string, id: string | undefined, now?: string) => new Names([rule('*-NonProd', '*-Live')], [pair], T, there(now)).of('SOURCE', name, id);
   assert.deepEqual(of('HR-NonProd', hex(1), 'HR-Prod'), { from: 'HR-NonProd', to: 'HR-Prod', why: 'pair' });
   assert.equal(of('Renamed here', hex(1), 'HR-Prod')?.to, 'HR-Prod');
@@ -62,16 +63,24 @@ test('everything in an object that names another one follows; code and sentences
   assert.equal(of('IDENTITY_PROFILE::Staff-Prod').identityAttributeConfig.attributeTransforms[0].transformDefinition.attributes.name, 'Map-Prod');
   assert.deepEqual([of('LIFECYCLE_STATE::Staff-Prod / active').name, of('LIFECYCLE_STATE::Staff-Prod / active').identityProfileRef.name], ['active', 'Staff-Prod']);
   assert.equal(of('SOD_POLICY::Two-Prod').policyQuery, '@access(source.name:"HR-Prod") AND @access(name:"Other")');
-  assert.equal(of('WORKFLOW::Flow-Prod').definition.steps.Compare.choiceList[0].variableB, 'HR-Prod');
+  // The same words can be a department: nobody but a person knows.
+  assert.equal(of('WORKFLOW::Flow-Prod').definition.steps.Compare.choiceList[0].variableB, 'HR-NonProd');
   assert.equal(of('NOTIFICATION_TEMPLATE::x (EMAIL, en)').name, 'x-NonProd');
-  assert.deepEqual(r.left.map((x) => [x.key, x.name]), [['WORKFLOW::Flow-Prod', 'HR-NonProd'], ['CONNECTOR_RULE::Map-Prod', 'HR-NonProd']]);
-  assert.equal((text.match(/-NonProd/g) ?? []).length - (text.match(/"was":"[^"]*-NonProd/g) ?? []).length, 3, 'the sentence, the code and the template');
+  assert.deepEqual(r.questions.map((x) => [x.kind, x.key, x.path, x.from, x.to]), [
+    ['text', 'WORKFLOW::Flow-Prod', 'definition.steps.Compare.choiceList[0].variableB', 'HR-NonProd', 'HR-Prod'],
+    ['text', 'WORKFLOW::Flow-Prod', 'definition.steps.Mail.attributes.body', 'HR-NonProd', 'HR-Prod'],
+    ['code', 'CONNECTOR_RULE::Map-Prod', 'sourceCode.script', 'HR-NonProd', 'HR-Prod']]);
+  assert.equal((text.match(/-NonProd/g) ?? []).length - (text.match(/"was":"[^"]*-NonProd/g) ?? []).length, 4, 'two texts, the code and the template');
+  const yes = applyNames(doc, new Names([rule('*-NonProd', '*-Prod')], [], T), Object.fromEntries(r.questions.map((q) => [q.id, 'yes'])));
+  const flow = yes.bundle.objects.find((x) => x.self!.type === 'WORKFLOW')!.object as any;
+  assert.deepEqual([flow.definition.steps.Compare.choiceList[0].variableB, flow.definition.steps.Mail.attributes.body], ['HR-Prod', 'A new account on HR-Prod was made.']);
+  assert.match(JSON.stringify(yes.bundle.objects.find((x) => x.self!.type === 'CONNECTOR_RULE')), /lookup\(.{0,2}HR-NonProd/, 'code is never changed');
 });
 
 test('settings: what can not work is refused, each with its reason', () => {
   const say = (list: object[]) => validateExtras({ object_names: list }).problems;
   assert.deepEqual(say([rule('*-NonProd', '*-Prod'), rule('HR', 'People', 'SOURCE')]), []);
-  for (const [bad, why] of [[rule('*', '*-Prod'), /stands for every object/], [rule('*a*', '*'), /one \* at most/], [rule('*-NonProd', 'Prod'), /needs a \* too/], [rule('HR', '*-Prod'), /has none/], [rule('', 'x'), /enter the name/], [rule('x', 'y', 'ORG_CONFIG'), /no name of their own/]] as [object, RegExp][]) assert.match(say([bad]).join(), why);
+  for (const [bad, why] of [[rule('*', '*-Prod'), /stands for every object/], [rule('*a*', '*'), /one \* at most/], [rule('*-NonProd', 'Prod'), /needs a \* too/], [rule('HR', '*-Prod'), /has none/], [rule('', 'x'), /enter the name/], [rule('x', 'y', 'ORG_CONFIG'), /no name of their own/], [rule('x', 'y', 'RULE'), /SailPoint has to review it again/]] as [object, RegExp][]) assert.match(say([bad]).join(), why);
   assert.match(say([rule('HR', 'a'), rule('hr', 'b')]).join(), /listed twice/);
 });
 
@@ -177,7 +186,8 @@ test('two that would get one name stop the plan; a name that is there from befor
   const q = await plan('C2', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
   const texts = q.cautions.map((x: any) => x.text).join('\n');
   assert.match(texts, /CONNECTOR_RULE::Map-NonProd is deployed as CONNECTOR_RULE::Map-Prod, and .* also has an object with the name Map-NonProd\. .*there will be two/);
-  assert.match(texts, /CONNECTOR_RULE::Map-Prod contains the name "HR-NonProd" in its text or code \(sourceCode\.script\)/);
+  assert.notEqual(q.rc, 0);
+  assert.match(q.blockers.join(), /CONNECTOR_RULE::Map-Prod contains the name "HR-NonProd" in its code \(sourceCode\.script\)\. .*confirm/);
 });
 
 test('switched off: names stay, and nothing is looked up', async () => {
@@ -201,8 +211,82 @@ test('in the app: the comparison shows both names, what is needed comes along, a
   assert.ok(!getScan(o)!.targetOnly!.some((x) => x.key === 'ROLE::Viewer-Prod'), 'not said to be only in production');
   const p = await startPlan(o, who, { ticket: 'A1', title: 'A1', keys: ['ROLE::Viewer-NonProd'], canaries: [], includeDependencies: 'required' } as any);
   assert.equal((await waitForJob(o.dataDir, p.id)).status, 'succeeded');
+  // A pattern found an object that is there already: a person says that it is the same one.
+  const first = await getDeployment(o, p.deploymentId, who), ask = first.plan.nameQuestions!;
+  assert.match((first.plan.blockers ?? []).join(), /Viewer-NonProd links to the existing object ROLE::Viewer-Prod in .* and would change it\. Confirm/);
+  assert.deepEqual(ask.map((q) => [q.kind, q.from, q.to]), [['link', 'Viewer-NonProd', 'Viewer-Prod']]);
+  const again = await startPlan(o, who, { ticket: 'A1', title: 'A1', keys: ['ROLE::Viewer-NonProd'], canaries: [], includeDependencies: 'required', replace: p.deploymentId, nameAnswers: { [ask[0].id]: 'yes' } } as any);
+  assert.equal((await waitForJob(o.dataDir, again.id)).status, 'succeeded');
   const d = await getDeployment(o, p.deploymentId, who);
   assert.deepEqual([d.plan.blockers ?? [], d.plan.adds.filter((k: string) => /^(SOURCE|ACCESS_PROFILE)::/.test(k)).sort(), Object.keys(d.plan.modifies)], [[], ['ACCESS_PROFILE::Read-Prod', 'SOURCE::HR-Prod'], ['ROLE::Viewer-Prod']]);
   assert.ok(!existsSync(join(o.dataDir, 'name-pairs.json')) && !pairsFor(o.dataDir, env.prd.name).length, 'a plan alone remembers nothing');
+});
+
+test('an object that was paired and is gone is said before it is made again; one a rollback took away is not', async () => {
+  build(); policy(ALL);
+  await ship('G1', ['PASSWORD_POLICY::Strong-NonProd']);
+  delete env.prd.objects['PASSWORD_POLICY::Strong-Prod'];
+  const p = await plan('G2', ['PASSWORD_POLICY::Strong-NonProd']);
+  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /Strong-NonProd was deployed as PASSWORD_POLICY::Strong-Prod on \d{4}-\d\d-\d\d\. That object no longer exists in .*This deployment creates it again\./);
+  await ship('G3', ['PASSWORD_POLICY::Strong-NonProd']);
+  await ok('rollback', '--run', 'runs/G3', '--actor', 'd', '--reason', 'x', '--delete-added');
+  assert.doesNotMatch((await plan('G4', ['PASSWORD_POLICY::Strong-NonProd'])).cautions.map((x: any) => x.text).join('\n'), /no longer exists/);
+});
+
+test('a cloud rule keeps its name, and so does everything that names it', async () => {
+  build();
+  env.sbx.add(item('RULE', 'Corr-NonProd', { name: 'Corr-NonProd', sourceCode: { version: '1.0', script: 'x' } }));
+  env.prd.add(item('RULE', 'Corr-NonProd', { name: 'Corr-NonProd', sourceCode: { version: '1.0', script: 'x' } }));
+  (env.sbx.objects['IDENTITY_PROFILE::Staff-NonProd'].object as any).identityAttributeConfig.attributeTransforms.push({ identityAttributeName: 'title', transformDefinition: { type: 'rule', attributes: { name: 'Corr-NonProd' } } });
+  policy(ALL);
+  const p = await plan('CR', ['RULE::Corr-NonProd', 'IDENTITY_PROFILE::Staff-NonProd', 'TRANSFORM::Mail-NonProd', 'SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
+  const b = new Run('runs/CR').load<any>('bundle.json');
+  assert.ok(b.objects.some((x: any) => x.self.type === 'RULE' && x.self.name === 'Corr-NonProd'));
+  assert.equal(b.objects.find((x: any) => x.self.type === 'IDENTITY_PROFILE').object.identityAttributeConfig.attributeTransforms[1].transformDefinition.attributes.name, 'Corr-NonProd');
+  assert.match(p.cautions.map((x: any) => x.text).join('\n'), /RULE::Corr-NonProd keeps its name\. .*SailPoint has to review it again/);
+});
+
+test('a value for one object is kept under its name in the sandbox and holds under the other one', async () => {
+  build();
+  (env.sbx.objects['SOURCE::HR-NonProd'].object as any).connectorAttributes.url = 'https://test.acme.example';
+  const value = (key: string) => ({ tenant_values: [{ name: 'HR_URL', types: [key], path: '$.connectorAttributes.url', any: true, values: { target: 'https://live.acme.example' } }] });
+  for (const [i, key] of ['SOURCE::HR-NonProd', 'SOURCE::HR-Prod'].entries()) {
+    policy(ALL, value(key));
+    const q = json('policy.json'); q.extras.features.tenant_values = true; writeFileSync('policy.json', JSON.stringify(q));
+    await plan(`V${i}`, ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
+    const url = new Run(`runs/V${i}`).load<any>('bundle.json').objects.find((x: any) => x.self.type === 'SOURCE').object.connectorAttributes.url;
+    assert.equal(url, i ? 'https://test.acme.example' : 'https://live.acme.example', key);
+  }
+});
+
+test('what is only in production: an object with another name is none of it', async () => {
+  const keys = build(); policy(ALL);
+  await ship('D1', keys);
+  env.prd.add(item('ROLE', 'Nobody has this', { name: 'Nobody has this', description: 'x', enabled: true, owner: { ...owner, id: 'u1' }, accessProfiles: [], entitlements: [] }));
+  const o = { runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') }, who = { name: 'avery', identityId: 'id-avery' };
+  mkdirSync(o.dataDir, { recursive: true });
+  writeFileSync(o.policyPath, readFileSync('policy.json')); delete process.env.ISCDM_POLICY;
+  rememberPairs(o.dataDir, env.prd.name, pairsFor(env.dir, env.prd.name));
+  const j = await startScan(o, who); await waitForJob(o.dataDir, j.id);
+  assert.deepEqual(getScan(o)!.targetOnly!.map((x) => x.key).filter((k) => /-Prod|Nobody/.test(k)), ['ROLE::Nobody has this']);
+  const p = await startPlan(o, who, { ticket: 'D2', title: 'D2', keys: ['ROLE::Viewer-NonProd'], canaries: [] } as any); await waitForJob(o.dataDir, p.id);
+  assert.deepEqual((await getDeployment(o, p.deploymentId, who)).plan.coverage!.targetOnly.map((x) => x.key), ['ROLE::Nobody has this']);
+});
+
+test('a pipeline without a memory says so; with the file of the repository it knows the objects', async () => {
+  build(); policy(ALL);
+  await ship('P1', ['PASSWORD_POLICY::Strong-NonProd']);
+  const pairs = readdirSync('.', { recursive: true }).map(String).find((f) => f.endsWith('name-pairs.json'))!, kept = readFileSync(pairs, 'utf8');
+  rmSync(pairs);
+  env.prd.objects['PASSWORD_POLICY::Called'] = { ...env.prd.objects['PASSWORD_POLICY::Strong-Prod'], self: { ...env.prd.objects['PASSWORD_POLICY::Strong-Prod'].self, name: 'Called' }, object: { ...env.prd.objects['PASSWORD_POLICY::Strong-Prod'].object, name: 'Called' } };
+  delete env.prd.objects['PASSWORD_POLICY::Strong-Prod'];
+  const a = await plan('P2', ['PASSWORD_POLICY::Strong-NonProd']);
+  assert.deepEqual(a.adds, ['PASSWORD_POLICY::Strong-Prod']);
+  assert.match(a.cautions.map((x: any) => x.text).join('\n'), /This pipeline does not know what was deployed/);
+  writeFileSync('kept.json', kept); process.env.ISCDM_NAME_PAIRS = 'kept.json';
+  try {
+    const b = await plan('P3', ['PASSWORD_POLICY::Strong-NonProd']);
+    assert.deepEqual([b.adds, b.cautions.filter((x: any) => x.id === 'name-pairs')], [[], []]);
+  } finally { delete process.env.ISCDM_NAME_PAIRS; }
 });
 void cli;

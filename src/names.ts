@@ -18,10 +18,14 @@ export interface NameRule { type: string; from: string; names: Record<string, st
 /** An object of the sandbox and the one of the target it was deployed as. */
 export interface NamePair { type: string; from: string; fromId: string; to: string; toId: string; at: string }
 /** An object that goes by another name: why says where the name comes from. */
-export interface Renamed { from: string; to: string; why: 'rule' | 'pair' }
+export interface Renamed { from: string; to: string; why: 'rule' | 'pair'; /** By a pattern: nobody wrote this very name down. */ guess?: boolean; /** What it was deployed as before is not in the target any more. */ gone?: NamePair }
+/** What is known of the target once it has been read: names by id, and which of its rules are cloud rules. */
+export interface There { ids: Map<string, string>; cloud: Set<string>; types: Set<string> }
+export const thereOf = (doc: ExportDoc, types?: string[]): There => ({ ids: new Map(doc.objects.filter((x) => x.self?.id).map((x) => [plainId(x.self!.id!), String(x.self!.name)])), cloud: new Set(doc.objects.filter((x) => x.self?.type === 'RULE').map((x) => String(x.self!.name).toLowerCase())), types: new Set(types ?? doc.objects.map((x) => String(x.self?.type))) });
+const plainId = (x: string): string => x.replace(/-/g, '').toLowerCase();
 
 /** Kinds whose name people choose. The others are settings of a tenant, or named by SailPoint. */
-export const NAMEABLE = new Set(['SOURCE', 'TRANSFORM', 'RULE', 'CONNECTOR_RULE', 'IDENTITY_PROFILE', 'ROLE', 'ACCESS_PROFILE', 'APPLICATION', 'WORKFLOW', 'FORM_DEFINITION', 'GOVERNANCE_GROUP',
+export const NAMEABLE = new Set(['SOURCE', 'TRANSFORM', 'CONNECTOR_RULE', 'IDENTITY_PROFILE', 'ROLE', 'ACCESS_PROFILE', 'APPLICATION', 'WORKFLOW', 'FORM_DEFINITION', 'GOVERNANCE_GROUP',
   'SOD_POLICY', 'PASSWORD_POLICY', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION', 'CUSTOM_CONNECTOR']);
 /** Named like the source they belong to, alone or with something behind it: "HR" and "HR / ACCOUNT_AGGREGATION". */
 const OF_SOURCE = new Set(['SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_MAPPING', 'SOURCE_SCHEDULE', 'MACHINE_SUBTYPE']);
@@ -30,12 +34,12 @@ const WITH_MORE = new Set(['SOURCE_SCHEDULE', 'MACHINE_SUBTYPE']);
 const typeOf = (k: string): string => k.split('::')[0];
 const nameOf = (k: string): string => k.split('::').slice(1).join('::');
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
-/** A rule of either kind covers both: SailPoint calls them both a rule where an object names one. */
-const fits = (rule: string, type: string): boolean => !rule || rule === type || (/RULE$/.test(rule) && /RULE$/.test(type));
+/** An object names a rule as RULE, whether it is a connector rule or a cloud rule. Only connector rules get another name. */
+const kindOf = (type: string): string => (type === 'RULE' ? 'CONNECTOR_RULE' : type);
 
 /** What a rule makes of a name, or null when it says nothing about it. */
 export function byRule(rule: NameRule, type: string, name: string, tenants: string[]): string | null {
-  if (!fits(rule.type, type)) return null;
+  if (rule.type && rule.type !== kindOf(type)) return null;
   const to = tenants.map((t) => rule.names[t]).find((x) => x !== undefined && x !== '');
   if (!to) return null;
   const at = rule.from.indexOf('*');
@@ -52,7 +56,8 @@ const HERE = 'target';
 export class Names {
   private readonly rules: NameRule[];
   private readonly seen = new Map<string, Renamed | null>();
-  constructor(rules: NameRule[], private readonly pairs: NamePair[], private readonly tenants: string[], private readonly there?: Map<string, string>) {
+  /** `cloud`: cloud rules among the objects themselves, in small letters. SailPoint reviews those, so they keep their name. */
+  constructor(rules: NameRule[], private readonly pairs: NamePair[], private readonly tenants: string[], private readonly there?: There, private readonly cloud: Set<string> = new Set()) {
     this.rules = [...rules].sort((a, b) => weight(b) - weight(a));
   }
 
@@ -60,9 +65,10 @@ export class Names {
 
   /** What an object of the sandbox is called in the target. `id`: its id in the sandbox. */
   of(type: string, name: string, id?: string): Renamed | null {
-    if (!NAMEABLE.has(type) || !name) return null;
+    if ((type !== 'RULE' && !NAMEABLE.has(type)) || !name) return null;
+    if (type === 'RULE' && (this.cloud.has(name.toLowerCase()) || this.there?.cloud.has(name.toLowerCase()))) return null;
     const sig = `${type}|${name}|${id ?? ''}`;
-    if (!this.seen.has(sig)) this.seen.set(sig, this.find(type, name, id));
+    if (!this.seen.has(sig)) this.seen.set(sig, this.find(kindOf(type), name, id));
     return this.seen.get(sig)!;
   }
 
@@ -70,13 +76,23 @@ export class Names {
   changes(): NameRule[] { return [...this.seen].flatMap(([sig, x]) => (x ? [{ type: sig.split('|')[0], from: x.from, names: { [HERE]: x.to } }] : [])); }
 
   private find(type: string, name: string, id?: string): Renamed | null {
-    const plain = (x: string) => x.replace(/-/g, '').toLowerCase(), mine = this.pairs.filter((p) => fits(p.type, type));
-    const pair = (id && mine.find((p) => p.fromId && plain(p.fromId) === plain(id))) || mine.find((p) => same(p.from, name) && (!id || !p.fromId));
-    // The name it has there now, when the target has been read already. One that is gone is no pair any more.
-    const to = pair ? (this.there ? this.there.get(plain(pair.toId)) : pair.to) : undefined;
+    const mine = this.pairs.filter((p) => p.type === type);
+    const pair = (id && mine.find((p) => p.fromId && plainId(p.fromId) === plainId(id))) || mine.find((p) => same(p.from, name) && (!id || !p.fromId));
+    // The name it has there now, when the target has been read already.
+    const to = pair ? (this.there?.types.has(type) ? this.there.ids.get(plainId(pair.toId)) : pair.to) : undefined, gone = pair && !to ? { gone: pair } : {};
     if (to) return to === name ? null : { from: name, to, why: 'pair' };
-    for (const r of this.rules) { const x = byRule(r, type, name, this.tenants); if (x) return x === name ? null : { from: name, to: x, why: 'rule' }; }
+    for (const r of this.rules) { const x = byRule(r, type, name, this.tenants); if (x) return x === name ? null : { from: name, to: x, why: 'rule', ...(r.from.includes('*') ? { guess: true } : {}), ...gone }; }
     return null;
+  }
+
+  /** A cloud rule whose name a rule in Settings would change. */
+  cloudWould(name: string): boolean { return this.rules.some((r) => { const x = byRule({ ...r, type: r.type }, 'CONNECTOR_RULE', name, this.tenants); return !!x && x !== name; }); }
+
+  /** What this object was deployed as before, when that one is gone. */
+  lost(type: string, name: string, id?: string): NamePair | null {
+    if (!this.there?.types.has(type)) return null;
+    const pair = this.pairs.find((p) => p.type === type && !!id && !!p.fromId && plainId(p.fromId) === plainId(id));
+    return pair && !this.there.ids.has(plainId(pair.toId)) ? pair : null;
   }
 
   /** The key an object has in the target. */
@@ -97,20 +113,25 @@ export class Names {
 }
 
 const RULE_FIELD = /rule$/i;
-/** Texts SailPoint reads as a search: a name stands there in quotation marks. */
-const SEARCHES = /(?:^|\.)(?:policyQuery|query|searchQuery|filter|filter\.\$|scope)$/i;
-/** Kinds whose texts can be the name of an object and nothing else says so: a comparison in a workflow, a choice in a form. */
+/** Where a search of SailPoint names a source or an identity profile. Another field with the same words, a department say, is something else. */
+const NAMED_IN_SEARCH: [RegExp, string][] = [[/((?:\bsource\.name|\bsourceName)(?:\.exact)?\s*:\s*)"((?:[^"\\]|\\.)*)"/g, 'SOURCE'], [/((?:\bidentityProfile\.name)(?:\.exact)?\s*:\s*)"((?:[^"\\]|\\.)*)"/g, 'IDENTITY_PROFILE']];
+/** Kinds where a text can be the name of an object, or a department that is called the same. Nobody but a person knows, so it is asked. */
 const SPEAKS = new Set(['WORKFLOW', 'FORM_DEFINITION', 'SOD_POLICY', 'TRIGGER_SUBSCRIPTION']);
 
-export interface NamesApplied { bundle: ExportDoc; applied: AppliedSubstitution[]; renamed: { key: string; to: string; why: Renamed['why'] }[]; left: { key: string; path: string; name: string }[] }
+/** Something only a person can answer. link: an object that is there already is taken for this one. text: a text in a workflow or form. code: a name in code, which stays. */
+export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code'; key: string; path?: string; from: string; to: string; answer?: NameAnswer }
+export type NameAnswer = 'yes' | 'no';
+export const questionId = (kind: string, key: string, path: string, name: string): string => [kind, key, path, name].join('|');
+
+export interface NamesApplied { bundle: ExportDoc; applied: AppliedSubstitution[]; renamed: { key: string; to: string; why: Renamed['why']; guess?: boolean }[]; questions: NameQuestion[]; cloudKept: string[]; gone: { key: string; pair: NamePair }[] }
 
 /**
- * Gives the objects the names of the target, and everything in them that names another object. `left`: places that hold such a name inside
- * the code of a rule or a longer text. They are not touched, and said.
+ * Gives the objects the names of the target, and everything in them that names another object. A text that only happens to be the same words
+ * is a question, answered under its id, and so is a name inside code.
  */
-export function applyNames(doc: ExportDoc, names: Names): NamesApplied {
-  const applied: AppliedSubstitution[] = [], renamed: NamesApplied['renamed'] = [], left: NamesApplied['left'] = [];
-  if (!names.any) return { bundle: doc, applied, renamed, left };
+export function applyNames(doc: ExportDoc, names: Names, answers: Record<string, NameAnswer> = {}): NamesApplied {
+  const applied: AppliedSubstitution[] = [], renamed: NamesApplied['renamed'] = [], questions: NameQuestion[] = [], cloudKept: string[] = [], gone: NamesApplied['gone'] = [];
+  if (!names.any) return { bundle: doc, applied, renamed, questions, cloudKept, gone };
   // Names that change, for texts that don't say of which kind they are. A name two kinds share with different results is not guessed.
   const loose = new Map<string, string | null>();
   for (const it of doc.objects) collect(it.object, String(it.self?.type), (type, name, id) => {
@@ -130,7 +151,7 @@ export function applyNames(doc: ExportDoc, names: Names): NamesApplied {
       const t = typeof n.type === 'string' ? n.type : '', out: Record<string, any> = {};
       for (const [k, v] of Object.entries(n)) {
         const p = path ? `${path}.${k}` : k;
-        if (k === 'name' && path && NAMEABLE.has(t)) out[k] = is(t, v, n.id, p);
+        if (k === 'name' && path && (NAMEABLE.has(t) || t === 'RULE')) out[k] = is(t, v, n.id, p);
         else if (k === 'name' && path && t === 'LIFECYCLE_STATE' && typeof v === 'string' && v.includes(' / ')) out[k] = nameOf(names.key(`LIFECYCLE_STATE::${v}`));
         else if (k === 'sourceName' || (k === 'applicationName' && SPEAKS.has(type))) out[k] = is('SOURCE', v, n.sourceId, p);
         else if (k === 'attributes' && t === 'reference' && typeof v === 'object' && v) out[k] = { ...walk(v, p), id: is('TRANSFORM', (v as any).id, undefined, `${p}.id`) };
@@ -144,43 +165,56 @@ export function applyNames(doc: ExportDoc, names: Names): NamesApplied {
       }
       return out;
     };
+    const ask = (kind: 'text' | 'code', path: string, from: string, next: string): boolean => {
+      const id = questionId(kind, to, path, from), answer = answers[id];
+      questions.push({ id, kind, key: to, path, from, to: next, ...(answer ? { answer } : {}) });
+      return kind === 'text' && answer === 'yes';
+    };
     const text = (v: string, path: string): string => {
-      if (!changing.size || v.length < 3) return v;
-      const whole = changing.get(v);
-      if (whole !== undefined) { if (SPEAKS.has(type) && !/(?:^|\.)(?:name|description|label|title)$/i.test(path)) return at(path, v, whole); return v; }
+      if (v.length < 3) return v;
       let out = v;
-      if (SEARCHES.test(path)) for (const [from, next] of changing) out = out.split(JSON.stringify(from)).join(JSON.stringify(next));
+      for (const [re, kind] of NAMED_IN_SEARCH) if (v.includes('ame')) out = out.replace(re, (all, head: string, n: string) => { const x = names.of(kind, n)?.to; return x ? `${head}"${x}"` : all; });
       if (out !== v) at(path, v, out);
-      if (path === 'name' || /(?:^|\.)description$/i.test(path)) return out;
-      for (const [from] of changing) if (holds(out, from)) left.push({ key: to, path, name: from });
+      if (path === 'name' || !changing.size || /(?:^|\.)(?:description|label|title)$/i.test(path)) return out;
+      for (const [from, next] of changing) {
+        if (!holds(out, from)) continue;
+        const speaks = SPEAKS.has(type);
+        if (!speaks && out === from) continue;
+        if (ask(speaks ? 'text' : 'code', path, from, next)) out = at(path, out, swap(out, from, next));
+      }
       return out;
     };
     const object: any = walk(it.object, '');
+    const before = names.lost(type, String(it.self?.name ?? ''), it.self?.id);
+    if (before) gone.push({ key: to, pair: before });
+    if (type === 'RULE' && names.cloudWould(String(it.self?.name ?? ''))) cloudKept.push(key);
     // Files of Git name what they refer to a second time, and hold a source as SailPoint's API returns it.
     const more: Record<string, unknown> = {};
     if (Array.isArray(it.references)) more.references = (it.references as any[]).map((x) => ({ ...x, name: names.of(String(x?.type), String(x?.name ?? ''), x?.id)?.to ?? x?.name }));
     if (it.api) more.api = { ...applyNames({ objects: [{ self: it.self, object: it.api as any }] } as unknown as ExportDoc, names).bundle.objects[0].object };
     if (to === key) return { ...it, ...more, object };
-    renamed.push({ key, to, why: names.of(type, String(it.self?.name ?? ''), it.self?.id)?.why ?? 'rule' });
+    const by = names.of(type, String(it.self?.name ?? ''), it.self?.id);
+    renamed.push({ key, to, why: by?.why ?? 'rule', ...(by?.guess ? { guess: true } : {}) });
     const name = nameOf(to);
     if (object && typeof object === 'object' && 'name' in object && !['LIFECYCLE_STATE'].includes(type)) object.name = name;
     return { ...it, ...more, was: it.was ?? key, self: { ...it.self, name }, object } as SpItem;
   });
-  return { bundle: { ...doc, objects }, applied, renamed, left };
+  return { bundle: { ...doc, objects }, applied, renamed, questions, cloudKept, gone };
 }
 
-/** A name inside a longer text, as a word of its own. */
-function holds(text: string, name: string): boolean {
-  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + 1)) {
-    if (!/[\p{L}\p{N}]/u.test(text[i - 1] ?? '') && !/[\p{L}\p{N}]/u.test(text[i + name.length] ?? '')) return true;
-  }
-  return false;
+/** Where a name stands in a text as a word of its own. */
+function places(text: string, name: string): number[] {
+  const out: number[] = [];
+  for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, i + name.length)) if (!/[\p{L}\p{N}]/u.test(text[i - 1] ?? '') && !/[\p{L}\p{N}]/u.test(text[i + name.length] ?? '')) out.push(i);
+  return out;
 }
+const holds = (text: string, name: string): boolean => places(text, name).length > 0;
+const swap = (text: string, name: string, next: string): string => places(text, name).reverse().reduce((t, i) => `${t.slice(0, i)}${next}${t.slice(i + name.length)}`, text);
 
 function collect(n: any, type: string, say: (type: string, name: string, id?: string) => void): void {
   if (Array.isArray(n)) { n.forEach((x) => collect(x, type, say)); return; }
   if (!n || typeof n !== 'object') return;
-  if (typeof n.type === 'string' && NAMEABLE.has(n.type) && typeof n.name === 'string') say(n.type, n.name, n.id ? String(n.id) : undefined);
+  if (typeof n.type === 'string' && (NAMEABLE.has(n.type) || n.type === 'RULE') && typeof n.name === 'string') say(n.type, n.name, n.id ? String(n.id) : undefined);
   if (typeof n.sourceName === 'string') say('SOURCE', n.sourceName, n.sourceId ? String(n.sourceId) : undefined);
   Object.values(n).forEach((x) => collect(x, type, say));
 }
@@ -194,7 +228,7 @@ export function clashes(doc: ExportDoc): { key: string; from: string[] }[] {
 
 /** What a plan decided about names, kept with the deployment: the deploy itself reads sources of the sandbox once more. */
 export const NAMES_FILE = 'names.json';
-export interface NamesKept { map: NameRule[]; renamed: NamesApplied['renamed']; left: NamesApplied['left'] }
+export interface NamesKept { map: NameRule[]; renamed: NamesApplied['renamed'] }
 export const keptNames = (k: NamesKept | null | undefined): Names => new Names(k?.map ?? [], [], [HERE]);
 
 /** Settings that name an object of the sandbox hold for it under its other name too. */
@@ -205,15 +239,24 @@ export function settingsNamed<T extends { tenant_values: { types: string[] }[]; 
     source_keeps: { ...x.source_keeps, sources: (x.source_keeps?.sources ?? []).flatMap((s) => more(`SOURCE::${s}`).map(nameOf)) } };
 }
 
-/** What somebody has to know about the names before approving. */
-export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string): { blockers: string[]; cautions: { id: string; key: string; text: string }[] } {
-  const has = new Set(there.objects.map((x) => keyOf(x).toLowerCase())), left = new Map<string, Set<string>>();
-  for (const x of n.left) left.set(`${x.key}|${x.name}`, (left.get(`${x.key}|${x.name}`) ?? new Set()).add(x.path));
+/** What somebody has to know or answer about the names before the deploy. `touched`: what is created or changed. */
+export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, touched: Set<string>, answers: Record<string, NameAnswer> = {}): { blockers: string[]; cautions: { id: string; key: string; text: string }[]; questions: NameQuestion[] } {
+  const has = new Set(there.objects.map((x) => keyOf(x).toLowerCase())), is = new Set([...touched].map((k) => k.toLowerCase()));
+  const links: NameQuestion[] = n.renamed.filter((r) => r.guess && has.has(r.to.toLowerCase())).map((r) => { const id = questionId('link', r.to, '', nameOf(r.key)), answer = answers[id]; return { id, kind: 'link', key: r.to, from: nameOf(r.key), to: nameOf(r.to), ...(answer ? { answer } : {}) }; });
+  const questions = [...links, ...n.questions.filter((q) => is.has(q.key.toLowerCase()))], open = (k: string) => questions.filter((q) => q.kind === k && q.answer !== 'yes');
   return {
-    blockers: clashes(n.bundle).map((c) => `${c.from.join(' and ')} would both become ${c.key} in ${tenant}. Change one of the names under Settings, Names per tenant, then plan again.`),
+    questions,
+    blockers: [
+      ...clashes(n.bundle).map((c) => `${c.from.join(' and ')} would both become ${c.key} in ${tenant}. Change one of the names under Settings, Names per tenant, then plan again.`),
+      ...open('link').map((q) => (q.answer === 'no' ? `${q.key} is another object, so ${q.from} can't be deployed under that name. Give it a name of its own under Settings, Names per tenant.`
+        : `${q.from} links to the existing object ${q.key} in ${tenant} and would change it. Confirm that it is the same object.`)),
+      ...open('code').map((q) => `${q.key} contains the name "${q.from}" in its code (${q.path}). In ${tenant} that object is "${q.to}", and the app doesn't change code. Correct the code, or confirm that it is right as it is.`),
+    ],
     cautions: [
       ...n.renamed.filter((r) => has.has(r.key.toLowerCase())).map((r) => ({ id: `name-twice:${r.to}`, key: r.to, text: `${r.key} is deployed as ${r.to}, and ${tenant} also has an object with the name ${nameOf(r.key)}. ${has.has(r.to.toLowerCase()) ? 'That one is left as it is.' : `${r.to} isn't there yet, so there will be two. If the one that is there is meant, rename it in ${tenant} first.`}` })),
-      ...[...left].map(([k, paths]) => { const at = k.lastIndexOf('|'), key = k.slice(0, at), name = k.slice(at + 1); return { id: `name-in-text:${key}:${name}`, key, text: `${key} contains the name "${name}" in its text or code (${[...paths].slice(0, 3).join(', ')}${paths.size > 3 ? ` and ${paths.size - 3} more` : ''}). It has another name in ${tenant}. The app doesn't change text or code, so check it.` }; }),
+      ...n.gone.map((g) => ({ id: `name-gone:${g.key}`, key: g.key, text: `${g.pair.from} was deployed as ${g.pair.type}::${g.pair.to} on ${g.pair.at.slice(0, 10)}. That object no longer exists in ${tenant}. ${has.has(g.key.toLowerCase()) ? `The app uses ${g.key}, which has the name now.` : 'This deployment creates it again.'}` })),
+      ...n.cloudKept.map((k) => ({ id: `name-cloud:${k}`, key: k, text: `${k} keeps its name. A cloud rule with another name is a new rule, and SailPoint has to review it again.` })),
+      ...[...new Set(open('text').filter((q) => q.answer !== 'no').map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no'); return { id: `name-text:${key}`, key, text: `${key} has ${l.length === 1 ? 'a text' : `${l.length} texts`} with the name of an object that is called something else in ${tenant}: ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')}. ${l.length === 1 ? 'It stays' : 'They stay'} as ${l.length === 1 ? 'it is' : 'they are'} unless you choose "Change it".` }; }),
     ],
   };
 }
@@ -221,7 +264,6 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string): { 
 // ------------------------------------------------------------------------------------------------- remembered pairs
 
 const fileOf = (dataDir: string): string => join(dataDir, 'name-pairs.json');
-const MOST = 20_000;
 
 export function readPairs(dataDir: string | null | undefined): Record<string, NamePair[]> {
   if (!dataDir) return {};
@@ -234,13 +276,14 @@ export const pairsFor = (dataDir: string | null | undefined, tenant: string): Na
 export function rememberPairs(dataDir: string, tenant: string, pairs: NamePair[]): void {
   if (!pairs.length) return;
   const all = readPairs(dataDir), ids = new Set(pairs.flatMap((p) => [`f${p.fromId}`, `t${p.toId}`]));
-  all[tenant] = [...(all[tenant] ?? []).filter((p) => !(p.fromId && ids.has(`f${p.fromId}`)) && !ids.has(`t${p.toId}`)), ...pairs].slice(-MOST);
+  all[tenant] = [...(all[tenant] ?? []).filter((p) => !(p.fromId && ids.has(`f${p.fromId}`)) && !ids.has(`t${p.toId}`)), ...pairs];
   makeDir(dataDir);
   writeAtomic(fileOf(dataDir), JSON.stringify(all));
 }
-export function forgetPair(dataDir: string, tenant: string, toId: string): void {
-  const all = readPairs(dataDir);
-  all[tenant] = (all[tenant] ?? []).filter((p) => p.toId !== toId);
+export function forgetPairs(dataDir: string, tenant: string, toIds: string[]): void {
+  const all = readPairs(dataDir), out = new Set(toIds);
+  if (!all[tenant]?.some((p) => out.has(p.toId))) return;
+  all[tenant] = all[tenant].filter((p) => !out.has(p.toId));
   if (!all[tenant].length) delete all[tenant];
   makeDir(dataDir);
   writeAtomic(fileOf(dataDir), JSON.stringify(all));

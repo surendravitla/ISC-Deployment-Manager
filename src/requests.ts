@@ -29,7 +29,7 @@ const ROUTES: Route[] = [
   route('POST', '/deployments', (o, v, _p, b) => E.startPlan(o, v, {
     ticket: text(b.ticket), title: text(b.title), keys: strings(b.keys), canaries: strings(b.canaries),
     checks: obj(b.checks) as any, stage: text(b.stage) || undefined, includeDependencies: deps(b.includeDependencies),
-    replace: text(b.replace) || undefined, restore: obj(b.restore) ? { run: text(obj(b.restore)!.run), side: obj(b.restore)!.side === 'after' ? 'after' : 'before' } : undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
+    replace: text(b.replace) || undefined, restore: obj(b.restore) ? { run: text(obj(b.restore)!.run), side: obj(b.restore)!.side === 'after' ? 'after' : 'before' } : undefined, gitRef: typeof b.gitRef === 'string' ? b.gitRef : undefined, nameAnswers: obj(b.nameAnswers) ? Object.fromEntries(Object.entries(obj(b.nameAnswers)!).filter(([, x]) => x === 'yes' || x === 'no')) as Record<string, 'yes' | 'no'> : undefined, exception: text(b.exception) || undefined, replaceSecrets: typeof b.replaceSecrets === 'boolean' ? b.replaceSecrets : undefined,
     workflowState: ['', 'follow', 'off'].includes(b.workflowState as string) ? b.workflowState as '' | 'follow' | 'off' : undefined,
     attachments: Array.isArray(b.attachments) ? b.attachments : undefined, deletes: strings(b.deletes),
     owners: Array.isArray(b.owners) ? b.owners : undefined, rememberOwners: b.rememberOwners === true, replaceOwn: b.replaceOwn === true, rememberFor: strings(b.rememberFor),
@@ -41,6 +41,9 @@ const ROUTES: Route[] = [
   route('POST', '/deployments/versions/names', (o, v, _p, b) => E.objectsWithVersions(o, v, text(b.stage) || undefined)),
   route('POST', '/deployments/versions', (o, v, _p, b) => E.objectVersions(o, v, text(b.key), text(b.stage) || undefined)),
   route('POST', '/deployments/owners/find', (o, v, _p, b) => E.findOwners(o, v, { q: text(b.q), stage: text(b.stage) || undefined })),
+  route('POST', '/deployments/names/preview', (o, v, _p, b) => E.previewName(o, v, { type: text(b.type), from: text(b.from), names: obj(b.names) as Record<string, string> | undefined })),
+  route('POST', '/deployments/names/pairs', (o, v, _p, b) => E.namePairs(o, v, text(b.q))),
+  route('POST', '/deployments/names/forget', (o, v, _p, b) => E.forgetNamePair(o, v, { tenant: text(b.tenant), toId: text(b.toId) })),
   route('GET', '/deployments/owners/remembered', (o, v) => E.rememberedOwners(o, v)),
   route('POST', '/deployments/owners/forget', (o, v, _p, b) => E.forgetOwner(o, v, { tenant: text(b.tenant), from: text(b.from) })),
   route('GET', '/deployments/capabilities', (o, v) => E.capabilities(o, v)),

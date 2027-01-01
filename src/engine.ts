@@ -59,7 +59,7 @@ import { DriftReport, acceptDrift, baselineObjects, checkDrift, driftCount, drif
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { sameTenant, tenantWord } from './tenantname';
-import { Names, applyNames, pairsFor } from './names';
+import { NAMEABLE, NameAnswer, NamePair, rememberPairs, Names, applyNames, byRule, forgetPairs, pairsFor, readPairs, thereOf } from './names';
 import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
@@ -1405,7 +1405,7 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
 /** What the objects are called in a tenant: the rules in Settings, and what was deployed there before. `there`: that tenant, when it has been read. */
 function namesFor(o: EngineOptions, policy: Policy, stage: string, tenant: string, there?: ExportDoc): Names {
   if (!featureOn(policy.extras, 'object_names')) return new Names([], [], []);
-  return new Names(policy.extras.object_names, pairsFor(dataDirOf(o), tenant), [stage, tenant], there && new Map(there.objects.filter((x) => x.self?.id).map((x) => [String(x.self!.id).replace(/-/g, '').toLowerCase(), String(x.self!.name)])));
+  return new Names(policy.extras.object_names, pairsFor(dataDirOf(o), tenant), [stage, tenant], there && thereOf(there));
 }
 /** The same objects under the names of a tenant, and the way from either name to the other. */
 function namedFor(doc: ExportDoc, names: Names): { doc: ExportDoc; to: (key: string) => string; back: (key: string) => string } {
@@ -1479,6 +1479,8 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
 // ---------------------------------------------------------------------- new deployment: plan
 
 export interface NewDeployment {
+  /** What the author answered about names, by the id of the question on the plan. */
+  nameAnswers?: Record<string, NameAnswer>;
   ticket: string;
   title: string;
   keys: string[];
@@ -1642,6 +1644,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     req.stage = req.stage ?? fixing.load<Plan>('plan.json').stage;
     const before = fixing.load<Plan>('plan.json');
     req.gitRef = req.gitRef ?? before.git?.commit;
+    req.nameAnswers = { ...Object.fromEntries((before.nameQuestions ?? []).flatMap((q) => (q.answer ? [[q.id, q.answer]] : []))), ...(req.nameAnswers ?? {}) };
     req.replaceSecrets = req.replaceSecrets ?? before.replaceSecrets;
     req.workflowState = req.workflowState ?? before.workflowState;
     req.restore = req.restore ?? fixing.load<NewDeployment['restore'] | null>('restore.json', null) ?? undefined;
@@ -1789,7 +1792,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again, nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
       startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
@@ -2526,6 +2529,11 @@ async function takeRecords(o: EngineOptions, key: PipelineKey, b: Record<string,
     // Who wrote a plan is said once, with the plan: a later message can't leave somebody out.
     if (first) Object.assign(link, { writers: first.writers, problems: first.problems, approveIn: first.approveIn, repository: link.repository || first.repository });
     run.save(PIPELINE_FILE, link);
+    // Which objects became which, so that every later deployment knows them, whoever makes it.
+    const word = (v: unknown, most: number): boolean => typeof v === 'string' && !!v && v.length <= most;
+    const pairs = (Array.isArray(b.pairs) ? b.pairs as NamePair[] : []).slice(0, 50_000).filter((x) => x && NAMEABLE.has(x.type) && word(x.from, 1000) && word(x.fromId, 100) && word(x.to, 1000) && word(x.toId, 100) && !Number.isNaN(Date.parse(x.at)))
+      .map(({ type, from, fromId, to, toId, at }) => ({ type, from, fromId, to, toId, at }));
+    if (pairs.length && typeof plan.target === 'string') rememberPairs(dataDirOf(o), plan.target, pairs);
     for (const f of RECORD_JSON) {
       // Approvals given here are the app's to keep, whatever the pipeline has.
       if (files[f] === undefined || (f === 'approvals.json' && link.approveIn === 'app')) continue;
@@ -2608,6 +2616,7 @@ export async function handlePipeline(o: EngineOptions, key: PipelineKey, method:
     if (method === 'POST' && path === '/deployments') return { status: 200, body: await takeRecords(o, key, (body ?? {}) as Record<string, any>) };
     const hit = /^\/deployments\/([^/]+)\/approvals$/.exec(path);
     if (method === 'GET' && hit) return { status: 200, body: await pipelineApprovals(o, key, decodeURIComponent(hit[1]), query) };
+    if (method === 'GET' && path === '/names') return { status: 200, body: { pairs: pairsFor(dataDirOf(o), String(query.tenant ?? '')) } };
     return { status: 404, body: { error: 'Not found' } };
   } catch (e) {
     const status = typeof (e as { status?: unknown }).status === 'number' && e instanceof EngineError ? (e as EngineError).status : 500;
@@ -3756,6 +3765,30 @@ export async function findOwners(o: EngineOptions, viewer: Viewer | null, body: 
     signedInPerson(t).catch(() => null),
   ]);
   return { people, signedIn, tenant: t.tenantName };
+}
+
+/** What a name in Settings does to the objects of the last comparison, before it is saved. `names`: for each stage. */
+export async function previewName(o: EngineOptions, viewer: Viewer | null, body: { type?: string; from?: string; names?: Record<string, string> }): Promise<{ comparedAt: string | null; count: number; examples: { type: string; from: string; to: string }[]; problems: string[] }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const checked = validateExtras({ object_names: [body] }), rule = checked.extras.object_names[0], scan = getScan(o) ?? getScan(o, true);
+  if (!rule || checked.problems.length) return { comparedAt: scan?.at ?? null, count: 0, examples: [], problems: checked.problems };
+  const tenants = Object.keys(rule.names), hits = (scan?.objects ?? []).flatMap((x) => { const to = tenants.length ? byRule(rule, x.type, x.name, tenants) : null; return NAMEABLE.has(x.type) && to && to !== x.name ? [{ type: x.type, from: x.name, to }] : []; });
+  return { comparedAt: scan?.at ?? null, count: hits.length, examples: hits.slice(0, 5), problems: [] };
+}
+
+/** Objects deployed before, known by their ids, for each tenant: how many, and the ones that match a search. */
+export async function namePairs(o: EngineOptions, viewer: Viewer | null, q = ''): Promise<{ tenant: string; count: number; list: NamePair[] }[]> {
+  await mustHaveRole(o, 'authors', viewer);
+  const low = q.trim().toLowerCase(), other = (p: NamePair) => p.from !== p.to;
+  return Object.entries(readPairs(dataDirOf(o))).map(([tenant, all]) => ({ tenant, count: all.length,
+    list: all.filter((p) => (low ? `${p.type} ${p.from} ${p.to}`.toLowerCase().includes(low) : true)).sort((a, b) => Number(other(b)) - Number(other(a)) || a.from.localeCompare(b.from)).slice(0, 50) }));
+}
+export async function forgetNamePair(o: EngineOptions, viewer: Viewer | null, body: { tenant?: string; toId?: string }): Promise<{ tenant: string; count: number; list: NamePair[] }[]> {
+  const who = await mustHaveRole(o, 'admins', viewer), tenant = String(body.tenant ?? ''), toId = String(body.toId ?? '');
+  if (!tenant || !toId) throw new EngineError('Say which tenant and object to forget.', 400);
+  forgetPairs(dataDirOf(o), tenant, [toId]);
+  appendFileSync(join(dataDirOf(o), 'owner-choices.log.jsonl'), JSON.stringify({ at: new Date().toISOString(), by: who.name, forgotName: toId, tenant }) + '\n');
+  return namePairs(o, viewer);
 }
 
 /** Owner choices remembered for each tenant. */

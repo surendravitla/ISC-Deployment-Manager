@@ -95,6 +95,8 @@ export interface Extras {
   tenant_values: TenantValue[];
   /** Objects that go by another name in a tenant or stage; see names.ts. */
   object_names: NameRule[];
+  /** Answers about names that hold for every deployment, by the id of the question: for pipelines, which have no page to ask on. */
+  name_answers: Record<string, 'yes' | 'no'>;
   never_deploy: NeverDeploy[];
   secret_env: SecretEnv[];
   /** Per stage: a new object without a value or password of its own there stops the plan, or is only said. Not listed: the last stage blocks. */
@@ -119,6 +121,7 @@ export const DEFAULT_EXTRAS: Extras = {
   features: Object.fromEntries(FEATURES.map((f) => [f.id, false])),
   tenant_values: [],
   object_names: [],
+  name_answers: {},
   never_deploy: [],
   secret_env: [],
   missing_values: {},
@@ -163,7 +166,8 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     const type = String(v?.type ?? '').trim().toUpperCase(), from = String(v?.from ?? '').trim(), names: Record<string, string> = {}, what = `Name ${i + 1}${from ? ` (${from})` : ''}`;
     for (const [t, x] of Object.entries((v?.names ?? {}) as Record<string, unknown>)) if (String(x ?? '').trim()) names[String(t)] = String(x).trim();
     if (!from) { problems.push(`${what}: enter the name in the sandbox.`); continue; }
-    if (type && !NAMEABLE.has(type)) problems.push(`${what}: objects of the kind ${type} have no name of their own.`);
+    if (type === 'RULE') problems.push(`${what}: a cloud rule keeps its name. With another name it is a new rule, and SailPoint has to review it again.`);
+    else if (type && !NAMEABLE.has(type)) problems.push(`${what}: objects of the kind ${type} have no name of their own.`);
     const stars = (x: string) => x.split('*').length - 1;
     if (stars(from) > 1) problems.push(`${what}: use one * at most.`);
     if (from === '*') problems.push(`${what}: * alone stands for every object. Put a part of the name beside it.`);
@@ -221,7 +225,7 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
   source_keeps.parts = source_keeps.parts.filter((id) => SOURCE_PARTS.some((p) => p.id === id));
   return {
     extras: {
-      features, tenant_values, object_names, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
+      features, tenant_values, object_names, name_answers: Object.fromEntries(Object.entries((r.name_answers ?? {}) as Record<string, unknown>).filter(([, x]) => x === 'yes' || x === 'no')) as Record<string, 'yes' | 'no'>, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
       never_copy, source_keeps,

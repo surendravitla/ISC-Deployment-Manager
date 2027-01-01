@@ -66,7 +66,9 @@ import { Run } from './run';
 import { checkSources } from './sanity';
 import { applyNetwork, configureGate } from './gate';
 import { useRulesFrom } from './platform';
-import { NotApprovedYet, approvalsFromApp, sendRecords } from './applink';
+import { NotApprovedYet, approvalsFromApp, pairsFromApp, sendRecords } from './applink';
+import { NamePair, pairsFor, rememberPairs } from './names';
+import { dataDirOfRun } from './pipeline';
 import { configureRateLimits, isRateLimitWait } from './ratelimit';
 import { exportConfig, keyOf, normalize, select } from './spconfig';
 
@@ -525,8 +527,15 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
         }
         await pipelineMayDeploy(target);
         keepAttachmentsWithRun(run, str(a, 'bundle') ? dirname(str(a, 'bundle')) : dirname(str(a, 'previous')), bundle, str(a, 'previous') ? new Run(str(a, 'previous')) : null);
+        // Which object of the sandbox is which one there, from earlier deployments: the app knows, or a file the repository keeps.
+        let noPairs = false;
+        if (policy.extras.features.object_names) {
+          const kept = process.env.ISCDM_NAME_PAIRS || 'name-pairs.json', had = pairsFor(dataDirOfRun(run), target.tenantName), known = await pairsFromApp(target.tenantName) ?? (existsSync(kept) ? (readJson(kept) as Record<string, NamePair[]>)[target.tenantName] ?? [] : null);
+          if (known) rememberPairs(dataDirOfRun(run), target.tenantName, known.filter((k) => !had.some((h) => h.toId === k.toId && h.at >= k.at)));
+          else noPairs = !had.length;
+        }
         const p = await planRun(run, bundle, target, {
-          owners,
+          noPairs, owners,
           ticket: str(a, 'ticket'), title: str(a, 'title'), author: actor(a, 'author'),
           canaryIds: lines(str(a, 'canaries')), analyze: !a['skip-analysis'], deployVia: policy.deploy_via,
           checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
@@ -561,7 +570,7 @@ async function command(argv: string[], log: (s: string) => void, err: (s: string
       }
       case 'send': {
         // Pipelines: this run's records to the app, where ISCDM_APP_URL names one.
-        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in'), doing: str(a, 'doing') });
+        const sent = await sendRecords(new Run(need(a, 'run')), policy, { people: str(a, 'people'), repository: str(a, 'repository'), approveIn: str(a, 'approve-in'), doing: str(a, 'doing'), pairs: pairsFor(dataDirOfRun(new Run(need(a, 'run'))), new Run(need(a, 'run')).load<Plan>('plan.json').target) });
         if (sent) log(`In the app: ${sent.url || sent.id}${sent.approveIn === 'app' && !['deploy.json', 'deploy-journal.json', 'approvals.json'].some((f) => new Run(need(a, 'run')).has(f)) ? '\nIt has to be approved there.' : ''}`);
         if (sent?.note) log(`NOTE from the app: ${sent.note}`);
         return 0;

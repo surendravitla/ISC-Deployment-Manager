@@ -206,6 +206,7 @@ export interface Plan {
   stage?: string;
   previousRun?: string;
   sourceBundleHash?: string;
+  renamed?: { key: string; to: string; why: 'rule' | 'pair' }[];
   substitutions?: { key: string; path: string; from: string; to: string; value?: string }[];
   /** Owners chosen in the target in place of sandbox owners it doesn't have. */
   ownerChoices?: OwnerChoice[];
@@ -295,9 +296,13 @@ export interface GitPreview {
 export interface GitResult { saved: number; branch?: string; commit?: string; pushed: boolean; pullRequest?: { how: 'compare page' | 'gitlab' | 'gh'; url?: string } }
 
 export interface TenantValue { name: string; types: string[]; path: string; inside?: boolean; any?: boolean; values: Record<string, string> }
+export interface NameRule { type: string; from: string; names: Record<string, string> }
+export interface NamePreview { comparedAt: string | null; count: number; examples: { type: string; from: string; to: string }[]; problems: string[] }
+export interface NamePairs { tenant: string; count: number; list: { type: string; from: string; to: string; toId: string; at: string }[] }
 export interface Extras {
   features: Record<string, boolean>;
   tenant_values: TenantValue[];
+  object_names?: NameRule[];
   never_deploy: { key: string; tenants: string[] }[];
   secret_env: SecretEnv[];
   missing_values?: Record<string, 'block' | 'warn'>;

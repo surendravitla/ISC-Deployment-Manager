@@ -253,6 +253,9 @@ export class DeploymentsApiService {
     return this.post<OwnerSearch>('deployments/owners/find', { q, stage });
   }
 
+  previewName(rule: NameRule): Promise<NamePreview> { return this.post('/names/preview', rule); }
+  namePairs(q = ''): Promise<NamePairs[]> { return this.post('/names/pairs', { q }); }
+  forgetNamePair(tenant: string, toId: string): Promise<NamePairs[]> { return this.post('/names/forget', { tenant, toId }); }
   rememberedOwners(): Promise<Record<string, OwnerChoice[]>> {
     return this.get<Record<string, OwnerChoice[]>>('deployments/owners/remembered');
   }
