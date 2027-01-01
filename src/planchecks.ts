@@ -157,7 +157,7 @@ export function plainSecrets(object: unknown, known: Set<string> = new Set()): s
   return out;
 }
 
-export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null; matched?: string[]; /** Identity attributes the target's own profiles fill already. */ attributes?: string[] } = {}): Promise<PlanCheckResult> {
+export async function planChecks(target: IscClient, bundle: ExportDoc, o: { dataDir?: string | null; matched?: string[]; /** Owners were looked for by alias, email and employee number too. */ alias?: boolean; /** Identity attributes the target's own profiles fill already. */ attributes?: string[] } = {}): Promise<PlanCheckResult> {
   const out: PlanCheckResult = { cautions: [], blockers: [], notes: [] };
   const tenant = target.tenantName;
   const sizeWarn = loadRules(o.dataDir).plan_checks?.workflow_size_warn_bytes ?? 1_500_000;
@@ -290,7 +290,7 @@ export async function planChecks(target: IscClient, bundle: ExportDoc, o: { data
     }
     const hits = found.get(name) ?? [];
     const of = keys.length === 1 ? keys[0] : `${keys.length} objects (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})`;
-    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. SailPoint may refuse the object. Choose another owner.` });
+    if (!hits.length) out.cautions.push({ id: `owner-missing:${name}`, key: keys[0], text: `The owner "${name}" of ${of} isn't in ${tenant}. ${o.alias ? '' : 'It was looked for by the user name only; "Owners matched by alias, email or employee number" under Settings, Features tries more. '}SailPoint may refuse the object. Choose another owner.` });
     else if (hits.length > 1) out.blockers.push(`${hits.length} people in ${tenant} are named "${name}" (owner of ${of}), and SailPoint would take any of them. Choose the owner for ${tenant} on this page.`);
     else {
       const h = hits[0];

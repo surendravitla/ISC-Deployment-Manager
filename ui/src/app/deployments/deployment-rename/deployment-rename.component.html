@@ -1,0 +1,38 @@
+<div class="band"><div class="wrap band-title">
+  <div class="eyebrow">Step 1 of 5</div>
+  <h1>Rename an object</h1>
+  <p>One object of a tenant gets another name, with every text there that still has the old one. Nothing changes until it's approved and deployed.</p>
+</div></div>
+
+<main class="wrap page">
+  @if (caps() && !caps()!.canAuthor) {
+    <div class="callout"><app-icon name="lock" [size]="20" /><div><p>{{ caps()!.cannotAuthorReason || "You can't create deployments." }}</p></div></div>
+  } @else if (caps() && !on()) {
+    <div class="callout"><app-icon name="info" [size]="20" /><div><p>Renaming objects is switched off. An admin switches on "Rename an object in a tenant" under Settings.</p>@if (caps()?.canAdmin) { <div class="actions"><a class="btn" routerLink="/deployment-settings" fragment="features">Features</a></div> }</div></div>
+  } @else if (caps()) {
+    @if (error()) { <div class="callout bad" role="alert"><app-icon name="error" [size]="20" /><div><p>{{ error() | plain }}</p></div></div> }
+    <section class="panel" aria-labelledby="what">
+      <div class="panel-head"><h2 id="what">What gets another name</h2></div>
+      <div class="panel-body fields">
+        <label class="field"><span>Tenant</span><select [ngModel]="stage()" (ngModelChange)="chooseStage($event)" [disabled]="busy()">@for (s of stages(); track s.name) { <option [value]="s.name">{{ s.name === 'target' ? s.tenant : s.tenant + ' (' + s.name + ')' }}</option> }</select></label>
+        @if (key()) {
+          <div class="field"><span class="label">Object</span><div class="break"><strong>{{ splitKey(key()).name }}</strong><span class="sub">{{ splitKey(key()).type }}</span></div><button class="linklike" type="button" [disabled]="busy()" (click)="key.set('')">Choose another one</button></div>
+          <label class="field"><span>New name</span><input type="text" maxlength="128" [ngModel]="to()" (ngModelChange)="to.set($event)" [disabled]="busy()"></label>
+        } @else {
+          <label class="field"><span>Object</span><input type="search" placeholder="Name or type" [ngModel]="query()" (ngModelChange)="look($event)"></label>
+        }
+        <label class="field"><span>Change ticket</span><input type="text" [ngModel]="ticket()" (ngModelChange)="ticket.set($event)" [disabled]="busy()"></label>
+        <label class="field"><span>Title</span><input type="text" [ngModel]="title()" (ngModelChange)="title.set($event)" [disabled]="busy()"></label>
+      </div>
+      @if (!key() && looked()) {
+        <ul class="lines">
+          @for (k of found(); track k) { <li><div><button class="linklike break" type="button" (click)="choose(k)">{{ splitKey(k).name }}</button><span class="sub">{{ splitKey(k).type }}</span></div></li> }
+          @empty { <li><div>Nothing that can be renamed is called that in {{ tenant() }}. Transforms, cloud rules and connectors keep their names.</div></li> }
+        </ul>
+        @if (more() > 0) { <p class="panel-note">And {{ more() }} more. Type more of the name.</p> }
+      }
+      <div class="panel-body actions"><button class="btn btn-primary" type="button" [disabled]="busy()" (click)="plan()">Make the plan</button><a class="btn" routerLink="/deployment-new">Back to New deployment</a>
+        @if (busy()) { <span class="running" role="status"><span class="spin"></span> {{ step() || 'Planning' }}</span> }</div>
+    </section>
+  }
+</main>

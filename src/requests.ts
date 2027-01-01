@@ -39,6 +39,7 @@ const ROUTES: Route[] = [
   route('GET', '/deployments/tenants', (o, v) => E.tenantsToCompare(o, v)),
   route('GET', '/deployments/compare', (o, v) => E.lastTenantCompare(o, v)),
   route('POST', '/deployments/compare', (o, v, _p, b) => E.startTenantCompare(o, v, text(b.left), text(b.right)), 202),
+  route('POST', '/deployments/rename/objects', (o, v, _p, b) => E.renameObjects(o, v, { q: text(b.q), stage: text(b.stage) })),
   route('POST', '/deployments/versions/names', (o, v, _p, b) => E.objectsWithVersions(o, v, text(b.stage) || undefined)),
   route('POST', '/deployments/versions', (o, v, _p, b) => E.objectVersions(o, v, text(b.key), text(b.stage) || undefined)),
   route('POST', '/deployments/owners/find', (o, v, _p, b) => E.findOwners(o, v, { q: text(b.q), stage: text(b.stage) || undefined })),

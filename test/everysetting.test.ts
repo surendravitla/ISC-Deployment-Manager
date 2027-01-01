@@ -51,6 +51,7 @@ const FULL: Settings = {
 };
 const EXTRAS = {
   tenant_values: [{ name: 'HOST', types: ['SOURCE::HR'], path: '$..host', values: { Sandbox: 'hr-sb.acme.example', target: 'hr.acme.example' }, inside: true }, { name: 'CRON', types: [], path: '$..cron', values: { target: '1' }, any: true }],
+  object_names: [{ type: 'SOURCE', from: '*-NonProd', names: { target: '*-Prod' } }], name_answers: { 'link|ROLE::A||B': 'yes' },
   never_deploy: [{ key: 'WORKFLOW::Reset', tenants: ['target'] }], secret_env: [{ key: 'SOURCE::HR', field: 'connectorAttributes.password', tenant: 'target', env: 'HR_PW' }], missing_values: { target: 'block' }, tenant_names: { uat: 'target' },
   git: { folder: '/srv/git', push: true, branch: 'export/{ticket}', pull_request: false, read_branch: 'release', subfolder: 'isc', deploy_from: 'git', never_export: ['WORKFLOW::Reset'], copy_every_hours: 12, copy_of: ['sandbox', 'target'] },
   network_address: '203.0.113.7', owner_match: 'alias', connector_file_approval: false, never_copy: { 'ORG_CONFIG::Session': ['maxIdleTime'] }, source_keeps: { parts: ['correlation', 'schedules'], sources: ['Acme HR'] }, pipeline_people: [{ pipeline: 'u1@git.example', person: 'u1' }],
@@ -156,6 +157,7 @@ const ALLOWED: Record<string, string[]> = {
   'POST /deployments/attachments': [U], 'GET /deployments/safety': [U], 'POST /deployments/safety-check': [A], 'POST /deployments/values/table': [A, U], 'POST /deployments/values/find': [A, U], 'POST /deployments/git/preview': [U], 'GET /deployments/git/:x/zip': [U], 'POST /deployments/git/save': [U],
   'GET /deployments/credentials': ALL, 'GET /deployments/credentials/:x': ALL, 'POST /deployments/credentials': [U], 'POST /deployments/credentials/find': [U], 'POST /deployments/credentials/:x/decision': [P], 'POST /deployments/credentials/:x/withdraw': [U],
   'POST /deployments/credentials/:x/replace': [D], 'POST /deployments/credentials/:x/check': [U], 'POST /deployments/credentials/:x/undo': [D],
+  'POST /deployments/names/preview': [U], 'POST /deployments/names/pairs': [U], 'POST /deployments/names/forget': [A], 'POST /deployments/rename/objects': [U],
   'GET /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys': [A], 'POST /deployments/pipeline-keys/:x': [A], 'POST /deployments/evidence-zip': [A, P, D],
   'POST /deployments/platform': [A], 'GET /deployments/templates': ALL, 'POST /deployments/templates': [U], 'DELETE /deployments/templates/:x': [U, P], 'GET /deployments/jobs/:x': ALL,
   'GET /deployments/support-bundle': ALL, 'POST /deployments/problem-text': ALL, 'GET /deployments/:x/support-bundle': ALL, 'GET /deployments/:x/evidence-zip': [A, P, D], 'GET /deployments/:x/change-request': ALL, 'GET /deployments/:x': ALL, 'GET /deployments/:x/progress': ALL, 'GET /deployments/:x/planning': ALL, 'GET /deployments/:x/people': ALL, 'GET /deployments/:x/report': ALL,

@@ -3,6 +3,7 @@
   <div class="eyebrow">Step 1 of 5</div>
   <h1>New deployment</h1>
   <p>Choose what to move from <strong>{{ sourceName() }}</strong> to <strong>{{ targetName() }}</strong>, describe the change, then make the plan. Nothing changes until it's approved and deployed.</p>
+  @if (features()['rename_objects'] && caps()?.canAuthor) { <div class="actions"><a class="btn" routerLink="/deployment-rename"><app-icon name="edit" />Rename an object</a></div> }
 </div></div>
 
 <main class="wrap page">
@@ -197,7 +198,7 @@
                 <select [ngModel]="workflowState()" (ngModelChange)="workflowState.set($event)">
                   <option value="">Those already in {{ targetName() }} stay as they are there</option>
                   <option value="follow">On or off as here</option>
-                  <option value="off">Leave all workflows off, to be switched on later</option>
+                  <option value="off">Leave new roles and all workflows off, to be switched on later</option>
                 </select></label>
             }
             @if (features()['secret_replace'] && selectedSources().length) {

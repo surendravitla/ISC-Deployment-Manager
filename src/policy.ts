@@ -509,7 +509,11 @@ export interface Approval {
   lapsed?: string;
 }
 
+/** Somebody decided that two objects are the same one, or what a name in a text or in code means. The one who wrote the change can't decide that alone. */
+const decidesNames = (plan: { nameQuestions?: { answer?: string; by?: string }[] }): boolean => !!plan.nameQuestions?.some((q) => q.answer && q.by !== 'target');
+
 export interface PlanLike {
+  nameQuestions?: { answer?: string; by?: string }[];
   ticket?: string;
   author?: string;
   writers?: string[];
@@ -550,7 +554,7 @@ export const writersOf = (plan: Pick<PlanLike, 'author' | 'writers'>): Set<strin
 /** Approvers that count: approvals of this exact bundle, minus whoever wrote it when self-approval is forbidden. */
 export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approval[], bundleHash: string): Set<string> {
   const valid = new Set(approvals.filter((a) => a.decision === 'approve' && !a.lapsed && a.bundleHash === bundleHash).map((a) => a.approver.toLowerCase()));
-  if (policy.forbid_self_approval) for (const w of writersOf(plan)) valid.delete(w);
+  if (policy.forbid_self_approval || decidesNames(plan)) for (const w of writersOf(plan)) valid.delete(w);
   return valid;
 }
 
@@ -559,9 +563,9 @@ export function validApprovers(policy: Policy, plan: PlanLike, approvals: Approv
  * Raised after the plan was made, the higher number counts; lowered, the plan keeps what it was approved under.
  * Somebody made an approver after the plan was made counts too. Who may still approve is checked when they do.
  */
-export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements'> & { adds?: string[] }): ApprovalRequirement[] {
-  // A planned delete is approved by somebody, also when Settings ask for no approval.
-  const least = Math.max(policy.min_approvals, plan.adds?.some((k) => k.startsWith('DELETE::')) ? 1 : 0);
+export function requirementsNow(policy: Policy, plan: Pick<PlanLike, 'approvalRequirements' | 'nameQuestions'> & { adds?: string[] }): ApprovalRequirement[] {
+  // A planned delete, and an answer about names, is approved by somebody, also when Settings ask for no approval.
+  const least = Math.max(policy.min_approvals, plan.adds?.some((k) => k.startsWith('DELETE::')) || decidesNames(plan) ? 1 : 0);
   if (!plan.approvalRequirements?.length) return [{ name: 'Independent approval', count: least, groups: [], users: [] }];
   const now = policy.roles.approvers, both = (a: string[], b: string[]) => [...a, ...b.filter((x) => !a.some((y) => y.toLowerCase() === x.toLowerCase()))];
   return plan.approvalRequirements.map((r, i) => {
@@ -588,7 +592,7 @@ export function checkApply(policy: Policy, plan: PlanLike, approvals: Approval[]
   if (policy.forbid_approver_as_deployer && (approvers.has(me) || approvals.some((a) => approvers.has(a.approver.toLowerCase()) && a.alsoKnownAs?.some((n) => n.toLowerCase() === me)))) {
     problems.push(`${actor} approved this change and so can't deploy it. Somebody else has to start the deploy.`);
   }
-  if (plan.approvalRequirements?.length || plan.adds?.some((k) => k.startsWith('DELETE::'))) {
+  if (plan.approvalRequirements?.length || plan.adds?.some((k) => k.startsWith('DELETE::')) || decidesNames(plan)) {
     for (const r of requirementStates(requirementsNow(policy, plan), approvers, approvals)) {
       if (r.met) continue;
       const who = [...r.groups.map((g) => `group "${g}"`), ...r.users].join(', ');

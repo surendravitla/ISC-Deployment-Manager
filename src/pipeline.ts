@@ -550,7 +550,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   if (o.source) visibility.push(await checkVisibility(o.source, 'source', bundleTypes, o.sourceCounts ?? null, { names: o.sourceNames ?? undefined }));
   visibility.push(targetSeen);
   say('Checking workflows and owners');
-  const pc = await planChecks(target, bundle, { matched: matched?.ids, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
+  const pc = await planChecks(target, bundle, { matched: matched?.ids, alias: matchOn.alias, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
   pc.cautions.push(...order.cautions);
   const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
@@ -590,15 +590,17 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // off in the sandbox only for a test. It is changed when the author asks for it, and said each time.
   const workflowState = (sourceBundle as { workflowState?: WorkflowState }).workflowState;
   const stateKept: { key: string; on: boolean }[] = [];
+  const roleThere = new Map(targetExport.objects.filter((x) => x.self?.type === 'ROLE').map((x) => [keyOf(x).toLowerCase(), x.object?.enabled !== false]));
   if (workflowState === 'off') {
-    bundle.objects = bundle.objects.map((it) => (it.self?.type === 'WORKFLOW' && it.object?.enabled ? { ...it, object: { ...it.object, enabled: false } } : it));
+    bundle.objects = bundle.objects.map((it) => (it.object?.enabled && (it.self?.type === 'WORKFLOW' || (it.self?.type === 'ROLE' && !roleThere.has(keyOf(it).toLowerCase()))) ? { ...it, object: { ...it.object, enabled: false } } : it));
     const n = bundle.objects.filter((it) => it.self?.type === 'WORKFLOW').length;
     if (n) pc.cautions.push({ id: 'workflow-state:none', key: '', text: `${n === 1 ? 'The workflow is' : `All ${n} workflows are`} off in ${target.tenantName} after the deployment, as requested. Switch ${n === 1 ? 'it' : 'them'} on in SailPoint, or plan again with "On or off as here".` });
   }
-  if (!workflowState) {
+  // A role that is there is never switched off with the workflows: people would lose what it gives.
+  if (!workflowState || workflowState === 'off') {
     const there = new Map(targetExport.objects.filter((x) => HAS_STATE.has(String(x.self?.type)) && typeof x.object?.enabled === 'boolean').map((x) => [keyOf(x), !!x.object?.enabled]));
     bundle.objects = bundle.objects.map((it) => {
-      const on = HAS_STATE.has(String(it.self?.type)) && !(restores && it.self?.type === 'ROLE') ? there.get(keyOf(it)) : undefined;
+      const on = HAS_STATE.has(String(it.self?.type)) && !(workflowState === 'off' && it.self?.type !== 'ROLE') && !(restores && it.self?.type === 'ROLE') ? there.get(keyOf(it)) : undefined;
       if (on === undefined || on === !!it.object?.enabled) return it;
       stateKept.push({ key: keyOf(it), on });
       return { ...it, object: { ...it.object, enabled: on } };
@@ -611,7 +613,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // A role that is off is given to nobody, and people who need it only notice later.
   const offThere = new Set(targetExport.objects.filter((x) => x.self?.type === 'ROLE').map((x) => keyOf(x).toLowerCase()));
   const newOff = restores ? [] : bundle.objects.filter((x) => x.self?.type === 'ROLE' && x.object?.enabled === false && !offThere.has(keyOf(x).toLowerCase())).map(keyOf);
-  if (newOff.length) pc.cautions.push({ id: 'role-off', key: newOff.length === 1 ? newOff[0] : '', text: `${newOff.slice(0, 10).join(', ')}${newOff.length > 10 ? ` and ${newOff.length - 10} more` : ''} ${newOff.length === 1 ? 'is' : 'are'} created switched off, as where ${newOff.length === 1 ? 'it comes' : 'they come'} from. Nobody gets ${newOff.length === 1 ? 'it' : 'them'} until somebody switches ${newOff.length === 1 ? 'it' : 'them'} on.` });
+  if (newOff.length) pc.cautions.push({ id: 'role-off', key: newOff.length === 1 ? newOff[0] : '', text: `${newOff.slice(0, 10).join(', ')}${newOff.length > 10 ? ` and ${newOff.length - 10} more` : ''} ${newOff.length === 1 ? 'is' : 'are'} created switched off, ${workflowState === 'off' ? 'as requested' : `as where ${newOff.length === 1 ? 'it comes' : 'they come'} from`}. Nobody gets ${newOff.length === 1 ? 'it' : 'them'} until somebody switches ${newOff.length === 1 ? 'it' : 'them'} on.` });
   // What is approved is what is written: the changed copy is the one that is kept.
   if (workflowState === 'off' || stateKept.length) run.save('bundle.json', bundle);
   if (o.removedFromGit?.keys.length) {
@@ -698,8 +700,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     for (const q of called.questions) if (q.kind === 'code' && inIt.has(q.key) && !touched.has(q.key) && q.answer !== 'yes') nameSaid.blockers.push(`${q.key} contains the name "${q.from}" in its code (${q.path}), and the app doesn't change code. Correct it after the rename, or confirm that it is right as it is.`);
     pc.cautions.push(...renameCautions(o.rename, target.tenantName));
   }
-  if (o.noPairs && called.renamed.length) pc.cautions.push({ id: 'name-pairs', key: '', text: `This pipeline does not know what was deployed to ${target.tenantName} before, so it finds objects by the names in Settings only. An object somebody renamed since would be created a second time. Connect the pipeline to the app, or keep name-pairs.json of the last run in the repository.` });
-  const routeBlockers: string[] = [...nameSaid.blockers, ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
+  // Who answered is kept with the plan, and what was answered is part of what is approved.
+  const given = o.nameAnswers ?? {}, fromFile = o.policy?.extras.name_answers ?? {};
+  for (const q of nameSaid.questions) if (q.answer) q.by = given[q.id] === q.answer ? o.author : fromFile[q.id] === q.answer ? 'policy.json' : 'target';
+  const decided = nameSaid.questions.filter((q) => q.answer && q.by !== 'target').map((q) => [q.id, q.answer]);
+  if (decided.length) { bundle = { ...bundle, nameAnswers: Object.fromEntries(decided) } as ExportDoc; run.save('bundle.json', bundle); }
+  const routeBlockers: string[] = [...nameSaid.blockers, ...(o.noPairs && called.renamed.length ? [`This pipeline does not know what was deployed to ${target.tenantName} before. An object that somebody renamed there would be created a second time. Connect the pipeline to the app, or keep the file name-pairs.json of the last run in the repository. For the very first deployment, add that file with {} in it.`] : []), ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
@@ -1012,7 +1018,7 @@ export function planMarkdown(p: Plan): string {
   }
   if (p.nameQuestions?.length) {
     L.push('## Questions about names', '', 'Answered on the page of the plan in the app. A pipeline finds the answers under `extras.name_answers` in policy.json: the text in front, with "yes" or "no".', '');
-    for (const q of p.nameQuestions) L.push(`- \`${q.id}\`: ${q.answer ?? 'not answered'}`);
+    for (const q of p.nameQuestions) L.push(`- \`${q.id}\`: ${q.answer ? `${q.answer}${q.by ? `, by ${q.by === 'target' ? `${p.target}, which has it that way already` : q.by}` : ''}` : 'not answered'}`);
     L.push('');
   }
   if (a?.reach?.length) {

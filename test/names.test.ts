@@ -8,6 +8,7 @@ import { getDeployment, getScan, startPlan, startScan } from '../src/engine';
 import { validateExtras } from '../src/extras';
 import { waitForJob } from '../src/jobs';
 import { NamePair, Names, applyNames, byRule, pairsFor, rememberPairs, thereOf } from '../src/names';
+import { practiceCautions } from '../src/practices';
 import { IscClient } from '../src/client';
 import { Run } from '../src/run';
 import { technicalName } from '../src/technames';
@@ -91,7 +92,7 @@ test('settings: what can not work is refused, each with its reason', () => {
 let env: Env;
 beforeEach(async () => { env = await setup(); });
 afterEach(async () => { delete process.env.ISCDM_POLICY; await env.stop(); });
-const policy = (names: object[], more: object = {}) => { writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, extras: { features: { object_names: true, applications: true, password_policies: true, source_details: true }, object_names: names, ...more } })); process.env.ISCDM_POLICY = 'policy.json'; };
+const policy = (names: object[], more: object = {}) => { if (!existsSync('name-pairs.json')) writeFileSync('name-pairs.json', '{}'); writeFileSync('policy.json', JSON.stringify({ checks: { verify_wait_seconds: 0, import_preview: false }, extras: { features: { object_names: true, applications: true, password_policies: true, source_details: true }, object_names: names, ...more } })); process.env.ISCDM_POLICY = 'policy.json'; };
 const ALL = [{ type: '', from: '*-NonProd', names: { target: '*-Prod' } }];
 const said: string[] = [], say = (s: string) => void said.push(s);
 const ok = async (...argv: string[]) => { said.length = 0; assert.equal(await main(argv, say, say), 0, said.join('\n').slice(-3000)); };
@@ -284,8 +285,8 @@ test('a pipeline without a memory says so; with the file of the repository it kn
   env.prd.objects['PASSWORD_POLICY::Called'] = { ...env.prd.objects['PASSWORD_POLICY::Strong-Prod'], self: { ...env.prd.objects['PASSWORD_POLICY::Strong-Prod'].self, name: 'Called' }, object: { ...env.prd.objects['PASSWORD_POLICY::Strong-Prod'].object, name: 'Called' } };
   delete env.prd.objects['PASSWORD_POLICY::Strong-Prod'];
   const a = await plan('P2', ['PASSWORD_POLICY::Strong-NonProd']);
-  assert.deepEqual(a.adds, ['PASSWORD_POLICY::Strong-Prod']);
-  assert.match(a.cautions.map((x: any) => x.text).join('\n'), /This pipeline does not know what was deployed/);
+  assert.deepEqual([a.rc !== 0, a.adds], [true, ['PASSWORD_POLICY::Strong-Prod']]);
+  assert.match(a.blockers.join(), /This pipeline does not know what was deployed[\s\S]*add that file with \{\} in it/);
   writeFileSync('kept.json', kept); process.env.ISCDM_NAME_PAIRS = 'kept.json';
   try {
     const b = await plan('P3', ['PASSWORD_POLICY::Strong-NonProd']);
@@ -349,6 +350,7 @@ test('two sources that would be shown under one name; a role criterion and a pla
   (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).membership = { type: 'STANDARD', criteria: { operation: 'EQUALS', key: { type: 'ACCOUNT', property: 'attribute.department', sourceId: env.sbx.objects['SOURCE::HR-NonProd'].self!.id }, stringValue: 'HR-NonProd' } };
   const q = await plan('S2', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd']);
   assert.deepEqual(q.nameQuestions.map((x: any) => [x.kind, x.key, x.path]), [['text', 'ROLE::Viewer-Prod', 'membership.criteria.stringValue']]);
+  policy(ALL, { name_answers: { [q.nameQuestions[0].id]: 'no' } });
   await ship('S3', ['SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd', 'ROLE::Viewer-NonProd', 'ACCESS_PROFILE::Read-NonProd']);
   assert.equal(prd('ROLE::Viewer-Prod').membership.criteria.key.sourceId, env.prd.objects['SOURCE::HR-Prod'].self!.id, 'the criterion reads the source of production');
 });
@@ -372,5 +374,69 @@ test('an object of production is never renamed to match a rule, and a role stays
   assert.match(p.cautions.map((x: any) => x.text).join('\n'), /ROLE::Viewer-Prod is switched on in .* It stays on/);
   assert.deepEqual([prd('SOURCE::SIRH').name, prd('SOURCE::SIRH').connectorAttributes.cloudDisplayName, prd('SOURCE::SIRH').description, prd('ROLE::Viewer-Prod').enabled], ['SIRH', 'SIRH', 'Changed', true]);
   assert.ok(!Object.keys(env.prd.objects).some((k) => /-Live$/.test(k)));
+});
+
+test('an answer about a name needs somebody else than the author, also where no approval is asked for; it is part of what is approved', async () => {
+  build();
+  env.prd.add(item('ROLE', 'Viewer-Prod', { name: 'Viewer-Prod', description: 'Old', enabled: true, requestable: false, owner: { ...owner, id: 'u1' }, accessProfiles: [], entitlements: [] }));
+  const free = (x: object = {}) => { policy(ALL, x); const p = json('policy.json'); p.min_approvals = 0; p.forbid_self_approval = false; writeFileSync('policy.json', JSON.stringify(p)); };
+  (env.sbx.objects['ROLE::Viewer-NonProd'].object as any).accessProfiles = [];
+  free();
+  const a = await plan('W1', ['ROLE::Viewer-NonProd']);
+  assert.match(a.blockers.join(), /Link it, or choose another name/);
+  free({ name_answers: { [a.nameQuestions[0].id]: 'yes' } });
+  const b = await plan('W2', ['ROLE::Viewer-NonProd']);
+  assert.deepEqual([b.blockers ?? [], b.nameQuestions[0].by], [[], 'policy.json']);
+  assert.notEqual(a.bundleHash, b.bundleHash, 'the answer is part of what is approved');
+  const apply = async () => { said.length = 0; return [await main(['apply', '--run', 'runs/W2', '--actor', 'd'], say, say), said.join('\n')]; };
+  let [rc, text] = await apply();
+  assert.ok(rc !== 0 && /1 (independent )?approval/.test(String(text)), String(text));
+  await main(['approve', '--run', 'runs/W2', '--approver', 'a'], say, say);
+  [rc, text] = await apply();
+  assert.ok(rc !== 0, 'the author does not count');
+  await ok('approve', '--run', 'runs/W2', '--approver', 'b');
+  [rc, text] = await apply();
+  assert.equal(rc, 0, String(text));
+  assert.match(readFileSync('runs/W2/plan.md', 'utf8'), /yes, by policy\.json/);
+  // A full name in Settings is the answer, and the plan still says what it links to.
+  policy([{ type: 'ROLE', from: 'Viewer-NonProd', names: { target: 'Guest' } }]);
+  env.prd.add(item('ROLE', 'Guest', { name: 'Guest', description: 'Old', enabled: true, owner: { ...owner, id: 'u1' }, accessProfiles: [], entitlements: [] }));
+  writeFileSync('name-pairs.json', '{}');
+  const c = await plan('W3', ['ROLE::Viewer-NonProd']);
+  assert.match(c.cautions.map((x: any) => x.text).join(), /links to the existing object ROLE::Guest in .*, as the full name in Settings says/);
+});
+
+test('a role off or on, with each of the three choices; a workflow that calls an API that is ending', async () => {
+  build(); policy(ALL);
+  const p0 = json('policy.json'); p0.practices = { on: ['old_api'] }; writeFileSync('policy.json', JSON.stringify(p0));
+  const role = (env.sbx.objects['ROLE::Viewer-NonProd'].object as any); role.accessProfiles = [];
+  const at = async (id: string, state?: string) => {
+    writeFileSync('select.txt', 'ROLE::Viewer-NonProd\n'); await ok('export', '--out', 'b.json', '--select', 'select.txt');
+    if (state) writeFileSync('b.json', JSON.stringify({ ...json('b.json'), workflowState: state }));
+    assert.equal(await main(['plan', '--bundle', 'b.json', '--run', `runs/${id}`, '--ticket', id, '--author', 'a'], say, say), 0, said.join('\n').slice(-700));
+    return { ...json(`runs/${id}/plan.json`), enabled: new Run(`runs/${id}`).load<any>('bundle.json').objects[0].object.enabled };
+  };
+  role.enabled = false;
+  const text = (p: any) => p.cautions.map((x: any) => x.text).join('\n');
+  const a = await at('E1'); assert.equal(a.enabled, false); assert.match(text(a), /created switched off, as where it comes from\. Nobody gets it until/);
+  role.enabled = true;
+  const b = await at('E2', 'off'); assert.equal(b.enabled, false); assert.match(text(b), /created switched off, as requested/);
+  env.prd.add(item('ROLE', 'Viewer-Prod', { ...role, name: 'Viewer-Prod', description: 'Old', enabled: true, owner: { ...owner, id: 'u1' } }));
+  policy(ALL, { name_answers: { 'link|ROLE::Viewer-Prod||Viewer-NonProd': 'yes' } });
+  role.enabled = false;
+  for (const [id, state, want] of [['E3', undefined, true], ['E4', 'follow', false], ['E5', 'off', true]] as const) assert.equal((await at(id, state)).enabled, want, id);
+  const cautions = practiceCautions({ practices: { on: ['old_api'], names: [] } } as any, { objects: [item('WORKFLOW', 'W', { definition: { steps: { Ask: { actionId: 'sp:http', attributes: { url: 'https://acme.api.identitynow.com/v3/accounts' } }, New: { actionId: 'sp:http', attributes: { url: 'https://acme.api.identitynow.com/accounts/v1' } } } } })] } as any, new Set(['WORKFLOW::W']));
+  assert.match(cautions.map((c) => c.text).join(), /WORKFLOW::W calls the Beta, V3 or a yearly API \(\/v3\/accounts\) in step "Ask"/);
+});
+
+test('a role that compares with the name of a source: by a field for it it follows, elsewhere it waits for an answer', async () => {
+  build(); policy(ALL);
+  const role = (env.sbx.objects['ROLE::Viewer-NonProd'].object as any); role.accessProfiles = [];
+  role.membership = { type: 'STANDARD', criteria: { operation: 'OR', children: [{ operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.sourceName' }, stringValue: 'HR-NonProd' }, { operation: 'EQUALS', key: { type: 'IDENTITY', property: 'attribute.department' }, stringValue: 'HR-NonProd' }] } };
+  env.sbx.add(item('TRANSFORM', 'Uses', { name: 'Uses', type: 'accountAttribute', attributes: { sourceName: 'HR-NonProd', attributeName: 'x' } }));
+  const p = await plan('C1', ['ROLE::Viewer-NonProd', 'SOURCE::HR-NonProd', 'CONNECTOR_RULE::Map-NonProd']);
+  assert.match(p.blockers.join(), /ROLE::Viewer-Prod compares with "HR-NonProd" in its membership rule .*people can lose the role/);
+  const c = new Run('runs/C1').load<any>('bundle.json').objects.find((x: any) => x.self.type === 'ROLE').object.membership.criteria.children;
+  assert.deepEqual(c.map((x: any) => x.stringValue), ['HR-Prod', 'HR-NonProd']);
 });
 void cli;

@@ -119,7 +119,7 @@ const NAMED_IN_SEARCH: [RegExp, string][] = [[/((?:\bsource\.name|\bsourceName)(
 const SPEAKS = new Set(['WORKFLOW', 'FORM_DEFINITION', 'SOD_POLICY', 'TRIGGER_SUBSCRIPTION']);
 
 /** Something only a person can answer. link: an object that is there already is taken for this one. text: a text in a workflow or form. code: a name in code, which stays. */
-export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; answer?: NameAnswer; /** Of a technical name: what is known of the target's. */ why?: 'other' | 'new' | 'not-in-log'; mayChange?: boolean }
+export interface NameQuestion { id: string; kind: 'link' | 'text' | 'code' | 'technical'; key: string; path?: string; from: string; to: string; answer?: NameAnswer; /** Who answered: a person, policy.json, or the target, which has it that way already. */ by?: string; /** Of a technical name: what is known of the target's. */ why?: 'other' | 'new' | 'not-in-log'; mayChange?: boolean }
 export type NameAnswer = 'yes' | 'no';
 export const questionId = (kind: string, key: string, path: string, name: string): string => [kind, key, path, name].join('|');
 
@@ -151,7 +151,8 @@ export function applyNames(doc: ExportDoc, names: Names, answers: Record<string,
       const t = typeof n.type === 'string' ? n.type : '', out: Record<string, any> = {};
       for (const [k, v] of Object.entries(n)) {
         const p = path ? `${path}.${k}` : k;
-        if (k === 'name' && path && (NAMEABLE.has(t) || t === 'RULE')) out[k] = is(t, v, n.id, p);
+        if (k === 'stringValue' && type === 'ROLE' && /source\.?_?name|^source$/i.test(String(n.key?.property ?? '').replace(/^attribute\./, ''))) out[k] = is('SOURCE', v, undefined, p);
+        else if (k === 'name' && path && (NAMEABLE.has(t) || t === 'RULE')) out[k] = is(t, v, n.id, p);
         else if (k === 'name' && path && t === 'LIFECYCLE_STATE' && typeof v === 'string' && v.includes(' / ')) out[k] = nameOf(names.key(`LIFECYCLE_STATE::${v}`));
         else if (k === 'sourceName' || (k === 'applicationName' && SPEAKS.has(type))) out[k] = is('SOURCE', v, n.sourceId, p);
         else if (k === 'attributes' && t === 'reference' && typeof v === 'object' && v) out[k] = { ...walk({ ...v, id: undefined }, p), id: is('TRANSFORM', (v as any).id, undefined, `${p}.id`) };
@@ -287,6 +288,9 @@ export function settingsNamed<T extends { tenant_values: { types: string[] }[]; 
     source_keeps: { ...x.source_keeps, sources: (x.source_keeps?.sources ?? []).flatMap((s) => more(`SOURCE::${s}`).map(nameOf)) } };
 }
 
+/** A value that a role compares with: wrong there, people lose the role. */
+const inCriteria = (q: NameQuestion): boolean => q.key.startsWith('ROLE::') && /^membership\b/.test(q.path ?? '');
+
 /** Sources that are created under a name another source there is shown under: its name was changed in SailPoint, or the other way round. */
 export function shownAlready(bundle: ExportDoc, there: ExportDoc): { key: string; other: string; renamed: boolean }[] {
   const sources = there.objects.filter((x) => x.self?.type === 'SOURCE'), has = new Set(sources.map((x) => keyOf(x).toLowerCase()));
@@ -309,14 +313,16 @@ export function nameNotes(n: NamesApplied, there: ExportDoc, tenant: string, tou
       ...open('link').map((q) => (q.answer === 'no' ? `${q.key} is another object, so ${q.from} can't be deployed under that name. Choose another name for it under Settings, Names per tenant.`
         : `${q.from} links to the existing object ${q.key} in ${tenant} and would change it. It was never deployed from here. Link it, or choose another name.`)),
       ...shown.filter((s) => s.renamed).map((s) => `${s.key} can't be created: ${tenant} already shows the source ${s.other} under that name. Choose another name under Settings, Names per tenant, or change the one that is shown in SailPoint.`),
+      ...open('text').filter((q) => q.answer !== 'no' && inCriteria(q)).map((q) => `${q.key} compares with "${q.from}" in its membership rule (${q.path}). In ${tenant} the object of that name is "${q.to}". Left as it is, people can lose the role. Choose "Change it" or "Leave it".`),
       ...open('code').map((q) => `${q.key} contains the name "${q.from}" in its code (${q.path}). In ${tenant} that object is "${q.to}", and the app doesn't change code. Correct the code, or confirm that it is right as it is.`),
     ],
     cautions: [
+      ...n.renamed.filter((r) => r.why === 'rule' && !r.guess && has.has(r.to.toLowerCase())).map((r) => ({ id: `name-links:${r.to}`, key: r.to, text: `${r.key} links to the existing object ${r.to} in ${tenant}, as the full name in Settings says. It was never deployed from here.` })),
       ...shown.filter((s) => !s.renamed).map((s) => ({ id: `source-shown:${s.key}`, key: s.key, text: `${s.key} is created, and ${tenant} already shows another source, ${s.other}, under that name. People will see two sources with one name.` })),
       ...n.renamed.filter((r) => has.has(r.key.toLowerCase())).map((r) => ({ id: `name-twice:${r.to}`, key: r.to, text: `${r.key} is deployed as ${r.to}, and ${tenant} also has an object with the name ${nameOf(r.key)}. ${has.has(r.to.toLowerCase()) ? 'That one is left as it is.' : `${r.to} isn't there yet, so there will be two. If the one that is there is meant, rename it in ${tenant} first.`}` })),
       ...n.gone.map((g) => ({ id: `name-gone:${g.key}`, key: g.key, text: `${g.pair.from} was deployed as ${g.pair.type}::${g.pair.to} on ${g.pair.at.slice(0, 10)}. That object no longer exists in ${tenant}. ${has.has(g.key.toLowerCase()) ? `The app uses ${g.key}, which has the name now.` : 'This deployment creates it again.'}` })),
       ...n.cloudKept.map((k) => ({ id: `name-cloud:${k}`, key: k, text: `${k} keeps its name. A cloud rule with another name is a new rule, and SailPoint has to review it again.` })),
-      ...[...new Set(open('text').filter((q) => q.answer !== 'no').map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no'); return { id: `name-text:${key}`, key, text: `${key} has ${l.length === 1 ? 'a text' : `${l.length} texts`} with the name of an object that is called something else in ${tenant}: ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')}. ${l.length === 1 ? 'It stays' : 'They stay'} as ${l.length === 1 ? 'it is' : 'they are'} unless you choose "Change it".` }; }),
+      ...[...new Set(open('text').filter((q) => q.answer !== 'no' && !inCriteria(q)).map((q) => q.key))].map((key) => { const l = open('text').filter((q) => q.key === key && q.answer !== 'no'); return { id: `name-text:${key}`, key, text: `${key} has ${l.length === 1 ? 'a text' : `${l.length} texts`} with the name of an object that is called something else in ${tenant}: ${[...new Set(l.map((q) => `"${q.from}"`))].slice(0, 3).join(', ')}. ${l.length === 1 ? 'It stays' : 'They stay'} as ${l.length === 1 ? 'it is' : 'they are'} unless you choose "Change it".` }; }),
     ],
   };
 }

@@ -413,6 +413,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   async fixAndPlanAgain(): Promise<void> {
     const d = this.data();
     if (!d) return;
+    if (d.plan.rename) { const r = d.plan.rename; await this.router.navigate(['/deployment-rename'], { state: { rename: { key: `${r.type}::${r.from}`, to: r.to, stage: d.plan.stage, ticket: d.plan.ticket, title: d.plan.title ?? '', replace: this.id } } }); return; }
     const keys = [...new Set([...d.plan.adds, ...Object.keys(d.plan.modifies)].map((k) => this.sandboxKey(k)))];
     await this.router.navigate(['/deployment-new'], { state: { replan: {
       replace: this.id, keys, ticket: d.plan.ticket, title: d.plan.title ?? '', canaries: d.plan.requestedTestIdentities ?? [], checks: d.plan.checks,
@@ -487,6 +488,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   answerOf(q: NameQuestion): 'yes' | 'no' | undefined { return this.nameAnswers()[q.id] ?? q.answer; }
   answerName(id: string, answer: 'yes' | 'no'): void { this.nameAnswers.update((a) => ({ ...a, [id]: answer })); }
   readonly openQuestions = computed(() => (this.data()?.plan.nameQuestions ?? []).filter((q) => !(this.nameAnswers()[q.id] ?? q.answer)));
+  readonly renamedWith = computed(() => { const n = Object.keys(this.data()?.plan.modifies ?? {}).length - 1; return n > 0 ? `${n.toLocaleString('en-US')} ${n === 1 ? 'object that has' : 'objects that have'} the old name as a text` : 'Nothing else has the old name as a text'; });
+  /** What refers to the renamed object by its id, in words. */
+  readonly byId = computed(() => Object.entries(this.data()?.plan.rename?.byId ?? {}).map(([t, n]) => `${n.toLocaleString('en-US')} ${typeLabel(t).toLowerCase()}${n === 1 ? '' : 's'}`).join(', '));
   /** Questions nobody has answered when the plan was made: the panel stays open at the top until it is planned again. */
   readonly askedNames = computed(() => (this.data()?.plan.nameQuestions ?? []).some((q) => !q.answer));
   readonly namesAnswered = computed(() => (this.data()?.plan.nameQuestions ?? []).some((q) => this.nameAnswers()[q.id] && this.nameAnswers()[q.id] !== q.answer));

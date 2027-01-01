@@ -4,6 +4,7 @@
  */
 import type { Policy } from './policy';
 import type { Caution } from './planchecks';
+import { scanObjects } from './deprecations';
 import { ExportDoc, SpItem, keyOf } from './spconfig';
 
 export interface Practice { id: string; label: string; detail: string; look: (o: any, it: SpItem) => string | null }
@@ -30,6 +31,8 @@ export const PRACTICES: Practice[] = [
     look: only(['WORKFLOW'], (o) => { const n = steps(o).filter(([, s]) => /^sp:(http|.*(create|update|delete|disable|manage|revoke|remove))/i.test(String(s?.actionId ?? '')) && !list(s?.catch).length).map(([k]) => k); return n.length ? `has no path for an error of ${n.length === 1 ? 'the step' : 'the steps'} ${n.slice(0, 3).join(', ')}${n.length > 3 ? ` and ${n.length - 3} more` : ''}` : null; }) },
   { id: 'workflow_people', label: 'Workflows name no single person', detail: 'An email address written into a workflow goes wrong when that person leaves.',
     look: only(['WORKFLOW'], (o) => { const m = /"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})"/.exec(JSON.stringify(o?.definition ?? {})); return m ? `has the address ${m[1]} written into it` : null; }) },
+  { id: 'old_api', label: 'Workflows call no API that is ending', detail: 'An HTTP step that calls one of the SailPoint API collections that are being switched off.',
+    look: only(['WORKFLOW'], (o, it) => { const s = steps(o).filter(([, x]) => /^sp:http/i.test(String(x?.actionId ?? ''))), d = s.length ? scanObjects([{ ...it, object: { definition: { steps: Object.fromEntries(s) } } } as SpItem])[0] : undefined; return d ? `${d.what} in ${d.where}. ${d.note.replace(/\.$/, '')}` : null; }) },
   { id: 'nested_transforms', label: 'Transforms stay readable', detail: 'More than five transforms inside each other are hard to understand and to test.',
     look: only(['TRANSFORM'], (o) => { const n = nested({ type: o?.type, attributes: o?.attributes ?? {} }); return n > 5 ? `has ${n} transforms inside each other. Transforms of their own, used by name, are easier to test` : null; }) },
   { id: 'default_value', label: 'A lookup has a default', detail: 'Without one, a value nobody thought of ends in an error for that person.',

@@ -207,6 +207,7 @@ export interface Plan {
   previousRun?: string;
   sourceBundleHash?: string;
   renamed?: { key: string; to: string; why: 'rule' | 'pair'; guess?: boolean }[];
+  rename?: { type: string; from: string; to: string; byId?: Record<string, number>; feeds?: { name: string; people?: number }[] };
   /** What only a person can answer about names; see src/names.ts. */
   nameQuestions?: NameQuestion[];
   substitutions?: { key: string; path: string; from: string; to: string; value?: string }[];

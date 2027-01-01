@@ -1231,6 +1231,8 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
 }
 
 function nextStageOf(o: EngineOptions, run: Run, p: Plan): DeploymentDetail['nextStage'] {
+  // A new name is for one tenant.
+  if (p.rename) return null;
   if (run.has(PIPELINE_FILE)) return null;
   const list = stages(o);
   const i = list.findIndex((x) => x.name === (p.stage ?? 'target'));
@@ -3807,6 +3809,16 @@ export async function findOwners(o: EngineOptions, viewer: Viewer | null, body: 
     signedInPerson(t).catch(() => null),
   ]);
   return { people, signedIn, tenant: t.tenantName };
+}
+
+/** Objects of a stage's tenant that can get another name, from the copies the app has of it: those with these letters in the name or the kind. */
+export async function renameObjects(o: EngineOptions, viewer: Viewer | null, body: { q?: string; stage?: string }): Promise<{ count: number; keys: string[] }> {
+  await mustHaveRole(o, 'authors', viewer);
+  const st = stageNamed(o, body.stage || undefined), tenant = needStageClient(st).tenantName, file = join(scanDir(o), 'target.json'), scan = getScan(o), q = String(body.q ?? '').trim().toLowerCase();
+  const compared = scan && existsSync(file) && sameTenant(scan.target, tenant) ? readSealed<ExportDoc>(dataDirOf(o), file).objects.map(keyOf) : [];
+  const all = [...new Set([...compared, ...objectsWithVersions(o, viewer, st.name)])].filter((k) => !notRenamed(k.split('::')[0]) && (!q || k.toLowerCase().replace(/_/g, ' ').includes(q)));
+  const starts = (k: string): number => (k.split('::').slice(1).join('::').toLowerCase().startsWith(q) ? 0 : 1);
+  return { count: all.length, keys: all.sort((a, b) => starts(a) - starts(b) || a.localeCompare(b)).slice(0, 20) };
 }
 
 /** What a name in Settings does to the objects of the last comparison, before it is saved. `there`: how many of the new names a tenant has already. */

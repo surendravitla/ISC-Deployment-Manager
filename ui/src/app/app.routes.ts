@@ -18,6 +18,7 @@ export const routes: Routes = [
   { path: 'approvals', canActivate: [signedIn], title: `Approvals - ${NAME}`, loadComponent: () => import('./deployments/approvals/approvals.component').then((m) => m.ApprovalsComponent) },
   { path: 'deployment', canActivate: [signedIn], title: `Deployment - ${NAME}`, loadComponent: () => import('./deployments/deployment-detail/deployment-detail.component').then((m) => m.DeploymentDetailComponent) },
   { path: 'deployment-new', canActivate: [signedIn], title: `New deployment - ${NAME}`, loadComponent: () => import('./deployments/deployment-new/deployment-new.component').then((m) => m.DeploymentNewComponent) },
+  { path: 'deployment-rename', canActivate: [signedIn], title: `Rename an object - ${NAME}`, loadComponent: () => import('./deployments/deployment-rename/deployment-rename.component').then((m) => m.DeploymentRenameComponent) },
   { path: 'deployment-settings', canActivate: [signedIn], canDeactivate: [(page: { mayLeave(): boolean }) => page.mayLeave()], title: `Settings - ${NAME}`, loadComponent: () => import('./deployments/deployment-settings/deployment-settings.component').then((m) => m.DeploymentSettingsComponent) },
   { path: 'compare', canActivate: [signedIn], title: `Compare - ${NAME}`, loadComponent: () => import('./deployments/compare/compare.component').then((m) => m.CompareComponent) },
   { path: 'credentials', canActivate: [signedIn], title: `Replace a credential - ${NAME}`, loadComponent: () => import('./deployments/credentials/credentials.component').then((m) => m.CredentialsComponent) },

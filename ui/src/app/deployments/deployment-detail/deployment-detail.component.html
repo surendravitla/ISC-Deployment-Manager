@@ -403,6 +403,14 @@
             </section>
           }
 
+          @if (d.plan.rename; as r) {
+            <section class="panel" aria-labelledby="renames"><div class="panel-head"><h2 id="renames" class="break">{{ r.from }} <app-icon name="arrow" [size]="16" /><span class="sr">becomes</span> {{ r.to }}</h2></div>
+              <dl class="facts panel-body">
+                <div><dt>Changed with it</dt><dd>{{ renamedWith() }}</dd></div>
+                @if (byId()) { <div><dt>Follow by themselves</dt><dd>{{ byId() }}</dd></div> }
+                <div><dt>Rollback</dt><dd>Gives the old name back everywhere.</dd></div>
+              </dl></section>
+          }
           <ng-template #namesPanel>
             <details class="panel fold" id="names" [open]="askedNames()"><summary class="panel-head"><h3>Names in {{ d.target }}</h3>@if (openQuestions().length; as n) { <span class="badge warn">{{ n }} to answer</span> } @else { <span class="quiet">{{ d.plan.renamed?.length ?? 0 }}</span> }</summary>
               @if (d.plan.nameQuestions?.length) {
@@ -425,7 +433,7 @@
                 </ul>
                 @if (namesAnswered()) { <div class="panel-body"><button class="btn primary" type="button" [disabled]="running() || working()" (click)="planAgainNow()">Plan again with these answers</button></div> }
               }
-              @if (d.plan.renamed?.length) {
+              @if (d.plan.renamed?.length && !d.plan.rename) {
                 <div class="panel-body"><ul class="plain pick">@for (x of renamedList.shown(); track x.key) { <li class="break"><strong>{{ splitKey(x.key).name }}</strong>&ngsp;<app-icon name="arrow" [size]="14" /><span class="sr">becomes</span>&ngsp;<strong>{{ splitKey(x.to).name }}</strong><span class="sub">{{ splitKey(x.to).type }}. {{ x.why === 'pair' ? 'Known by ID' : 'By a name in Settings' }}</span></li> }</ul></div>
                 <app-pager [list]="renamedList" label="names" />
                 @if (linksList.foundCount() || linksList.query()) {
@@ -518,7 +526,7 @@
             }
           }
 
-          @if (!askedNames() && (d.plan.renamed?.length || d.plan.nameQuestions?.length)) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
+          @if (!askedNames() && !d.plan.rename && (d.plan.renamed?.length || d.plan.nameQuestions?.length)) { <ng-container [ngTemplateOutlet]="namesPanel" /> }
 
           @if (values().length) {
             <details class="panel fold"><summary class="panel-head"><h3 id="values">Values for {{ d.target }}</h3><span class="quiet">{{ values().length }}</span></summary>
