@@ -3402,7 +3402,8 @@ export async function getPlatform(o: EngineOptions, viewer: Viewer | null): Prom
         };
       }),
       notices: Object.values(obs.notices).filter((n) => !n.id.startsWith('feature:') && !n.id.startsWith('limit:')
-        && !(n.id.startsWith('deprecated:') && isReserve(n.id.slice(n.id.indexOf(' ') + 1), dataDirOf(o))))
+        && !(n.id.startsWith('deprecated:') && isReserve(n.id.slice(n.id.indexOf(' ') + 1), dataDirOf(o)))
+        && !(n.id.startsWith('older-path:') && /answer \S*\{/.test(n.plain)))
         .map((n) => ({ id: n.id, kind: n.kind, plain: n.plain, next: n.next, firstSeen: n.firstSeen, lastSeen: n.lastSeen, count: n.count })),
     };
   });

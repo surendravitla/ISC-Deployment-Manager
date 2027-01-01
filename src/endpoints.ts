@@ -57,7 +57,8 @@ export async function callNamed<T = any>(client: IscClient, what: string, method
       const r = await client.request<T>(what, method, fill(p, vars), { params: o.params, data: o.data, headers: { ...extra, ...(o.headers ?? {}) } });
       if (firewall) return r;
       working.set(key, all.indexOf(p));
-      if (all.indexOf(p) > 0) void noteOlderPath(client.tenantName, name, p, all[0], o.dataDir);
+      // One object that isn't found at the new address can be one that was made a moment ago: no proof that the tenant lacks the address.
+      if (all.indexOf(p) > 0 && !all[0].includes('{')) void noteOlderPath(client.tenantName, name, p, all[0], o.dataDir);
       return r;
     } catch (e) {
       last = e;
