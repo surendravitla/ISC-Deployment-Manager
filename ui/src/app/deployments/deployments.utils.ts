@@ -215,6 +215,7 @@ export const RISK_TEXT = 'Counted from what the plan changes: sources, people wh
 
 /** Fields whose name in SailPoint says little to somebody who doesn't write code. */
 const FIELD_LABELS: Record<string, string> = {
+  useTLSForIQService: 'TLS for IQService',
   managementWorkgroup: 'Management group', managerCorrelationMapping: 'Manager correlation', accountCorrelationConfig: 'Account correlation',
   managerCorrelationRule: 'Manager correlation rule', accountCorrelationRule: 'Account correlation rule', beforeProvisioningRule: 'Before provisioning rule',
   connectorAttributes: 'Connection settings', cluster: 'Virtual appliance cluster', clusterRef: 'Virtual appliance cluster', owner: 'Owner', ownerRef: 'Owner',
@@ -226,7 +227,7 @@ export function fieldWords(path: string): string {
   // What stands in brackets says which item of a list it is.
   const words = path.replace(/^objectAttributeDetails\[([^\]]+)\]/, (_all, name) => `Identity attribute ${name}`).replace(/\[[^\]]*\]/g, '').split('.').map((bare) => {
     if (bare.startsWith('Identity attribute ')) return bare;
-    const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_all, a, b) => `${a} ${b.toLowerCase()}`);
+    const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])(?=[A-Z])|([A-Z])(?=[A-Z][a-z])/g, '$1$2 ').replace(/\bIQ Service\b/g, 'IQService').replace(/ ([A-Z])(?=[a-z]|$|\s)/g, (_all, c) => ` ${c.toLowerCase()}`);
     return w.charAt(0).toUpperCase() + w.slice(1);
   }).join(' / ').replace(/ \/ ([A-Z])(?=[a-z])/g, (_all, c) => ` / ${c.toLowerCase()}`);
   return words.toLowerCase() === path.toLowerCase() ? words : `${words} (${path})`;

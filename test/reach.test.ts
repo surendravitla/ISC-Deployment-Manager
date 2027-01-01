@@ -50,7 +50,9 @@ test('every kind of object says whom it touches, and how', async () => {
   const says = (k: string, re: RegExp, people?: number | null) => { assert.match(by.get(k).what, re); if (people !== undefined) assert.equal(by.get(k).people, people, k); };
   says('IDENTITY_PROFILE::Staff', /2 people are in it\. 1 person gets a new lifecycle state: active to leaver: 1\. People in the state "leaver" then get this: disable accounts on all sources\. 1 person loses the role Sales, because/, 1);
   says('SOURCE::New App', /No one has an account on it until it is aggregated for the first time/, 0);
-  says('SOURCE::HR', /1 person has an account on it/, 1);
+  // An account there is no person who changes: on a big source the number alone would frighten the approver.
+  says('SOURCE::HR', /^No one changes when this is deployed\. The new settings apply when SailPoint next loads or changes an account\. 1 person has an account on it\.$/, 0);
+  assert.equal(by.get('SOURCE::HR').later, true);
   says('LIFECYCLE_STATE::leaver', /This deployment moves 1 person into it\. The actions of that state then apply to them/, 1);
   says('ACCESS_PROFILE::CRM Users', /2 people have it today and keep the same access/, 0);
   says('GOVERNANCE_GROUP::Approvers', /Nothing in the target uses it, so it affects no one/);
@@ -243,7 +245,9 @@ test('new objects that do affect people: a profile that takes some over, a sourc
   assert.match(JSON.stringify(a.findings), /3 people move from another identity profile into this new one/);
   assert.match(of('SOURCE::Badges').what, /^This source is new, but identity profile Last in the target already uses its name\. This can change the values of 3 people/);
   assert.match(of('LIFECYCLE_STATE::Last / frozen').what, /^This state is new\. 1 person already has this lifecycle state value, so its actions apply to them .*disable accounts on all sources/);
-  assert.match(reachInShort(a.reach), /Middle: 3 people move into it from another identity profile\.\nSource Badges: 3 people are affected by it\./);
+  assert.match(reachInShort(a.reach), /Middle: 3 people move into it from another identity profile\.\nSource Badges: 3 people could get new values when it is aggregated for the first time\./);
+  const later = (key: string, what: string) => ({ key, change: 'changed' as const, people: 0, later: true, what: `No one changes when this is deployed. ${what}` });
+  assert.equal(reachInShort([later('CONNECTOR_RULE::R', 'Used by source HR.'), later('SOURCE::HR', '100,000 people have an account on it.')]), 'No one changes when this is deployed.\nConnector rule R: Used by source HR.\nSource HR: 100,000 people have an account on it.');
   assert.equal(reachInShort([{ key: 'TRANSFORM::T', change: 'changed', people: 40, what: 'Long.', unseen: 2, who: [{ what: 'Lose the role Lab', total: 1, few: ['A'] }, { what: 'Get another firstname', total: 40, few: ['A'] }] }]),
     'Transform T: 1 person loses the role Lab, because they no longer match its membership rule. 40 people get another firstname. 2 more people could not be checked, because SailPoint has a processing error for them.');
 });

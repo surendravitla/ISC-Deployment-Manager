@@ -8,7 +8,7 @@ import type { FewNamed } from './named';
 import type { Newcomers } from './newcomers';
 import { movedPeople, peopleRange, PeopleSample, scaledTo } from './impact';
 import { ExportDoc, keyOf, SpItem } from './spconfig';
-import { TYPE_LABELS } from './words';
+import { ruleRuns, TYPE_LABELS } from './words';
 
 export interface Reach {
   key: string;
@@ -23,7 +23,12 @@ export interface Reach {
   says?: { people: string; does: string; what: string }[];
   /** People who belong to it and are in none of the numbers, because SailPoint's search doesn't give them. */
   unseen?: number;
+  /** Nobody changes when it is deployed: it only applies to accounts SailPoint loads or changes later. */
+  later?: boolean;
 }
+
+/** An account on the source is not a person who changes: on a big source that number would only frighten the reader. */
+const LATER = 'No one changes when this is deployed.';
 
 /** "Lose the role X" for one person: "loses the role X". */
 const forOne = (what: string): string => what.replace(/^(get|lose|move|break|newly break|have|are)\b/, (v) => ({ get: 'gets', lose: 'loses', move: 'moves', break: 'breaks', 'newly break': 'newly breaks', have: 'has', are: 'is' })[v] ?? v).replace(/ and get\b/, ' and gets');
@@ -250,19 +255,19 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const waits = type === 'SOURCE' && !target.has(key) ? endsOf(key, users, NAMES_A_SOURCE) : [];
       if (waits.length) {
         const n = await count(queryFor(waits));
-        s.group(key, 'Are affected by it', n, queryFor(waits));
+        s.group(key, 'Could get new values when it is aggregated for the first time', n, queryFor(waits));
         return { people: n, what: `This source is new, but ${inWords(waits)} in the target already ${waits.length === 1 ? 'uses' : 'use'} its name.${n ? ` This can change the values of ${persons(n, '', '').trim()} when it is aggregated for the first time.` : ' This can change how they work when the source is aggregated for the first time.'}` };
       }
       if (!target.has(`SOURCE::${src}`)) return { people: 0, what: type === 'SOURCE' ? 'This source is new. No one has an account on it until it is aggregated for the first time.' : `The source ${src} is new. No one has an account on it yet.` };
       const n = await count(`@accounts(source.name.exact:${q(src)})`), all = n === 0 ? await s.accounts(String(target.get(`SOURCE::${src}`)!.self?.id ?? '')) : null;
-      s.group(key, `Have an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}`, n, `@accounts(source.name.exact:${q(src)})`);
       if (type === 'SOURCE_ATTR_SYNC') {
         const on = (o: any) => new Map<string, string>((Array.isArray(o?.attributes) ? o.attributes : []).filter((x: any) => x?.enabled).map((x: any) => [String(x.name), String(x.target ?? '')]));
         const was = on(now), will = on(planned), say = (m: Map<string, string>, not: Map<string, string>) => [...m].filter(([k]) => !not.has(k)).map(([k, t]) => (t ? `${k} (${t} on the account)` : k));
         const start = say(will, was), stop = say(was, will);
-        return { people: n, what: [n === null ? notCounted : `${n === 0 ? 'No one has' : persons(n, 'has', 'have')} an account on the source ${src}.`, start.length ? `From now on, SailPoint updates ${some(start)} whenever the value changes for that person.` : '', stop.length ? `SailPoint no longer updates ${some(stop)}.` : ''].filter(Boolean).join(' ') };
+        return { people: 0, later: n !== 0, what: [n === null ? '' : `${n === 0 ? 'No one has' : persons(n, 'has', 'have')} an account on the source ${src}.`, start.length ? `From now on, SailPoint updates ${some(start)} whenever the value changes for that person.` : '', stop.length ? `SailPoint no longer updates ${some(stop)}.` : ''].filter(Boolean).join(' ') };
       }
-      return { people: n, what: n === null ? notCounted : `${n === 0 ? 'No one has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}${all ? `. It has ${num(all)} ${all === 1 ? 'account that belongs' : 'accounts that belong'} to no one yet` : ''}.` };
+      const have = n === null ? '' : `${n === 0 ? 'No one has' : persons(n, 'has', 'have')} an account on ${type === 'SOURCE' ? 'it' : `the source ${src}`}${all ? `. It has ${num(all)} ${all === 1 ? 'account that belongs' : 'accounts that belong'} to no one yet` : ''}.`;
+      return { people: 0, ...(n === 0 ? {} : { later: true }), what: n === 0 ? have : [LATER, 'The new settings apply when SailPoint next loads or changes an account.', have].filter(Boolean).join(' ') };
     }
     if (type === 'SOD_POLICY') {
       const r = a.sod.find((x) => x.policy === name), n = r?.newlyViolating;
@@ -294,7 +299,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       const hits = ends.filter((k) => typeOf(k) === 'IDENTITY_PROFILE' && inp.samples?.[nameOf(k)]?.looked);
       // Counted already while looking at them. Another search a minute later can give another number, or be one too many.
       const n = hits.length === ends.length ? hits.reduce((t, k) => t + inp.samples![nameOf(k)]!.people, 0) : await count(queryFor(ends));
-      if (hits.length === ends.length) for (const k of hits) looked(key, inp.samples![nameOf(k)]!); else s.group(key, 'Are affected by it', n, queryFor(ends));
+      if (where === 'on' && ends.every((k) => typeOf(k) === 'SOURCE') && n !== 0) return { people: 0, later: true, what: [LATER, used, type === 'CONNECTOR_RULE' ? ruleRuns((planned ?? now)?.type) : type === 'PASSWORD_POLICY' ? 'It applies when a password is set or changed.' : 'It applies when SailPoint next loads or changes an account.', n === null ? '' : `${persons(n, 'has', 'have')} an account there.`].filter(Boolean).join(' ') };
+      if (hits.length === ends.length) for (const k of hits) looked(key, inp.samples![nameOf(k)]!); else s.group(key, where === 'in' ? 'Are in a profile that uses it' : 'Are in a profile, or have an account on a source, that uses it', n, queryFor(ends));
       const said = hits.slice(0, 3).map((k) => `${ends.length === 1 ? '' : `${nameOf(k)}: `}${sampleWords(nameOf(k), inp.samples![nameOf(k)]!, inp)}`);
       const known = profiles === ends.length && hits.length === ends.length ? hits.map((k) => inp.samples![nameOf(k)]!) : null, changed = known?.reduce((t, x) => t + scaledTo(x.changed ?? 0, x), 0), unseen = known?.reduce((t, x) => t + (x.unseen ?? 0), 0);
       return { ...(unseen ? { unseen } : {}), people: known ? changed || (known.some((x) => x.people > x.looked) ? null : 0) : n, what: [used, n === null ? notCounted : n === 0 ? 'It affects no one today.' : where === 'in' ? `${persons(n, 'is', 'are')} in ${ends.length === 1 ? 'it' : 'them'}.` : where === 'on' ? `${persons(n, 'has', 'have')} an account there.` : `${persons(n, 'is', 'are')} in these profiles or ${n === 1 ? 'has' : 'have'} an account on these sources.`, ...said].join(' ') };
@@ -339,7 +345,8 @@ function nobodyBecause(reach: Reach[]): string {
 export function reachInShort(reach: Reach[] | undefined, few = 5): string {
   if (!reach?.length) return '';
   const say = (r: Reach): string => `${TYPE_LABELS[typeOf(r.key)] ?? typeOf(r.key)} ${nameOf(r.key)}: ${r.change === 'deleted' ? 'deleted. ' : ''}${r.who?.length ? effectsOf(r).map((x) => `${x.people} ${x.does}`).join(' ') : r.what}`;
-  const hit = reach.filter((r) => r.people || r.people === null), none = reach.filter((r) => r.people === 0).map((r) => r.key), more = hit.length - few;
+  const hit = reach.filter((r) => r.people || r.people === null || r.later), none = reach.filter((r) => r.people === 0 && !r.later).map((r) => r.key), more = hit.length - few;
+  if (hit.length > 1 && hit.every((r) => r.later)) return [LATER, ...hit.slice(0, few).map((r) => say(r).replace(` ${LATER}`, '')), ...(more > 0 ? [`${num(more)} more ${more === 1 ? 'object applies' : 'objects apply'} later. Open the deployment to see them.`] : [])].join('\n');
   if (!hit.length) return reach.length === 1 ? reach[0].what : nobodyBecause(reach);
   return [...hit.slice(0, few).map(say), ...(more > 0 ? [`${num(more)} more ${more === 1 ? 'object affects' : 'objects affect'} people. Open the deployment to see them.`] : []), ...(none.length ? [`No effect on people: ${counted(none)}.`] : [])].join('\n');
 }

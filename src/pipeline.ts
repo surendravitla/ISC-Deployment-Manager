@@ -27,7 +27,7 @@ import { basename, dirname, join } from 'node:path';
 import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, blocksMissingValues, checkApply, checkConfigHubApproval, policyChecks } from './policy';
 import { Run, canonicalHash, now } from './run';
 import { folderTrouble } from './shared';
-import { TYPE_LABELS, fieldList } from './words';
+import { TYPE_LABELS, fieldList, ruleRuns } from './words';
 import { Coverage, PSEUDO_TYPES, checkFilesKept, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
@@ -472,7 +472,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
     const runs = sourcesRunning(String(it.self?.name), targetExport.objects);
     pc.cautions.push({ id: `${runs.length ? 'rule-runs' : 'rule-unused'}:${keyOf(it)}`, key: keyOf(it), text: runs.length
-      ? `${runs.length === 1 ? `Source ${runs[0]} has this rule in its settings` : `${runs.length} sources have this rule in their settings: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. The new code can change every account the next time ${runs.length === 1 ? 'the source loads or changes' : 'these sources load or change'} accounts. The app cannot run the code before that, so read the change.`
+      ? `${runs.length === 1 ? `Source ${runs[0]} has this rule in its settings` : `${runs.length} sources have this rule in their settings: ${runs.slice(0, 5).join(', ')}${runs.length > 5 ? ` and ${runs.length - 5} more` : ''}`}. ${ruleRuns((it.object as any)?.type)} The app cannot test the code before that.`
       : `No source in ${target.tenantName} has this rule in its settings.` });
   }
   // Scripts of Active Directory and its like run in IQService, which refuses them without TLS. SailPoint gives no error for that.

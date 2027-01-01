@@ -29,6 +29,7 @@ export function namesByType(keys: string[], few = 3): string {
 
 /** Fields whose name in SailPoint says little to somebody who doesn't write code. */
 const FIELD_LABELS: Record<string, string> = {
+  useTLSForIQService: 'TLS for IQService',
   managementWorkgroup: 'Management group', managerCorrelationMapping: 'Manager correlation', accountCorrelationConfig: 'Account correlation',
   managerCorrelationRule: 'Manager correlation rule', accountCorrelationRule: 'Account correlation rule', beforeProvisioningRule: 'Before provisioning rule',
   connectorAttributes: 'Connection settings', cluster: 'Virtual appliance cluster', clusterRef: 'Virtual appliance cluster', owner: 'Owner', ownerRef: 'Owner',
@@ -40,7 +41,7 @@ export function fieldWords(path: string): string {
   // What stands in brackets says which item of a list it is.
   const words = path.replace(/^objectAttributeDetails\[([^\]]+)\]/, (_all, name) => `Identity attribute ${name}`).replace(/\[[^\]]*\]/g, '').split('.').map((bare) => {
     if (bare.startsWith('Identity attribute ')) return bare;
-    const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, (_all, a, b) => `${a} ${b.toLowerCase()}`);
+    const w = FIELD_LABELS[bare] ?? bare.replace(/_/g, ' ').replace(/([a-z0-9])(?=[A-Z])|([A-Z])(?=[A-Z][a-z])/g, '$1$2 ').replace(/\bIQ Service\b/g, 'IQService').replace(/ ([A-Z])(?=[a-z]|$|\s)/g, (_all, c) => ` ${c.toLowerCase()}`);
     return w.charAt(0).toUpperCase() + w.slice(1);
   }).join(' / ').replace(/ \/ ([A-Z])(?=[a-z])/g, (_all, c) => ` / ${c.toLowerCase()}`);
   return words.toLowerCase() === path.toLowerCase() ? words : `${words} (${path})`;
@@ -49,6 +50,15 @@ export function fieldWords(path: string): string {
 /** Fields that differ, as one text. */
 export const fieldList = (paths: string[], max = 10): string =>
   paths.slice(0, max).map(fieldWords).join(', ') + (paths.length > max ? ` and ${paths.length - max} more` : '');
+
+/** When SailPoint runs a connector rule of this type, for which accounts. Deploying it runs nothing. */
+export function ruleRuns(type: unknown): string {
+  const t = String(type ?? ''), native = /^Connector(?:Before|After)(Create|Modify|Delete)$/.exec(t);
+  if (native) return `It runs only for an account that SailPoint ${({ Create: 'creates', Modify: 'changes', Delete: 'deletes' } as Record<string, string>)[native[1]]}.`;
+  if (/Provision/.test(t)) return 'It runs only for an account that SailPoint creates, changes or removes.';
+  if (/BuildMap|Iterate|MergeMaps|Transformation|Correlation|Customization|Selector|Refresh/i.test(t)) return 'It runs for every account the next time the source is aggregated, so read the change first.';
+  return 'It runs the next time the source loads or changes accounts.';
+}
 
 export interface RollbackLine { what: 'changed' | 'brought back' | 'deleted' | 'cancelled'; text: string; keys: string[] }
 

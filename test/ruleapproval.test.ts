@@ -252,7 +252,9 @@ test('a changed rule: only the code counts as changed, and the plan says which s
   assert.equal(await cli('plan', '--bundle', 'b.json', '--run', 'runs/R50', '--ticket', 'R50', '--author', 'test-author'), 0);
   const p = new Run('runs/R50').load<{ modifies: Record<string, { path: string }[]>; cautions: { id: string; text: string }[] }>('plan.json');
   assert.deepEqual(Object.values(p.modifies)[0].map((c) => c.path), ['sourceCode.script']);
-  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^2 sources have this rule in their settings: Acme Directory, Acme HR\. The new code can change every account the next time these sources load/);
+  assert.match(p.cautions.find((c) => c.id.startsWith('rule-runs:'))?.text ?? '', /^2 sources have this rule in their settings: Acme Directory, Acme HR\. It runs only for an account that SailPoint creates\. The app cannot test the code before that\.$/);
+  const reach = (p as any).analysis?.reach?.find((r: any) => r.key === 'CONNECTOR_RULE::Acme Rule');
+  if (reach) assert.deepEqual([reach.people, /affected/.test(reach.what)], [0, false], 'an account on the source is no person who changes');
   // Acme HR runs it elsewhere than in IQService only by mistake, so both are named; with TLS on neither is.
   assert.match(p.cautions.find((c) => c.id.startsWith('rule-tls:'))?.text ?? '', /will not run on Acme Directory, Acme HR: TLS for IQService is off there/);
   for (const n of ['Acme Directory', 'Acme HR']) (env.prd.objects[`SOURCE::${n}`].object as any).connectorAttributes.useTLSForIQService = true;

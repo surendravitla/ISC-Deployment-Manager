@@ -733,7 +733,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     try { this.people.set(await this.api.people(this.id)); this.peopleOf = plan; } catch (e) { this.peopleError.set(e instanceof Error ? e.message : 'The names could not be read.'); }
   }
   /** Objects that touch people, or where nobody can say; the others are folded away. */
-  readonly touching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people !== 0));
+  readonly touching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people !== 0 || r.later));
   /** SailPoint saves these at once, and works out who gets or loses access when it processes identities. */
   readonly takesEffectLater = computed(() => this.touching().some((r) => /^(ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|LIFECYCLE_STATE|TRANSFORM)::/.test(r.key)));
   /** Changed roles have a time of their own; what gives people other values goes with the two daily runs. */
@@ -742,7 +742,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     const at = [...(roles ? ['changed roles once a day at 6:00 PM'] : []), ...(values ? ['changed values at 8:00 AM and 8:00 PM'] : [])].join(', ');
     return `SailPoint applies this when it processes identities: ${at}, in the time zone of the tenant. To have it sooner, select the people under Identities in SailPoint and choose Actions, Process Identities. Apply Changes on the ${roles ? 'Roles page processes every identity in the tenant' : 'identity profile processes everybody in it'}.`;
   });
-  readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0));
+  readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0 && !r.later));
   readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
   readonly coverageList = new ListView(() => this.analysis()?.coverage ?? [], this.named, this.kindOf);
