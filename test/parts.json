@@ -275,7 +275,6 @@
   "Every object in this change, the checks that ran on it, and what couldn't be checked before",
   "An approval covers bundle",
   "only. If anything changes, a new approval is needed. Approvers can't deploy the change",
-  "Approving acknowledges the",
   "It can't be approved or deployed afterwards. It stays in the list as a",
   "Sent with this deploy only and never saved. One marked",
   "Deployed, each stays off until its secret is entered in SailPoint. Leave one out to keep the current version",
@@ -327,8 +326,7 @@
   "Get another lifecycle state",
   "Show how this was checked",
   "Your note for the approvers",
-  "Who does this step? (user name)",
-  "I read the points that need attention"
+  "Who does this step? (user name)"
  ],
  "Settings": [
   "Settings",

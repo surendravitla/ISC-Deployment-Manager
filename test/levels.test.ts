@@ -340,7 +340,5 @@ test('a planned day and the names of the deployers are said to the approver; the
   await setPlannedFor(o(), id, who('dee'), '');
   assert.equal(await when(), 'No date is set. Dee starts it after the approval.');
   await sendForApproval(o(), id, who('avery'), await withNotes(id));
-  assert.equal((await see(id, 'ada')).approval.confirmRead, true);
-  await assert.rejects(decide(o(), id, who('ada'), 'approve', '', '', false), /Tick "I read the points that need attention" first/);
-  assert.equal((await decide(o(), id, who('ada'), 'approve', '', '', true)).status, 'Approved, not deployed');
+  assert.equal((await decide(o(), id, who('ada'), 'approve')).status, 'Approved, not deployed');
 });

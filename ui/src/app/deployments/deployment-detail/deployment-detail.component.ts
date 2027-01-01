@@ -268,7 +268,6 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   }
 
   /** Asked once more before an approval for Production and before a rejection. */
-  readonly read = signal(false);
   /** The planned day in the company's time zone, for the box, and back. */
   readonly plannedLocal = computed(() => toLocalBox(this.data()?.plan.plannedFor));
   zoneNow(): string { return zoneName(new Date()); }
@@ -1254,8 +1253,8 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
     this.saving.set(true);
     this.decisionError.set(null);
     try {
-      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), this.data()?.plan.created, this.read()));
-      this.comment.set(''); this.read.set(false);
+      this.data.set(await this.api.decide(this.id, decision, this.comment().trim(), this.data()?.plan.created));
+      this.comment.set('');
       void this.frame.countApprovals();
     } catch (e) {
       const said = e instanceof Error ? e.message : 'That did not work. Try again.';

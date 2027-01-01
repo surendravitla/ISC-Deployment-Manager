@@ -210,8 +210,8 @@ export class DeploymentsApiService {
   groupInSource(id: string, ref: string): Promise<GroupInSource> { return this.get(`deployments/${encodeURIComponent(id)}/members/${encodeURIComponent(ref)}`); }
   plannedFor(id: string, at: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/planned-for`, { at }); }
   stepDone(id: string, ref: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/steps/${encodeURIComponent(ref)}/done`, {}); }
-  decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = '', read = false): Promise<DeploymentDetail> {
-    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen, read });
+  decide(id: string, decision: 'approve' | 'reject' | 'changes', comment: string, seen = ''): Promise<DeploymentDetail> {
+    return this.post<DeploymentDetail>(`deployments/${encodeURIComponent(id)}/decision`, { decision, comment, seen });
   }
 
   /** Typed secrets go with this one request only; nothing here keeps them. */

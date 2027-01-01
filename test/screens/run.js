@@ -801,7 +801,7 @@ async function main() {
       await sam.goto(`${w.url}/#/approvals`); await sam.reload(); await settle(sam);
       const card = sam.locator('article', { hasText: 'Cost centres from Git' });
       check('it waits on the Approvals page', await card.locator('.badge:text-is("GitLab")').isVisible());
-      await card.locator('input[type=checkbox]').check(); const tick = sam.getByLabel('I read the points that need attention'); if (await tick.count()) await tick.check();
+      await card.locator('input[type=checkbox]').check();
       await sam.locator('aside button:has-text("Approve")').click(); await sam.click('button:has-text("Yes, approve for Production")'); await sam.waitForSelector('text=Approved:');
       const q = new URLSearchParams({ deployer: 'sam.git', planned: plan.created, bundle: plan.bundleHash });
       const yes = await (await fetch(`${w.url}/api/pipeline/deployments/GL-1/approvals?${q}`, { headers: { Authorization: `Bearer ${key}` } })).json();

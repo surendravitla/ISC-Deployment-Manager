@@ -815,7 +815,6 @@ export interface ApprovalState {
   /** Why this person is asked. */
   why: string | null;
   /** The last approval for Production while something was found: this person says that they read it. */
-  confirmRead: boolean;
   /** All levels of this target, and which apply to this deployment. */
   levels: { name: string; level: number; applies: boolean }[];
   approvers: string[];
@@ -1078,7 +1077,6 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
     needed: states.reduce((n, r) => n + r.count, 0), have: states.reduce((n, r) => n + (r.met ? r.count : r.have.length), 0),
     valid: { days: validDays(policy, p), until: untilOf(policy, p, approvals.filter((a) => a.decision === 'approve' && valid.has(a.approver.toLowerCase()))) },
     production: isProduction(policy, p), why: level?.why ?? null,
-    confirmRead: !!level && isProduction(policy, p) && states.reduce((n, r) => n + (r.met ? 0 : r.count - r.have.length), 0) === 1 && points(p, []).some((x) => x.weight === 'break' && x.proof?.kind !== 'cant'),
     levels: levelsOf(policy, p).map((l, i) => ({ name: l.name, level: i + 1, applies: states.some((r) => r.level === i + 1) })),
     approvers: [...valid].map(named).sort(),
     rejected: approvals.some((a) => a.decision === 'reject' && a.bundleHash === bundleHash),
@@ -1333,7 +1331,6 @@ export interface ApprovalItem {
   production: boolean;
   names: Record<string, string>;
   stage: string;
-  confirmRead: boolean;
   /** When it was planned. Sent back with the decision, so a plan made again since can't be decided unread. */
   planned: string;
   risk: Plan['risk'] | null;
@@ -1373,7 +1370,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count, ...(r.level ? { level: r.level } : {}) })),
       held: s.held,
       tool: s.pipeline?.tool ?? null,
-      notYours: state.cannotDecideReason ?? state.approvalNotNeeded, confirmRead: state.confirmRead,
+      notYours: state.cannotDecideReason ?? state.approvalNotNeeded,
       openFirst: deletes.length ? `This deployment deletes ${deletes.length} object${deletes.length === 1 ? '' : 's'}, so it can't be approved together with others. Open it to see what is deleted, and approve it there.` : null,
     });
   }
@@ -1526,7 +1523,7 @@ export async function stepDone(o: EngineOptions, id: string, viewer: Viewer | nu
   return getDeployment(o, id, viewer);
 }
 
-export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', seen = '', read?: boolean): Promise<DeploymentDetail> {
+export async function decide(o: EngineOptions, id: string, viewer: Viewer | null, decision: string, comment = '', seen = ''): Promise<DeploymentDetail> {
   const run = mustRun(o, id);
   // What was read is what is decided: a plan made again since then has to be read again.
   const asSeen = () => {
@@ -1539,7 +1536,6 @@ export async function decide(o: EngineOptions, id: string, viewer: Viewer | null
   if (decision === 'reject' && !comment.trim()) throw new EngineError('Say why you are rejecting it, so the author knows what to fix.', 400);
   const state = await approvalState(o, run, viewer);
   if (!state.canDecide) throw new EngineError(state.cannotDecideReason ?? 'Not allowed.', 409);
-  if (decision === 'approve' && read === false && state.confirmRead) throw new EngineError('This is the last approval for Production. Tick "I read the points that need attention" first.', 400);
   const policy = policyOf(o);
   const inGroups = await viewerGroups(requirementGroups(policy), viewer, client(o, 'target'));
   // One decision at a time per deployment, across computers sharing the data folder.

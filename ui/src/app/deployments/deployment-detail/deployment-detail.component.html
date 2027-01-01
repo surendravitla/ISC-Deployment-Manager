@@ -932,7 +932,6 @@
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
               @if (!brief()) {
               @if (decidedNames(); as n) { <p class="quiet small">Approving confirms {{ n === 1 ? 'the answer' : 'the ' + n + ' answers' }} under Names in {{ d.target }}. Somebody other than the author has to do that.</p> }
-              @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the points under Needs attention.</p> }
               }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>
@@ -940,7 +939,6 @@
                   @if (d.plan.coverage!.deletes.length > 25) { <button class="linklike" type="button" [attr.aria-expanded]="allDeletes()" (click)="allDeletes.set(!allDeletes())">{{ allDeletes() ? 'Show the first 25' : 'Show all ' + d.plan.coverage!.deletes.length }}</button> }
                   <p class="quiet small">A copy of each is kept first, so a rollback can {{ retiring() ? 'create it again, without what is named above' : 'bring it back' }}.</p></div>
               }
-              @if (d.approval.confirmRead) { <label class="tick"><input type="checkbox" [ngModel]="read()" (ngModelChange)="read.set($event)"><span>I read the points that need attention</span></label> }
               @if (decisionError()) { <p class="error" role="alert">{{ decisionError() }}</p> }
               @if (sure(); as s) {
                 <div class="group" role="alertdialog" aria-labelledby="sure-h"><p id="sure-h"><strong>{{ s === 'approve' ? 'Approve ' + (d.ticket || d.id) + ' for Production (' + d.target + ')?' : 'Reject ' + (d.ticket || d.id) + '?' }}</strong></p>
@@ -948,7 +946,7 @@
                   <div class="actions stack"><button [class]="s === 'approve' ? 'btn btn-primary' : 'btn btn-danger'" type="button" (click)="decide(s)" [disabled]="saving() || running()">{{ s === 'approve' ? 'Yes, approve for Production' : 'Yes, reject' }}</button><button class="btn" type="button" (click)="sure.set('')">Go back</button></div></div>
               } @else {
               @if (d.approval.approvalNotNeeded) { <p class="quiet"><app-icon name="check" /> {{ d.approval.approvalNotNeeded }}</p> } @else {
-              <button class="btn" [class.btn-primary]="primary() === 'approve'" type="button" (click)="decide('approve')" [disabled]="saving() || running() || (!!d.approval.confirmRead && !read())"><app-icon name="check" />{{ approveLabel() }}</button>
+              <button class="btn" [class.btn-primary]="primary() === 'approve'" type="button" (click)="decide('approve')" [disabled]="saving() || running()"><app-icon name="check" />{{ approveLabel() }}</button>
               }
               <button class="btn" type="button" (click)="decide('changes')" [disabled]="saving() || running()"><app-icon name="undo" />Send back for changes</button>
               <button class="btn btn-bad apart" type="button" (click)="decide('reject')" [disabled]="saving() || running()">Reject</button>

@@ -979,7 +979,6 @@ check('the step has a person, the developer at first', await soon(async () => aw
     await boss.click('button:has-text("Technical details")');
     check('one click away is the whole plan', await soon(() => boss.locator('#checks').isVisible()));
     check('the last approver ticks that they read it, before Approve works', await boss.locator('button:text-is("Approve")').isDisabled());
-    await boss.getByLabel('I read the points that need attention').check();
     await boss.click('button:text-is("Approve")'); await boss.click('button:has-text("Yes, approve for Production")'); await boss.waitForSelector('button:text-is("Approve")', { state: 'detached' });
     await boss.context().close();
     await page('deployments'); await page(`deployment?id=${id}`);
@@ -1019,7 +1018,6 @@ check('the step has a person, the developer at first', await soon(async () => aw
       return j.deploymentId;
     });
     await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${third}`); await settle(approver);
-    await approver.getByLabel('I read the points that need attention').check();
     await approver.click('button:text-is("Approve")'); await approver.click('button:has-text("Yes, approve for Production")'); await approver.waitForSelector('button:text-is("Approve")', { state: 'detached' });
     const kim = Object.values(prd.identities).filter((x) => x.name === 'Kim Park'); for (const x of kim) delete x.attributes.email;
     prd.add(item('GOVERNANCE_GROUP', 'acme ledger owners', { name: 'acme ledger owners', description: 'Made by hand', owner }));

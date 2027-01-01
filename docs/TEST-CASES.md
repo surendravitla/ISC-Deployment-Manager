@@ -634,3 +634,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 476 | A transform or an identity profile changes values, and a role outside the deployment follows them | The manager reads how many people get or lose that role, never "No one gets or loses access" | reach | Not yet |
 | 477 | It was stopped because of something that is solved when it is planned again | "Changed since the last approval" doesn't name it any more | strict | Not yet |
 | 478 | Strict rules, and the second admin is an admin of the app but not of the SailPoint tenant | Reads the settings without a save button and is told who can change them. Can confirm or refuse what a tenant admin asked for | strict | Not yet |
+| 479 | A manager approves for Production while points need attention | One question says how many points, and no box has to be ticked | levels, screens | Not yet |

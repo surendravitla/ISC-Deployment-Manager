@@ -70,7 +70,6 @@ export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */
   tool?: string | null;
   production?: boolean;
-  confirmRead?: boolean;
   names?: Record<string, string>;
   id: string; ticket: string; title: string; author: string; target: string; stage: string; planned: string;
   risk: { score: number; level: 'low' | 'medium' | 'high'; reasons: string[] } | null;
@@ -421,7 +420,6 @@ export interface ApprovalState {
   production?: boolean;
   valid?: { days: number; until: string | null };
   why?: string | null;
-  confirmRead?: boolean;
   technical?: boolean;
   levels?: { name: string; level: number; applies: boolean }[];
   tooFew?: string | null;

@@ -1245,7 +1245,7 @@ An approver is often a manager and does not work in SailPoint every day. So each
 Only what was found raises the risk. Everything else is under "good to know".
 
 The email has one button. It opens the deployment after a sign-in and never approves anything by itself. An approval for Production and a
-rejection are asked once more, and the last approver for Production ticks that they read what needs attention.
+rejection are asked once more, with the number of points that need attention.
 
 **Levels of approval** (Settings, People and approvals). One to three, asked one after the other. They are the only thing that asks for an approval:
 deletes, rules, connector files, exceptions, names and identity profiles are points that need attention, and add none.

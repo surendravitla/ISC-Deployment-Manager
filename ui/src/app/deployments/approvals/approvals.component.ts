@@ -55,7 +55,6 @@ export class ApprovalsComponent implements OnInit {
   readonly allEasy = computed(() => this.easy().length > 0 && this.easy().every((a) => this.chosen().has(a.id)));
   readonly breaks = (a: { points: Point[] }): Point[] => a.points.filter((x) => x.weight === 'break');
   readonly smaller = (a: { points: Point[] }): Point[] => a.points.filter((x) => x.weight === 'look');
-  readonly acknowledged = computed(() => this.picked().reduce((n, a) => n + a.points.length, 0));
 
   keys(a: ApprovalItem): string[] { return a.modifies.map((m) => m.key); }
   kindOf(a: ApprovalItem): string { return stageKind(this.frame.caps(), a.stage, a.target); }
@@ -92,7 +91,7 @@ export class ApprovalsComponent implements OnInit {
   }
 
   toggle(id: string, on: boolean): void {
-    this.sure.set(''); this.read.set(false);
+    this.sure.set('');
     this.chosen.update((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
   }
 
@@ -104,9 +103,8 @@ export class ApprovalsComponent implements OnInit {
   /** Asked once more before approving for Production and before rejecting. */
   readonly sure = signal<'approve' | 'reject' | ''>('');
   readonly inProduction = computed(() => this.picked().filter((a) => a.production));
-  /** The last approval for Production of one that is chosen, while something needs attention. */
-  readonly mustRead = computed(() => this.picked().some((a) => a.confirmRead));
-  readonly read = signal(false);
+  /** What needs attention in those that go to Production: said in the question, so that no box has to be ticked. */
+  readonly openPoints = computed(() => this.inProduction().reduce((n, a) => n + (a.inBrief?.attention.length ?? 0), 0));
   readonly nameOf = (a: ApprovalItem): string => a.ticket || a.id;
 
   async decide(decision: 'approve' | 'reject' | 'changes'): Promise<void> {
@@ -130,7 +128,7 @@ export class ApprovalsComponent implements OnInit {
     for (const a of list) {
       this.deciding.set(a.ticket || a.id);
       try {
-        const d = await this.api.decide(a.id, decision, this.comment().trim(), a.planned, this.read());
+        const d = await this.api.decide(a.id, decision, this.comment().trim(), a.planned);
         const reqs = d.approval?.requirements ?? [], need = reqs.reduce((n, r) => n + r.count, 0), have = reqs.reduce((n, r) => n + Math.min(r.count, r.have?.length ?? 0), 0);
         names.push((a.ticket || a.id) + (decision === 'approve' && need > 1 ? ` (${have} of ${need} approvals${have < need ? `, ${need - have} more needed` : ''})` : ''));
       } catch (e) {
