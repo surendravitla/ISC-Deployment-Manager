@@ -80,6 +80,17 @@ test('what can not be renamed says why; a name that is taken; a name changed sin
   assert.match(d.error ?? '', /is called By hand in .* since the plan/);
 });
 
+test('what belongs to a renamed object is not taken for a change of somebody else', async () => {
+  const p = env.prd, id = p.objects['IDENTITY_PROFILE::Employees'].self!.id!;
+  p.add(item('LIFECYCLE_STATE', 'Active', { name: 'Active', technicalName: 'active', identityProfileRef: { type: 'IDENTITY_PROFILE', id, name: 'Employees' } }, 'LS-1'));
+  const a = await plan('IDENTITY_PROFILE::Employees', 'Staff');
+  assert.deepEqual(a.d!.plan.blockers ?? [], [], a.error);
+  await decide(o(), a.id, who('approver'), 'approve');
+  await ok(await startDeploy(o(), a.id, who('deployer')));
+  const v = (await getDeployment(o(), a.id, who('author'))).verify as any;
+  assert.deepEqual([v.passed, v.configCheck.otherChanges], [true, []]);
+});
+
 test('every kind SailPoint lets be renamed', async () => {
   const p = env.prd;
   p.add(item('ROLE', 'A role', { name: 'A role', description: 'x', enabled: true, owner, accessProfiles: [], entitlements: [] }));

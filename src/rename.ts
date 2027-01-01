@@ -5,7 +5,7 @@
  */
 import { IscClient, IscError } from './client';
 import { JSON_PATCH, callNamed, getNamed } from './endpoints';
-import { NameRule, Names, applyNames, renameInPairs } from './names';
+import { NameRule, Names, OF_SOURCE, applyNames, renameInPairs } from './names';
 import { compare } from './drift';
 import { Run, now } from './run';
 import { ExportDoc, SpItem, keyOf, normalize } from './spconfig';
@@ -58,7 +58,9 @@ export function asRenamed(doc: ExportDoc, r: Rename): ExportDoc {
     const me = it.self?.type === r.type && !!it.self.id && is(it.self), object = walk(it.object);
     if (me && object && 'name' in object) object.name = r.to;
     if (me && object?.connectorAttributes?.cloudDisplayName === r.from) object.connectorAttributes.cloudDisplayName = r.to;
-    return { ...it, object, self: me ? { ...it.self, name: r.to } : it.self } as SpItem;
+    // What belongs to it carries its name in front: "Employees / Active", "HR / ACCOUNT_AGGREGATION".
+    const has = String(it.self?.name ?? ''), child = !me && (r.type === 'IDENTITY_PROFILE' ? it.self?.type === 'LIFECYCLE_STATE' && has.startsWith(`${r.from} / `) : r.type === 'SOURCE' && OF_SOURCE.has(String(it.self?.type)) && (has === r.from || has.startsWith(`${r.from} / `)));
+    return { ...it, object, self: me ? { ...it.self, name: r.to } : child ? { ...it.self, name: r.to + has.slice(r.from.length) } : it.self } as SpItem;
   }) };
 }
 

@@ -28,7 +28,7 @@ const plainId = (x: string): string => x.replace(/-/g, '').toLowerCase();
 export const NAMEABLE = new Set(['SOURCE', 'TRANSFORM', 'CONNECTOR_RULE', 'IDENTITY_PROFILE', 'ROLE', 'ACCESS_PROFILE', 'APPLICATION', 'WORKFLOW', 'FORM_DEFINITION', 'GOVERNANCE_GROUP',
   'SOD_POLICY', 'PASSWORD_POLICY', 'SERVICE_DESK_INTEGRATION', 'TRIGGER_SUBSCRIPTION', 'CUSTOM_CONNECTOR']);
 /** Named like the source they belong to, alone or with something behind it: "HR" and "HR / ACCOUNT_AGGREGATION". */
-const OF_SOURCE = new Set(['SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_MAPPING', 'SOURCE_SCHEDULE', 'MACHINE_SUBTYPE']);
+export const OF_SOURCE = new Set(['SOURCE_ATTR_SYNC', 'SOURCE_NCD', 'MACHINE_CLASSIFICATION', 'MACHINE_MAPPING', 'SOURCE_SCHEDULE', 'MACHINE_SUBTYPE']);
 const WITH_MORE = new Set(['SOURCE_SCHEDULE', 'MACHINE_SUBTYPE']);
 
 const typeOf = (k: string): string => k.split('::')[0];
