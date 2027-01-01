@@ -42,6 +42,15 @@ test('retiring is off by default, and a source that an access profile uses is no
   assert.match(used.p.blockers.join('|'), /still used in acme by ACCESS_PROFILE::Acme Old Access. Delete that in the same deployment/);
 });
 
+test('an application of the Request Center that uses it is named, also where the app does not deploy applications', async () => {
+  const { prd } = env;
+  prd.add(item('APPLICATION', 'Acme Portal', { name: 'Acme Portal', description: 'x', enabled: true, accountSource: ref('SOURCE', 'Acme Old App', 'SRC-OLD'), accessProfiles: ['AP-OLD'] }, 'APP-OLD'));
+  const { code, p } = await plan('T2B', [SRC, AP, ROLE]);
+  assert.equal(code, 1);
+  assert.match(p.blockers.join('|'), /SOURCE::Acme Old App: still used in acme by APPLICATION::Acme Portal/);
+  assert.match(p.blockers.join('|'), /ACCESS_PROFILE::Acme Old Access: still used in acme by APPLICATION::Acme Portal/);
+});
+
 test('role, access profile and source of an application are deleted together in the right order, and come back as far as they can', async () => {
   const { prd } = env;
   assert.deepEqual(deletesInOrder([SRC, AP, ROLE]), [ROLE, AP, SRC]);

@@ -94,7 +94,7 @@ function namedIn(obj: object): Named {
 function refersTo(obj: unknown, type: string, name: string, id: string): boolean {
   if (!obj || typeof obj !== 'object') return false;
   const n = namedIn(obj);
-  return n.refs.has(`${type}::${name}`) || n.exact.has(name) || (!!id && (n.ids.has(`${type}::${id}`) || n.text.includes(id)));
+  return n.refs.has(`${type}::${name}`) || n.exact.has(name) || (type === 'SOURCE' && n.text.includes(`source.name:"${name}"`)) || (!!id && (n.ids.has(`${type}::${id}`) || n.text.includes(id)));
 }
 
 /**
@@ -110,7 +110,7 @@ export function inUse(key: string, current: SpItem, targetObjects: SpItem[], lau
     CONNECTOR_RULE: ['SOURCE', 'SERVICE_DESK_INTEGRATION'],
     WORKFLOW: ['WORKFLOW', 'TRIGGER_SUBSCRIPTION'],
     FORM_DEFINITION: ['WORKFLOW'],
-    SOURCE: ['APPLICATION', 'ACCESS_PROFILE', 'IDENTITY_PROFILE', 'SERVICE_DESK_INTEGRATION', 'LIFECYCLE_STATE', 'WORKFLOW', 'TRANSFORM'],
+    SOURCE: ['APPLICATION', 'ACCESS_PROFILE', 'IDENTITY_PROFILE', 'SERVICE_DESK_INTEGRATION', 'LIFECYCLE_STATE', 'WORKFLOW', 'TRANSFORM', 'ROLE', 'SOD_POLICY'],
     ACCESS_PROFILE: ['APPLICATION', 'ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'WORKFLOW'],
     ROLE: ['SOD_POLICY', 'WORKFLOW'],
     GOVERNANCE_GROUP: ['ACCESS_PROFILE', 'ROLE', 'SOURCE', 'SOD_POLICY', 'WORKFLOW', 'ACCESS_REQUEST_CONFIG'],
@@ -121,7 +121,7 @@ export function inUse(key: string, current: SpItem, targetObjects: SpItem[], lau
     .filter((k) => k.toLowerCase() !== own && !goingToo.has(k.toLowerCase()));
   if (type === 'WORKFLOW') for (const l of launchers) if (String(l?.reference?.id ?? '') === id) usedBy.push(`LAUNCHER::${l.name}`);
   // SailPoint deletes a source or a group that a workflow or a transform only names. That is for the approver to weigh.
-  const soft = RETIRABLE.has(type) ? usedBy.filter((k) => /^(WORKFLOW|TRANSFORM|ACCESS_REQUEST_CONFIG)::/.test(k)) : [];
+  const soft = RETIRABLE.has(type) ? usedBy.filter((k) => /^(WORKFLOW|TRANSFORM|ACCESS_REQUEST_CONFIG)::/.test(k) || (type === 'SOURCE' && /^(ROLE|SOD_POLICY)::/.test(k))) : [];
   const r: InUse = { key, usedBy: usedBy.filter((k) => !soft.includes(k)), ...(soft.length ? { namedBy: soft } : {}), limits: LIMITS[type] ?? '' };
   if (type === 'NOTIFICATION_TEMPLATE') r.effect = 'SailPoint still sends this notification after the delete, with its own default text instead of this one.';
   if (type === 'PASSWORD_INSTRUCTION') r.effect = 'The password page shows no custom instructions after the delete.';

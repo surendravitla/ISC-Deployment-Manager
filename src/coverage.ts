@@ -65,6 +65,13 @@ export function userPlaces(attrs: any): { place: string; parent: string; user: s
 /** Pseudo-objects carried in the deployment so the approval covers them (their checksums, the planned deletes). */
 export const PSEUDO_TYPES = new Set(['CONNECTOR_FILE', 'CUSTOM_CONNECTOR', 'BRANDING_LOGO', 'DELETE']);
 
+/** What can use a deleted object and is in no export of SailPoint, whether or not the app deploys such objects here. */
+async function usedOutside(client: IscClient, deletes: string[], have: SpItem[]): Promise<SpItem[]> {
+  const kinds = new Set(deletes.map((d) => d.split('::')[0])), read = new Set(have.map((o) => String(o.self?.type)));
+  const want = [...(kinds.has('SOURCE') || kinds.has('ACCESS_PROFILE') ? ['APPLICATION'] : []), ...(kinds.has('SOURCE') || kinds.has('CONNECTOR_RULE') ? ['SERVICE_DESK_INTEGRATION'] : [])].filter((t) => !read.has(t));
+  return want.length ? readExtras(client, want).catch((e) => { if ([403, 404].includes((e as { status?: number }).status ?? 0)) return []; throw e; }) : [];
+}
+
 // ------------------------------------------------------------------------------------- feature switches
 
 /** Applies the admin's feature switches: which extra types exports read, which types the object route writes. */
@@ -615,13 +622,15 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     // Deletes come last, so what counts is the target as this deployment leaves it: a role that no longer has the access
     // profile doesn't hold its delete back, and a new access profile on a source that goes does.
     const written = items.filter((o) => !PSEUDO_TYPES.has(String(o.self?.type))), byKey = new Map(written.map((o) => [keyOf(o).toLowerCase(), o]));
-    const afterwards = [...i.targetExport.objects.filter((o) => !byKey.has(keyOf(o).toLowerCase())), ...written];
+    // Applications and service desks are in no export, and use sources and access profiles all the same.
+    const inNoExport = await usedOutside(i.target, deletes, i.targetExport.objects);
+    const afterwards = [...inNoExport, ...i.targetExport.objects.filter((o) => !byKey.has(keyOf(o).toLowerCase())), ...written];
     // Counted a few at a time: one after the other takes minutes when hundreds of roles go.
     const losses = new Map<string, Awaited<ReturnType<typeof whatIsLost>>>(), count = deletes.filter((d) => RETIRABLE.has(d.split('::')[0]) && current.has(d.toLowerCase()));
     if (featureOn(x, 'retire')) await Promise.all([0, 1, 2, 3, 4].map(async (n) => { for (let k = n; k < count.length; k += 5) losses.set(count[k], await whatIsLost(i.target, count[k], current.get(count[k].toLowerCase())!)); }));
     const nobodyHas: string[] = [];
     // Workflows and forms name what they use by an id, which only the target's own copies hold.
-    const everything = [...i.targetExport.objects, ...written];
+    const everything = [...inNoExport, ...i.targetExport.objects, ...written];
     let looked = Date.now();
     for (const d of deletes) {
       // Others use the app meanwhile.
@@ -1123,6 +1132,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
       const types = new Set([...goingToo.map((k) => k.split('::')[0]), 'IDENTITY_PROFILE', 'SOURCE', 'WORKFLOW', 'TRIGGER_SUBSCRIPTION', 'SERVICE_DESK_INTEGRATION',
         ...(goingToo.some((k) => RETIRABLE.has(k.split('::')[0])) ? ['ACCESS_PROFILE', 'ROLE', 'LIFECYCLE_STATE', 'SOD_POLICY', 'TRANSFORM'] : [])]);
       const doc = await (await import('./spconfig')).exportConfig(c.target, [...types], `iscdm delete check ${c.run.id}`, undefined, undefined, goingToo);
+      doc.objects.push(...await usedOutside(c.target, goingToo, doc.objects));
       read = { at: Date.now(), doc, launchers: await listNamed<any>(c.target, 'List launchers', 'launchers').catch(() => [] as any[]) };
     }
     const live = read, find = (k: string) => live.doc.objects.find((o) => keyOf(o).toLowerCase() === k.toLowerCase());
