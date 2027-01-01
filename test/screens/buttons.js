@@ -817,6 +817,18 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
   });
 
   // ------------------------------------------------------------------ who is asked, in which order
+  await step('uid', async () => {
+    const before = (await settings()).people.viewers;
+    w.qa.addIdentity('uid-person', 'jules.moore', 'Employees', { name: 'jules.moore' }); w.qa.identities['uid-person'].attributes = { uid: '471100' };
+    await setSettings({ 'people.viewers': { groups: before.groups, users: [...before.users, '471100', 'no.such'] } });
+    await page('deployments'); await admin.reload(); await page('deployment-settings#people');
+    const said = admin.locator('.unknown-person');
+    check('a uid and a name nobody has are said', await soon(async () => /471100 is the uid of jules\.moore/.test((await said.allInnerTexts()).join()) && /user name no\.such/.test((await said.allInnerTexts()).join())), await said.allInnerTexts());
+    await admin.locator('#s-people').screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/uid.png` });
+    await admin.getByRole('button', { name: 'Use jules.moore' }).click();
+    check('the user name takes its place', /jules\.moore/.test(await admin.getByLabel('Who can open Deployments people').inputValue()) && !/471100/.test(await admin.getByLabel('Who can open Deployments people').inputValue()));
+    await setSettings({ 'people.viewers': before });
+  });
   await step('levels', async () => {
     const s0 = await settings(), ref = (type, name, id) => ({ type, name, id }), owner = ref('IDENTITY', 'Riley Stone', RILEY), { prd } = w, shots = process.env.SHOTS ?? '/tmp/shots';
     await setSettings({ 'notifications.time_zone': 'America/New_York' });
@@ -849,7 +861,7 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     await admin.getByLabel('Level 3 approvals').fill('2');
     await admin.getByLabel('Level 3 when').selectOption('production');
     await admin.click('.band button:has-text("Save settings")');
-    check('a level that can never be finished is not saved, with who is missing and why', await soon(async () => /For Production: Level 3, "Change board", needs 2 approvals, and can be left with 1: sam\.rivera is also an author, and nobody approves their own change\. sam\.rivera can have approved "Technical review" already/.test(await admin.locator('.callout.bad').innerText())), await admin.locator('body').innerText());
+    check('a level that can never be finished is not saved, with who is missing and why', await soon(async () => /For Production: Level 3, "Level 3", needs 2 approvals, and can be left with 1: sam\.rivera is also an author, and nobody approves their own change\. sam\.rivera can have approved "Technical review" already/.test(await admin.locator('.callout.bad').innerText())), await admin.locator('body').innerText());
     await admin.locator('.callout.bad').screenshot({ path: `${shots}/levels-refused.png` });
     await admin.getByLabel('Level 3 people').fill('mei.chen, noor.haddad');
     await panel(3);

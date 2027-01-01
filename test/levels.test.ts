@@ -18,7 +18,7 @@ let n = 0;
 const o = () => ({ runsDir: join(env.dir, 'data', 'runs'), dataDir: join(env.dir, 'data'), policyPath: join(env.dir, 'data', 'policy.json') });
 const who = (name: string) => ({ name, identityId: `id-${name}` });
 const lv = (name: string, groups: string[], when = 'always', more: object = {}) => ({ name, groups, users: [] as string[], count: 1, when, ...more });
-const PEER = lv('Technical review', ['Acme Engineers']), HEAD = lv('Manager approval', ['Acme Managers']), BOARD = lv('Change board', ['Acme Board']);
+const PEER = lv('Technical review', ['Acme Engineers']), HEAD = lv('Manager approval', ['Acme Managers']), BOARD = lv('Final approval', ['Acme Board']);
 const two = { check: false, levels: [PEER, HEAD] };
 const policy = (levels: object = {}, extra: object = {}) => writeFileSync(o().policyPath, JSON.stringify({
   checks: { verify_wait_seconds: 0, import_preview: false }, approval_levels: levels, notifications: { events: ['planned', 'approved', 'rejected'], email: { to: [], approver_group: true, requester: true } },
@@ -205,7 +205,7 @@ test('one, two and three levels: in their order, one person one level, each as m
   assert.deepEqual([mid.status, mid.approval.have], ['Waiting for approval', 2]);
   assert.match(sentEmails[0].text, /Technical review: +Approved by both\.[\s\S]*Manager approval: +Approved by moe\. "Fine\."/);
   assert.deepEqual(to(), [['bea@acme.example', 'bob@acme.example', 'both@acme.example']]);
-  assert.match((await see(id, 'dee')).actions.cannotDeployReason!, /Change board: needs 2 approvals from group "Acme Board"; has 0/);
+  assert.match((await see(id, 'dee')).actions.cannotDeployReason!, /Final approval: needs 2 approvals from group "Acme Board"; has 0/);
   assert.equal((await decide(o(), id, who('bea'), 'approve')).status, 'Waiting for approval');
   await assert.rejects(decide(o(), id, who('both'), 'approve'), /already approved/);
   assert.equal((await decide(o(), id, who('bob'), 'approve')).status, 'Approved, not deployed');

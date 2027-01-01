@@ -126,7 +126,7 @@ test('two approvals and an exception: the rules of the plan hold in every later 
 
 test('three levels in the tool: the review of the pull request is level 1, and the tool asks for levels 2 and 3, each from the people it names', { skip }, async () => {
   const lv = (name: string, users: string[] = []) => ({ name, users, count: 1, when: 'always' });
-  writeFileSync('policy.json', JSON.stringify({ approval_levels: { levels: [lv('Technical review'), lv('Manager approval', ['moe']), lv('Change board', ['bea'])] }, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
+  writeFileSync('policy.json', JSON.stringify({ approval_levels: { levels: [lv('Technical review'), lv('Manager approval', ['moe']), lv('Final approval', ['bea'])] }, checks: { verify_wait_seconds: 0 }, extras: { features: { git_deploy: true } } }));
   git('add', '.'); git('commit', '-qm', 'three levels'); file('levels'); git('add', '.'); git('commit', '-qm', 'levels');
   const left = () => readFileSync('runs/approvals-left', 'utf8'), given = () => JSON.parse(readFileSync('runs/CHG1/approvals.json', 'utf8')).map((a: any) => `${a.levelName}:${a.approver}`);
   // Its own author's review is none.
@@ -135,10 +135,10 @@ test('three levels in the tool: the review of the pull request is level 1, and t
   assert.match(p.out, /Technical review: the pull request was approved by blake/);
   assert.deepEqual(given(), ['Technical review:blake']);
   const moe = await step('approve', { APPROVER: 'moe' });
-  assert.deepEqual([left(), /1 more for "Change board"/.test(moe.out)], ['1', true], moe.out);
+  assert.deepEqual([left(), /1 more for "Final approval"/.test(moe.out)], ['1', true], moe.out);
   // Whoever reviewed, and somebody the level doesn't name, do not fill it.
   for (const x of ['blake', 'drew']) { await step('approve', { APPROVER: x }); assert.equal(left(), '1', x); }
-  assert.match((await step('deploy', { DEPLOYER: 'casey' })).out, /Change board: needs 1 approval from bea; has 0/);
+  assert.match((await step('deploy', { DEPLOYER: 'casey' })).out, /Final approval: needs 1 approval from bea; has 0/);
   await step('approve', { APPROVER: 'bea' }); assert.equal(left(), '0');
   const done = await step('deploy', { DEPLOYER: 'casey' });
   assert.equal(done.code, 0, done.out);

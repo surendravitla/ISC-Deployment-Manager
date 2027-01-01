@@ -92,6 +92,8 @@ export interface SettingsView {
   /** The tenants of the path, and which of them is Production. */
   approvalPath: { stage: string; tenant: string; production: boolean }[];
   /** How many people can answer at each level. Null: anyone, or it can't be read. */
+  /** Names that nobody in SailPoint has: whoever is meant can't do anything here. */
+  unknownPeople: { given: string; is: string | null }[];
   levelPeople: { levels: (number | null)[]; other_levels: (number | null)[] };
   /** Levels that can't be finished, in words: for Production and for the other targets. */
   levelProblems: { production: string | null; others: string | null };

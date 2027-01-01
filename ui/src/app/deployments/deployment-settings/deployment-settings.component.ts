@@ -461,9 +461,20 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     { id: 'custom', label: 'Custom', detail: 'The rules below are a mix of your own. Choosing one of the others changes them.' },
   ];
 
+  /** Every list of people in the draft: the roles and the levels. */
+  private peopleLists(): { users: string[] }[] {
+    const p = this.draft()?.people;
+    return p ? [p.admins, p.authors, p.deployers, p.viewers, ...p.levels.levels, ...(p.levels.other_levels ?? [])] : [];
+  }
+  isNamed(user: string): boolean { return this.peopleLists().some((r) => r.users.includes(user)); }
+  useName(given: string, is: string): void {
+    for (const r of this.peopleLists()) if (r.users.includes(given)) r.users = [...new Set(r.users.map((u) => (u === given ? is : u)))];
+    this.touched();
+  }
+
   /** How many levels there are. What is there already stays; a new one gets the usual name. */
   setLevels(other: boolean, n: number): void {
-    const l = this.draft()!.people.levels, had = (other ? l.other_levels : l.levels) ?? [], free = ['Technical review', 'Manager approval', 'Change board'].filter((x) => !had.some((y) => y.name === x));
+    const l = this.draft()!.people.levels, had = (other ? l.other_levels : l.levels) ?? [], free = ['Technical review', 'Manager approval'].filter((x) => !had.some((y) => y.name === x));
     const out = had.slice(0, n);
     while (out.length < n) { const name = n === 1 ? 'Approval' : free.shift() ?? `Level ${out.length + 1}`; out.push({ name, groups: [], users: [], count: 1, when: out.length ? 'risk' : 'always' }); }
     if (other) l.other_levels = out; else l.levels = out;

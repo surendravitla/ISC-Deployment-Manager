@@ -27,8 +27,9 @@ export interface Recheck {
 /** What the plan was made with, kept so that the same checks can run again. No connection and nothing typed for one deployment. */
 export function optionsKept(o: PlanOptions): object {
   const { source, progress, policy, credential, notes, needNotes, developerChecks, previous, keepOptions, ...rest } = o;
-  void [source, progress, policy, credential, notes, needNotes, developerChecks, previous, keepOptions];
-  return rest;
+  void [progress, policy, credential, notes, needNotes, developerChecks, previous, keepOptions];
+  // A rename and an object from Git are planned without the sandbox: looked at again with it, they would find something new that is none.
+  return { ...rest, withSource: !!source };
 }
 
 const TIME = /\b\d{1,2} [A-Z][a-z]{2} \d{4}, \d{1,2}:\d{2}(?: [AP]M)?(?: [A-Z]{2,5})?/g, same = (t: string): string => t.replace(TIME, '');
@@ -75,7 +76,7 @@ export async function checkAgain(run: Run, target: IscClient, policy: Policy, so
   say(`Checking again in ${target.tenantName} before anything is written`);
   const dataDir = dataDirOfRun(run), scratch = new Run(join(dataDir, 'recheck', run.id));
   try {
-    const o = run.load<PlanOptions>(OPTIONS_FILE), now = await plan(scratch, run.load<ExportDoc>('bundle-source.json'), target, { ...o, dataDir: o.dataDir ?? dataDir, policy, source });
+    const { withSource, ...o } = run.load<PlanOptions & { withSource?: boolean }>(OPTIONS_FILE), now = await plan(scratch, run.load<ExportDoc>('bundle-source.json'), target, { ...o, dataDir: o.dataDir ?? dataDir, policy, source: withSource === false ? null : source });
     const open = (x: Plan) => new Map(points(x, []).filter((y) => y.weight === 'break' && y.proof?.kind !== 'cant' && y.id !== 'credential').map((y) => [y.ref!, y]));
     const before = open(p), after = open(now), words = (x: Parameters<typeof said>[0]) => plainKeys(said(x));
     const any = new Set(points(p, []).map((y) => y.ref)), stops = (p.blockers ?? []).map((b) => b.replace(/\d+/g, '#'));

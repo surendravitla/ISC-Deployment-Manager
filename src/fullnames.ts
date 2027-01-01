@@ -53,3 +53,31 @@ export async function fullNames(client: IscClient | null, users: (string | null 
 
 /** One of them, or the user name itself. */
 export const called = (names: Record<string, string>, user: string): string => names[String(user ?? '').toLowerCase()] ?? user;
+
+/** A name in Settings that is no user name in the tenant, with the user name of the one person who has it as uid. */
+export interface UnknownPerson { given: string; is: string | null }
+
+/**
+ * Those of these user names and addresses that nobody in the tenant has: a level with such a name waits for good. SailPoint lets people
+ * sign in with their uid and gives an app the user name only, so a uid is looked up too. A search that fails says nothing.
+ */
+export async function nobodyHas(client: IscClient | null, users: string[]): Promise<UnknownPerson[]> {
+  const all = [...new Set(users.filter((u) => u && u.length <= 200))].slice(0, 200), low = (x: unknown) => String(x ?? '').toLowerCase();
+  if (!client || !all.length) return [];
+  const quote = (u: string) => `"${u.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const look = async (list: string[], ask: (u: string) => string): Promise<any[]> => {
+    const out: any[] = [];
+    for (let i = 0; i < list.length; i += 40) {
+      const r = await client.request<any[]>('Look up the people named in Settings', 'POST', '/search/v1', { params: { limit: 250 }, data: { indices: ['identities'], query: { query: list.slice(i, i + 40).map(ask).join(' OR ') }, queryResultFilter: { includes: ['name', 'email', 'attributes.email', 'attributes.uid'] } } });
+      out.push(...(Array.isArray(r.data) ? r.data : []));
+    }
+    return out;
+  };
+  try {
+    const found = new Set((await look(all, (u) => (u.includes('@') ? `email:${quote(u)} OR attributes.email:${quote(u)} OR name:${quote(u)}` : `name:${quote(u)}`))).flatMap((h) => [h?.name, h?.email, h?.attributes?.email]).map(low));
+    const none = all.filter((u) => !found.has(low(u)));
+    if (!none.length) return [];
+    const by = await look(none, (u) => `attributes.uid:${quote(u)}`);
+    return none.map((given) => { const is = [...new Set(by.filter((h) => h?.name && low(h.attributes?.uid) === low(given)).map((h) => String(h.name)))]; return { given, is: is.length === 1 ? is[0] : null }; });
+  } catch { return []; }
+}

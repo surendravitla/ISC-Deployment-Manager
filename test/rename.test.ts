@@ -139,6 +139,18 @@ test('what belongs to a renamed object is not taken for a change of somebody els
   assert.deepEqual([v.passed, v.configCheck.otherChanges], [true, []]);
 });
 
+test('a rename is checked again the way it was planned: a person who is only in this tenant is no new point', async () => {
+  const s = JSON.parse(readFileSync(o().policyPath, 'utf8')); ((s.extras ??= {}).features ??= {}).owner_alias = true; writeFileSync(o().policyPath, JSON.stringify(s));
+  const p = env.prd, who1 = 'b1'.repeat(16);
+  p.addIdentity(who1, 'only.here', 'Employees', { name: 'only.here' });
+  p.add(item('GOVERNANCE_GROUP', 'A team', { name: 'A team', description: 'x', owner: { type: 'IDENTITY', id: who1, name: 'only.here' } }));
+  const a = await plan('GOVERNANCE_GROUP::A team', 'The team');
+  await decide(o(), a.id, who('approver'), 'approve');
+  await ok(await startDeploy(o(), a.id, who('deployer')));
+  const d = await getDeployment(o(), a.id, who('author'));
+  assert.deepEqual([d.recheck?.added ?? [], !!obj('GOVERNANCE_GROUP::The team')], [[], true]);
+});
+
 test('every kind SailPoint lets be renamed', async () => {
   const p = env.prd;
   p.add(item('ROLE', 'A role', { name: 'A role', description: 'x', enabled: true, owner, accessProfiles: [], entitlements: [] }));

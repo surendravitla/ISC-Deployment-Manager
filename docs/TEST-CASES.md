@@ -624,3 +624,6 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 466 | Nobody confirms a change of the approval rules | It lapses after the days an approval for Production is valid. Said by email, in the activity and in the next change reports | strict | Not yet |
 | 467 | People's access changes in Production and no test identities are chosen | The plan recommends one or two | screens | Not yet |
 | 468 | An approval for Production that is valid for 1 day | Counts after 23 hours and not after 25. Given too early for the planned time, the approver reads it | levels | Not yet |
+| 469 | A name with a typing mistake, or the uid of a person, in a role or a level | Settings says it. For a uid it names the user name and puts it in with one click. Saving is never refused for it | strict, screens | Not yet |
+| 470 | The owner of an object is only in the tenant where it is renamed | The checks right before the deployment find nothing new | rename | Not yet |
+| 471 | The only person of a level wrote the change, in a pipeline approved in the app | The deployment says that nobody is left for the level | pipelineapp | Not yet |

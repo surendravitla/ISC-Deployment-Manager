@@ -756,6 +756,7 @@ export interface Credential {
 export interface SettingsView {
   /** The tenants of the path, and which of them is Production. */
   approvalPath?: { stage: string; tenant: string; production: boolean }[];
+  unknownPeople?: { given: string; is: string | null }[];
   levelPeople?: { levels: (number | null)[]; other_levels: (number | null)[] };
   /** Approval rules of an older version that became levels. */
   carriedRules?: string[];

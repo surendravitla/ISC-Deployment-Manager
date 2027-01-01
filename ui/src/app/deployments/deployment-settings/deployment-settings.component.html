@@ -413,6 +413,14 @@
               </tbody>
             </table>
           </div>
+          @for (u of view()?.unknownPeople ?? []; track u.given) {
+            @if (isNamed(u.given)) {
+              <p class="panel-note warn-text unknown-person" role="status"><app-icon name="alert" [size]="16" />
+                @if (u.is) { {{ u.given }} is the uid of {{ u.is }}. People can sign in to SailPoint with it, but the app gets the user name {{ u.is }}. <button class="link" type="button" (click)="useName(u.given, u.is)">Use {{ u.is }}</button> }
+                @else { Nobody in SailPoint has the user name {{ u.given }}, so that person can't do anything here. Write it as SailPoint shows it under Identities. }
+              </p>
+            }
+          }
           <div class="rows">
             @if (view()?.carriedRules?.length) { <div class="callout"><app-icon name="info" [size]="20" /><div><p><strong>Your approval rules are levels now.</strong> Who approves comes only from the levels below. Look through {{ view()!.carriedRules!.join(', ') }}, and save.</p></div></div> }
             <div class="row">

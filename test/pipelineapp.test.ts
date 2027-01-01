@@ -74,6 +74,11 @@ test('approved in the app: not by who wrote it, not deployed before it or by the
   assert.match((await call(person('blake'), 'POST', `${at}/decision`, { decision: 'approve' })).body.error, /Nobody in SailPoint was found for avery\.git/);
   settings({}, { pipeline_people: people }); forgetPeople();
   assert.match((await call(person('avery'), 'POST', `${at}/decision`, { decision: 'approve' })).body.error, /You wrote part of this change/);
+  // The only one who could approve wrote it: said, or it waits for good.
+  assert.equal((await call(admin, 'GET', at)).body.approval.tooFew, null);
+  settings({ approval_levels: { check: false, levels: [{ name: 'Approval', groups: [], users: ['avery'], count: 1, when: 'always' }] } }, { pipeline_people: people });
+  assert.match((await call(admin, 'GET', at)).body.approval.tooFew, /"Approval" needs 1 approval from avery, but nobody there is able to give one/);
+  settings({}, { pipeline_people: people });
 
   const early = await step('deploy', { DEPLOYER: 'casey.git' });
   assert.deepEqual([early.code, /Not approved in the app yet: Approval 0 of 1/.test(early.out)], [1, true], early.out);

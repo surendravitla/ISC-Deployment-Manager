@@ -8,6 +8,8 @@ import { decide, getDeployment, runStepReminders, sendForApproval, setPlannedFor
 import { forgetNames } from '../src/fullnames';
 import { sentEmails } from '../src/integrations';
 import { waitForJob } from '../src/jobs';
+import { IscClient } from '../src/client';
+import { nobodyHas } from '../src/fullnames';
 import { isWorse } from '../src/recheck';
 import { LevelPeople, neverFinished, nobodyDeploys } from '../src/levelcheck';
 import { handleRequest } from '../src/requests';
@@ -46,9 +48,9 @@ afterEach(async () => { delete process.env.ISCDM_EMAIL_TRANSPORT; await env.stop
 
 test('levels that can be left short: the level and the reason are named, and what can be finished is fine', () => {
   const l = (name: string, count: number, ...people: string[]): LevelPeople => ({ name, count, people: people.length ? new Map(people.map((p) => [p, p])) : null }), by = (...p: string[]) => new Map(p.map((x) => [x, x]));
-  const picture = [l('Technical review', 1, 'jordan', 'sam'), l('Manager approval', 1, 'casey'), l('Change board', 2, 'sam', 'mei')];
-  assert.match(neverFinished(picture, by('alex', 'sam'))!, /^Level 3, "Change board", needs 2 approvals, and can be left with 1: sam is also an author, and nobody approves their own change\. sam can have approved "Technical review" already, and one person approves only one level\. Add people/);
-  assert.equal(neverFinished([picture[0], picture[1], l('Change board', 2, 'mei', 'noor', 'kim')], by('alex', 'sam')), null);
+  const picture = [l('Technical review', 1, 'jordan', 'sam'), l('Manager approval', 1, 'casey'), l('Final approval', 2, 'sam', 'mei')];
+  assert.match(neverFinished(picture, by('alex', 'sam'))!, /^Level 3, "Final approval", needs 2 approvals, and can be left with 1: sam is also an author, and nobody approves their own change\. sam can have approved "Technical review" already, and one person approves only one level\. Add people/);
+  assert.equal(neverFinished([picture[0], picture[1], l('Final approval', 2, 'mei', 'noor', 'kim')], by('alex', 'sam')), null);
   assert.match(neverFinished([l('A', 1, 'x')], by('x'))!, /can be left with 0: x is also an author/);
   assert.match(neverFinished([l('A', 3, 'x', 'y')], null)!, /needs 3 approvals, and only 2 people can give one/);
   // The same three people at both levels: one is the author, one reviews, one is left.
@@ -66,11 +68,16 @@ test('levels that can not be finished are not saved for Production; for other ta
   write({});
   for (const x of ['sam', 'mei']) env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x });
   group('Acme Board', ['sam', 'mei']);
-  const bad = await save(boss('ann'), (s) => { s.people.authors.users = ['alex', 'sam']; s.people.levels = { check: true, levels: [lv('Technical review', ['jordan', 'sam']), { ...lv('Change board', [], 2), groups: ['Acme Board'] }], other_levels: null }; });
+  const bad = await save(boss('ann'), (s) => { s.people.authors.users = ['alex', 'sam']; s.people.levels = { check: true, levels: [lv('Technical review', ['jordan', 'sam']), { ...lv('Final approval', [], 2), groups: ['Acme Board'] }], other_levels: null }; });
   assert.equal(bad.status, 400);
-  assert.match(bad.body.error, /^Not saved\. For Production: Level 2, "Change board", needs 2 approvals, and can be left with 1: /);
+  assert.match(bad.body.error, /^Not saved\. For Production: Level 2, "Final approval", needs 2 approvals, and can be left with 1: /);
   assert.equal((await save(boss('ann'), (s) => { s.people.levels = { check: true, levels: [lv('Technical review', ['jordan', 'sam'])], other_levels: [lv('Approval', ['sam'], 2)] }; })).status, 200);
   const v = await view(boss('ann'));
+  // A name that is typed to sign in and is no user name: said, and not refused.
+  const un = (x: string) => v.unknownPeople.find((u: { given: string }) => u.given === x);
+  assert.deepEqual([un('jordan'), un('sam')], [{ given: 'jordan', is: null }, undefined]);
+  env.prd.addIdentity('id-uid', 'j.doe', 'Employees', { name: 'j.doe' }); env.prd.identities['id-uid'].attributes = { uid: '4711' };
+  assert.deepEqual(await nobodyHas(IscClient.fromEnv('ISC_DST'), ['4711', 'J.Doe', '47']), [{ given: '4711', is: 'j.doe' }, { given: '47', is: null }]);
   assert.deepEqual([v.levelProblems.production, /needs 2 approvals, and only 1 person can give one/.test(v.levelProblems.others), v.strictRules], [null, true, false]);
 });
 

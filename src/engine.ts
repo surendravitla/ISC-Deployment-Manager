@@ -51,7 +51,7 @@ import { ApiView, apiView, checkApis } from './apis';
 import { SIEM_NAMES, SiemKind, forwardAudit, sendTo, siemState, siemsSet, testRecord } from './siem';
 import { SOURCE_PARTS } from './sourcekeeps';
 import { Point, Weight, notesOf, points, riskNow, said } from './priority';
-import { called, fullNames, namesKnown } from './fullnames';
+import { called, fullNames, namesKnown, nobodyHas } from './fullnames';
 import { companyZone } from './zone';
 import { NOT_RESTORED, ObjectVersion, objectOf, versionsOf } from './versions';
 import { changeRequestPdf } from './cab';
@@ -992,6 +992,12 @@ function needsOf(run: Run): Map<string, string[]> {
   return new Map(run.load<ExportDoc>('bundle.json').objects.map((x) => [keyOf(x), refsTo(x)]));
 }
 
+/** The user names of those who wrote a pipeline's change, as far as SailPoint knows them. */
+async function pipelineWriters(o: EngineOptions, policy: Policy, link: PipelineMeta): Promise<string[]> {
+  const find = personFinder(client(o, 'target'), policy.extras.pipeline_people);
+  return (await Promise.all(link.writers.map((w) => find(w).catch(() => null)))).flatMap((p) => (p ? [p.name] : []));
+}
+
 /** Why this person can't approve a pipeline's change here, or null. Without knowing who wrote it, nobody can. */
 async function pipelineApprover(o: EngineOptions, policy: Policy, link: PipelineMeta, viewer: Viewer): Promise<string | null> {
   if (!featureOn(policy.extras, 'pipeline_records')) return featureOffText('pipeline_records');
@@ -1059,10 +1065,12 @@ async function approvalState(o: EngineOptions, run: Run, viewer: Viewer | null):
   const notNeeded = viewer && reason === null && states.every((r) => r.met) ? (valid.size ? `Already approved by ${[...valid].map(named).map(full).join(' and ')}. No further approval is needed.` : 'No approval is needed.') : null;
   // A level that too few people can answer waits for good, and nobody would know why.
   let tooFew: string | null = null;
-  if (!link) for (const r of states.filter((x) => !x.met)) {
-    const n = await peopleIn(r, writers, client(o, 'target'));
+  const waiting = link && link.approveIn !== 'app' ? [] : states.filter((x) => !x.met), wrote = link && waiting.length ? await pipelineWriters(o, policy, link) : writers;
+  for (const r of waiting) {
+    // Who approved another level can't approve this one too.
+    const n = await peopleIn(r, [...wrote, ...[...valid].filter((x) => !r.have.some((h) => h.toLowerCase() === x))], client(o, 'target'));
     if (n === null || n >= r.count) continue;
-    tooFew = `"${r.name}" needs ${r.count === 1 ? '1 approval' : `${r.count} approvals`} from ${[...r.groups.map((g) => `the group ${g}`), ...r.users].join(' or ')}, but ${n ? `only ${n} of them ${n === 1 ? 'is' : 'are'}` : 'nobody there is'} able to give one (the person who asked for the deployment doesn't count). An admin adds people to it, or changes the level under Settings, People and approvals.`;
+    tooFew = `"${r.name}" needs ${r.count === 1 ? '1 approval' : `${r.count} approvals`} from ${[...r.groups.map((g) => `the group ${g}`), ...r.users].join(' or ')}, but ${n ? `only ${n} of them ${n === 1 ? 'is' : 'are'}` : 'nobody there is'} able to give one (whoever wrote the change, and whoever approved another level, doesn't count). An admin adds people to it, or changes the level under Settings, People and approvals.`;
     break;
   }
   return {
@@ -3465,6 +3473,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     strictRules: !!lock.strict || isStrict({ ...current.people, lock_in_tenant: lock.on }),
     pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer), until: new Date(Date.parse(p.at) + policy.approval_valid_days_production * 86_400_000).toISOString() } : null))(r.allowed ? await waitingRules(o) : null),
     approvalPath: stages(o).map((s) => { const tenant = stageClient(s)?.tenantName ?? ''; return { stage: s.name, tenant, production: isProduction(policy, { stage: s.name, target: tenant }) }; }),
+    unknownPeople: r.allowed ? await nobodyHas(target, [...Object.values(policy.roles).flatMap((x) => x.users ?? []), ...[...policy.approval_levels.levels, ...(policy.approval_levels.other_levels ?? [])].flatMap((x) => x.users)]) : [],
     levelPeople: { levels: await counted(policy.approval_levels.levels), other_levels: await counted(policy.approval_levels.other_levels) },
     carriedRules: policy.carried ?? [],
     settings: { ...current, people: { ...current.people, lock_in_tenant: lock.on } },

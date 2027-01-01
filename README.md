@@ -1252,7 +1252,7 @@ deletes, rules, connector files, exceptions, names and identity profiles are poi
 
 | For each level | |
 |---|---|
-| Name | For example Technical review, Manager approval, Change board |
+| Name | For example Technical review or Manager approval |
 | Governance groups or people | Nobody named: anyone who can open the app, except the author |
 | Approvals needed | How many people of this level |
 | When it applies | Always, Production only, or only for riskier changes: something is deleted, people's access changes, or the risk is medium or high |
@@ -1261,6 +1261,9 @@ Two levels are set at first for Production (the last tenant of the deployment pa
 plan shows which levels apply and why. One person can approve only one level, and never a change they wrote. Only the people whose turn it is get a
 message. The page warns when only one person can answer at a level. Planned again, all levels start from the beginning. A settings file of an older
 version goes on working: its number of approvals and its approval rules become levels.
+
+A change advisory board approves in your ticket system, for example ServiceNow, and not here. Its change number goes with the deployment, and the
+**Change request (PDF)** can be attached to it.
 
 SailPoint also asks for an approval of each changed connector rule, in the tenant. That is not one of these levels. The plan says it, and the
 deployment shows "Deployed, connector rule waits for approval in SailPoint" until then.
