@@ -102,15 +102,17 @@
         @if (d.why && !d.rolledBackAt) { <p class="why"><app-icon name="alert" [size]="16" /> {{ d.why | plain }}</p> }
       </div>
       <div class="actions">
-        <button class="btn" type="button" (click)="openReport()"><app-icon name="file" />Change report</button>
+        @if (!brief()) { <button class="btn" type="button" (click)="openReport()"><app-icon name="file" />Change report</button> }
         @if (!d.deploy && !d.actions.withdrawn && canReplan()) { <button class="btn" type="button" (click)="planAgainNow()" [disabled]="running()">Plan again</button> }
       </div>
     </div>
+    @if (!brief()) {
     <ol class="steps" aria-label="Where this deployment is">
       @for (s of steps(); track s.label; let i = $index) {
         <li [class]="s.state" [attr.aria-current]="s.state === 'now' ? 'step' : null"><span class="num" aria-hidden="true">@if (s.state === 'done') { <app-icon name="check" [size]="18" /> } @else if (s.state === 'bad') { <app-icon name="x" [size]="18" /> } @else { {{ i + 1 }} }</span><span><b>{{ s.label }}</b><small>{{ s.note }}</small></span></li>
       }
     </ol>
+    }
   </div></div>
 
   <main class="wrap page">
@@ -223,7 +225,7 @@
     </div>
     }
 
-    <div class="cols act-first">
+    <div class="cols" [class.act-first]="!brief()">
       @if (brief()) {
         <div>
           <section class="panel" aria-labelledby="short">

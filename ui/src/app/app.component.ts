@@ -30,7 +30,8 @@ export class AppComponent {
     if (!c || this.frame.noAccess()) return this.frame.noAccess() ? [] : all;
     if (c.canApprove) all.push({ to: '/approvals', icon: 'check-circle', label: 'Approvals', here: /^\/approvals/ });
     if (c.canAuthor) all.push({ to: '/deployment-new', icon: 'plus', label: 'New deployment', here: /^\/deployment-(new|rename)/ });
-    if (!c.viewOnly) {
+    // Somebody who only approves, often a manager, gets the two pages that are for them.
+    if (!c.viewOnly && (c.canAuthor || c.canDeploy || c.canAdmin)) {
       if (c.features?.['credential_replace']) all.push({ to: '/credentials', icon: 'key', label: 'Credentials', here: /^\/credentials/ });
       all.push({ to: '/compare', icon: 'compare', label: 'Compare', here: /^\/compare/ });
       all.push({ to: '/deployment-export', icon: 'branch', label: 'Export to Git', here: /^\/deployment-export/ });

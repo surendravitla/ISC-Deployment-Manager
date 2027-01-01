@@ -860,6 +860,8 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     await look(boss, 'A plan, as a manager', 'plan-manager');
     await boss.setViewportSize({ width: 360, height: 780 });
     check('and it fits a phone', await boss.evaluate(() => document.documentElement.scrollWidth <= 360));
+    check('what is asked for stands above the buttons', await boss.evaluate(() => document.getElementById('short').getBoundingClientRect().top < document.getElementById('approval').getBoundingClientRect().top && !document.querySelector('.steps')));
+    check('the menu of a manager has two pages', (await boss.locator('nav.links a').count()) === 2, await boss.locator('nav.links').innerText());
     await look(boss, 'A plan, as a manager, phone', 'plan-manager-phone');
     await boss.setViewportSize({ width: 1360, height: 900 });
     await boss.click('button:has-text("Technical details")');
