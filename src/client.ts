@@ -142,7 +142,7 @@ async function fetchToken(url: string, clientId: string, clientSecret: string): 
     const status = err.response?.status;
     const why = err.response?.data?.error_description ?? err.response?.data?.error ?? err.message;
     const out = new IscError(`Signing in to ${new URL(url).host} failed${status ? ` (HTTP ${status})` : ''}: ${why}`, status);
-    if (status === 401 || (status === 400 && /invalid_(client|grant)|unauthorized/i.test(why))) {
+    if (status === 401 || (status === 400 && /invalid_(client|grant)|unauthorized|full authentication is required/i.test(why))) {
       const text = `SailPoint no longer accepts the credentials for ${tenantWord(new URL(url).host.split('.')[0])}: the personal access token or API client ending in ${clientId.slice(-4)} has expired, was deleted, or its secret was changed.`;
       out.message = `${text} (HTTP ${status}: ${why}) ${CREDENTIALS_NEXT}`;
       out.plain = { text, next: CREDENTIALS_NEXT, category: 'credentials' };
@@ -330,6 +330,8 @@ export class IscClient {
           await sleep(base * 2 ** attempt * (0.75 + Math.random() / 2));
           continue;
         }
+        // The sign-in itself failed: that is already said in words, and is not an answer to this call.
+        if (e instanceof IscError) throw e;
         // A line that broke has a code and no answer; it is said like any other failed call.
         if (err.isAxiosError || status || /^(E[A-Z_]+|ERR_[A-Z_]+)$/.test(String(err.code ?? '')) || /socket hang up/.test(err.message ?? '')) {
           const body = typeof data === 'string' ? data : JSON.stringify(data ?? '');

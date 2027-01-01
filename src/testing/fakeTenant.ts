@@ -368,7 +368,8 @@ export class FakeTenant {
   }
 
   /** The token has expired, was deleted, or its secret was changed: nothing is accepted any more. */
-  tokenRefused = false;
+  /** 'ended' answers as the real service does for a personal access token whose end date has passed. */
+  tokenRefused: boolean | 'ended' = false;
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     this.callTimes.push(Date.now());
@@ -381,6 +382,7 @@ export class FakeTenant {
     const json = (): any => (raw.length ? JSON.parse(raw.toString('utf8')) : {});
     let mm: RegExpMatchArray | null;
 
+    if (path === '/oauth/token' && this.tokenRefused === 'ended') return this.send(res, 400, { error: 'invalid_request', error_description: 'Full authentication is required to access this resource' });
     if (path === '/oauth/token' && this.tokenRefused) return this.send(res, 401, { error: 'invalid_client', error_description: 'Client authentication failed' });
     if (path === '/oauth/token') return this.send(res, 200, { access_token: this.accessToken(), expires_in: 3600, token_type: 'bearer' });
     const auth = String(req.headers.authorization ?? '');

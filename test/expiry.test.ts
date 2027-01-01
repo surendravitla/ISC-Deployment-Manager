@@ -88,6 +88,23 @@ test('a pipeline is warned from 30 days, in the way its log shows it, and stops 
   assert.match(said.join('\n'), /has expired, was deleted, or its secret was changed.*Extend the token in SailPoint, or enter a new client ID and secret/s);
 });
 
+test('a token whose end date has passed (HTTP 400 from the sign-in): a deploy and a rollback stop before any write and say why', async () => {
+  await planCHG1({ min_approvals: 0, forbid_self_approval: false, checks: { verify_wait_seconds: 0 } });
+  const said: string[] = [];
+  const run = (...a: string[]) => { said.length = 0; return main(a, () => undefined, (s) => said.push(s)); };
+  env.prd.tokenRefused = 'ended';
+  assert.notEqual(await run('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 0);
+  assert.match(said.join('\n'), /has expired, was deleted, or its secret was changed.*Extend the token in SailPoint/s);
+  assert.doesNotMatch(said.join('\n'), /SPConfig export -> HTTP/);
+  env.prd.tokenRefused = false;
+  assert.equal(await run('apply', '--run', 'runs/CHG1', '--actor', 'test-deployer'), 0);
+  env.prd.tokenRefused = 'ended';
+  assert.notEqual(await run('rollback', '--run', 'runs/CHG1', '--actor', 'test-deployer', '--confirm', 'CHG1'), 0);
+  assert.match(said.join('\n'), /has expired, was deleted, or its secret was changed/);
+  env.prd.tokenRefused = false;
+  assert.equal(await run('rollback', '--run', 'runs/CHG1', '--actor', 'test-deployer', '--confirm', 'CHG1'), 0);
+});
+
 test('refused in the middle of a deploy: it pauses with the reason and resumes; a rollback can be started again', async () => {
   await planCHG1({ min_approvals: 0, forbid_self_approval: false, checks: { verify_wait_seconds: 0 } });
   // Refused right before the first write.
