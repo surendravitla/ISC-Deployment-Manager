@@ -46,9 +46,9 @@ function touches(p: Plan): { create: string[]; change: string[]; remove: string[
   return { create: added.filter((k) => !there.has(k)), change: [...Object.keys(p.modifies), ...added.filter((k) => there.has(k))], remove: pipeline.deletedKeys(p) };
 }
 /** A message that asks for approval: a sentence, and a line each about people, what is there, and the risk. The rest is in the plan. */
-export function asksFor(p: Plan, who: string, tenant = p.target, approvals: Approval[] = []): { lead: string; facts: [string, string][]; brief: true } {
+export function asksFor(p: Plan, who: string, tenant = p.target, approvals: Approval[] = []): { lead: string; facts: [string, string][]; brief: true; todo: string } {
   const b = inBrief(p, who || 'Somebody', tenant, approvals);
-  return { lead: b.headline, brief: true, facts: b.lines.map((x) => [x.label, x.text]) };
+  return { lead: b.headline, todo: 'Approve it, send it back or reject it. Nothing is deployed before that.', brief: true, facts: b.lines.map((x) => [x.label, x.text]) };
 }
 
 /** For a message: "12 objects to create, 3 to change and 1 to delete", and which ones, a line for each type. A few changed objects are named with their fields. */

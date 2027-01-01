@@ -56,6 +56,7 @@ test('the developer checks the technical points before anybody is asked; the app
   assert.deepEqual([sent.status, sentWord(sent)], ['Waiting for approval', "You wrote this change, so you can't approve it."]);
   const mail = sentEmails[0];
   assert.match(mail.text, /avery wants to add the .*Acme Team in acme/);
+  assert.match(mail.text, /What to do: Approve it, send it back or reject it/);
   assert.ok(mail.text.length < 900 && !/Warning|Worth knowing|no members yet/.test(mail.text), mail.text);
   assert.deepEqual(to(), [['ada@acme.example', 'avery@acme.example', 'ben@acme.example', 'both@acme.example']]);
   await assert.rejects(sendForApproval(o(), id, who('avery')), /nothing left to check/);
@@ -90,6 +91,7 @@ test('two levels: first a colleague, then the manager, who sees what the colleag
   assert.match(half.approval.cannotDecideReason!, /already approved/);
   const mails = [...sentEmails];
   assert.deepEqual(to(), [['both@acme.example', 'moe@acme.example']], 'only the managers, once');
+  assert.match(mails[0].text, /What to do: Approve it or reject it\. The technical side was reviewed already/);
   assert.match(mails[0].text, /Technical review: Approved by both\. "Rules are right\."/);
   await assert.rejects(decide(o(), id, who('both'), 'approve'), /already approved/, 'nobody gives both');
   assert.match((await see(id, 'ada')).approval.cannotDecideReason!, /Waiting for the manager approval/);
