@@ -60,6 +60,9 @@ export function asRenamed(doc: ExportDoc, r: Rename): ExportDoc {
     if (me && object?.connectorAttributes?.cloudDisplayName === r.from) object.connectorAttributes.cloudDisplayName = r.to;
     // What belongs to it carries its name in front: "Employees / Active", "HR / ACCOUNT_AGGREGATION".
     const has = String(it.self?.name ?? ''), child = !me && (r.type === 'IDENTITY_PROFILE' ? it.self?.type === 'LIFECYCLE_STATE' && has.startsWith(`${r.from} / `) : r.type === 'SOURCE' && OF_SOURCE.has(String(it.self?.type)) && (has === r.from || has.startsWith(`${r.from} / `)));
+    // Its source stands there by name only.
+    if (child && object?.source?.type === 'SOURCE' && object.source.name === r.from) object.source.name = r.to;
+    if (child && typeof object?.name === 'string' && (object.name === r.from || object.name.startsWith(`${r.from} / `))) object.name = r.to + object.name.slice(r.from.length);
     return { ...it, object, self: me ? { ...it.self, name: r.to } : child ? { ...it.self, name: r.to + has.slice(r.from.length) } : it.self } as SpItem;
   }) };
 }

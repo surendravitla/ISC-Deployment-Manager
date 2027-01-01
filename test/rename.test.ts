@@ -1,6 +1,6 @@
 // One object of a tenant gets another name: every text that has the old one changes with it, and a rollback gives it back.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { decide, getDeployment, startDeploy, startPlan, startRollback } from '../src/engine';
@@ -52,6 +52,14 @@ test('a source gets another name with every text that names it, and the old one 
   assert.equal(pairsFor(o().dataDir, env.prd.name)[0].to, 'SIRH', 'still the same as the one in the sandbox');
   await ok(await startRollback(o(), a.id, who('deployer'), 'x'));
   assert.deepEqual([!!obj('SOURCE::SIRH'), obj('SOURCE::HR_Database').name, obj('TRANSFORM::Mail').attributes.sourceName, obj('WORKFLOW::Hello').definition.steps.Say.attributes.text], [false, 'HR_Database', 'HR_Database', 'New in HR_Database']);
+});
+
+test('a source with a schedule and change detection: they stay what they are, and nothing is made a second time', async () => {
+  const s = JSON.parse(readFileSync(o().policyPath, 'utf8')); ((s.extras ??= {}).features ??= {}); s.extras.features.source_details = true; s.extras.features.source_route = true; writeFileSync(o().policyPath, JSON.stringify(s));
+  const id = env.prd.objects['SOURCE::HR_Database'].self!.id!;
+  (env.prd as any).ext.schedules[id] = [{ type: 'ACCOUNT_AGGREGATION', cronExpression: '0 0 5 1 1 ?' }]; (env.prd as any).ext.ncd[id] = { enabled: true, operations: ['ACCOUNT_UPDATED'] };
+  const a = await plan('SOURCE::HR_Database', 'SIRH'), p = a.d!.plan;
+  assert.deepEqual([p.adds, Object.keys(p.modifies).sort()], [[], ['SOURCE::SIRH', 'TRANSFORM::Mail']], a.error);
 });
 
 test('an object that was never deployed from here is still found after a rename, by the name it had', async () => {

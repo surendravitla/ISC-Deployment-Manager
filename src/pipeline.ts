@@ -438,7 +438,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   // A planned delete names the type it deletes (DELETE::TRANSFORM::name): that type is read from the target.
   const typeOf = (k: string) => (k.startsWith('DELETE::') ? k.split('::')[1] : k.split('::')[0]);
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
-  const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
+  const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, [...bundle.objects.map(keyOf), ...(o.rename ? [`${o.rename.type}::${o.rename.from}`] : [])]);
   await wholeStates(target, targetExport, bundle.objects.map(keyOf));
   // The object gets its name first, so everything else is planned against the tenant as it is then.
   if (o.rename) {
