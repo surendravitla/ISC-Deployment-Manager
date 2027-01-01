@@ -14,6 +14,7 @@ import { GitItem, originOf, repoFiles, secretEnvOf } from './gitfiles';
 import { readFileSync, readdirSync, existsSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { IscClient, IscError } from './client';
+import { NAMES_FILE, NamesKept, applyNames, keptNames, settingsNamed } from './names';
 import { DELETABLE, NOT_BROUGHT_BACK, RETIRABLE, deleteFeature, deleteObject, deletesInOrder, inUse, notDeletedReason, whatIsLost } from './deletes';
 import { callNamed, getNamed, listNamed, multipart } from './endpoints';
 import { Extras, featureList, featureOffText, featureOn, ipAllowed, matcher } from './extras';
@@ -367,7 +368,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
   for (const it of items.filter((o) => o.self?.type === 'SOURCE' && (i.touched.has(keyOf(o)) || att.some((a) => a.source === o.self?.name)))) {
     const name = String(it.self?.name);
     const targetFull = current.has(`source::${name.toLowerCase()}`) ? await readSource(i.target, name, i.dataDir).catch(() => null) : null;
-    const fromSandbox = (it as GitItem).api ?? (i.source ? await readSource(i.source, name, i.dataDir).catch(() => null) : null);
+    const fromSandbox = (it as GitItem).api ?? (i.source ? await sandboxSource(i.source, it, i.run, i.dataDir).catch(() => null) : null);
     const mine = { applied: [] as AppliedSubstitution[], missing: [] as string[] };
     const laid = fromSandbox ? fullPlanned(fromSandbox, it, x, i.names, mine) : null;
     const sandboxFull = laid && (it as GitItem).api ? withEdits(laid, it.object, targetFull ? (i.modified?.[keyOf(it)] ?? []) : null) : laid;
@@ -472,7 +473,11 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
       // A step that shows a form names it by id: the form must be in the target, or in this deployment.
       const fids = formRefs((it.object as any)?.definition);
       if (fids.length) {
-        forms = forms ?? await formNames(i.source, i.target);
+        if (!forms) {
+          forms = await formNames(i.source, i.target);
+          const called = keptNames(i.run.load<NamesKept | null>(NAMES_FILE, null));
+          for (const [id, n] of forms.sandbox) forms.sandbox.set(id, called.of('FORM_DEFINITION', n, id)?.to ?? n);
+        }
         for (const fid of fids) {
           const name = formNameOf(it, fid) ?? forms.sandbox.get(fid);
           if (!name) blockers.push(originOf(i.bundle) ? `${key} shows a form (id ${fid}) no file here has. Add the form's file, or export the workflow to Git again so that the form is named under "references".` : `${key} shows a form (id ${fid}) that isn't in the sandbox any more. Fix the workflow in the sandbox first.`);
@@ -647,7 +652,7 @@ export async function planCoverage(i: CoverageInput): Promise<CoverageResult> {
     for (const o of i.targetExport.objects) {
       const t = String(o.self?.type);
       if (!types.has(t) || PSEUDO_TYPES.has(t)) continue;
-      if ((i.sourceNames[t] ?? []).includes(String(o.self?.name))) continue;
+      if ((i.sourceNames[t] ?? []).includes(String(o.self?.name)) || items.some((y) => y.was && keyOf(y) === keyOf(o))) continue;
       cov.targetOnly.push({ key: keyOf(o), deletable: !!deleteFeature(t), reason: deleteFeature(t)
         ? (featureOn(x, deleteFeature(t)!) ? 'Stays. To delete one, choose it under "Only in" when planning a deployment.' : 'Stays. It can be deleted as a planned change once an admin switches on "' + (DELETABLE.has(t) ? 'Delete in the target' : 'Retire sources, roles and profiles') + '".')
         : notDeletedReason(t) });
@@ -867,8 +872,15 @@ function fullPlanned(full: any, it: SpItem, x: Extras, names: string[], told?: {
   return withPlanned(r.bundle.objects[0].object, it.object);
 }
 
+/** A source as the sandbox has it, found by its name there, with every name as the plan gave it for the target. */
+export async function sandboxSource(client: IscClient, it: SpItem, run: Run, dataDir?: string | null): Promise<any | null> {
+  const full = await readSource(client, it.was ? it.was.split('::').slice(1).join('::') : String(it.self?.name), dataDir);
+  const names = keptNames(run.load<NamesKept | null>(NAMES_FILE, null));
+  return full && names.any ? applyNames({ objects: [{ self: { type: 'SOURCE', name: String(full.name ?? '') }, object: full }] } as unknown as ExportDoc, names).bundle.objects[0].object : full;
+}
+
 export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler> {
-  const x = c.policy.extras;
+  const x = settingsNamed(c.policy.extras, c.run.load<NamesKept | null>(NAMES_FILE, null)?.renamed ?? []);
   const cov = c.run.load<Coverage | null>('coverage.json', null);
   const names = secretNames(c.dataDir);
   const sourceIds = new Map<string, string>();
@@ -918,7 +930,7 @@ export function deployHandlers(c: HandlerContext): Record<string, ObjectHandler>
     // A retired source that a rollback creates again was never planned as a source.
     if (!plan && c.rollback) plan = { key, name: String(w.item.self?.name), create: true, connectorType: '', route: 'object', routeReason: '', changes: [], keptLists: [], strippedLists: [], secrets: [], needed: [], problems: [], notes: [], sql: [], files: [] };
     if (!plan) throw new IscError(`${key}: no source plan; plan again.`);
-    const fromSandbox = c.rollback ? null : (w.item as GitItem).api ?? (c.source ? await readSource(c.source, plan.name, c.dataDir) : null);
+    const fromSandbox = c.rollback ? null : (w.item as GitItem).api ?? (c.source ? await sandboxSource(c.source, w.item, c.run, c.dataDir) : null);
     // A rollback writes back the copy saved at plan time (export format) over the source as the API returns it
     // now, so fields only the export has are never sent; the saved lists win, so changed lists are restored.
     const nowInTarget = c.rollback ? await readSource(c.target, plan.name, c.dataDir).catch(() => null) : null;

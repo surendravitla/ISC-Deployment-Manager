@@ -8,6 +8,8 @@ export interface SpItem {
   version?: number;
   self?: { type?: string; id?: string; name?: string };
   object?: Record<string, any>;
+  /** Its key where it comes from, when it goes by another name in the target (names.ts). */
+  was?: string;
   jwsHeader?: string;
   jwsSignature?: string;
   [k: string]: unknown;

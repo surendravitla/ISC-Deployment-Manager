@@ -59,6 +59,7 @@ import { DriftReport, acceptDrift, baselineObjects, checkDrift, driftCount, drif
 import { notify } from './integrations';
 import { BlockerSummary, blockerSummary } from './waves';
 import { sameTenant, tenantWord } from './tenantname';
+import { Names, applyNames, pairsFor } from './names';
 import { ownValues } from './ownvalues';
 import { OpenPlan, Overlap, heldReason as overlapHold, overlapsOf, rollbackHeldReason, sharedKeys, sharedWith } from './overlaps';
 import { EvidenceRecord, checkManifest, evidenceConfigured, evidenceOfMany, evidenceZip, exportEvidence } from './evidence';
@@ -556,8 +557,10 @@ function overlapsWith(o: EngineOptions, run: Run): Overlap[] {
 
 /** Before planning: which of these objects are already in a deployment that has not finished. */
 export function overlapsForKeys(o: EngineOptions, keys: string[], stage?: string): { id: string; ticket: string; keys: string[] }[] {
-  const target = stageClient(stageNamed(o, stage))?.tenantName;
+  const at = stageNamed(o, stage), target = stageClient(at)?.tenantName;
   if (!target || !keys.length) return [];
+  const names = namesFor(o, policyOf(o), at.name, target);
+  keys = keys.map((k) => names.key(k));
   return openPlans(o).filter((x) => x.state === 'open' || x.state === 'writing')
     .map((x) => ({ id: x.id, ticket: x.ticket || x.id, keys: sharedKeys({ target, keys }, x) })).filter((x) => x.keys.length);
 }
@@ -1341,6 +1344,8 @@ export interface ScanObject {
   key: string;
   type: string;
   name: string;
+  /** Its name in the target, when that is another one. */
+  as?: string;
   status: 'new' | 'changed' | 'same';
   changedFields: number;
   /** This many objects share the type and name, so none of them can be chosen (see sharedNames). */
@@ -1397,6 +1402,24 @@ export async function startScan(o: EngineOptions, viewer: Viewer | null, from: {
   return startJob(dataDirOf(o), 'scan', null, who.name, work);
 }
 
+/** What the objects are called in a tenant: the rules in Settings, and what was deployed there before. `there`: that tenant, when it has been read. */
+function namesFor(o: EngineOptions, policy: Policy, stage: string, tenant: string, there?: ExportDoc): Names {
+  if (!featureOn(policy.extras, 'object_names')) return new Names([], [], []);
+  return new Names(policy.extras.object_names, pairsFor(dataDirOf(o), tenant), [stage, tenant], there && new Map(there.objects.filter((x) => x.self?.id).map((x) => [String(x.self!.id).replace(/-/g, '').toLowerCase(), String(x.self!.name)])));
+}
+/** The same objects under the names of a tenant, and the way from either name to the other. */
+function namedFor(doc: ExportDoc, names: Names): { doc: ExportDoc; to: (key: string) => string; back: (key: string) => string } {
+  if (!names.any) return { doc, to: (k) => k, back: (k) => k };
+  const out = applyNames(doc, names).bundle, to = new Map<string, string>(), back = new Map<string, string>();
+  doc.objects.forEach((it, i) => { const a = keyOf(it), b = keyOf(out.objects[i]); if (a !== b) { to.set(a, b); back.set(b, a); } });
+  return { doc: out, to: (k) => to.get(k) ?? k, back: (k) => back.get(k) ?? k };
+}
+/** What the chosen objects need, looked for under the names of the target. `keys` are the sandbox's; `added` has the target's. */
+function neededBy(doc: ExportDoc, target: ExportDoc, keys: string[], mode: 'required' | 'all', names: Names): { keys: string[]; added: Dependency[] } {
+  const n = namedFor(doc, names), r = withDependencies(n.doc, target, keys.map(n.to), mode);
+  return { keys: r.keys.map(n.back), added: r.added };
+}
+
 /** What a comparison for New deployment does. The checks come at once, the reading when it is started. */
 function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: string }): (step: (s: string) => void) => Promise<object> {
   const src = from.git ? null : needClient(o, 'source');
@@ -1417,11 +1440,11 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
     sandbox.objects = sandbox.objects.filter((it) => !['CONNECTOR_FILE', 'BRANDING_LOGO'].includes(String(it.self?.type)));
     step(`Reading ${dst.tenantName}`);
     // Details of a source that is only in the target go with that source: reading them all takes minutes on a big tenant.
-    const target = await exportConfig(dst, types, 'iscdm compare (target)', undefined, undefined, sandbox.objects.map(keyOf));
+    const first = namesFor(o, policy, st0.name, dst.tenantName), target = await exportConfig(dst, types, 'iscdm compare (target)', undefined, undefined, sandbox.objects.map((x) => first.key(keyOf(x), x.self?.id)));
     step('Comparing');
     // As a plan would write it: this tenant's own values and a free priority are no differences.
     const own = git ? sandbox : applyTenantValues(substitute(sandbox, policy.environments?.[st0.name]?.substitutions ?? policy.environments?.[dst.tenantName]?.substitutions ?? []).bundle, featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], [st0.name, dst.tenantName]).bundle;
-    const chosen = owners.length ? applyOwners(own, owners).bundle : own;
+    const called = namedFor(owners.length ? applyOwners(own, owners).bundle : own, namesFor(o, policy, st0.name, dst.tenantName, target)), chosen = called.doc;
     const kept = git ? chosen : ownValues(chosen, target, { keep: true, values: featureOn(policy.extras, 'tenant_values') ? policy.extras.tenant_values : [], tenants: [st0.name, dst.tenantName], applied: [] }).bundle;
     const mine = freePriorities(kept, target, dst.tenantName).bundle;
     const res = compareForDeploy(normalize({ ...mine, objects: asWritten(mine.objects, target.objects, policy.extras.never_copy, dataDirOf(o)) }), normalize({ ...target, objects: await withClusters(dst, mine.objects, target.objects) }));
@@ -1430,12 +1453,12 @@ function scanWork(o: EngineOptions, actor: string, from: { git?: boolean; ref?: 
     const inTarget = new Map<string, number>();
     for (const it of target.objects) inTarget.set(keyOf(it), (inTarget.get(keyOf(it)) ?? 0) + 1);
     const objects: ScanObject[] = [...many.keys()].map((key) => {
-      const shared = Math.max(many.get(key)!, inTarget.get(key) ?? 0);
+      const there = called.to(key), shared = Math.max(many.get(key)!, inTarget.get(there) ?? 0);
       const [type, ...rest] = key.split('::');
-      const changed = res.changed[key];
+      const changed = res.changed[there];
       const sent = type === 'CUSTOM_CONNECTOR' && uploadedFiles(dataDirOf(o), dst.tenantName, `connector ${rest.join('::')}`).connector === sandbox.objects.find((it) => keyOf(it) === key)!.self!.id;
-      const st: ScanObject['status'] = sent ? 'same' : res.onlyLeft.includes(key) ? 'new' : changed ? 'changed' : 'same';
-      return { key, type, name: rest.join('::'), status: st, changedFields: changed?.length ?? 0, ...(shared > 1 ? { shared } : {}) };
+      const st: ScanObject['status'] = sent ? 'same' : res.onlyLeft.includes(there) ? 'new' : changed ? 'changed' : 'same';
+      return { ...(there !== key ? { as: there.split('::').slice(1).join('::') } : {}), key, type, name: rest.join('::'), status: st, changedFields: changed?.length ?? 0, ...(shared > 1 ? { shared } : {}) };
     }).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
     const targetOnly = res.onlyRight.map((key) => {
       const [type, ...rest] = key.split('::');
@@ -1524,8 +1547,9 @@ export async function dependencies(o: EngineOptions, viewer: Viewer | null, keys
   const tg = join(scanDir(o, git), 'target.json');
   if (!existsSync(sb) || !existsSync(tg)) return { required: [], optional: [], unresolved: [], comparedAt: null };
   const clean = [...new Set((keys || []).filter((k) => typeof k === 'string' && k.includes('::')))].slice(0, 20_000);
-  const r = findDependencies(readSealed(dataDirOf(o), sb), readSealed(dataDirOf(o), tg), clean);
-  return { ...r, comparedAt: getScan(o, git)?.at ?? null };
+  const st = firstStage(o, git), target = readSealed<ExportDoc>(dataDirOf(o), tg), n = namedFor(readSealed<ExportDoc>(dataDirOf(o), sb), namesFor(o, policyOf(o), st.name, stageClient(st)?.tenantName ?? '', target));
+  const r = findDependencies(n.doc, target, clean.map(n.to)), named = (d: Dependency): Dependency => ({ ...d, key: n.back(d.key), neededBy: d.neededBy.map((x) => ({ ...x, key: n.back(x.key) })) });
+  return { ...r, required: r.required.map(named), optional: r.optional.map(named), comparedAt: getScan(o, git)?.at ?? null };
 }
 
 /** Keeps only known check names with values of the right kind. */
@@ -1721,10 +1745,10 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       // What was here at the last deployment from Git and is gone now is said in the plan.
       const here = files.objects.map(keyOf), set = new Set(here), was = gitObjectsOf(o, dst.tenantName);
       run.save('git-objects.json', { commit: originOf(files)?.commit ?? gitRef, keys: here });
-      if (was) removedFromGit = { commit: was.commit, keys: was.keys.filter((k) => !set.has(k)) };
+      if (was) removedFromGit = { commit: was.commit, keys: was.keys.filter((k) => !set.has(k)).map((k) => namesFor(o, policy, stage.name, dst.tenantName).key(k)) };
       if (inc && keys.length) {
         const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`, undefined, undefined, keys);
-        const r = withDependencies(files, target, wanted, inc);
+        const r = neededBy(files, target, wanted, inc, namesFor(o, policy, stage.name, dst.tenantName, target));
         included = r.added;
         if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
         bundle = select(files, withFilesOf(files, r.keys));
@@ -1735,7 +1759,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       sourceCounts = countByType(sandbox, withDeps);
       sourceNames = namesByType(sandbox, withDeps);
       const target = await exportConfig(dst, withDeps, `iscdm dependencies ${id}`, undefined, undefined, keys);
-      const r = withDependencies(sandbox, target, keys, inc);
+      const r = neededBy(sandbox, target, keys, inc, namesFor(o, policy, stage.name, dst.tenantName, target));
       included = r.added;
       if (included.length) step(`Added ${included.length} object${included.length === 1 ? '' : 's'} the chosen ones need`);
       bundle = select(sandbox, r.keys);
@@ -1765,7 +1789,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
       ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
-      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
+      policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
       startedAt, removedFromGit, includedDependencies: included, source: originOf(bundle) || again ? null : src ?? client(o, 'source'), sourceCounts, sourceNames,
     }, policy);
     return { deploymentId: id, adds: p.adds.length, modifies: Object.keys(p.modifies).length };
@@ -1878,7 +1902,10 @@ function compareWork(o: EngineOptions, actor: string, a: IscClient, b: IscClient
     step(`Reading ${a.tenantName} and ${b.tenantName}`);
     const [x, y] = await Promise.all([exportConfig(a, undefined, 'iscdm compare tenants'), exportConfig(b, undefined, 'iscdm compare tenants')]);
     step('Comparing');
-    const l = normalize({ ...x, objects: x.objects }), r = normalize({ ...y, objects: y.objects });
+    // The sandbox on either side is compared under the names of the other tenant.
+    const box = client(o, 'source')?.tenantName ?? '', policy = policyOf(o), stageOf = (t: string) => stages(o).find((s) => { const c = stageClient(s); return !!c && sameTenant(c.tenantName, t); })?.name ?? t;
+    const other = (from: ExportDoc, to: ExportDoc, me: string, them: string): ExportDoc => (box && sameTenant(me, box) ? namedFor(from, namesFor(o, policy, stageOf(them), them, to)).doc : from);
+    const l = normalize({ ...x, objects: other(x, y, a.tenantName, b.tenantName).objects }), r = normalize({ ...y, objects: other(y, x, b.tenantName, a.tenantName).objects });
     const res = compare(l, r);
     const kind = (v: unknown) => (typeof v === 'boolean' ? 'a yes or no value' : typeof v === 'number' ? 'a number' : 'another kind of value');
     const side = (c: { path: string; left?: unknown; right?: unknown }) => {

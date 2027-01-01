@@ -1,5 +1,6 @@
 /** The deployment lifecycle: plan -> approve -> apply -> verify -> (rollback) -> report. */
 import { fieldWords } from './words';
+import { NAMES_FILE, Names, applyNames, nameNotes, pairsFor, pairsOf, rememberPairs, settingsNamed } from './names';
 import { Explained, explainDifference } from './whydiffers';
 import { requestBackup } from './confighub';
 import { SmokeResult, runSmoke } from './smoke';
@@ -28,7 +29,7 @@ import { Approval, Checks, ChoiceSource, DEFAULT_CHECKS, Policy, Substitution, b
 import { Run, canonicalHash, now } from './run';
 import { folderTrouble } from './shared';
 import { TYPE_LABELS, fieldList, ruleRuns } from './words';
-import { Coverage, PSEUDO_TYPES, checkFilesKept, clearDeployInputs, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
+import { Coverage, PSEUDO_TYPES, checkFilesKept, clearDeployInputs, sandboxSource, configureExtras, coverageSections, deployChecks, deployHandlers, logosFor, deployInputsOf, neverDeployFilter, planCoverage, preHoldOf } from './coverage';
 import { featureOn } from './extras';
 import { EXTRA_TYPES, asWritten } from './extratypes';
 import { applyTenantValues, stillFromSource } from './tenantvalues';
@@ -66,6 +67,10 @@ export interface FieldChange {
 export type WorkflowState = 'follow' | 'off';
 
 export interface Plan {
+  /** An earlier version, read from the target itself. */
+  fromTarget?: boolean;
+  /** Objects that have another name in the target than where they come from. */
+  renamed?: { key: string; to: string; why: 'rule' | 'pair' }[];
   runId: string;
   /** Set on the earlier plan while the deployment is planned again; `failed` when the new plan didn't finish. */
   replanning?: { at: string; by: string; failed?: string };
@@ -197,6 +202,8 @@ export interface PlanOptions {
   dataDir?: string;
   /** The tenant is put back as it was: what was added by hand and is gone again needs no delete. */
   bringsBack?: boolean;
+  /** The objects were read from the target itself (an earlier version): they have its names already. */
+  fromTarget?: boolean;
   stage?: string;
   /** Environment-specific values to replace for this stage. */
   substitutions?: Substitution[];
@@ -377,7 +384,12 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const tv = o.policy && featureOn(o.policy.extras, 'tenant_values') && o.policy.extras.tenant_values.length
     ? applyTenantValues(sub0.bundle, o.policy.extras.tenant_values, tenantNames) : { bundle: sub0.bundle, applied: [], missing: [] as string[] };
   const ow = applyOwners(tv.bundle, o.owners ?? []);
-  const sub = { bundle: ow.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied] };
+  // After the values of the tenant, which are kept under the sandbox's names, and before anything is looked for in the target.
+  const pairs = o.policy && featureOn(o.policy.extras, 'object_names') && !o.bringsBack && !o.fromTarget ? pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName) : [];
+  const nameRules = o.policy && featureOn(o.policy.extras, 'object_names') && !o.bringsBack && !o.fromTarget ? o.policy.extras.object_names : [];
+  const keyBefore = ow.bundle;
+  let naming = new Names(nameRules, pairs, tenantNames), called = applyNames(ow.bundle, naming);
+  const sub = { bundle: called.bundle, applied: [...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied, ...called.applied] };
   let bundle = sub.bundle;
   if (nd.left.length) say(`Left out ${nd.left.length} object${nd.left.length === 1 ? '' : 's'}: Settings never deploy ${nd.left.length === 1 ? 'it' : 'them'} to ${target.tenantName}`);
   if (sub.applied.length) say(`Replaced ${sub.applied.length} environment-specific value${sub.applied.length === 1 ? '' : 's'} for ${o.stage ?? target.tenantName}`);
@@ -388,6 +400,24 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   const types = [...new Set([...bundle.objects.map((x) => typeOf(keyOf(x))), ...DEFAULT_TYPES])].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   const targetExport = await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf));
   await wholeStates(target, targetExport, bundle.objects.map(keyOf));
+  if (pairs.length) {
+    // The names the remembered objects have there today: somebody may have renamed one since.
+    const today = new Names(nameRules, pairs, tenantNames, new Map(targetExport.objects.filter((x) => x.self?.id).map((x) => [String(x.self!.id).replace(/-/g, '').toLowerCase(), String(x.self!.name)]))), again = applyNames(keyBefore, today);
+    const was = new Set(bundle.objects.map(keyOf)), late = again.bundle.objects.map(keyOf).filter((k) => !was.has(k));
+    if (late.length || JSON.stringify(again.applied) !== JSON.stringify(called.applied)) {
+      called = again; naming = today; bundle = again.bundle; sub.bundle = bundle;
+      sub.applied.splice(0, sub.applied.length, ...filled.applied, ...sub0.applied, ...tv.applied, ...ow.applied, ...again.applied);
+      run.save('bundle.json', bundle);
+      // Settings of a source are read by its name.
+      if (late.some((k) => k.startsWith('SOURCE::'))) targetExport.objects = (await exportConfig(target, types, `iscdm rollback point ${run.id}`, undefined, undefined, bundle.objects.map(keyOf))).objects;
+    }
+  }
+  if (called.renamed.length) say(`${called.renamed.length} object${called.renamed.length === 1 ? ' has' : 's have'} another name in ${target.tenantName}`);
+  if (called.renamed.length || called.left.length || called.applied.length) {
+    run.save(NAMES_FILE, { map: naming.changes(), renamed: called.renamed, left: called.left });
+    o = { ...o, policy: { ...o.policy!, extras: settingsNamed(o.policy!.extras, called.renamed) } };
+  }
+  const nameSaid = nameNotes(called, targetExport, target.tenantName);
   say('Checking that the sign-ins can see all of each tenant');
   const bundleTypes = [...new Set(bundle.objects.map((x) => typeOf(keyOf(x))))].filter((t) => !PSEUDO_TYPES.has(t)).sort();
   // Counts cover every type read from the target; scopes only the types this deployment changes.
@@ -467,7 +497,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   visibility.push(targetSeen);
   say('Checking workflows and owners');
   const pc = await planChecks(target, bundle, { matched: matched?.ids, attributes: targetExport.objects.filter((x) => x.self?.type === 'IDENTITY_PROFILE').flatMap((x) => ((x.object as any)?.identityAttributeConfig?.attributeTransforms ?? []).map((t: any) => String(t?.identityAttributeName ?? ''))) });
-  pc.cautions.push(...order.cautions);
+  pc.cautions.push(...order.cautions, ...nameSaid.cautions);
   const thereNow = new Set(targetExport.objects.map((x) => keyOf(x).toLowerCase()));
   for (const it of bundle.objects.filter((x) => x.self?.type === 'CONNECTOR_RULE' && thereNow.has(keyOf(x).toLowerCase()))) {
     const runs = sourcesRunning(String(it.self?.name), targetExport.objects);
@@ -599,7 +629,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     const c = field && f.find((x) => x.path === field && x.target && x.bundle);
     return c ? [`${k}: SailPoint doesn't let ${word} be changed (it is "${c.target}" in ${target.tenantName}, and "${c.bundle}" here). Give the changed one a new name${k.startsWith('TRANSFORM::') ? ' and use that name where it is used' : ''}, or delete it in the target and plan again.`] : [];
   });
-  const routeBlockers: string[] = [...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
+  const routeBlockers: string[] = [...nameSaid.blockers, ...keptAsIs, ...sharedNames(bundle, targetExport, target.tenantName), ...(cv?.blockers ?? []), ...new Set([...filled.missing, ...tv.missing, ...(cv?.missing ?? [])]), ...(matched?.problems ?? [])];
   if (via === 'auto') {
     const other = bundle.objects.map(keyOf).filter((k) => !SPCONFIG_IMPORTABLE.has(k.split('::')[0]) && !OBJECT_ROUTE_TYPES.has(k.split('::')[0])
       && !PSEUDO_TYPES.has(k.split('::')[0]) && !EXTRA_TYPES[k.split('::')[0]]);
@@ -737,6 +767,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...named.problems,
     ]),
     visibility,
+    ...(called.renamed.length ? { renamed: called.renamed } : {}), ...(o.fromTarget || o.bringsBack ? { fromTarget: true } : {}),
     cautions: saidOnce([...(o.credential?.caution ? [{ id: 'credential', key: '', text: o.credential.caution }] : []), ...takesBack(run, target.tenantName, modifies), ...nearlyThere(res.onlyLeft, targetExport), ...looksRenamed(res.onlyLeft, bundle, targetExport), ...oddNames(bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x)))), ...(o.policy ? practiceCautions(o.policy, bundle, touched) : []),
       ...(keepsOwn ? [] : ownSaid.map((x) => ({ id: `own-values:${x.key}`, key: x.key, text: x.text }))),
       ...leftFromSandbox(bundle.objects.filter((x) => touched.has(keyOf(x))), [o.source?.tenantName ?? '', ...(o.otherTenants ?? [])], target.tenantName),
@@ -1843,7 +1874,7 @@ ${message}`, reason, until, folderTrouble(e));
         if (!b) continue;
         const plan = cov?.sources.find((x) => x.key === keyOf(it));
         try {
-          if (plan) await patchKeptLists(target, (source ? await readSource(source, plan.name, dataDir).catch(() => null) : null) ?? it.object, plan, b.paths, {
+          if (plan) await patchKeptLists(target, (source ? await sandboxSource(source, it, run, dataDir).catch(() => null) : null) ?? it.object, plan, b.paths, {
             dataDir, resolve: async () => null, say,
           });
           else {
@@ -2181,6 +2212,8 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
   }
   // As it was right after the deploy: checks run again later leave it, so a rollback still sees what was changed since.
   if (!run.has('target-after.json')) run.save('target-after.json', after);
+  // Which object of the sandbox became which one here, by their ids: still the same two when somebody renames one.
+  if (run.has('deploy.json') && !run.has('rollback.json') && !p.fromTarget) rememberPairs(dataDirOfRun(run), target.tenantName, pairsOf({ ...bundle, objects: bundle.objects.filter((x) => own.has(keyOf(x).toLowerCase()) || !!x.was) }, after, new Date().toISOString()));
   const late = run.load<DeployRecord | null>('deploy.json', null);
   if (late?.lookAgain?.length) {
     const its = new Set(late.lookAgain.map((k) => k.toLowerCase())), is = (x: ExportDoc['objects'][number]) => its.has(keyOf(x).toLowerCase());

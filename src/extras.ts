@@ -4,6 +4,7 @@
  * deletions. Every feature starts switched off.
  */
 
+import { NAMEABLE, NameRule } from './names';
 import { SOURCE_PARTS, SourceKeeps } from './sourcekeeps';
 import { checkFolder, checkRef } from './gitsource';
 import type { PipelinePerson } from './pipelinerecords';
@@ -36,6 +37,7 @@ export const FEATURES: FeatureInfo[] = [
   { id: 'deletes', label: 'Delete in the target', detail: 'Planned deletes of transforms, connector rules, workflows, forms, notification templates and password instructions.' },
   { id: 'retire', label: 'Retire sources, roles and profiles', detail: 'Planned deletes of sources, access profiles, roles, identity profiles, lifecycle states, governance groups, SoD and password policies, event triggers, service desk integrations, brandings and applications. The plan counts who and what is affected and stops while something still uses the object. A rollback creates the object again, but not its accounts, entitlements, passwords or who had it.' },
   { id: 'tenant_values', label: 'Values per tenant', detail: 'For what differs between tenants, such as a host name or an email address: you give the value for each tenant and the deploy fills in the right one.' },
+  { id: 'object_names', label: 'Names per tenant', detail: 'For objects that have another name in the target, such as Workday-NonProd and Workday-Prod. Everything that names them follows, and what was deployed once is known by its id.' },
   { id: 'git_export', label: 'Export to Git', detail: 'Writes files to a folder and can push a new branch.' },
   { id: 'git_deploy', label: 'Deploy from Git', detail: 'A deployment takes its objects from one commit of the Git repository instead of the sandbox.' },
   { id: 'pipeline_records', label: 'Pipeline deployments in the app', detail: 'Deployments made by GitHub, GitLab, Azure DevOps or Jenkins are listed here too, with their plan, approvals and evidence. Where you choose it, they are also approved here.' },
@@ -91,6 +93,8 @@ export interface GitSettings {
 export interface Extras {
   features: Record<string, boolean>;
   tenant_values: TenantValue[];
+  /** Objects that go by another name in a tenant or stage; see names.ts. */
+  object_names: NameRule[];
   never_deploy: NeverDeploy[];
   secret_env: SecretEnv[];
   /** Per stage: a new object without a value or password of its own there stops the plan, or is only said. Not listed: the last stage blocks. */
@@ -114,6 +118,7 @@ export interface Extras {
 export const DEFAULT_EXTRAS: Extras = {
   features: Object.fromEntries(FEATURES.map((f) => [f.id, false])),
   tenant_values: [],
+  object_names: [],
   never_deploy: [],
   secret_env: [],
   missing_values: {},
@@ -151,6 +156,22 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
     if (v?.inside === true && (values.Sandbox ?? '').length <= 3 && values.Sandbox) problems.push(`Value ${name}: "${values.Sandbox}" is too short to be replaced inside longer text; it would be found almost anywhere.`);
     tenant_values.push({ name, types: strList(v?.types).map((t) => (t.includes('::') ? `${t.split('::')[0].toUpperCase()}::${t.split('::').slice(1).join('::')}` : t.toUpperCase())), path, values, ...(v?.inside === true ? { inside: true } : {}), ...(v?.any === true ? { any: true } : {}) });
     if (v?.any === true && !path) problems.push(`Value ${name}: to replace whatever the sandbox has, give the path it stands at.`);
+  }
+
+  const object_names: NameRule[] = [], ruled = new Set<string>();
+  for (const [i, v] of (Array.isArray(r.object_names) ? r.object_names : []).entries()) {
+    const type = String(v?.type ?? '').trim().toUpperCase(), from = String(v?.from ?? '').trim(), names: Record<string, string> = {}, what = `Name ${i + 1}${from ? ` (${from})` : ''}`;
+    for (const [t, x] of Object.entries((v?.names ?? {}) as Record<string, unknown>)) if (String(x ?? '').trim()) names[String(t)] = String(x).trim();
+    if (!from) { problems.push(`${what}: enter the name in the sandbox.`); continue; }
+    if (type && !NAMEABLE.has(type)) problems.push(`${what}: objects of the kind ${type} have no name of their own.`);
+    const stars = (x: string) => x.split('*').length - 1;
+    if (stars(from) > 1) problems.push(`${what}: use one * at most.`);
+    if (from === '*') problems.push(`${what}: * alone stands for every object. Put a part of the name beside it.`);
+    for (const x of Object.values(names)) if (stars(x) !== stars(from)) problems.push(stars(from) ? `${what}: "${x}" needs a * too. It stands for the part of the name that stays.` : `${what}: "${x}" has a *, and the name in the sandbox has none.`);
+    const sig = `${type}|${from.toLowerCase()}`;
+    if (ruled.has(sig)) { problems.push(`${what} is listed twice.`); continue; }
+    ruled.add(sig);
+    object_names.push({ type, from, names });
   }
 
   const never_deploy = (Array.isArray(r.never_deploy) ? r.never_deploy : [])
@@ -200,7 +221,7 @@ export function validateExtras(raw: unknown): { extras: Extras; problems: string
   source_keeps.parts = source_keeps.parts.filter((id) => SOURCE_PARTS.some((p) => p.id === id));
   return {
     extras: {
-      features, tenant_values, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
+      features, tenant_values, object_names, never_deploy, secret_env, missing_values, tenant_names, git, network_address,
       owner_match: r.owner_match === 'alias' ? 'alias' : 'name',
       connector_file_approval: r.connector_file_approval !== false,
       never_copy, source_keeps,
