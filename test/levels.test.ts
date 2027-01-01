@@ -290,9 +290,9 @@ test('help with a new group: its members in the source, and "add the members" as
   assert.match(said.after[0].seen!.text, /^Acme Team (has 0 members|is not) in acme\. Read /);
   for (const h of [60, 90, 120, 150]) assert.deepEqual(await runStepReminders(o(), soon(h)), [id]);
   assert.match(sentEmails.at(-1)!.text, /In the tenant: +Acme Team /);
-  group('Acme Team', ['kim']);
+  group('Acme Team', ['kim', 'lou']);
   const finished = await stepDone(o(), id, who('avery'), ref);
-  assert.match(finished.after[0].done!.checked!, /^Acme Team has 1 member in acme\. Read /);
+  assert.match(finished.after[0].done!.checked!, /^All 2 people are in Acme Team, found by email address\. Read /);
   assert.deepEqual([finished.after[0].done?.by, finished.status], ['avery', 'Deployed and verified']);
   const report = readFileSync(join(o().runsDir, id, 'report.html'), 'utf8');
   assert.match(report, /How this was checked[\s\S]*Lou Away \(lou@acme\.example\): not found/);

@@ -11,7 +11,7 @@ import { writeAtomic } from './shared';
 
 export type Rules = { people: Settings['people']; stages: Settings['stages'] };
 export interface PendingRules { id: string; at: string; by: string; byId: string; base: string; rules: Rules; lines: [what: string, before: string, after: string][] }
-export interface RulesChange { at: string; by: string; confirmedBy?: string; lines?: [string, string, string][] }
+export interface RulesChange { at: string; by: string; confirmedBy?: string; /** Asked for, and it didn't come to it. */ outcome?: 'refused' | 'taken back' | 'lapsed' | 'waiting'; refusedBy?: string; lines?: [string, string, string][] }
 
 const file = (path: string): string => join(dirname(path), 'rules-pending.json');
 const history = (path: string): string => join(dirname(path), 'rules-history.jsonl');
@@ -19,8 +19,8 @@ const plain = (r: Rules): Rules => ({ people: { ...r.people, lock_in_tenant: !!r
 const sorted = (x: unknown): unknown => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sorted(v)])) : x);
 export const rulesHash = (r: Rules): string => createHash('sha256').update(JSON.stringify(sorted(plain(r)))).digest('hex').slice(0, 16);
 
-/** At least two levels, a change ticket, and only this copy of the app deploys. */
-export const isStrict = (p: { levels: Pick<ApprovalLevels, 'levels'>; require_ticket: boolean; lock_in_tenant?: boolean }): boolean => p.levels.levels.length >= 2 && p.require_ticket && !!p.lock_in_tenant;
+/** At least two levels that always apply in Production, a change ticket, and only this copy of the app deploys. */
+export const isStrict = (p: { levels: Pick<ApprovalLevels, 'levels'>; require_ticket: boolean; lock_in_tenant?: boolean }): boolean => p.levels.levels.filter((x) => x.when !== 'risk').length >= 2 && p.require_ticket && !!p.lock_in_tenant;
 
 const WHEN = { always: 'always', production: 'Production only', risk: 'riskier changes' };
 const whoIs = (r: { groups: string[]; users: string[] }): string => [...r.groups.map((g) => `group ${g}`), ...r.users].join(', ') || 'anyone signed in';
@@ -55,6 +55,11 @@ export const keepPending = (path: string, p: PendingRules): void => writeAtomic(
 export const dropPending = (path: string): void => rmSync(file(path), { force: true });
 
 export const noteRules = (path: string, c: RulesChange): void => appendFileSync(history(path), JSON.stringify(c) + '\n');
+/** One sentence for the change reports. */
+export function rulesLine(c: RulesChange, who: (u: string) => string, when: (at: string) => string): string {
+  if (!c.outcome) return `Approval rules changed by ${who(c.by)} on ${when(c.at)}${c.confirmedBy ? `, confirmed by ${who(c.confirmedBy)}` : ''}.`;
+  return `${who(c.by)} asked on ${when(c.at)} to change the approval rules. ${{ refused: `Refused by ${who(c.refusedBy ?? '')}`, 'taken back': 'Taken back', lapsed: 'Nobody confirmed it in time', waiting: 'It waits for a second admin' }[c.outcome]}: the rules stayed as they were.`;
+}
 /** The changes after this moment, the newest last. */
 export function rulesChangedSince(path: string | null | undefined, since: string): RulesChange[] {
   if (!path || !existsSync(history(path))) return [];

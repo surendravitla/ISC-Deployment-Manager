@@ -64,7 +64,7 @@ export interface InBrief {
 /** A step somebody does in SailPoint after the deployment. */
 export interface AfterStep { ref: string; text: string; by: string; person?: string; at: string; /** Said to be done, and the tenant says it isn't. */ claimed?: { by: string; at: string }; seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }
 /** The checks once more right before the deployment. */
-export interface Recheck { at: string; line: string; solved: { ref: string; text: string }[]; changed: { ref: string; before: string; now: string; checked: string }[]; added: { text: string; checked: string }[] }
+export interface Recheck { at: string; line: string; solved: { ref: string; text: string }[]; changed: { ref: string; before: string; now: string; checked: string }[]; worse?: { before: string; now: string; checked: string }[]; added: { text: string; checked: string }[] }
 
 export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */
@@ -192,6 +192,7 @@ export interface GitOrigin { repository: string; ref: string; commit: string; fo
 export interface Plan {
   /** When it is to be deployed, as its author said. */
   plannedFor?: string;
+  suggest?: string;
   /** The developer's notes of the plan this one replaces. */
   notesBefore?: Record<string, string>;
   /** The commit the objects came from, when not from the sandbox. */
@@ -760,7 +761,7 @@ export interface SettingsView {
   carriedRules?: string[];
   levelProblems?: { production: string | null; others: string | null };
   strictRules?: boolean;
-  pendingRules?: { id: string; at: string; by: string; lines: [string, string, string][]; mine: boolean } | null;
+  pendingRules?: { id: string; at: string; by: string; lines: [string, string, string][]; mine: boolean; until: string } | null;
   /** The settings lock kept in the target tenant. */
   lock?: SettingsLock;
   settings: Settings;

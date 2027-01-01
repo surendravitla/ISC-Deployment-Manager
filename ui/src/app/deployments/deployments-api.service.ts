@@ -10,7 +10,7 @@ import { NamePairs, NamePreview, NameRule, ObjectVersion, TenantComparison, Cred
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Who is in a group in the source tenant, and whom the target knows by the address (null: can't be said). */
-export interface GroupInSource { group: string; tenant: string; target: string; total: number; members: { name: string; there: boolean | null }[] }
+export interface GroupInSource { group: string; tenant: string; target: string; total: number; members: { name: string; email?: string; there: boolean | null }[] }
 
 @Injectable({ providedIn: 'root' })
 export class DeploymentsApiService {
@@ -206,7 +206,7 @@ export class DeploymentsApiService {
     return this.get<JobRecord>(`deployments/jobs/${encodeURIComponent(id)}`);
   }
 
-  sendForApproval(id: string, seen: string, notes: Record<string, string>, steps: { ref: string; person: string }[]): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen, notes, steps }); }
+  sendForApproval(id: string, seen: string, notes: Record<string, string>, steps: { ref: string; person: string; people?: string[] }[]): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/checked`, { seen, notes, steps }); }
   groupInSource(id: string, ref: string): Promise<GroupInSource> { return this.get(`deployments/${encodeURIComponent(id)}/members/${encodeURIComponent(ref)}`); }
   plannedFor(id: string, at: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/planned-for`, { at }); }
   stepDone(id: string, ref: string): Promise<DeploymentDetail> { return this.post(`deployments/${encodeURIComponent(id)}/steps/${encodeURIComponent(ref)}/done`, {}); }

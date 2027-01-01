@@ -833,9 +833,13 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     await panel(1);
     await pick(2);
     check('a level added by hand shows as Custom', await chosen() === 'Custom', await chosen());
+    check('a second level comes with a name, for riskier changes', await admin.getByLabel('Level 2 name').inputValue() === 'Manager approval' && await admin.getByLabel('Level 2 when').inputValue() === 'risk');
     await how('Strict').click();
     check('strict is two levels, a ticket, and only this copy deploys', await soon(async () => await chosen() === 'Strict, for audited companies' && await admin.locator('#p-levels option:checked').innerText() === '2 levels' && await admin.locator('.row', { hasText: 'Only this copy of the app may deploy' }).getByRole('checkbox').isChecked() && await admin.locator('.row', { hasText: 'A change ticket is required' }).getByRole('checkbox').isChecked()));
-    check('a second level comes with a name, for riskier changes', await admin.getByLabel('Level 2 name').inputValue() === 'Manager approval' && await admin.getByLabel('Level 2 when').inputValue() === 'risk');
+    check('under Strict the second level applies to every change, also one with a low risk', await soon(async () => await admin.getByLabel('Level 2 when').inputValue() === 'always'));
+    await admin.getByLabel('Level 2 when').selectOption('risk');
+    check('only for riskier changes is not Strict any more', await soon(async () => await chosen() === 'Custom'));
+    await how('Strict').click();
     check('which tenant is Production is said', /For Production: acme-prod\./.test(await admin.locator('#s-people').innerText()));
     await admin.getByLabel('Level 1 people').fill('jordan.lee, sam.rivera');
     await admin.getByLabel('Level 2 people').fill('casey.jones, riley.stone');
@@ -856,6 +860,7 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     check('back to one level takes the others away', await soon(async () => await admin.locator('#p-levels option:checked').innerText() === '1 level' && !(await admin.locator('.row', { hasText: 'Only this copy of the app may deploy' }).getByRole('checkbox').isChecked())));
     await pick(2);
     await admin.getByLabel('Level 2 people').fill('casey.jones, riley.stone');
+    check('without Strict the manager can be asked for riskier changes only', await admin.getByLabel('Level 2 when').inputValue() === 'risk');
     await admin.locator('.row', { hasText: 'Other targets have their own levels' }).getByRole('checkbox').check();
     await admin.getByLabel('Other targets, level 1 people').fill('jordan.lee');
     await look(admin, 'Settings, levels of approval', 'settings-levels');
@@ -900,6 +905,8 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
     check('how it was checked is one click away: the request and the answer', /POST \/\S+ on acme-prod, answer 200/.test(await admin.locator('details.proof').first().innerText()) && /Noor Haddad \(noor\.haddad@acme\.example\): not found/.test(await admin.locator('details.proof').first().innerText()), await admin.locator('details.proof').first().innerText());
     await admin.click('button:has-text("as a step after the deployment")');
 check('the step has a person, the developer at first', await soon(async () => await admin.getByLabel('Who does this step?').inputValue() === 'alex.morgan'));
+    check('who is added is filled in from the sandbox', await soon(async () => await admin.getByLabel('Who is added?').inputValue() === 'kim.park@acme.example, noor.haddad@acme.example'));
+    check('people get access and nobody looks at them afterwards: test identities are recommended', /Recommended: The access of 3 people changes, and no test identities are chosen\./.test(await found(admin)));
     check('the note is told what it has to answer', /Your note has to answer this: Say how this person is created in acme-prod, and when the members are added\./.test(await found(admin)));
     check('the fact stands beside the note, whatever the note says', /When this deploys: The group has 0 members\. Nobody can approve for it until somebody adds them\./.test(await found(admin)));
     check('the planned time belongs to the request: above the button', await admin.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => /send for approval/.test(x.innerText)), i = document.querySelector('input[type=datetime-local]'); return i.getBoundingClientRect().top < b.getBoundingClientRect().top; }));
@@ -971,19 +978,43 @@ check('the step has a person, the developer at first', await soon(async () => aw
     check('well before the planned time: said at the button', /You would start this .* before the planned time, 5 Jan 2027, 8:00 PM/.test(await admin.locator('#deploy').innerText()), await admin.locator('#deploy').innerText());
     const noor = Object.values(prd.identities).find((x) => x.name === 'Noor Haddad'); if (noor) noor.attributes.email = 'noor.haddad@acme.example';
     await admin.locator('button:has-text("Deploy to")').first().click(); await doneDeploying();
+    check('what was checked before the deployment stands before what was checked after it', await soon(() => admin.evaluate(() => { const t = (x) => document.getElementById(x)?.getBoundingClientRect().top, v = [...document.querySelectorAll('h2')].find((h) => /Post-deployment verification/.test(h.textContent)); return !!v && t('again-h') < v.getBoundingClientRect().top; })));
+    check('where the times come from is said, with the page', /The times come from SailPoint's documentation: Managing Roles/.test(await found(admin)) && await admin.locator('a[href="https://documentation.sailpoint.com/saas/help/access/roles.html"]').count() > 0);
     check('what changed since the plan is shown', await soon(async () => /Checked again right before the deployment/.test(await found(admin)) && /Changed: ?Acme Finance Approvers has 0 members in acme-prod\. All 2 members/.test(await found(admin))), (await found(admin)).slice(0, 2500));
     check('the step is there after the deployment, and it is not finished before it', await soon(() => admin.locator('#after-h').isVisible()) && /Deployed, 1 step still to do/.test(await found(admin)), (await found(admin)).slice(0, 700));
     await page('deployments'); check('the list shows the open step', /CHG-2042[\s\S]{0,400}1 step still to do/.test(await admin.locator('main').innerText())); await page(`deployment?id=${id}`);
     await look(admin, 'After the deployment, with a step to do', 'plan-after');
     await admin.click('button:has-text("Show the members in acme-sandbox")');
     check('the members are looked up in the tenant of this deployment', await soon(async () => { const t = (await admin.locator('#after-h').locator('xpath=ancestor::section').innerText()).replace(/\s+/g, ' '); return /Kim Park Noor Haddad For reference/.test(t); }), await admin.locator('#after-h').locator('xpath=ancestor::section').innerText());
-    prd.groups['Acme Finance Approvers'] = { id: 'wg-fin-prd', members: [] };
+    prd.groups['Acme Finance Approvers'] = { id: 'wg-fin-prd', members: [{ id: 'p1', name: 'Kim Park', email: 'kim.park@acme.example' }] };
     await admin.click('button:has-text("Mark as done")');
-    check('a tick without members is not believed', await soon(async () => /Marked done by Alex Morgan, .* but it isn't: Acme Finance Approvers has 0 members in acme-prod/.test(await found(admin))) && /Deployed, 1 step still to do/.test(await found(admin)), (await found(admin)).slice(0, 2500));
+    check('a tick without members is not believed', await soon(async () => /Marked done by Alex Morgan, .* but it isn't: Still missing in Acme Finance Approvers: Noor Haddad\. 1 of 2 are there, found by email address/.test(await found(admin))) && /Deployed, 1 step still to do/.test(await found(admin)), (await found(admin)).slice(0, 2500));
     await admin.locator('#after-h').locator('xpath=ancestor::section').screenshot({ path: `${shots}/step-not-done.png` });
     prd.groups['Acme Finance Approvers'] = { id: prd.groups['Acme Finance Approvers']?.id ?? 'wg-fin-prd', members: [{ id: 'p1', name: 'Kim Park', email: 'kim.park@acme.example' }, { id: 'p2', name: 'Noor Haddad', email: 'noor.haddad@acme.example' }] };
     await admin.click('button:has-text("Mark as done")');
     check('who did it is said, and the deployment is finished', await soon(async () => /Done by Alex Morgan/.test(await admin.locator('main').innerText()) && /Deployed and verified/.test(await admin.locator('main').innerText())));
+    // Worse than in the plan: the person who was there is gone when it deploys.
+    delete sbx.objects['GOVERNANCE_GROUP::Acme Finance Approvers']; sbx.groups['Acme Ledger Owners'] = { id: 'wg-own', members: sbx.groups['Acme Finance Approvers'].members };
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme Ledger Owners', { name: 'Acme Ledger Owners', description: 'Owns the ledger', owner }));
+    if (noor) delete noor.attributes.email;
+    await setSettings({ 'people.levels': { check: true, levels: [{ name: 'Approval', groups: [], users: ['jordan.lee'], count: 1, when: 'always' }], other_levels: null } });
+    const third = await admin.evaluate(async () => {
+      const me = await (await fetch('/api/auth/me')).json(), h = { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken };
+      const j = await (await fetch('/api/deployments', { method: 'POST', headers: h, body: JSON.stringify({ ticket: 'CHG-2050', title: 'Owners of the ledger', keys: ['GOVERNANCE_GROUP::Acme Ledger Owners'], canaries: [], stage: 'Production' }) })).json();
+      for (let i = 0; i < 300; i++) { const s = await (await fetch(`/api/deployments/jobs/${j.id}`)).json(); if (s.status !== 'running') break; await new Promise((r) => setTimeout(r, 100)); }
+      const d = await (await fetch(`/api/deployments/${j.deploymentId}`)).json(), notes = Object.fromEntries(d.points.filter((x) => x.weight === 'break').map((x) => [x.ref, 'I add both right after deploying.']));
+      await fetch(`/api/deployments/${j.deploymentId}/checked`, { method: 'POST', headers: h, body: JSON.stringify({ seen: d.plan.created, notes, steps: Object.keys(notes) }) });
+      return j.deploymentId;
+    });
+    await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${third}`); await settle(approver);
+    await approver.getByLabel('I read the points that need attention').check();
+    await approver.click('button:text-is("Approve")'); await approver.click('button:has-text("Yes, approve for Production")'); await approver.waitForSelector('button:text-is("Approve")', { state: 'detached' });
+    const kim = Object.values(prd.identities).filter((x) => x.name === 'Kim Park'); for (const x of kim) delete x.attributes.email;
+    const wrote = prd.writes.length;
+    await page('deployments'); await page(`deployment?id=${third}`);
+    await admin.locator('button:has-text("Deploy to")').first().click();
+    check('worse than in the plan: nothing is written, and the plan goes back', await soon(async () => /Worse: ?Acme Ledger Owners has 0 members in acme-prod\. 2 of 2 members don't exist/.test(await found(admin)) && /Nothing was written\. Plan again/.test(await found(admin)) && /Changes requested/.test(await found(admin))) && prd.writes.length === wrote, (await found(admin)).slice(0, 2500));
+    await look(admin, 'Stopped right before the deployment', 'plan-stopped');
     await setSettings({ 'people.levels': s0.people.levels, 'people.require_ticket': s0.people.require_ticket, 'people.forbid_approver_as_deployer': s0.people.forbid_approver_as_deployer, 'people.viewers': s0.people.viewers, stages: s0.stages, 'notifications.time_zone': s0.notifications?.time_zone ?? '' });
   });
 
@@ -991,7 +1022,7 @@ check('the step has a person, the developer at first', await soon(async () => aw
   await step('second-admin', async () => {
     const s0 = await settings(), shots = process.env.SHOTS ?? '/tmp/shots';
     const lv = (name, users, when = 'always') => ({ name, groups: [], users, count: 1, when });
-    check('strict rules are saved', !(await setSettings({ 'people.levels': { check: true, levels: [lv('Technical review', ['jordan.lee', 'mei.chen']), lv('Manager approval', ['casey.jones', 'noor.haddad'])], other_levels: null }, 'people.require_ticket': true, 'people.forbid_approver_as_deployer': true, 'checks.config_check_after_deploy': true, 'people.lock_in_tenant': true })));
+    check('strict rules are saved', !(await setSettings({ 'people.levels': { check: true, levels: [lv('Technical review', ['jordan.lee', 'sam.rivera']), lv('Manager approval', ['casey.jones', 'riley.stone'])], other_levels: null }, 'people.require_ticket': true, 'people.forbid_approver_as_deployer': true, 'checks.config_check_after_deploy': true, 'people.lock_in_tenant': true })));
     await page('deployments'); await admin.reload(); await page('deployment-settings#people');
     check('the page shows Strict', await soon(async () => (await admin.locator('.choices label:has(input:checked) strong').innerText()) === 'Strict, for audited companies'));
     await admin.locator('.choices label', { hasText: 'No approval' }).click();
@@ -1000,7 +1031,7 @@ check('the step has a person, the developer at first', await soon(async () => aw
     check('and the rules are as they were', (await settings()).people.levels.levels.length === 2);
     const second = await signIn('riley-stone');
     await second.goto(`${w.url}/#/deployment-settings`); await settle(second);
-    check('the second admin reads what would change', /Alex Morgan|alex\.morgan/.test(await second.locator('#rules-wait').innerText()) && /Levels of approval: 2, would be 0/.test(await second.locator('#rules-wait').innerText()), await second.locator('#rules-wait').innerText());
+    check('the second admin reads what would change', /Alex Morgan|alex\.morgan/.test(await second.locator('#rules-wait').innerText()) && /Levels of approval: now 2\s+Asked for: 0/.test(await second.locator('#rules-wait').innerText()) && /jordan\.lee, sam\.rivera, always/.test(await second.locator('#rules-wait').innerText()) && /casey\.jones, riley\.stone, always/.test(await second.locator('#rules-wait').innerText()), await second.locator('#rules-wait').innerText());
     await look(second, 'Settings, a change of the rules waits', 'settings-second-admin');
     await second.locator('#rules-wait').screenshot({ path: `${shots}/second-admin.png` });
     await second.click('#rules-wait button:has-text("Confirm the change")');

@@ -110,7 +110,7 @@ const SECTION_NAMES: Record<string, string> = {
   ticket: 'change tickets', stages: 'deployment path', limits: 'limits and links', connections: 'connections',
   extras: 'features, values per tenant, secrets and Git',
   'changed-outside': 'the settings file was changed outside the app', 'accepted-outside-change': 'accepted a change made outside the app',
-  'rules-asked': 'asked to change the approval rules', 'rules-confirmed': 'confirmed a change of the approval rules', 'rules-refused': 'refused a change of the approval rules', 'rules-taken-back': 'took back a change of the approval rules',
+  'rules-asked': 'asked to change the approval rules', 'rules-confirmed': 'confirmed a change of the approval rules', 'rules-refused': 'refused a change of the approval rules', 'rules-lapsed': 'asked to change the approval rules, and nobody confirmed it in time', 'rules-taken-back': 'took back a change of the approval rules',
   'settings-lock-on': 'locked the settings', 'settings-lock-off': 'removed the settings lock',
 };
 
@@ -457,7 +457,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
   readonly strictness: { id: Strictness; label: string; detail: string }[] = [
     { id: 'none', label: 'No approval', detail: 'No level. One person can plan and deploy alone. For trying the app out, or a tenant that only you use.' },
     { id: 'second', label: 'A second person approves', detail: "1 level. Someone other than the author has to approve, and whoever approves can't be the one who deploys. Right for most teams." },
-    { id: 'strict', label: 'Strict, for audited companies', detail: 'At least 2 levels and a change ticket. Only this copy of the app may deploy. After each deploy, every object is read back and compared with the plan. Once saved, a change of these rules waits until a second admin confirms it, so you need two admins.' },
+    { id: 'strict', label: 'Strict, for audited companies', detail: 'At least 2 levels that apply to every change for Production, also one with a low risk, and a change ticket. Only this copy of the app may deploy. After each deploy, every object is read back and compared with the plan. Once saved, a change of these rules waits until a second admin confirms it, so you need two admins.' },
     { id: 'custom', label: 'Custom', detail: 'The rules below are a mix of your own. Choosing one of the others changes them.' },
   ];
 
@@ -490,7 +490,7 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     if (!l.length && !others?.length && !p.require_ticket && !lock) return 'none';
     if (!p.forbid_approver_as_deployer || l[0]?.when !== 'always') return 'custom';
     if (l.length === 1 && !others && !p.require_ticket && !lock) return 'second';
-    return l.length >= 2 && others?.length !== 0 && p.require_ticket && lock && d.checks.config_check_after_deploy ? 'strict' : 'custom';
+    return l.length >= 2 && others?.length !== 0 && l.filter((x) => x.when !== 'risk').length >= 2 && p.require_ticket && lock && d.checks.config_check_after_deploy ? 'strict' : 'custom';
   }
 
   /** One choice for all of it: the levels follow it, and a level that is changed later shows it as Custom. */
@@ -502,6 +502,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
     else if (to === 'second') this.setLevels(false, 1);
     else if (l.levels.length < 2) this.setLevels(false, 2);
     if (to !== 'none') l.levels[0].when = 'always';
+    // Two people look at every change for Production, also at one with a low risk.
+    if (strict && l.levels.filter((x) => x.when !== 'risk').length < 2) l.levels[1].when = 'always';
     if (!strict || !l.other_levels?.length) l.other_levels = null;
     d.people.forbid_approver_as_deployer = to !== 'none';
     d.people.require_ticket = strict;

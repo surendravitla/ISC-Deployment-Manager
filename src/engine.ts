@@ -882,7 +882,7 @@ async function isAuthorOrAdmin(o: EngineOptions, run: Run, viewer: Viewer): Prom
   return (await checkRole(policyOf(o), 'admins', viewer, client(o, 'target'))).allowed;
 }
 
-const PLAN_FILES = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'approvals.json', 'canaries-before.json', 'target-before.json', 'report.html', 'hub-draft.json', PEOPLE_FILE];
+const PLAN_FILES = ['plan.json', 'plan.md', 'bundle.json', 'bundle-source.json', 'approvals.json', 'canaries-before.json', 'target-before.json', 'report.html', 'hub-draft.json', PEOPLE_FILE, RECHECK_FILE];
 
 /** The tenant exports of a plan: large, and only needed while the plan can still be deployed or rolled back. */
 const PLAN_EXPORTS = ['bundle.json', 'bundle-source.json', 'target-before.json', 'canaries-before.json', 'hub-draft.json', PEOPLE_FILE];
@@ -1265,7 +1265,7 @@ export async function getDeployment(o: EngineOptions, id: string, viewer: Viewer
     ...levelsOf(policy, p).flatMap((l) => l.users), ...policy.roles.deployers.users.slice(0, 5)]);
   const approval = await approvalState(o, run, viewer);
   return {
-    names, after: stepsNow(run, p), recheck: ((r) => (r && r.bundleHash === p.bundleHash ? { ...r, line: recheckLine(r) } : null))(run.load<Recheck | null>(RECHECK_FILE, null)),
+    names, after: stepsNow(run, p), recheck: ((r) => (r && r.bundleHash === p.bundleHash && r.planned === p.created ? { ...r, line: recheckLine(r) } : null))(run.load<Recheck | null>(RECHECK_FILE, null)),
     ...summary(run, dataDirOf(o), policyOf(o)),
     plan: p,
     points: points(p, approval.planBlockers),
@@ -1382,7 +1382,12 @@ async function stepSeen(o: EngineOptions, run: Run, ref: string): Promise<{ done
   const name = x.key!.split('::').slice(1).join('::'), at = () => moment(now());
   clearGroupCache();
   try {
-    const n = (await groupMembers(c, name)).length;
+    const now2 = await groupMembers(c, name), n = now2.length, people = stepsAfter(run).find((y) => y.ref === ref)?.people ?? [];
+    if (people.length) {
+      const has = (v: string) => !!v && now2.some((m) => [m.email, m.name].some((z) => z?.toLowerCase() === v.toLowerCase())), gone = people.filter((m) => !(m.email ? has(m.email) : has(m.name)));
+      const few = (l: typeof people) => `${l.slice(0, 5).map((m) => m.name || m.email).join(', ')}${l.length > 5 ? ` and ${l.length - 5} more` : ''}`;
+      return { done: !gone.length, text: gone.length ? `Still missing in ${name}: ${few(gone)}. ${people.length - gone.length} of ${people.length} ${people.length === 1 ? 'is' : 'are'} there, found by email address. Read ${at()}.` : `${people.length === 1 ? `${few(people)} is` : `All ${people.length} people are`} in ${name}, found by email address. Read ${at()}.` };
+    }
     return { done: n > 0, text: `${name} has ${n} ${n === 1 ? 'member' : 'members'} in ${c.tenantName}. Read ${at()}.` };
   } catch (e) {
     if (/^Governance group .* not found in /.test((e as Error).message)) return { done: false, text: `${name} is not in ${c.tenantName}. Read ${at()}.` };
@@ -1442,11 +1447,26 @@ export async function setPlannedFor(o: EngineOptions, id: string, viewer: Viewer
 /** What the developer sends with the check: a note for each point that needs attention, and the steps planned for after the deployment. */
 export interface Checked { seen?: string; notes?: Record<string, unknown>; steps?: unknown[] }
 
+/** Who belongs in each new group: as the developer wrote it, or everybody who is in it in the sandbox. */
+async function stepPeople(o: EngineOptions, run: Run, steps: unknown[]): Promise<Map<string, { name: string; email: string }[]>> {
+  const out = new Map<string, { name: string; email: string }[]>(), p = run.load<Plan>('plan.json'), source = client(o, 'source');
+  for (const s of steps.slice(0, 50)) {
+    const ref = typeof s === 'string' ? s : String((s as any)?.ref ?? ''), given = Array.isArray((s as any)?.people) ? (s as any).people.map((x: unknown) => String(x ?? '').trim().slice(0, 200)).filter(Boolean).slice(0, 500) as string[] : null;
+    const x = points(p, []).find((y) => y.ref === ref && GROUP.test(y.id ?? ''));
+    if (!x) continue;
+    const group = (p.renamed?.find((r) => r.to === x.key)?.key ?? x.key!).split('::').slice(1).join('::'), members = source ? await groupMembers(source, group).catch(() => [] as Member[]) : [];
+    const all = members.map((m) => ({ name: m.name ?? '', email: m.email ?? '' })).filter((m) => m.name || m.email);
+    out.set(ref, given ? [...new Set(given.map((g) => g.toLowerCase()))].map((g) => all.find((m) => m.email.toLowerCase() === g || m.name.toLowerCase() === g) ?? { name: '', email: given.find((y) => y.toLowerCase() === g)! }) : all.slice(0, 500));
+  }
+  return out;
+}
+
 /** "I checked these, send for approval": only now do the approvers hear of it. */
 export async function sendForApproval(o: EngineOptions, id: string, viewer: Viewer | null, body: Checked = {}): Promise<DeploymentDetail> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const run = mustRun(o, id), policy = policyOf(o), seen = String(body.seen ?? '');
   if (!(await isAuthorOrAdmin(o, run, viewer))) throw new EngineError('The person who made this change has to check it.', 403);
+  const who = await stepPeople(o, run, Array.isArray(body.steps) ? body.steps : []);
   const p = await withLock(dataDirOf(o), `decide-${run.id}`, `Deployment ${run.id}`, async () => {
     const plan = mustRun(o, id).load<Plan>('plan.json'), state = await approvalState(o, run, viewer);
     if (seen && plan.created !== seen) throw new EngineError('This was planned again after you opened the page. Read the new plan, then send it.', 409);
@@ -1457,7 +1477,7 @@ export async function sendForApproval(o: EngineOptions, id: string, viewer: View
     if (without.length) throw new EngineError(`Write a short note for ${without.length === breaks.length ? 'each point' : without.length === 1 ? 'the point that has none yet' : `the ${without.length} points that have none yet`}: what you did about it, or why it is fine. The approvers read it.`, 400);
     plan.checked = { code: plan.toCheck!.code, by: viewer.name, at: now(), notes: Object.fromEntries(breaks.map((x) => [x.ref!, given.get(x.ref!)!.text])) };
     const wanted = new Map((Array.isArray(body.steps) ? body.steps : []).map((x: any) => (typeof x === 'string' ? [x, ''] as const : [String(x?.ref ?? ''), String(x?.person ?? '').trim().slice(0, 200)] as const))), steps = breaks.filter((x) => wanted.has(x.ref!) && stepFor(x, plan.target));
-    run.save(AFTER_FILE, steps.map((x): AfterStep => ({ ref: x.ref!, text: stepFor(x, plan.target)!, by: viewer.name, person: wanted.get(x.ref!) || viewer.name, at: now() })));
+    run.save(AFTER_FILE, steps.map((x): AfterStep => { const people = who.get(x.ref!) ?? []; return { ref: x.ref!, text: `${stepFor(x, plan.target)!.slice(0, -1)}${people.length ? `: ${people.length > 6 ? `${people.length} people` : people.map((m) => m.name || m.email).join(', ')}` : ''}.`, by: viewer.name, person: wanted.get(x.ref!) || viewer.name, at: now(), ...(people.length ? { people } : {}) }; }));
     run.save('plan.json', plan);
     run.audit('checked', viewer.name, { points: plan.toCheck!.count, notes: plan.checked.notes, ...(steps.length ? { stepsAfter: steps.length } : {}) });
     return plan;
@@ -1472,7 +1492,7 @@ const GROUP = /^members:GOVERNANCE_GROUP::/;
 const stepFor = (x: Point, tenant: string): string | null => (GROUP.test(x.id ?? '') ? `Add the members to the governance group ${x.key!.split('::').slice(1).join('::')} in ${tenant}.` : null);
 
 /** Who is in a new governance group in the source tenant, and which of them the target knows: for whoever adds the members there. */
-export async function groupInSource(o: EngineOptions, id: string, viewer: Viewer | null, ref: string): Promise<{ group: string; tenant: string; target: string; total: number; members: { name: string; there: boolean | null }[] }> {
+export async function groupInSource(o: EngineOptions, id: string, viewer: Viewer | null, ref: string): Promise<{ group: string; tenant: string; target: string; total: number; members: { name: string; email: string; there: boolean | null }[] }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const run = mustRun(o, id), p = run.load<Plan>('plan.json'), x = points(p, []).find((y) => y.ref === ref && GROUP.test(y.id ?? ''));
   const may = await isAuthorOrAdmin(o, run, viewer) || (await checkRole(policyOf(o), 'deployers', viewer, client(o, 'target'))).allowed;
@@ -1484,7 +1504,7 @@ export async function groupInSource(o: EngineOptions, id: string, viewer: Viewer
   let members: Member[];
   try { members = await groupMembers(source, group); } catch (e) { throw new EngineError((e as Error).message, 409); }
   const shown = members.slice(0, 200), known = await mailsThere(there, shown.map((m) => m.email)).catch(() => null);
-  return { group, tenant: source.tenantName, target: p.target, total: members.length, members: shown.map((m) => ({ name: m.name || m.email || '', there: known && m.email ? known.has(m.email.toLowerCase()) : null })) };
+  return { group, tenant: source.tenantName, target: p.target, total: members.length, members: shown.map((m) => ({ email: m.email ?? '', name: m.name || m.email || '', there: known && m.email ? known.has(m.email.toLowerCase()) : null })) };
 }
 
 /** A step after the deployment is done. */
@@ -2017,7 +2037,7 @@ export async function startPlan(o: EngineOptions, viewer: Viewer | null, req: Ne
     step(`Planning against ${dst.tenantName}`);
     const p = await planRun(run, bundle, dst, {
       developerChecks: true,      dataDir: dataDirOf(o), bringsBack: req.restore?.run === BASELINE,
-      ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, plannedFor: dayOf(req.plannedFor ?? dayBefore), rulesChanged: rulesChangedSince(o.policyPath, lastDeployedAt(o, stage.name) ?? new Date(Date.now() - 30 * 86_400_000).toISOString()), canaryIds: canaries,
+      ticket, title: (req.title || '').trim() || ticket, author: who.name, writers, plannedFor: dayOf(req.plannedFor ?? dayBefore), rulesChanged: [...rulesChangedSince(o.policyPath, lastDeployedAt(o, stage.name) ?? new Date(Date.now() - 30 * 86_400_000).toISOString()), ...((w) => (w ? [{ at: w.at, by: w.by, outcome: 'waiting' as const, lines: w.lines }] : []))(pendingRules(o.policyPath))], canaryIds: canaries,
       progress: step, deployVia: policy.deploy_via,
       checks: chosen.checks, checksChosen: chosen.chosen, checksRefused: chosen.refused,
       policy, stage: stage.name, substitutions: subs, owners, exception: req.exception, replaceOwn: req.replaceOwn === true || !!again, fromTarget: !!again || !!rename, rename, sandbox: sandboxOf(o), nameAnswers: req.nameAnswers, otherTenants: tenantsKnown(o, dst.tenantName), previous: previous ? { runId: previous.runId, sourceBundleHash: previous.sourceBundleHash, problem: previous.problem } : undefined,
@@ -2645,7 +2665,7 @@ export function startWatchScheduler(o: EngineOptions, everyMs = 5 * 60_000): () 
       return;
     }
     running = true;
-    for (const step of [() => runPausedReminders(o), () => runApprovalReminders(o), () => runStepReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCompares(o), () => runDueCredentials(o), () => runDueApis(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
+    for (const step of [() => waitingRules(o), () => runPausedReminders(o), () => runApprovalReminders(o), () => runStepReminders(o), () => runDueWatches(o), () => runDueDrift(o), () => runDueCopies(o), () => runDueCompares(o), () => runDueCredentials(o), () => runDueApis(o), () => runDueDigest(o), () => forgetOldExports(join(dataDirOf(o), 'git-exports')), () => runDueRetention(o), () => forwardDue(o)]) {
       try {
         await step();
       } catch {
@@ -3443,7 +3463,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
   return {
     levelProblems: await levelProblems(current.people, target).catch(() => ({ production: null, others: null })),
     strictRules: !!lock.strict || isStrict({ ...current.people, lock_in_tenant: lock.on }),
-    pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer) } : null))(r.allowed ? pendingRules(o.policyPath) : null),
+    pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer), until: new Date(Date.parse(p.at) + policy.approval_valid_days_production * 86_400_000).toISOString() } : null))(r.allowed ? await waitingRules(o) : null),
     approvalPath: stages(o).map((s) => { const tenant = stageClient(s)?.tenantName ?? ''; return { stage: s.name, tenant, production: isProduction(policy, { stage: s.name, target: tenant }) }; }),
     levelPeople: { levels: await counted(policy.approval_levels.levels), other_levels: await counted(policy.approval_levels.other_levels) },
     carriedRules: policy.carried ?? [],
@@ -3619,16 +3639,27 @@ export async function proxyProblem(net: { proxy: string; no_proxy: string; ca_fi
 const rulesNow = (o: EngineOptions, lockOn: boolean): Rules => { const s = readSettings(o.policyPath ?? null); return { people: { ...s.people, lock_in_tenant: lockOn }, stages: s.stages }; };
 
 /** Every approver and admin hears of it at once, whatever is chosen under Notifications. */
-async function tellRules(o: EngineOptions, heading: string, lead: string, todo: string, lines: PendingRules['lines']): Promise<void> {
+async function tellRules(o: EngineOptions, heading: string, lead: string, todo: string, lines: PendingRules['lines'], done = false): Promise<void> {
   const policy = policyOf(o), c = client(o, 'target');
-  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead, todo, facts: lines.slice(0, 25).map(([k, a, b]) => [k, `${a}, now ${b}`]) }, c).catch(() => []);
+  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead, todo, facts: lines.slice(0, 25).map(([k, a, b]) => [k, done ? `was ${a}, now ${b}` : `now ${a}, asked for ${b}`]) }, c).catch(() => []);
+}
+
+/** A change that waits, or null. Nobody confirmed it for as long as an approval for Production is valid: it lapses. */
+async function waitingRules(o: EngineOptions, at = new Date()): Promise<PendingRules | null> {
+  const p = pendingRules(o.policyPath), days = policyOf(o).approval_valid_days_production;
+  if (!p || at.getTime() - Date.parse(p.at) < days * 86_400_000) return p;
+  dropPending(o.policyPath!);
+  noteSettings(o.policyPath!, p.by, 'rules-lapsed');
+  noteRules(o.policyPath!, { at: p.at, by: p.by, outcome: 'lapsed', lines: p.lines });
+  await tellRules(o, 'The approval rules stay as they are', `Nobody confirmed the change of the approval rules that ${p.by} asked for, within ${days} ${days === 1 ? 'day' : 'days'}. It has lapsed.`, 'Nothing. To change the rules, an admin asks again.', p.lines);
+  return null;
 }
 
 /** A second admin confirms what another one asked for. */
 export async function confirmRules(o: EngineOptions, viewer: Viewer | null, id: string): Promise<SettingsView & { changed: string[] }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   await mustHaveRole(o, 'admins', viewer);
-  const p = pendingRules(o.policyPath);
+  const p = await waitingRules(o);
   if (!p || p.id !== id) throw new EngineError('This change is no longer waiting. Load the page again.', 409);
   if (samePerson(p, viewer)) throw new EngineError('You asked for this change, so another admin confirms it.', 403);
   const lock = await lockState(o, true), now = rulesNow(o, lock.on);
@@ -3640,12 +3671,13 @@ export async function confirmRules(o: EngineOptions, viewer: Viewer | null, id: 
 export async function refuseRules(o: EngineOptions, viewer: Viewer | null, id: string): Promise<SettingsView> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   await mustHaveRole(o, 'admins', viewer);
-  const p = pendingRules(o.policyPath);
+  const p = await waitingRules(o);
   if (!p || p.id !== id) throw new EngineError('This change is no longer waiting. Load the page again.', 409);
   dropPending(o.policyPath!);
   const own = samePerson(p, viewer);
   noteSettings(o.policyPath!, viewer.name, own ? 'rules-taken-back' : 'rules-refused');
-  await tellRules(o, 'The approval rules stay as they are', `${viewer.name} ${own ? 'took back the change' : `refused the change that ${p.by} asked for`}.`, 'Nothing. The rules stay as they were.', []);
+  noteRules(o.policyPath!, { at: p.at, by: p.by, outcome: own ? 'taken back' : 'refused', ...(own ? {} : { refusedBy: viewer.name }), lines: p.lines });
+  await tellRules(o, 'The approval rules stay as they are', `${viewer.name} ${own ? 'took back the change' : `refused the change that ${p.by} asked for`}.`, 'Nothing. The rules stay as they were.', p.lines);
   return getSettings(o, viewer);
 }
 const samePerson = (p: PendingRules, v: Viewer): boolean => p.by.toLowerCase() === v.name.toLowerCase() || (!!p.byId && p.byId === v.identityId);
@@ -3764,7 +3796,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     dropPending(policyPath);
     if (confirms) {
       noteSettings(policyPath, viewer.name, 'rules-confirmed');
-      await tellRules(o, 'The approval rules changed', `${confirms.by} changed the approval rules, and ${viewer.name} confirmed it.`, 'Nothing, if you know about it. If not, ask one of them.', lines);
+      await tellRules(o, 'The approval rules changed', `${confirms.by} changed the approval rules, and ${viewer.name} confirmed it.`, 'Nothing, if you know about it. If not, ask one of them.', lines, true);
     }
   }
   return { ...(await getSettings(o, viewer)), changed };

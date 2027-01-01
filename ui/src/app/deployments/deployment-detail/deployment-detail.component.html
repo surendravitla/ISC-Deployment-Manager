@@ -62,7 +62,8 @@
         @if (checking()) {
           @if (isGroup(x)) {
             <div class="actions"><button class="btn" type="button" [attr.aria-pressed]="stepsAfter().has(x.ref)" (click)="toggleStep(x.ref)"><app-icon [name]="stepsAfter().has(x.ref) ? 'check' : 'plus'" />{{ stepsAfter().has(x.ref) ? 'Step added: add the members after the deployment' : 'Add "add the members" as a step after the deployment' }}</button></div>
-            @if (stepsAfter().has(x.ref)) { <label class="field note"><span>Who does this step? (user name)</span><input type="text" maxlength="200" [ngModel]="personOf(x.ref)" (ngModelChange)="setPerson(x.ref, $event)"></label> }
+            @if (stepsAfter().has(x.ref)) { <label class="field note"><span>Who does this step? (user name)</span><input type="text" maxlength="200" [ngModel]="personOf(x.ref)" (ngModelChange)="setPerson(x.ref, $event)"></label>
+              <label class="field note"><span>Who is added? (email addresses)</span><textarea rows="2" maxlength="20000" [placeholder]="membersError(x.ref) ? 'The members in ' + source() + ' could not be read' : ''" [ngModel]="joining(x.ref)" (ngModelChange)="setPeople(x.ref, $event)"></textarea></label> }
           }
           @if (x.fact) { <p class="answer"><strong>When this deploys:</strong> {{ x.fact }}</p> }
           @if (x.ask) { <p class="ask"><strong>Your note has to answer this:</strong> {{ x.ask }}</p> }
@@ -87,6 +88,7 @@
   }
 </ng-template>
 
+<ng-template #fromDocs>The times come from SailPoint's documentation: @for (x of timesFrom(); track x.url; let last = $last) { <a [href]="x.url" target="_blank" rel="noopener noreferrer">{{ x.label }}</a>{{ last ? '.' : ', ' }} } The app can't read them from the tenant.</ng-template>
 <ng-template #plannedBox><label class="field"><span>Planned for (optional, {{ zoneNow() }})</span><input type="datetime-local" [ngModel]="plannedLocal()" (change)="setPlanned($any($event.target).value)" [disabled]="saving()"></label></ng-template>
 
 <ng-template #approvalFacts>
@@ -363,6 +365,19 @@
             </section>
           }
 
+          @if (d.recheck; as r) {
+            <section class="panel" aria-labelledby="again-h">
+              <div class="panel-head"><h2 id="again-h">Checked again right before the deployment</h2></div>
+              <p class="panel-note">{{ when(r.at) }}. {{ r.line }}@if (r.added.length || r.worse?.length) { Nothing was written. Plan again, write a note about it, and have it approved again. }</p>
+              @if (r.added.length + (r.worse?.length ?? 0) + r.solved.length + r.changed.length) { <ul class="lines">
+                @for (x of r.added; track $index) { <li><span class="mark bad"><app-icon name="alert" [size]="14" /></span><div><strong>New:</strong> {{ inMyTime(x.text) | plain }}@if (x.checked) { <span class="sub">{{ inMyTime(x.checked) }}</span> }</div></li> }
+                @for (x of r.worse ?? []; track $index) { <li><span class="mark bad"><app-icon name="alert" [size]="14" /></span><div><strong>Worse:</strong> {{ inMyTime(x.now) | plain }}<span class="sub">In the plan: {{ inMyTime(x.before) | plain }}</span>@if (x.checked) { <span class="sub">{{ inMyTime(x.checked) }}</span> }</div></li> }
+                @for (x of r.solved; track x.ref) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Solved:</strong> {{ inMyTime(x.text) | plain }}</div></li> }
+                @for (x of r.changed; track x.ref) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Changed:</strong> {{ inMyTime(x.now) | plain }}<span class="sub">In the plan: {{ inMyTime(x.before) | plain }}</span></div></li> }
+              </ul> }
+            </section>
+          }
+
           @if (verify(); as v) {
             <section class="panel" aria-labelledby="verified">
               <div class="panel-head"><h2 id="verified">Post-deployment verification</h2><span class="badge" [class.ok]="v.passed" [class.bad]="!v.passed">{{ v.passed ? 'Passed' : 'Failed' }}</span></div>
@@ -401,7 +416,7 @@
                 @else { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Test identities: passed.</strong> {{ expectedCount() ? expectedCount() + ' of ' + testPeople() + ' changed, as planned.' : 'None of the ' + testPeople() + ' changed.' }}</div></li> }
                 @if (verify()?.notYet; as w) { <li class="under"><div>SailPoint has not applied the planned new values of {{ w.slice(0, 5).join(', ') }}{{ w.length > 5 ? ' and ' + (w.length - 5) + ' more' : '' }} yet. It does that when it next processes these people, at the latest with its daily run. After that, press "Run the checks again".</div></li> }
                 @for (u of unexpected(); track u[0]) { <li class="under"><div><strong>{{ u[0] }}</strong>: {{ u[1].join('; ') }}</div></li> }
-                @if (takesEffectLater()) { <li><span class="mark"><app-icon name="clock" [size]="14" /></span><div><strong>People's access follows later:</strong> {{ whenItApplies() }}</div></li> }
+                @if (takesEffectLater()) { <li><span class="mark"><app-icon name="clock" [size]="14" /></span><div><strong>People's access follows later:</strong> {{ whenItApplies() }} <ng-container *ngTemplateOutlet="fromDocs" /></div></li> }
                 @if (configCheck(); as cc) { @if (cc.otherChanges.length) { <li><span class="mark"><app-icon name="info" [size]="14" /></span><div><strong>For your information:</strong> {{ cc.otherChanges.length }} {{ cc.otherChanges.length === 1 ? 'object that is' : 'objects that are' }} not part of this deployment changed in {{ d.target }} since it was planned. This is not a failure: {{ cc.otherChanges.slice(0, 5) | plain }}{{ cc.otherChanges.length > 5 ? ' and ' + (cc.otherChanges.length - 5) + ' more' : '' }}.</div></li> } }
                 @if (!v.passed && !d.rolledBackAt) { <li><span class="mark"><app-icon name="arrow" [size]="14" /></span><div><strong>What you can do:</strong> correct the problem in {{ d.target }} and run the checks again, or roll the deployment back.</div></li> }
                 @if (d.watch; as w) {
@@ -425,21 +440,10 @@
             </section>
           }
 
-          @if (d.recheck; as r) {
-            <section class="panel" aria-labelledby="again-h">
-              <div class="panel-head"><h2 id="again-h">Checked again right before the deployment</h2></div>
-              <p class="panel-note">{{ when(r.at) }}. {{ r.line }}@if (r.added.length) { Nothing was written. Plan again, write a note about it, and have it approved again. }</p>
-              @if (r.added.length + r.solved.length + r.changed.length) { <ul class="lines">
-                @for (x of r.added; track $index) { <li><span class="mark bad"><app-icon name="alert" [size]="14" /></span><div><strong>New:</strong> {{ inMyTime(x.text) | plain }}@if (x.checked) { <span class="sub">{{ inMyTime(x.checked) }}</span> }</div></li> }
-                @for (x of r.solved; track x.ref) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>Solved:</strong> {{ inMyTime(x.text) | plain }}</div></li> }
-                @for (x of r.changed; track x.ref) { <li><span class="mark warn"><app-icon name="alert" [size]="14" /></span><div><strong>Changed:</strong> {{ inMyTime(x.now) | plain }}<span class="sub">In the plan: {{ inMyTime(x.before) | plain }}</span></div></li> }
-              </ul> }
-            </section>
-          }
-
           <details class="panel fold" [open]="!d.deploy">
             <summary class="panel-head"><h2 id="checks">{{ d.deploy ? 'What needed attention' : 'Needs attention' }}</h2>
               <span class="badge" [class]="'badge ' + (fixes().length ? 'bad' : breaks().length ? 'warn' : 'ok')">{{ fixes().length ? fixes().length + ' to fix' : breaks().length ? breaks().length + (breaks().length === 1 ? ' needs attention' : ' need attention') : 'Nothing needs attention' }}</span></summary>
+            @if (d.plan.suggest && !d.deploy) { <p class="panel-note"><app-icon name="info" [size]="16" /> <strong>Recommended:</strong> {{ d.plan.suggest }}</p> }
             @if (d.plan.risk && d.plan.risk.level !== 'low' && d.plan.risk.reasons.length) { <p class="panel-note"><strong>Risk {{ d.plan.risk.level }}:</strong> {{ d.plan.risk.reasons.join('; ') | plain }}.</p> }
             <ul class="lines">
               @if (!fixes().length && !breaks().length) { <li><span class="mark ok"><app-icon name="check" [size]="14" /></span><div><strong>The checks found nothing that needs attention in {{ d.target }}.</strong></div></li> }
@@ -763,7 +767,7 @@
                   } @else { <p>{{ r.what }}</p> }
                 </li> }</ul>
                 <app-pager [list]="reachList" label="objects" />
-                @if (takesEffectLater()) { <p class="panel-foot quiet">{{ whenItApplies() }}</p> }
+                @if (takesEffectLater()) { <p class="panel-foot quiet">{{ whenItApplies() }} <ng-container *ngTemplateOutlet="fromDocs" /></p> }
               } @else { <p class="panel-note">No one is affected today.</p> }
               @if (untouching().length; as n) {
                 <details class="panel-foot"><summary>No effect on people today: {{ n | number }} {{ n === 1 ? 'object' : 'objects' }}</summary>

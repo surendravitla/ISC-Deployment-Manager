@@ -6,7 +6,7 @@ import { fieldList, namesByType, plainError, rollbackLines, verifyFailure, plain
 import { checkRunRules, ruleStateText } from './ruleapproval';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { checkAgain, optionsKept, recheckLine } from './recheck';
+import { RECHECK_FILE, Recheck, checkAgain, optionsKept, recheckLine, stopsIt } from './recheck';
 import { checkPlan, isProduction, levelToFill, openApprovals, requirementsNow, stagesOf, stillToCheck, validApprovers, writersOf } from './policy';
 import { ApprovalRequirement, requirementStates } from './governance';
 import { checkCode } from './priority';
@@ -89,15 +89,25 @@ const deployed = (run: Run): string => whatWasDeployed(run.load<Plan>('plan.json
 /** Names for a message: all of a few, the first three of many. */
 const some = (keys: string[]): string => (keys.length <= 5 ? keys.join(', ') : `${keys.slice(0, 3).join(', ')} and ${(keys.length - 3).toLocaleString('en-US')} more, listed on the page of the deployment`);
 
+/** How many people get or lose access. */
+const people = (p: Plan): number => (Array.isArray(p.analysis?.access) ? p.analysis!.access : []).reduce((n, r) => n + (r.gained ?? 0) + (r.lost ?? 0), 0);
+
 export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o: pipeline.PlanOptions, policy: Policy): Promise<Plan> {
   const credential = forPlan(await readCredential(target, ''), policy, o.stage ?? 'target');
   const p = await pipeline.plan(run, bundle, target, { ...o, credential, keepOptions: optionsKept(o) });
+  // It was approved once, and stopped because the tenant changed: whoever approves it again reads the difference first.
+  const earlier = lastNumber(run), stop = run.load<Recheck | null>(RECHECK_FILE, null) ?? (earlier ? run.load<Recheck | null>(`history/plan-${earlier}/${RECHECK_FILE}`, null) : null), passed = earlier ? run.load<Approval[]>(`history/plan-${earlier}/approvals.json`, []).some((a) => a.decision === 'approve') : false;
+  const since = stop && stopsIt(stop) ? { at: stop.at, lines: [...stop.worse.map((x) => `${x.now} Before: ${x.before}`), ...stop.added.map((x) => x.text)] } : passed ? undefined : lastPlan(run)?.sinceApproved;
+  const more = people(p);
+  if (isProduction(policy, p) && more && !p.requestedTestIdentities?.length && !p.autoTestIdentities?.length) p.suggest = `The access of ${more.toLocaleString('en-US')} ${more === 1 ? 'person' : 'people'} changes, and no test identities are chosen. Choose one or two of these people as test identities, so that the check after the deployment can say whether they really got it.`;
+  if (since) p.sinceApproved = since;
+  if (since || p.suggest) run.save('plan.json', p);
   const check = o.developerChecks && policy.approval_levels.check ? checkCode(p) : undefined;
   if (check) {
     p.toCheck = check;
     // Checked already, in the plan that this one replaces.
     const before = lastPlan(run), notes = { ...before?.notesBefore, ...before?.checked?.notes };
-    if (before?.checked?.code === check.code) p.checked = before.checked;
+    if (!since && before?.checked?.code === check.code) p.checked = before.checked;
     else if (Object.keys(notes).length) p.notesBefore = notes;
     run.save('plan.json', p);
   }
@@ -115,9 +125,10 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   return p;
 }
 
+const lastNumber = (run: Run): number => { const at = join(run.dir, 'history'); return existsSync(at) ? Math.max(0, ...readdirSync(at).map((d) => Number(d.replace('plan-', '')) || 0)) : 0; };
 /** The plan that this one replaces. */
 function lastPlan(run: Run): Plan | null {
-  const at = join(run.dir, 'history'), n = existsSync(at) ? Math.max(0, ...readdirSync(at).map((d) => Number(d.replace('plan-', '')) || 0)) : 0;
+  const n = lastNumber(run);
   return n ? run.load<Plan | null>(`history/plan-${n}/plan.json`, null) : null;
 }
 
@@ -176,12 +187,17 @@ export function decisionOn(run: Run, policy: Policy, client: IscClient | null, w
 async function lookAgain(run: Run, target: IscClient, policy: Policy, actor: string, source: IscClient | null, say: (s: string) => void): Promise<void> {
   const r = await checkAgain(run, target, policy, source, say);
   if (!r) return;
-  run.audit('checked-again', actor, { result: recheckLine(r), ...(r.added.length ? { added: r.added.map((x) => x.text) } : {}), ...(r.solved.length ? { solved: r.solved.map((x) => x.text) } : {}), ...(r.changed.length ? { changed: r.changed.map((x) => x.now) } : {}) });
+  run.audit('checked-again', actor, { result: recheckLine(r), ...(r.added.length ? { added: r.added.map((x) => x.text) } : {}), ...(r.worse.length ? { worse: r.worse.map((x) => `${x.now} Before: ${x.before}`) } : {}), ...(r.solved.length ? { solved: r.solved.map((x) => x.text) } : {}), ...(r.changed.length ? { changed: r.changed.map((x) => x.now) } : {}) });
   say(`Checked again: ${recheckLine(r)}`);
-  if (!r.added.length) return;
-  const what = r.added.map((x) => x.text).join(' ');
-  await recordDecision(run, policy, target, 'The app', 'reject', `Found right before the deployment, and not in the plan that was approved: ${what}`.slice(0, 2000), [], true);
-  throw Object.assign(new IscError(`Nothing was written. ${r.added.length === 1 ? 'Something new was' : `${r.added.length} new points were`} found in ${target.tenantName} since the plan was approved: ${what} Plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
+  if (!stopsIt(r)) return;
+  const lines = [...r.worse.map((x) => `Worse than in the plan: ${x.now} Before: ${x.before}`), ...r.added.map((x) => `New: ${x.text}`)], what = lines.join(' ');
+  const p = run.load<Plan>('plan.json'), gave = [...new Set(run.load<Approval[]>('approvals.json', []).filter((a) => a.decision === 'approve' && !a.pullRequest).map((a) => a.approver))];
+  decisionOn(run, policy, target, 'The app', 'reject', `Found right before the deployment, and not in the plan that was approved: ${what}`.slice(0, 2000), [], true);
+  // Its developer, and those who approved it: what they approved is not how it is any more.
+  await announce(run, policy, target, 'rejected', actor, `Nothing was written: the tenant changed since the plan was approved. ${what}`.slice(0, 1500), [], { heading: 'Deployment stopped, plan sent back', tone: 'todo', askedOf: { groups: [], users: gave }, tellAsked: true,
+    lead: `${p.ticket || run.id} was not deployed to ${target.tenantName}. Nothing was written. The tenant changed since the plan was approved.`, todo: 'If this is your deployment, open it, plan it again and write a note about the difference. Everybody else: nothing, until the new plan asks for your approval.',
+    attention: [], facts: [...r.worse.flatMap((x): [string, string][] => [['Now', x.now], ['In the plan', x.before]]), ...r.added.map((x): [string, string] => ['New', x.text]), ['Started by', actor]] });
+  throw Object.assign(new IscError(`Nothing was written. ${target.tenantName} changed since the plan was approved: ${what} Plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
 }
 
 export interface DeployOutcome {

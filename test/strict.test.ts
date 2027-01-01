@@ -4,10 +4,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { offPlan } from '../src/approver';
-import { decide, getDeployment, runStepReminders, sendForApproval, setPlannedFor, startDeploy, startPlan } from '../src/engine';
+import { decide, getDeployment, runStepReminders, sendForApproval, setPlannedFor, startDeploy, startPlan, stepDone } from '../src/engine';
 import { forgetNames } from '../src/fullnames';
 import { sentEmails } from '../src/integrations';
 import { waitForJob } from '../src/jobs';
+import { isWorse } from '../src/recheck';
 import { LevelPeople, neverFinished, nobodyDeploys } from '../src/levelcheck';
 import { handleRequest } from '../src/requests';
 import { clearGroupCache } from '../src/roles';
@@ -87,7 +88,7 @@ test('strict rules: one admin alone changes nothing, every approver and admin he
   const mail = sentEmails.at(-1)!;
   assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ann', 'bob', 'casey', 'jordan', 'mei'].map((x) => `${x}@acme.example`));
   assert.match(mail.text, /ann wants to change the approval rules\. Nothing changes before a second admin confirms it\./);
-  assert.match(mail.text, /Levels of approval: +2, now 0/);
+  assert.match(mail.text, /Levels of approval: +now 2, asked for 0/);
   const id = asked.body.pendingRules.id;
   const own = await answer(boss('ann'), id, true);
   assert.deepEqual([own.status, /another admin confirms it/.test(own.body.error)], [403, true]);
@@ -101,6 +102,14 @@ test('strict rules: one admin alone changes nothing, every approver and admin he
   assert.match(sentEmails.at(-1)!.text, /ann changed the approval rules, and bob confirmed it\./);
   const d = await plan(['TRANSFORM::Acme T']), report = readFileSync(join(o().runsDir, d, 'report.html'), 'utf8');
   assert.match(report, /Approval rules changed by ann on .*, confirmed by bob\./);
+  assert.match(report, /ann asked on .* to change the approval rules\. Refused by bob: the rules stayed as they were\./);
+  // Nobody answers: it lapses, and that is said too.
+  const late = await save(boss('ann'), (s) => { s.people.levels.levels[1].users = ['casey', 'noor']; }), file0 = join(o().dataDir, 'rules-pending.json'), old = JSON.parse(readFileSync(file0, 'utf8'));
+  assert.match(readFileSync(join(o().runsDir, await plan(['TRANSFORM::Acme T'], { ticket: 'W1' }), 'report.html'), 'utf8'), /ann asked on .*It waits for a second admin/);
+  writeFileSync(file0, JSON.stringify({ ...old, at: new Date(Date.now() - 8 * 86_400_000).toISOString() }));
+  assert.equal((await answer(boss('bob'), late.body.pendingRules.id, true)).status, 409);
+  assert.match(sentEmails.at(-1)!.text, /Nobody confirmed the change of the approval rules that ann asked for, within 7 days\. It has lapsed\./);
+  assert.deepEqual([(await view(boss('bob'))).pendingRules, (await view(boss('bob'))).settings.people.levels.levels[1].users], [null, ['casey']]);
   const history = readFileSync(join(o().dataDir, 'settings-audit.jsonl'), 'utf8');
   for (const w of ['rules-asked', 'rules-refused', 'rules-confirmed']) assert.ok(history.includes(w), w);
   // A file edited by hand to look less strict changes nothing: the tenant still says that the rules are strict.
@@ -119,10 +128,10 @@ test('right before the deployment the checks run again: solved and changed point
   env.prd.add(item('TRANSFORM', 'acme t', { type: 'static', attributes: { value: '9' } }));
   const stopped = await deploy(id);
   assert.equal(stopped.status, 'failed');
-  assert.match(stopped.error!, /^Nothing was written\. .* since the plan was approved: .*Plan again, write a note about it, and have it approved again\.$/);
+  assert.match(stopped.error!, /^Nothing was written\. acme changed since the plan was approved: New: .*Plan again, write a note about it, and have it approved again\.$/);
   let d = await see(id);
   assert.deepEqual([d.status, d.recheck!.added.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], ['Changes requested', 1, false]);
-  assert.match(sentEmails.at(-1)!.text, /The app sent .* back for changes/);
+  assert.match(sentEmails.at(-1)!.text, /was not deployed to acme\. Nothing was written\. The tenant changed since the plan was approved/);
   assert.match(readFileSync(join(o().runsDir, id, 'report.html'), 'utf8'), /Checked again right before the deployment[\s\S]*New, so nothing was written/);
   await assert.rejects(startDeploy(o(), id, who('dee')), /./);
   delete env.prd.objects['TRANSFORM::acme t'];
@@ -135,10 +144,53 @@ test('right before the deployment the checks run again: solved and changed point
   assert.deepEqual([d.recheck!.added.length, d.recheck!.solved.length, d.recheck!.changed.length], [0, 0, 1]);
   assert.match(d.recheck!.changed[0].now, /All 2 members/);
   assert.ok('GOVERNANCE_GROUP::Acme Team' in env.prd.objects);
-  // The app closes the step by itself once the group has members.
+  // The app closes the step by itself once everybody the step names is in the group: one of them is not enough.
+  assert.match((await see(next)).after[0].text, /Acme Team in acme: Kim Able, Lou Away\.$/);
+  group('Acme Team', ['kim', 'other']);
+  const half = await stepDone(o(), next, who('avery'), (await see(next)).after[0].ref);
+  assert.match(half.after[0].seen!.text, /^Still missing in Acme Team: Lou Away\. 1 of 2 are there, found by email address\. Read /);
+  assert.ok(!half.after[0].done);
   group('Acme Team', ['kim', 'lou']);
-  await runStepReminders(o(), new Date());
-  assert.deepEqual([(await see(next)).after[0].done?.by, (await see(next)).status], ['The app', 'Deployed and verified']);
+  await runStepReminders(o(), new Date(Date.now() + 16 * 60_000));
+  assert.deepEqual([(await see(next)).after[0].done?.by, (await see(next)).status], ['avery', 'Deployed and verified']);
+});
+
+test('worse than in the plan: nothing is written, its developer and those who approved it get the difference, and so does the next approval', async () => {
+  write({ checks: { verify_wait_seconds: 0, import_preview: false }, notifications: { events: ['rejected', 'planned'], email: { to: [], approver_group: true } }, approval_levels: { levels: [lv('Approval', ['ada'])] } });
+  for (const x of ['ada', 'avery']) { env.prd.addIdentity(`id-${x}`, x, 'Employees', { name: x }); env.prd.identities[`id-${x}`].attributes = { email: `${x}@acme.example` }; }
+  env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
+  const id = await plan(['GOVERNANCE_GROUP::Acme Team']);
+  await note(id, 'I add both after deploying.'); await decide(o(), id, who('ada'), 'approve');
+  delete env.prd.identities['k'.repeat(32)]; sentEmails.length = 0;
+  const writes = env.prd.writes.length, stopped = await deploy(id);
+  assert.match(stopped.error!, /^Nothing was written\. acme changed since the plan was approved: Worse than in the plan: .*2 of 2 members don't exist in acme yet: .* Before: .*1 of 2 members/);
+  assert.deepEqual([env.prd.writes.length, 'GOVERNANCE_GROUP::Acme Team' in env.prd.objects], [writes, false]);
+  const mail = sentEmails.at(-1)!;
+  assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ada@acme.example', 'avery@acme.example']);
+  assert.match(mail.text, /Now: +Acme Team has 0 members in acme\. 2 of 2[\s\S]*In the plan: +Acme Team has 0 members in acme\. 1 of 2/);
+  const d = await see(id);
+  assert.deepEqual([d.status, d.recheck!.worse.length, d.recheck!.changed.length], ['Changes requested', 1, 0]);
+  await plan(['GOVERNANCE_GROUP::Acme Team'], { replace: id });
+  const again = await see(id);
+  assert.deepEqual([again.status, again.recheck], ['Waiting for the developer', null], 'the old note is not enough');
+  await note(id, 'The HR load failed. It runs again tonight.');
+  const ada = await see(id, 'ada');
+  assert.match(ada.inBrief.lines[0].label + ada.inBrief.lines[0].text, /^Changed since the last approval.*2 of 2 members.* Before: .*1 of 2 members/);
+  assert.match(sentEmails.at(-1)!.text, /Changed since the last approval: +Acme Team/);
+  await decide(o(), id, who('ada'), 'approve');
+  assert.equal((await deploy(id)).status, 'succeeded');
+});
+
+test('better, a little more, and worse: what stops a deployment', () => {
+  const p = (text: string, lacks?: string[]): any => ({ weight: 'break', from: 'caution', text, ...(lacks ? { lacks } : {}) });
+  assert.equal(isWorse(p('1 of 2', ['a']), p('2 of 2', ['a', 'b'])), true);
+  assert.equal(isWorse(p('1 of 2', ['a']), p('1 of 2', ['b'])), true, 'somebody else is missing now');
+  assert.equal(isWorse(p('2 of 2', ['a', 'b']), p('1 of 2', ['b'])), false);
+  assert.equal(isWorse(p('5,000 people lose a role.'), p('5,010 people lose a role.')), false);
+  assert.equal(isWorse(p('5,000 people lose a role.'), p('6,000 people lose a role.')), true);
+  assert.equal(isWorse(p('3 people lose a role, read 1 Jan 2027, 11:18 AM EST.'), p('2 people lose a role, read 5 Jan 2027, 8:00 PM EST.')), false);
+  assert.equal(isWorse(p('About 20 (between 10 and 30)'), p('About 28 (between 18 and 38)')), false);
+  assert.equal(isWorse(p('The source works.'), p('The source fails.')), true);
 });
 
 test('started well before or after the planned time: said before, and in the change report', async () => {

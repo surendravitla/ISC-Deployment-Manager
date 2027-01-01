@@ -98,7 +98,7 @@ export interface SettingsView {
   /** A change of the approval rules takes a second admin. */
   strictRules: boolean;
   /** A change of these rules that waits for a second admin. */
-  pendingRules: { id: string; at: string; by: string; lines: [string, string, string][]; mine: boolean } | null;
+  pendingRules: { id: string; at: string; by: string; lines: [string, string, string][]; mine: boolean; until: string } | null;
   /** Approval rules of an older version that became levels: said until the levels are saved. */
   carriedRules: string[];
   settings: Settings;

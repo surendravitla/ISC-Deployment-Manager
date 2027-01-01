@@ -43,8 +43,8 @@
     }
     @if (view()?.pendingRules; as w) {
       <div class="callout warn" role="status" id="rules-wait"><app-icon name="lock" [size]="20" /><div>
-        <p><strong>{{ w.mine ? 'Your change of the approval rules waits for a second admin.' : w.by + ' wants to change the approval rules.' }}</strong> Asked {{ when(w.at) }}. The rules stay as they are until {{ w.mine ? 'another admin confirms it' : 'you confirm it' }}.</p>
-        <ul class="plain small">@for (l of w.lines; track $index) { <li><strong>{{ l[0] }}:</strong> {{ l[1] }}, would be {{ l[2] }}</li> }</ul>
+        <p><strong>{{ w.mine ? 'Your change of the approval rules waits for a second admin.' : w.by + ' wants to change the approval rules.' }}</strong> Asked {{ when(w.at) }}. The rules stay as they are until {{ w.mine ? 'another admin confirms it' : 'you confirm it' }}. It lapses {{ when(w.until) }}.</p>
+        <ul class="plain small">@for (l of w.lines; track $index) { <li><strong>{{ l[0] }}:</strong> now {{ l[1] }}<span class="sub">Asked for: {{ l[2] }}</span></li> }</ul>
         <div class="actions">@if (!w.mine) { <button class="btn btn-primary" type="button" [disabled]="saving()" (click)="answerRules(true)"><app-icon name="check" />Confirm the change</button> }<button class="btn" type="button" [disabled]="saving()" (click)="answerRules(false)">{{ w.mine ? 'Take it back' : 'Refuse' }}</button></div></div></div>
     }
     @if (savedNote()) { <div class="callout info" role="status"><app-icon name="check-circle" [size]="20" /><div><p>{{ savedNote() }}</p></div></div> }

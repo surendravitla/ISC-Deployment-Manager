@@ -10,7 +10,7 @@ import { movedPeople } from './impact';
 import { OWNER_PATH } from './owners';
 
 export type Weight = 'fix' | 'break' | 'look';
-export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Needs attention: what was found and how, or why it can't be checked. */ proof?: Proof; /** What its note has to say. */ ask?: string; /** How it is when this deploys: said beside the note. */ fact?: string; /** What its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
+export interface Point { weight: Weight; from: 'blocker' | 'fact' | 'caution' | 'review' | 'warning' | 'rights' | 'source'; text: string; /** Needs attention: what was found and how, or why it can't be checked. */ proof?: Proof; /** What its note has to say. */ ask?: string; /** How it is when this deploys: said beside the note. */ fact?: string; lacks?: string[]; /** What its note is kept under. */ ref?: string; /** Of a caution: its id. */ id?: string; key?: string; keys?: string[] }
 
 /** What needs attention, the worst first: what stops working, goes missing or ends up twice. What a caution is, proof.ts says. */
 const BREAKS = [
@@ -61,7 +61,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   for (const c of p.cautions ?? []) {
     if (c.id.startsWith('owner-missing:') && fixes.has(c.id.slice(14))) continue;
     const at = BREAKS.findIndex((id) => c.id.startsWith(id)), on = needsAttention(c.id);
-    rest.push({ weight: on ? 'break' : 'look', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.proof ? { proof: c.proof } : {}), ...(c.ask ? { ask: c.ask } : {}), ...(c.fact ? { fact: c.fact } : {}), ...(c.keys ? { keys: c.keys } : {}), rank: !on ? 200 : c.proof?.kind === 'cant' ? 150 + Math.max(0, at) / 100 : at < 0 ? 140 : at });
+    rest.push({ weight: on ? 'break' : 'look', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.proof ? { proof: c.proof } : {}), ...(c.ask ? { ask: c.ask } : {}), ...(c.fact ? { fact: c.fact } : {}), ...(c.lacks ? { lacks: c.lacks } : {}), ...(c.keys ? { keys: c.keys } : {}), rank: !on ? 200 : c.proof?.kind === 'cant' ? 150 + Math.max(0, at) / 100 : at < 0 ? 140 : at });
   }
   for (const f of (p.analysis?.findings ?? []).filter((x) => x.level === 'high')) {
     const small = f.id ? f.id.startsWith('s-') : SMALLER.test(f.message);

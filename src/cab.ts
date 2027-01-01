@@ -5,6 +5,7 @@ import { requirementStates } from './governance';
 import { Pdf } from './pdf';
 import { DeployRecord, Plan, VerifyResult, addedKeys, deletedKeys, rollbackOf } from './pipeline';
 import { kindOf } from './proof';
+import { rulesLine } from './ruleschange';
 import { notesOf, points, said } from './priority';
 import { requirementsNow } from './policy';
 import { status } from './report';
@@ -35,7 +36,7 @@ export function changeRequestPdf(run: Run, policy: Policy): Buffer {
     ...(p.git ? [['Source', `${p.git.repository}, commit ${p.git.commit.slice(0, 12)}`]] : []),
   ], [1, 4]);
 
-  const rules = (p.rulesChanged ?? []).map((c) => `Approval rules changed by ${who(c.by)} on ${moment(c.at)}${c.confirmedBy ? `, confirmed by ${who(c.confirmedBy)}` : ''}.`);
+  const rules = (p.rulesChanged ?? []).map((c) => rulesLine(c, who, moment));
   const notes = notesOf(p), every = points(p), told = (w: string) => every.filter((x) => x.weight === w).map((x) => `${x.weight === 'break' ? `${kindOf(x.proof)}: ` : ''}${plainKeys(said(x))}${x.weight === 'break' && x.proof?.checked ? ` ${x.proof.checked}` : ''}${x.ref && notes.get(x.ref) ? ` Note from ${who(notes.get(x.ref)!.by)}: ${notes.get(x.ref)!.text}` : ''}${x.fact ? ` When this deploys: ${x.fact}` : ''}`), breaks = told('break'), smaller = told('look');
   if (p.blockers?.length) { d.heading('To be fixed before approval'); d.list(p.blockers.map(plainKeys)); }
   d.heading(`Needs attention in ${p.target}`);

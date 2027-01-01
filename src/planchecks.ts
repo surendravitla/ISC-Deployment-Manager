@@ -18,7 +18,7 @@ import { declaredSecretNames, isMasked, looksSecret, SECRET_REMOVED, secretInTex
 import { ownersIn } from './owners';
 import type { Proof } from './proof';
 
-export interface Caution { id: string; key: string; text: string; /** What came back when the app looked, where a check has an answer of its own. */ saw?: string; /** What the developer's note has to say. */ ask?: string; /** How it is when this deploys, whatever the note says. */ fact?: string; proof?: Proof; /** All objects of a caution that is said once for several. */ keys?: string[] }
+export interface Caution { id: string; key: string; text: string; /** What came back when the app looked, where a check has an answer of its own. */ saw?: string; /** What the developer's note has to say. */ ask?: string; /** How it is when this deploys, whatever the note says. */ fact?: string; /** Who or what is missing: more of it later is worse. */ lacks?: string[]; proof?: Proof; /** All objects of a caution that is said once for several. */ keys?: string[] }
 
 /** The longest name SailPoint's API documents for a transform. */
 export const TRANSFORM_NAME = 50;

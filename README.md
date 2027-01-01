@@ -375,7 +375,7 @@ Everything here only reads from the tenants.
 | Workflows | Trigger and steps in plain words; steps that change production (disable, delete, change access, call external systems) and workflows the deploy switches on are flagged. ISC has no workflow dry run. |
 | Lifecycle states | What each changed state now does (account actions, access, emails) and how many people are in it today |
 | Every object, whatever its kind | "People affected by each object", under "Who is affected": one line for each object with the number of people and how they are affected. For an identity profile or a transform: how many people get another lifecycle state, what that state does to them, and who gets or loses a role because their values change (SailPoint is asked about up to 300 people of a profile, picked at random. When the app's own answers are the same for all of them, it works out everybody else; otherwise the numbers are scaled up). For a source and its settings: people with an account on it. For rules, transforms, password policies, connectors and governance groups: what uses them, and the people behind that. For notification templates, branding and tenant settings: everybody in the tenant. For a workflow: its trigger and how often it has run. What SailPoint can't count before a deploy is shown as "Not known". The approval message has the same in short. The first names stand beside each number. **Show people** opens all of them in a panel at the side, 20 on a page: by object and by what happens to them, with a search, a file for Excel, and the query that finds the same people in SailPoint |
-| When it reaches people | SailPoint saves a role, access profile, identity profile or transform at once, but gives and removes access only when it processes identities: changed roles once a day at 6:00 PM, and changed values of people at 8:00 AM and 8:00 PM, in the time zone of the tenant, or after someone selects Apply Changes on the Roles page, which processes every identity in the tenant. The plan and the page of a finished deployment say so |
+| When it reaches people | SailPoint saves a role, access profile, identity profile or transform at once, but gives and removes access only when it processes identities: according to its documentation changed roles once a day at 6:00 PM ([Managing Roles](https://documentation.sailpoint.com/saas/help/access/roles.html)) and changed values of people at 8:00 AM and 8:00 PM ([Processing Identity Data](https://documentation.sailpoint.com/saas/help/setup/identity_processing.html)), in the time zone of the tenant, or after someone selects Apply Changes on the Roles page, which processes every identity in the tenant. The plan and the page of a finished deployment say so |
 | Sources | Connection tested before and after deploy (only sources the deployment touches or refers to; `source_checks` in the policy can make it `all` or `none`; sources ISC can't test, such as delimited files, are marked as such), what changed (correlation, schema, provisioning, credentials), and the steps needed after deploy (secrets, first aggregation) |
 | What was checked | A table of every object, the checks that ran, and what couldn't be checked before deploy |
 
@@ -1269,19 +1269,21 @@ deployment shows "Deployed, connector rule waits for approval in SailPoint" unti
 Production, where it always has an end, and for 30 days for other targets.
 
 **Steps after the deployment.** "Add the members" to a new group can be planned as a step, with the person who does it. It stands on the list and in the
-report, and its person is reminded until it is done. The app looks in the tenant by itself: the deployment is finished when the group has members. Marked as
-done before that, it says "Marked done by X, but it isn't" and how many members the group has.
+report, and its person is reminded until it is done. The app looks in the tenant by itself: the deployment is finished when
+everybody the step names is in the group, found by email address. Marked as done before that, it says "Marked done by X, but it isn't" and who is still missing.
 
 **Checked again before the deployment.** Days can pass between the plan and the deployment, so the same checks run once more right before anything is
-written. What was solved or changed since is shown and goes into the evidence. Something new stops the deployment: nothing is written, and the plan goes
-back to its developer, for a note and a new approval. Started more than 4 hours before or after the planned time, the page says so first and the change report names it.
+written. What was solved or changed since is shown and goes into the evidence. Something new, or worse than in the plan, stops the deployment: nothing is
+written, its developer and those who approved it get the difference, and the new plan needs a new approval. Worse is more of what is missing, more than a
+tenth more people who get or lose access, or a higher risk. Started more than 4 hours before or after the planned time, the page says so first and the change report names it.
 
 **Levels that can't be finished** are not saved for Production: one person approves one level only, and the author of a change none. The app works out the
 worst case, where somebody listed under Authors asks and the people a later level needs approved an earlier one, and says which level is short of whom.
 
-**How strict.** "No approval" is no level, "A second person approves" is one, and "Strict" is at least two levels, a change ticket, and only this copy of the
+**How strict.** "No approval" is no level, "A second person approves" is one, and "Strict" is at least two levels that apply to
+every change for Production, a change ticket, and only this copy of the
 app deploys. Any other mix shows as "Custom". Once Strict is saved, one admin alone can't change the approval rules (levels, people, ticket, path, "Only this
-copy of the app may deploy"): the change waits until a second admin confirms it, and every approver and every admin named in Settings gets an email at once. So
+copy of the app may deploy"): the change waits until a second admin confirms it, lapses after as many days as an approval for Production is valid, and every approver and every admin named in Settings gets an email at once. So
 Strict needs two admins. Each change is in the activity, and the next change reports say "Approval rules changed by X on" and the date.
 
 **The developer's notes in a pipeline.** The plan in the comment on the pull request shows each point that needs attention with a short code.

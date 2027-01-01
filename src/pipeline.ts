@@ -95,6 +95,10 @@ export interface Plan {
   counted?: Proof;
   readAt?: { object: Proof };
   /** When it is to be deployed, as its author said. Nothing starts by itself. */
+  /** It was approved before and stopped right before the deployment: what was different. */
+  sinceApproved?: { at: string; lines: string[] };
+  /** Advice that asks for nothing. */
+  suggest?: string;
   rulesChanged?: RulesChange[];
   plannedFor?: string;
   /** Where it comes from: the source tenant, or the repository. */
@@ -363,7 +367,7 @@ async function newGroup(it: SpItem, name: string, source: IscClient | null, targ
   try { known = await mailsThere(target, members.map((m) => m.email)); } catch { return { id: `members:${key}`, key, fact, text: `${base} People are not copied between tenants.${then}` }; }
   const at = moment(new Date()), name2 = (m: Member) => m.name || m.email || m.id || '', gone = members.filter((m) => !m.email || !known.has(m.email.toLowerCase())), all = members.length;
   const saw = members.map((m) => `${name2(m)} (${m.email || 'no email address'}): ${m.email && known.has(m.email.toLowerCase()) ? 'found' : 'not found'}`).join('\n');
-  return { id: `members:${key}`, key, fact, saw, text: `${base} ${gone.length ? `${gone.length} of ${all} members don't exist in ${t} yet: ${fewPeople(gone.map(name2))} ${gone.length === 1 ? 'was' : 'were'} looked up by email address at ${at} and not found.` : `${all === 1 ? 'Its member' : `All ${all} members`} in ${source!.tenantName} ${all === 1 ? 'exists' : 'exist'} in ${t} too, looked up by email address at ${at}.`}${then}`,
+  return { id: `members:${key}`, key, fact, saw, lacks: gone.map((m) => (m.email || name2(m)).toLowerCase()), text: `${base} ${gone.length ? `${gone.length} of ${all} members don't exist in ${t} yet: ${fewPeople(gone.map(name2))} ${gone.length === 1 ? 'was' : 'were'} looked up by email address at ${at} and not found.` : `${all === 1 ? 'Its member' : `All ${all} members`} in ${source!.tenantName} ${all === 1 ? 'exists' : 'exist'} in ${t} too, looked up by email address at ${at}.`}${then}`,
     ...(gone.length ? { ask: `Say how ${gone.length === 1 ? 'this person is' : 'they are'} created in ${t}, and when the members are added.` } : {}) };
 }
 

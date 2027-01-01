@@ -17,6 +17,7 @@ import { requirementStates } from './governance';
 import { Run } from './run';
 import { moment } from './ratelimit';
 import { offPlan } from './approver';
+import { rulesLine } from './ruleschange';
 import { RECHECK_FILE, Recheck, recheckLine } from './recheck';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'info' | 'off';
@@ -124,11 +125,13 @@ export function render(run: Run): string {
   if (of('fix').length) o.push('<h2>Had to be fixed first</h2><ul>', ...of('fix'), '</ul>');
   o.push(`<h2>Needs attention in ${e(p.target)}</h2><ul>`, ...(of('break').length ? of('break') : ['<li>Nothing needs attention.</li>']), '</ul>');
   const again = run.load<Recheck | null>(RECHECK_FILE, null);
-  if (again) o.push('<h2>Checked again right before the deployment</h2>', `<p>At ${e(moment(again.at))}. ${e(recheckLine(again))}</p>`, ...(again.added.length + again.solved.length + again.changed.length ? ['<ul>', ...again.added.map((x) => `<li class="bad"><b>New, so nothing was written:</b> ${e(x.text)}${x.checked ? `<br><span class="meta">${e(x.checked)}</span>` : ''}</li>`),
-    ...again.solved.map((x) => `<li><b>Solved:</b> ${e(x.text)}</li>`), ...again.changed.map((x) => `<li><b>Changed:</b> ${e(x.now)}<br><span class="meta">In the plan: ${e(x.before)}${x.checked ? `<br>${e(x.checked)}` : ''}</span></li>`), '</ul>'] : []));
+  if (again) o.push('<h2>Checked again right before the deployment</h2>', `<p>At ${e(moment(again.at))}. ${e(recheckLine(again))}</p>`, ...(again.added.length + again.worse.length + again.solved.length + again.changed.length ? ['<ul>', ...again.added.map((x) => `<li class="bad"><b>New, so nothing was written:</b> ${e(x.text)}${x.checked ? `<br><span class="meta">${e(x.checked)}</span>` : ''}</li>`),
+    ...again.worse.map((x) => `<li class="bad"><b>Worse than in the plan, so nothing was written:</b> ${e(x.now)}<br><span class="meta">In the plan: ${e(x.before)}${x.checked ? `<br>${e(x.checked)}` : ''}</span></li>`), ...again.solved.map((x) => `<li><b>Solved:</b> ${e(x.text)}</li>`), ...again.changed.map((x) => `<li><b>Changed:</b> ${e(x.now)}<br><span class="meta">In the plan: ${e(x.before)}${x.checked ? `<br>${e(x.checked)}` : ''}</span></li>`), '</ul>'] : []));
   const started = run.load<{ at?: string; actor?: string } | null>('deploy.json', null), off = started?.at ? offPlan(p.plannedFor, run.events().find((x) => x.event === 'started-off-plan')?.at ?? started.at) : null;
   if (off) o.push(`<p><b>Not at the planned time:</b> ${e(who(started!.actor ?? ''))} started the deployment ${e(off)}.</p>`);
-  if (p.rulesChanged?.length) o.push('<h2>Approval rules changed</h2><ul>', ...p.rulesChanged.map((c) => `<li>Approval rules changed by ${e(who(c.by))} on ${e(moment(c.at))}${c.confirmedBy ? `, confirmed by ${e(who(c.confirmedBy))}` : ''}.${c.lines?.length ? `<br><span class="meta">${c.lines.slice(0, 10).map(([k, a, b]) => `${e(k)}: ${e(a)}, now ${e(b)}`).join('<br>')}</span>` : ''}</li>`), '</ul>');
+  if (p.rulesChanged?.length) o.push('<h2>Approval rules changed</h2><ul>', ...p.rulesChanged.map((c) => `<li>${e(rulesLine(c, who, moment))}${c.lines?.length ? `<br><span class="meta">${c.lines.slice(0, 10).map(([k, a, b]) => `${e(k)}: ${e(a)}, ${c.outcome ? 'asked for' : 'now'} ${e(b)}`).join('<br>')}</span>` : ''}</li>`), '</ul>');
+  if (p.sinceApproved?.lines.length) o.push(`<h2>Changed since the plan that was approved before</h2><ul>`, ...p.sinceApproved.lines.map((l) => `<li>${e(l)}</li>`), '</ul>');
+  if (p.suggest) o.push(`<p>${e(p.suggest)}</p>`);
   if (p.checks) {
     const by = (k: string) => {
       const c = p.checksChosen?.[k as keyof typeof p.checks] ?? 'default';

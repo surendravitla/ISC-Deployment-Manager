@@ -13,7 +13,7 @@ import { checkedLine, kindOf } from './proof';
 import { plainKeys, TYPE_LABELS } from './words';
 
 /** A step somebody does in SailPoint after the deployment, written down by the developer. */
-export interface AfterStep { ref: string; text: string; by: string; /** Who does it, by user name. */ person?: string; at: string; /** Somebody said it is done, and the tenant says it isn't. */ claimed?: { by: string; at: string }; /** What the app read in the tenant the last time. */ seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }
+export interface AfterStep { ref: string; text: string; by: string; /** Who does it, by user name. */ person?: string; at: string; /** Who is added, as it was planned. */ people?: { name: string; email: string }[]; /** Somebody said it is done, and the tenant says it isn't. */ claimed?: { by: string; at: string }; /** What the app read in the tenant the last time. */ seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }
 
 export interface InBrief {
   headline: string;
@@ -116,6 +116,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const found = breaks.filter((x) => x.proof?.kind !== 'cant').length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^[aeiou]/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
   lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.join(', and ')}` : ''}. ${undo}` });
 
+  if (p.sinceApproved?.lines.length) lines.unshift({ kind: 'bad', label: 'Changed since the last approval', text: p.sinceApproved.lines.join(' ') });
   for (const x of reviewed(o.approvals ?? [], p.bundleHash, names)) lines.push({ kind: 'ok', label: x.name, text: x.text });
   const from = o.from || p.from, facts: [string, string][] = ([['From', p.rename ? '' : from ?? ''], ['To', `${tenant}${production ? ' (Production)' : p.stage && p.stage !== 'target' ? ` (${p.stage})` : ''}`],
     ...(o.policy ? [['When', whenDeployed(o.policy, p, names, o.tool)], ['Approval valid', approvalCounts(o.policy, p)]] : [])] as [string, string][]).filter(([, v]) => v);

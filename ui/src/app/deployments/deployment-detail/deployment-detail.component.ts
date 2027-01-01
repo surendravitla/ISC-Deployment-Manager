@@ -252,9 +252,14 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   private readonly persons = signal<Record<string, string>>({});
   personOf(ref: string): string { return this.persons()[ref] ?? this.data()?.author ?? ''; }
   setPerson(ref: string, name: string): void { this.persons.update((p) => ({ ...p, [ref]: name })); }
+  /** Who the step adds: everybody in the group in the sandbox, unless the developer writes other people. */
+  private readonly added = signal<Record<string, string>>({});
+  joining(ref: string): string { return this.added()[ref] ?? ''; }
+  setPeople(ref: string, text: string): void { this.added.update((p) => ({ ...p, [ref]: text })); }
   toggleStep(ref: string): void {
     const on = !this.stepsAfter().has(ref);
     this.stepsAfter.update((s) => { const n = new Set(s); if (on) n.add(ref); else n.delete(ref); return n; });
+    if (on && !(ref in this.added())) void this.api.groupInSource(this.id, ref).then((g) => { if (!(ref in this.added())) this.setPeople(ref, g.members.map((m) => m.email || m.name).filter(Boolean).join(', ')); }, () => undefined);
     if (on && !this.note(ref).trim() && !this.breaks().find((x) => x.ref === ref)?.ask) this.setNote(ref, 'The members are added after the deployment.');
   }
   async markDone(ref: string): Promise<void> {
@@ -854,8 +859,9 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly whenItApplies = computed(() => {
     const has = (re: RegExp) => this.touching().some((r) => re.test(r.key)), roles = has(/^(ROLE|ACCESS_PROFILE)::/), values = has(/^(IDENTITY_PROFILE|LIFECYCLE_STATE|TRANSFORM)::/);
     const at = [...(roles ? ['changed roles once a day at 6:00 PM'] : []), ...(values ? ['changed values at 8:00 AM and 8:00 PM'] : [])].join(', ');
-    return `SailPoint applies this when it processes identities: ${at}, in the time zone of the tenant. To have it sooner, select the people under Identities in SailPoint and choose Actions, Process Identities. Apply Changes on the ${roles ? 'Roles page processes every identity in the tenant' : 'identity profile processes everybody in it'}.`;
+    return `SailPoint applies this at its next identity processing: ${at}, in the time zone of the tenant. To have it sooner, select the people under Identities in SailPoint and choose Actions, Process Identities. Apply Changes on the ${roles ? 'Roles page processes every identity in the tenant' : 'identity profile processes everybody in it'}.`;
   });
+  readonly timesFrom = computed(() => { const t = this.whenItApplies(); return [...(t.includes('6:00 PM') ? [{ label: 'Managing Roles', url: 'https://documentation.sailpoint.com/saas/help/access/roles.html' }] : []), ...(t.includes('8:00 AM') ? [{ label: 'Processing Identity Data', url: 'https://documentation.sailpoint.com/saas/help/setup/identity_processing.html' }] : [])]; });
   readonly untouching = computed(() => (this.analysis()?.reach ?? []).filter((r) => r.people === 0 && !r.later));
   readonly reachList = new ListView(() => this.touching(), this.named, this.kindOf);
   readonly accessList = new ListView(() => this.analysis()?.access ?? [], this.named, this.kindOf);
@@ -1228,7 +1234,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   /** The technical points are read: now the approvers are asked. */
   async sendForApproval(): Promise<void> {
     this.saving.set(true); this.decisionError.set(null);
-    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created, this.notes(), [...this.stepsAfter()].map((ref) => ({ ref, person: this.personOf(ref).trim() })))); } catch (e) {
+    try { this.data.set(await this.api.sendForApproval(this.id, this.data()!.plan.created, this.notes(), [...this.stepsAfter()].map((ref) => ({ ref, person: this.personOf(ref).trim(), ...(this.joining(ref).trim() ? { people: this.joining(ref).split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean) } : {}) })))); } catch (e) {
       const said = e instanceof Error ? e.message : 'That did not work. Try again.';
       await this.load().catch(() => undefined);
       this.decisionError.set(said);
