@@ -323,3 +323,11 @@ test('change windows go by the clock on the wall of their time zone, also when t
   // The same moment is judged the same for an approver anywhere: Kolkata, Berlin and New York write it differently.
   for (const at of ['2026-06-10T06:30:00+05:30', '2026-06-10T03:00:00+02:00', '2026-06-09T21:00:00-04:00']) assert.equal(open(evening, at), true);
 });
+
+test('a deploy window until 23:59 is open to the end of the day', () => {
+  const at = (t: string) => windowProblem({ change_windows: [{ days: [1, 2, 3, 4, 5, 6, 7], start: '00:00', end: '23:59' }] } as any, 'target', new Date(`2026-12-31T${t}Z`));
+  assert.deepEqual([at('00:00:00'), at('23:58:30'), at('23:59:45')], [null, null, null]);
+  const night = (t: string) => windowProblem({ change_windows: [{ days: [4], start: '22:00', end: '23:59' }] } as any, 'target', new Date(`2026-12-31T${t}Z`));
+  assert.equal(night('23:59:59'), null);
+  assert.match(night('21:59:59') ?? '', /Outside the change window/);
+});

@@ -142,7 +142,8 @@ export function inWindow(w: ChangeWindow, at: Date): boolean {
   const tz = w.time_zone || 'UTC';
   const now = partsIn(at, tz);
   const start = toMinutes(w.start);
-  const end = toMinutes(w.end);
+  // Nobody can enter 24:00, so 23:59 is the end of the day, its last minute too.
+  const end = w.end === '23:59' ? 24 * 60 : toMinutes(w.end);
   const days = w.days?.length ? w.days : [1, 2, 3, 4, 5, 6, 7];
   // The same time twice is the whole day.
   if (start === end) return days.includes(now.day);
