@@ -3652,7 +3652,7 @@ async function tellRules(o: EngineOptions, heading: string, lead: string, todo: 
   const policy = policyOf(o), c = client(o, 'target'), full = await fullNames(c, [...Object.values(policy.roles), ...policy.approval_levels.levels, ...(policy.approval_levels.other_levels ?? [])].flatMap((r) => r.users ?? []));
   // Full names, longest user name first, so that one name inside another stays whole.
   const named = (t: string): string => Object.entries(full).sort(([x], [y]) => y.length - x.length).reduce((s, [u, n]) => s.replace(new RegExp(`(?<![\\w.@-])${u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w@-]|\\.\\w)`, 'gi'), () => n), t);
-  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead: named(lead), todo: named(todo), facts: lines.slice(0, 25).map(([k, a, b]) => [k, `${done ? 'Before' : 'Today'}: ${named(a)}\n${done ? 'Now' : 'After the change'}: ${named(b)}`]) }, c).catch(() => []);
+  await notify(policy, { event: 'credential_ends', alarm: true, askedOf: policy.roles.approvers, home: true, runId: '', ticket: '', title: '', target: '', actor: '', summary: lead, heading, tone: 'todo', lead: named(lead), todo: named(todo), facts: lines.slice(0, 25).flatMap(([k, a, b]): [string, string][] => [[`${k}, ${done ? 'before' : 'today'}`, named(a)], [`${k}, ${done ? 'now' : 'after the change'}`, named(b)]]) }, c).catch(() => []);
 }
 
 /** A change that waits, or null. Nobody confirmed it for as long as an approval for Production is valid: it lapses. */

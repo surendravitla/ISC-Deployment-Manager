@@ -359,7 +359,7 @@ const fewPeople = (l: string[]): string => (l.length < 2 ? l.join('') : l.length
 
 /** A new group has nobody in it. Who is in it where it comes from, and which of them the target has, by email address. */
 async function newGroup(it: SpItem, name: string, source: IscClient | null, target: IscClient): Promise<Caution> {
-  const key = keyOf(it), fact = 'The group has 0 members.', here = String(it.self?.name), t = target.tenantName, base = `${here} starts empty in ${t}, because SailPoint doesn't copy the members of a group.`, then = ' Add the members after the deployment. Until then, nobody can approve requests that go to this group.';
+  const key = keyOf(it), fact = 'The group has 0 members.', here = String(it.self?.name), t = target.tenantName, base = `${here} starts empty in ${t}, because SailPoint doesn't copy the members of a group.`, then = ' Until members are added, nobody can approve requests that go to this group.';
   const members = source ? await groupMembers(source, name).catch(() => null) : null;
   if (!members) return { id: `members:${key}`, key, fact, text: `${base}${then}`, saw: `${here} is not there yet, so it has no members.` };
   if (!members.length) return { id: `members:${key}`, key, fact, text: `${base} It has no members in ${source!.tenantName} either.${then}`, saw: `${here} is not there yet, so it has no members.` };

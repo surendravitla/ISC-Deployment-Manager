@@ -72,7 +72,7 @@ test('the developer checks the technical points before anybody is asked; the app
   assert.match(mail.subject, /\(Production\)$/);
   assert.match(mail.text, /What to do: Open the deployment and sign in\. Then approve it, send it back or reject it/);
   // Whoever decides never sees less risk than the developer, and reads what the developer says about it.
-  assert.match(mail.text, /Needs attention \(1\):\n- Found: Acme Team starts empty in acme, because SailPoint doesn't copy the members of a group\. It has no members in acme-sb either\. Add the members after the deployment\. Until then, nobody can approve requests that go to this group\.\n  Looked up in acme with SailPoint's search, .*\n  avery: "Members are added after the deployment\."\n  When this deploys: The group has 0 members\.\n  After the deployment: Add the members to the governance group Acme Team in acme\. avery does it\./);
+  assert.match(mail.text, /Needs attention \(1\):\n- Found: Acme Team starts empty in acme, because SailPoint doesn't copy the members of a group\. It has no members in acme-sb either\. Until members are added, nobody can approve requests that go to this group\.\n  Looked up in acme with SailPoint's search, .*\n  avery: "Members are added after the deployment\."\n  After the deployment: Add the members to the governance group Acme Team in acme\. avery does it\./);
   assert.match(mail.text, /Risk: +Medium, because one point needs attention/);
   assert.match(mail.text, /Approval valid: +7 days, until /);
   assert.match(mail.text, /When: +No date is set\. A deployer starts it after the approval/);
@@ -284,7 +284,7 @@ test('help with a new group: its members in the source, and "add the members" as
   env.prd.addIdentity('k'.repeat(32), 'Kim Able', 'Employees', { name: 'kim' }); env.prd.identities['k'.repeat(32)].attributes = { email: 'kim@acme.example' };
   clearGroupCache();
   const id = await plan(RISKY), point = (await see(id, 'avery')).points.find((x) => x.weight === 'break')!, ref = point.ref!;
-  assert.match(point.text, /1 of its 2 members is not in acme yet: Lou Away\. Add the members after the deployment/);
+  assert.match(point.text, /1 of its 2 members is not in acme yet: Lou Away\. Until members are added/);
   assert.match(point.ask!, /Say how this person is created in acme, and when the members are added/);
   assert.match(point.fact!, /The group has 0 members\./);
   const got = await groupInSource(o(), id, who('avery'), ref);

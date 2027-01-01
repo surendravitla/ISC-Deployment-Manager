@@ -95,7 +95,7 @@ test('strict rules: one admin alone changes nothing, every approver and admin he
   const mail = sentEmails.at(-1)!;
   assert.deepEqual(mail.to.map((x: any) => x.address).sort(), ['ann', 'bob', 'casey', 'jordan', 'mei'].map((x) => `${x}@acme.example`));
   assert.match(mail.text, /ann wants to change the approval rules\. A second admin has to confirm it first\./);
-  assert.match(mail.text, /Levels of approval: +Today: 2 levels, one after the other\n +After the change: No approval is needed/);
+  assert.match(mail.text, /Levels of approval, today: +2 levels, one after the other\nLevels of approval, after the change: +No approval is needed/);
   const id = asked.body.pendingRules.id;
   const own = await answer(boss('ann'), id, true);
   assert.deepEqual([own.status, /another admin confirms it/.test(own.body.error)], [403, true]);
