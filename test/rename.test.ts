@@ -41,6 +41,7 @@ test('a source gets another name with every text that names it, and the old one 
   assert.deepEqual(p.nameQuestions!.map((q) => [q.kind, q.key]), [['text', 'WORKFLOW::Hello']]);
   assert.match((p.blockers ?? []).join('|'), /^WORKFLOW::Hello has the name "HR_Database" in a text \(definition\.steps\.Say\.attributes\.text\)\. In .* the name is "SIRH"[^|]*$/);
   assert.match(JSON.stringify(p.approvalRequirements), /Rename of a source that feeds people","count":2/);
+  assert.match((await getDeployment(o(), a.id, who('approver'))).inBrief.lines[0].text, /No one gets or loses access\. (\d+ )?[Pp]eople come from this source\./);
   assert.ok(obj('SOURCE::HR_Database'), 'a plan changes nothing');
   const b = await plan('SOURCE::HR_Database', 'SIRH', { replace: a.id, nameAnswers: { [p.nameQuestions![0].id]: 'yes' } });
   assert.deepEqual(Object.keys(b.d!.plan.modifies).sort(), ['SOURCE::SIRH', 'TRANSFORM::Mail', 'WORKFLOW::Hello'], b.error);
