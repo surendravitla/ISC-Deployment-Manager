@@ -793,6 +793,7 @@ async function main() {
       check('the evidence of what is shown is one file', /^evidence-.*-1-deployments\.zip$/.test(zip.suggestedFilename()) && statSync(await zip.path()).size > 1000, zip.suggestedFilename());
       await look(admin, 'Deployments, made by a pipeline', 'dashboard-pipeline');
       await admin.click('a:has-text("GL-1")'); await admin.waitForSelector('text=Made by GitLab');
+      await admin.click('button:has-text("Technical details")');
       check('it is approved here and run there', await admin.locator('a:has-text("Open the run in GitLab")').isVisible() && /GitLab runs this deployment/.test(await admin.locator('#deploy').innerText()) && !(await admin.locator('button:has-text("Plan again")').count()));
       await look(admin, 'A deployment of a pipeline', 'deployment-pipeline');
       const sam = await signIn('jordan-lee');

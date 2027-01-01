@@ -120,6 +120,13 @@ export interface RoleCheck {
   reason?: string;
 }
 
+/** With two levels, whoever reviews or approves at one of them is an approver for everything but the decision itself: the menu, the list, the records. */
+export function withLevels(policy: Policy): Policy {
+  const l = policy.approval_levels, a = policy.roles.approvers;
+  if (!l.two || (!a.groups.length && !a.users.length)) return policy;
+  return { ...policy, roles: { ...policy.roles, approvers: { groups: [...new Set([...a.groups, ...l.peer.groups, ...l.manager.groups])], users: [...new Set([...a.users, ...l.peer.users, ...l.manager.users])] } } };
+}
+
 export async function checkRole(policy: Policy, role: RoleName, viewer: Viewer | null, client: IscClient | null): Promise<RoleCheck> {
   if (!viewer) return { allowed: false, open: false, reason: 'Sign in first.' };
   const rule = policy.roles[role] ?? { groups: [], users: [] };

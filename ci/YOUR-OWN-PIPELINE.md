@@ -69,7 +69,7 @@ node .iscdm/dist/cli.js plan --bundle export.json --run runs/CHG0012345 --ticket
 Add this before your deploy part. Use a version you have tested, never "latest".
 
 ```sh
-APP_VERSION=v1.2.0-rc.132
+APP_VERSION=v1.2.0-rc.133
 rm -rf .iscdm
 git clone --quiet --depth 1 --branch "$APP_VERSION" https://github.com/surendravitla/ISC-Deployment-Manager.git .iscdm
 (cd .iscdm && npm ci --no-audit --no-fund && npm run build)
@@ -189,6 +189,7 @@ To take back only some objects, name them: `ROLL_BACK_ONLY="ROLE::Acme Finance, 
    | `ISCDM_APP_URL` | `https://deployments.acme.example`, the address of your app |
    | `ISCDM_APP_KEY` | The key, as a secret |
    | `APPROVE_IN` | `app` |
+   | `REVIEWERS` | Only with two levels of approval: who approved the pull request, one on each line |
 
 3. Replace the `approve` line, and your tool's own approval, with `wait`:
 

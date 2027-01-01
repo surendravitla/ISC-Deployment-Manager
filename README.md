@@ -1225,6 +1225,35 @@ writes these names automatically; you may change them.
   works for sources, not for secrets inside a list. The plan is then high risk and says which are replaced, because
   the old ones can't be read and a rollback can't put them back.
 
+## Who checks, who reviews and who approves
+
+An approver is often a manager and does not work in SailPoint every day. So each person gets their own part:
+
+1. **The developer checks.** When a plan has points that could break something, its author reads them and presses "I checked these, send for
+   approval". Nobody is asked before that. A plan without such points goes to the approvers at once.
+2. **The approver gets a few plain sentences**, in the email, on the Approvals page and on the plan: what is asked for, whether people gain or
+   lose access, whether existing objects change, and how high the risk is. "Technical details" opens the whole plan.
+
+**Two levels of approval** (Settings, People and approvals; off at first):
+
+1. A colleague gives the **technical review**, with the whole plan in front of them.
+2. Then a manager gives the **manager approval** and sees who reviewed it and what they wrote. Always, or only for medium and high risk.
+
+Only the people whose turn it is get a message. Nobody can give both, and nobody can approve a change they wrote. Sent back at the first level,
+the manager hears nothing. Planned again, both levels start from the beginning.
+
+**In a pipeline** the pull request was reviewed already, so the app doesn't ask for a second review:
+
+| Approved in | Technical review | Manager approval |
+|---|---|---|
+| The app (`APPROVE_IN` is `app`) | The review of the pull request | In the app |
+| The pipeline's own tool | The review of the pull request | As that tool is set up; the app asks nobody |
+
+The templates for GitHub and Azure DevOps tell the app who approved the pull request. A review by somebody who wrote part of the change
+doesn't count. Where the tool can't say who it was (GitLab, Jenkins, your own), set `REVIEWERS` in your pipeline, or tick "Always done in the
+pull request" under Settings, Pipelines, if nobody can merge there without a review. Otherwise a colleague is asked in the app, so the
+technical review is never skipped.
+
 ## Approvals by risk
 
 Each plan gets a risk score (rules, workflows, SoD policies, lifecycle states, sources and identity profiles

@@ -38,7 +38,7 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, approvals: A
   lines.push({ kind: lost ? 'bad' : got.length || others ? 'warn' : 'ok', label: 'People', text: [got.length ? `${and(got)}.` : `No one gets or loses access${unknown ? ', as far as this can be counted' : ''}.`, others ? `Details of up to ${some(others, 'person', 'people')} can change.` : ''].filter(Boolean).join(' ') });
 
   const same = [change.length ? '' : 'changed', gone.length ? '' : 'deleted'].filter(Boolean);
-  lines.push({ kind: gone.length ? 'bad' : change.length ? 'warn' : 'ok', label: 'What is there', text: [change.length ? `${some(change.length, 'object that is there', 'objects that are there')} ${change.length === 1 ? 'is' : 'are'} changed.` : '', gone.length ? `${some(gone.length, 'object')} ${gone.length === 1 ? 'is' : 'are'} deleted.` : '', same.length ? `Nothing in ${tenant} is ${same.join(' or ')}.` : ''].filter(Boolean).join(' ') });
+  lines.push({ kind: gone.length ? 'bad' : change.length ? 'warn' : 'ok', label: 'Existing objects', text: [change.length ? `${some(change.length, 'object')} ${change.length === 1 ? 'is' : 'are'} changed.` : '', gone.length ? `${some(gone.length, 'object')} ${gone.length === 1 ? 'is' : 'are'} deleted.` : '', same.length ? `Nothing in ${tenant} is ${same.join(' or ')}.` : ''].filter(Boolean).join(' ') });
 
   const level = p.risk?.level ?? 'low', heavy = [...new Set(all.filter((k) => /^(IDENTITY_PROFILE|SOURCE|LIFECYCLE_STATE|ROLE|ACCESS_PROFILE|SOD_POLICY|ORG_CONFIG|AUTH_ORG)::/.test(k)).map(kind))].slice(0, 2);
   const undo = gone.some((k) => /^(SOURCE|ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|GOVERNANCE_GROUP)::/.test(k)) ? 'Not everything can be brought back.' : 'It can be undone.';

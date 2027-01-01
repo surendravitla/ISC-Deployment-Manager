@@ -58,7 +58,10 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
   const unfold = () => admin.evaluate(() => { document.querySelectorAll('details.fold').forEach((x) => { x.open = true; }); });
   const planned = async () => { await admin.waitForURL(/deployment\?id=/, { timeout: 60_000 }); await admin.waitForSelector('h2:has-text("Needs your attention")', { timeout: 60_000 }); await idle(); };
   const idle = async () => { await admin.waitForTimeout(400); await admin.waitForSelector('.running, .busy, .spin', { state: 'detached', timeout: 60_000 }).catch(() => undefined); await settle(admin); };
+  // What the developer does first, where the plan has technical points.
+  const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch('/api/auth/me')).json(); await fetch(`/api/deployments/${i}/checked`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: '{}' }); }, id);
   const approve = async (id, before) => {
+    await sent(id);
     await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
     if (before) await before(approver);
     await approver.click('button:has-text("Approve")');
@@ -401,6 +404,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
       if (await more.count()) await more.first().click();
       await admin.getByRole('checkbox', { name: 'Old Email Format', exact: false }).check();
     });
+    await sent(id);
     await approver.goto(`${w.url}/#/approvals`); await settle(approver);
     const mine = approver.locator('.item', { hasText: 'BTN-4' });
     check('on Approvals a delete has a button to open it, and no box to tick', await mine.locator('input[type=checkbox]').count() === 0 && (await mine.innerText()).includes('Open it to see what is deleted'));
@@ -718,6 +722,7 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
   await step('left open', async () => {
     sbx.add(item('GOVERNANCE_GROUP', 'Acme Three', { name: 'Acme Three', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
     const id = await newPlan('BTN-9', ['Acme Three']);
+    await sent(id); await page('deployments'); await page(`deployment?id=${id}`);
     const back = (p) => p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
     const open = await admin.context().newPage(); await open.goto(`${w.url}/#/deployments`); await settle(open);
     const list = await approver.context().newPage(); await list.goto(`${w.url}/#/approvals`); await settle(list);
@@ -813,6 +818,57 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('and what the approval confirms is in the list at the top', /Transform Area 01 already exists in/.test(top) && /1 text changes to the name used in/.test(top), top.slice(0, 700));
     check('the plan says what the author chose', /chose "(Link it|Change it)"\. It counts once somebody else approves/.test(await admin.locator('#names').innerText()));
     check('nothing is made twice', q.plan.adds.join() === 'TRANSFORM::Area 02,WORKFLOW::Cost Center news' && Object.keys(q.plan.modifies).join() === 'TRANSFORM::Area 01', JSON.stringify([q.plan.adds, Object.keys(q.plan.modifies)]));
+  });
+
+  // ------------------------------------------------------------------ who is asked, in which order
+  await step('levels', async () => {
+    const s0 = await settings();
+    await page('deployments'); await page('deployment-settings#people');
+    await admin.locator('.row', { hasText: 'Two levels of approval' }).getByRole('checkbox').check();
+    await admin.getByLabel('1. Technical review people').fill('jordan.lee');
+    await admin.click('.band button:has-text("Save settings")');
+    check('without a manager it says what is missing', await soon(async () => /name the group or the people who give the manager approval/.test(await admin.locator('body').innerText())));
+    await admin.getByLabel('2. Manager approval people').fill('casey.jones');
+    await admin.getByLabel('When a manager approves').selectOption('always');
+    await look(admin, 'Settings, two levels of approval', 'settings-levels');
+    await saveAll();
+    const l = (await settings()).people.levels;
+    check('two levels are saved', l.two && l.check && l.peer.users.join() === 'jordan.lee' && l.manager.users.join() === 'casey.jones' && l.manager_when === 'always', JSON.stringify(l));
+    sbx.add(item('GOVERNANCE_GROUP', 'Acme Levels', { name: 'Acme Levels', description: 'x', owner: { type: 'IDENTITY', id: RILEY, name: 'Riley Stone' } }));
+    const id = await newPlan('LEVELS1', ['Acme Levels']);
+    await admin.waitForSelector('h2:has-text("Check before you send it")');
+    await look(admin, 'The developer checks first', 'plan-check');
+    await approver.goto(`${w.url}/#/approvals`); await settle(approver);
+    check('nobody is asked before that', !/LEVELS1/.test(await approver.locator('main').innerText()));
+    await admin.click('button:has-text("send for approval")');
+    check('sent, it waits for the technical review', await soon(async () => /Waiting for the technical review/.test(await admin.locator('main').innerText())));
+    await approver.goto(`${w.url}/#/deployments`); await approver.goto(`${w.url}/#/deployment?id=${id}`); await settle(approver);
+    check('a colleague gets the whole plan', await approver.locator('#checks').isVisible() && /You give the technical review/.test(await approver.locator('main').innerText()));
+    await approver.locator('textarea').first().fill('Tested in the sandbox.');
+    await approver.click('button:has-text("Approve")'); await approver.waitForSelector('button:has-text("Approve")', { state: 'detached' });
+    // Named only as the manager, and in no other list: the page opens and the menu has Approvals.
+    await setSettings({ 'people.viewers': { groups: [], users: ['sam.rivera'] } });
+    const boss = await signIn('casey-jones');
+    check('a manager named nowhere else gets to Approvals from the menu', (await boss.locator('nav.links').innerText()).includes('Approvals'), await boss.locator('body').innerText());
+    await boss.goto(`${w.url}/#/approvals`); await settle(boss);
+    const card = await boss.locator('.item', { hasText: 'LEVELS1' }).innerText();
+    check('the card of a manager is a few plain lines, with what the colleague said', /wants to add the governance group Acme Levels/.test(card) && /Technical review: Approved by jordan\.lee\. "Tested in the sandbox\."/.test(card) && !/no members yet/.test(card), card);
+    await look(boss, 'Approvals, as a manager', 'approvals-manager');
+    await boss.goto(`${w.url}/#/deployment?id=${id}`); await settle(boss);
+    const short = await boss.locator('main').innerText();
+    check('so is the plan, without technical words', !(await boss.locator('#checks').count()) && !(await boss.locator('[role=tab]').count()) && /No one gets or loses access/.test(short) && short.length < 1200, short);
+    await look(boss, 'A plan, as a manager', 'plan-manager');
+    await boss.setViewportSize({ width: 360, height: 780 });
+    check('and it fits a phone', await boss.evaluate(() => document.documentElement.scrollWidth <= 360));
+    await look(boss, 'A plan, as a manager, phone', 'plan-manager-phone');
+    await boss.setViewportSize({ width: 1360, height: 900 });
+    await boss.click('button:has-text("Technical details")');
+    check('one click away is the whole plan', await soon(() => boss.locator('#checks').isVisible()));
+    await boss.click('button:has-text("Approve")'); await boss.waitForSelector('button:has-text("Approve")', { state: 'detached' });
+    await boss.context().close();
+    await page('deployments'); await page(`deployment?id=${id}`);
+    check('both approved, it can be deployed', await soon(() => admin.locator('button:has-text("Deploy to")').first().isEnabled()));
+    await setSettings({ 'people.levels': s0.people.levels, 'people.viewers': s0.people.viewers });
   });
 
   await step('rename', async () => {

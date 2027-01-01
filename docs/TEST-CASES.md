@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-426 cases. On a real tenant: 336 yes, 6 planned only, 68 not yet, 16 not needed there. A note says when only part of a case was tried.
+434 cases. On a real tenant: 336 yes, 6 planned only, 76 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -582,3 +582,11 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 424 | Names per tenant is switched off after it was used | The plan says at the top which objects would be created a second time; switched on again, they are found | names | Not yet |
 | 425 | SailPoint doesn't yet find an object that the same deployment created a moment ago | The change is sent again for about a minute, and nothing is made twice | applications | Not yet |
 | 426 | A rollback deletes a governance group that a new source uses, and a source whose create profile reads its own values | The source goes first, then the group; nothing is left behind. Refused for another reason, the source keeps its create profile | coverage | Not yet |
+| 427 | The developer checks the technical points before anybody is asked to approve | No message and no entry on Approvals before that; the same points are not asked again after planning again | levels | Not yet |
+| 428 | An approver who is not technical opens the email, the Approvals page and the plan | A few plain sentences: what, people, existing objects, risk. The technical part is one click away | levels, integrations, screens | Not yet |
+| 429 | Two levels: a colleague, then a manager | In this order, each asked at their turn, never the same person; the manager sees what the colleague said | levels, screens | Not yet |
+| 430 | Two levels: sent back, planned again, low risk, switched on later | The manager hears nothing when it is sent back; both levels start again; the manager is asked only for the risk chosen | levels | Not yet |
+| 431 | Two levels in a pipeline that is approved in the app | A reviewed pull request is the technical review, and only the manager is asked. Without a review, or reviewed by its author, a colleague is asked | pipelineapp | Not yet |
+| 432 | A manager named in no other list | Can open the app, and has Approvals in the menu | screens | Not yet |
+| 433 | A source was renamed in production, in the sandbox, or another source took its first name; code holds its technical name | The first name stays in the code, the right source is meant, and nothing is guessed | names | Not yet |
+| 434 | The owner, source, role or person an object refers to was renamed, and SailPoint still shows the old name | No difference in the plan, the verification, drift or a rollback. A really different one is still reported | rename | Not yet |

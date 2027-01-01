@@ -108,7 +108,7 @@ export async function askTechnical(bundle: ExportDoc, o: { source: IscClient | n
     // Without a time in it: another source can have taken that name since. Which one is meant is asked of the sandbox's log, and never guessed.
     const its = byName && o.source ? await technicalName(o.source, byName).catch(() => null) : null;
     if (its && !same(its, full)) { inTarget.set(full, { to: nameOf(full), why: 'taken' }); continue; }
-    const own = byTime?.name ?? nameOf(full), called = o.names.of('SOURCE', own)?.to ?? own;
+    const own = byTime?.name ?? nameOf(full), called = o.names.of('SOURCE', own, (byTime ?? byName)?.id)?.to ?? own;
     const s = there.find((x) => same(x.name, called));
     const tech = s ? await technicalName(o.target, s) : null;
     inTarget.set(full, tech ? { to: tech, why: same(tech, full) ? 'right' : 'other' } : { to: called, why: s ? 'not-in-log' : 'new' });

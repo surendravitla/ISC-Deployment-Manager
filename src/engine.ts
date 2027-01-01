@@ -70,7 +70,7 @@ import { zip } from './zip';
 import { builtConnector, connectorInZip, nameInside, problemsInside } from './connectorbuild';
 import { Dependency, DependencyResult, findDependencies, withDependencies } from './dependencies';
 import { render, status, Tone } from './report';
-import { Viewer, checkRole, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
+import { Viewer, checkRole, withLevels, typeRightProblem, groupMembers, peopleIn, tenantAdminStatus, viewerGroups } from './roles';
 import { HOST, holdLease, withLock, writeAtomic, makeDir, mustBeThere } from './shared';
 import { applyConnections, connectionGroups, connectionStates, saveConnections } from './connections';
 import { listNamed } from './endpoints';
@@ -278,6 +278,9 @@ async function canOpen(p: Policy, viewer: Viewer, target: IscClient | null): Pro
     const c = await checkRole(p, r, who, target);
     if (c.allowed && !c.open) return true;
   }
+  // Who reviews or approves at one of the two levels has to get to the page.
+  const l = p.approval_levels, own = { groups: [...l.peer.groups, ...l.manager.groups], users: [...l.peer.users, ...l.manager.users] };
+  if (l.two && (own.groups.length || own.users.length)) return (await checkRole({ ...p, roles: { ...p.roles, approvers: own } }, 'approvers', who, target)).allowed;
   return false;
 }
 
@@ -704,7 +707,7 @@ export async function capabilities(o: EngineOptions, viewer: Viewer | null): Pro
   const target = client(o, 'target');
   const author = await checkRole(p, 'authors', viewer, target);
   const deployer = await checkRole(p, 'deployers', viewer, target);
-  const approver = await checkRole(p, 'approvers', viewer, target);
+  const approver = await checkRole(withLevels(p), 'approvers', viewer, target);
   const admin = await checkRole(p, 'admins', viewer, target);
   return {
     viewer: viewer?.name ?? null,
@@ -1339,7 +1342,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       modifies: Object.entries(p.modifies).map(([key, changes]) => ({ key, fields: [...new Set(changes.map((c) => c.path))] })),
       gained: access.reduce((n, r) => n + (r.gained ?? 0), 0), lost: access.reduce((n, r) => n + (r.lost ?? 0), 0),
       points: points(p, []).map((x) => ({ weight: x.weight, text: said(x) })), inBrief: inBrief(p, p.author, tenantWord(p.target), approvalsOf(run, policyOf(o), dataDirOf(o))),
-      requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count })),
+      requirements: (state.requirements ?? []).map((r) => ({ name: r.name, have: r.have?.length ?? 0, count: r.count, ...(r.level ? { level: r.level } : {}) })),
       held: s.held,
       tool: s.pipeline?.tool ?? null,
       notYours: state.cannotDecideReason ?? state.approvalNotNeeded,
@@ -1987,7 +1990,7 @@ export function tenantsToCompare(o: EngineOptions, viewer: Viewer | null): { pre
 /** Reads two tenants and compares every object. Nothing is planned or written. */
 export async function startTenantCompare(o: EngineOptions, viewer: Viewer | null, left: string, right: string): Promise<JobRecord> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
-  const roles = await Promise.all((['authors', 'approvers', 'deployers', 'admins'] as const).map((r) => checkRole(policyOf(o), r, viewer, client(o, 'target'))));
+  const roles = await Promise.all((['authors', 'approvers', 'deployers', 'admins'] as const).map((r) => checkRole(withLevels(policyOf(o)), r, viewer, client(o, 'target'))));
   if (!roles.some((r) => r.allowed)) throw new EngineError('You can look at deployments. Comparing tenants is for the people who plan, approve or deploy.', 403);
   const all = sailpointConnections(o), a = all.find((c) => c.prefix === left)?.client, b = all.find((c) => c.prefix === right)?.client;
   if (!a || !b) throw new EngineError('Choose two tenants the app has a connection to.', 400);
@@ -2488,7 +2491,7 @@ export async function exportEvidenceNow(o: EngineOptions, id: string, viewer: Vi
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
   const dep = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
-  const app = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
+  const app = await checkRole(withLevels(policy), 'approvers', viewer, client(o, 'target'));
   if (!dep.allowed && !app.allowed) throw new EngineError('Only approvers and deployers can export evidence.', 403);
   run.save('report.html', render(run));
   const rec = await exportEvidence(run, policy, viewer.name, 'exported on request');
@@ -2508,7 +2511,7 @@ export async function evidenceZipNow(o: EngineOptions, id: string, viewer: Viewe
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
   const target = client(o, 'target');
-  const allowed = (await Promise.all((['deployers', 'approvers', 'admins'] as const).map((r) => checkRole(policy, r, viewer, target)))).some((r) => r.allowed);
+  const allowed = (await Promise.all((['deployers', 'approvers', 'admins'] as const).map((r) => checkRole(withLevels(policy), r, viewer, target)))).some((r) => r.allowed);
   if (!allowed) throw new EngineError('Only approvers, deployers and admins can export evidence.', 403);
   run.save('report.html', render(run));
   run.audit('evidence-downloaded', viewer.name);
@@ -2521,7 +2524,7 @@ export async function evidenceOfDeployments(o: EngineOptions, viewer: Viewer | n
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
   const target = client(o, 'target');
-  if (!(await Promise.all((['deployers', 'approvers', 'admins'] as const).map((r) => checkRole(policy, r, viewer, target)))).some((r) => r.allowed)) throw new EngineError('Only approvers, deployers and admins can export evidence.', 403);
+  if (!(await Promise.all((['deployers', 'approvers', 'admins'] as const).map((r) => checkRole(withLevels(policy), r, viewer, target)))).some((r) => r.allowed)) throw new EngineError('Only approvers, deployers and admins can export evidence.', 403);
   const want = [...new Set(ids)];
   if (!want.length) throw new EngineError('Choose at least one deployment.', 400);
   if (want.length > 100) throw new EngineError('At most 100 deployments go in one file. Search for a part of them first.', 400);
@@ -2946,7 +2949,7 @@ async function mustApproveOrDeploy(o: EngineOptions, viewer: Viewer | null): Pro
   if (!viewer) throw new EngineError('Sign in first.', 401);
   const policy = policyOf(o);
   const dep = await checkRole(policy, 'deployers', viewer, client(o, 'target'));
-  const app = await checkRole(policy, 'approvers', viewer, client(o, 'target'));
+  const app = await checkRole(withLevels(policy), 'approvers', viewer, client(o, 'target'));
   if (!dep.allowed && !app.allowed) throw new EngineError('Only approvers and deployers can do this.', 403);
   return viewer;
 }
@@ -3235,7 +3238,7 @@ export async function deleteTemplate(o: EngineOptions, viewer: Viewer | null, te
   const t = list.find((x) => x.id === templateId);
   if (!t) throw new EngineError(templateId.startsWith('policy-') ? "Your admin's templates are changed in the policy." : 'Template not found.', 404);
   if (t.createdBy !== viewer.name) {
-    const app = await checkRole(policyOf(o), 'approvers', viewer, client(o, 'target'));
+    const app = await checkRole(withLevels(policyOf(o)), 'approvers', viewer, client(o, 'target'));
     if (!app.allowed) throw new EngineError('Only the person who saved it or an approver can delete this template.', 403);
   }
   writeTemplates(o, list.filter((x) => x.id !== templateId));
@@ -3249,7 +3252,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
   const policy = policyOf(o);
   const target = client(o, 'target');
   const r = await checkRole(policy, 'admins', viewer, target);
-  if (!r.allowed && !(await Promise.all((['authors', 'approvers', 'deployers'] as const).map((x) => checkRole(policy, x, viewer, target)))).some((x) => x.allowed)) {
+  if (!r.allowed && !(await Promise.all((['authors', 'approvers', 'deployers'] as const).map((x) => checkRole(withLevels(policy), x, viewer, target)))).some((x) => x.allowed)) {
     throw new EngineError('You can look at deployments. Settings are for the people who plan, approve, deploy or run this app.', 403);
   }
   const lock = await lockState(o, true);

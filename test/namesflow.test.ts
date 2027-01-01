@@ -108,11 +108,13 @@ test('Git keeps the names of the sandbox: what production changed by hand goes i
   assert.match(text, /Low-Dev/); assert.doesNotMatch(text, /-Test/);
 });
 
-test('the page of all approvals sends whoever confirms names to the plan first', async () => {
+test('an answer about names is a technical point: the developer checks it, and the approver gets the short version', async () => {
   env.prd.add(item('TRANSFORM', 'Low-Test', { name: 'Low-Test', type: 'lower', attributes: {} }));
   const a = await plan('Q1', ['TRANSFORM::Low-Dev']);
   const q = (await getDeployment(o(), a, who('author'))).plan.nameQuestions!;
   await ok(await startPlan(o(), who('author'), { ticket: 'Q1', title: 'Q1', keys: ['TRANSFORM::Low-Dev'], canaries: [], replace: a, nameAnswers: { [q[0].id]: 'yes' } } as any));
-  assert.match((await E.approvalQueue(o(), who('approver')))[0].openFirst ?? '', /answered a question about names, and your approval confirms the answer\. Open the plan, read the list at the top/);
+  const [card] = await E.approvalQueue(o(), who('approver'));
+  assert.equal(card.openFirst, null);
+  assert.ok(card.points.some((x) => /already exists in/.test(x.text)) && card.inBrief.lines.length <= 4, JSON.stringify([card.points, card.inBrief]));
 });
 void existsSync; void readdirSync; void startGitPreview; void startTenantCompare;

@@ -36,7 +36,7 @@ test('notifications reach email, Slack, Teams and a signed webhook; a broken cha
   assert.match(sentEmails[0].subject, /^Approval needed: CHG1 in /);
   // A few plain sentences for somebody who decides: who wants what, people, what is there, the risk. No object or field is named.
   assert.match(sentEmails[0].text, /^test-author wants to add 1 new object and change 2 objects in acme\.\n\nWhat to do: /);
-  for (const line of [/People: +No one gets or loses access/, /What is there: +2 objects that are there are changed/, /Risk: +Medium, because it touches an identity profile and a source\. It can be undone/]) assert.match(sentEmails[0].text, line);
+  for (const line of [/People: +No one gets or loses access/, /Existing objects: +2 objects are changed/, /Risk: +Medium, because it touches an identity profile and a source\. It can be undone/]) assert.match(sentEmails[0].text, line);
   assert.ok(!/To create|To change|Warnings|Employees|displayName/.test(sentEmails[0].text), sentEmails[0].text);
   assert.match(sentEmails[0].html, /<strong>What to do:<\/strong>/);
   assert.match(sentEmails[0].text, /https:\/\/promo\.acme\.test\/#\/deployment\?id=CHG1/);

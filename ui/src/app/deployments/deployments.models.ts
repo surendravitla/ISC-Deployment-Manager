@@ -66,7 +66,7 @@ export interface ApprovalItem {
   points: Point[];
   /** The plan in a few plain sentences, for somebody who decides and need not be technical. */
   inBrief?: InBrief;
-  requirements: { name: string; have: number; count: number }[];
+  requirements: { name: string; have: number; count: number; level?: number }[];
   /** Null when this person may decide it now; otherwise why not. */
   notYours: string | null;
   /** Set when it can only be decided on its own page, and why. */

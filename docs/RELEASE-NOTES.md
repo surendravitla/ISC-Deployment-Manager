@@ -22,6 +22,10 @@ Check a download:
 The app is now a product of its own: its own web server and its own screens around the same deployment engine.
 Settings, deployments, saved connections and the sign-in client of version 1.1 carry on unchanged.
 
+- **Simple for the people who approve.** The email, the Approvals page and the plan say in a few plain sentences what is asked for, who is affected and how high the risk is. The technical part is one click away,
+  and the developer checks it before anybody is asked to approve.
+- **Two levels of approval**, off at first: a colleague reviews the technical side, then a manager approves and sees what the colleague said. In a pipeline the review of the pull request is the technical review.
+- **No false alarm after a rename.** SailPoint goes on showing the old name of a renamed owner, source, role or person for a while. The plan, the verification, drift and the rollback compare such references by their id.
 - **Objects can have another name in each tenant.** `Workday-NonProd` in the sandbox is `Workday-Prod` in production: once the name is given in Settings, everything that names the object follows,
   and after the first deployment the app knows the two by their ids, whoever renames one. What only a person can know is asked, and an answer needs somebody other than the author. Off at first.
 - **Technical names of sources in code.** Code that names a source as `HR [source-1798759537125]` is wrong in another tenant. The plan shows the name the target has.

@@ -38,7 +38,7 @@
                 <p class="quiet">Planned by {{ a.author }}, {{ when(a.planned) }}, for <span class="tenant" [class]="'tenant ' + kindOf(a)"><span class="mono">{{ a.target }}</span></span>@if (a.stage && a.stage !== 'target') {&ngsp;({{ a.stage }})}.</p>
                 <p class="said"><strong>{{ a.inBrief?.headline }}</strong></p>
                 <ul class="brief">@for (x of a.inBrief?.lines ?? []; track x.label) { <li [class.warn-text]="x.kind === 'warn'" [class.bad-text]="x.kind === 'bad'"><strong>{{ x.label }}:</strong> {{ x.text }}</li> }</ul>
-                @for (r of a.requirements; track r.name) { @if (r.count > 1 || a.requirements.length > 1) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
+                @for (r of a.requirements; track r.name) { @if (!r.level && (r.count > 1 || a.requirements.length > 1)) { <p class="quiet small">{{ r.name }}: {{ r.have }} of {{ r.count }}</p> } }
                 @if (a.held) { <p class="warn-text"><app-icon name="pause" /> {{ a.held | plain }}</p> }
                 @if (refused()[a.id]; as why) { <p class="error" role="alert">Not decided: {{ why | plain }}</p> }
                 <details><summary>Show the objects</summary>
