@@ -63,7 +63,7 @@ test('saving keeps other settings, keeps the previous file, records who changed 
   s.locked_checks = ['source_check_depth'];
   s.change_windows = [{ days: [6, 7], start: '22:00', end: '02:00', time_zone: 'America/New_York' }];
   s.freeze_periods = [{ from: '2026-12-20', to: '2027-01-02', reason: 'Year end' }];
-  s.people.levels.levels = [...s.people.levels.levels, { name: 'Security review', groups: ['Security'], users: [], count: 1, when: 'risk' }];
+  s.people.levels.levels = [...s.people.levels.levels, { name: 'Security review', groups: ['Security'], users: ['sec.acme'], count: 1, when: 'risk' }];
   s.deploy.backup_after_deploy = true;
   const saved = await saveSettings(o(), admin, s, v.version);
   assert.deepEqual(saved.changed.sort(), ['change_windows', 'checks', 'deploy', 'freeze_periods', 'people']);

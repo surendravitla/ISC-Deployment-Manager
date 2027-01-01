@@ -51,7 +51,7 @@ export function neverFinished(levels: LevelPeople[], authors: Persons): string |
   for (const [i, l] of levels.entries()) {
     if (!l.people) continue;
     const all = [...l.people.keys()], needs = `Level ${i + 1}, "${l.name}", needs ${l.count} ${l.count === 1 ? 'approval' : 'approvals'}`;
-    if (all.length < l.count) return `${needs}, and only ${all.length === 1 ? '1 person' : `${all.length} people`} can give one. Add people to it.`;
+    if (all.length < l.count) return `${needs}, and ${!all.length ? 'nobody is in it' : `only ${all.length === 1 ? '1 person' : `${all.length} people`} can give one`}. Add people to it.`;
     const before = levels.slice(0, i), asks = authors ? all.filter((p) => authors.has(p)) : [];
     for (const who of [null, ...asks]) {
       const here = all.filter((p) => p !== who), seats = before.flatMap((b) => Array.from({ length: b.count }, () => here.filter((p) => !b.people || b.people.has(p))));
