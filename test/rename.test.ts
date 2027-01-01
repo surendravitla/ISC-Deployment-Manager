@@ -7,6 +7,7 @@ import { decide, getDeployment, startDeploy, startPlan, startRollback } from '..
 import { clearGroupCache } from '../src/roles';
 import { waitForJob } from '../src/jobs';
 import { Names, pairsFor, rememberPairs, renameInPairs } from '../src/names';
+import { namesAsTheyAre } from '../src/spconfig';
 import { item } from '../src/testing/fakeTenant';
 import { Env, setup } from './helpers';
 
@@ -78,6 +79,12 @@ test('what can not be renamed says why; a name that is taken; a name changed sin
   const it = env.prd.objects['ACCESS_PROFILE::Read']; delete env.prd.objects['ACCESS_PROFILE::Read']; it.self!.name = 'By hand'; (it.object as any).name = 'By hand'; env.prd.add(it);
   const j = await startDeploy(o(), a.id, who('deployer')), d = await waitForJob(o().dataDir, j.id);
   assert.match(d.error ?? '', /is called By hand in .* since the plan/);
+});
+
+test('the old name of an owner that SailPoint goes on showing is no difference: its id counts', () => {
+  const group = item('GOVERNANCE_GROUP', 'Team live', { name: 'Team live' }, '11111111-2222-4333-8444-555555555555'), policy = item('SOD_POLICY', 'Two', { name: 'Two', ownerRef: { type: 'GOVERNANCE_GROUP', id: '11111111222243338444555555555555', name: 'Team' } });
+  const out = namesAsTheyAre([group, policy]);
+  assert.deepEqual([(out[1].object as any).ownerRef.name, (policy.object as any).ownerRef.name, out[0] === group], ['Team live', 'Team', true]);
 });
 
 test('what belongs to a renamed object is not taken for a change of somebody else', async () => {

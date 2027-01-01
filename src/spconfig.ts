@@ -142,7 +142,27 @@ export async function exportConfig(client: IscClient, types?: string[], descript
   await nameIds(client, doc.objects);
   // Ids inside a workflow are looked up only for the ones a deployment is about.
   if (detailsFor) { const about = new Set([...detailsFor].map((k) => k.toLowerCase())); await nameInside(client, doc.objects.filter((it) => about.has(keyOf(it).toLowerCase()))); }
+  doc.objects = namesAsTheyAre(doc.objects);
   return doc;
+}
+
+/**
+ * SailPoint keeps the name of what an object refers to beside its id, and in some kinds (the owner of an SoD policy) goes on showing the old
+ * one for hours after a rename. The id is what counts, so the name is the one the object has now.
+ */
+export function namesAsTheyAre(objects: SpItem[]): SpItem[] {
+  const plain = (id: unknown) => String(id).replace(/-/g, '').toLowerCase(), now = new Map<string, string>();
+  for (const x of objects) if (x.self?.id && x.self.name && x.self.type) { const k = `${x.self.type === 'CONNECTOR_RULE' ? 'RULE' : x.self.type}|${plain(x.self.id)}`; now.set(k, String(x.self.name)); }
+  const walk = (v: any): any => {
+    if (Array.isArray(v)) { let same = true; const out = v.map((x) => { const y = walk(x); if (y !== x) same = false; return y; }); return same ? v : out; }
+    if (!v || typeof v !== 'object') return v;
+    let out = v;
+    for (const [k, x] of Object.entries(v)) { const y = walk(x); if (y !== x) { if (out === v) out = { ...v }; out[k] = y; } }
+    // A lifecycle state is called by its profile here, and not in what refers to it.
+    const name = typeof v.type === 'string' && typeof v.name === 'string' && v.id && v.type !== 'LIFECYCLE_STATE' ? now.get(`${v.type === 'CONNECTOR_RULE' ? 'RULE' : v.type}|${plain(v.id)}`) : undefined;
+    return name !== undefined && name !== v.name ? { ...out, name } : out;
+  };
+  return objects.map((x) => { const object = walk(x.object); return object === x.object ? x : { ...x, object }; });
 }
 
 /**
