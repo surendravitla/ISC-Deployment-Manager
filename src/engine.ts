@@ -1287,7 +1287,7 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
     const p = run.load<Plan>('plan.json');
     const state = await approvalState(o, run, viewer);
     const deletes = p.adds.filter((k) => k.startsWith('DELETE::')).map((k) => k.slice('DELETE::'.length));
-    const access = p.analysis?.access ?? [];
+    const access = p.analysis?.access ?? [], named = (p.nameQuestions ?? []).filter((q) => q.answer && q.by !== 'target').length;
     out.push({
       id: s.id, ticket: p.ticket, title: p.title || p.ticket || s.id, author: p.author, target: tenantWord(p.target), stage: s.stage, planned: p.created,
       risk: p.risk ?? null, adds: p.adds.filter((k) => !k.startsWith('DELETE::')), deletes,
@@ -1298,7 +1298,8 @@ export async function approvalQueue(o: EngineOptions, viewer: Viewer | null): Pr
       held: s.held,
       tool: s.pipeline?.tool ?? null,
       notYours: state.cannotDecideReason ?? state.approvalNotNeeded,
-      openFirst: deletes.length ? `This deployment deletes ${deletes.length} object${deletes.length === 1 ? '' : 's'}, so it can't be approved together with others. Open it to see what is deleted, and approve it there.` : null,
+      openFirst: deletes.length ? `This deployment deletes ${deletes.length} object${deletes.length === 1 ? '' : 's'}, so it can't be approved together with others. Open it to see what is deleted, and approve it there.`
+        : named ? `The author gave ${named === 1 ? 'an answer' : `${named} answers`} about names, and your approval confirms ${named === 1 ? 'it' : 'them'}. Open it, read "Names in ${tenantWord(p.target)}" at the top, and approve it there.` : null,
     });
   }
   return out.sort((a, b) => Number(!!a.notYours) - Number(!!b.notYours) || a.planned.localeCompare(b.planned));
