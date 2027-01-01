@@ -3812,18 +3812,18 @@ export async function findOwners(o: EngineOptions, viewer: Viewer | null, body: 
 }
 
 /** Objects of a stage's tenant that can get another name, from the copies the app has of it: those with these letters in the name or the kind. */
-export async function renameObjects(o: EngineOptions, viewer: Viewer | null, body: { q?: string; stage?: string }): Promise<{ count: number; keys: string[] }> {
+export async function renameObjects(o: EngineOptions, viewer: Viewer | null, body: { q?: string; stage?: string }): Promise<{ count: number; known: number; keys: string[] }> {
   await mustHaveRole(o, 'authors', viewer);
   const st = stageNamed(o, body.stage || undefined), tenant = needStageClient(st).tenantName, file = join(scanDir(o), 'target.json'), scan = getScan(o), q = String(body.q ?? '').trim().toLowerCase();
   const compared = scan && existsSync(file) && sameTenant(scan.target, tenant) ? readSealed<ExportDoc>(dataDirOf(o), file).objects.map(keyOf) : [];
-  const all = [...new Set([...compared, ...objectsWithVersions(o, viewer, st.name)])].filter((k) => !notRenamed(k.split('::')[0]) && (!q || k.toLowerCase().replace(/_/g, ' ').includes(q)));
+  const known = [...new Set([...compared, ...objectsWithVersions(o, viewer, st.name)])], all = known.filter((k) => !notRenamed(k.split('::')[0]) && (!q || k.toLowerCase().replace(/_/g, ' ').includes(q)));
   const starts = (k: string): number => (k.split('::').slice(1).join('::').toLowerCase().startsWith(q) ? 0 : 1);
-  return { count: all.length, keys: all.sort((a, b) => starts(a) - starts(b) || a.localeCompare(b)).slice(0, 20) };
+  return { count: all.length, known: known.length, keys: all.sort((a, b) => starts(a) - starts(b) || a.localeCompare(b)).slice(0, 20) };
 }
 
 /** What a name in Settings does to the objects of the last comparison, before it is saved. `there`: how many of the new names a tenant has already. */
 export async function previewName(o: EngineOptions, viewer: Viewer | null, body: { type?: string; from?: string; names?: Record<string, string> }): Promise<{ comparedAt: string | null; target: string; count: number; there: number; examples: { type: string; from: string; to: string; there: boolean }[]; problems: string[] }> {
-  await mustHaveRole(o, 'authors', viewer);
+  await mayEditValues(o, viewer);
   const checked = validateExtras({ object_names: [body] }), rule = checked.extras.object_names[0], scan = getScan(o) ?? getScan(o, true), none = { comparedAt: scan?.at ?? null, target: scan?.target ?? '', count: 0, there: 0, examples: [] };
   if (!rule || checked.problems.length) return { ...none, problems: checked.problems };
   const has = new Set([...(scan?.targetOnly ?? []).map((x) => x.key), ...(scan?.objects ?? []).filter((x) => x.status !== 'new').map((x) => `${x.type}::${x.as ?? x.name}`)].map((k) => k.toLowerCase()));
@@ -3833,7 +3833,7 @@ export async function previewName(o: EngineOptions, viewer: Viewer | null, body:
 
 /** Objects deployed before, known by their ids, for each tenant: how many, and the ones that match a search. `gone`: not in that tenant at the last comparison. */
 export async function namePairs(o: EngineOptions, viewer: Viewer | null, q = ''): Promise<{ tenant: string; count: number; gone: number; list: (NamePair & { gone?: boolean })[] }[]> {
-  await mustHaveRole(o, 'authors', viewer);
+  await mayEditValues(o, viewer);
   const low = q.trim().toLowerCase(), scan = getScan(o), file = join(scanDir(o), 'target.json');
   const there = scan && existsSync(file) ? thereOf(readSealed<ExportDoc>(dataDirOf(o), file)) : null;
   return Object.entries(readPairs(dataDirOf(o))).map(([tenant, all]) => {

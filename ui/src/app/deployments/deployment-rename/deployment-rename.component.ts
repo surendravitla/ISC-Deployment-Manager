@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { FrameService } from '../../frame.service';
@@ -13,7 +13,7 @@ import { splitKey } from '../deployments.utils';
   imports: [FormsModule, RouterModule, IconComponent, PlainPipe],
   templateUrl: './deployment-rename.component.html',
 })
-export class DeploymentRenameComponent implements OnInit {
+export class DeploymentRenameComponent implements OnInit, OnDestroy {
   private readonly api = inject(DeploymentsApiService);
   private readonly router = inject(Router);
   private readonly frame = inject(FrameService);
@@ -24,6 +24,7 @@ export class DeploymentRenameComponent implements OnInit {
   readonly found = signal<string[]>([]);
   readonly more = signal(0);
   readonly looked = signal(false);
+  readonly known = signal(0);
   readonly key = signal('');
   readonly to = signal('');
   readonly ticket = signal('');
@@ -42,14 +43,18 @@ export class DeploymentRenameComponent implements OnInit {
     await this.frame.load();
     const was = (typeof history !== 'undefined' ? history.state?.rename : null) as { key: string; to: string; stage?: string; ticket?: string; title?: string; replace?: string } | null;
     this.stage.set(was?.stage ?? this.stages()[this.stages().length - 1]?.name ?? '');
+    this.about();
     if (was) { this.key.set(was.key); this.to.set(was.to); this.ticket.set(was.ticket ?? ''); this.title.set(was.title ?? ''); this.replacing.set(was.replace); }
   }
 
-  chooseStage(s: string): void { this.stage.set(s); this.key.set(''); this.look(this.query()); }
+  ngOnDestroy(): void { this.frame.showSource(); }
+  chooseStage(s: string): void { this.stage.set(s); this.about(); this.key.set(''); this.look(this.query()); }
+  private about(): void { const t = this.stages().find((s) => s.name === this.stage())?.tenant; if (t) this.frame.showTarget(this.stage(), t); }
   choose(k: string): void { this.key.set(k); this.to.set(splitKey(k).name); this.found.set([]); this.looked.set(false); this.query.set(''); }
   /** A moment after the last letter: the objects whose name or kind has it. */
   look(q: string): void {
     this.query.set(q);
+    this.error.set(null);
     clearTimeout(this.timer);
     const mine = ++this.asked;
     if (q.trim().length < 2) { this.found.set([]); this.looked.set(false); return; }
@@ -57,7 +62,7 @@ export class DeploymentRenameComponent implements OnInit {
       try {
         const r = await this.api.renameObjects(q.trim(), this.stage());
         if (mine !== this.asked) return;
-        this.found.set(r.keys); this.more.set(r.count - r.keys.length); this.looked.set(true);
+        this.found.set(r.keys); this.more.set(r.count - r.keys.length); this.known.set(r.known); this.looked.set(true);
       } catch (e) { this.error.set(e instanceof Error ? e.message : 'The objects could not be read.'); }
     }, 250);
   }

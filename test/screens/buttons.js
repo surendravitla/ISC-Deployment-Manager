@@ -808,5 +808,35 @@ module.exports = async function buttons({ admin, w, check, settle, look, setSett
     check('answered, it can be approved, and the text is changed', !(q.plan.blockers || []).length && q.plan.nameQuestions.every((x) => x.answer === 'yes') && q.plan.substitutions.some((x) => x.to === 'Area 01'), JSON.stringify([q.plan.blockers, q.plan.nameQuestions]));
     check('nothing is made twice', q.plan.adds.join() === 'TRANSFORM::Area 02,WORKFLOW::Cost Center news' && Object.keys(q.plan.modifies).join() === 'TRANSFORM::Area 01', JSON.stringify([q.plan.adds, Object.keys(q.plan.modifies)]));
   });
+
+  await step('rename', async () => {
+    const s0 = await settings();
+    await setSettings({ 'extras.features.rename_objects': true });
+    await page('deployments'); await admin.reload(); await settle(admin);
+    await page('deployment-new'); await compare();
+    await admin.getByRole('link', { name: 'Rename an object' }).click();
+    await admin.waitForSelector('h1:has-text("Rename an object")'); await settle(admin);
+    await admin.locator('main').getByLabel('Tenant').selectOption({ index: 0 });
+    await admin.getByRole('button', { name: 'Make the plan' }).click();
+    check('without an object it says what is missing', await soon(async () => /Choose the object first/.test(await admin.locator('main').innerText())));
+    await admin.locator('main').getByLabel('Object', { exact: true }).fill('zzzz');
+    check('nothing found is said', await soon(async () => /Nothing that can be renamed is called that/.test(await admin.locator('main').innerText())));
+    await admin.getByLabel('Object', { exact: true }).fill('Acme');
+    await admin.locator('main ul.lines button').first().waitFor();
+    await look(admin, 'Rename an object, the list', 'rename');
+    const name = (await admin.locator('main ul.lines button').first().innerText()).trim();
+    await admin.locator('main ul.lines button').first().click();
+    await admin.getByLabel('New name').fill(`${name} renamed`);
+    await admin.getByLabel('Change ticket').fill('REN1');
+    await admin.getByRole('button', { name: 'Make the plan' }).click();
+    await planned();
+    const text = await admin.locator('main').innerText();
+    check('the plan says both names and what follows', text.includes(`${name} renamed`) && /Changed with it/i.test(text) && /Gives the old name back everywhere/.test(text), text.slice(0, 600));
+    await look(admin, 'A plan that renames an object', 'plan-rename');
+    await admin.getByRole('button', { name: 'Change and plan again' }).first().click();
+    await admin.waitForSelector('h1:has-text("Rename an object")');
+    check('changing it opens the same page, filled in', await soon(async () => await admin.getByLabel('New name').inputValue() === `${name} renamed`));
+    void s0;
+  });
   await approver.context().close();
 };

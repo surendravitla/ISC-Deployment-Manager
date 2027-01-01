@@ -27,12 +27,12 @@
       @if (!key() && looked()) {
         <ul class="lines">
           @for (k of found(); track k) { <li><div><button class="linklike break" type="button" (click)="choose(k)">{{ splitKey(k).name }}</button><span class="sub">{{ splitKey(k).type }}</span></div></li> }
-          @empty { <li><div>Nothing that can be renamed is called that in {{ tenant() }}. Transforms, cloud rules and connectors keep their names.</div></li> }
+          @empty { <li><div>@if (known()) { Nothing that can be renamed is called that in {{ tenant() }}. Transforms, cloud rules and connectors keep their names. } @else { The app has not read {{ tenant() }} yet. Compare once under New deployment, then look again. }</div></li> }
         </ul>
         @if (more() > 0) { <p class="panel-note">And {{ more() }} more. Type more of the name.</p> }
       }
-      <div class="panel-body actions"><button class="btn btn-primary" type="button" [disabled]="busy()" (click)="plan()">Make the plan</button><a class="btn" routerLink="/deployment-new">Back to New deployment</a>
-        @if (busy()) { <span class="running" role="status"><span class="spin"></span> {{ step() || 'Planning' }}</span> }</div>
+      <div class="panel-body"><div class="actions"><button class="btn btn-primary" type="button" [disabled]="busy()" (click)="plan()">Make the plan</button><a class="btn" routerLink="/deployment-new">Back to New deployment</a>
+        @if (busy()) { <span class="running" role="status"><span class="spin"></span> {{ step() || 'Planning' }}</span> }</div></div>
     </section>
   }
 </main>

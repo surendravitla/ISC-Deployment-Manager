@@ -29,7 +29,7 @@ export class AppComponent {
     const all = [{ to: '/deployments', icon: 'list', label: 'Deployments', here: /^\/deployments?(\?|$)/ }];
     if (!c || this.frame.noAccess()) return this.frame.noAccess() ? [] : all;
     if (c.canApprove) all.push({ to: '/approvals', icon: 'check-circle', label: 'Approvals', here: /^\/approvals/ });
-    if (c.canAuthor) all.push({ to: '/deployment-new', icon: 'plus', label: 'New deployment', here: /^\/deployment-new/ });
+    if (c.canAuthor) all.push({ to: '/deployment-new', icon: 'plus', label: 'New deployment', here: /^\/deployment-(new|rename)/ });
     if (!c.viewOnly) {
       if (c.features?.['credential_replace']) all.push({ to: '/credentials', icon: 'key', label: 'Credentials', here: /^\/credentials/ });
       all.push({ to: '/compare', icon: 'compare', label: 'Compare', here: /^\/compare/ });

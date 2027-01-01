@@ -493,6 +493,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly byId = computed(() => Object.entries(this.data()?.plan.rename?.byId ?? {}).map(([t, n]) => `${n.toLocaleString('en-US')} ${typeLabel(t).toLowerCase()}${n === 1 ? '' : 's'}`).join(', '));
   /** Questions nobody has answered when the plan was made: the panel stays open at the top until it is planned again. */
   readonly askedNames = computed(() => (this.data()?.plan.nameQuestions ?? []).some((q) => !q.answer));
+  readonly decidedNames = computed(() => (this.data()?.plan.nameQuestions ?? []).filter((q) => q.answer && q.by !== 'target').length);
   readonly namesAnswered = computed(() => (this.data()?.plan.nameQuestions ?? []).some((q) => this.nameAnswers()[q.id] && this.nameAnswers()[q.id] !== q.answer));
   /** The plan names objects as the target does; the sandbox is asked for them under its own names. */
   private sandboxKey(key: string): string { return this.data()?.plan.renamed?.find((x) => x.to === key)?.key ?? key; }

@@ -421,6 +421,7 @@
                       @else if (q.kind === 'code') { <strong class="break">The code of {{ splitKey(q.key).name }} contains "{{ q.from }}"</strong><span class="sub break">{{ splitKey(q.key).type }}, {{ q.path }}. In {{ d.target }} it is called "{{ q.to }}". The app does not change code.</span> }
                       @else if (q.kind === 'technical') { <strong class="break">{{ splitKey(q.key).name }} names the source "{{ q.from }}"</strong><span class="sub break">{{ splitKey(q.key).type }}, {{ q.path }}. This is a technical name, which is another one in every tenant. @if (q.why === 'new') { {{ q.to }} is not in {{ d.target }} yet: deploy it first, then plan again. } @else if (q.why === 'not-in-log') { SailPoint's activity log does not show the one of {{ q.to }} in {{ d.target }}. } @else { In {{ d.target }} it is "{{ q.to }}".@if (!q.mayChange) { The app does not change the code of a cloud rule. } }</span> }
                       @else { <strong class="break">{{ splitKey(q.key).name }} contains the text "{{ q.from }}"</strong><span class="sub break">{{ splitKey(q.key).type }}, {{ q.path }}. Does it mean the object that is called "{{ q.to }}" in {{ d.target }}?</span> }
+                      @if (q.by && !nameAnswers()[q.id]) { <span class="sub">{{ q.by === 'target' ? 'It is that way in ' + d.target + ' already.' : 'Answered by ' + q.by + '. It counts once somebody else approves.' }}</span> }
                       @if (!viewOnly()) {
                         <div class="actions" role="group" [attr.aria-label]="'Answer for ' + q.from">
                           @if (q.kind !== 'technical' || q.mayChange) { <button class="btn" type="button" [attr.aria-pressed]="answerOf(q) === 'yes'" [disabled]="running() || working()" (click)="answerName(q.id, 'yes')">{{ q.kind === 'link' ? 'Link it' : q.kind === 'code' ? 'It is right as it is' : 'Change it' }}</button> }
@@ -827,6 +828,7 @@
             @if (d.approval.canDecide) {
               @if (madeAgain()) { <p class="bad-text" role="status"><strong>This plan was made again while you had it open.</strong> Read it again before you decide.</p> }
               <label class="field"><span>Comment</span><textarea rows="3" placeholder="Shown in the change report. Required to reject or to send back." [ngModel]="comment()" (ngModelChange)="comment.set($event)"></textarea></label>
+              @if (decidedNames(); as n) { <p class="quiet small">Approving confirms {{ n === 1 ? 'the answer' : 'the ' + n + ' answers' }} under Names in {{ d.target }}. Somebody other than the author has to do that.</p> }
               @if (d.plan.cautions?.length && !d.approval.approvalNotNeeded) { <p class="quiet small">Approving acknowledges the points under Needs your attention, the smaller ones too.</p> }
               @if (d.plan.coverage?.deletes?.length) {
                 <div class="group"><p class="bad-text"><strong>{{ d.plan.coverage!.deletes.length === 1 ? 'This object is' : 'These ' + d.plan.coverage!.deletes.length + ' objects are' }} deleted from {{ d.target }}:</strong></p>

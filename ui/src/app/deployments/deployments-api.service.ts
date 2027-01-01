@@ -50,7 +50,7 @@ export class DeploymentsApiService {
     return this.post<JobRecord>('deployments/scan', gitRef === undefined ? {} : { from: 'git', ref: gitRef });
   }
 
-  renameObjects(q: string, stage: string): Promise<{ count: number; keys: string[] }> { return this.post('deployments/rename/objects', { q, stage }); }
+  renameObjects(q: string, stage: string): Promise<{ count: number; known: number; keys: string[] }> { return this.post('deployments/rename/objects', { q, stage }); }
 
   create(req: { rename?: { key: string; to: string }; nameAnswers?: Record<string, 'yes' | 'no'>; restore?: { run: string; side: 'before' | 'after' }; exception?: string; replaceOwn?: boolean; gitRef?: string; replaceSecrets?: boolean; workflowState?: '' | 'follow' | 'off'; ticket: string; title: string; keys: string[]; canaries: string[]; checks?: Partial<Checks>; stage?: string; includeDependencies?: 'required' | 'all' | false; replace?: string; attachments?: Attachment[]; deletes?: string[]; owners?: OwnerChoice[]; rememberOwners?: boolean; rememberFor?: string[]; leftForLater?: { key: string; why: string }[] }): Promise<JobRecord> {
     return this.post<JobRecord>('deployments', req);
