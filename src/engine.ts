@@ -3466,7 +3466,9 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     throw new EngineError('You can look at deployments. Settings are for the people who plan, approve, deploy or run this app.', 403);
   }
   const lock = await lockState(o, true);
-  const current = readSettings(o.policyPath ?? null);
+  const current = readSettings(o.policyPath ?? null), status = await tenantAdminStatus(viewer, target);
+  // Locked settings are read only for an admin of the app who is no admin of the SailPoint tenant: no button that can't work.
+  const lockedOut = r.allowed && lock.on && lock.elsewhere === undefined && !status.isTenantAdmin;
   const counted = (l: { groups: string[]; users: string[] }[] | null) => Promise.all((l ?? []).map((x) => peopleIn(x, [], target)));
   return {
     levelProblems: await levelProblems(current.people, target).catch(() => ({ production: null, others: null })),
@@ -3478,8 +3480,8 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     carriedRules: policy.carried ?? [],
     settings: { ...current, people: { ...current.people, lock_in_tenant: lock.on } },
     version: versionOf(o.policyPath ?? null),
-    canEdit: r.allowed,
-    editReason: r.allowed ? undefined : r.reason,
+    canEdit: r.allowed && !lockedOut,
+    editReason: lockedOut ? `They are locked ("Only this copy of the app may deploy"), so only an admin of the SailPoint tenant ${target?.tenantName ?? ''} can change them.` : r.allowed ? undefined : r.reason,
     stages: stagesOf(policy).map((s) => s.name),
     fileOnly: FILE_ONLY,
     gitCopies: gitCopies(o),
@@ -3489,7 +3491,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     connections: connectionsView(o, policy),
     setup: setupState(o, policy),
     groupsFrom: target?.tenantName ?? null, alone: worksAlone(),
-    you: viewer ? { name: viewer.name, ...(await tenantAdminStatus(viewer, client(o, 'target'))) } : undefined,
+    you: viewer ? { name: viewer.name, ...status } : undefined,
     lock,
     ...(r.allowed ? { storage: storageOf(o) } : {}),
   };
@@ -3743,7 +3745,8 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   }
   if (ours && (lock.on || wantLock)) {
     if (!target) throw new EngineError('Not saved: the settings lock needs the target tenant connection.', 400);
-    if (!(await tenantAdminStatus(viewer, target)).isTenantAdmin) {
+    // A change that waits was asked for by a tenant admin. The second person is any other admin of the app: no company needs two tenant admins.
+    if (!confirms && !(await tenantAdminStatus(viewer, target)).isTenantAdmin) {
       throw new EngineError(`Not saved: the settings are locked in ${target.tenantName}. Only a SailPoint tenant admin can change them or the lock.`, 403);
     }
   }

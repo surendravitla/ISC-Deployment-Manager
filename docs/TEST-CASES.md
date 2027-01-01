@@ -633,3 +633,4 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 475 | More people get a role at the deployment than were approved | It stops. The page, the email and the next approval say why: how many were added to the tenant since the plan, with names, and how many were there before and changed | strict | Not yet |
 | 476 | A transform or an identity profile changes values, and a role outside the deployment follows them | The manager reads how many people get or lose that role, never "No one gets or loses access" | reach | Not yet |
 | 477 | It was stopped because of something that is solved when it is planned again | "Changed since the last approval" doesn't name it any more | strict | Not yet |
+| 478 | Strict rules, and the second admin is an admin of the app but not of the SailPoint tenant | Reads the settings without a save button and is told who can change them. Can confirm or refuse what a tenant admin asked for | strict | Not yet |

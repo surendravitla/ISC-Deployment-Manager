@@ -104,7 +104,11 @@ test('strict rules: one admin alone changes nothing, every approver and admin he
   const no = await answer(boss('bob'), id, false);
   assert.deepEqual([no.status, no.body.pendingRules, no.body.settings.people.levels.levels.length], [200, null, 2]);
   const again = await save(boss('ann'), (s) => { s.people.levels.levels[1].users = ['casey']; });
-  const yes = await answer(boss('bob'), again.body.pendingRules.id, true);
+  // The second admin is an admin of the app and not of the SailPoint tenant: reads the settings, changes none alone, and can confirm.
+  const bob = await view(who('bob'));
+  assert.deepEqual([bob.canEdit, /only an admin of the SailPoint tenant acme can change them/.test(bob.editReason), bob.pendingRules?.mine], [false, true, false]);
+  assert.equal((await save(who('bob'), (s) => { s.limits.max_objects = 78; })).status, 403);
+  const yes = await answer(who('bob'), again.body.pendingRules.id, true);
   assert.deepEqual([yes.status, yes.body.settings.people.levels.levels[1].users, yes.body.pendingRules], [200, ['casey'], null], yes.body.error);
   assert.match(sentEmails.at(-1)!.text, /ann changed the approval rules, and bob confirmed it\./);
   const d = await plan(['TRANSFORM::Acme T']), report = readFileSync(join(o().runsDir, d, 'report.html'), 'utf8');

@@ -1287,7 +1287,7 @@ worst case, where somebody listed under Authors asks and the people a later leve
 every change for Production, a change ticket, and only this copy of the
 app deploys. Any other mix shows as "Custom". Once Strict is saved, one admin alone can't change the approval rules (levels, people, ticket, path, "Only this
 copy of the app may deploy"): the change waits until a second admin confirms it, lapses after as many days as an approval for Production is valid, and every approver and every admin named in Settings gets an email at once. So
-Strict needs two admins. Each change is in the activity, and the next change reports say "Approval rules changed by X on" and the date.
+Strict needs two admins. One of them, who asks, is an admin of the SailPoint tenant. The second can be any admin of the app. Each change is in the activity, and the next change reports say "Approval rules changed by X on" and the date.
 
 **The developer's notes in a pipeline.** The plan in the comment on the pull request shows each point that needs attention with a short code.
 Write `Note 1a2b3c4d: your note` on a line of its own in a commit message, on GitHub also in the description of the pull request. The next plan shows
