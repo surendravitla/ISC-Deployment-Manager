@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { apiCalls, apiView, checkApis } from '../src/apis';
+import { getPlatform } from '../src/engine';
+import { isReserve, noteNotice, updateObservations } from '../src/platform';
 import { IscClient } from '../src/client';
 import { configureGate, observationsOf } from '../src/gate';
 import { loadRules, useRulesFrom } from '../src/platform';
@@ -121,4 +123,25 @@ test('one workflow is read no faster than SailPoint allows a client', async () =
     await Promise.all(Array.from({ length: 7 }, () => target.request('Read', 'GET', '/workflows/v1/5d3f7a10-0000-4000-8000-0000000000b7').catch(() => null).then(() => sent.push(Date.now() - at))));
     assert.ok(Math.max(...sent) >= 1900, `the seventh one waited: ${sent}`);
   } finally { rules.limits.client_calls = was; }
+});
+
+test('the list says where the app uses each call and how long it works; an old address asked only as a reserve is no notice', () => {
+  const v = apiView(join(env.dir, 'nothing')), of = (k: string) => v.calls.find((c) => `${c.method} ${c.path}` === k)!;
+  assert.ok(v.calls.every((c) => c.used?.length), 'every call names a part of the app');
+  assert.deepEqual(of('PUT /workflows/v1/{id}').used, ['Deploy and roll back']);
+  assert.match(v.olderEnd!, /2029/);
+  for (const c of v.calls) assert.equal(!!c.ends, !!c.deprecated, c.path);
+  assert.equal(isReserve('/v3/workflows/{id}'), true);
+  assert.equal(isReserve('/workflows/v1/{id}'), false);
+});
+
+test('Settings, SailPoint platform shows only the tenants that are connected', async () => {
+  const o = { dataDir: '.' } as any, admin = { name: 'acme.admin', isTenantAdmin: true } as any;
+  for (const t of ['acme-old', env.prd.name]) await updateObservations(o.dataDir, t, (x) => {
+    noteNotice(x, { id: 'deprecated:GET /v3/workflows/{id}', kind: 'deprecated', plain: 'old', next: '' });
+    noteNotice(x, { id: 'deprecated:GET /tags/v1', kind: 'deprecated', plain: 'tags', next: '' });
+  });
+  const r: any = await getPlatform(o, admin);
+  assert.ok(!r.tenants.some((t: any) => t.tenant === 'acme-old'));
+  assert.deepEqual(r.tenants.find((t: any) => t.tenant === env.prd.name).notices.filter((n: any) => n.kind === 'deprecated').map((n: any) => n.plain), ['tags']);
 });

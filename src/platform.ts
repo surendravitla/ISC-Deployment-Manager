@@ -251,6 +251,13 @@ export async function updateObservations<T>(dataDir: string, tenant: string, fn:
   }
 }
 
+/** Whether a path is only the reserve of a newer one. It is asked when the newer one says "not found", which an object that is gone answers too. */
+export function isReserve(path: string, dataDir?: string | null): boolean {
+  const same = (p: string) => p.replace(/\{[^}]+\}/g, '{}');
+  const all = Object.values((loadRules(dataDir) as { endpoints?: Record<string, unknown> }).endpoints ?? {}).filter(Array.isArray) as string[][];
+  return all.some((e) => e.slice(1).some((p) => same(String(p)) === same(path)));
+}
+
 /** One notice per observation: a repeat updates its count and last-seen time instead of adding another. */
 export function noteNotice(o: Observations, n: Omit<Notice, 'firstSeen' | 'lastSeen' | 'count'>, at = new Date().toISOString()): { notice: Notice; isNew: boolean } {
   const cur = o.notices[n.id];

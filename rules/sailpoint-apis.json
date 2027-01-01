@@ -7,32 +7,50 @@
    "older": [
     "/v2025/access-model-metadata/attributes"
    ],
-   "about": "List access model metadata attributes"
+   "about": "List access model metadata attributes",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/access-profiles/v1",
-   "about": "Create access profile"
+   "about": "Create access profile",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/access-profiles/v1/{id}",
-   "about": "Delete the specified access profile"
+   "about": "Delete the specified access profile",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
    "path": "/access-profiles/v1/{id}",
-   "about": "Get an access profile"
+   "about": "Get an access profile",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/access-profiles/v1/{id}",
-   "about": "Patch a specified access profile"
+   "about": "Patch a specified access profile",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
    "path": "/access-profiles/v1/bulk-delete",
-   "about": "Delete access profile(s)"
+   "about": "Delete access profile(s)",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
@@ -42,7 +60,10 @@
     "/access-request-config/v2"
    ],
    "about": "Get access request configuration",
-   "deprecated": true
+   "deprecated": true,
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PUT",
@@ -52,12 +73,20 @@
     "/access-request-config/v2"
    ],
    "about": "Update access request configuration",
-   "deprecated": true
+   "deprecated": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/accounts/v1",
-   "about": "Accounts list"
+   "about": "Accounts list",
+   "used": [
+    "Compare and plan",
+    "Planned deletes",
+    "Who is affected"
+   ]
   },
   {
    "method": "GET",
@@ -65,7 +94,10 @@
    "older": [
     "/beta/auth-org/lockout-config"
    ],
-   "about": "Get auth org lockout configuration."
+   "about": "Get auth org lockout configuration.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -73,7 +105,10 @@
    "older": [
     "/beta/auth-org/network-config"
    ],
-   "about": "Get security network configuration."
+   "about": "Get security network configuration.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -81,7 +116,10 @@
    "older": [
     "/beta/auth-org/service-provider-config"
    ],
-   "about": "Get service provider configuration."
+   "about": "Get service provider configuration.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -89,12 +127,18 @@
    "older": [
     "/beta/auth-org/session-config"
    ],
-   "about": "Get auth org session configuration."
+   "about": "Get auth org session configuration.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
    "path": "/auth-users/v1/{id}",
-   "about": "Auth user details"
+   "about": "Auth user details",
+   "used": [
+    "Who may do what"
+   ]
   },
   {
    "method": "GET",
@@ -102,7 +146,10 @@
    "older": [
     "/v3/brandings"
    ],
-   "about": "List of branding items"
+   "about": "List of branding items",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -110,7 +157,10 @@
    "older": [
     "/v3/brandings"
    ],
-   "about": "Create a branding item"
+   "about": "Create a branding item",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
@@ -118,7 +168,10 @@
    "older": [
     "/v3/brandings/{name}"
    ],
-   "about": "Get a branding item"
+   "about": "Get a branding item",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PUT",
@@ -126,52 +179,82 @@
    "older": [
     "/v3/brandings/{name}"
    ],
-   "about": "Update a branding item"
+   "about": "Update a branding item",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/configuration-hub/v1/backups",
-   "about": "List backups"
+   "about": "List backups",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "GET",
    "path": "/configuration-hub/v1/backups/uploads",
-   "about": "List uploaded configurations"
+   "about": "List uploaded configurations",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "POST",
    "path": "/configuration-hub/v1/backups/uploads",
-   "about": "Upload a configuration"
+   "about": "Upload a configuration",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/configuration-hub/v1/backups/uploads/{id}",
-   "about": "Delete an uploaded configuration"
+   "about": "Delete an uploaded configuration",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "GET",
    "path": "/configuration-hub/v1/backups/uploads/{id}",
-   "about": "Get an uploaded configuration"
+   "about": "Get an uploaded configuration",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "POST",
    "path": "/configuration-hub/v1/deploys",
-   "about": "Create a deploy"
+   "about": "Create a deploy",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "GET",
    "path": "/configuration-hub/v1/deploys/{id}",
-   "about": "Get a deploy"
+   "about": "Get a deploy",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "GET",
    "path": "/configuration-hub/v1/drafts",
-   "about": "List drafts"
+   "about": "List drafts",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "POST",
    "path": "/configuration-hub/v1/scheduled-actions",
-   "about": "Create scheduled action"
+   "about": "Create scheduled action",
+   "used": [
+    "Configuration Hub"
+   ]
   },
   {
    "method": "GET",
@@ -179,7 +262,11 @@
    "older": [
     "/beta/connector-rules"
    ],
-   "about": "List connector rules"
+   "about": "List connector rules",
+   "used": [
+    "Compare and plan",
+    "Connector rule approvals"
+   ]
   },
   {
    "method": "POST",
@@ -187,7 +274,10 @@
    "older": [
     "/beta/connector-rules"
    ],
-   "about": "Create connector rule"
+   "about": "Create connector rule",
+   "used": [
+    "Connector rule approvals"
+   ]
   },
   {
    "method": "DELETE",
@@ -195,7 +285,11 @@
    "older": [
     "/beta/connector-rules/{id}"
    ],
-   "about": "Delete connector rule"
+   "about": "Delete connector rule",
+   "used": [
+    "Clean-up page",
+    "Planned deletes"
+   ]
   },
   {
    "method": "PUT",
@@ -203,12 +297,18 @@
    "older": [
     "/beta/connector-rules/{id}"
    ],
-   "about": "Update connector rule"
+   "about": "Update connector rule",
+   "used": [
+    "Connector rule approvals"
+   ]
   },
   {
    "method": "GET",
    "path": "/connector-rules/v1/{id}/draft",
    "about": "connector rule draft",
+   "used": [
+    "Connector rule approvals"
+   ],
    "unpublished": true
   },
   {
@@ -217,7 +317,10 @@
    "older": [
     "/v3/connectors"
    ],
-   "about": "Get connector list"
+   "about": "Get connector list",
+   "used": [
+    "Connector files"
+   ]
   },
   {
    "method": "POST",
@@ -226,7 +329,10 @@
     "/beta/custom-password-instructions"
    ],
    "about": "Create custom password instructions",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -235,7 +341,10 @@
     "/beta/custom-password-instructions/{id}"
    ],
    "about": "Delete custom password instructions by page id",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -244,7 +353,10 @@
     "/beta/custom-password-instructions/{id}"
    ],
    "about": "Get custom password instructions by page id",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -252,7 +364,10 @@
    "older": [
     "/beta/entitlements"
    ],
-   "about": "Gets a list of entitlements."
+   "about": "Gets a list of entitlements.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -260,22 +375,34 @@
    "older": [
     "/beta/entitlements/{id}"
    ],
-   "about": "Get an entitlement"
+   "about": "Get an entitlement",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/form-definitions/v1",
-   "about": "Creates a form definition."
+   "about": "Creates a form definition.",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/form-definitions/v1/{formDefinitionID}",
-   "about": "Return a form definition."
+   "about": "Return a form definition.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/form-definitions/v1/{formDefinitionID}",
-   "about": "Patch a form definition."
+   "about": "Patch a form definition.",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -283,7 +410,11 @@
    "older": [
     "/beta/form-definitions/{id}"
    ],
-   "about": "Deletes a form definition."
+   "about": "Deletes a form definition.",
+   "used": [
+    "Clean-up page",
+    "Planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -291,7 +422,10 @@
    "older": [
     "/v2025/generic-approvals"
    ],
-   "about": "Get approvals"
+   "about": "Get approvals",
+   "used": [
+    "Connector rule approvals"
+   ]
   },
   {
    "method": "POST",
@@ -299,7 +433,10 @@
    "older": [
     "/v2025/generic-approvals/{id}/cancel"
    ],
-   "about": "Post Approval Cancel"
+   "about": "Post Approval Cancel",
+   "used": [
+    "Connector rule approvals"
+   ]
   },
   {
    "method": "GET",
@@ -307,7 +444,11 @@
    "older": [
     "/v2025/identities"
    ],
-   "about": "List identities"
+   "about": "List identities",
+   "used": [
+    "Checks of a plan",
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -315,13 +456,19 @@
    "older": [
     "/v2025/identities/{id}"
    ],
-   "about": "Identity details"
+   "about": "Identity details",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/identities/v1/process",
    "about": "Process a list of identityids",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Checks before and after a deployment"
+   ]
   },
   {
    "method": "GET",
@@ -329,7 +476,11 @@
    "older": [
     "/beta/identity-attributes"
    ],
-   "about": "List identity attributes"
+   "about": "List identity attributes",
+   "used": [
+    "Checks of a plan",
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -337,7 +488,10 @@
    "older": [
     "/beta/identity-attributes"
    ],
-   "about": "Create identity attribute"
+   "about": "Create identity attribute",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -345,7 +499,10 @@
    "older": [
     "/beta/identity-attributes/{name}"
    ],
-   "about": "Delete identity attribute"
+   "about": "Delete identity attribute",
+   "used": [
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "PUT",
@@ -353,42 +510,66 @@
    "older": [
     "/beta/identity-attributes/{name}"
    ],
-   "about": "Update identity attribute"
+   "about": "Update identity attribute",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/identity-profiles/v1/{identity-profile-id}",
-   "about": "Delete identity profile"
+   "about": "Delete identity profile",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
    "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states",
-   "about": "Lists lifecyclestates"
+   "about": "Lists lifecyclestates",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states",
-   "about": "Create lifecycle state"
+   "about": "Create lifecycle state",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states/{lifecycle-state-id}",
-   "about": "Delete lifecycle state"
+   "about": "Delete lifecycle state",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
    "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states/{lifecycle-state-id}",
-   "about": "Get lifecycle state"
+   "about": "Get lifecycle state",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/identity-profiles/v1/{identity-profile-id}/lifecycle-states/{lifecycle-state-id}",
-   "about": "Update lifecycle state"
+   "about": "Update lifecycle state",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
    "path": "/identity-profiles/v1/identity-preview",
-   "about": "Generate identity profile preview"
+   "about": "Generate identity profile preview",
+   "used": [
+    "Who is affected"
+   ]
   },
   {
    "method": "GET",
@@ -396,7 +577,11 @@
    "older": [
     "/beta/launchers"
    ],
-   "about": "List all launchers for tenant"
+   "about": "List all launchers for tenant",
+   "used": [
+    "Clean-up page",
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -404,7 +589,10 @@
    "older": [
     "/beta/launchers"
    ],
-   "about": "Create launcher"
+   "about": "Create launcher",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -412,7 +600,11 @@
    "older": [
     "/beta/launchers/{id}"
    ],
-   "about": "Delete launcher"
+   "about": "Delete launcher",
+   "used": [
+    "Clean-up page",
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -420,7 +612,11 @@
    "older": [
     "/beta/managed-clusters"
    ],
-   "about": "Get managed clusters"
+   "about": "Get managed clusters",
+   "used": [
+    "Checks of a plan",
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -428,7 +624,10 @@
    "older": [
     "/beta/notification-templates"
    ],
-   "about": "List notification templates"
+   "about": "List notification templates",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -436,7 +635,10 @@
    "older": [
     "/beta/notification-templates"
    ],
-   "about": "Create notification template"
+   "about": "Create notification template",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
@@ -444,12 +646,19 @@
    "older": [
     "/beta/notification-templates/bulk-delete"
    ],
-   "about": "Bulk delete notification templates"
+   "about": "Bulk delete notification templates",
+   "used": [
+    "Clean-up page",
+    "Planned deletes"
+   ]
   },
   {
    "method": "GET",
    "path": "/org-config/v1",
-   "about": "Get org config settings"
+   "about": "Get org config settings",
+   "used": [
+    "End date of the connection"
+   ]
   },
   {
    "method": "GET",
@@ -457,7 +666,10 @@
    "older": [
     "/v2025/parameter-storage/attestation"
    ],
-   "about": "Get an attestation document."
+   "about": "Get an attestation document.",
+   "used": [
+    "Credentials page"
+   ]
   },
   {
    "method": "GET",
@@ -465,7 +677,11 @@
    "older": [
     "/v2025/parameter-storage/parameters"
    ],
-   "about": "Query stored parameters."
+   "about": "Query stored parameters.",
+   "used": [
+    "Compare and plan",
+    "Credentials page"
+   ]
   },
   {
    "method": "POST",
@@ -473,7 +689,10 @@
    "older": [
     "/v2025/parameter-storage/parameters"
    ],
-   "about": "Add a new parameter."
+   "about": "Add a new parameter.",
+   "used": [
+    "Credentials page"
+   ]
   },
   {
    "method": "PATCH",
@@ -481,7 +700,10 @@
    "older": [
     "/v2025/parameter-storage/parameters/{id}"
    ],
-   "about": "Update a parameter."
+   "about": "Update a parameter.",
+   "used": [
+    "Credentials page"
+   ]
   },
   {
    "method": "GET",
@@ -489,7 +711,10 @@
    "older": [
     "/beta/password-org-config"
    ],
-   "about": "Get password org config"
+   "about": "Get password org config",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -498,7 +723,10 @@
     "/beta/password-policies"
    ],
    "about": "List password policies",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -507,13 +735,19 @@
     "/beta/password-policies"
    ],
    "about": "Create password policy",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/password-policies/v1/{id}",
    "about": "Delete password policy by id",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "PUT",
@@ -522,12 +756,19 @@
     "/beta/password-policies/{id}"
    ],
    "about": "Update password policy by id",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/personal-access-tokens/v1",
-   "about": "List personal access tokens"
+   "about": "List personal access tokens",
+   "used": [
+    "Checks of a plan",
+    "End date of the connection"
+   ]
   },
   {
    "method": "GET",
@@ -537,6 +778,9 @@
    ],
    "about": "custom connectors",
    "experimental": true,
+   "used": [
+    "Compare and plan"
+   ],
    "unpublished": true
   },
   {
@@ -547,6 +791,9 @@
    ],
    "about": "custom connectors",
    "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ],
    "unpublished": true
   },
   {
@@ -557,6 +804,9 @@
    ],
    "about": "custom connector",
    "experimental": true,
+   "used": [
+    "Roll back and planned deletes"
+   ],
    "unpublished": true
   },
   {
@@ -567,6 +817,9 @@
    ],
    "about": "custom connector tags",
    "experimental": true,
+   "used": [
+    "Connector files"
+   ],
    "unpublished": true
   },
   {
@@ -577,6 +830,9 @@
    ],
    "about": "custom connector tag",
    "experimental": true,
+   "used": [
+    "Connector files"
+   ],
    "unpublished": true
   },
   {
@@ -587,6 +843,9 @@
    ],
    "about": "custom connector version",
    "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ],
    "unpublished": true
   },
   {
@@ -595,42 +854,74 @@
    "older": [
     "/v3/public-identities-config"
    ],
-   "about": "Get the public identities configuration"
+   "about": "Get the public identities configuration",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/roles/v1",
-   "about": "Create a role"
+   "about": "Create a role",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/roles/v1/{id}",
-   "about": "Delete a role"
+   "about": "Delete a role",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
    "path": "/roles/v1/{id}",
-   "about": "Get a role"
+   "about": "Get a role",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/roles/v1/{id}",
-   "about": "Patch a specified role"
+   "about": "Patch a specified role",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
    "path": "/roles/v1/bulk-delete",
-   "about": "Delete role(s)"
+   "about": "Delete role(s)",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "POST",
    "path": "/search/v1",
-   "about": "Perform search"
+   "about": "Perform search",
+   "used": [
+    "Changes made outside the app",
+    "Checks before and after a deployment",
+    "Checks of a plan",
+    "Deploy and roll back",
+    "Who is affected",
+    "Who may do what"
+   ]
   },
   {
    "method": "POST",
    "path": "/search/v1/count",
-   "about": "Count documents satisfying a query"
+   "about": "Count documents satisfying a query",
+   "used": [
+    "Checks before and after a deployment",
+    "Checks of a plan",
+    "Deploy and roll back",
+    "Planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -638,7 +929,10 @@
    "older": [
     "/v3/segments"
    ],
-   "about": "List segments"
+   "about": "List segments",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -646,7 +940,10 @@
    "older": [
     "/v3/service-desk-integrations"
    ],
-   "about": "List existing service desk integrations"
+   "about": "List existing service desk integrations",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -654,7 +951,10 @@
    "older": [
     "/v3/service-desk-integrations/{id}"
    ],
-   "about": "Get a service desk integration"
+   "about": "Get a service desk integration",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -662,50 +962,78 @@
    "older": [
     "/v3/service-desk-integrations/types"
    ],
-   "about": "List service desk integration types"
+   "about": "List service desk integration types",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/sod-policies/v1",
-   "about": "Create sod policy"
+   "about": "Create sod policy",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/sod-policies/v1/{id}",
-   "about": "Delete sod policy by id"
+   "about": "Delete sod policy by id",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/sod-policies/v1/{id}",
-   "about": "Patch sod policy by id"
+   "about": "Patch sod policy by id",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "PUT",
    "path": "/sod-policies/v1/{id}",
-   "about": "Update sod policy by id"
+   "about": "Update sod policy by id",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
    "path": "/sod-violations/v1/predict",
-   "about": "Predict sod violations for identity."
+   "about": "Predict sod violations for identity.",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/source-subtypes/v1",
    "about": "Retrieve all subtypes",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Clean-up page",
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/source-subtypes/v1",
    "about": "Create subtype",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/source-subtypes/v1/{id}",
    "about": "Patch subtype by ID",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
@@ -713,7 +1041,12 @@
    "older": [
     "/v3/sources"
    ],
-   "about": "Lists all sources in identitynow."
+   "about": "Lists all sources in identitynow.",
+   "used": [
+    "Checks before and after a deployment",
+    "Compare and plan",
+    "Credentials page"
+   ]
   },
   {
    "method": "POST",
@@ -721,7 +1054,10 @@
    "older": [
     "/v3/sources"
    ],
-   "about": "Creates a source in identitynow."
+   "about": "Creates a source in identitynow.",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -729,7 +1065,11 @@
    "older": [
     "/v3/sources/{id}"
    ],
-   "about": "Delete source by id"
+   "about": "Delete source by id",
+   "used": [
+    "Clean-up page",
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -737,7 +1077,12 @@
    "older": [
     "/v3/sources/{id}"
    ],
-   "about": "Get source by id"
+   "about": "Get source by id",
+   "used": [
+    "Compare and plan",
+    "Connector files",
+    "Credentials page"
+   ]
   },
   {
    "method": "PATCH",
@@ -745,7 +1090,11 @@
    "older": [
     "/v3/sources/{id}"
    ],
-   "about": "Update source (partial)"
+   "about": "Update source (partial)",
+   "used": [
+    "Credentials page",
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
@@ -754,7 +1103,10 @@
     "/beta/sources/{id}/attribute-sync-config"
    ],
    "about": "Attribute sync config",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -762,7 +1114,11 @@
    "older": [
     "/v3/sources/{id}/connector/test-configuration"
    ],
-   "about": "Test configuration for source connector"
+   "about": "Test configuration for source connector",
+   "used": [
+    "Checks before and after a deployment",
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
@@ -770,7 +1126,10 @@
    "older": [
     "/beta/sources/{id}/correlation-config"
    ],
-   "about": "Get source correlation configuration"
+   "about": "Get source correlation configuration",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PUT",
@@ -778,7 +1137,10 @@
    "older": [
     "/beta/sources/{id}/correlation-config"
    ],
-   "about": "Update source correlation configuration"
+   "about": "Update source correlation configuration",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -787,7 +1149,10 @@
     "/beta/sources/{id}/machine-account-mappings"
    ],
    "about": "Delete source\\'s machine account mappings",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -796,7 +1161,10 @@
     "/beta/sources/{id}/machine-account-mappings"
    ],
    "about": "Machine account mapping for source",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -805,7 +1173,10 @@
     "/beta/sources/{id}/machine-account-mappings"
    ],
    "about": "Create machine account mappings",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "PUT",
@@ -815,6 +1186,9 @@
    ],
    "about": "source machine mappings set",
    "experimental": true,
+   "used": [
+    "Deploy and roll back"
+   ],
    "unpublished": true
   },
   {
@@ -824,7 +1198,10 @@
     "/beta/sources/{id}/machine-classification-config"
    ],
    "about": "Machine classification config for source",
-   "experimental": true
+   "experimental": true,
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -832,7 +1209,10 @@
    "older": [
     "/beta/sources/{id}/native-change-detection-config"
    ],
-   "about": "Native change detection configuration"
+   "about": "Native change detection configuration",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -840,7 +1220,10 @@
    "older": [
     "/v3/sources/{id}/provisioning-policies"
    ],
-   "about": "Lists provisioningpolicies"
+   "about": "Lists provisioningpolicies",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -848,7 +1231,10 @@
    "older": [
     "/v3/sources/{id}/provisioning-policies"
    ],
-   "about": "Create provisioning policy"
+   "about": "Create provisioning policy",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -856,7 +1242,10 @@
    "older": [
     "/v3/sources/{id}/provisioning-policies/{usageType}"
    ],
-   "about": "Delete provisioning policy by usagetype"
+   "about": "Delete provisioning policy by usagetype",
+   "used": [
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "PUT",
@@ -864,7 +1253,10 @@
    "older": [
     "/v3/sources/{id}/provisioning-policies/{usageType}"
    ],
-   "about": "Update provisioning policy by usagetype"
+   "about": "Update provisioning policy by usagetype",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
@@ -872,7 +1264,10 @@
    "older": [
     "/beta/sources/{id}/schedules"
    ],
-   "about": "List schedules on source"
+   "about": "List schedules on source",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -880,7 +1275,10 @@
    "older": [
     "/beta/sources/{id}/schedules"
    ],
-   "about": "Create schedule on source"
+   "about": "Create schedule on source",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "PATCH",
@@ -888,7 +1286,10 @@
    "older": [
     "/beta/sources/{id}/schedules/{type}"
    ],
-   "about": "Update source schedule (partial)"
+   "about": "Update source schedule (partial)",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
@@ -896,7 +1297,10 @@
    "older": [
     "/v3/sources/{id}/schemas"
    ],
-   "about": "List schemas on source"
+   "about": "List schemas on source",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
@@ -904,7 +1308,10 @@
    "older": [
     "/v3/sources/{id}/schemas"
    ],
-   "about": "Create schema on source"
+   "about": "Create schema on source",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -912,7 +1319,10 @@
    "older": [
     "/v3/sources/{id}/schemas/{schemaId}"
    ],
-   "about": "Delete source schema by id"
+   "about": "Delete source schema by id",
+   "used": [
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "PUT",
@@ -920,7 +1330,10 @@
    "older": [
     "/v3/sources/{id}/schemas/{schemaId}"
    ],
-   "about": "Update source schema (full)"
+   "about": "Update source schema (full)",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
@@ -928,57 +1341,90 @@
    "older": [
     "/v3/sources/{id}/upload-connector-file"
    ],
-   "about": "Upload connector file to source"
+   "about": "Upload connector file to source",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "POST",
    "path": "/sources/v1/{sourceId}/connector/check-connection",
-   "about": "Check connection for source connector."
+   "about": "Check connection for source connector.",
+   "used": [
+    "Checks before and after a deployment"
+   ]
   },
   {
    "method": "POST",
    "path": "/sources/v1/{sourceId}/connector/ping-cluster",
-   "about": "Ping cluster for source connector"
+   "about": "Ping cluster for source connector",
+   "used": [
+    "Checks before and after a deployment"
+   ]
   },
   {
    "method": "POST",
    "path": "/sp-config/v1/export",
-   "about": "Initiates configuration objects export job"
+   "about": "Initiates configuration objects export job",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/sp-config/v1/export/{id}",
-   "about": "Get export job status"
+   "about": "Get export job status",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
    "path": "/sp-config/v1/export/{id}/download",
-   "about": "Download export job result."
+   "about": "Download export job result.",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "POST",
    "path": "/sp-config/v1/import",
-   "about": "Initiates configuration objects import job"
+   "about": "Initiates configuration objects import job",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/sp-config/v1/import/{id}",
-   "about": "Get import job status"
+   "about": "Get import job status",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
    "path": "/sp-config/v1/import/{id}/download",
-   "about": "Download import job result"
+   "about": "Download import job result",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
    "path": "/task-status/v1",
-   "about": "Retrieve task status list"
+   "about": "Retrieve task status list",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
    "path": "/task-status/v1/{id}",
-   "about": "Get task status by id"
+   "about": "Get task status by id",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
@@ -986,7 +1432,11 @@
    "older": [
     "/v3/transforms"
    ],
-   "about": "List transforms"
+   "about": "List transforms",
+   "used": [
+    "Lock on the settings",
+    "Who is affected"
+   ]
   },
   {
    "method": "POST",
@@ -994,7 +1444,10 @@
    "older": [
     "/v3/transforms"
    ],
-   "about": "Create transform"
+   "about": "Create transform",
+   "used": [
+    "Lock on the settings"
+   ]
   },
   {
    "method": "DELETE",
@@ -1002,7 +1455,12 @@
    "older": [
     "/v3/transforms/{id}"
    ],
-   "about": "Delete a transform"
+   "about": "Delete a transform",
+   "used": [
+    "Clean-up page",
+    "Lock on the settings",
+    "Planned deletes"
+   ]
   },
   {
    "method": "PUT",
@@ -1010,7 +1468,10 @@
    "older": [
     "/v3/transforms/{id}"
    ],
-   "about": "Update a transform"
+   "about": "Update a transform",
+   "used": [
+    "Lock on the settings"
+   ]
   },
   {
    "method": "GET",
@@ -1018,12 +1479,18 @@
    "older": [
     "/beta/trigger-subscriptions"
    ],
-   "about": "List subscriptions"
+   "about": "List subscriptions",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/trigger-subscriptions/v1/{id}",
-   "about": "Delete a subscription"
+   "about": "Delete a subscription",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
@@ -1031,7 +1498,10 @@
    "older": [
     "/v3/workflow-library/actions"
    ],
-   "about": "List workflow library actions"
+   "about": "List workflow library actions",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -1039,7 +1509,10 @@
    "older": [
     "/v3/workflow-library/triggers"
    ],
-   "about": "List workflow library triggers"
+   "about": "List workflow library triggers",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "GET",
@@ -1047,7 +1520,10 @@
    "older": [
     "/v3/workflows"
    ],
-   "about": "List workflows"
+   "about": "List workflows",
+   "used": [
+    "Credentials page"
+   ]
   },
   {
    "method": "POST",
@@ -1055,7 +1531,10 @@
    "older": [
     "/v3/workflows"
    ],
-   "about": "Create workflow"
+   "about": "Create workflow",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
@@ -1063,7 +1542,12 @@
    "older": [
     "/v3/workflows/{id}"
    ],
-   "about": "Delete workflow by id"
+   "about": "Delete workflow by id",
+   "used": [
+    "Clean-up page",
+    "Planned deletes",
+    "Roll back and planned deletes"
+   ]
   },
   {
    "method": "GET",
@@ -1071,7 +1555,11 @@
    "older": [
     "/v3/workflows/{id}"
    ],
-   "about": "Get workflow by id"
+   "about": "Get workflow by id",
+   "used": [
+    "Compare and plan",
+    "Credentials page"
+   ]
   },
   {
    "method": "PATCH",
@@ -1079,7 +1567,12 @@
    "older": [
     "/v3/workflows/{id}"
    ],
-   "about": "Patch workflow"
+   "about": "Patch workflow",
+   "used": [
+    "Clean-up page",
+    "Deploy and roll back",
+    "Planned deletes"
+   ]
   },
   {
    "method": "PUT",
@@ -1087,37 +1580,58 @@
    "older": [
     "/v3/workflows/{id}"
    ],
-   "about": "Update workflow"
+   "about": "Update workflow",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/workgroups/v1",
-   "about": "List governance groups"
+   "about": "List governance groups",
+   "used": [
+    "Who may do what"
+   ]
   },
   {
    "method": "POST",
    "path": "/workgroups/v1",
-   "about": "Create a new governance group."
+   "about": "Create a new governance group.",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "DELETE",
    "path": "/workgroups/v1/{id}",
-   "about": "Delete a governance group"
+   "about": "Delete a governance group",
+   "used": [
+    "Clean-up page"
+   ]
   },
   {
    "method": "GET",
    "path": "/workgroups/v1/{id}",
-   "about": "Get governance group by id"
+   "about": "Get governance group by id",
+   "used": [
+    "Compare and plan"
+   ]
   },
   {
    "method": "PATCH",
    "path": "/workgroups/v1/{id}",
-   "about": "Patch a governance group"
+   "about": "Patch a governance group",
+   "used": [
+    "Deploy and roll back"
+   ]
   },
   {
    "method": "GET",
    "path": "/workgroups/v1/{workgroupId}/members",
-   "about": "List governance group members"
+   "about": "List governance group members",
+   "used": [
+    "Who may do what"
+   ]
   }
  ]
 }

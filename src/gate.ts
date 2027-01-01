@@ -21,7 +21,7 @@ import * as tls from 'node:tls';
 import { join } from 'node:path';
 import { IscClient, retryAfterSeconds, sleep, useGate } from './client';
 import {
-  Classified, Evidence, LimitObservation, Observations, blankObservations, classify, endpointKey, loadRules,
+  Classified, Evidence, LimitObservation, Observations, blankObservations, classify, endpointKey, isReserve, loadRules,
   noteFeatureOff, noteNotice, readObservations, updateObservations,
 } from './platform';
 import * as rl from './ratelimit';
@@ -302,7 +302,7 @@ async function afterAnswer(client: IscClient, config: any, status: number, heade
     // X-Deprecated: true is the header SailPoint documents; Deprecation and Sunset are sent by some services.
     for (const h of ['x-deprecated', 'deprecation', 'sunset']) {
       if (h === 'x-deprecated' && String(headers?.[h] ?? '').toLowerCase() !== 'true') continue;
-      if (headers?.[h] && !seenOnce.has(`dep:${tenant}:${ep}`)) {
+      if (headers?.[h] && !seenOnce.has(`dep:${tenant}:${ep}`) && !isReserve(ep.slice(ep.indexOf(' ') + 1), dataDirNow())) {
         seenOnce.add(`dep:${tenant}:${ep}`);
         await changeObservations(tenant, (o) => {
           noteNotice(o, {

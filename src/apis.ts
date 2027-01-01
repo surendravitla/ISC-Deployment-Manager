@@ -6,10 +6,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { IscClient } from './client';
 import { changeObservations, observationsOf } from './gate';
-import { bundledRules } from './platform';
+import { bundledRules, loadRules } from './platform';
 import { makeDir, writeAtomic } from './shared';
 
-export interface ApiCall { method: string; path: string; about: string; older?: string[]; experimental?: boolean; deprecated?: boolean; unpublished?: boolean }
+export interface ApiCall { method: string; path: string; about: string; older?: string[]; experimental?: boolean; deprecated?: boolean; unpublished?: boolean; /** The parts of the app that make the call. */ used?: string[] }
 type State = 'answers' | 'older' | 'gone';
 export interface ApiCheck { at: string; states: Record<string, State> }
 
@@ -76,12 +76,14 @@ export async function checkApis(dataDir: string, clients: IscClient[], at = new 
   return news;
 }
 
-export interface ApiView { calls: (ApiCall & { troubles: { tenant: string; state: State }[] })[]; checked: { tenant: string; at: string }[] }
+export interface ApiView { /** When SailPoint switches the older addresses off, as it has published it. */ olderEnd?: string; calls: (ApiCall & { ends?: string; troubles: { tenant: string; state: State }[] })[]; checked: { tenant: string; at: string }[] }
 /** For Settings, SailPoint platform. */
 export function apiView(dataDir: string): ApiView {
   const checks = Object.entries(lastApiChecks(dataDir));
+  const d = (loadRules(dataDir) as { deprecations?: { api_paths?: { pattern: string; until?: string }[]; calls?: Record<string, string>; no_date?: string } }).deprecations ?? {};
   return {
-    calls: apiCalls().map((c) => ({ ...c, troubles: checks.flatMap(([tenant, k]) => { const state = c.method === 'GET' ? k.states[c.path] : undefined; return state && state !== 'answers' ? [{ tenant, state }] : []; }) })),
+    olderEnd: d.api_paths?.find((r) => r.until)?.until,
+    calls: apiCalls().map((c) => ({ ...c, ...(c.deprecated ? { ends: d.calls?.[c.path] ?? d.no_date } : {}), troubles: checks.flatMap(([tenant, k]) => { const state = c.method === 'GET' ? k.states[c.path] : undefined; return state && state !== 'answers' ? [{ tenant, state }] : []; }) })),
     checked: checks.map(([tenant, k]) => ({ tenant, at: k.at })),
   };
 }

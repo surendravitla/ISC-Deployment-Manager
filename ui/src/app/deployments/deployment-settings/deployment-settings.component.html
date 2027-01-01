@@ -1056,15 +1056,16 @@
           @if (platform()?.apis; as a) {
             <h3>SailPoint APIs this app uses</h3>
             <p class="quiet">{{ a.calls.length }} calls{{ apiCounts() }}. Once a day the app asks each tenant whether the lists it reads still answer, and emails the admins when one changed.
-              @for (c of a.checked; track c.tenant) { {{ c.tenant }}: last asked {{ c.at | date: 'd MMM, HH:mm' }}. }</p>
+              @for (c of a.checked; track c.tenant) { {{ c.tenant }}: last asked {{ c.at | date: 'd MMM, HH:mm' }}. }
+              @if (a.olderEnd) { Where a tenant does not have a new address yet, the app uses the older one (/v3 or /beta). SailPoint switches those off in {{ a.olderEnd }}. }</p>
             @for (c of apiTroubles(); track c.method + c.path) {
-              <div class="noted"><app-icon name="alert" /><span><strong>{{ c.about || c.path }}</strong> @if (c.deprecated) { SailPoint marks it as ending. {{ c.older?.length ? 'The app tries the next address when it is gone.' : '' }} } @for (t of c.troubles; track t.tenant) { {{ t.tenant }}: {{ t.state === 'gone' ? 'this tenant does not have it, so what uses it is not available there.' : 'only the older address answers there.' }} } <span class="sub mono">{{ c.method }} {{ c.path }}</span></span></div>
+              <div class="noted"><app-icon name="alert" /><span><strong>{{ c.about || c.path }}</strong> @if (c.deprecated) { SailPoint marks it as ending. {{ c.ends }} {{ c.older?.length ? 'The app uses the next address by itself when this one is gone.' : '' }} } @for (t of c.troubles; track t.tenant) { {{ t.tenant }}: {{ t.state === 'gone' ? 'this tenant does not have it, so what uses it is not available there.' : 'only the older address answers there.' }} } <span class="sub mono">{{ c.method }} {{ c.path }}</span></span></div>
             }
             <details><summary>Show all of them</summary>
-              <div class="scroll whole" tabindex="0" role="region" aria-label="SailPoint APIs this app uses"><table class="table w600 stacks">
-                <thead><tr><th scope="col">What for</th><th scope="col">Call</th><th scope="col">State</th></tr></thead>
+              <div class="scroll whole" tabindex="0" role="region" aria-label="SailPoint APIs this app uses"><table class="table w760 stacks">
+                <thead><tr><th scope="col">What for</th><th scope="col">Call</th><th scope="col">Where the app uses it</th><th scope="col">How long it works</th></tr></thead>
                 <tbody>@for (c of a.calls; track c.method + c.path) {
-                  <tr><td data-label="What for">{{ c.about }}</td><td data-label="Call" class="mono">{{ c.method }} {{ c.path }}</td><td data-label="State">{{ c.deprecated ? 'Ending' : c.experimental ? 'Experimental: SailPoint may change it' : 'Current' }}</td></tr>
+                  <tr><td data-label="What for">{{ c.about }}</td><td data-label="Call" class="mono">{{ c.method }} {{ c.path }}</td><td data-label="Where the app uses it">{{ c.used?.join(', ') }}</td><td data-label="How long it works">{{ c.deprecated ? 'Ending. ' + (c.ends ?? '') : c.experimental ? 'Experimental: SailPoint may change it' : 'No end planned' }}</td></tr>
                 }</tbody>
               </table></div>
             </details>
@@ -1094,7 +1095,7 @@
                   </span></div>
               }
               @for (n of t.notices; track n.id) {
-                <div class="noted"><app-icon name="info" />                  <span>{{ n.plain }} <span class="sub">{{ n.next }} Seen {{ n.count }} time{{ n.count === 1 ? '' : 's' }}, last {{ n.lastSeen.slice(0, 10) }}.</span>
+                <div class="noted"><app-icon name="info" />                  <span>{{ n.plain }} <span class="sub">{{ n.next }} Last seen {{ n.lastSeen.slice(0, 10) }}.</span>
                     @if (pv.canChange) {
                       <button class="btn" type="button" [disabled]="platformBusy()" (click)="changePlatform({ tenant: t.tenant, action: 'dismiss', notice: n.id }, 'Dismissed.')">Dismiss</button>
                     }

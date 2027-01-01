@@ -77,7 +77,7 @@ import { Found, Place, PlaceResult, ReplaceState, checkByHand, findPlaces, repla
 import { FILE_ONLY, SettingsView, lastSettingsChange, readSettings, validateSettings, versionOf, writeSettings, acceptOutsideChange, confirmSettings, settingsChangedOutside, noteSettings } from './settings';
 import { AuditEvent, Run, canonicalHash, now } from './run';
 import { allowanceOf, applyNetwork, changeObservations, configureGate, observationsOf, publishedUse, restoreAllowance } from './gate';
-import { loadRules, markFeatureFixed, useRulesFrom } from './platform';
+import { isReserve, loadRules, markFeatureFixed, useRulesFrom } from './platform';
 import { countByType, namesByType } from './visibility';
 import { configureRateLimits, moment } from './ratelimit';
 import { refsTo } from './objectapi';
@@ -3381,7 +3381,9 @@ export async function getPlatform(o: EngineOptions, viewer: Viewer | null): Prom
   const policy = policyOf(o);
   const dir = join(dataDirOf(o), 'observations');
   const names = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => f.slice(0, -5)) : [];
-  const tenants = names.sort().map((name) => {
+  // A tenant the app talked to once and isn't connected to any more keeps its file, and is not shown.
+  const connected = new Set(sailpointConnections(o).map((c) => c.client.tenantName.toLowerCase()));
+  const tenants = names.filter((n) => connected.has((observationsOf(n).tenant || n).toLowerCase())).sort().map((name) => {
     const obs = observationsOf(name);
     const t = obs.tenant || name;
     return {
@@ -3399,7 +3401,8 @@ export async function getPlatform(o: EngineOptions, viewer: Viewer | null): Prom
           refusalDays: l.surpriseDays, lasting: !!l.lasting, lastSeen: l.lastSeen,
         };
       }),
-      notices: Object.values(obs.notices).filter((n) => !n.id.startsWith('feature:') && !n.id.startsWith('limit:'))
+      notices: Object.values(obs.notices).filter((n) => !n.id.startsWith('feature:') && !n.id.startsWith('limit:')
+        && !(n.id.startsWith('deprecated:') && isReserve(n.id.slice(n.id.indexOf(' ') + 1), dataDirOf(o))))
         .map((n) => ({ id: n.id, kind: n.kind, plain: n.plain, next: n.next, firstSeen: n.firstSeen, lastSeen: n.lastSeen, count: n.count })),
     };
   });

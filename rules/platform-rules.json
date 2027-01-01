@@ -958,7 +958,7 @@
     "unlock-account:finish"
   ],
   "deprecations": {
-    "about": "What the plan's deprecation notes look for. api_paths: a regular expression for the start of a SailPoint API path, looked for in the text of every object after a SailPoint API host or a {{...}} value, and in the paths the app calls itself. text: other patterns, each for the listed object types (all types when the list is empty). Add to these lists as SailPoint announces retirements; nothing here stops a deployment.",
+    "about": "What the plan's deprecation notes look for. api_paths: a regular expression for the start of a SailPoint API path, looked for in the text of every object after a SailPoint API host or a {{...}} value, and in the paths the app calls itself. text: other patterns, each for the listed object types (all types when the list is empty). until: when SailPoint switches them off, for the list of APIs in Settings. calls: the end of a single call, by its path, as SailPoint announced it; no_date: said of a call that is marked as ending without one. Add to these lists as SailPoint announces retirements; nothing here stops a deployment.",
     "host": "(?:\\.api\\.[a-z0-9.-]+|\\}\\})",
     "api_paths": [
       {
@@ -969,9 +969,12 @@
       {
         "pattern": "/(?:beta|v3|v20[0-9]{2})/",
         "name": "the Beta, V3 or a yearly API",
-        "note": "SailPoint ends support for the Beta, V3 and yearly API collections in the second quarter of 2028 and switches them off in the first quarter of 2029; the replacement is the path of the service, for example /workflows/v1."
+        "note": "SailPoint ends support for the Beta, V3 and yearly API collections in the second quarter of 2028 and switches them off in the first quarter of 2029; the replacement is the path of the service, for example /workflows/v1.",
+        "until": "the first quarter of 2029"
       }
     ],
+    "no_date": "No date given yet. SailPoint keeps an address for two years after the next version is ready.",
+    "calls": {},
     "text": []
   }
 }

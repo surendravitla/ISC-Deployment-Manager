@@ -36,17 +36,28 @@ function published(sdk) {
   return out;
 }
 
+/** What a part of the code is for, in the words of the screens. A file that is not named here reads what a comparison or a plan needs. */
+const PARTS = {
+  cleanup: 'Clean-up page', credentials: 'Credentials page', deletes: 'Planned deletes', ruleapproval: 'Connector rule approvals', impact: 'Who is affected', named: 'Who is affected',
+  sanity: 'Checks before and after a deployment', smoke: 'Checks before and after a deployment', expiry: 'End date of the connection', settingslock: 'Lock on the settings', oneway: 'Lock on the settings',
+  tenantdrift: 'Changes made outside the app', roles: 'Who may do what', connectors: 'Connector files', visibility: 'Checks of a plan', planchecks: 'Checks of a plan', refusals: 'Checks of a plan', slowdown: 'Limits of SailPoint',
+  confighub: 'Configuration Hub',
+};
+const partOf = (file, method) => PARTS[file] ?? (method === 'GET' ? 'Compare and plan' : method === 'DELETE' ? 'Roll back and planned deletes' : 'Deploy and roll back');
+
 /** What the code calls: operations of the client by name, paths by hand, and named paths of the rules file. */
 function used(ops) {
   const rules = JSON.parse(readFileSync(join(HOME, 'rules', 'platform-rules.json'), 'utf8')), calls = new Map();
+  let file = '';
   const add = (method, paths, given = {}) => {
     const key = `${method} ${same(paths[0])}`, had = calls.get(key), known = [...ops.values()].find((o) => o.method === method && same(o.path) === same(paths[0]));
     calls.set(key, { method, path: paths[0], ...(paths.length > 1 || had?.older ? { older: [...new Set([...(had?.older ?? []), ...paths.slice(1)])] } : {}),
-      about: known?.about ?? had?.about ?? given.about ?? '', ...((known ? known.experimental : given.experimental || had?.experimental) ? { experimental: true } : {}), ...(known?.deprecated ? { deprecated: true } : {}) });
+      about: known?.about ?? had?.about ?? given.about ?? '', ...((known ? known.experimental : given.experimental || had?.experimental) ? { experimental: true } : {}), ...(known?.deprecated ? { deprecated: true } : {}), used: [...new Set([...(had?.used ?? []), partOf(file, method)])].sort() });
   };
   const src = join(HOME, 'src');
   for (const f of readdirSync(src).filter((x) => x.endsWith('.ts'))) {
     const text = readFileSync(join(src, f), 'utf8');
+    file = f.replace(/\.ts$/, '');
     for (const m of text.matchAll(/\.(\w+V\d+)\(/g)) { const o = ops.get(m[1]); if (o) add(o.method, [o.path], o); }
     for (const m of text.matchAll(/'(GET|POST|PUT|PATCH|DELETE)', '(\/(?!deployments\b)[a-z][^'?]*)'/g)) add(m[1], [m[2]]);
     for (const m of text.matchAll(/\bget(?:<[^()]*>)?\('[^']*', '(\/(?!deployments\b)[a-z][^'?]*)'/g)) add('GET', [m[1]]);
@@ -54,6 +65,7 @@ function used(ops) {
     for (const m of text.matchAll(/(?:getNamed|listNamed)(?:<[^()]*>)?\([^,()]+, (?:'[^']*'|`[^`]*`|"[^"]*"), '(\w+)'/g)) named('GET', m[1]);
     for (const m of text.matchAll(/callNamed(?:<[^()]*>)?\([^,()]+, (?:'[^']*'|`[^`]*`|"[^"]*"), '(\w+)', '(\w+)'/g)) named(m[1], m[2]);
   }
+  file = '';
   // Names the code puts together while it runs (settings of a tenant, details of a source): listed as read, which every one of them is.
   for (const [name, p] of Object.entries(rules.endpoints)) if (Array.isArray(p) && ![...calls.values()].some((c) => same(c.path) === same(p[0]))) {
     add('GET', p, { about: name.replace(/_/g, ' '), experimental: !!rules.endpoint_headers[name]?.['X-SailPoint-Experimental'] });

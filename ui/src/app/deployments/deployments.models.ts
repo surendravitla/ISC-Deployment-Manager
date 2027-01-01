@@ -741,7 +741,7 @@ export interface PlatformView {
   published?: { tenant: string; calls: { call: string; per: number; minutes: number; keptTo: number; used: number }[] }[];
   rulesVersion: string;
   canChange: boolean;
-  apis?: { calls: { method: string; path: string; about: string; older?: string[]; experimental?: boolean; deprecated?: boolean; troubles: { tenant: string; state: 'older' | 'gone' }[] }[]; checked: { tenant: string; at: string }[] };
+  apis?: { olderEnd?: string; calls: { method: string; path: string; about: string; older?: string[]; experimental?: boolean; deprecated?: boolean; used?: string[]; ends?: string; troubles: { tenant: string; state: 'older' | 'gone' }[] }[]; checked: { tenant: string; at: string }[] };
 }
 
 /** A person in the target chosen as owner in place of a sandbox owner the target doesn't have. */
