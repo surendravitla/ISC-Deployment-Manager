@@ -32,7 +32,7 @@ const laptop=(name,port)=>{const L={name,port,url:'http://localhost:'+port,jar:{
 const A=laptop('LAPTOP-A',4101),B=laptop('LAPTOP-B',4102);
 await A.start();await B.start();
 check('author signs in on A',await A.sign('mei.chen')==='mei.chen');check('manager signs in on B',await B.sign('sam.lead')==='sam.lead');
-let s=await A.get('/settings');s.settings.people={...s.settings.people,admins:{groups:[],users:['mei.chen']},authors:{groups:[],users:['mei.chen','sam.lead']},approvers:{groups:[],users:['sam.lead','mei.chen']},deployers:{groups:[],users:['mei.chen','sam.lead']},viewers:{groups:[],users:[]},min_approvals:1,forbid_self_approval:true,forbid_approver_as_deployer:false};s.settings.checks={...s.settings.checks,verify_wait_seconds:0};
+let s=await A.get('/settings');s.settings.people={...s.settings.people,admins:{groups:[],users:['mei.chen']},authors:{groups:[],users:['mei.chen','sam.lead']},approvers:{groups:[],users:['sam.lead','mei.chen']},deployers:{groups:[],users:['mei.chen','sam.lead']},viewers:{groups:[],users:[]},min_approvals:1,levels:{...s.settings.people.levels,check:false},forbid_self_approval:true,forbid_approver_as_deployer:false};s.settings.checks={...s.settings.checks,verify_wait_seconds:0};
 let r=await A.post('/settings',{settings:s.settings,version:s.version},'PUT');check('settings saved on A',r._s===200,r);
 check('and seen on B',(await B.get('/settings')).settings?.people?.approvers?.users?.includes('sam.lead'),await B.get('/settings'));
 // 1 plan on A, approve on B, deploy on A
