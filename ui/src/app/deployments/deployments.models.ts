@@ -64,7 +64,7 @@ export interface InBrief {
 /** A step somebody does in SailPoint after the deployment. */
 export interface AfterStep { ref: string; text: string; by: string; person?: string; at: string; /** Said to be done, and the tenant says it isn't. */ claimed?: { by: string; at: string }; seen?: { at: string; text: string }; done?: { by: string; at: string; checked?: string } }
 /** The checks once more right before the deployment. */
-export interface Recheck { at: string; line: string; solved: { ref: string; text: string }[]; changed: { ref: string; before: string; now: string; checked: string }[]; worse?: { before: string; now: string; checked: string }[]; added: { text: string; checked: string }[] }
+export interface Recheck { at: string; line: string; solved: { ref: string; text: string }[]; changed: { ref: string; before: string; now: string; checked: string }[]; worse?: { before: string; now: string; checked: string; why?: string }[]; added: { text: string; checked: string }[] }
 
 export interface ApprovalItem {
   /** The tool that makes it, for a deployment of a pipeline. */

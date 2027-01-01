@@ -8,6 +8,7 @@ import type { IscClient } from './client';
 import type { ExportDoc } from './spconfig';
 import type { Plan, PlanOptions } from './pipeline';
 import { dataDirOfRun, plan } from './pipeline';
+import { PEOPLE_FILE, PeopleGroup } from './named';
 import { Policy } from './policy';
 import { Point, points, said } from './priority';
 import { checkedLine } from './proof';
@@ -20,7 +21,7 @@ export interface Recheck {
   solved: { ref: string; text: string }[];
   changed: { ref: string; before: string; now: string; checked: string }[];
   /** Worse than in the plan that was approved: it stopped the deployment, like something new. */
-  worse: { before: string; now: string; checked: string }[];
+  worse: { before: string; now: string; checked: string; /** Why, as far as the tenant tells. */ why?: string }[];
   /** New since the plan was approved: it stopped the deployment. */
   added: { text: string; checked: string }[];
 }
@@ -57,14 +58,31 @@ export function isWorse(old: Point, now: Point): boolean {
 }
 
 /** People who get or lose access, compared with what was approved. */
-function moreAccess(p: Plan, now: Plan): Recheck['worse'] {
+function moreAccess(p: Plan, now: Plan): (Recheck['worse'][number] & { key: string; kind: 'gained' | 'lost'; more: number; rule: string })[] {
   const rows = (x: Plan) => new Map((Array.isArray(x.analysis?.access) ? x.analysis!.access : []).map((r) => [r.key, r])), was = rows(p);
   return [...rows(now)].flatMap(([key, r]) => (['gained', 'lost'] as const).flatMap((k) => {
     const a = was.get(key)?.[k], b = r[k];
     if (b === undefined || (a === undefined && was.get(key)?.predictable === false) || !more(a ?? 0, b)) return [];
     const word = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'} ${k === 'gained' ? (n === 1 ? 'gets' : 'get') : n === 1 ? 'loses' : 'lose'} ${plainKeys(key)}`;
-    return [{ before: `${word(a ?? 0)}.`, now: `${word(b)}.`, checked: now.counted?.checked ?? '' }];
+    return [{ before: `${word(a ?? 0)}.`, now: `${word(b)}.`, checked: now.counted?.checked ?? '', key, kind: k, more: b - (a ?? 0), rule: r.rules?.after ?? '' }];
   }));
+}
+/** What was approved didn't change, so the people did: who of them is new in the tenant since the plan, and what that means for the rest. */
+async function whyMore(x: { key: string; kind: 'gained' | 'lost'; more: number; rule: string }, groups: PeopleGroup[], planned: string, target: IscClient): Promise<string> {
+  const n = (v: number, one: string, many: string) => `${v.toLocaleString('en-US')} ${v === 1 ? one : many}`, t = target.tenantName, role = x.key.startsWith('ROLE::') ? 'role' : 'access profile';
+  if (x.kind === 'lost') return `This deployment didn't change. Since the plan was made, ${n(x.more, 'more person in ' + t + ' has', 'more people in ' + t + ' have')} this ${role} and would lose it.`;
+  const start = `This deployment didn't change${x.rule && !/^rules on accounts/.test(x.rule) ? `, and the rule of the ${role} is the same: ${plainKeys(x.rule)}` : ''}. ${n(x.more, 'more person', 'more people')} in ${t} ${x.more === 1 ? 'fits' : 'fit'} it now.`;
+  const query = groups.find((g) => g.key === x.key && g.what === 'Get it')?.query;
+  try {
+    if (!query) throw new Error('no search');
+    const since = `(${query}) AND created:[${new Date(planned).toISOString()} TO now]`;
+    const made = Math.min(x.more, Number((await target.request('Count people added since the plan', 'POST', '/search/v1/count', { data: { indices: ['identities'], query: { query: since } } })).headers['x-total-count']));
+    if (!Number.isFinite(made)) throw new Error('no count');
+    const few = made ? ((await target.request<any[]>('Names of people added since the plan', 'POST', '/search/v1', { params: { limit: 3 }, data: { indices: ['identities'], query: { query: since }, sort: ['id'], queryResultFilter: { includes: ['id', 'name', 'displayName'] } } })).data ?? []).map((h) => String(h.displayName ?? h.name ?? '')).filter(Boolean) : [];
+    const rest = x.more - made, named = !few.length ? '' : few.length < made ? `, for example ${few.join(', ')}` : `: ${few.join(', ')}`;
+    return [start, made ? `${rest ? `${made.toLocaleString('en-US')} of them` : made === 1 ? 'This person' : 'All of them'} ${made === 1 ? 'was' : 'were'} added to ${t} after the plan was made${named}.` : '',
+      rest ? `${made ? `The other ${rest.toLocaleString('en-US')}` : rest === 1 ? 'This person' : 'They'} ${rest === 1 ? 'was' : 'were'} already there, and their details changed since then.` : ''].filter(Boolean).join(' ');
+  } catch { return `${start} The app could not find out who was added and whose details changed.`; }
 }
 const LEVEL = ['low', 'medium', 'high'];
 const moreRisk = (p: Plan, now: Plan): Recheck['worse'] => (LEVEL.indexOf(now.risk?.level ?? 'low') > LEVEL.indexOf(p.risk?.level ?? 'low') ? [{ before: `The risk was ${p.risk?.level ?? 'low'}.`, now: `The risk is ${now.risk!.level}: ${now.risk!.reasons.join('; ')}.`, checked: '' }] : []);
@@ -82,13 +100,14 @@ export async function checkAgain(run: Run, target: IscClient, policy: Policy, so
     const { withSource, ...o } = run.load<PlanOptions & { withSource?: boolean }>(OPTIONS_FILE), now = await plan(scratch, run.load<ExportDoc>('bundle-source.json'), target, { ...o, dataDir: o.dataDir ?? dataDir, policy, source: withSource === false ? null : source });
     const open = (x: Plan) => new Map(points(x, []).filter((y) => y.weight === 'break' && y.proof?.kind !== 'cant' && y.id !== 'credential').map((y) => [y.ref!, y]));
     const before = open(p), after = open(now), words = (x: Parameters<typeof said>[0]) => plainKeys(said(x));
+    const access = await Promise.all(moreAccess(p, now).map(async ({ key, kind, more: many, rule, ...x }) => ({ ...x, why: await whyMore({ key, kind, more: many, rule }, scratch.load<PeopleGroup[]>(PEOPLE_FILE, []), p.created, target) })));
     const any = new Set(points(p, []).map((y) => y.ref)), stops = (p.blockers ?? []).map((b) => b.replace(/\d+/g, '#'));
     const both = [...after].filter(([r, x]) => before.has(r) && same(words(before.get(r)!)) !== same(words(x))).map(([ref, x]) => ({ ref, old: before.get(ref)!, x }));
     const out: Recheck = {
       at: new Date().toISOString(), planned: p.created, bundleHash: p.bundleHash,
       solved: [...before].filter(([r]) => !after.has(r)).map(([ref, x]) => ({ ref, text: words(x) })),
       changed: both.filter((y) => !isWorse(y.old, y.x)).map(({ ref, old, x }) => ({ ref, before: words(old), now: words(x), checked: checkedLine(x.proof) })),
-      worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...moreAccess(p, now), ...moreRisk(p, now)],
+      worse: [...both.filter((y) => isWorse(y.old, y.x)).map(({ old, x }) => ({ before: words(old), now: words(x), checked: checkedLine(x.proof) })), ...access, ...moreRisk(p, now)],
       added: [...[...after].filter(([r, x]) => !before.has(r) && !any.has(r) && !isMembers(x)).map(([, x]) => ({ text: words(x), checked: checkedLine(x.proof) })),
         // Something that somebody else just made and that the export doesn't have yet says nothing about what was approved.
         ...(now.blockers ?? []).filter((b) => !b.startsWith('Visibility: ') && !stops.includes(b.replace(/\d+/g, '#'))).map((b) => ({ text: plainKeys(b), checked: '' }))],

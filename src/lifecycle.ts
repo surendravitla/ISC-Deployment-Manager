@@ -97,7 +97,7 @@ export async function planRun(run: Run, bundle: ExportDoc, target: IscClient, o:
   const p = await pipeline.plan(run, bundle, target, { ...o, credential, keepOptions: optionsKept(o) });
   // It was approved once, and stopped because the tenant changed: whoever approves it again reads the difference first.
   const earlier = lastNumber(run), stop = run.load<Recheck | null>(RECHECK_FILE, null) ?? (earlier ? run.load<Recheck | null>(`history/plan-${earlier}/${RECHECK_FILE}`, null) : null), passed = earlier ? run.load<Approval[]>(`history/plan-${earlier}/approvals.json`, []).some((a) => a.decision === 'approve') : false;
-  const since = stop && stopsIt(stop) ? { at: stop.at, lines: [...stop.worse.map((x) => `${x.now} Before: ${x.before}`), ...stop.added.map((x) => x.text)] } : passed ? undefined : lastPlan(run)?.sinceApproved;
+  const since = stop && stopsIt(stop) ? { at: stop.at, lines: [...stop.worse.map((x) => `${x.now} Before: ${x.before}${x.why ? ` Why: ${x.why}` : ''}`), ...stop.added.map((x) => x.text)] } : passed ? undefined : lastPlan(run)?.sinceApproved;
   const more = people(p);
   if (isProduction(policy, p) && more && !p.requestedTestIdentities?.length && !p.autoTestIdentities?.length) p.suggest = `The access of ${more.toLocaleString('en-US')} ${more === 1 ? 'person' : 'people'} changes, and no test identities are chosen. Choose one or two of these people as test identities, so that the check after the deployment can say whether they really got it.`;
   if (since) p.sinceApproved = since;
@@ -187,10 +187,10 @@ export function decisionOn(run: Run, policy: Policy, client: IscClient | null, w
 async function lookAgain(run: Run, target: IscClient, policy: Policy, actor: string, source: IscClient | null, say: (s: string) => void): Promise<void> {
   const r = await checkAgain(run, target, policy, source, say);
   if (!r) return;
-  run.audit('checked-again', actor, { result: recheckLine(r), ...(r.added.length ? { added: r.added.map((x) => x.text) } : {}), ...(r.worse.length ? { worse: r.worse.map((x) => `${x.now} Before: ${x.before}`) } : {}), ...(r.solved.length ? { solved: r.solved.map((x) => x.text) } : {}), ...(r.changed.length ? { changed: r.changed.map((x) => x.now) } : {}) });
+  run.audit('checked-again', actor, { result: recheckLine(r), ...(r.added.length ? { added: r.added.map((x) => x.text) } : {}), ...(r.worse.length ? { worse: r.worse.map((x) => `${x.now} Before: ${x.before}${x.why ? ` Why: ${x.why}` : ''}`) } : {}), ...(r.solved.length ? { solved: r.solved.map((x) => x.text) } : {}), ...(r.changed.length ? { changed: r.changed.map((x) => x.now) } : {}) });
   say(`Checked again: ${recheckLine(r)}`);
   if (!stopsIt(r)) return;
-  const lines = [...r.worse.map((x) => `Worse than in the plan: ${x.now} Before: ${x.before}`), ...r.added.map((x) => `New: ${x.text}`)], what = lines.join(' ');
+  const lines = [...r.worse.map((x) => `Worse than in the plan: ${x.now} Before: ${x.before}${x.why ? ` Why: ${x.why}` : ''}`), ...r.added.map((x) => `New: ${x.text}`)], what = lines.join(' ');
   // The page shows each point once, under "Checked again". A pipeline has only its log.
   for (const l of lines) say(l);
   const short = recheckLine(r);
@@ -199,7 +199,7 @@ async function lookAgain(run: Run, target: IscClient, policy: Policy, actor: str
   // Its developer, and those who approved it: what they approved is not how it is any more.
   await announce(run, policy, target, 'rejected', actor, `Nothing was written: something changed since the plan was approved. ${what}`.slice(0, 1500), [], { heading: 'Deployment stopped, plan sent back', tone: 'todo', askedOf: { groups: [], users: gave }, tellAsked: true,
     lead: `${p.ticket || run.id} was not deployed to ${target.tenantName}, because something changed after the approval. Nothing was written.`, todo: 'If this is your deployment, open it, read what changed and plan it again. It then needs a new approval. Everybody else has nothing to do for now.',
-    attention: [], facts: [...r.worse.flatMap((x): [string, string][] => [['What you approved', x.before], ['What it is now', x.now]]), ...r.added.map((x): [string, string] => ['What is new', x.text]), ['Started by', actor]] });
+    attention: [], facts: [...r.worse.flatMap((x): [string, string][] => [['What you approved', x.before], ['What it is now', x.now], ...(x.why ? [['Why it changed', x.why] as [string, string]] : [])]), ...r.added.map((x): [string, string] => ['What is new', x.text]), ['Started by', actor]] });
   throw Object.assign(new IscError(`Nothing was written. Something changed since the plan was approved: ${short} Read "Checked again right before the deployment", plan again, write a note about it, and have it approved again.`), { name: 'PlanSentBack' });
 }
 

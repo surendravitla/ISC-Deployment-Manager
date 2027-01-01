@@ -185,6 +185,7 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   if ((await see(id)).status === 'Waiting for the developer') await note(id, 'As asked.');
   await decide(o(), id, who('ada'), 'approve');
   for (const x of ['two', 'three', 'four']) sales(x);
+  (env.prd.identities['s-two'] as any).created = (env.prd.identities['s-three'] as any).created = new Date(Date.now() + 1000).toISOString();
   sentEmails.length = 0;
   const writes = env.prd.writes.length, stopped = await deploy(id);
   assert.match(stopped.error!, /^Nothing was written\. Something changed since the plan was approved: \d points? (is|are) worse than in the plan\. Read /);
@@ -194,6 +195,8 @@ test('worse than in the plan: nothing is written, its developer and those who ap
   assert.match(mail.text, /What you approved: +[\s\S]*1 person gets[\s\S]*What it is now: +[\s\S]*4 people get/);
   const d = await see(id);
   assert.match(JSON.stringify(d.recheck!.worse), /4 people get.*/);
+  assert.equal(d.recheck!.worse[0].why, "This deployment didn't change, and the rule of the role is the same: department is Sales. 3 more people in acme fit it now. 2 of them were added to acme after the plan was made: three, two. The other 1 was already there, and their details changed since then.");
+  assert.match(mail.text, /Why it changed: +This deployment didn't change/);
   assert.equal(d.status, 'Changes requested');
   await plan(['ROLE::Acme Role'], { replace: id });
   assert.equal((await see(id)).recheck, null);

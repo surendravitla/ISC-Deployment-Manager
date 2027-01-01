@@ -44,6 +44,7 @@ function tokenize(s: string): string[] {
         j = k + 1;
         continue;
       }
+      if (s[j] === '[' && tok.endsWith(':')) { const k = s.indexOf(']', j); tok += s.slice(j, k + 1); j = k + 1; continue; }
       if (s[j] === '\\') { tok += s.slice(j, j + 2); j += 2; continue; }
       tok += s[j++];
     }
@@ -76,6 +77,8 @@ function term(tok: string): Node {
     const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
     return (d) => { const has = get(d, field); return has !== undefined && has !== null && (field === 'id' ? String(has) === want : words(String(has)).includes(words(want))); };
   }
+  const range = /^\[(\S+) TO (\S+)\]$/.exec(v);
+  if (range) { const at = (x: string) => (x === 'now' || x === '*' ? Infinity : Date.parse(x)); return (d) => { const t = Date.parse(String(get(d, field) ?? '')); return t >= at(range[1]) && t <= at(range[2]); }; }
   const whole = field.endsWith('.exact'), path = whole ? field.slice(0, -6) : field;
   // The address of a person is kept whole only, with its capitals. attributes.email has its words.
   const exact = whole || field === 'email';
