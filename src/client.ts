@@ -250,6 +250,17 @@ export class IscClient {
     }
   }
 
+  private readonly made = new Map<string, number>();
+  private noteMade(data: unknown): void {
+    const id = (data as { id?: unknown } | null)?.id, t = Date.now();
+    for (const [k, at] of this.made) if (t - at > 600_000) this.made.delete(k);
+    if (typeof id === 'string' && id.length > 8) this.made.set(id.replace(/-/g, '').toLowerCase(), t);
+  }
+  /** SailPoint says that it doesn't find something, and names an object that was made or changed here in the last ten minutes. */
+  private namesJustMade(body: string): boolean {
+    return /not found|did not find|does ?n[o']t exist|could not be found/i.test(body) && (body.replace(/-/g, '').toLowerCase().match(/[0-9a-f]{32}/g) ?? []).some((id) => this.made.has(id));
+  }
+
   /** A call the SDK has no method for, through the same connection (and the same gate) as every other call. */
   async request<T = unknown>(what: string, method: string, path: string,
     o: { params?: Record<string, unknown>; data?: unknown; headers?: Record<string, string>; retries?: number } = {}): Promise<AxiosResponse<T>> {
@@ -261,7 +272,8 @@ export class IscClient {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(o.headers ?? {}) },
       });
     };
-    return this.callResponse(what, send, o.retries ?? 5, { read: method.toUpperCase() === 'GET' });
+    const m = method.toUpperCase();
+    return this.callResponse(what, send, o.retries ?? 5, { read: m === 'GET', method: m });
   }
 
   api<T>(Ctor: ApiCtor<T>): T {
@@ -287,13 +299,15 @@ export class IscClient {
   }
 
   /** As call(), but returns the whole response (for headers such as X-Total-Count). */
-  async callResponse<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number; read?: boolean } = {}): Promise<AxiosResponse<T>> {
+  async callResponse<T>(what: string, fn: () => Promise<AxiosResponse<T>>, retries = 5, o: { maxWaitSeconds?: number; read?: boolean; method?: string } = {}): Promise<AxiosResponse<T>> {
     const maxWait = o.maxWaitSeconds ?? 60;
     const base = Number(process.env.ISCDM_RETRY_BASE_SECONDS ?? '1');
-    let renewed = false;
+    let renewed = false, notYet = 0;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await fn();
+        const r = await fn();
+        if (/^(post|put|patch)$/i.test(o.method ?? String((r as { config?: { method?: string } })?.config?.method ?? ''))) this.noteMade(r.data);
+        return r;
       } catch (e) {
         // A wait decided before the call was sent (the tenant's allowance is used up): nothing to retry here.
         if ((e as Error)?.name === 'RateLimitWait') throw e;
@@ -328,6 +342,12 @@ export class IscClient {
         const read = o.read ?? String((err.config as { method?: string } | undefined)?.method).toLowerCase() === 'get';
         if (read && status !== undefined && [500, 502, 503, 504].includes(status) && attempt < Math.min(retries, 3)) {
           await sleep(base * 2 ** attempt * (0.75 + Math.random() / 2));
+          continue;
+        }
+        // SailPoint refuses a change that names an object made a moment ago until it knows it everywhere. Nothing was written, so the same change is sent again, for about a minute.
+        const writes = /^(post|put|patch)$/i.test(o.method ?? String((err.config as { method?: string } | undefined)?.method ?? (/^(Create|Update)\b/.test(what) ? 'post' : '')));
+        if (writes && (status === 400 || status === 404) && notYet < 6 && this.namesJustMade(typeof data === 'string' ? data : JSON.stringify(data ?? ''))) {
+          await sleep(base * Math.min(2 ** ++notYet, 16));
           continue;
         }
         // The sign-in itself failed: that is already said in words, and is not an answer to this call.

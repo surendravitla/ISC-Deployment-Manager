@@ -50,6 +50,22 @@ test('a new application gets the owner, source and access profiles of the target
   assert.equal(now(), undefined);
 });
 
+test('an access profile of the same deployment that SailPoint does not know everywhere yet: the change is sent again', async () => {
+  delete env.prd.objects['ACCESS_PROFILE::Read'];
+  const id = { type: 'ACCESS_PROFILE', id: env.sbx.objects['ACCESS_PROFILE::Read'].self!.id, name: 'Read' };
+  (env.sbx.objects[KEY].object as any).accessProfiles = [id];
+  (env.sbx.objects['ACCESS_PROFILE::Read'].object as any).enabled = false;
+  writeFileSync('select.txt', `${KEY}\nACCESS_PROFILE::Read\n`);
+  process.env.ISCDM_RETRY_BASE_SECONDS = '0';
+  try {
+    env.prd.ext.notKnownYet = 3;
+    await go('N1');
+    const said: string[] = [], say = (s: string) => void said.push(s);
+    assert.equal(await main(['apply', ...out('N1')], say, say), 0, said.join('\n'));
+    assert.deepEqual([names(now()), env.prd.ext.notKnownYet, env.prd.writes.filter((w) => w.key === KEY && w.op === 'create').length], [['Read'], 0, 1]);
+  } finally { delete process.env.ISCDM_RETRY_BASE_SECONDS; }
+});
+
 test('a changed application: only what differs is sent, and a rollback puts it back', async () => {
   const id = (n: string) => ({ type: 'ACCESS_PROFILE', id: env.prd.objects[`ACCESS_PROFILE::${n}`].self!.id, name: n });
   env.prd.add(item('APPLICATION', 'Acme Expenses', app({ id: 'PRD-APP', description: 'Old', owner: { type: 'IDENTITY', id: 'u1', name: 'Acme User 1' }, accountSource: { type: 'SOURCE', id: 'PRD-HR', name: 'HR', useForPasswordManagement: true }, accessProfiles: [id('Write'), id('Admin')] }), 'PRD-APP'));

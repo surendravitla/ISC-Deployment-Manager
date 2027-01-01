@@ -704,6 +704,14 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
     for (const q of called.questions) if (q.kind === 'code' && inIt.has(q.key) && !touched.has(q.key) && q.answer !== 'yes') nameSaid.blockers.push(`${q.key} contains the name "${q.from}" in its code (${q.path}), and the app doesn't change code. Correct it after the rename, or confirm that it is right as it is.`);
     pc.cautions.push(...renameCautions(o.rename, target.tenantName));
   }
+  // Switched off after it was used: what was deployed under another name is not found, and would be there twice.
+  if (!restores && o.policy && !featureOn(o.policy.extras, 'object_names')) {
+    const ids = thereOf(targetExport, types).ids, twice = bundle.objects.filter((x) => res.onlyLeft.includes(keyOf(x))).flatMap((x) => {
+      const pair = pairsFor(o.dataDir ?? dataDirOfRun(run), target.tenantName).find((q) => q.type === x.self?.type && !!x.self?.id && !!q.fromId && q.fromId.replace(/-/g, '').toLowerCase() === x.self.id.replace(/-/g, '').toLowerCase()), now = pair && ids.get(pair.toId.replace(/-/g, '').toLowerCase());
+      return now && now !== x.self!.name ? [{ key: keyOf(x), now }] : [];
+    });
+    for (const t of twice.slice(0, 20)) pc.cautions.push({ id: `name-off:${t.key}`, key: t.key, text: `${t.key} was deployed to ${target.tenantName} before, and is called ${t.now} there. Names per tenant is switched off, so this deployment creates a second one. Switch it on under Settings, Names per tenant, and plan again.` });
+  }
   // Who answered is kept with the plan, and what was answered is part of what is approved.
   const given = o.nameAnswers ?? {}, fromFile = o.policy?.extras.name_answers ?? {};
   for (const q of nameSaid.questions) if (q.answer) q.by = given[q.id] === q.answer ? o.author : fromFile[q.id] === q.answer ? 'policy.json' : 'target';

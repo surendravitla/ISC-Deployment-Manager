@@ -4,7 +4,7 @@ Every page, tab, option and feature, what should happen, the automated test that
 The automated tests run against simulated SailPoint tenants and in a real browser, before every release: `npm test` and `npm run test:screens`.
 Names in the "Automated" column are files in `test/`; "screens" is `test/screens/`. Results on real tenants are in [TEST-RESULTS.md](TEST-RESULTS.md).
 
-421 cases. On a real tenant: 336 yes, 6 planned only, 63 not yet, 16 not needed there. A note says when only part of a case was tried.
+425 cases. On a real tenant: 336 yes, 6 planned only, 67 not yet, 16 not needed there. A note says when only part of a case was tried.
 
 ## Sign-in and header
 
@@ -577,3 +577,7 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 419 | A source is renamed in one tenant | Every text with the old name changes, what refers to it by its id follows, people are told when it feeds an identity profile, and a rollback gives the old name back | rename, buttons | Not yet |
 | 420 | A role, access profile, identity profile, group, workflow, form, password policy or connector rule is renamed in one tenant | Renamed and renamed back | rename | Not yet |
 | 421 | A transform or cloud rule is to be renamed, or the new name is taken | Refused with the reason, before anything is planned | rename | Not yet |
+| 422 | An approver looks at a plan whose author confirmed names | Each confirmed place is one line at the top of the plan, on the Approvals page and in the message, the worst first | names, buttons | Not yet |
+| 423 | Names per tenant is switched off and was never used | Names stay as they are; no question, no line and no extra approval about names | names | Not yet |
+| 424 | Names per tenant is switched off after it was used | The plan says at the top which objects would be created a second time; switched on again, they are found | names | Not yet |
+| 425 | SailPoint doesn't yet find an object that the same deployment created a moment ago | The change is sent again for about a minute, and nothing is made twice | applications | Not yet |

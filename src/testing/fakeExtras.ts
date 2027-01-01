@@ -46,6 +46,8 @@ export interface FakeExtraState {
   testFails: Set<string>;
   /** Workflows answer PUT with "enabled: not allowed" while on (as the partner tenant did). */
   refuseEnabledUpdate: boolean;
+  /** So many changes of an application are refused, because its access profile was made a moment ago. */
+  notKnownYet?: number;
   /** A new application is made, and the change that completes it is refused. */
   refuseApplicationChange?: boolean;
   /** Source ids whose next import or update loses list secrets (to prove the read-back catches it). */
@@ -411,6 +413,8 @@ export function handleExtras(f: Fake, x: FakeExtraState, m: string, path: string
         const b = body();
         const wrong = b.find((p: any) => p.path === '/accessProfiles' && p.value.some((v: any) => typeof v !== 'string' || !byId('ACCESS_PROFILE', v)));
         if (wrong || x.refuseApplicationChange) { send(400, { messages: [{ text: 'accessProfiles must be a list of ids' }] }); return true; }
+        const ids = b.find((p: any) => p.path === '/accessProfiles')?.value ?? [];
+        if (ids.length && x.notKnownYet && x.notKnownYet-- > 0) { send(404, { detailCode: '404 Not found', causes: [{ text: `Access Profile with ID or name ${ids[0]} was not found.` }] }); return true; }
         applyPatch(it.object, b); if (o.accountSource) o.accountSource = named('SOURCE', o.accountSource);
         f.writes.push({ op: 'patch', key: `APPLICATION::${it.self!.name}`, body: b }); send(200, shown(o)); return true;
       }

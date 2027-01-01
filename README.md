@@ -1018,10 +1018,13 @@ does before it is saved, and how many of the new names are in the target already
   name in Settings is that answer, and the plan says what it links to. A text in a workflow, form or other object that is the same words is changed only on request.
   A name in the code of a rule stops the plan until somebody confirms it, and so does one in the membership rule of a role. An answer needs the approval of
   somebody other than the author, also where Settings ask for none. The plan and the evidence say who answered.
+  What an approval confirms, one line for each place, is at the top of the plan under "Needs your attention", on the Approvals page and in the message to the approvers.
 - **Technical names of sources.** Code often names a source as `HR [source]` or `HR [source-1798759537125]`. SailPoint makes that name when a source is created, and it is
   another one in every tenant. The app reads the target's from SailPoint's activity log and shows it. In a connector rule it can write it; in a cloud rule it can not.
   This works with names per tenant switched off too.
 - **Two sources under one name.** A source has a name and a name that is shown. A new source whose name another one is shown under is stopped.
+- **Switched off again**, every object keeps its name and nothing about names is asked or shown. One that was deployed under another name before would then be created a
+  second time: the plan says so at the top.
 - **What keeps its name**: cloud rules, because SailPoint reviews one with another name as a new rule; tenant settings, notification templates and lifecycle states,
   because SailPoint finds them by their name.
 - **Compare, drift, deletes, earlier versions and Git** treat the two as one object. Files in Git keep the names of the sandbox, also when a change made by hand in

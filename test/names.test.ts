@@ -200,7 +200,15 @@ test('switched off: names stay, and nothing is looked up', async () => {
   policy(ALL);
   const p = json('policy.json'); p.extras.features.object_names = false; writeFileSync('policy.json', JSON.stringify(p));
   const q = await plan('O1', ['CONNECTOR_RULE::Map-NonProd']);
-  assert.deepEqual([q.adds, q.renamed], [['CONNECTOR_RULE::Map-NonProd'], undefined]);
+  assert.deepEqual([q.adds, q.renamed, q.nameQuestions, q.cautions.filter((c: any) => /^name-/.test(c.id))], [['CONNECTOR_RULE::Map-NonProd'], undefined, undefined, []]);
+  // Used before, then switched off: the one that is there is named, and switched on again it is found.
+  policy(ALL);
+  await ship('O2', ['PASSWORD_POLICY::Strong-NonProd']);
+  const off = json('policy.json'); off.extras.features.object_names = false; writeFileSync('policy.json', JSON.stringify(off));
+  const r = await plan('O3', ['PASSWORD_POLICY::Strong-NonProd']);
+  assert.match(r.cautions.map((c: any) => c.text).join('\n'), /PASSWORD_POLICY::Strong-NonProd was deployed to .* before, and is called Strong-Prod there\. Names per tenant is switched off, so this deployment creates a second one/);
+  policy(ALL);
+  assert.deepEqual((await plan('O4', ['PASSWORD_POLICY::Strong-NonProd'])).adds, []);
 });
 
 test('in the app: the comparison shows both names, what is needed comes along, and the pair is kept', async () => {
