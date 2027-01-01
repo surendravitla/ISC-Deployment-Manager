@@ -2386,7 +2386,9 @@ export async function configCheck(run: Run, target: IscClient, policy?: Policy):
     || (profiles && k.startsWith('SOURCE::') && !!others.changed[k]?.every((c) => PROFILE_FIELDS.some((f) => c.path.endsWith(f))));
   // Both states know the same names: the two readings hold other types of objects, and an id named in one of them only would look like a change.
   const both = [...after.objects, ...before.objects];
-  const others = compare(normalize(notHeld(pick(after, false)), both), normalize(notHeld(pick(before, false)), both));
+  // SailPoint keeps the old name of a renamed object in some policies for a while. They refer to it by its id, so it is no change.
+  const now0 = p.rename ? asRenamed(after, p.rename) : after;
+  const others = compare(normalize(notHeld(pick(now0, false)), both), normalize(notHeld(pick(before, false)), both));
   // SailPoint takes an object that names one that isn't there. Written, it would fail only when somebody uses it.
   const needed: Record<string, string[]> = {}, there = new Set(after.objects.map((x) => keyOf(x).toLowerCase()));
   if (held.size) {

@@ -33,6 +33,14 @@ export function notRenamed(type: string): string | null {
   return 'SailPoint finds objects of this kind by their name, so it can not be changed.';
 }
 
+const plain = (id: unknown): string => String(id ?? '').replace(/-/g, '').toLowerCase();
+/** Whether something in an object refers to this one by its id. */
+function refersTo(v: any, r: Rename): boolean {
+  if (!v || typeof v !== 'object') return false;
+  if ((v.type === r.type && plain(v.id) === plain(r.id)) || (r.type === 'SOURCE' && typeof v.sourceId === 'string' && plain(v.sourceId) === plain(r.id))) return true;
+  return Object.values(v).some((x) => refersTo(x, r));
+}
+
 /** The tenant as SailPoint shows it once the object has the new name: what refers to it by id shows the new one. */
 export function asRenamed(doc: ExportDoc, r: Rename): ExportDoc {
   const id = r.id.replace(/-/g, '').toLowerCase(), is = (v: any): boolean => typeof v.id === 'string' && v.id.replace(/-/g, '').toLowerCase() === id;
@@ -74,7 +82,7 @@ export async function usesOf(client: IscClient, doc: ExportDoc, key: string, to:
   const byId: Record<string, number> = {};
   doc.objects.forEach((x, i) => {
     const k = keyOf(said.bundle.objects[i]);
-    if (x !== it && !text(k) && JSON.stringify(x.object) !== JSON.stringify(after.objects[i].object)) byId[String(x.self?.type)] = (byId[String(x.self?.type)] ?? 0) + 1;
+    if (x !== it && !text(k) && refersTo(x.object, r)) byId[String(x.self?.type)] = (byId[String(x.self?.type)] ?? 0) + 1;
   });
   r.byId = byId;
   if (type === 'SOURCE') {
