@@ -8,7 +8,7 @@ import type { Approval, Policy } from './policy';
 import { isProduction, validDays, validUntil } from './policy';
 import { called } from './fullnames';
 import { moment } from './ratelimit';
-import { notesOf, points, riskNow, said } from './priority';
+import { notesOf, points, riskNow, said, type Point } from './priority';
 import { checkedLine, kindOf } from './proof';
 import { plainKeys, TYPE_LABELS } from './words';
 
@@ -18,7 +18,7 @@ export interface AfterStep { ref: string; text: string; by: string; /** Who does
 export interface InBrief {
   headline: string;
   /** What needs attention: found in a tenant with what was read, or what can't be checked and why. Each with the developer's note and the step planned for it. */
-  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; fact: string | null; step: string | null }[];
+  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; fact: string | null; step: string | null; /** Several that say the same are said once: each by itself. */ parts?: InBrief['attention'] }[];
   lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
   /** Who gets or loses access, the first ones by name. */
   people: { what: string; total: number; names: string[] }[];
@@ -32,7 +32,7 @@ export interface BriefOptions { approvals?: Approval[]; names?: Record<string, s
 const n = (x: number): string => x.toLocaleString('en-US');
 const some = (x: number, one: string, many = `${one}s`): string => `${n(x)} ${x === 1 ? one : many}`;
 const and = (l: string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
-const kind = (k: string): string => { const t = TYPE_LABELS[k.split('::')[0]] ?? k.split('::')[0].toLowerCase().replace(/_/g, ' '); return /^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t; };
+const kind = (k: string): string => { const t = TYPE_LABELS[k.split('::')[0]] ?? k.split('::')[0].toLowerCase().replace(/_/g, ' '); return /^[A-Z][a-z]/.test(t) && !t.startsWith('SoD') ? t.charAt(0).toLowerCase() + t.slice(1) : t; };
 
 /** Who approved at the levels so far, one line for each. */
 export function reviewed(approvals: Approval[], bundleHash: string, names: Record<string, string> = {}): { name: string; text: string }[] {
@@ -116,11 +116,13 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   if (rules.length) lines.push({ kind: 'ok', label: 'In SailPoint', text: `SailPoint will also ask for approval of ${rules.length === 1 ? 'this rule' : 'these rules'} in the tenant.` });
 
   const notes = notesOf(p), breaks = points(p, []).filter((x) => x.weight === 'break');
-  const attention = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, fact: x.fact ?? null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
+  const each = breaks.map((x) => { const note = notes.get(x.ref!); return { ref: x.ref!, kind: kindOf(x.proof), text: plainKeys(said(x)), checked: checkedLine(x.proof), call: x.proof?.call ?? null, answer: x.proof?.answer ?? null, note: note?.text ?? null, by: note ? called(names, note.by) : null, fact: x.fact ?? null, step: ((st) => (st ? `${st.text} ${called(names, st.person || st.by)} does it.` : null))(o.steps?.find((s) => s.ref === x.ref)) }; });
+
+  const attention = groupsTogether(each, breaks, tenant);
 
   const level = riskNow(p)?.level ?? 'low', heavy = [...new Set(all.filter((k) => /^(IDENTITY_PROFILE|SOURCE|LIFECYCLE_STATE|ROLE|ACCESS_PROFILE|SOD_POLICY|ORG_CONFIG|AUTH_ORG)::/.test(k)).map(kind))].slice(0, 2);
   const undo = gone.some((k) => /^(SOURCE|ROLE|ACCESS_PROFILE|IDENTITY_PROFILE|GOVERNANCE_GROUP)::/.test(k)) ? 'Not everything can be brought back.' : 'It can be undone.';
-  const found = breaks.filter((x) => x.proof?.kind !== 'cant').length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^[aeiou]/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
+  const found = attention.length, because = [found ? `${found === 1 ? 'one point needs' : `${n(found)} points need`} attention` : '', heavy.length ? `it touches ${heavy.map((h) => `${/^([aeiou]|SoD)/.test(h) ? 'an' : 'a'} ${h}`).join(' and ')}` : ''].filter(Boolean);
   lines.push({ kind: level === 'high' ? 'bad' : level === 'medium' ? 'warn' : 'ok', label: 'Risk', text: `${upper(level)}${level !== 'low' && because.length ? `, because ${because.join(', and ')}` : ''}. ${undo}` });
 
   if (p.sinceApproved?.lines.length) lines.unshift({ kind: 'bad', label: 'Changed since the last approval', text: p.sinceApproved.lines.map((l) => (l.includes('\n') ? `\n${l}` : l)).join('\n').replace(/^\n/, '') });
@@ -128,4 +130,16 @@ export function inBrief(p: Plan, who = p.author, tenant = p.target, o: BriefOpti
   const from = o.from || p.from, facts: [string, string][] = ([['From', p.rename ? '' : from ?? ''], ['To', `${tenant}${production ? ' (Production)' : p.stage && p.stage !== 'target' ? ` (${p.stage})` : ''}`],
     ...(o.policy ? [['When', whenDeployed(o.policy, p, names, o.tool)], ['Approval valid', approvalCounts(o.policy, p)]] : [])] as [string, string][]).filter(([, v]) => v);
   return { headline, attention, lines, people, facts, production };
+}
+
+/** From three new groups on, that they start empty is said once, with the names, and not once for each group. */
+function groupsTogether(all: InBrief['attention'], points: Point[], tenant: string): InBrief['attention'] {
+  const ids = new Map(points.map((x) => [x.ref!, x.id ?? ''])), group = (ref: string) => /^members:GOVERNANCE_GROUP::(.+)$/.exec(ids.get(ref) ?? '')?.[1], of = all.filter((x) => group(x.ref));
+  if (of.length < 3) return all;
+  const names = of.map((x) => group(x.ref)!), gone = [...new Set(of.flatMap((x) => (x.answer ?? '').split('\n').map((l) => /^(.+?) \(.*\): not found$/.exec(l)?.[1]).filter((v): v is string => !!v)))];
+  const same = (l: (string | null)[]): boolean => new Set(l).size === 1, list = (l: string[], most: number) => (l.length <= most + 1 ? l.join(', ') : `${l.slice(0, most).join(', ')} and ${n(l.length - most)} more`);
+  const put = (pick: (x: InBrief['attention'][number]) => string | null): string | null => (same(of.map(pick)) ? pick(of[0]) : of.filter(pick).map((x) => `${group(x.ref)}: ${pick(x)}`).join('\n') || null);
+  const one: InBrief['attention'][number] = { ...of[0], parts: of, text: `${n(of.length)} new governance groups start empty in ${tenant}, because SailPoint doesn't copy the members of a group: ${list(names, 12)}. ${gone.length ? `${gone.length === 1 ? `One of their members is not in ${tenant} yet` : `${n(gone.length)} of their members are not in ${tenant} yet`}: ${list(gone, 8)}. ` : ''}Until members are added, nobody can approve requests that go to these groups.`,
+    answer: of.map((x) => `${group(x.ref)}\n${x.answer ?? ''}`.trim()).join('\n\n'), note: put((x) => x.note), fact: of[0].fact ? 'These groups have 0 members.' : null, step: put((x) => x.step) };
+  return all.flatMap((x) => (x === of[0] ? [one] : of.includes(x) ? [] : [x]));
 }

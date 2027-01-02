@@ -40,10 +40,12 @@ export function namesConfirmed(p: Pick<Plan, 'nameQuestions' | 'target'>): strin
 export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] {
   // A missing owner blocks each object and is named by a caution as well, which has the button to choose another: said once, there.
   const missing = new Map((p.cautions ?? []).flatMap((c) => (c.id.startsWith('owner-missing:') ? [[c.id.slice(14), c] as const] : [])));
-  const nobody = (text: string): string | undefined => { const who = /: Needs identity "(.+?)" \(([^)]*)\), who doesn't exist/.exec(text) ?? /: the person "(.+?)" \(([^)]*)\) wasn't matched: nobody in /.exec(text); return who && OWNER_PATH.test(who[2]) && missing.has(who[1]) ? who[1] : undefined; };
+  const nobody = (text: string): string | undefined => { const who = /: Needs identity "(.+?)" \(([^)]*)\), who doesn't exist/.exec(text) ?? /: the person "(.+?)" \(([^)]*)\) wasn't matched: (?:nobody|\d+ people) in /.exec(text); return who && OWNER_PATH.test(who[2]) && missing.has(who[1]) ? who[1] : undefined; };
+  // Several people fit: that is not the same as nobody.
+  const several = (who: string) => blockers.filter((b) => nobody(b) === who).map((b) => /wasn't matched: (\d+ people in .+? have .+?")\. /.exec(b)?.[1]).find(Boolean);
   const fixes = new Set(blockers.map(nobody).filter((x): x is string => !!x));
   const out: Point[] = blockers.filter((b) => !nobody(b)).map((text) => ({ weight: 'fix', from: 'blocker', text }));
-  for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: c.text.replace(/ SailPoint takes no object .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
+  for (const who of fixes) { const c = missing.get(who)!; out.push({ weight: 'fix', from: 'caution', text: several(who) ? c.text.replace(/ isn't in .*$/, ` can't be matched, because ${several(who)}. Choose the right person.`) : c.text.replace(/ SailPoint takes no object .*$/, ' Choose another owner or create the identity first.'), id: c.id, key: c.key, ...(c.keys ? { keys: c.keys } : {}) }); }
   const facts: string[] = [], dels = deletedKeys(p).length, access = p.analysis?.access ?? [];
   if (dels) facts.push(`${count(dels, 'object')} ${dels === 1 ? 'is' : 'are'} deleted from ${p.target}.`);
   facts.push(...namesConfirmed(p));
@@ -52,6 +54,7 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
   const lost = rest0.reduce((n, r) => n + (r.lost ?? 0), 0), gained = rest0.reduce((n, r) => n + (r.gained ?? 0), 0);
   if (lost) facts.push(`${count(lost, 'person loses', 'people lose')} a role or access profile.`);
   for (const [name, v] of Object.entries(p.impact?.profiles ?? {})) {
+    if ((p.analysis?.findings ?? []).some((f) => f.id === 'f-state-move' && f.key === `IDENTITY_PROFILE::${name}`)) continue;
     const n = movedPeople(v.sample), about = v.sample && v.sample.people > v.sample.looked ? 'About ' : '';
     if (n) facts.push(`${about}${count(n, 'person', 'people')} of the identity profile "${name}" ${n === 1 ? 'gets' : 'get'} a new lifecycle state.`);
   }
@@ -66,10 +69,16 @@ export function points(p: Plan, blockers: string[] = p.blockers ?? []): Point[] 
     rest.push({ weight: on ? 'break' : 'look', from: 'caution', text: c.text, id: c.id, key: c.key, ...(c.proof ? { proof: c.proof } : {}), ...(c.ask ? { ask: c.ask } : {}), ...(c.fact ? { fact: c.fact } : {}), ...(c.keys ? { keys: c.keys } : {}), rank: !on ? 200 : c.proof?.kind === 'cant' ? 150 + Math.max(0, at) / 100 : at < 0 ? 140 : at });
   }
   for (const f of (p.analysis?.findings ?? []).filter((x) => x.level === 'high')) {
+    // Its source is named in what has to be fixed first: then it isn't open which one is meant.
+    const same = f.id === 'f-namesakes-any' ? /named "(.+?)"/.exec(f.message)?.[1] : undefined;
+    if (same && blockers.some((b) => b.includes(f.key) && b.includes(`"${same}"`) && / from source "/.test(b))) continue;
     const small = f.id ? f.id.startsWith('s-') : SMALLER.test(f.message);
     rest.push({ weight: small ? 'look' : 'break', from: 'review', text: f.message, key: f.key, ...(f.proof ? { proof: f.proof } : {}), rank: small ? 201 : 2.5 });
   }
-  for (const s of (p.sourcesBefore ?? []).filter((x) => !x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails')))) rest.push({ weight: 'look', from: 'source', text: `${s.name} was already failing before this change: ${String(s.detail).replace(/\.+$/, '')}. It won't count against this deploy.`, rank: 202 });
+  const down = (p.sourcesBefore ?? []).filter((x) => !x.ok && !rest.some((r) => r.key === `SOURCE::${x.name}` && r.text.includes('already fails'))), silent = (d: unknown) => /Timeout waiting for response/i.test(String(d));
+  const quiet = down.filter((x) => silent(x.detail)), one = quiet.length === 1;
+  if (quiet.length) rest.push({ weight: 'look', from: 'source', text: `${one ? quiet[0].name : `${quiet.slice(0, 8).map((x) => x.name).join(', ')}${quiet.length > 8 ? ` and ${quiet.length - 8} more` : ''}`} ${one ? 'was' : 'were'} already failing before this change: the virtual appliance didn't answer in time. ${one ? 'It' : 'They'} won't count against this deployment.`, rank: 202 });
+  for (const s of down.filter((x) => !silent(x.detail))) rest.push({ weight: 'look', from: 'source', text: `${s.name} was already failing before this change: ${String(s.detail).replace(/\.+$/, '')}. It won't count against this deployment.`, rank: 202 });
   for (const w of (p.warnings ?? []).filter((x) => !blockers.some((b) => b.startsWith(x)))) rest.push({ weight: 'look', from: 'warning', text: w, rank: 203 });
   for (const v of p.visibility ?? []) for (const w of v.warnings ?? []) rest.push({ weight: 'look', from: 'rights', text: w, rank: 204 });
   // Sorting keeps the order within a rank.

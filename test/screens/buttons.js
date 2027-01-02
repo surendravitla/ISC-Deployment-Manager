@@ -834,14 +834,21 @@ const sent = (id) => admin.evaluate(async (i) => { const me = await (await fetch
   // ------------------------------------------------------------------ who is asked, in which order
   await step('uid', async () => {
     const before = (await settings()).people.viewers;
-    w.qa.addIdentity('uid-person', 'jules.moore', 'Employees', { name: 'jules.moore' }); w.qa.identities['uid-person'].attributes = { uid: '471100' };
-    await setSettings({ 'people.viewers': { groups: before.groups, users: [...before.users, '471100', 'no.such'] } });
+    w.qa.addIdentity('uid-person', 'jules.moore', 'Employees', { name: 'jules.moore', displayName: 'Jules Moore' }); w.qa.identities['uid-person'].attributes = { uid: '471100' };
+    await setSettings({ 'people.viewers': { groups: before.groups, users: [...before.users, '471100', 'no.such', 'Jules Moore'] } });
     await page('deployments'); await admin.reload(); await page('deployment-settings#people');
-    const said = admin.locator('.unknown-person');
-    check('a uid and a name nobody has are said', await soon(async () => /471100 is the uid of jules\.moore/.test((await said.allInnerTexts()).join()) && /user name no\.such/.test((await said.allInnerTexts()).join())), await said.allInnerTexts());
+    const said = admin.locator('.unknown-person'), found = async (p) => (await p.locator('main').innerText()).replace(/\s+/g, ' '), field = admin.getByLabel('Who can view the Deployments page people'), all = async () => (await said.allInnerTexts()).join();
+    check('a name nobody has is said, and the others were written as the user name', await soon(async () => /display name or uid no\.such/.test(await all()) && !/471100|Jules/.test(await all()) && /jules\.moore/.test(await field.inputValue())), [await all(), await field.inputValue()]);
     await admin.locator('#s-people').screenshot({ path: `${process.env.SHOTS ?? '/tmp/shots'}/uid.png` });
-    await admin.getByRole('button', { name: 'Use jules.moore' }).click();
-    check('the user name takes its place', await soon(async () => /jules\.moore/.test(await admin.getByLabel('Who can open Deployments people').inputValue()) && !/471100/.test(await admin.getByLabel('Who can open Deployments people').inputValue())));
+    await setSettings({ 'people.viewers': { groups: before.groups, users: before.users } });
+    w.qa.addIdentity('uid-two', 'jules.m', 'Employees', { name: 'jules.m', displayName: 'Jules Moore' });
+    await admin.reload(); await page('deployment-settings#people');
+    await field.fill([...before.users, '471100'].join(', ')); await admin.getByRole('button', { name: 'Save' }).first().click();
+    check('saving says who was found', await soon(async () => /471100 was found in SailPoint and saved as jules\.moore\./.test(await found(admin))), (await found(admin)).slice(0, 600));
+    await field.fill([...before.users, 'Jules Moore'].join(', ')); await admin.getByRole('button', { name: 'Save' }).first().click();
+    check('a display name of two people asks which one', await soon(async () => /Jules Moore fits 2 people\. Choose one:/.test(await all())), await all());
+    await admin.getByRole('button', { name: 'jules.m', exact: true }).click();
+    check('the one who is chosen takes its place', await soon(async () => /jules\.m$/.test(await field.inputValue()) && !/Jules Moore/.test(await field.inputValue())), await field.inputValue());
     await setSettings({ 'people.viewers': before });
   });
   await step('levels', async () => {

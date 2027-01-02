@@ -75,7 +75,7 @@ export async function matchReferences(bundle: ExportDoc, source: IscClient, targ
   const person = async (id: string, name: string): Promise<{ id: string; name: string; by?: string } | string> => {
     const s = await getNamed<any>(source, 'Read sandbox identity', 'identity', { id }).catch(() => null);
     const alias = String(s?.alias ?? '');
-    if (!s) return `the sandbox doesn't have ${name} any more`;
+    if (!s) return name ? `the sandbox doesn't have ${name} any more` : 'it has no owner in the sandbox';
     // User names often differ between a sandbox and production: then the address, then the employee number. Two people with one is nobody.
     const email = String(s?.emailAddress ?? s?.email ?? ''), number = String(s?.attributes?.employeeNumber ?? s?.attributes?.identificationNumber ?? '');
     const asked: [string, string, () => Promise<any[]>][] = [

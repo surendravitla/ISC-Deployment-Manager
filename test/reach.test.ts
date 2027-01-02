@@ -317,3 +317,14 @@ test('a large profile: SailPoint is asked about 300 people, the app works out th
   const two = await planned('R3');
   assert.deepEqual([two.sample.looked, two.sample.own, two.asked, two.sample.roles], [900, 599, 301, { Lab: { gain: 2, lose: 0 } }]);
 });
+
+test('three new groups that start empty are said once, with the names, who is missing and the notes', () => {
+  const group = (name: string, answer: string) => ({ id: `members:GOVERNANCE_GROUP::${name}`, key: `GOVERNANCE_GROUP::${name}`, text: `${name} starts empty in acme.`, fact: 'The group has 0 members.', proof: { kind: 'found', checked: '', answer } });
+  const made = (names: [string, string][]) => inBrief({ author: 'avery', target: 'acme', bundleHash: 'h', blockers: [], adds: names.map(([x]) => `GOVERNANCE_GROUP::${x}`), modifies: {}, cautions: names.map(([x, a]) => group(x, a)), warnings: [] } as any).attention;
+  const two: [string, string][] = [['Acme A', 'Kim Park (kim@acme.example): not found'], ['Acme B', 'Kim Park (kim@acme.example): not found\nNoor Haddad (noor@acme.example): found']];
+  assert.equal(made(two).length, 2);
+  const one = made([...two, ['Acme C', 'Lee Moss (lee@acme.example): not found']]);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].text, "3 new governance groups start empty in acme, because SailPoint doesn't copy the members of a group: Acme A, Acme B, Acme C. 2 of their members are not in acme yet: Kim Park, Lee Moss. Until members are added, nobody can approve requests that go to these groups.");
+  assert.equal(one[0].parts!.length, 3);
+});

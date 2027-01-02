@@ -393,16 +393,16 @@
             }
             <p class="quiet small">This fills in the levels and rules further down. Change them so that they no longer fit, and this shows Custom.</p>
           </fieldset>
-          <p class="panel-note">Governance group names and people's names, separated by commas. Empty means anyone signed in; for admins, empty means SailPoint tenant admins only. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
+          <p class="panel-note">Write people with their user name, email address, display name or uid, and put a comma between two people. When you save, the app looks them up in SailPoint and writes their user name. Empty means everybody who can sign in, and for admins only the SailPoint tenant admins. Groups and their members are managed in SailPoint@if (view()?.groupsFrom; as t) {, in {{ t }}, the tenant people sign in with}.</p>
           <div class="scroll" tabindex="0" role="region" aria-label="People and approvals">
             <table class="table w600 edit">
               <thead><tr><th scope="col">Role</th><th scope="col">Governance groups</th><th scope="col">People</th></tr></thead>
               <tbody>
                 @for (r of [
-                  { key: 'admins', label: 'Admins', hint: 'Change these settings. SailPoint tenant admins always can.' },
-                  { key: 'authors', label: 'Authors', hint: 'Create deployments' },
-                  { key: 'deployers', label: 'Deployers', hint: 'Deploy and roll back' },
-                  { key: 'viewers', label: 'Who can open Deployments', hint: 'Empty: anyone signed in. When filled: these people, anyone named in another role, and admins' }
+                  { key: 'admins', label: 'Admins', hint: 'Change the settings on this page. SailPoint tenant admins always can.' },
+                  { key: 'authors', label: 'Authors', hint: 'Choose objects, plan and send for approval. They don\'t change anything in a tenant.' },
+                  { key: 'deployers', label: 'Deployers', hint: 'Press Deploy after the approval, and roll back. Only they write to a tenant.' },
+                  { key: 'viewers', label: 'Who can view the Deployments page', hint: 'May only look. People named in another role, approvers and admins get in anyway. Empty: everybody who can sign in.' }
                 ]; track r.key) {
                   <tr>
                     <th scope="row">{{ r.label }}<span class="sub">{{ r.hint }}</span></th>
@@ -416,8 +416,9 @@
           @for (u of view()?.unknownPeople ?? []; track u.given) {
             @if (isNamed(u.given)) {
               <p class="panel-note warn-text unknown-person" role="status"><app-icon name="alert" [size]="16" />
-                @if (u.is) { {{ u.given }} is the uid of {{ u.is }}. People can sign in to SailPoint with it, but the app gets the user name {{ u.is }}. <button class="link" type="button" (click)="useName(u.given, u.is)">Use {{ u.is }}</button> }
-                @else { Nobody in SailPoint has the user name {{ u.given }}, so that person can't do anything here. Write it as SailPoint shows it under Identities. }
+                @if (u.is) { {{ u.given }} is {{ u.by === 'display' ? 'the display name' : u.by === 'email' ? 'the email address' : 'the uid' }} of {{ u.is }}. The app needs the user name. <button class="link" type="button" (click)="useName(u.given, u.is)">Use {{ u.is }}</button> }
+                @else if (u.choose?.length) { {{ u.given }} fits {{ u.choose!.length }} people. Choose one: @for (c of u.choose; track c) { <button class="link" type="button" (click)="useName(u.given, c)">{{ c }}</button>&ngsp;} }
+                @else { Nobody in SailPoint has the user name, email address, display name or uid {{ u.given }}, so that person can't do anything here. Check the spelling. }
               </p>
             }
           }
@@ -466,7 +467,7 @@
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.guard_identity_profiles" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">
-              <span class="row-label">Tenant admins need to be listed too<span class="sub">With people under "Who can open Deployments": a SailPoint tenant admin who isn't listed there, or in another role, can't open Deployments either</span></span>
+              <span class="row-label">Tenant admins need to be listed too<span class="sub">With people under "Who can view the Deployments page": a SailPoint tenant admin who isn't listed there, or in another role, can't open Deployments either</span></span>
               <label class="check"><input type="checkbox" [(ngModel)]="d.people.open_listed_only" (ngModelChange)="touched()"> On</label>
             </div>
             <div class="row">

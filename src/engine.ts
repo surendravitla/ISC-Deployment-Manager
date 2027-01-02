@@ -3471,7 +3471,7 @@ export async function getSettings(o: EngineOptions, viewer: Viewer | null): Prom
     strictRules: !!lock.strict || isStrict({ ...current.people, lock_in_tenant: lock.on }),
     pendingRules: ((p) => (p ? { id: p.id, at: p.at, by: p.by, lines: p.lines, mine: !!viewer && samePerson(p, viewer), until: new Date(Date.parse(p.at) + policy.approval_valid_days_production * 86_400_000).toISOString() } : null))(r.allowed ? await waitingRules(o) : null),
     approvalPath: stages(o).map((s) => { const tenant = stageClient(s)?.tenantName ?? ''; return { stage: s.name, tenant, production: isProduction(policy, { stage: s.name, target: tenant }) }; }),
-    unknownPeople: r.allowed ? await nobodyHas(target, [...Object.values(policy.roles).flatMap((x) => x.users ?? []), ...[...policy.approval_levels.levels, ...(policy.approval_levels.other_levels ?? [])].flatMap((x) => x.users)]) : [],
+    unknownPeople: r.allowed ? await nobodyHas(target, everyoneNamed(policy)) : [],
     levelPeople: { levels: await counted(policy.approval_levels.levels), other_levels: await counted(policy.approval_levels.other_levels) },
     carriedRules: policy.carried ?? [],
     settings: { ...current, people: { ...current.people, lock_in_tenant: lock.on } },
@@ -3691,7 +3691,18 @@ export async function refuseRules(o: EngineOptions, viewer: Viewer | null, id: s
 }
 const samePerson = (p: PendingRules, v: Viewer): boolean => p.by.toLowerCase() === v.name.toLowerCase() || (!!p.byId && p.byId === v.identityId);
 
-export async function saveSettings(o: EngineOptions, viewer: Viewer | null, input: unknown, version: string, confirms?: PendingRules): Promise<SettingsView & { changed: string[] }> {
+/** Everybody who is named in the lists of the settings and in the levels. */
+const everyoneNamed = (p: Policy): string[] => [...Object.values(p.roles).flatMap((x) => x.users ?? []), ...[...p.approval_levels.levels, ...(p.approval_levels.other_levels ?? [])].flatMap((x) => x.users)];
+
+/** Somebody added by email address, display name or uid is written as the user name SailPoint gives the app. What was there before stays as it is. */
+async function asUserNames(c: IscClient | null, p: ReturnType<typeof validateSettings>['settings']['people'], before: string[]): Promise<{ given: string; is: string; full?: string }[]> {
+  const lists = [p.admins, p.authors, p.deployers, p.viewers, ...p.levels.levels, ...(p.levels.other_levels ?? [])], had = new Set(before.map((u) => u.toLowerCase()));
+  const found = (await nobodyHas(c, lists.flatMap((l) => l.users).filter((u) => !had.has(u.toLowerCase())))).filter((x) => x.is), by = new Map(found.map((x) => [x.given, x.is!]));
+  for (const l of lists) if (l.users.some((u) => by.has(u))) l.users = l.users.map((u) => by.get(u) ?? u).filter((u, i, all) => all.findIndex((v) => v.toLowerCase() === u.toLowerCase()) === i);
+  return found.map((x) => ({ given: x.given, is: x.is!, ...(x.full ? { full: x.full } : {}) }));
+}
+
+export async function saveSettings(o: EngineOptions, viewer: Viewer | null, input: unknown, version: string, confirms?: PendingRules): Promise<SettingsView & { changed: string[]; meant?: { given: string; is: string; full?: string }[] }> {
   if (!viewer) throw new EngineError('Sign in first.', 401);
   if (!o.policyPath) throw new EngineError('This server has no policy file to save to (set ISCDM_POLICY).', 400);
   await mustHaveRole(o, 'admins', viewer);
@@ -3700,6 +3711,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   }
   const { settings, problems } = validateSettings(input, stagesOf(policyOf(o)).map((s) => s.name));
   if (problems.length) throw new EngineError(`Not saved:\n- ${problems.join('\n- ')}`, 400);
+  const meant = confirms ? [] : await asUserNames(client(o, 'target'), settings.people, everyoneNamed(policyOf(o)));
   // An admin can't remove their own admin access by accident.
   const after = { ...policyOf(o), roles: { ...policyOf(o).roles, admins: settings.people.admins } };
   if (!(await checkRole(after, 'admins', viewer, client(o, 'target'))).allowed) {
@@ -3708,10 +3720,10 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
   // Nor shut themselves out of Deployments.
   const opens = { ...after, open_listed_only: settings.people.open_listed_only, roles: { ...after.roles, viewers: settings.people.viewers, authors: settings.people.authors, approvers: allApprovers(settings.people.levels), deployers: settings.people.deployers } };
   if (settings.people.open_listed_only && !settings.people.viewers.groups.length && !settings.people.viewers.users.length) {
-    throw new EngineError('Not saved: "Tenant admins need to be listed too" needs at least one person or group under "Who can open Deployments".', 400);
+    throw new EngineError('Not saved: "Tenant admins need to be listed too" needs at least one person or group under "Who can view the Deployments page".', 400);
   }
   if (!(await canOpen(opens, viewer, client(o, 'target')))) {
-    throw new EngineError('Not saved: you would no longer be able to open Deployments. Add yourself (or a group you are in) under "Who can open Deployments" or the admin list first.', 400);
+    throw new EngineError('Not saved: you would no longer be able to open Deployments. Add yourself (or a group you are in) under "Who can view the Deployments page" or the admin list first.', 400);
   }
   // Nor name a group that isn't there: a wrong name would leave nobody able to approve or deploy.
   const before = policyOf(o), groupsOf = (roles: Policy['roles']) => Object.values(roles).flatMap((r) => r.groups ?? []);
@@ -3771,7 +3783,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
     keepPending(policyPath, { id: randomUUID(), at: new Date().toISOString(), by: viewer.name, byId: viewer.identityId ?? '', base: rulesHash(was0), rules: next, lines });
     noteSettings(policyPath, viewer.name, 'rules-asked');
     await tellRules(o, 'Please confirm new approval rules', `${viewer.name} wants to change the approval rules. A second admin has to confirm it first.`, `If you are an admin, open Settings, People and approvals, and press Confirm or Refuse. Until then the rules stay as they are. Everybody else has nothing to do.`, lines);
-    return { ...(await getSettings(o, viewer)), changed: saved };
+    return { ...(await getSettings(o, viewer)), changed: saved, meant };
   }
   if (wanted) await mark(true);
   const changed = await withLock(dataDirOf(o), 'settings', 'Settings', () => {
@@ -3809,7 +3821,7 @@ export async function saveSettings(o: EngineOptions, viewer: Viewer | null, inpu
       await tellRules(o, 'The approval rules changed', `${confirms.by} changed the approval rules, and ${viewer.name} confirmed it. They apply now.`, 'You have nothing to do. If this surprises you, ask one of the two.', lines, true);
     }
   }
-  return { ...(await getSettings(o, viewer)), changed };
+  return { ...(await getSettings(o, viewer)), changed, meant };
 }
 
 // ------------------------------------------------------------------------------ platform observations

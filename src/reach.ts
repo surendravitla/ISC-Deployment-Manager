@@ -294,7 +294,8 @@ export async function reachOf(inp: ReachInput, a: Omit<Analysis, 'coverage' | 'e
       return on.length ? { people: n, what: `It opens tickets for ${inWords(on)}.${n === null ? '' : ` ${n === 0 ? 'No one has' : persons(n, 'has', 'have')} an account there.`}` } : { people: null, what: 'It opens tickets for the sources it is set up for. We can\'t tell in advance which people it affects.' };
     }
     if (type in THROUGH) {
-      const ends = endsOf(key, users), members = type === 'GOVERNANCE_GROUP' ? Number(now?.memberCount) : NaN;
+      // Whatever uses the one that is there under the same name in other capitals goes on using that one.
+      const ends = isNew && [...target.keys()].some((k) => k.toLowerCase() === key.toLowerCase()) ? [] : endsOf(key, users), members = type === 'GOVERNANCE_GROUP' ? Number(now?.memberCount) : NaN;
       const own = type === 'GOVERNANCE_GROUP' ? (isNew ? 'This group is new. ' : Number.isFinite(members) ? `It has ${members === 0 ? 'no members' : members === 1 ? '1 member' : `${num(members)} members`}. ` : '') : '';
       if (!ends.length) return { people: Number.isFinite(members) ? members : 0, what: `${own}Nothing in the target uses it${isNew ? ' yet' : ''}, so it affects no one.` };
       const used = `${own}Used by ${inWords(ends)}.`;

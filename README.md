@@ -209,7 +209,7 @@ Run it on a server or VM with Docker, behind HTTPS. Nothing else needs installin
 
 - **On the internet**, so that people approve from anywhere, also on a phone with mobile data. Everybody signs in with
   SailPoint first, with whatever second step it asks for. Before opening it: under Settings, People and approvals, fill in
-  "Who can open Deployments" and "Approvers". While nobody is listed, the app reminds its admins, because everyone who
+  "Who can view the Deployments page" and "Approvers". While nobody is listed, the app reminds its admins, because everyone who
   can sign in to the tenant could open it. Open port 443 (and 80 if your certificate needs it), never port 3000.
 - **Inside your company network or VPN** only, by a rule of your firewall. Emails and chat messages then link to an
   address that opens there alone.
@@ -1477,20 +1477,22 @@ publishes a GitHub release. The security review is
 
 | Role | What they can do | Set by |
 |---|---|---|
-| Authors | Compare tenants, create deployments | `roles.authors` |
+| Authors | Compare tenants, choose objects, plan and send for approval. They don't change anything in a tenant | `roles.authors` |
 | Approvers | Approve or reject (never their own) | `roles.approvers` |
-| Deployers | Deploy and roll back (never what they approved) | `roles.deployers` |
-| Who can open Deployments | See deployments, plans and reports at all | `roles.viewers` |
+| Deployers | Press Deploy after the approval, and roll back (never what they approved). Only they write to a tenant | `roles.deployers` |
+| Who can view the Deployments page | Only look at deployments, plans and reports. Authors, approvers, deployers and admins get in anyway | `roles.viewers` |
 | Admins | Change the settings | SailPoint tenant admins (always), plus `roles.admins` |
 
-Each role lists ISC **governance groups** and/or user names, for example the group "Deployment Approvers".
-Membership is read from the target tenant, so you manage it in ISC. An empty role means anyone signed
+Each role lists ISC **governance groups** and/or people, for example the group "Deployment Approvers". Write people
+with their user name, email address, display name or uid. When you save, the app looks them up in SailPoint and writes
+their user name, because that is what SailPoint tells the app when somebody signs in. Group membership is read from the
+target tenant, so you manage it in ISC. An empty role means anyone signed
 in (approvers: anyone except the author). SailPoint tenant admins (ORG_ADMIN) are always admins of the app, so a
 new install needs no first-admin step and nobody can be locked out. Add a governance group such as "Deployment
 Admins" to make others admins too. The app reads tenant-admin rights from the person's own sign-in; if the sign-in
 doesn't carry them, it asks SailPoint through the target connection. Settings shows each person which applies.
 
-**Who can open Deployments.** Left empty, anyone who can sign in may open Deployments and read; the roles above
+**Who can view the Deployments page.** Left empty, anyone who can sign in may open Deployments and read; the roles above
 decide who may act. With people or groups listed, only they, anyone named in another role, and admins can open
 it; everyone else sees "You don't have access to Deployments" on every screen and request. With **Tenant admins
 need to be listed too** switched on, a SailPoint tenant admin who isn't listed is kept out as well. An admin

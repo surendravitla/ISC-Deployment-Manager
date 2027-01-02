@@ -55,7 +55,7 @@ export interface PipelineKey { id: string; name: string; createdAt: string; by: 
 export interface InBrief {
   headline: string;
   /** What needs attention, in plain words, with what was read, the developer's note and the step planned for it. */
-  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; fact?: string | null; step: string | null }[];
+  attention: { ref: string; kind: string; text: string; checked: string; call: string | null; answer: string | null; note: string | null; by: string | null; fact?: string | null; step: string | null; parts?: InBrief['attention'] }[];
   lines: { kind: 'ok' | 'warn' | 'bad'; label: string; text: string }[];
   people: { what: string; total: number; names: string[] }[];
   facts: [string, string][];
@@ -754,7 +754,7 @@ export interface Credential {
 export interface SettingsView {
   /** The tenants of the path, and which of them is Production. */
   approvalPath?: { stage: string; tenant: string; production: boolean }[];
-  unknownPeople?: { given: string; is: string | null }[];
+  unknownPeople?: { given: string; is: string | null; by?: 'display' | 'email'; full?: string; choose?: string[] }[];
   levelPeople?: { levels: (number | null)[]; other_levels: (number | null)[] };
   /** Approval rules of an older version that became levels. */
   carriedRules?: string[];
@@ -771,6 +771,8 @@ export interface SettingsView {
   fileOnly: string[];
   lastChange?: { at: string; by: string; sections: string[] };
   changed?: string[];
+  /** People given by email address, display name or uid, with the user name that was saved. */
+  meant?: { given: string; is: string; full?: string }[];
   practices?: { id: string; label: string; detail: string }[];
   gitCopies?: Record<string, { at: string; tenant: string; branch: string; changed: number; commit: string | null; error?: string }>;
   sourceParts?: { id: string; label: string; detail: string }[];

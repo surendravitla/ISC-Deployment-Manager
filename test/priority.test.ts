@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { sayOnce } from '../src/pipeline';
 import { points, said } from '../src/priority';
 import { planMarkdown } from '../src/pipeline';
 
@@ -40,4 +41,21 @@ test('an owner who is missing is said once, as something to fix, where another o
 test('a plan with nothing to say says so', () => {
   assert.deepEqual(points(plan({ analysis: { access: [{ key: 'ROLE::A', gained: 5, lost: 0 }], findings: [] } })), []);
   assert.match(planMarkdown(plan({})), /Nothing needs attention/);
+});
+
+test('what several checks say about the same missing thing is said once', () => {
+  const dup = (k: string, e: string, at: string) => `${k}: the entitlement "${e}" (${at}) wasn't matched: no entitlement on "Acme ERP" in acme-prod with groups = "${e}". Aggregate its source, or take the entitlement off.`;
+  const uses = (k: string) => `Deploy check: ${k}: uses source "Acme HR", which wasn't found in the target.`;
+  assert.deepEqual(sayOnce([dup('ACCESS_PROFILE::Pay', 'User', 'entitlements[0]'), dup('ACCESS_PROFILE::Pay', 'View', 'entitlements[1]'), 'Deploy check: ACCESS_PROFILE::Pay: entitlements[1] needs entitlement "View", which wasn\'t found in the target (aggregate its source first).', uses('ROLE::A'), uses('ROLE::B')]), [
+    'ACCESS_PROFILE::Pay: Needs the entitlements "User", "View" from source "Acme ERP", which doesn\'t have them in acme-prod. Aggregate this source there, or take the entitlements off.',
+    'The source "Acme HR" isn\'t in the target. ROLE::A, ROLE::B use it. Add it to this deployment, or create it there first.']);
+  assert.deepEqual(sayOnce([dup('ACCESS_PROFILE::Pay', 'User', 'entitlements[0]'), uses('ROLE::A')]), [dup('ACCESS_PROFILE::Pay', 'User', 'entitlements[0]'), uses('ROLE::A')]);
+});
+
+test('an owner that fits several people is not said to be missing, and quiet sources share one line', () => {
+  const p: any = { target: 'acme-prod', adds: [], modifies: {}, warnings: [], blockers: ['ROLE::A: the person "kim" (owner) wasn\'t matched: 28 people in acme-prod have the email address "kim@acme.example". Choose another owner, or create the person there first.'],
+    cautions: [{ id: 'owner-missing:kim', key: 'ROLE::A', text: 'The owner "kim" of ROLE::A isn\'t in acme-prod. SailPoint takes no object without an owner. Choose another one.' }],
+    sourcesBefore: ['Acme AD', 'Acme CRM'].map((name) => ({ name, ok: false, detail: 'java.lang.InterruptedException: Timeout waiting for response to message 7 from client x after 31 seconds' })) };
+  assert.deepEqual(points(p).map((x) => x.text), ['The owner "kim" of ROLE::A can\'t be matched, because 28 people in acme-prod have the email address "kim@acme.example". Choose the right person.',
+    "Acme AD, Acme CRM were already failing before this change: the virtual appliance didn't answer in time. They won't count against this deployment."]);
 });

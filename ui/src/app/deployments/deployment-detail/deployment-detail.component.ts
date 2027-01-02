@@ -224,7 +224,7 @@ export class DeploymentDetailComponent implements OnInit, OnDestroy {
   readonly stepsAfter = signal<Set<string>>(new Set());
   readonly members = signal<Record<string, GroupInSource | { error: string } | 'loading'>>({});
   readonly checking = computed(() => { const c = this.data()?.approval.check; return !!c?.open && !!c.mine; });
-  readonly answers = computed(() => new Map((this.data()?.inBrief?.attention ?? []).map((a) => [a.ref, a])));
+  readonly answers = computed(() => new Map((this.data()?.inBrief?.attention ?? []).flatMap((a) => a.parts ?? [a]).map((a) => [a.ref, a])));
   private fillNotes(): void {
     const d = this.data(), key = d ? `${d.id} ${d.plan.created}` : '';
     if (!d || key === this.notesOf) return;

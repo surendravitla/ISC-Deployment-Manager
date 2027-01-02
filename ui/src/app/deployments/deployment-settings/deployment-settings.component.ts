@@ -395,7 +395,8 @@ export class DeploymentSettingsComponent implements OnInit, OnDestroy {
       const changed = (r.changed ?? []).map((k) => SECTION_NAMES[k] ?? k);
       void this.frame.load().catch(() => undefined);
       const waits = r.pendingRules?.mine && r.pendingRules.id !== v.pendingRules?.id ? ' The change of the approval rules waits until a second admin confirms it.' : '';
-      this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.${waits}` : waits.trim() || 'Nothing had changed.');
+      const found = (r.meant ?? []).map((x) => ` ${x.given} was found in SailPoint and saved as ${x.is}.`).join('');
+      this.savedNote.set(changed.length ? `Saved: ${changed.join(', ')}. New deployments use these settings from now on.${found}${waits}` : waits.trim() || 'Nothing had changed.');
     } catch (e) {
       const msg = (e as Error).message;
       const lines = msg.split('\n- ');

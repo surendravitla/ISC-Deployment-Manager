@@ -40,7 +40,7 @@ const flat = (r: Rules): Map<string, string> => {
   out.set('Other targets have their own levels', p.levels.other_levels ? `Yes: ${levels(p.levels.other_levels.length)}` : 'No');
   level('Other targets, ', p.levels.other_levels);
   out.set('The developer writes notes first', on(p.levels.check));
-  for (const [k, n] of [['admins', 'Admins'], ['authors', 'Authors'], ['deployers', 'Deployers'], ['viewers', 'Who can open Deployments']] as const) out.set(n, k === 'admins' && !p[k].groups.length && !p[k].users.length ? 'SailPoint tenant admins' : whoIs(p[k]));
+  for (const [k, n] of [['admins', 'Admins'], ['authors', 'Authors'], ['deployers', 'Deployers'], ['viewers', 'Who can view the Deployments page']] as const) out.set(n, k === 'admins' && !p[k].groups.length && !p[k].users.length ? 'SailPoint tenant admins' : whoIs(p[k]));
   out.set("Approvers can't deploy what they approved", on(p.forbid_approver_as_deployer));
   out.set('A change ticket is required', on(p.require_ticket));
   out.set('Only this copy of the app may deploy', on(p.lock_in_tenant));

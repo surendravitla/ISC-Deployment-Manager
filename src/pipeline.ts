@@ -194,7 +194,7 @@ export function bundleWarnings(bundle: ExportDoc): string[] {
     if (type === 'SOURCE') {
       const blob = `${obj.type ?? ''} ${obj.connector ?? ''} ${obj.connectorName ?? ''}`.toLowerCase();
       if (blob.includes('non-employee') || blob.replace(/\s/g, '').includes('nonemployee')) {
-        warnings.push(`${key}: Non-Employee source. Config Hub would create a standard source - remove it from the bundle and set it up by hand.`);
+        warnings.push(`${key}: this is a source for non-employees. SailPoint would create an ordinary source instead. Take it out of this deployment and create it by hand.`);
       }
     }
     if (type === 'RULE' && !(obj.jwsSignature || item.jwsSignature)) {
@@ -412,7 +412,7 @@ export function importSaid(errors: string[], said: string[]): string[] {
     const ref = /Unable to resolve reference for object \[type: (\w+), id: [^,\]]*, name: (.+?)\]/.exec(m);
     if (!ref) return [`SailPoint import check: ${m}`];
     const what = `${ref[1]} "${ref[2]}"`;
-    return said.some((x) => x.includes(what)) ? [] : [`SailPoint import check: ${what} is used by something in this deployment and wasn't found in the target.`];
+    return said.some((x) => x.includes(what) || (ref[1] === 'IDENTITY' && x.includes(`"${ref[2]}"`))) ? [] : [`SailPoint import check: ${what} is used by something in this deployment and wasn't found in the target.`];
   });
 }
 
@@ -914,7 +914,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
       ...Object.entries(res.stays).filter(([k]) => touched.has(k)).map(([k, f]) => `${k}: only ${target.tenantName} has ${f.slice(0, 5).join(', ')}${f.length > 5 ? ` and ${f.length - 5} more` : ''}. ${f.length === 1 ? 'It stays' : 'They stay'} as set there.`)], bundle.objects.map(keyOf)),
     blockers: sayOnce([
       ...analysis.findings.filter((f) => f.level === 'blocker').map((f) => `${f.key}: ${f.message}`),
-      ...importSaid(importCheck?.errors ?? [], analysis.findings.filter((f) => f.level === 'blocker').map((f) => f.message)),
+      ...importSaid(importCheck?.errors ?? [], [...analysis.findings.filter((f) => f.level === 'blocker').map((f) => f.message), ...pc.cautions.filter((c) => c.id.startsWith('owner-missing:')).map((c) => c.text)]),
       ...stageBlockers,
       ...(blocksMissing && !exception ? unfilled.map((c) => c.text) : []),
       ...routeBlockers,
@@ -964,6 +964,7 @@ export async function plan(run: Run, sourceBundle: ExportDoc, target: IscClient,
   return p;
 }
 
+const quoted = (l: string[]): string => `${l.slice(0, 5).map((y) => `"${y}"`).join(', ')}${l.length > 5 ? ` and ${l.length - 5} more` : ''}`;
 /** Entitlements that come with the first aggregation of a source: one line for each object, with all it needs from that source. */
 function entitlementsTogether(list: string[], creates: Set<string>): string[] {
   const of = (b: string): { key: string; name: string; source: string; where: string } | null => {
@@ -972,13 +973,32 @@ function entitlementsTogether(list: string[], creates: Set<string>): string[] {
   };
   const all = new Map<string, { names: Set<string>; where: string }>(), id = (x: { key: string; source: string }) => `${x.key}|${x.source}`;
   for (const b of list) { const x = of(b); if (!x) continue; const g = all.get(id(x)) ?? { names: new Set<string>(), where: '' }; g.names.add(x.name); g.where ||= x.where; all.set(id(x), g); }
+  // And those that a source which is there doesn't have: several of one object in one line.
+  const lacks = new Map<string, string[]>(), lack = (b: string) => /^(.+?): the entitlement "(.+?)" \([^()]+?\) wasn't matched: no entitlement on "(.+?)" in (\S+) with /.exec(b);
+  for (const b of list) { const m = lack(b); if (m) lacks.set(`${m[1]}|${m[3]}`, [...new Set([...(lacks.get(`${m[1]}|${m[3]}`) ?? []), m[2]])]); }
+  // Something missing that several objects use: said once, with the objects.
+  const uses = new Map<string, string[]>(), use = (b: string) => /^Deploy check: (.+?): uses ([a-z ]+ ".+?"), which wasn't found in the target\.$/.exec(b);
+  for (const b of list) { const m = use(b); if (m && !(m[2].startsWith('source ') && all.has(`${m[1]}|${m[2].slice(8, -1)}`))) uses.set(m[2], [...new Set([...(uses.get(m[2]) ?? []), m[1]])]); }
+  // The same again in the words of another check: that the source is missing, and each of these entitlements by its name.
+  const groups = [...[...all].map(([k, g]): [string, Set<string>] => [k, g.names]), ...[...lacks].map(([k, v]): [string, Set<string>] => [k, new Set(v)])].map(([k, names]) => ({ key: k.slice(0, k.lastIndexOf('|')), source: k.slice(k.lastIndexOf('|') + 1), names }));
+  const saidAbove = (b: string): boolean => groups.some((g) => {
+    const t = b.replace(/^Deploy check: /, '');
+    if (!t.startsWith(`${g.key}: `)) return false;
+    const rest = t.slice(g.key.length + 2), e = /^(?:Needs|\S+ needs) entitlement "(.+?)"/.exec(rest), s2 = /^(?:Needs the|\S+ needs|uses) source "(.+?)"/.exec(rest);
+    return e ? g.names.has(e[1]) : s2 ? s2[1] === g.source : false;
+  });
   const said = new Set<string>();
   return list.flatMap((b) => {
     const x = of(b);
-    if (!x) return [b];
+    const l = lack(b), mine = l ? lacks.get(`${l[1]}|${l[3]}`)! : [];
+    if (l && mine.length > 1) { if (mine[0] !== l[2] || said.has(`${l[1]}|${l[3]}`)) return []; said.add(`${l[1]}|${l[3]}`); return [`${l[1]}: Needs the entitlements ${quoted(mine)} from source "${l[3]}", which doesn't have them in ${l[4]}. Aggregate this source there, or take the entitlements off.`]; }
+    if (l) return [b];
+    const u = use(b), by = u ? uses.get(u[2]) ?? [] : [];
+    if (by.length > 1) { if (said.has(u![2])) return []; said.add(u![2]); return [`The ${u![2]} isn't in the target. ${by.slice(0, 5).join(', ')}${by.length > 5 ? ` and ${by.length - 5} more` : ''} use it. Add it to this deployment, or create it there first.`]; }
+    if (!x) return saidAbove(b) ? [] : [b];
     if (said.has(id(x))) return [];
     said.add(id(x));
-    const { names, where } = all.get(id(x))!, n = [...names], what = `${n.length === 1 ? 'the entitlement' : 'the entitlements'} ${n.slice(0, 5).map((y) => `"${y}"`).join(', ')}${n.length > 5 ? ` and ${n.length - 5} more` : ''}`;
+    const { names, where } = all.get(id(x))!, n = [...names], what = `${n.length === 1 ? 'the entitlement' : 'the entitlements'} ${quoted(n)}`;
     return [`${x.key}: Needs ${what} from source "${x.source}", which ${creates.has(`SOURCE::${x.source}`) || !where ? 'this deployment creates' : `isn't in ${where} yet`}. Entitlements exist only after the first aggregation of their source: deploy the source first, aggregate it, then deploy this.`];
   });
 }
