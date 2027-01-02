@@ -641,8 +641,12 @@ Time to compare, plan, deploy, verify and roll back, and the memory used, are wr
 | 483 | Three or more new groups in one deployment, or three or more sources whose connection fails already | The approver reads one line with all the names, and not one for each | reach | Not yet |
 | 484 | Several objects need the same source that the target doesn't have | One line names the source and the objects that use it | priority | Not yet |
 | 485 | A source or workflow says which column or answer field fills which attribute, such as userName | It is not taken for a user name, an address or a password that is missing | coverage | Not yet |
-| 486 | Jenkins, GitLab or Azure DevOps: the run of a change failed, and only the faulty file is corrected | The next run takes the whole change along, and not only the corrected file | pipelinefiles | Not yet |
+| 486 | Jenkins, GitLab or Azure DevOps: the run of a change failed, and only the faulty file is corrected | The next run takes the whole change along, and not only the corrected file | pipelinefiles | Yes. GitLab |
 | 487 | A deployer, an author or somebody who may only look opens the start page | No button and no page that the server would refuse | screens | Not yet |
 | 488 | An owner is found in the target only by the employee number, and the names differ | The plan says who becomes who, so that the developer can choose somebody else | evidence | Not yet |
 | 489 | An access profile nobody has and a group without members are deleted | The plan says that nobody loses access and that it can be undone | reach | Not yet |
-| 490 | A pipeline with one tenant whose connection is called ISC_PRD | It is planned for that tenant and deployed there, and never for the one called ISC_DST | steps | Not yet |
+| 490 | A pipeline with one tenant whose connection is called ISC_PRD | It is planned for that tenant and deployed there, and never for the one called ISC_DST | steps | Yes. GitLab and Azure DevOps |
+| 491 | A deployment is rolled back from the pipeline, and then another change is merged | The next plan has only the new change, and not what was rolled back. A change whose run had failed still comes along | pipelinefiles | Yes. GitLab |
+| 492 | policy.json changes in a commit of its own, and a change of objects follows | The new rules count at once, also when the commits were merged as one | steps | Yes. Azure DevOps |
+| 493 | A pipeline whose connection has no tenant, client id or secret | One message names everything that is missing and where to enter it | steps | Not yet |
+| 494 | An owner who is not in the target, in a pipeline | It is said once, and no note is asked for it | pipelineapp | Not yet |
