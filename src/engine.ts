@@ -2089,7 +2089,7 @@ export async function objectVersions(o: EngineOptions, viewer: Viewer | null, ke
   if (!/^[A-Z][A-Z_]+::./.test(key)) throw new EngineError('Choose an object first.', 400);
   const tenant = needStageClient(stageNamed(o, stageName)).tenantName;
   const runs = listDeployments(o).flatMap((d) => { const run = openRun(o, d.id), p = run?.load<Plan | null>('plan.json', null); return run && p ? [{ run, ticket: p.ticket, planned: p.created, author: p.author, target: p.target }] : []; });
-  const all = versionsOf(runs, key, tenant);
+  const all = await versionsOf(runs, key, tenant);
   return { tenant, cannot: NOT_RESTORED[key.split('::')[0]] ?? null, versions: all.slice(0, 200).map(({ mark: _, ...v }, i) => {
     const older = all[i + 1];
     if (!older || v.absent || older.absent) return v;

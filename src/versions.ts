@@ -23,10 +23,12 @@ const inDoc = (doc: ExportDoc | null, key: string): SpItem | undefined => doc?.o
 const markOf = (it: SpItem | undefined, doc: ExportDoc | null): string => (it ? stable(Object.values(normalize({ version: 1, objects: [it] } as unknown as ExportDoc, doc?.objects ?? [it]))[0] ?? null) : '');
 
 /** The versions of an object the app knows, the newest first. Those that say the same as the one after them are left out. */
-export function versionsOf(runs: { run: Run; ticket: string; planned: string; author: string; target: string }[], key: string, tenant: string): ObjectVersion[] {
+export async function versionsOf(runs: { run: Run; ticket: string; planned: string; author: string; target: string }[], key: string, tenant: string): Promise<ObjectVersion[]> {
   const all: ObjectVersion[] = [];
   for (const r of runs) {
     if (r.target.toLowerCase() !== tenant.toLowerCase()) continue;
+    // A copy of a whole tenant takes a while to read, and there can be hundreds: everybody else is answered in between.
+    await new Promise((next) => setImmediate(next));
     const before = r.run.load<ExportDoc | null>('target-before.json', null);
     const type = key.split('::')[0];
     const it = inDoc(before, key);
